@@ -441,6 +441,16 @@ const Checkout = () => {
         return
       }
 
+      // R7-12 — a car in maintenance or stopped, or flagged
+      // unavailable, is not bookable: show the no-match branch
+      // instead of a form the backend will refuse (CAR_NOT_BOOKABLE).
+      if (_car.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
+        || _car.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped
+        || _car.available === false) {
+        setNoMatch(true)
+        return
+      }
+
       _pickupLocation = await LocationService.getLocation(pickupLocationId)
 
       if (!_pickupLocation) {

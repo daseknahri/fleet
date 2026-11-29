@@ -232,6 +232,21 @@ export const amend = async (req: Request, res: Response) => {
       }
     }
 
+    // R7-11 — an amendment that moves an Active contract's `to` into
+    // the past frees a car that is still out on the road: refuse it.
+    // `newTo <= now` (not `< casablancaTodayStart()`, which is too lax
+    // for Active since the car is out *now*). The sanctioned way to
+    // shorten an Active rental stays the return inspection's
+    // applyEarlyReturnAdjustment.
+    const toChanged = newTo.getTime() !== new Date(booking.to).getTime()
+    if (toChanged) {
+      const toLifecycle = booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft
+      if (toLifecycle === bookcarsTypes.ContractLifecycle.Active && newTo <= new Date()) {
+        res.status(409).send('AMENDMENT_PAST_TO: The new return date cannot be in the past on an active contract. Shorten the rental through the return inspection instead.')
+        return
+      }
+    }
+
     // F4 / W1 #6 — no correction past handover: locations, vehicle and
     // add-ons are contract terms that are settled at handover. Date-only
     // amendments keep their existing rule (allowed on Active); a

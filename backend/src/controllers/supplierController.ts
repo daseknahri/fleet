@@ -545,6 +545,10 @@ export const getFrontendSuppliers = async (req: Request, res: Response) => {
         // Fleet statuses (scorecard #15): the public site never shows a
         // car in maintenance or stopped (absent = legacy inService).
         { operationalStatus: { $in: [bookcarsTypes.CarOperationalStatus.InService, null] } },
+        // R7-16 — a trashed car must not surface through the supplier
+        // search either (both sibling searches already filter
+        // deletedAt: null; this one never did).
+        { deletedAt: null },
       ],
     }
 

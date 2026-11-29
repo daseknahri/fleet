@@ -387,6 +387,39 @@ describe('F4 / W1 #17 — amend refuses a pickup date in the past', () => {
   })
 })
 
+describe('R7-11 — amend refuses a return date in the past on an Active booking', () => {
+  it('409s moving to to yesterday on an Active booking; the car stays on the original window', async () => {
+    const fixture = await makeFixture('r711-active', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Active,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    const originalTo = fixture.booking.to
+    const response = await amendAsAdmin(fixture.booking._id.toString(), {
+      reason: 'Return the car yesterday',
+      to: new Date(Date.now() - DAY).toISOString(),
+    })
+    expect(response.status).toBe(409)
+    expect(response.text).toContain('AMENDMENT_PAST_TO')
+    const stored = await Booking.findById(fixture.booking._id).lean()
+    expect(stored?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Active)
+    expect(new Date(stored!.to).getTime()).toBe(new Date(originalTo).getTime())
+  })
+
+  it('still allows moving to to a future date on an Active booking', async () => {
+    const fixture = await makeFixture('r711-active-future', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Active,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    const response = await amendAsAdmin(fixture.booking._id.toString(), {
+      reason: 'Customer keeps the car one more day',
+      to: new Date(Date.now() + 4 * DAY).toISOString(),
+    })
+    expect(response.status).toBe(200)
+  })
+})
+
 describe('F4 / W1 #7 — overdue list and no-show', () => {
   it('lists only Active bookings past their scheduled return, most overdue first', async () => {
     const fixture = await makeFixture('overdue-list', {

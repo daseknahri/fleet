@@ -2,7 +2,9 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import Car from '../models/Car'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import { casablancaDayBounds, wallDay } from './casablancaDate'
+import * as helper from './helper'
 
 /**
  * F7 / W3 M-4 — mileage-aware schedule due status.
@@ -181,9 +183,6 @@ export const findBlockingScheduleForHandover = async (
     query.session(dbSession)
   }
   const schedules = await query
-  if (schedules.length === 0) {
-    return null
-  }
   const carQuery = Car.findById(carId).select('odometerKm').lean()
   if (dbSession) {
     carQuery.session(dbSession)
@@ -193,6 +192,48 @@ export const findBlockingScheduleForHandover = async (
     const due = resolveScheduleDue({ ...schedule, car: car ? { odometerKm: car.odometerKm } : null })
     if (due.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed) {
       return { id: schedule._id.toString(), title: schedule.title, due, trigger: overdueTriggerLabel(due, { ...schedule, car: undefined }) }
+    }
+  }
+  // R7-19 — mileage-during-window leg (mirror findDueInWindowSchedule):
+  // a schedule whose due DATE is after `to` is fetched by neither the
+  // overdue leg nor the date-window leg above, but its mileage can
+  // still be crossed mid-rental. Project the odometer over the window
+  // (odometer + includedKmPerDay × rentalDays) and block when it
+  // reaches any non-completed schedule's effective next-due mileage.
+  // (The early `return null` on an empty date-window fetch is gone:
+  // the mileage leg must run even when no schedule falls due by date
+  // inside the window.)
+  const settingsQuery = AgencyReturnSettings.findOne({ supplier }).select('includedKmPerDay').lean()
+  if (dbSession) {
+    settingsQuery.session(dbSession)
+  }
+  const settings = await settingsQuery
+  const rentalDays = Math.max(1, helper.days(from, to))
+  const includedKmPerDay = typeof settings?.includedKmPerDay === 'number' ? settings.includedKmPerDay : null
+  const odometerKm = typeof car?.odometerKm === 'number' ? car.odometerKm : null
+  const projectedOdometerKm = includedKmPerDay !== null && odometerKm !== null
+    ? odometerKm + includedKmPerDay * rentalDays
+    : null
+  if (projectedOdometerKm !== null) {
+    const allQuery = MaintenanceSchedule.find({
+      supplier,
+      car: new mongoose.Types.ObjectId(carId),
+      status: { $ne: bookcarsTypes.MaintenanceScheduleStatus.Completed },
+    }).select('title nextDueDate nextDueMileage intervalKm lastServiceMileage status').sort({ nextDueMileage: 1 }).lean()
+    if (dbSession) {
+      allQuery.session(dbSession)
+    }
+    for (const schedule of await allQuery) {
+      // resolveScheduleDue against the PROJECTED odometer: a schedule
+      // whose mileage will be crossed mid-rental reads Overdue here.
+      const due = resolveScheduleDue({ ...schedule, car: { odometerKm: projectedOdometerKm } })
+      if (due.dueByMileage) {
+        // Trigger wording mirrors findDueInWindowSchedule (the helper
+        // this leg mirrors): it names the PROJECTION, not the current
+        // odometer, so the handover 409 says the mileage will be
+        // crossed during the rental.
+        return { id: schedule._id.toString(), title: schedule.title, due, trigger: `projected odometer ${projectedOdometerKm} km reaches next due ${due.effectiveNextDueMileage} km during the rental (${rentalDays} days x ${includedKmPerDay} km/day from ${odometerKm} km)` }
+      }
     }
   }
   return null

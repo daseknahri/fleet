@@ -171,6 +171,23 @@ describe('GH-08 — schedule due inside the rental window', () => {
       .rejects.toThrow(DueInWindowMaintenanceError)
   })
 
+  it('R7-19: blocks handover when the mileage is crossed mid-rental even though the due date is after the return', async () => {
+    const fixture = await makeFixture('r719-handover-mileage')
+    // 2 rental days x 100 km/day from 10,000 km = 10,200 km projected;
+    // the schedule is due at 10,150 km — but its due DATE is after the
+    // return, so the overdue + date-window legs both miss it.
+    await setIncludedKmPerDay(fixture, 100)
+    await makeSchedule(fixture, 'r719-handover-mileage', {
+      nextDueDate: new Date(fixture.now + 5 * DAY),
+      nextDueMileage: 10150,
+    })
+    const found = await findBlockingScheduleForHandover(
+      fixture.supplier._id, fixture.car._id, new Date(fixture.booking.from), new Date(fixture.booking.to),
+    )
+    expect(found).not.toBeNull()
+    expect(found!.trigger).toContain('projected odometer 10200 km reaches next due 10150 km')
+  })
+
   it('does not block checkout when the next due mileage is beyond the projected odometer', async () => {
     const fixture = await makeFixture('mileage-beyond')
     await setIncludedKmPerDay(fixture, 100)

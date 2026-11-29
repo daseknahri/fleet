@@ -213,6 +213,105 @@ describe('R6-20 — refuse past-dated re-entry', () => {
     expect(stored?.deletedAt).not.toBeNull()
   })
 
+  it('R7-13: reactivating a Cancelled booking with past dates via update() → 409, stays Cancelled', async () => {
+    const booking = await makeBooking('r713-update-past', {
+      fromOffsetDays: -1, toOffsetDays: 2,
+      status: bookcarsTypes.BookingStatus.Cancelled,
+      lifecycle: bookcarsTypes.ContractLifecycle.Cancelled,
+    })
+    const admin = await User.create({
+      fullName: 'r713-admin', email: `r713-admin-${rand()}@test.bookcars.ma`, language: 'en',
+      type: bookcarsTypes.UserType.Admin, password: 'Un1tTest5',
+    })
+    fixtureUserIds.push(admin._id)
+    const adminToken = await authHelper.encryptJWT({ id: admin._id.toString() })
+    const stored = await Booking.findById(booking._id).lean()
+    const payload = {
+      booking: {
+        _id: stored!._id.toString(),
+        supplier: stored!.supplier.toString(),
+        car: stored!.car.toString(),
+        driver: stored!.driver.toString(),
+        pickupLocation: stored!.pickupLocation.toString(),
+        dropOffLocation: stored!.dropOffLocation.toString(),
+        from: stored!.from, to: stored!.to,
+        status: bookcarsTypes.BookingStatus.Pending,
+        cancellation: stored!.cancellation ?? false,
+        amendments: stored!.amendments ?? false,
+        theftProtection: false, collisionDamageWaiver: false, fullInsurance: false,
+        price: stored!.price, additionalDriver: false,
+      },
+      reason: 'Customer asked to reactivate',
+    }
+    const res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(payload)
+    expect(res.status).toBe(409)
+    expect(String(res.text)).toContain('REACTIVATION_PAST_PICKUP')
+    const after = await Booking.findById(booking._id).lean()
+    expect(after?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(after?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Cancelled)
+  })
+
+  it('R7-14: reactivating a Cancelled booking with a pending refund → 409 on both paths; resolving the refund unblocks it', async () => {
+    const booking = await makeBooking('r714-pending-refund', {
+      fromOffsetDays: 1, toOffsetDays: 3,
+      status: bookcarsTypes.BookingStatus.Cancelled,
+      lifecycle: bookcarsTypes.ContractLifecycle.Cancelled,
+    })
+    await Booking.updateOne({ _id: booking._id }, {
+      cancellationRecord: {
+        reason: 'Customer cancelled', cancelledBy: supplier._id, cancelledAt: new Date(),
+        refundDecision: 'manual', refundStatus: 'pending',
+        rentPaid: 1000, depositPaid: 250, refundedRent: 0, refundedDeposit: 0,
+      },
+    })
+    // updateStatus() path
+    let res = await request(app).post('/api/update-booking-status')
+      .set(env.X_ACCESS_TOKEN, supplierToken)
+      .send({ ids: [booking._id.toString()], status: bookcarsTypes.BookingStatus.Pending, reason: 'Customer asked to reactivate' })
+    expect(res.status).toBe(409)
+    expect(String(res.text)).toContain('REACTIVATION_PENDING_REFUND')
+    // update() path
+    const admin = await User.create({
+      fullName: 'r714-admin', email: `r714-admin-${rand()}@test.bookcars.ma`, language: 'en',
+      type: bookcarsTypes.UserType.Admin, password: 'Un1tTest5',
+    })
+    fixtureUserIds.push(admin._id)
+    const adminToken = await authHelper.encryptJWT({ id: admin._id.toString() })
+    const stored = await Booking.findById(booking._id).lean()
+    const payload = {
+      booking: {
+        _id: stored!._id.toString(),
+        supplier: stored!.supplier.toString(),
+        car: stored!.car.toString(),
+        driver: stored!.driver.toString(),
+        pickupLocation: stored!.pickupLocation.toString(),
+        dropOffLocation: stored!.dropOffLocation.toString(),
+        from: stored!.from, to: stored!.to,
+        status: bookcarsTypes.BookingStatus.Pending,
+        cancellation: stored!.cancellation ?? false,
+        amendments: stored!.amendments ?? false,
+        theftProtection: false, collisionDamageWaiver: false, fullInsurance: false,
+        price: stored!.price, additionalDriver: false,
+      },
+      reason: 'Customer asked to reactivate',
+    }
+    res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(payload)
+    expect(res.status).toBe(409)
+    expect(String(res.text)).toContain('REACTIVATION_PENDING_REFUND')
+    let after = await Booking.findById(booking._id).lean()
+    expect(after?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(after?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Cancelled)
+    expect(after?.cancellationRecord?.refundStatus).toBe('pending')
+    // Resolve the refund, then the same reactivation succeeds.
+    await Booking.updateOne({ _id: booking._id }, { 'cancellationRecord.refundStatus': 'refunded', 'cancellationRecord.refundedRent': 1000, 'cancellationRecord.refundedDeposit': 250 })
+    res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(payload)
+    expect(res.status).toBe(200)
+    after = await Booking.findById(booking._id).lean()
+    expect(after?.status).toBe(bookcarsTypes.BookingStatus.Pending)
+    expect(after?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Draft)
+    expect(after?.cancellationRecord).toBeUndefined()
+  })
+
   it('restoring a future-dated trashed booking still works', async () => {
     const booking = await makeBooking('restore-future', { fromOffsetDays: 1, toOffsetDays: 3, trashed: true })
     const res = await request(app).post('/api/restore-bookings')

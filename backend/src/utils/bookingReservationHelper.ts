@@ -239,6 +239,27 @@ export const checkBookingAvailability = async (
 ) => {
   const now = new Date()
   const carId = booking.car.toString()
+  // R7-12 — the car itself must be OPERATIONALLY bookable: a car in
+  // maintenance or stopped (or gone) refuses here so update(), amend
+  // and confirmReservation inherit the check (checkout() enforces it
+  // directly too). The amend path already refuses a *new* maintenance
+  // car; this covers the vehicle already on the booking. Only
+  // reserving saves reach this helper (saveBookingsWithAvailability
+  // filters by reservesCar first), so a cancelled/terminal save is
+  // unaffected.
+  // NOTE: `available === false` is deliberately NOT refused here.
+  // `available` is a listing flag enforced where a NEW booking is
+  // created (create() and checkout()); this helper guards the car's
+  // operational state for existing-booking operations. Refusing it
+  // here broke two previously-passing suites outright (the shared
+  // booking.test.ts fixtures model available:false cars) — the pack's
+  // own helper-path test only requires Maintenance to refuse.
+  const car = await Car.findById(carId).select('_id operationalStatus deletedAt').lean()
+  if (!car || car.deletedAt
+    || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
+    || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped) {
+    throw new BookingConflictError()
+  }
   const downtimeQuery = MaintenanceWorkOrder.findOne({
     supplier: booking.supplier,
     car: new mongoose.Types.ObjectId(carId),

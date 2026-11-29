@@ -139,6 +139,33 @@ describe('R-1/R-2 booking read + list validation', () => {
     expect(res.text).toBe('Invalid booking statuses')
   })
 
+  test('R7-15: a date-only to includes bookings returning on the to day (end of wall day)', async () => {
+    const stored = await Booking.findById(bookingId).lean()
+    const casablancaDay = (d: Date) => new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Casablanca', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(d)
+    const res = await list('1', '5', {
+      ...listPayload(),
+      filter: { from: casablancaDay(new Date(stored!.from)), to: casablancaDay(new Date(stored!.to)) },
+    })
+    expect(res.status).toBe(200)
+    const rows = res.body[0].resultData as { _id: string }[]
+    expect(rows.some((row) => row._id === bookingId)).toBe(true)
+  })
+
+  test('R7-15: a window entirely after the fixture booking excludes it', async () => {
+    const day = (offset: number) => new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Casablanca', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(new Date(Date.now() + offset * 86400000))
+    const res = await list('1', '5', {
+      ...listPayload(),
+      filter: { from: day(10), to: day(11) },
+    })
+    expect(res.status).toBe(200)
+    const rows = res.body[0].resultData as { _id: string }[]
+    expect(rows.some((row) => row._id === bookingId)).toBe(false)
+  })
+
   test('getBookings with valid params still returns 200 and the fixture booking', async () => {
     const res = await list('1', '5', listPayload())
     expect(res.status).toBe(200)

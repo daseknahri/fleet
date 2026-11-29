@@ -24,6 +24,7 @@ import { LedgerError, getRecordedPurposeTotal, postRentalPayment, refreshBooking
 import * as helper from '../utils/helper'
 import { inspectionTransition, validateInspectionFields } from '../utils/contractLifecycle'
 import { findBlockingScheduleForHandover } from '../utils/maintenanceSchedule'
+import { reservationStatusOr } from '../utils/bookingReservationHelper'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { approvalRequiredFor, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import { isSelfApproval } from '../utils/approvalPolicy'
@@ -204,14 +205,28 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
           const rentOnly = toMinorUnits(receivable.approvedCharges, currency) - toMinorUnits(receivable.chargeCredits, currency) <= 0
           let hasFutureConfirmedBooking = false
           if (rentOnly && depositCollected) {
+            // R7-17 — the Confirmed-only probe missed pay-later holds
+            // (Pending + expireAt > now, Draft lifecycle) and legacy
+            // Reserved rows. Use the shared reservation predicate with
+            // the terminal-lifecycle exclusion — the same $or legs
+            // checkBookingAvailability uses — so any reserving booking
+            // for the car blocks the exception.
+            // NOTE: no overlap window here, deliberately. The old probe
+            // blocked on ANY future commitment (to > now), and the Q14
+            // spec test's future booking (+5d→+7d) does NOT overlap the
+            // current rental (+1d→+3d) yet must still block: the car is
+            // committed to the next customer, so it cannot go out with
+            // rent unpaid. An overlap window would silently unblock
+            // exactly that case (proven by the Q14 test going 201).
+            const now = new Date()
             hasFutureConfirmedBooking = !!(await Booking.exists({
               _id: { $ne: booking!._id },
               supplier: booking!.supplier,
               car: booking!.car,
-              lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
-              status: { $nin: [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void] },
               deletedAt: null,
-              to: { $gt: new Date() },
+              to: { $gt: now },
+              $or: reservationStatusOr(now),
+              lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled] },
             }).session(session))
           }
           if (rentOnly && depositCollected && !hasFutureConfirmedBooking) {

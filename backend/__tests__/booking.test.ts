@@ -768,6 +768,65 @@ describe('POST /api/checkout', () => {
   })
 })
 
+describe('R7-12 — checkout refuses a non-bookable car', () => {
+  // The pre-paymentMode payload ({booking, payLater: true}) no longer
+  // passes checkout validation (400 'Invalid checkout payment
+  // selection' — that is also why 'should checkout' is a baseline
+  // failure). The payload below is the current shape the frontend
+  // sends; dates are +150d out, clear of every fixture window.
+  const checkoutPayload = (): bookcarsTypes.CheckoutPayload => ({
+    booking: {
+      supplier: SUPPLIER_ID,
+      car: CAR1_ID,
+      driver: DRIVER1_ID,
+      pickupLocation: LOCATION_ID,
+      dropOffLocation: LOCATION_ID,
+      from: new Date(Date.now() + 150 * 24 * 60 * 60 * 1000),
+      to: new Date(Date.now() + 153 * 24 * 60 * 60 * 1000),
+      status: bookcarsTypes.BookingStatus.Pending,
+      cancellation: true,
+      amendments: true,
+      theftProtection: false,
+      collisionDamageWaiver: false,
+      fullInsurance: false,
+      price: 312,
+      additionalDriver: true,
+    },
+    paymentMode: bookcarsTypes.CheckoutPaymentMode.PayLater,
+    currency: 'MAD',
+    paymentGateway: bookcarsTypes.PaymentGateway.Stripe,
+  })
+
+  it('403s CAR_NOT_BOOKABLE when the car is in Maintenance; 409s when it is flagged unavailable', async () => {
+    let createdBookingId: string | undefined
+    try {
+      await Car.updateOne({ _id: CAR1_ID }, { operationalStatus: bookcarsTypes.CarOperationalStatus.Maintenance })
+      let res = await request(app).post('/api/checkout').send(checkoutPayload())
+      expect(res.statusCode).toBe(403)
+      expect(String(res.text)).toContain('CAR_NOT_BOOKABLE')
+      await Car.updateOne({ _id: CAR1_ID }, { operationalStatus: bookcarsTypes.CarOperationalStatus.InService })
+      await Car.updateOne({ _id: CAR1_ID }, { available: false })
+      res = await request(app).post('/api/checkout').send(checkoutPayload())
+      expect(res.statusCode).toBe(409)
+      expect(String(res.text)).toContain('CAR_NOT_BOOKABLE')
+    } finally {
+      await Car.updateOne({ _id: CAR1_ID }, { operationalStatus: bookcarsTypes.CarOperationalStatus.InService, available: true })
+    }
+    // Neither refused checkout created a hold: the window is still
+    // free for a normal checkout.
+    const res = await request(app).post('/api/checkout').send(checkoutPayload())
+    expect(res.statusCode).toBe(200)
+    expect(res.body.bookingId).toBeTruthy()
+    createdBookingId = res.body.bookingId as string
+    // A pay-later hold carries expireAt, and trashBookings 409s the
+    // whole batch (TEMP_BOOKING) for any booking with expireAt — the
+    // later 'should delete bookings' test would fail on this leftover.
+    // Delete it: the test's point (the window re-books) is already
+    // proven by the 200 above.
+    await Booking.deleteOne({ _id: createdBookingId })
+  })
+})
+
 describe('Security Regression Tests - Issue #28 Checkout Payment Binding', () => {
   it('should ignore client-supplied Paid status when payLater is enabled', async () => {
     const payload: bookcarsTypes.CheckoutPayload = {
@@ -1116,6 +1175,78 @@ describe('POST /api/update-booking', () => {
     expect(res.statusCode).toBe(400)
 
     await testHelper.signout(token)
+  })
+})
+
+describe('R7-12 — staff update() refuses a re-select to a non-bookable car', () => {
+  it('409s when the booking is moved onto a car in Maintenance; the booking keeps its old car', async () => {
+    const token = await testHelper.signinAsAdmin()
+    // A fresh reserving booking (Pending pay-later hold with a live
+    // expireAt): the shared BOOKING_ID's status does not reserve, so
+    // saveBookingsWithAvailability would skip the availability check
+    // entirely and the update would succeed (200) for the wrong reason.
+    const hold = await Booking.create({
+      supplier: SUPPLIER_ID,
+      car: CAR1_ID,
+      driver: DRIVER1_ID,
+      pickupLocation: LOCATION_ID,
+      dropOffLocation: LOCATION_ID,
+      from: new Date(Date.now() + 150 * 24 * 60 * 60 * 1000),
+      to: new Date(Date.now() + 153 * 24 * 60 * 60 * 1000),
+      status: bookcarsTypes.BookingStatus.Pending,
+      lifecycle: bookcarsTypes.ContractLifecycle.Draft,
+      price: 312,
+      cancellation: true,
+      amendments: true,
+      theftProtection: false,
+      collisionDamageWaiver: false,
+      fullInsurance: false,
+      additionalDriver: false,
+      expireAt: new Date(Date.now() + 48 * 60 * 60 * 1000),
+    } as any)
+    const maintenanceCar = await Car.create({
+      name: 'R7-12 maintenance car', supplier: SUPPLIER_ID, minimumAge: 21,
+      locations: [LOCATION_ID], dailyPrice: 100, deposit: 250, available: true,
+      type: bookcarsTypes.CarType.Diesel, gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true, seats: 5, doors: 4, fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: -1, cancellation: 0, amendments: 0, theftProtection: 0,
+      collisionDamageWaiver: 0, fullInsurance: 0, additionalDriver: 0,
+      range: bookcarsTypes.CarRange.Midi, multimedia: [], rating: 5, blockOnPay: true,
+      operationalStatus: bookcarsTypes.CarOperationalStatus.Maintenance,
+    } as any)
+    try {
+      const stored = await Booking.findById(hold._id).lean()
+      const payload: bookcarsTypes.UpsertBookingPayload = {
+        booking: {
+          _id: hold._id.toString(),
+          supplier: SUPPLIER_ID,
+          car: maintenanceCar._id.toString(),
+          driver: DRIVER1_ID,
+          pickupLocation: LOCATION_ID,
+          dropOffLocation: LOCATION_ID,
+          from: stored!.from,
+          to: stored!.to,
+          // Pending, still reserving: no reactivation is attempted,
+          // so the only thing the save can refuse on is the car.
+          status: bookcarsTypes.BookingStatus.Pending,
+          cancellation: stored!.cancellation ?? false,
+          amendments: stored!.amendments ?? false,
+          theftProtection: false,
+          collisionDamageWaiver: false,
+          fullInsurance: false,
+          price: stored!.price,
+          additionalDriver: stored!.additionalDriver ?? false,
+        },
+      }
+      const res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, token).send(payload)
+      expect(res.statusCode).toBe(409)
+      const after = await Booking.findById(hold._id).lean()
+      expect(after?.car.toString()).not.toBe(maintenanceCar._id.toString())
+      expect(after?.car.toString()).toBe(CAR1_ID)
+    } finally {
+      await Booking.deleteOne({ _id: hold._id })
+      await Car.deleteOne({ _id: maintenanceCar._id })
+    }
   })
 })
 
@@ -1652,6 +1783,81 @@ describe('DELETE /api/delete-temp-booking', () => {
     expect(_booking).not.toBeNull()
     const _driver = await User.findById(driver._id)
     expect(_driver).not.toBeNull()
+  })
+})
+
+describe('R7-18 — deleteTempBooking releases an unpaid Pending pay-later hold', () => {
+  it('deletes the hold + guest driver, and the same window re-books', async () => {
+    const sessionId = testHelper.GetRandromObjectIdAsString()
+    const expireAt = new Date()
+    expireAt.setSeconds(expireAt.getSeconds() + env.BOOKING_EXPIRE_AT)
+
+    const driver = new User({
+      fullName: 'R7-18 Guest Driver',
+      email: testHelper.GetRandomEmail(),
+      language: testHelper.LANGUAGE,
+      type: bookcarsTypes.UserType.User,
+      expireAt,
+    })
+    await driver.save()
+
+    const booking = new Booking({
+      supplier: SUPPLIER_ID,
+      car: CAR1_ID,
+      driver: driver._id,
+      pickupLocation: LOCATION_ID,
+      dropOffLocation: LOCATION_ID,
+      from: new Date(Date.now() + 160 * 24 * 60 * 60 * 1000),
+      to: new Date(Date.now() + 163 * 24 * 60 * 60 * 1000),
+      status: bookcarsTypes.BookingStatus.Pending,
+      sessionId,
+      expireAt,
+      cancellation: true,
+      amendments: true,
+      theftProtection: false,
+      collisionDamageWaiver: false,
+      fullInsurance: false,
+      price: 312,
+      additionalDriver: false,
+    })
+    await booking.save()
+
+    const res = await request(app)
+      .delete(`/api/delete-temp-booking/${booking._id.toString()}/${sessionId}`)
+    expect(res.statusCode).toBe(200)
+    expect(await Booking.findById(booking._id)).toBeNull()
+    expect(await User.findById(driver._id)).toBeNull()
+
+    // The hold is released: the same car + window books again.
+    // (Current checkout payload shape — see the R7-12 note above.)
+    const payload: bookcarsTypes.CheckoutPayload = {
+      booking: {
+        supplier: SUPPLIER_ID,
+        car: CAR1_ID,
+        driver: DRIVER1_ID,
+        pickupLocation: LOCATION_ID,
+        dropOffLocation: LOCATION_ID,
+        from: new Date(Date.now() + 160 * 24 * 60 * 60 * 1000),
+        to: new Date(Date.now() + 163 * 24 * 60 * 60 * 1000),
+        status: bookcarsTypes.BookingStatus.Pending,
+        cancellation: true,
+        amendments: true,
+        theftProtection: false,
+        collisionDamageWaiver: false,
+        fullInsurance: false,
+        price: 312,
+        additionalDriver: true,
+      },
+      paymentMode: bookcarsTypes.CheckoutPaymentMode.PayLater,
+      currency: 'MAD',
+      paymentGateway: bookcarsTypes.PaymentGateway.Stripe,
+    }
+    const rebook = await request(app).post('/api/checkout').send(payload)
+    expect(rebook.statusCode).toBe(200)
+    expect(rebook.body.bookingId).toBeTruthy()
+    // Same TEMP_BOOKING hygiene as the R7-12 test: do not leave a
+    // live-expireAt hold behind for later describes.
+    await Booking.deleteOne({ _id: rebook.body.bookingId as string })
   })
 })
 

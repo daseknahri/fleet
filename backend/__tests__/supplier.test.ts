@@ -733,6 +733,78 @@ describe('POST /api/frontend-suppliers', () => {
   })
 })
 
+describe('R7-16 — a soft-deleted car does not surface in the frontend supplier search', () => {
+  it('hides the supplier once its only matching car is trashed (control: it shows while live)', async () => {
+    const supplierName = testHelper.getSupplierName()
+    const supplier = new User({
+      fullName: supplierName,
+      email: `${supplierName}@test.bookcars.ma`,
+      language: testHelper.LANGUAGE,
+      type: bookcarsTypes.UserType.Supplier,
+      active: true,
+      verified: true,
+      blacklisted: false,
+      payLater: true,
+    })
+    await supplier.save()
+    const car = new Car({
+      name: 'R7-16 car',
+      supplier: supplier._id,
+      minimumAge: 21,
+      locations: [LOCATION_ID],
+      dailyPrice: 100,
+      deposit: 100,
+      available: true,
+      type: bookcarsTypes.CarType.Diesel,
+      gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true,
+      seats: 6,
+      doors: 5,
+      fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: 1000,
+      cancellation: 0,
+      amendments: 0,
+      theftProtection: 0,
+      collisionDamageWaiver: 0,
+      fullInsurance: 0,
+      additionalDriver: 0,
+      range: bookcarsTypes.CarRange.Midi,
+      multimedia: [bookcarsTypes.CarMultimedia.AndroidAuto],
+      rating: 5,
+      blockOnPay: true,
+    } as any)
+    await car.save()
+    const payload: bookcarsTypes.GetCarsPayload = {
+      pickupLocation: LOCATION_ID,
+      carType: [bookcarsTypes.CarType.Diesel, bookcarsTypes.CarType.Gasoline],
+      gearbox: [bookcarsTypes.GearboxType.Manual, bookcarsTypes.GearboxType.Automatic],
+      mileage: [bookcarsTypes.Mileage.Limited, bookcarsTypes.Mileage.Unlimited],
+      fuelPolicy: [bookcarsTypes.FuelPolicy.FreeTank, bookcarsTypes.FuelPolicy.FreeTank],
+      deposit: -1,
+      multimedia: [bookcarsTypes.CarMultimedia.AndroidAuto],
+      rating: 4,
+      seats: 6,
+      carSpecs: { aircon: true, moreThanFiveSeats: true, moreThanFourDoors: true },
+      ranges: [bookcarsTypes.CarRange.Midi],
+      from: new Date(2024, 0, 1),
+      to: new Date(2024, 1, 1),
+    }
+    try {
+      let res = await request(app).post('/api/frontend-suppliers').send(payload)
+      expect(res.statusCode).toBe(200)
+      expect(res.body.length).toBe(3)
+      await Car.updateOne({ _id: car._id }, { deletedAt: new Date() })
+      res = await request(app).post('/api/frontend-suppliers').send(payload)
+      expect(res.statusCode).toBe(200)
+      expect(res.body.length).toBe(2)
+      expect(res.body.some((row: any) => String(row._id) === supplier._id.toString())).toBe(false)
+    } finally {
+      await Car.deleteOne({ _id: car._id })
+      await User.deleteOne({ _id: supplier._id })
+    }
+  })
+})
+
 describe('POST /api/admin-suppliers', () => {
   it('should return admin suppliers', async () => {
     const token = await testHelper.signinAsAdmin()

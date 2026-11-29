@@ -1086,6 +1086,49 @@ describe('W2 remainder — 2.2 balance-based handover + completion gates (M5/C2/
     expect(String(blocked.text)).toContain('PAYMENT_NOT_CONFIRMED')
   })
 
+  it('R7-17: a future Pending pay-later hold — and a legacy Reserved booking — block the rent-at-return handover', async () => {
+    const fixture = await makeFixture('g22-q14-r717')
+    await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250, bookcarsTypes.RentalPaymentMethod.Cash)
+    const api = ops(fixture)
+    // A second booking, a Pending pay-later hold for a later week on
+    // the same car and agency, reserves the car (Draft lifecycle,
+    // expireAt in the future — the old Confirmed-only probe missed it).
+    const futureHold = await Booking.create({
+      supplier: fixture.supplier._id, car: fixture.car._id, driver: fixture.driver._id,
+      pickupLocation: fixture.location._id, dropOffLocation: fixture.location._id,
+      from: new Date(Date.now() + 5 * 86400000), to: new Date(Date.now() + 7 * 86400000),
+      status: bookcarsTypes.BookingStatus.Pending,
+      lifecycle: bookcarsTypes.ContractLifecycle.Draft,
+      price: 1000, cancellation: true, expireAt: new Date(Date.now() + 48 * 3600000),
+      financialSnapshot: {
+        version: 1, baseCurrency: 'MAD', paymentCurrency: 'MAD', mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        rentalTotal: 1000, depositAmount: 250, amountDueNow: 1000, amountDueNowInPaymentCurrency: 1000, quotedAt: new Date(),
+      },
+    } as any)
+    fixtureBookingIds.push(futureHold._id)
+    const blocked = await api.handover()
+    expect(blocked.status).toBe(409)
+    expect(String(blocked.text)).toContain('PAYMENT_NOT_CONFIRMED')
+    // Same shape, legacy Reserved status: also blocks.
+    await Booking.deleteOne({ _id: futureHold._id })
+    const reserved = await Booking.create({
+      supplier: fixture.supplier._id, car: fixture.car._id, driver: fixture.driver._id,
+      pickupLocation: fixture.location._id, dropOffLocation: fixture.location._id,
+      from: new Date(Date.now() + 5 * 86400000), to: new Date(Date.now() + 7 * 86400000),
+      status: bookcarsTypes.BookingStatus.Reserved,
+      lifecycle: bookcarsTypes.ContractLifecycle.Draft,
+      price: 1000, cancellation: true, expireAt: null,
+      financialSnapshot: {
+        version: 1, baseCurrency: 'MAD', paymentCurrency: 'MAD', mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        rentalTotal: 1000, depositAmount: 250, amountDueNow: 1000, amountDueNowInPaymentCurrency: 1000, quotedAt: new Date(),
+      },
+    } as any)
+    fixtureBookingIds.push(reserved._id)
+    const blockedAgain = await api.handover()
+    expect(blockedAgain.status).toBe(409)
+    expect(String(blockedAgain.text)).toContain('PAYMENT_NOT_CONFIRMED')
+  })
+
   it('an overdue maintenance schedule blocks handover (409 MAINTENANCE_BLOCKS_HANDOVER)', async () => {
     const fixture = await makeFixture('g22-maint')
     await payInFull(fixture)
