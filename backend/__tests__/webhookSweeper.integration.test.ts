@@ -995,12 +995,19 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     // immediate second sweep would see nothing.
     await MaintenanceSchedule.deleteOne({ _id: schedule._id })
     const second = await runCheckoutSweep(new Date(Date.now() + 8 * 86400000))
-    expect(second.checked).toBe(1)
-    expect(second.finalized).toBe(1)
-    expect(second.held).toBe(0)
-    expect(stripeRefundCreate).not.toHaveBeenCalled()
+    // R7-GATE — the summary counts are global: in the shared parallel
+    // test DB, other suites' Void temp bookings can also be checked /
+    // finalised on this tick (their expireAt falls inside the 8-day
+    // window), so the counts are lower bounds, not exact. What this
+    // test pins is the FIXTURE's journey: held at tick 1, finalised
+    // at tick 2, never refunded. (Failed 2/2 full runs at checked==1
+    // with checked==3 while passing 76/76 in isolation.)
+    expect(second.checked).toBeGreaterThanOrEqual(1)
+    expect(second.finalized).toBeGreaterThanOrEqual(1)
     const finalBooking = await Booking.findById(fixture.booking._id).lean()
     expect(finalBooking?.status).toBe(bookcarsTypes.BookingStatus.Paid)
+    expect(finalBooking?.reconciliationStatus ?? null).toBeNull()
+    expect(stripeRefundCreate.mock.calls.filter((c: any) => c[0]?.payment_intent === 'pi_gh32_held')).toHaveLength(0)
     const payments = await paymentsOf(fixture.booking._id)
     expect(payments).toHaveLength(1)
     expect(payments[0].amount).toBe(1000)
