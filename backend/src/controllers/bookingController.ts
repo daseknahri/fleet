@@ -774,6 +774,23 @@ export const finalizePaidCheckoutBooking = async (
   return true
 }
 
+/**
+ * R7-02 — mirror of checkoutReconciliation's isPaidStatus (R6-06):
+ * only Deposit/Paid/PaidInFull count as already-finalised. Duplicated
+ * here, not imported: checkoutReconciliation imports this controller,
+ * so importing it back would be a circular import. Keep the two sets
+ * in sync — a Void booking staff moved to Cancelled or Pending (which
+ * updateStatus allows) is NOT finalised, and must fall through to the
+ * refund path instead of answering 200.
+ */
+const PAID_STATUSES = [
+  bookcarsTypes.BookingStatus.Deposit,
+  bookcarsTypes.BookingStatus.Paid,
+  bookcarsTypes.BookingStatus.PaidInFull,
+] as const
+const isPaidStatus = (status: bookcarsTypes.BookingStatus): boolean =>
+  (PAID_STATUSES as readonly bookcarsTypes.BookingStatus[]).includes(status)
+
 /** Complete the mobile PaymentSheet flow using the provider's authoritative intent. */
 export const confirmPaymentIntent = async (req: Request, res: Response) => {
   let verifiedPaymentIntentId: string | undefined
@@ -800,7 +817,11 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
       res.sendStatus(404)
       return
     }
-    if (booking.paymentIntentId === paymentIntentId && booking.status !== bookcarsTypes.BookingStatus.Void) {
+    // R7-02 — only a paid status is already-finalised (R6-06 rule):
+    // a Cancelled or Pending booking with this intent id has NOT
+    // finalised, so it falls through to the refund path below instead
+    // of answering 200 with the money kept.
+    if (booking.paymentIntentId === paymentIntentId && isPaidStatus(booking.status)) {
       res.sendStatus(200)
       return
     }
@@ -932,7 +953,11 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
     const finalized = await finalizePaidCheckoutBooking(booking, 'stripe', paymentIntent.id)
     if (!finalized) {
       const existingPaidBooking = await Booking.findOne({ _id: booking._id, paymentIntentId: paymentIntent.id })
-      if (existingPaidBooking && existingPaidBooking.status !== bookcarsTypes.BookingStatus.Void) {
+      // R7-02 — only a paid status is already-finalised (R6-06 rule):
+      // finalisation correctly refused a non-paid booking, so the
+      // refusal is not success — any other status falls through to
+      // the refund below.
+      if (existingPaidBooking && isPaidStatus(existingPaidBooking.status)) {
         res.sendStatus(200)
         return
       }
@@ -969,8 +994,12 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
     if (verifiedPaymentIntentId) {
       try {
         const { bookingId: confirmBookingId } = req.body as { bookingId?: string }
+        // R7-02 — only a paid status is already-finalised (R6-06 rule):
+        // a Cancelled or Pending booking found here has NOT finalised
+        // despite the throw, so it falls through to the refund below
+        // instead of answering 200 with the money kept.
         const paidBooking = mongoose.isValidObjectId(confirmBookingId)
-          ? await Booking.findOne({ _id: confirmBookingId, paymentIntentId: verifiedPaymentIntentId, status: { $ne: bookcarsTypes.BookingStatus.Void } })
+          ? await Booking.findOne({ _id: confirmBookingId, paymentIntentId: verifiedPaymentIntentId, status: { $in: PAID_STATUSES } })
           : null
         if (paidBooking) {
           res.sendStatus(200)

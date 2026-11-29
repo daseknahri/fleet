@@ -32,6 +32,11 @@ import { currencyExponent, formatProviderAmount, toMinorUnits } from './paymentA
  * - a refunded payment is never refunded twice: every refund below
  *   first checks the already-refunded state (R6-10) and treats an
  *   already-refunded error from Stripe as `refunded`, never `failed`.
+ *   R7-01 Option A — a PARTIAL refund is not a full one: the remainder
+ *   still with the provider is refunded (never silently `not-paid`),
+ *   and only a FULL refund keeps the `not-paid` answer. Once the
+ *   remainder is refunded the payment reads fully refunded, so a
+ *   re-sweep answers `not-paid` and never re-issues the refund.
  *   The per-situation keys (`orphan-session-`, `orphan-booking-`,
  *   `booking-unavailable-`, `refund-<id>-mismatch`) are deliberately
  *   NOT converged to one key per intent: the browser return paths
@@ -150,6 +155,11 @@ export type PayPalOrderLike = {
  * browser return. `idempotencyKey` defaults to the F1 mismatch key;
  * callers that mirror a browser-path refund pass that path's key.
  *
+ * R7-01 — a PARTIALLY_REFUNDED capture is refundable too: refunding it
+ * (no amount) returns its remaining balance, so the remainder is not
+ * stranded when finalisation refuses the booking or a mismatch branch
+ * runs. A REFUNDED capture still finds nothing (`'no-capture'`).
+ *
  * @param {object} paypal
  * @param {object} order
  * @param {string} [idempotencyKey]
@@ -160,7 +170,7 @@ export const refundCompletedCapture = async (
   order: PayPalOrderLike,
   idempotencyKey?: string,
 ): Promise<'refunded' | 'no-capture' | 'failed'> => {
-  const capture = order?.purchase_units?.[0]?.payments?.captures?.find((c) => c?.status === 'COMPLETED' && c?.id)
+  const capture = order?.purchase_units?.[0]?.payments?.captures?.find((c) => (c?.status === 'COMPLETED' || c?.status === 'PARTIALLY_REFUNDED') && c?.id)
   if (!capture?.id) {
     return 'no-capture'
   }
@@ -219,44 +229,93 @@ const isPaidStatus = (status: bookcarsTypes.BookingStatus): boolean =>
  * leaves `refunded: false` with `amount_refunded > 0`, so ANY refund
  * at all counts: `refunded || amount_refunded > 0`.
  *
+ * R7-01 - the refund state is tri-state now, not boolean: a FULL refund
+ * means nothing is left to return (the old `not-paid` answer stands),
+ * but a PARTIAL refund leaves a remainder with the provider. Option A
+ * (auto-refund): the remainder is refunded instead of falling through
+ * to TTL deletion unmentioned. Once the remainder is refunded the
+ * charge reads FULL, so a re-sweep answers `not-paid` and never
+ * re-issues the refund.
+ *
  * R6-02 - a failed charge read must THROW, never read as "not
  * refunded": the sweeper's provider-error defuse (checkoutSweeper.ts)
  * and the webhook's 500-for-redelivery cover a throwing retrieve,
  * but only if the throw reaches them. The old `catch { return false }`
  * swallowed a transient Stripe error and finalised refunded money.
- * Only "no charge reference" (`!chargeId`) falls through as `false`.
+ * Only "no charge reference" (`!chargeId`) falls through as `'none'`.
  */
-const isChargeRefunded = async (
+type ChargeRefundState = 'none' | 'partial' | 'full'
+
+const getChargeRefundState = async (
   stripeAPI: Stripe,
   intent: Stripe.PaymentIntent,
-): Promise<boolean> => {
+): Promise<ChargeRefundState> => {
   const chargeId = typeof intent.latest_charge === 'string'
     ? intent.latest_charge
     : intent.latest_charge?.id
   if (!chargeId) {
-    return false
+    return 'none'
   }
   const charge = await stripeAPI.charges.retrieve(chargeId)
-  return !!charge.refunded || (charge.amount_refunded || 0) > 0
+  const refunded = charge.amount_refunded || 0
+  if (charge.refunded || (charge.amount > 0 && refunded >= charge.amount)) {
+    return 'full'
+  }
+  if (refunded > 0) {
+    return 'partial'
+  }
+  return 'none'
 }
 
 /**
  * R5-01 fix-forward - the mismatch branches below only hold the intent
  * id, not the intent object. Retrieve it and apply the same
- * already-refunded check: a re-swept refunded booking must return
+ * refund-state check: a re-swept fully-refunded booking returns
  * `not-paid` instead of issuing a second refund (Stripe would replay
  * the original refund under the same idempotency key - no double
  * money - but the sweep summary would count `refunded` +1 every pass,
  * which is exactly the count the sweep watch must stop).
  * R6-02 - a retrieve failure THROWS here too (same rule as
- * isChargeRefunded): only a missing intent falls through as `false`.
+ * getChargeRefundState): only a missing intent falls through as `'none'`.
  */
-const isIntentIdRefunded = async (
+const getIntentRefundState = async (
   stripeAPI: Stripe,
   paymentIntentId: string,
-): Promise<boolean> => {
+): Promise<ChargeRefundState> => {
   const intent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
-  return intent ? await isChargeRefunded(stripeAPI, intent) : false
+  return intent ? await getChargeRefundState(stripeAPI, intent) : 'none'
+}
+
+/**
+ * R7-01 Option A — resolve a detected refund state to the outcome the
+ * caller returns, or `null` when there is no refund at all (the caller
+ * continues its existing path). A partial refund refunds its remainder
+ * (`refunds.create` with no amount refunds the remaining balance);
+ * a failed remainder refund is `refund-failed`, so the sweeper stamps
+ * the hold, extends `expireAt` to the review window, and notifies —
+ * the remainder is never silently `not-paid`. A full refund stays
+ * `not-paid`: the money is already back.
+ */
+const partialRefundOutcome = async (
+  stripeAPI: Stripe,
+  paymentIntentId: string,
+  bookingId: string,
+  state: ChargeRefundState,
+): Promise<CheckoutReconcileResult | null> => {
+  if (state === 'none') {
+    return null
+  }
+  if (state === 'full') {
+    return { outcome: 'not-paid', bookingId, detail: 'Payment intent was already refunded; support review is required' }
+  }
+  const remainder = await refundSucceededIntent(stripeAPI, paymentIntentId)
+  if (remainder === 'refunded') {
+    return { outcome: 'refunded', bookingId, detail: 'Payment was partially refunded; the remaining balance was refunded' }
+  }
+  if (remainder === 'failed') {
+    return { outcome: 'refund-failed', bookingId, detail: 'Payment was partially refunded; the remaining balance refund requires support review' }
+  }
+  return { outcome: 'not-paid', bookingId, detail: 'Payment was partially refunded but the payment intent did not succeed; support review is required' }
 }
 
 const intentIdOf = (session: Stripe.Checkout.Session): string | undefined => {
@@ -365,7 +424,10 @@ export const reconcileStripeSession = async (
         // issuing (and failing) a second refund. A throwing charge
         // read propagates (R6-02): the webhook 500s for redelivery
         // and the sweeper defuses as provider-error.
-        if (await isChargeRefunded(stripeAPI, intent)) {
+        // R7-01 — only a FULL refund short-circuits here: a partial
+        // refund falls through to the create below, which refunds
+        // the remainder (no amount = remaining balance).
+        if ((await getChargeRefundState(stripeAPI, intent)) === 'full') {
           logger.info(`[checkoutReconciliation] Orphan paid session ${session.id} already refunded (booking ${bookingId} not found)`)
           return { outcome: 'refunded', bookingId, detail: 'Booking expired; the payment was already refunded' }
         }
@@ -407,10 +469,12 @@ export const reconcileStripeSession = async (
     const mismatchIntentId = intentIdOf(session)
     if (mismatchIntentId) {
       // R5-01 fix-forward - an already-refunded intent still verifies
-      // as succeeded; its charge says otherwise. Never refund it twice:
-      // the re-sweep surfaces the booking as not-paid instead.
-      if (await isIntentIdRefunded(stripeAPI, mismatchIntentId)) {
-        return { outcome: 'not-paid', bookingId, detail: 'Payment intent was already refunded; support review is required' }
+      // as succeeded; its charge says otherwise. A fully-refunded
+      // intent returns not-paid (never refund it twice); a partially-
+      // refunded one refunds its remainder (R7-01).
+      const partialOutcome = await partialRefundOutcome(stripeAPI, mismatchIntentId, bookingId, await getIntentRefundState(stripeAPI, mismatchIntentId))
+      if (partialOutcome) {
+        return partialOutcome
       }
       const refunded = await refundSucceededIntent(stripeAPI, mismatchIntentId)
       if (refunded === 'refunded') {
@@ -430,10 +494,12 @@ export const reconcileStripeSession = async (
     const mismatchIntentId = intentIdOf(session)
     if (mismatchIntentId) {
       // R5-01 fix-forward - an already-refunded intent still verifies
-      // as succeeded; its charge says otherwise. Never refund it twice:
-      // the re-sweep surfaces the booking as not-paid instead.
-      if (await isIntentIdRefunded(stripeAPI, mismatchIntentId)) {
-        return { outcome: 'not-paid', bookingId, detail: 'Payment intent was already refunded; support review is required' }
+      // as succeeded; its charge says otherwise. A fully-refunded
+      // intent returns not-paid (never refund it twice); a partially-
+      // refunded one refunds its remainder (R7-01).
+      const partialOutcome = await partialRefundOutcome(stripeAPI, mismatchIntentId, bookingId, await getIntentRefundState(stripeAPI, mismatchIntentId))
+      if (partialOutcome) {
+        return partialOutcome
       }
       const refunded = await refundSucceededIntent(stripeAPI, mismatchIntentId)
       if (refunded === 'refunded') {
@@ -458,10 +524,12 @@ export const reconcileStripeSession = async (
     || verifiedIntent.amount_received !== expectedAmountCents) {
     if (verifiedIntent.status === 'succeeded') {
       // R5-01 fix-forward - an already-refunded intent still verifies
-      // as succeeded; its charge says otherwise. Never refund it twice:
-      // the re-sweep surfaces the booking as not-paid instead.
-      if (await isChargeRefunded(stripeAPI, verifiedIntent)) {
-        return { outcome: 'not-paid', bookingId, detail: 'Payment intent was already refunded; support review is required' }
+      // as succeeded; its charge says otherwise. A fully-refunded
+      // intent returns not-paid (never refund it twice); a partially-
+      // refunded one refunds its remainder (R7-01).
+      const partialOutcome = await partialRefundOutcome(stripeAPI, stripePaymentIntentId, bookingId, await getChargeRefundState(stripeAPI, verifiedIntent))
+      if (partialOutcome) {
+        return partialOutcome
       }
       const refunded = await refundSucceededIntent(stripeAPI, stripePaymentIntentId)
       if (refunded === 'refunded') {
@@ -476,8 +544,12 @@ export const reconcileStripeSession = async (
 
   // R5-01 - an already-refunded intent still verifies as succeeded;
   // its charge says otherwise. Never finalise refunded money.
-  if (await isChargeRefunded(stripeAPI, verifiedIntent)) {
-    return { outcome: 'not-paid', bookingId, detail: 'Payment intent was already refunded; support review is required' }
+  // R7-01 - a partial refund refunds its remainder here too (the final
+  // gate is the R7-01 trigger: a dashboard partial refund on a
+  // still-unfinalised Void hold); a full refund stays not-paid.
+  const finalGateOutcome = await partialRefundOutcome(stripeAPI, stripePaymentIntentId, bookingId, await getChargeRefundState(stripeAPI, verifiedIntent))
+  if (finalGateOutcome) {
+    return finalGateOutcome
   }
 
   return finalizeOrRefund(booking, 'stripe', stripePaymentIntentId, async () => {
@@ -514,7 +586,10 @@ export const reconcileStripeIntent = async (
       // R6-10 — same already-refunded check as the orphan-session
       // branch above (see the comment there): a redelivered event
       // after a mismatch refund must not 500 on a second refund.
-      if (await isChargeRefunded(stripeAPI, intent)) {
+      // R7-01 — only a FULL refund short-circuits here: a partial
+      // refund falls through to the create below, which refunds
+      // the remainder (no amount = remaining balance).
+      if ((await getChargeRefundState(stripeAPI, intent)) === 'full') {
         logger.info(`[checkoutReconciliation] Orphan succeeded intent ${intent.id} already refunded (booking ${metadataBookingId} not found)`)
         return { outcome: 'refunded', bookingId: metadataBookingId, detail: 'Booking expired; the payment was already refunded' }
       }
@@ -549,10 +624,12 @@ export const reconcileStripeIntent = async (
   const intentLinked = !booking.paymentIntentId || booking.paymentIntentId === intent.id
   if (!hasRealSnapshot(booking) || intent.metadata?.bookingId !== bookingId || !intentLinked) {
     // R5-01 fix-forward - an already-refunded intent still verifies
-    // as succeeded; its charge says otherwise. Never refund it twice:
-    // the re-sweep surfaces the booking as not-paid instead.
-    if (await isChargeRefunded(stripeAPI, intent)) {
-      return { outcome: 'not-paid', bookingId, detail: 'Payment intent was already refunded; support review is required' }
+    // as succeeded; its charge says otherwise. A fully-refunded
+    // intent returns not-paid (never refund it twice); a partially-
+    // refunded one refunds its remainder (R7-01).
+    const partialOutcome = await partialRefundOutcome(stripeAPI, intent.id, bookingId, await getChargeRefundState(stripeAPI, intent))
+    if (partialOutcome) {
+      return partialOutcome
     }
     const refunded = await refundSucceededIntent(stripeAPI, intent.id)
     if (refunded === 'refunded') {
@@ -568,10 +645,12 @@ export const reconcileStripeIntent = async (
   if (intent.currency.toUpperCase() !== financialSnapshot!.paymentCurrency.toUpperCase()
     || intent.amount_received !== expectedAmountCents) {
     // R5-01 fix-forward - an already-refunded intent still verifies
-    // as succeeded; its charge says otherwise. Never refund it twice:
-    // the re-sweep surfaces the booking as not-paid instead.
-    if (await isChargeRefunded(stripeAPI, intent)) {
-      return { outcome: 'not-paid', bookingId, detail: 'Payment intent was already refunded; support review is required' }
+    // as succeeded; its charge says otherwise. A fully-refunded
+    // intent returns not-paid (never refund it twice); a partially-
+    // refunded one refunds its remainder (R7-01).
+    const partialOutcome = await partialRefundOutcome(stripeAPI, intent.id, bookingId, await getChargeRefundState(stripeAPI, intent))
+    if (partialOutcome) {
+      return partialOutcome
     }
     const refunded = await refundSucceededIntent(stripeAPI, intent.id)
     if (refunded === 'refunded') {
@@ -585,8 +664,12 @@ export const reconcileStripeIntent = async (
 
   // R5-01 - an already-refunded intent still verifies as succeeded;
   // its charge says otherwise. Never finalise refunded money.
-  if (await isChargeRefunded(stripeAPI, intent)) {
-    return { outcome: 'not-paid', bookingId, detail: 'Payment intent was already refunded; support review is required' }
+  // R7-01 - a partial refund refunds its remainder here too (the final
+  // gate is the R7-01 trigger: a dashboard partial refund on a
+  // still-unfinalised Void hold); a full refund stays not-paid.
+  const finalGateOutcome = await partialRefundOutcome(stripeAPI, intent.id, bookingId, await getChargeRefundState(stripeAPI, intent))
+  if (finalGateOutcome) {
+    return finalGateOutcome
   }
 
   return finalizeOrRefund(booking, 'stripe', intent.id, async () => {
@@ -604,17 +687,73 @@ export const reconcileStripeIntent = async (
  * PARTIALLY_REFUNDED. (2) The purchase unit's `payments` carries a
  * `refunds` array with the refunded amounts. Any live refund (amount
  * > 0, not FAILED) counts.
+ *
+ * R7-01 - the refund state is tri-state now, not boolean: a FULL refund
+ * means nothing is left to return (the old `not-paid` answer stands),
+ * but a PARTIAL refund leaves a remainder with the provider. Option A
+ * (auto-refund): the remainder is refunded instead of falling through
+ * to TTL deletion unmentioned. A capture whose status still reads
+ * COMPLETED but whose refunds total the gross amount counts as FULL
+ * (the status lags the refund record).
  */
-const isPayPalCaptureRefunded = (payments?: {
+type PayPalRefundState = 'none' | 'partial' | 'full'
+
+type PayPalPaymentsLike = {
   captures?: Array<{ id?: string, status?: string, amount?: { currency_code?: string, value?: string } }>
   refunds?: Array<{ id?: string, status?: string, amount?: { currency_code?: string, value?: string } }>
-}): boolean => {
+}
+
+const getPayPalCaptureRefundState = (payments?: PayPalPaymentsLike): PayPalRefundState => {
   const capture = payments?.captures?.[0]
-  if (capture?.status === 'REFUNDED' || capture?.status === 'PARTIALLY_REFUNDED') {
-    return true
+  if (capture?.status === 'REFUNDED') {
+    return 'full'
+  }
+  if (capture?.status === 'PARTIALLY_REFUNDED') {
+    return 'partial'
   }
   const refunds = payments?.refunds || []
-  return refunds.some((refund) => refund?.status !== 'FAILED' && Number.parseFloat(refund?.amount?.value || '0') > 0)
+  const refundedTotal = refunds
+    .filter((refund) => refund?.status !== 'FAILED')
+    .reduce((sum, refund) => sum + Number.parseFloat(refund?.amount?.value || '0'), 0)
+  if (refundedTotal <= 0) {
+    return 'none'
+  }
+  const captureTotal = Number.parseFloat(capture?.amount?.value || '0')
+  if (captureTotal > 0 && refundedTotal >= captureTotal) {
+    return 'full'
+  }
+  return 'partial'
+}
+
+/**
+ * R7-01 Option A — resolve a detected PayPal refund state to the
+ * outcome the caller returns, or `null` when there is no refund at all
+ * (the caller continues its existing path). A partial refund refunds
+ * its remainder via `refundCompletedCapture` (which finds
+ * PARTIALLY_REFUNDED captures too); a failed remainder refund is
+ * `refund-failed`, so the sweeper stamps the hold, extends `expireAt`
+ * to the review window, and notifies. A full refund stays `not-paid`.
+ */
+const partialPayPalRefundOutcome = async (
+  paypal: { refundCapture: (captureId: string, requestId: string) => Promise<unknown> },
+  order: PayPalOrderLike,
+  bookingId: string,
+  state: PayPalRefundState,
+): Promise<CheckoutReconcileResult | null> => {
+  if (state === 'none') {
+    return null
+  }
+  if (state === 'full') {
+    return { outcome: 'not-paid', bookingId, detail: 'PayPal capture was refunded (partially or fully); support review is required' }
+  }
+  const remainder = await refundCompletedCapture(paypal, order)
+  if (remainder === 'refunded') {
+    return { outcome: 'refunded', bookingId, detail: 'PayPal capture was partially refunded; the remaining balance was refunded' }
+  }
+  if (remainder === 'failed') {
+    return { outcome: 'refund-failed', bookingId, detail: 'PayPal capture was partially refunded; the remaining balance refund requires support review' }
+  }
+  return { outcome: 'not-paid', bookingId, detail: 'PayPal capture was partially refunded but no refundable capture was found; support review is required' }
 }
 
 /**
@@ -712,11 +851,14 @@ export const reconcilePayPalOrder = async (
   // the authority — so only the capture status is checked here.)
   if (capture.status !== 'COMPLETED') {
     // R6-01 - a refunded capture is not a verification failure to
-    // refund: the money is already (partly) back. Return not-paid
-    // directly instead of asking refundCompletedCapture to refund a
-    // different still-completed capture, if one exists.
-    if (isPayPalCaptureRefunded(purchaseUnit?.payments)) {
-      return { outcome: 'not-paid', bookingId, detail: 'PayPal capture was refunded (partially or fully); support review is required' }
+    // refund: the money is already (partly) back. A fully-refunded
+    // capture returns not-paid directly; a partially-refunded one
+    // refunds its remainder (R7-01) instead of asking
+    // refundCompletedCapture to refund a different still-completed
+    // capture, if one exists.
+    const partialOutcome = await partialPayPalRefundOutcome(paypal, order, bookingId, getPayPalCaptureRefundState(purchaseUnit?.payments))
+    if (partialOutcome) {
+      return partialOutcome
     }
     const refunded = await refundCompletedCapture(paypal, order)
     if (refunded === 'refunded') {
@@ -743,8 +885,12 @@ export const reconcilePayPalOrder = async (
   // matches the snapshot but carries a refund (visible in the order's
   // `payments.refunds`, while the capture itself still reads
   // COMPLETED) must never finalise into full ledger legs.
-  if (isPayPalCaptureRefunded(purchaseUnit?.payments)) {
-    return { outcome: 'not-paid', bookingId, detail: 'PayPal capture was refunded (partially or fully); support review is required' }
+  // R7-01 - a partial refund refunds its remainder here too (the final
+  // gate is the R7-01 trigger: a dashboard partial refund on a
+  // still-unfinalised Void hold); a full refund stays not-paid.
+  const finalGateOutcome = await partialPayPalRefundOutcome(paypal, order, bookingId, getPayPalCaptureRefundState(purchaseUnit?.payments))
+  if (finalGateOutcome) {
+    return finalGateOutcome
   }
 
   return finalizeOrRefund(booking, 'paypal', order.id!, async () => {
