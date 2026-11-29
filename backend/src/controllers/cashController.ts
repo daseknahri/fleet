@@ -786,6 +786,15 @@ const buildJournal = async (req: Request) => {
   // Wave 2.6 — the journal's buckets come from the shared helper, the
   // same one close() uses (M8: deposit refunds now count).
   const buckets = computeSessionBalance(session.openingBalance, session.currency, filtered)
+  // R7-10 — expectedBalance is a point-in-time session figure
+  // (opening + ALL confirmed movements), not a period figure: under
+  // a date filter the filtered buckets would state opening + in-range
+  // movements as the session balance, disagreeing with close() and
+  // the Z-report. The row list and the period buckets stay filtered;
+  // only expectedBalance comes from the session's full movement set.
+  const fullBuckets = (from || to)
+    ? computeSessionBalance(session.openingBalance, session.currency, await CashMovement.find({ session: session._id }).lean())
+    : buckets
   const totals: bookcarsTypes.CashJournalTotals = {
     openingBalance: normalizeLedgerAmount(session.openingBalance, session.currency),
     income: buckets.income,
@@ -795,7 +804,7 @@ const buildJournal = async (req: Request) => {
     net: buckets.net,
     pendingIn: buckets.pendingIn,
     pendingOut: buckets.pendingOut,
-    expectedBalance: buckets.expectedBalance,
+    expectedBalance: fullBuckets.expectedBalance,
     currency: session.currency,
   }
   // C-7 reconciliation: posted cash payments of this agency with no

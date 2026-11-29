@@ -8,12 +8,14 @@ import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
 import ContractCharge from '../models/ContractCharge'
 import NotificationDelivery from '../models/NotificationDelivery'
+import User from '../models/User'
 import { LedgerError, confirmRentalPayment, getPurposeRemaining, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
+import { resolveVatRatePercent, vatAmountMinor } from '../utils/fiscal'
 import { METRIC_DICTIONARY_VERSION } from './reportController'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
@@ -1255,7 +1257,7 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       // their posted payments still count as collected, so `remaining`
       // can understate — accepted semantics.
       deletedAt: null,
-    }).select('_id price financialSnapshot').lean()
+    }).select('_id supplier price financialSnapshot').lean()
     const bookingIds = bookings.map((b) => b._id)
     // GA-PAR-22 (§2.5): `collected` is payment-driven and KEEPS the
     // trashed booking's posted payments; `contractAmount` comes from
@@ -1296,6 +1298,18 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       list.push({ currency: row._id.currency, total: Number(row.total || 0) })
       chargesByBooking.set(key, list)
     }
+    // R7-08 — one VAT-rate lookup per supplier in the set (mirror
+    // getClientBalances): the collections figures must agree with the
+    // receivables outstanding, which carries VAT on the rent leg.
+    const supplierIds = [...new Set(bookings.map((booking) => booking.supplier?.toString()).filter(Boolean))]
+    const vatRateBySupplier = new Map<string, number>()
+    if (supplierIds.length > 0) {
+      const suppliers = await User.find({ _id: { $in: supplierIds.map((id) => new mongoose.Types.ObjectId(id)) } })
+        .select('vatEnabled vatRate').lean()
+      for (const supplier of suppliers) {
+        vatRateBySupplier.set(supplier._id.toString(), resolveVatRatePercent(supplier))
+      }
+    }
     let contractAmount = 0
     let collected = 0
     let remaining = 0
@@ -1309,12 +1323,20 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       const amount = rentalTotal + approvedCharges
       const paid = Number(rentByBooking.get(booking._id.toString()) || 0)
       const chargeCredits = Number(chargeByBooking.get(booking._id.toString()) || 0)
-      contractAmount += amount
+      // R7-08 — the rent leg carries the supplier's VAT, exactly as
+      // contractReceivable/getClientBalances compute it (VAT on the
+      // rental total only, never on approved charges). Without it the
+      // collections figures understate the receivables outstanding by
+      // the VAT, and a fully-paid VAT-on book reads a collection rate
+      // above 100% (collected is TTC, contractAmount was HT).
+      const vatMinor = vatAmountMinor(rentalTotal, currency, vatRateBySupplier.get(booking.supplier?.toString() || '') || 0)
+      const amountMinor = toMinorUnits(amount, currency) + vatMinor
+      contractAmount += amountMinor / (10 ** exponent)
       collected += paid
       // Per-booking minor-unit clamp, exactly as contractReceivable
       // (Wave 2.4: minus posted Charge credits — a charge settled from
       // the kept deposit is paid, not remaining).
-      remaining += Math.max(0, toMinorUnits(amount, currency) - toMinorUnits(paid, currency) - toMinorUnits(chargeCredits, currency)) / (10 ** exponent)
+      remaining += Math.max(0, amountMinor - toMinorUnits(paid, currency) - toMinorUnits(chargeCredits, currency)) / (10 ** exponent)
     }
     // GA-PAR-22 (§2.5): the trashed bookings' posted rent stays in
     // `collected`. `remaining` is the live-only per-booking sum and

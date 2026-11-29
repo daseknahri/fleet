@@ -324,6 +324,29 @@ describe('F6 / W3 C-5 — server-side cash journal', () => {
     await closeSession(session._id, { countedClosingBalance: 525, closingNote: 'F6 C-5 csv' })
   })
 
+  it('R7-10 journal CSV with a mid-session `to` filter reports the full session expectedBalance', async () => {
+    const session = await openSession(500)
+    const today = new Date().toISOString().slice(0, 10)
+    const nowIso = new Date().toISOString()
+    const tomorrowIso = new Date(Date.now() + 86400000).toISOString()
+    // In-window movement (today) + a movement after the filter window
+    // (tomorrow). Both are dated on/after the session opening, so the
+    // movement validation accepts them.
+    expect((await addMovement(session._id, { direction: 'in', amount: 100, source: 'manual', note: 'R7-10 in-window', date: nowIso })).status).toBe(201)
+    expect((await addMovement(session._id, { direction: 'in', amount: 70, source: 'manual', note: 'R7-10 after-window', date: tomorrowIso })).status).toBe(201)
+    const csv = await get(ownerToken, `/api/cash/journal.csv?sessionId=${session._id}&to=${today}`)
+    expect(csv.status).toBe(200)
+    // The row list is filtered (only the in-window movement), and the
+    // period buckets stay filtered (income 100, not 170) — but the
+    // summary expectedBalance is the whole session: 500 + 100 + 70.
+    // Pre-fix it read 600 (opening + in-range movements only).
+    expect(csv.text).toContain('R7-10 in-window')
+    expect(csv.text).not.toContain('R7-10 after-window')
+    expect(csv.text).toContain(`"summary","income","100.00","${env.BASE_CURRENCY}"`)
+    expect(csv.text).toContain(`"summary","expectedBalance","670.00","${env.BASE_CURRENCY}"`)
+    await closeSession(session._id, { countedClosingBalance: 670, closingNote: 'R7-10 cleanup' })
+  })
+
   it('a cash payment posted with no open session is listed as unlinked in the next session journal', async () => {
     // No session is open here (afterEach closed the previous one).
     const current = await get(ownerToken, '/api/cash/sessions/current?account=cash')
