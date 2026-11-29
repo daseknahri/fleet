@@ -249,7 +249,7 @@ describe('GH-33 relink + reversal fallback', () => {
     expect(loggerWarnMock).toHaveBeenCalledWith(expect.stringContaining('[ledger.linkReversalCashMovement]'))
   })
 
-  test('linking the same payment twice is refused with 409', async () => {
+  test('linking the same payment to a different session is refused with 409', async () => {
     const { supplier, booking } = await makeAgency('twice')
     const payment = await postRent(booking._id, 100, bookcarsTypes.RentalPaymentMethod.Cash)
     const session = await openSession(supplier._id, bookcarsTypes.CashAccountType.Cash)
@@ -258,10 +258,15 @@ describe('GH-33 relink + reversal fallback', () => {
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ cashSessionId: session._id.toString() })
     expect(first.status).toBe(200)
+    // R7-03 — same-session now returns 200 (see the sequential tests
+    // below), so the 409 case names a different session. (A second open
+    // cash session for the same supplier cannot exist — unique partial
+    // index — so the other session is a valid but unlinked id; the
+    // existing-check fires before the session lookup.)
     const second = await request(app)
       .post(`/api/rental-payments/${payment._id.toString()}/link-cash-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
-      .send({ cashSessionId: session._id.toString() })
+      .send({ cashSessionId: new mongoose.Types.ObjectId().toString() })
     expect(second.status).toBe(409)
   })
 })
@@ -370,6 +375,44 @@ describe('R3-08 unlinked totals net + true count', () => {
     expect(first.status).toBe(200)
     expect(second.status).toBe(200)
     expect(first.body.movement).toBeDefined()
+    expect(second.body.movement).toBeDefined()
+    expect(second.body.movement._id).toBe(first.body.movement._id)
+    expect(await CashMovement.countDocuments({ rentalPayment: payment._id })).toBe(1)
+  })
+
+  // R7-03 — the losing ordering, forced deterministically: the second
+  // call's findOne necessarily runs after the first call's insert
+  // (sequential, same session). Pre-fix the second call 409d; now both
+  // 200 with the same movement and exactly one movement exists.
+  test('R7-03 rental sequential double-link, same session: both 200, same movement, one movement', async () => {
+    const { supplier, booking } = await makeAgency('r703-seq')
+    const payment = await postRent(booking._id, 500, bookcarsTypes.RentalPaymentMethod.Cash)
+    const session = await openSession(supplier._id, bookcarsTypes.CashAccountType.Cash)
+    const link = () => request(app)
+      .post(`/api/rental-payments/${payment._id.toString()}/link-cash-session`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ cashSessionId: session._id.toString() })
+    const first = await link()
+    expect(first.status).toBe(200)
+    const second = await link()
+    expect(second.status).toBe(200)
+    expect(second.body.movement).toBeDefined()
+    expect(second.body.movement._id).toBe(first.body.movement._id)
+    expect(await CashMovement.countDocuments({ rentalPayment: payment._id })).toBe(1)
+  })
+
+  test('R7-03 rental sequential double-link, bank, same session: both 200, same movement, one movement', async () => {
+    const { supplier, booking } = await makeAgency('r703-bank')
+    const payment = await postRent(booking._id, 500, bookcarsTypes.RentalPaymentMethod.BankTransfer)
+    const session = await openSession(supplier._id, bookcarsTypes.CashAccountType.Bank)
+    const link = () => request(app)
+      .post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ bankSessionId: session._id.toString() })
+    const first = await link()
+    expect(first.status).toBe(200)
+    const second = await link()
+    expect(second.status).toBe(200)
     expect(second.body.movement).toBeDefined()
     expect(second.body.movement._id).toBe(first.body.movement._id)
     expect(await CashMovement.countDocuments({ rentalPayment: payment._id })).toBe(1)

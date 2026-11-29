@@ -477,7 +477,12 @@ describe('W2 2.6 â€” journal = close formula, bank linkage, per-agency RIB'
     const session = await openSession(fixture.supplierToken, bookcarsTypes.CashAccountType.Bank, 0)
     const linked = await request(app).post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ bankSessionId: session._id })
     expect(linked.status).toBe(200)
-    const again = await request(app).post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ bankSessionId: session._id })
+    // R7-03 — same-session relink now returns 200 (the same link), so
+    // the 409 case names a different session (a second open bank
+    // session cannot exist — unique partial index — so the other
+    // session is a valid but unlinked id; the existing-check fires
+    // before the session lookup).
+    const again = await request(app).post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ bankSessionId: oid().toString() })
     expect(again.status).toBe(409)
     const stored = await RentalPayment.findById(payment._id).lean()
     expect(stored?.bankSession?.toString()).toBe(session._id)

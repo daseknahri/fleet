@@ -90,6 +90,7 @@ jest.unstable_mockModule('../src/utils/logger.js', () => ({
 let app: any
 let runCheckoutSweep: (now?: Date) => Promise<any>
 let reconcileOneVoidBooking: (booking: any, now?: Date, heldThisPass?: Set<string>) => Promise<any>
+let reconcilePayPalOrder: (order: any) => Promise<any>
 let ledger: any
 
 const oid = () => new mongoose.Types.ObjectId()
@@ -238,6 +239,7 @@ beforeAll(async () => {
   app = (await import('../src/app')).default
   runCheckoutSweep = (await import('../src/utils/checkoutSweeper')).runCheckoutSweep
   reconcileOneVoidBooking = (await import('../src/utils/checkoutSweeper')).reconcileOneVoidBooking
+  reconcilePayPalOrder = (await import('../src/utils/checkoutReconciliation')).reconcilePayPalOrder
   ledger = await import('../src/utils/ledger')
   await databaseHelper.connect(env.DB_URI, false, false)
 })
@@ -2336,5 +2338,49 @@ describe('R4-01 - sweeper defuses + notifies refund-failed and provider errors',
     const second = await runCheckoutSweep()
     expect(second.checked).toBe(0)
     expect(second.providerErrors).toBe(0)
+  })
+})
+
+describe('R7-09 — the PayPal orphan branch is guarded like the Stripe ones', () => {
+  // The orphan branch runs when reconcile sees a COMPLETED PayPal order
+  // whose booking is gone (TTL-deleted between selection and reconcile,
+  // or a redelivered event after a mismatch refund). It is reached here
+  // by calling reconcilePayPalOrder directly: the sweeper cannot select
+  // a deleted booking, so no sweeper path reaches it.
+  const orphanOrder = (refunds: Array<any>) => {
+    const captureId = `cap-r709-${rand()}`
+    return {
+      captureId,
+      order: {
+        id: `order-r709-${rand()}`,
+        status: 'COMPLETED',
+        purchase_units: [{
+          invoice_id: oid().toString(),
+          amount: { currency_code: 'MAD', value: '1250.00' },
+          payments: {
+            captures: [{ id: captureId, status: 'COMPLETED', amount: { currency_code: 'MAD', value: '1250.00' } }],
+            refunds,
+          },
+        }],
+      },
+    }
+  }
+
+  it('(a) a redelivered event after a mismatch refund reports refunded without a second refund call', async () => {
+    const { captureId, order } = orphanOrder([
+      { id: `ref-r709-${rand()}`, status: 'COMPLETED', amount: { currency_code: 'MAD', value: '1250.00' } },
+    ])
+    paypalRefundCapture.mockResolvedValue({})
+    const result = await reconcilePayPalOrder(order)
+    expect(result.outcome).toBe('refunded')
+    expect(paypalRefundCapture).not.toHaveBeenCalled()
+  })
+
+  it('(b) a dashboard refund landing between the check and the call is reported refunded, not thrown', async () => {
+    const { captureId, order } = orphanOrder([])
+    paypalRefundCapture.mockRejectedValue(new Error('Capture has already been refunded'))
+    const result = await reconcilePayPalOrder(order)
+    expect(result.outcome).toBe('refunded')
+    expect(paypalRefundCapture).toHaveBeenCalledWith(captureId, `bc-orphan-${captureId}`)
   })
 })

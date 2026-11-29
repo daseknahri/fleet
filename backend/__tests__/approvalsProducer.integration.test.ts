@@ -540,3 +540,108 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     })
   })
 })
+
+describe('R7-05 + R7-06 — approval-amount bypass and Void/Cancelled confirm guard', () => {
+  const fundBooking = async (label: string, rent: number) => {
+    const booking = await makeBooking(20000, label)
+    const funded = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: rent, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `r705-fund-${label}-${suffix}` })
+    expect(funded.status).toBe(201)
+    ids.payments.push(funded.body._id)
+    return booking
+  }
+  const openRefund = async (booking: any, amount: number, key: string) => {
+    const refund = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount, direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: `R7-05 ${key}`, idempotencyKey: key })
+    expect(refund.status).toBe(201)
+    expect(refund.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Pending)
+    ids.payments.push(refund.body._id)
+    return refund.body
+  }
+  const approveFor = async (paymentId: string) => {
+    const list = await listApprovals(tokenA)
+    const approval = list.find((row) => row.subject === paymentId && row.subjectType === 'rental-payment')
+    expect(approval).toBeTruthy()
+    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+      .send({ decision: 'approved', reason: 'R7-05 approve' })
+    expect(decided.status).toBe(200)
+    return approval
+  }
+
+  it('R7-05 (a) approve 10,000, edit the amount to 50,000, confirm refuses and opens a top-up', async () => {
+    const booking = await fundBooking('r705a', 20000)
+    const refund = await openRefund(booking, 10000, `r705-refund-a-${suffix}`)
+    await approveFor(refund._id)
+    // The pre-fix edit path (update() now refuses this — see (b)):
+    // simulate the edited amount directly, as the old code allowed.
+    await RentalPayment.updateOne({ _id: refund._id }, { $set: { amount: 50000 } })
+    const confirmed = await request(app).post(`/api/rental-payments/${refund._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    expect(confirmed.status).toBe(409)
+    expect(String(confirmed.text)).toContain('insufficient')
+    const list = await listApprovals(tokenA)
+    const topUp = list.find((row) => row.subject === refund._id && row.subjectType === 'rental-payment' && row.status === bookcarsTypes.ApprovalDecision.Pending)
+    expect(topUp).toBeTruthy()
+    expect(topUp.amount).toBe(50000)
+    const stored = await RentalPayment.findById(refund._id).lean()
+    expect(stored?.status).toBe(bookcarsTypes.RentalPaymentStatus.Pending)
+  })
+
+  it('R7-05 (b) editing the amount up while a request is pending or approved is refused; a decrease is allowed', async () => {
+    const booking = await fundBooking('r705b', 20000)
+    const refund = await openRefund(booking, 10000, `r705-refund-b-${suffix}`)
+    // Pending request: increase refused (the cap passes — 15,000 fits
+    // the 20,000 recorded — so the 409 is the approval guard, not the cap).
+    const upPending = await request(app).patch(`/api/rental-payments/${refund._id}`).set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ amount: 15000 })
+    expect(upPending.status).toBe(409)
+    // Approved request: increase still refused.
+    await approveFor(refund._id)
+    const upApproved = await request(app).patch(`/api/rental-payments/${refund._id}`).set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ amount: 15000 })
+    expect(upApproved.status).toBe(409)
+    // Decrease stays allowed, and the smaller refund then confirms
+    // without a gate (below threshold).
+    const down = await request(app).patch(`/api/rental-payments/${refund._id}`).set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ amount: 9000 })
+    expect(down.status).toBe(200)
+    expect(down.body.amount).toBe(9000)
+    const confirmed = await request(app).post(`/api/rental-payments/${refund._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+  })
+
+  it('R7-06 (a) confirming a pending entry on a Void booking is refused and the entry stays Pending', async () => {
+    const booking = await makeBooking(20000, 'r706-void')
+    const entry = await RentalPayment.create({
+      supplier: supplierA._id, booking: booking._id, date: new Date(), amount: 100,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent, direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source: bookcarsTypes.RentalPaymentSource.Manual, status: bookcarsTypes.RentalPaymentStatus.Pending,
+    })
+    ids.payments.push(entry._id)
+    // The pay-later hold expired: the sweeper voided the booking
+    // after the entry was recorded.
+    await Booking.updateOne({ _id: booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Void } })
+    const confirmed = await request(app).post(`/api/rental-payments/${entry._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    // BOOKING_NOT_FOUND, as postWithinSession maps it (controller: 404).
+    expect(confirmed.status).toBe(404)
+    const stored = await RentalPayment.findById(entry._id).lean()
+    expect(stored?.status).toBe(bookcarsTypes.RentalPaymentStatus.Pending)
+  })
+
+  it('R7-06 (b) same for a staff-cancelled booking', async () => {
+    const booking = await makeBooking(20000, 'r706-cancelled')
+    const entry = await RentalPayment.create({
+      supplier: supplierA._id, booking: booking._id, date: new Date(), amount: 100,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent, direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source: bookcarsTypes.RentalPaymentSource.Manual, status: bookcarsTypes.RentalPaymentStatus.Pending,
+    })
+    ids.payments.push(entry._id)
+    await Booking.updateOne({ _id: booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Cancelled } })
+    const confirmed = await request(app).post(`/api/rental-payments/${entry._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    expect(confirmed.status).toBe(404)
+    const stored = await RentalPayment.findById(entry._id).lean()
+    expect(stored?.status).toBe(bookcarsTypes.RentalPaymentStatus.Pending)
+  })
+})

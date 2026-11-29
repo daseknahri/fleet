@@ -518,7 +518,12 @@ describe('F6 / W3 C-7 — ledger cash payments link to their cash session', () =
     const linked = await post(ownerToken, `/api/rental-payments/${payment.body._id}/link-cash-session`, { cashSessionId: session._id })
     expect(linked.status).toBe(200)
     expect(linked.body.movement.session).toBe(session._id)
-    const again = await post(ownerToken, `/api/rental-payments/${payment.body._id}/link-cash-session`, { cashSessionId: session._id })
+    // R7-03 — same-session relink now returns 200 (the same link), so
+    // the 409 case names a different session (a second open cash
+    // session cannot exist — unique partial index — so the other
+    // session is a valid but unlinked id; the existing-check fires
+    // before the session lookup).
+    const again = await post(ownerToken, `/api/rental-payments/${payment.body._id}/link-cash-session`, { cashSessionId: new mongoose.Types.ObjectId().toString() })
     expect(again.status).toBe(409)
     const bankPayment = await createPayment({ booking: fresh._id.toString(), amount: 10, purpose: 'rent', method: 'bankTransfer' })
     expect(bankPayment.status).toBe(201)

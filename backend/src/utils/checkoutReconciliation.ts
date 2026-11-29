@@ -96,7 +96,12 @@ export interface CheckoutReconcileResult {
 const isAlreadyRefundedError = (err: unknown): boolean => {
   const code = (err as { code?: unknown })?.code
   const message = err instanceof Error ? err.message : String(err || '')
-  return code === 'charge_already_refunded' || /already refunded/i.test(message)
+  // R7-09 — the provider wording is "already BEEN refunded" (Stripe:
+  // "Charge ch_… has already been refunded"; PayPal: "Capture has
+  // already been refunded"), not the adjacent "already refunded" the
+  // old pattern required — so the old pattern never matched a real
+  // provider message, only the mocks. Match both forms.
+  return code === 'charge_already_refunded' || /already (been )?refunded/i.test(message)
 }
 
 /**
@@ -798,7 +803,27 @@ export const reconcilePayPalOrder = async (
       && order.status === 'COMPLETED'
       && orphanCapture?.status === 'COMPLETED'
       && orphanCapture.id) {
-      await paypal.refundCapture(orphanCapture.id, `bc-orphan-${orphanCapture.id}`)
+      // R7-09 — mirror the Stripe orphan branches (R6-10): a
+      // redelivered event after a mismatch refund must report
+      // `refunded`, not throw. A FULL refund short-circuits (nothing
+      // left to return); a PARTIAL refund falls through to the call
+      // below, which refunds the remainder (R7-01).
+      if (getPayPalCaptureRefundState(purchaseUnit?.payments) === 'full') {
+        logger.info(`[checkoutReconciliation] Orphan completed PayPal order ${order.id} already refunded (booking ${invoiceId} not found)`)
+        return { outcome: 'refunded', bookingId: invoiceId, detail: 'Booking expired; the payment was already refunded' }
+      }
+      try {
+        await paypal.refundCapture(orphanCapture.id, `bc-orphan-${orphanCapture.id}`)
+      } catch (err) {
+        // R7-09 — a dashboard refund landing between the check and
+        // the call raises already-refunded: same answer, no throw
+        // (no provider-error stamp, no +7d extension downstream).
+        if (isAlreadyRefundedError(err)) {
+          logger.info(`[checkoutReconciliation] Orphan completed PayPal order ${order.id} already refunded (booking ${invoiceId} not found)`)
+          return { outcome: 'refunded', bookingId: invoiceId, detail: 'Booking expired; the payment was already refunded' }
+        }
+        throw err
+      }
       logger.info(`[checkoutReconciliation] Orphan completed PayPal order ${order.id} refunded (booking ${invoiceId} not found)`)
       return { outcome: 'refunded', bookingId: invoiceId, detail: 'Booking expired; the payment was refunded' }
     }

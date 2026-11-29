@@ -610,8 +610,10 @@ existingQuery.session(session)
         logger.error(`[ledger.postWithinSession] Bank payment ${existing._id.toString()} replayed but could not be linked to a bank session`, err)
       }
       // GA5 - a replayed posting also repairs its invoice link.
+      // R7-04 — inside the transaction: pass the session so the
+      // recompute reads the uncommitted payment instead of 0.
       try {
-        await linkPostedRentPaymentToInvoice(existing)
+        await linkPostedRentPaymentToInvoice(existing, session)
       } catch (err) {
         logger.error(`[ledger.postWithinSession] Rent payment ${existing._id.toString()} replayed but could not be linked to the invoice`, err)
       }
@@ -695,8 +697,10 @@ existingQuery.session(session)
   // before, so ledger postings never reached the invoice).
   // Best-effort, as the drawer links above: the posting
   // already succeeded.
+  // R7-04 — inside the transaction: pass the session so the
+  // recompute reads the uncommitted payment instead of 0.
   try {
-    await linkPostedRentPaymentToInvoice(payment)
+    await linkPostedRentPaymentToInvoice(payment, session)
   } catch (err) {
     logger.error(`[ledger.postWithinSession] Rent payment ${payment._id.toString()} posted but could not be linked to the invoice`, err)
   }
@@ -748,7 +752,7 @@ export const confirmRentalPayment = async (input: {
     if (!payment || payment.status !== bookcarsTypes.RentalPaymentStatus.Pending) {
       throw new LedgerError('INVALID_CONFIRMATION', 'Only a pending payment entry can be confirmed')
     }
-    const booking = await Booking.findById(payment.booking).select('_id price car supplier financialSnapshot deletedAt')
+    const booking = await Booking.findById(payment.booking).select('_id price car supplier financialSnapshot deletedAt status')
     if (!booking) {
       throw new LedgerError('BOOKING_NOT_FOUND', 'Rental contract not found')
     }
@@ -756,6 +760,14 @@ export const confirmRentalPayment = async (input: {
     // confirmed into posted money — restore the booking first.
     if (booking.deletedAt) {
       throw new LedgerError('TRASHED', 'TRASHED: This booking is trashed and cannot be modified. Restore it first.')
+    }
+    // R7-06 — mirror postWithinSession: a pending entry on a Void or
+    // Cancelled booking must not confirm into Posted money (a pay-later
+    // hold that expired, or a booking staff cancelled, after the entry
+    // was recorded). The correction path is delete (Pending entries are
+    // deletable) or re-record against a live booking.
+    if ([bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled].includes(booking.status)) {
+      throw new LedgerError('BOOKING_NOT_FOUND', 'Rental contract not found')
     }
     const purpose = payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
     const currency = (payment.currency || env.BASE_CURRENCY).toUpperCase()
@@ -1033,6 +1045,22 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
  * @param {env.RentalPayment} original
  * @returns {Promise<string>} provider refund reference (refund id / capture id)
  */
+/**
+ * R7-07 — an already-refunded provider error is a successful refund,
+ * not a failure (mirrors checkoutReconciliation's R6-10 rule, kept
+ * local: ledger cannot import checkoutReconciliation without a cycle).
+ * Stripe raises `charge_already_refunded`, or a message saying the
+ * charge was already refunded; PayPal's already-refunded capture
+ * error carries the same wording. The provider wording is "already
+ * BEEN refunded" (see the R7-09 note in checkoutReconciliation) — the
+ * pattern matches both forms.
+ */
+const isAlreadyRefundedError = (err: unknown): boolean => {
+  const code = (err as { code?: unknown })?.code
+  const message = err instanceof Error ? err.message : String(err || '')
+  return code === 'charge_already_refunded' || /already (been )?refunded/i.test(message)
+}
+
 const refundProviderPayment = async (original: env.RentalPayment): Promise<string> => {
   if (!original.providerReference) {
     throw new LedgerError('INVALID_REVERSAL', 'Provider payment has no provider reference; refund it in the provider dashboard first')
@@ -1041,19 +1069,66 @@ const refundProviderPayment = async (original: env.RentalPayment): Promise<strin
   try {
     if (original.source === bookcarsTypes.RentalPaymentSource.Stripe) {
       const stripeAPI = (await import('../payment/stripe.js')).default
-      const refund = await stripeAPI.refunds.create(
-        { payment_intent: original.providerReference },
-        { idempotencyKey: refundKey },
-      )
-      return refund.id
+      // R7-07 — a provider payment already refunded in the dashboard
+      // (charge fully refunded) is a successful refund, not a
+      // REFUND_FAILED: the money is already back, and the ledger pair
+      // must still annul. A PARTIAL refund falls through to the
+      // create below, which refunds the remainder (no amount =
+      // remaining balance). A throwing charge/intent read falls
+      // through too — the create's own already-refunded handling
+      // covers it.
+      try {
+        const intent = await stripeAPI.paymentIntents.retrieve(original.providerReference)
+        const chargeId = typeof intent?.latest_charge === 'string' ? intent.latest_charge : intent?.latest_charge?.id
+        if (chargeId) {
+          const charge = await stripeAPI.charges.retrieve(chargeId)
+          const refunded = Number(charge?.amount_refunded || 0)
+          const total = Number(charge?.amount || 0)
+          // Full refund only: a partial refund falls through to the
+          // create below, which refunds the remainder.
+          if (charge?.refunded || (total > 0 && refunded >= total)) {
+            return `already-refunded:${chargeId}`
+          }
+        }
+      } catch (readErr) {
+        logger.warn(`[ledger.refundProviderPayment] Could not read the charge for ${original.providerReference}; attempting the refund`, readErr)
+      }
+      try {
+        const refund = await stripeAPI.refunds.create(
+          { payment_intent: original.providerReference },
+          { idempotencyKey: refundKey },
+        )
+        return refund.id
+      } catch (refundErr) {
+        if (isAlreadyRefundedError(refundErr)) {
+          return `already-refunded:${original.providerReference}`
+        }
+        throw refundErr
+      }
     }
     const paypal = await import('../payment/paypal.js')
     const order = await paypal.getOrder(original.providerReference)
-    const capture = order?.purchase_units?.[0]?.payments?.captures?.find((c: { status?: string, id?: string }) => c?.status === 'COMPLETED' && c?.id)
+    const payments = order?.purchase_units?.[0]?.payments
+    const captures = payments?.captures || []
+    // R7-07 — a PARTIALLY_REFUNDED capture is refundable too: the
+    // call below refunds its remainder. Only a fully REFUNDED capture
+    // short-circuits as already-refunded.
+    const capture = captures.find((c: { status?: string, id?: string }) => (c?.status === 'COMPLETED' || c?.status === 'PARTIALLY_REFUNDED') && c?.id)
     if (!capture) {
+      const refundedCapture = captures.find((c: { status?: string, id?: string }) => c?.status === 'REFUNDED' && c?.id)
+      if (refundedCapture) {
+        return `already-refunded:${refundedCapture.id}`
+      }
       throw new LedgerError('REFUND_FAILED', 'No completed PayPal capture found for this payment; refund it in the PayPal dashboard first')
     }
-    await paypal.refundCapture(capture.id, refundKey)
+    try {
+      await paypal.refundCapture(capture.id, refundKey)
+    } catch (refundErr) {
+      if (isAlreadyRefundedError(refundErr)) {
+        return `already-refunded:${capture.id}`
+      }
+      throw refundErr
+    }
     return capture.id
   } catch (err) {
     if (err instanceof LedgerError) {

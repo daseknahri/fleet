@@ -273,7 +273,7 @@ export const confirm = async (req: Request, res: Response) => {
       res.status(403).send('Counter agents cannot confirm payment entries')
       return
     }
-    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction amount currency supplier')
+    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction amount currency supplier booking')
     if (!payment) {
       res.sendStatus(404)
       return
@@ -297,6 +297,23 @@ export const confirm = async (req: Request, res: Response) => {
       }
       if (gate.status === bookcarsTypes.ApprovalDecision.Rejected) {
         res.status(409).send('Refund approval was rejected'); return
+      }
+      // R7-05 — the gate's status is not enough: the approval was for
+      // gate.amount, and the entry may have been edited up since
+      // (update() used to allow it). An Approved-but-insufficient
+      // gate refuses like R6-19's staff-cancel top-up: open a top-up
+      // request for the full current amount and refuse 409.
+      if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) < payment.amount) {
+        await produceApprovalRequest({
+          supplier: payment.supplier,
+          subjectType: 'rental-payment',
+          subject: payment._id.toString(),
+          amount: payment.amount,
+          currency: payment.currency,
+          requestedBy: user._id,
+          reason: `Manual refund ${payment.amount} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${payment.currency}, shortfall ${payment.amount - (gate.amount || 0)} ${payment.currency}`,
+        })
+        res.status(409).send(`Refund approval is insufficient: approved for ${gate.amount || 0} ${payment.currency} but the refund is ${payment.amount} ${payment.currency} — a top-up approval request has been opened.`); return
       }
     }
     const confirmed = await confirmRentalPayment({ paymentId: payment._id, actorId: user._id })
@@ -972,6 +989,17 @@ export const linkCashSession = async (req: Request, res: Response) => {
     }
     const existing = await CashMovement.findOne({ rentalPayment: payment._id }).select('_id session')
     if (existing) {
+      // R7-03 — a concurrent double-link: the loser's pre-check lands
+      // AFTER the winner's movement insert. When the existing movement
+      // is exactly the link this request asked for (same session),
+      // return it (200) instead of a spurious 409; the 409 stays for
+      // a movement linked to a DIFFERENT session.
+      if (existing.session?.toString() === sessionId) {
+        const movement = await CashMovement.findOne({ rentalPayment: payment._id })
+        await payment.populate(populatedPaths)
+        res.json({ payment, movement })
+        return
+      }
       res.status(409).send('This payment is already linked to a cash session')
       return
     }
@@ -1036,6 +1064,14 @@ export const linkBankSession = async (req: Request, res: Response) => {
     }
     const existing = await CashMovement.findOne({ rentalPayment: payment._id }).select('_id session')
     if (existing) {
+      // R7-03 — bank mirror of the cash fix above: same session means
+      // the same link, so return the existing movement (200).
+      if (existing.session?.toString() === sessionId) {
+        const movement = await CashMovement.findOne({ rentalPayment: payment._id })
+        await payment.populate(populatedPaths)
+        res.json({ payment, movement })
+        return
+      }
       res.status(409).send('This payment is already linked to a bank session')
       return
     }
@@ -1126,6 +1162,21 @@ export const update = async (req: Request, res: Response) => {
           : (purpose === bookcarsTypes.RentalPaymentPurpose.Deposit
             ? 'Edited amount exceeds the remaining refundable deposit allowance'
             : 'Edited amount exceeds the remaining rental balance'))
+        return
+      }
+    }
+    // R7-05 — an amount increase on a pending entry with a Pending or
+    // Approved approval request must not silently outgrow the
+    // approval: the approver decided on the old figure. Refuse it
+    // (ask for a new approval for the higher amount first).
+    // Decreases stay allowed (the approval still covers them), and
+    // entries with no request (below threshold, or never gated) are
+    // unaffected. The cap check above already ran.
+    if (amount !== undefined && amount > payment.amount
+      && payment.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
+      const gate = await findLatestApproval(payment.supplier, 'rental-payment', payment._id.toString())
+      if (gate && (gate.status === bookcarsTypes.ApprovalDecision.Pending || gate.status === bookcarsTypes.ApprovalDecision.Approved)) {
+        res.status(409).send('This refund has an approval request; its amount cannot be increased while the request is pending or approved. Ask for a new approval for the higher amount first.')
         return
       }
     }

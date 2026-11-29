@@ -120,11 +120,20 @@ type BookingLike = {
   status?: string
 }
 
-export const findActiveInvoice = async (bookingId: string | mongoose.Types.ObjectId, supplierId: string | mongoose.Types.ObjectId) => Invoice.findOne({
-  booking: bookingId,
-  supplier: supplierId,
-  status: { $ne: bookcarsTypes.InvoiceStatus.Voided },
-})
+// R7-04 — optional session: the in-transaction link must read the
+// invoice (and, via recompute, the payments) inside the caller's
+// transaction, or the link's recompute sees committed data only.
+export const findActiveInvoice = async (bookingId: string | mongoose.Types.ObjectId, supplierId: string | mongoose.Types.ObjectId, session?: mongoose.ClientSession) => {
+  const query = Invoice.findOne({
+    booking: bookingId,
+    supplier: supplierId,
+    status: { $ne: bookcarsTypes.InvoiceStatus.Voided },
+  })
+  if (session) {
+    query.session(session)
+  }
+  return query
+}
 
 export const createInvoiceForBooking = async (
   booking: BookingLike,

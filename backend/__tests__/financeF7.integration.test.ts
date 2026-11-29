@@ -607,6 +607,37 @@ describe('F7 / W3 B-5 - GA5: ledger postings reach the issued invoice', () => {
     expect(row.payments.map(String)).toContain(paid.body._id)
   })
 
+  it('R7-04 a rent payment posted after issue for the full total marks the invoice paid', async () => {
+    const booking = await makeBooking(utc('2026-12-27T10:00:00.000'), utc('2026-12-29T10:00:00.000'), 500, snapshot(500, 0))
+    const created = await post(ownerToken, '/api/invoices', { booking: booking._id.toString() })
+    expect(created.status).toBe(201)
+    const invoiceId = created.body._id as string
+    // The fixture supplier has 20% VAT, so the invoice total is 600
+    // on a 500 subtotal — posting 500 would stay 'partial'. The full
+    // total is what marks it 'paid'.
+    const total = created.body.total as number
+    expect(total).toBe(600)
+    invoiceIds.push(new mongoose.Types.ObjectId(invoiceId))
+    const issued = await post(ownerToken, `/api/invoices/${invoiceId}/issue`, {})
+    expect(issued.status).toBe(200)
+    const paid = await post(ownerToken, '/api/rental-payments', {
+      booking: booking._id.toString(), date: new Date().toISOString(), amount: total,
+      method: types.RentalPaymentMethod.Cash, purpose: types.RentalPaymentPurpose.Rent,
+      reference: 'R704-FULL', idempotencyKey: key('pay'),
+    })
+    expect(paid.status).toBe(201)
+    const listed = await get(ownerToken, '/api/invoices')
+    expect(listed.status).toBe(200)
+    const row = (listed.body as Array<any>).find((inv) => inv._id === invoiceId)
+    // R7-04 — under the production transaction path the link's
+    // recompute ran outside the session and paidAmount stayed 0.
+    // This test only discriminates with transactions on: run it
+    // under the plain-replset launcher, not the directConnection gate.
+    expect(row.paidAmount).toBe(total)
+    expect(row.paymentStatus).toBe('paid')
+    expect(row.payments.map(String)).toContain(paid.body._id)
+  })
+
   it('rent posted while the invoice is Draft joins it at issue time', async () => {
     const booking = await makeBooking(utc('2026-12-24T10:00:00.000'), utc('2026-12-26T10:00:00.000'), 500, snapshot(500, 0))
     const created = await post(ownerToken, '/api/invoices', { booking: booking._id.toString() })

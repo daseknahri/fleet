@@ -28,6 +28,8 @@ import { postRentalPayment, reverseRentalPayment } from '../src/utils/ledger'
 const stripeSessionRetrieve: any = jest.fn()
 const stripeIntentRetrieve: any = jest.fn()
 const stripeRefundCreate: any = jest.fn()
+// R7-07 — charge retrieve, for the already-refunded reversal check.
+const stripeChargeRetrieve: any = jest.fn()
 const paypalGetOrder: any = jest.fn()
 const paypalRefundCapture: any = jest.fn()
 const mailSendMock: any = jest.fn(async () => ({}))
@@ -37,6 +39,7 @@ jest.unstable_mockModule('../src/payment/stripe.js', () => ({
     checkout: { sessions: { retrieve: stripeSessionRetrieve } },
     paymentIntents: { retrieve: stripeIntentRetrieve },
     refunds: { create: stripeRefundCreate },
+    charges: { retrieve: stripeChargeRetrieve },
   },
 }))
 jest.unstable_mockModule('../src/payment/paypal.js', () => ({
@@ -672,5 +675,66 @@ describe('F1 fix-up — deposit leg is validated against its cap before any post
     // before this fix-up the rent leg posted, then the deposit leg threw
     // OVERPAYMENT, leaving a posted row on a Void booking.
     expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
+  })
+})
+
+describe('R7-07 — reversing a provider payment already refunded in the dashboard succeeds', () => {
+  const seedProviderPayment = async (label: string, source: bookcarsTypes.RentalPaymentSource, providerReference: string, amount = 500) => {
+    const fixture = await makeFixture(label, bookcarsTypes.CheckoutPaymentMode.Full, { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 })
+    const payment = await RentalPayment.create({
+      supplier: fixture.supplier._id, booking: fixture.booking._id,
+      date: new Date(), amount, currency: 'MAD',
+      method: bookcarsTypes.RentalPaymentMethod.Card,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+      direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source, status: bookcarsTypes.RentalPaymentStatus.Posted,
+      providerReference,
+    })
+    return { fixture, payment }
+  }
+
+  it('(a) Stripe: a charge already fully refunded reverses without a second provider refund', async () => {
+    const { payment } = await seedProviderPayment('r707-stripe-full', bookcarsTypes.RentalPaymentSource.Stripe, 'pi_r707_full')
+    stripeIntentRetrieve.mockResolvedValue({ id: 'pi_r707_full', status: 'succeeded', latest_charge: 'ch_r707_full' })
+    stripeChargeRetrieve.mockResolvedValue({ id: 'ch_r707_full', refunded: true, amount_refunded: 50000, amount: 50000 })
+    stripeRefundCreate.mockResolvedValue({ id: 're_r707_should_not_happen' })
+    const reversal = await reverseRentalPayment({ paymentId: payment._id, actorId: payment.supplier, idempotencyKey: `r707-rev-${rand()}` })
+    expect(reversal).toBeTruthy()
+    expect(stripeRefundCreate).not.toHaveBeenCalled()
+    expect(reversal.refundProviderReference).toBe('already-refunded:ch_r707_full')
+    const original = await RentalPayment.findById(payment._id).lean()
+    expect(original?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
+  })
+
+  it('(b) Stripe: a charge_already_refunded error from the refund call is a success, not REFUND_FAILED', async () => {
+    const { payment } = await seedProviderPayment('r707-stripe-race', bookcarsTypes.RentalPaymentSource.Stripe, 'pi_r707_race')
+    stripeIntentRetrieve.mockResolvedValue({ id: 'pi_r707_race', status: 'succeeded', latest_charge: 'ch_r707_race' })
+    stripeChargeRetrieve.mockResolvedValue({ id: 'ch_r707_race', refunded: false, amount_refunded: 0, amount: 50000 })
+    stripeRefundCreate.mockRejectedValue(Object.assign(new Error('Charge ch_r707_race has already been refunded'), { code: 'charge_already_refunded' }))
+    const reversal = await reverseRentalPayment({ paymentId: payment._id, actorId: payment.supplier, idempotencyKey: `r707-rev-${rand()}` })
+    expect(reversal).toBeTruthy()
+    expect(stripeRefundCreate).toHaveBeenCalled()
+    expect(reversal.refundProviderReference).toBe('already-refunded:pi_r707_race')
+    const original = await RentalPayment.findById(payment._id).lean()
+    expect(original?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
+  })
+
+  it('(c) PayPal: a REFUNDED capture reverses without a second provider refund', async () => {
+    const { fixture, payment } = await seedProviderPayment('r707-paypal', bookcarsTypes.RentalPaymentSource.PayPal, 'order-r707-paypal')
+    paypalGetOrder.mockResolvedValue({
+      id: 'order-r707-paypal', status: 'COMPLETED',
+      purchase_units: [{
+        invoice_id: fixture.booking._id.toString(),
+        amount: { currency_code: 'MAD', value: '500.00' },
+        payments: { captures: [{ id: 'cap-r707-paypal', status: 'REFUNDED', amount: { currency_code: 'MAD', value: '500.00' } }] },
+      }],
+    })
+    paypalRefundCapture.mockResolvedValue({})
+    const reversal = await reverseRentalPayment({ paymentId: payment._id, actorId: payment.supplier, idempotencyKey: `r707-rev-${rand()}` })
+    expect(reversal).toBeTruthy()
+    expect(paypalRefundCapture).not.toHaveBeenCalled()
+    expect(reversal.refundProviderReference).toBe('already-refunded:cap-r707-paypal')
+    const original = await RentalPayment.findById(payment._id).lean()
+    expect(original?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
   })
 })
