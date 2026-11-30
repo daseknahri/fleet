@@ -776,6 +776,8 @@ export interface BookingCancellationRecord {
   refundedRent: number
   /** Deposit actually reversed (0 unless the decision executed a refund). */
   refundedDeposit: number
+  /** Charge credits actually reversed (0 unless the decision executed a refund). */
+  refundedCharge: number
   /** Provider refund references returned by executed reversals, if any. */
   refundProviderReferences?: string[]
   refundedAt?: Date

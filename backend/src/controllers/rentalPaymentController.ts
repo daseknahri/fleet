@@ -8,12 +8,14 @@ import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
 import ContractCharge from '../models/ContractCharge'
 import NotificationDelivery from '../models/NotificationDelivery'
+import User from '../models/User'
 import { LedgerError, confirmRentalPayment, getPurposeRemaining, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
+import { resolveVatRatePercent, vatAmountMinor } from '../utils/fiscal'
 import { METRIC_DICTIONARY_VERSION } from './reportController'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
@@ -273,7 +275,7 @@ export const confirm = async (req: Request, res: Response) => {
       res.status(403).send('Counter agents cannot confirm payment entries')
       return
     }
-    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction amount currency supplier')
+    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction amount currency supplier booking')
     if (!payment) {
       res.sendStatus(404)
       return
@@ -297,6 +299,23 @@ export const confirm = async (req: Request, res: Response) => {
       }
       if (gate.status === bookcarsTypes.ApprovalDecision.Rejected) {
         res.status(409).send('Refund approval was rejected'); return
+      }
+      // R7-05 — the gate's status is not enough: the approval was for
+      // gate.amount, and the entry may have been edited up since
+      // (update() used to allow it). An Approved-but-insufficient
+      // gate refuses like R6-19's staff-cancel top-up: open a top-up
+      // request for the full current amount and refuse 409.
+      if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) < payment.amount) {
+        await produceApprovalRequest({
+          supplier: payment.supplier,
+          subjectType: 'rental-payment',
+          subject: payment._id.toString(),
+          amount: payment.amount,
+          currency: payment.currency,
+          requestedBy: user._id,
+          reason: `Manual refund ${payment.amount} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${payment.currency}, shortfall ${payment.amount - (gate.amount || 0)} ${payment.currency}`,
+        })
+        res.status(409).send(`Refund approval is insufficient: approved for ${gate.amount || 0} ${payment.currency} but the refund is ${payment.amount} ${payment.currency} — a top-up approval request has been opened.`); return
       }
     }
     const confirmed = await confirmRentalPayment({ paymentId: payment._id, actorId: user._id })
@@ -414,6 +433,11 @@ export type ReceivableAgeBucket = 'current' | '1-7' | '8-30' | '30+'
 // local extension keeps the backend compiling with no packages change.
 export interface ReceivableRow extends bookcarsTypes.OverdueReceivableRow {
   daysOverdue: number
+  // R7-29 — whole Casablanca wall days since confirmation (0 when
+  // never confirmed); the overdue endpoint's rows are the third site
+  // the pack's test reads (autoReminders + getConfirmedUnpaid are
+  // the two named sites).
+  daysSinceConfirmation: number
   paymentDueAt?: Date
   daysToPaymentDue: number | null
   depositHeld: number
@@ -542,6 +566,13 @@ export const overdue = async (req: Request, res: Response) => {
       const daysOverdue = receivable.overdue && dueAt
         ? Math.max(0, Math.floor((casablancaDayStart(now).getTime() - casablancaDayStart(dueAt).getTime()) / 86400000))
         : 0
+      // R7-29 — whole Casablanca wall days since confirmation, not
+      // 24h periods: same wall-day diff as daysOverdue above.
+      const confirmedAt = (booking as unknown as { confirmedAt?: Date | string | null }).confirmedAt
+        ? new Date((booking as unknown as { confirmedAt: Date | string }).confirmedAt) : undefined
+      const daysSinceConfirmation = confirmedAt
+        ? Math.max(0, Math.floor((casablancaDayStart(now).getTime() - casablancaDayStart(confirmedAt).getTime()) / 86400000))
+        : 0
       // §3.1 — TWO due dates, not one: the payment due date is the
       // hold deadline for a pay-later hold, the pickup day for an
       // unpaid booking whose pickup is still ahead, else the shared
@@ -568,6 +599,7 @@ export const overdue = async (req: Request, res: Response) => {
         overdue: receivable.overdue,
         currency: receivable.currency,
         daysOverdue,
+        daysSinceConfirmation,
         paymentDueAt,
         daysToPaymentDue,
         lastRemindedAt: reminders.lastRemindedAt,
@@ -972,6 +1004,17 @@ export const linkCashSession = async (req: Request, res: Response) => {
     }
     const existing = await CashMovement.findOne({ rentalPayment: payment._id }).select('_id session')
     if (existing) {
+      // R7-03 — a concurrent double-link: the loser's pre-check lands
+      // AFTER the winner's movement insert. When the existing movement
+      // is exactly the link this request asked for (same session),
+      // return it (200) instead of a spurious 409; the 409 stays for
+      // a movement linked to a DIFFERENT session.
+      if (existing.session?.toString() === sessionId) {
+        const movement = await CashMovement.findOne({ rentalPayment: payment._id })
+        await payment.populate(populatedPaths)
+        res.json({ payment, movement })
+        return
+      }
       res.status(409).send('This payment is already linked to a cash session')
       return
     }
@@ -1036,6 +1079,14 @@ export const linkBankSession = async (req: Request, res: Response) => {
     }
     const existing = await CashMovement.findOne({ rentalPayment: payment._id }).select('_id session')
     if (existing) {
+      // R7-03 — bank mirror of the cash fix above: same session means
+      // the same link, so return the existing movement (200).
+      if (existing.session?.toString() === sessionId) {
+        const movement = await CashMovement.findOne({ rentalPayment: payment._id })
+        await payment.populate(populatedPaths)
+        res.json({ payment, movement })
+        return
+      }
       res.status(409).send('This payment is already linked to a bank session')
       return
     }
@@ -1129,6 +1180,21 @@ export const update = async (req: Request, res: Response) => {
         return
       }
     }
+    // R7-05 — an amount increase on a pending entry with a Pending or
+    // Approved approval request must not silently outgrow the
+    // approval: the approver decided on the old figure. Refuse it
+    // (ask for a new approval for the higher amount first).
+    // Decreases stay allowed (the approval still covers them), and
+    // entries with no request (below threshold, or never gated) are
+    // unaffected. The cap check above already ran.
+    if (amount !== undefined && amount > payment.amount
+      && payment.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
+      const gate = await findLatestApproval(payment.supplier, 'rental-payment', payment._id.toString())
+      if (gate && (gate.status === bookcarsTypes.ApprovalDecision.Pending || gate.status === bookcarsTypes.ApprovalDecision.Approved)) {
+        res.status(409).send('This refund has an approval request; its amount cannot be increased while the request is pending or approved. Ask for a new approval for the higher amount first.')
+        return
+      }
+    }
     if (date !== undefined) {
       payment.date = date
     }
@@ -1204,7 +1270,7 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       // their posted payments still count as collected, so `remaining`
       // can understate — accepted semantics.
       deletedAt: null,
-    }).select('_id price financialSnapshot').lean()
+    }).select('_id supplier price financialSnapshot').lean()
     const bookingIds = bookings.map((b) => b._id)
     // GA-PAR-22 (§2.5): `collected` is payment-driven and KEEPS the
     // trashed booking's posted payments; `contractAmount` comes from
@@ -1245,6 +1311,18 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       list.push({ currency: row._id.currency, total: Number(row.total || 0) })
       chargesByBooking.set(key, list)
     }
+    // R7-08 — one VAT-rate lookup per supplier in the set (mirror
+    // getClientBalances): the collections figures must agree with the
+    // receivables outstanding, which carries VAT on the rent leg.
+    const supplierIds = [...new Set(bookings.map((booking) => booking.supplier?.toString()).filter(Boolean))]
+    const vatRateBySupplier = new Map<string, number>()
+    if (supplierIds.length > 0) {
+      const suppliers = await User.find({ _id: { $in: supplierIds.map((id) => new mongoose.Types.ObjectId(id)) } })
+        .select('vatEnabled vatRate').lean()
+      for (const supplier of suppliers) {
+        vatRateBySupplier.set(supplier._id.toString(), resolveVatRatePercent(supplier))
+      }
+    }
     let contractAmount = 0
     let collected = 0
     let remaining = 0
@@ -1258,12 +1336,20 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       const amount = rentalTotal + approvedCharges
       const paid = Number(rentByBooking.get(booking._id.toString()) || 0)
       const chargeCredits = Number(chargeByBooking.get(booking._id.toString()) || 0)
-      contractAmount += amount
+      // R7-08 — the rent leg carries the supplier's VAT, exactly as
+      // contractReceivable/getClientBalances compute it (VAT on the
+      // rental total only, never on approved charges). Without it the
+      // collections figures understate the receivables outstanding by
+      // the VAT, and a fully-paid VAT-on book reads a collection rate
+      // above 100% (collected is TTC, contractAmount was HT).
+      const vatMinor = vatAmountMinor(rentalTotal, currency, vatRateBySupplier.get(booking.supplier?.toString() || '') || 0)
+      const amountMinor = toMinorUnits(amount, currency) + vatMinor
+      contractAmount += amountMinor / (10 ** exponent)
       collected += paid
       // Per-booking minor-unit clamp, exactly as contractReceivable
       // (Wave 2.4: minus posted Charge credits — a charge settled from
       // the kept deposit is paid, not remaining).
-      remaining += Math.max(0, toMinorUnits(amount, currency) - toMinorUnits(paid, currency) - toMinorUnits(chargeCredits, currency)) / (10 ** exponent)
+      remaining += Math.max(0, amountMinor - toMinorUnits(paid, currency) - toMinorUnits(chargeCredits, currency)) / (10 ** exponent)
     }
     // GA-PAR-22 (§2.5): the trashed bookings' posted rent stays in
     // `collected`. `remaining` is the live-only per-booking sum and

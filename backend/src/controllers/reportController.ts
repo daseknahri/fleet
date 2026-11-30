@@ -118,6 +118,14 @@ import * as logger from '../utils/logger'
  *   per-booking remaining (each clamped at 0 per booking, as above) —
  *   it can therefore differ from contractAmount − collected when a
  *   booking is overpaid.
+ *   (R7-08: the collections figures carry the supplier's VAT on the
+ *   rent leg — contractAmount = rentalTotal + APPROVED charges + VAT,
+ *   remaining = the same minus posted rent and charge credits, exactly
+ *   as contractReceivable computes the receivables outstanding.
+ *   computePeriod's contractAmount below stays HT ('No VAT in
+ *   contractAmount') — the two differ by the VAT on VAT-on agencies
+ *   by design, and the collections/dashboard tie-out holds only where
+ *   no VAT applies.)
  * - Channel scope (builder + dashboard summary): every RentalPayment
  *   carries a `method`. Scope mapping: method `cash` → cash scope;
  *   methods `bankTransfer` and `card` → bank scope (card settles
@@ -494,8 +502,10 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
     // R2-B17 — minus posted Charge credits, exactly as
     // collectionsSummary (and contractReceivable) do. computePeriod's
     // contractAmount carries no VAT (dictionary: "No VAT in
-    // contractAmount"), so the credit subtracts from the same HT base
-    // the collections summary uses.
+    // contractAmount"), so the credit subtracts from the HT base.
+    // (R7-08: the collections summary is now VAT-inclusive — it no
+    // longer shares this HT base; the two agree only where no VAT
+    // applies.)
     const remaining = round(Math.max(0, contractAmount - collected - chargeCredits))
     const intersectDays = Math.max(0, Math.ceil((Math.min(to.getTime(), new Date(b.to).getTime()) - Math.max(from.getTime(), new Date(b.from).getTime())) / 86400000))
     return {

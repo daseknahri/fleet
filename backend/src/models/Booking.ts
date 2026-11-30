@@ -137,6 +137,9 @@ const bookingSchema = new Schema<env.Booking>(
       depositPaid: { type: Number, min: 0 },
       refundedRent: { type: Number, min: 0 },
       refundedDeposit: { type: Number, min: 0 },
+      // R7-25 — charge credits refunded on staff cancel (in neither
+      // rentPaid nor depositPaid).
+      refundedCharge: { type: Number, min: 0 },
       refundProviderReferences: [{ type: String }],
       refundedAt: { type: Date },
       requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },

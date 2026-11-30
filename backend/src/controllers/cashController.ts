@@ -434,8 +434,17 @@ export const createMovement = async (req: Request, res: Response) => {
     if (idempotencyKey) {
       const existing = await CashMovement.findOne({ idempotencyKey, supplier: supplierId, session: session._id })
       if (existing) {
- res.status(200).json(existing); return 
-}
+        // R7-23 — a replay must match the original movement exactly:
+        // a different amount, direction, source or date under the same
+        // key is a conflicting write, not a replay (same rule as the
+        // transfer replay check in transferWithinSession).
+        if (existing.amount !== amount || existing.direction !== direction || existing.source !== source || new Date(existing.date).getTime() !== date.getTime()) {
+          res.status(409).send('CASH_MOVEMENT_IDEMPOTENCY_MISMATCH: This idempotency key was already used for a different cash movement.')
+          return
+        }
+        res.status(200).json(existing)
+        return
+      }
     }
     // Owner decision 1.5: counter-agent entries are recorded pending and
     // do not count toward the session balance until confirmed.
@@ -786,6 +795,15 @@ const buildJournal = async (req: Request) => {
   // Wave 2.6 — the journal's buckets come from the shared helper, the
   // same one close() uses (M8: deposit refunds now count).
   const buckets = computeSessionBalance(session.openingBalance, session.currency, filtered)
+  // R7-10 — expectedBalance is a point-in-time session figure
+  // (opening + ALL confirmed movements), not a period figure: under
+  // a date filter the filtered buckets would state opening + in-range
+  // movements as the session balance, disagreeing with close() and
+  // the Z-report. The row list and the period buckets stay filtered;
+  // only expectedBalance comes from the session's full movement set.
+  const fullBuckets = (from || to)
+    ? computeSessionBalance(session.openingBalance, session.currency, await CashMovement.find({ session: session._id }).lean())
+    : buckets
   const totals: bookcarsTypes.CashJournalTotals = {
     openingBalance: normalizeLedgerAmount(session.openingBalance, session.currency),
     income: buckets.income,
@@ -795,7 +813,7 @@ const buildJournal = async (req: Request) => {
     net: buckets.net,
     pendingIn: buckets.pendingIn,
     pendingOut: buckets.pendingOut,
-    expectedBalance: buckets.expectedBalance,
+    expectedBalance: fullBuckets.expectedBalance,
     currency: session.currency,
   }
   // C-7 reconciliation: posted cash payments of this agency with no
@@ -986,6 +1004,9 @@ export const journalCsv = async (req: Request, res: Response) => {
       ['summary', 'pendingOut', t.pendingOut.toFixed(2), t.currency].map(escapeCsv).join(','),
       ['summary', 'expectedBalance', t.expectedBalance.toFixed(2), t.currency].map(escapeCsv).join(','),
       ['summary', 'unlinkedCashTotal', built.unlinkedCashTotal.toFixed(2), t.currency].map(escapeCsv).join(','),
+      // R7-26 — the unlinked-bank total was missing from the export
+      // while the unlinked-cash total was present.
+      ['summary', 'unlinkedBankTotal', built.unlinkedBankTotal.toFixed(2), t.currency].map(escapeCsv).join(','),
     ]
     res.type('text/csv')
       .set('Content-Disposition', `attachment; filename="gestion-auto-cash-journal-${built.session._id}.csv"`)

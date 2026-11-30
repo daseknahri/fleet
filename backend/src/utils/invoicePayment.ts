@@ -61,6 +61,11 @@ return sum
  * never linked to another live invoice. Best-effort by design: the
  * caller logs a failure and the ledger posting already succeeded.
  */
+// R7-04 — the optional session threads the caller's transaction
+// through the link (ledger.postWithinSession): without it the
+// recompute below reads committed data only, so a payment posted
+// inside the transaction is invisible and the invoice's paidAmount
+// computes as 0. Callers outside a transaction pass nothing.
 export const linkPostedRentPaymentToInvoice = async (payment: {
   _id: mongoose.Types.ObjectId | string
   booking: mongoose.Types.ObjectId | string
@@ -68,14 +73,14 @@ export const linkPostedRentPaymentToInvoice = async (payment: {
   purpose?: bookcarsTypes.RentalPaymentPurpose | null
   status?: string
   currency?: string
-}) => {
+}, session?: mongoose.ClientSession) => {
   if (payment.status !== bookcarsTypes.RentalPaymentStatus.Posted) {
     return null
   }
   if (payment.purpose && payment.purpose !== bookcarsTypes.RentalPaymentPurpose.Rent) {
     return null
   }
-  const invoice = await findActiveInvoice(payment.booking, payment.supplier)
+  const invoice = await findActiveInvoice(payment.booking, payment.supplier, session)
   if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Issued) {
     return null
   }
@@ -88,13 +93,13 @@ export const linkPostedRentPaymentToInvoice = async (payment: {
   }
   const paymentId = payment._id.toString()
   if ((invoice.payments || []).some((item) => item.toString() === paymentId)) {
-    return recomputeInvoicePayment(invoice._id)
+    return recomputeInvoicePayment(invoice._id, session)
   }
   const linkedElsewhere = await Invoice.findOne({ _id: { $ne: invoice._id }, payments: payment._id, status: { $ne: bookcarsTypes.InvoiceStatus.Voided } }).select('_id')
   if (linkedElsewhere) {
     return null
   }
   invoice.payments = [...(invoice.payments || []), payment._id as mongoose.Types.ObjectId]
-  await invoice.save()
-  return recomputeInvoicePayment(invoice._id)
+  await invoice.save(session ? { session } : undefined)
+  return recomputeInvoicePayment(invoice._id, session)
 }

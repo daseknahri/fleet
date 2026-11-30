@@ -127,6 +127,7 @@ type Row = {
   overdue: boolean
   currency: string
   daysOverdue: number
+  daysSinceConfirmation?: number
   paymentDueAt?: string
   daysToPaymentDue: number | null
   lastRemindedAt?: string
@@ -338,6 +339,34 @@ describe('GH-02 / Wave 3.1 — extended receivables endpoint', () => {
     const rows = res.body.rows as Row[]
     expect(rows).toHaveLength(1)
     expect(rows[0].booking._id).toBe(B.confirmed.toString())
+  })
+
+  it('R7-29 daysSinceConfirmation counts Casablanca wall days, not 24h periods', async () => {
+    // Confirmed 01:30 local Mon Jul 6 (00:30Z); read 00:30 local Tue
+    // Jul 7 (23:30Z Mon): one wall day, but only 23h — the
+    // millisecond count read 0. The clock is faked (Date only, same
+    // seam as the R6-34(b) test in gh08) because the endpoint reads
+    // the live clock.
+    const original = await Booking.findById(B.confirmed).lean()
+    const originalConfirmedAt = original?.confirmedAt ?? null
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'hrtime'] })
+    jest.setSystemTime(new Date('2026-07-06T23:30:00.000Z'))
+    try {
+      await Booking.updateOne({ _id: B.confirmed }, { $set: { confirmedAt: new Date('2026-07-06T00:30:00.000Z') } })
+      const res = await getOverdue('?filter=confirmed-unpaid')
+      expect(res.status).toBe(200)
+      const rows = res.body.rows as Row[]
+      expect(rows).toHaveLength(1)
+      expect(rows[0].booking._id).toBe(B.confirmed.toString())
+      expect(rows[0].daysSinceConfirmation).toBe(1)
+    } finally {
+      jest.useRealTimers()
+      if (originalConfirmedAt) {
+        await Booking.updateOne({ _id: B.confirmed }, { $set: { confirmedAt: originalConfirmedAt } })
+      } else {
+        await Booking.updateOne({ _id: B.confirmed }, { $unset: { confirmedAt: '' } })
+      }
+    }
   })
 
   it('filter=holds-expiring returns only holds expiring within 24h', async () => {

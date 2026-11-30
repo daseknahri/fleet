@@ -371,3 +371,113 @@ describe('R6-26 — Rent cap ignores Charge credits; VAT-inclusive Rent cap', ()
     expect(res.body.remaining).toBe(1200)
   })
 })
+
+describe('R7-08 — collections summary adds VAT', () => {
+  // Own VAT-on supplier (20%): the shared supplier above has no VAT,
+  // and flipping it would break the 2000/200 assertions. The
+  // collections endpoint scopes by the CALLER (getScope): an Admin
+  // token reads platform-wide (the `supplier` query param only names
+  // the agency for the access audit, it does not filter), so the
+  // admin call would also count the shared supplier's bookings. The
+  // VAT supplier's own token scopes to its agency only.
+  let vatSupplier: any
+  let vatSupplierToken: string
+  let vatCar: any
+  const vatBookingIds: mongoose.Types.ObjectId[] = []
+  const vatPaymentIds: mongoose.Types.ObjectId[] = []
+
+  const getVatCollections = () => request(app).get('/api/rental-payments/collections-summary')
+    .set(env.X_ACCESS_TOKEN, vatSupplierToken)
+
+  beforeAll(async () => {
+    vatSupplier = await User.create({
+      email: `r708-supplier-${rand()}@test.bookcars.ma`, fullName: 'R708 Supplier',
+      language: 'en', type: bookcarsTypes.UserType.Supplier, active: true, verified: true, blacklisted: false, payLater: true,
+      vatEnabled: true, vatRate: 20,
+    })
+    vatSupplierToken = await authHelper.encryptJWT({ id: vatSupplier._id.toString() })
+    vatCar = await Car.create({
+      name: 'R708 car', supplier: vatSupplier._id, minimumAge: 21,
+      locations: [location._id], dailyPrice: 100, deposit: 250, available: true,
+      type: bookcarsTypes.CarType.Diesel, gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true, seats: 5, doors: 4, fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: -1, cancellation: 0, amendments: 0, theftProtection: 0,
+      collisionDamageWaiver: 0, fullInsurance: 0, additionalDriver: 0,
+      range: bookcarsTypes.CarRange.Midi, multimedia: [], rating: 5, blockOnPay: true,
+    } as any)
+  })
+
+  afterAll(async () => {
+    await RentalPayment.deleteMany({ _id: { $in: vatPaymentIds } })
+    await Booking.deleteMany({ _id: { $in: vatBookingIds } })
+    await Car.deleteOne({ _id: vatCar._id })
+    await User.deleteOne({ _id: vatSupplier._id })
+  })
+
+  const makeVatBooking = async (price: number) => {
+    const booking = await Booking.create({
+      supplier: vatSupplier._id, car: vatCar._id, driver: driver._id,
+      pickupLocation: location._id, dropOffLocation: location._id,
+      from: at(-1), to: at(2),
+      status: bookcarsTypes.BookingStatus.Pending,
+      lifecycle: bookcarsTypes.ContractLifecycle.Draft,
+      price,
+      financialSnapshot: snapshot(price, 0),
+    } as any)
+    vatBookingIds.push(booking._id)
+    return booking
+  }
+  const postVatPayment = async (bookingId: mongoose.Types.ObjectId, amount: number) => {
+    const p = await RentalPayment.create({
+      supplier: vatSupplier._id, booking: bookingId, date: new Date(),
+      amount, currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent, direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source: bookcarsTypes.RentalPaymentSource.Manual,
+      status: bookcarsTypes.RentalPaymentStatus.Posted,
+    } as any)
+    vatPaymentIds.push(p._id)
+    return p
+  }
+
+  it('VAT-on supplier, rent 1,000 fully paid → contractAmount 1,200, remaining 0, rate 100', async () => {
+    // Rent 1,000 + 20% VAT = 1,200 owed; the customer pays 1,200.
+    // Pre-fix the contract counted 1,000 (HT) while collected counted
+    // the 1,200 actually paid — a 120% collection rate.
+    // The booking is removed afterwards so the second test reads only
+    // its own booking (both tests share this VAT supplier).
+    const booking = await makeVatBooking(1000)
+    try {
+      await postVatPayment(booking._id, 1200)
+      const res = await getVatCollections()
+      expect(res.status).toBe(200)
+      expect(res.body.contractAmount).toBe(1200)
+      expect(res.body.collected).toBe(1200)
+      expect(res.body.remaining).toBe(0)
+      expect(res.body.collectionRatePct).toBe(100)
+      expect(res.body.bookingsCount).toBe(1)
+    } finally {
+      await RentalPayment.deleteMany({ booking: booking._id })
+      await Booking.deleteOne({ _id: booking._id })
+    }
+  })
+
+  it('VAT-on supplier, rent 1,000 partially paid → remaining equals the receivables outstanding', async () => {
+    // Owed 1,200 (1,000 + 20% VAT), paid 500 → 700 outstanding — the
+    // same figure the receivables table reports (contractReceivable
+    // is VAT-inclusive). Pre-fix collections said 500 (HT remainder).
+    const booking = await makeVatBooking(1000)
+    try {
+      await postVatPayment(booking._id, 500)
+      const res = await getVatCollections()
+      expect(res.status).toBe(200)
+      expect(res.body.contractAmount).toBe(1200)
+      expect(res.body.collected).toBe(500)
+      expect(res.body.remaining).toBe(700)
+      expect(res.body.collectionRatePct).toBe(41.67)
+      expect(res.body.bookingsCount).toBe(1)
+    } finally {
+      await RentalPayment.deleteMany({ booking: booking._id })
+      await Booking.deleteOne({ _id: booking._id })
+    }
+  })
+})

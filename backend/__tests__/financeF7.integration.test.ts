@@ -10,6 +10,7 @@ import User from '../src/models/User'
 import Car from '../src/models/Car'
 import Booking from '../src/models/Booking'
 import RentalPayment from '../src/models/RentalPayment'
+import { getRecordedPurposeTotal } from '../src/utils/ledger'
 import ContractCharge from '../src/models/ContractCharge'
 import MaintenanceExpense from '../src/models/MaintenanceExpense'
 import MaintenanceExpensePayment from '../src/models/MaintenanceExpensePayment'
@@ -607,6 +608,37 @@ describe('F7 / W3 B-5 - GA5: ledger postings reach the issued invoice', () => {
     expect(row.payments.map(String)).toContain(paid.body._id)
   })
 
+  it('R7-04 a rent payment posted after issue for the full total marks the invoice paid', async () => {
+    const booking = await makeBooking(utc('2026-12-27T10:00:00.000'), utc('2026-12-29T10:00:00.000'), 500, snapshot(500, 0))
+    const created = await post(ownerToken, '/api/invoices', { booking: booking._id.toString() })
+    expect(created.status).toBe(201)
+    const invoiceId = created.body._id as string
+    // The fixture supplier has 20% VAT, so the invoice total is 600
+    // on a 500 subtotal — posting 500 would stay 'partial'. The full
+    // total is what marks it 'paid'.
+    const total = created.body.total as number
+    expect(total).toBe(600)
+    invoiceIds.push(new mongoose.Types.ObjectId(invoiceId))
+    const issued = await post(ownerToken, `/api/invoices/${invoiceId}/issue`, {})
+    expect(issued.status).toBe(200)
+    const paid = await post(ownerToken, '/api/rental-payments', {
+      booking: booking._id.toString(), date: new Date().toISOString(), amount: total,
+      method: types.RentalPaymentMethod.Cash, purpose: types.RentalPaymentPurpose.Rent,
+      reference: 'R704-FULL', idempotencyKey: key('pay'),
+    })
+    expect(paid.status).toBe(201)
+    const listed = await get(ownerToken, '/api/invoices')
+    expect(listed.status).toBe(200)
+    const row = (listed.body as Array<any>).find((inv) => inv._id === invoiceId)
+    // R7-04 — under the production transaction path the link's
+    // recompute ran outside the session and paidAmount stayed 0.
+    // This test only discriminates with transactions on: run it
+    // under the plain-replset launcher, not the directConnection gate.
+    expect(row.paidAmount).toBe(total)
+    expect(row.paymentStatus).toBe('paid')
+    expect(row.payments.map(String)).toContain(paid.body._id)
+  })
+
   it('rent posted while the invoice is Draft joins it at issue time', async () => {
     const booking = await makeBooking(utc('2026-12-24T10:00:00.000'), utc('2026-12-26T10:00:00.000'), 500, snapshot(500, 0))
     const created = await post(ownerToken, '/api/invoices', { booking: booking._id.toString() })
@@ -870,5 +902,30 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
     expect(confirmed?.status).toBe(types.BookingStatus.Paid)
     expect(confirmed?.expireAt).toBeFalsy()
     await RentalPayment.deleteOne({ _id: payment.body._id })
+  })
+})
+
+describe('R7-22 — recorded-purpose totals count a legacy null-status row', () => {
+  it('a Posted row with status explicitly null counts toward the purpose total', async () => {
+    const booking = await makeBooking(utc('2026-11-11T10:00:00.000'), utc('2026-11-13T10:00:00.000'), 700, snapshot(700, 0))
+    await makePostedRent(booking, 100, utc('2026-11-10T12:00:00.000'))
+    // Legacy row: Posted, but status stored as an explicit null (not
+    // a missing field) — the old postedMatch missed it and the total
+    // read 100.
+    // Mongoose validation rejects an explicit null status (the path
+    // is required), so the legacy row goes in through the driver: a
+    // real pre-status row stored status null, and the production
+    // `{ status: null }` match counts both null and missing.
+    const legacy = await RentalPayment.collection.insertOne({
+      supplier: supplier._id, booking: booking._id, date: utc('2026-11-10T12:00:00.000'), amount: 50,
+      currency: env.BASE_CURRENCY, method: types.RentalPaymentMethod.Cash,
+      purpose: types.RentalPaymentPurpose.Rent, direction: types.RentalPaymentDirection.Credit,
+      source: types.RentalPaymentSource.Manual, status: null,
+      idempotencyKey: key('pay'),
+    } as any)
+    ids.push(legacy.insertedId)
+    // A Reversed row must not count.
+    await makePostedRent(booking, 1000, utc('2026-11-10T12:00:00.000'), types.RentalPaymentStatus.Reversed)
+    expect(await getRecordedPurposeTotal(booking._id, types.RentalPaymentPurpose.Rent)).toBe(150)
   })
 })

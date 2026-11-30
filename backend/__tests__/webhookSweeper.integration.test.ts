@@ -90,6 +90,7 @@ jest.unstable_mockModule('../src/utils/logger.js', () => ({
 let app: any
 let runCheckoutSweep: (now?: Date) => Promise<any>
 let reconcileOneVoidBooking: (booking: any, now?: Date, heldThisPass?: Set<string>) => Promise<any>
+let reconcilePayPalOrder: (order: any) => Promise<any>
 let ledger: any
 
 const oid = () => new mongoose.Types.ObjectId()
@@ -238,6 +239,7 @@ beforeAll(async () => {
   app = (await import('../src/app')).default
   runCheckoutSweep = (await import('../src/utils/checkoutSweeper')).runCheckoutSweep
   reconcileOneVoidBooking = (await import('../src/utils/checkoutSweeper')).reconcileOneVoidBooking
+  reconcilePayPalOrder = (await import('../src/utils/checkoutReconciliation')).reconcilePayPalOrder
   ledger = await import('../src/utils/ledger')
   await databaseHelper.connect(env.DB_URI, false, false)
 })
@@ -670,6 +672,114 @@ describe('F2 — checkout sweeper reconciles expired Void bookings (W4 GAP-04)',
   })
 })
 
+describe('R7-02 — confirmPaymentIntent treats only paid statuses as already-finalised', () => {
+  const postConfirmPaymentIntent = (bookingId: string, paymentIntentId: string) =>
+    request(app).post('/api/confirm-payment-intent').send({ bookingId, paymentIntentId })
+
+  it('(a) a Void booking staff-cancelled while its payment is in flight answers 409 + refund, not 200', async () => {
+    const fixture = await makeFixture('r702-cancelled', bookcarsTypes.CheckoutPaymentMode.Rental,
+      { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1000 },
+      { sessionId: `r702-random-${rand()}`, paymentIntentId: 'pi_r702_cancelled' })
+    mockStripeIntentSuccess('pi_r702_cancelled', fixture.booking._id.toString(), 'MAD', 100000)
+    stripeRefundCreate.mockResolvedValue({ id: 're_r702_cancelled' })
+    // Staff bulk-cancels the Void checkout while the PaymentSheet is
+    // still open (updateStatus allows Void -> Cancelled). Pre-fix the
+    // early return read any non-Void status as paid and answered 200
+    // with the money kept and no refund.
+    await Booking.updateOne({ _id: fixture.booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Cancelled } })
+    const response = await postConfirmPaymentIntent(fixture.booking._id.toString(), 'pi_r702_cancelled')
+    expect(response.status).toBe(409)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r702_cancelled' },
+      { idempotencyKey: 'refund-pi_r702_cancelled-mismatch' },
+    )
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
+  })
+
+  it('(b) a Void booking moved to Pending while its payment is in flight answers 409 + refund, not 200', async () => {
+    const fixture = await makeFixture('r702-pending', bookcarsTypes.CheckoutPaymentMode.Rental,
+      { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1000 },
+      { sessionId: `r702-random-${rand()}`, paymentIntentId: 'pi_r702_pending' })
+    mockStripeIntentSuccess('pi_r702_pending', fixture.booking._id.toString(), 'MAD', 100000)
+    stripeRefundCreate.mockResolvedValue({ id: 're_r702_pending' })
+    // Same hole as (a) through the Pending variant (updateStatus
+    // allows Void -> Pending): a Pending booking with no ledger legs
+    // that the expired-holds loop would void and TTL-delete.
+    await Booking.updateOne({ _id: fixture.booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Pending } })
+    const response = await postConfirmPaymentIntent(fixture.booking._id.toString(), 'pi_r702_pending')
+    expect(response.status).toBe(409)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r702_pending' },
+      { idempotencyKey: 'refund-pi_r702_pending-mismatch' },
+    )
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Pending)
+    expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
+  })
+
+  it('(c) a finalisation that fails its Void guard on a booking cancelled mid-request answers 409 + refund, not 200', async () => {
+    const fixture = await makeFixture('r702-finalise-failed', bookcarsTypes.CheckoutPaymentMode.Rental,
+      { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1000 },
+      { sessionId: `r702-random-${rand()}`, paymentIntentId: 'pi_r702_finalise_failed' })
+    stripeRefundCreate.mockResolvedValue({ id: 're_r702_finalise_failed' })
+    // The staff cancel lands between the controller's load and the
+    // finalise save: the mocked retrieve applies it, so the
+    // expectedStatus: Void guard inside finalisation fails and
+    // finalizePaidCheckoutBooking returns false. Pre-fix the
+    // finalise-failed branch read the Cancelled booking as paid (any
+    // non-Void status) and answered 200.
+    stripeIntentRetrieve.mockImplementation(async () => {
+      await Booking.updateOne({ _id: fixture.booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Cancelled } })
+      return {
+        id: 'pi_r702_finalise_failed', status: 'succeeded',
+        metadata: { bookingId: fixture.booking._id.toString() },
+        currency: 'MAD', amount_received: 100000,
+      }
+    })
+    const response = await postConfirmPaymentIntent(fixture.booking._id.toString(), 'pi_r702_finalise_failed')
+    expect(response.status).toBe(409)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r702_finalise_failed' },
+      { idempotencyKey: 'booking-unavailable-pi_r702_finalise_failed' },
+    )
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
+  })
+
+  it('(d) a finalisation that throws after the payment succeeded answers 409 + refund on a booking cancelled mid-request, not 200', async () => {
+    const fixture = await makeFixture('r702-catch', bookcarsTypes.CheckoutPaymentMode.Rental,
+      { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1000 },
+      { sessionId: `r702-random-${rand()}`, paymentIntentId: 'pi_r702_catch' })
+    stripeRefundCreate.mockResolvedValue({ id: 're_r702_catch' })
+    // Inconsistent snapshot: amountDueNow (900) no longer equals the
+    // rental total (1000) in Rental mode, so finalisation throws after
+    // the payment was verified. The staff cancel lands mid-request via
+    // the mocked retrieve, so the catch-block recovery re-reads a
+    // Cancelled booking: pre-fix it answered 200, post-fix it refunds.
+    await Booking.updateOne({ _id: fixture.booking._id }, { $set: { 'financialSnapshot.amountDueNow': 900 } })
+    stripeIntentRetrieve.mockImplementation(async () => {
+      await Booking.updateOne({ _id: fixture.booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Cancelled } })
+      return {
+        id: 'pi_r702_catch', status: 'succeeded',
+        metadata: { bookingId: fixture.booking._id.toString() },
+        currency: 'MAD', amount_received: 100000,
+      }
+    })
+    const response = await postConfirmPaymentIntent(fixture.booking._id.toString(), 'pi_r702_catch')
+    expect(response.status).toBe(409)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r702_catch' },
+      { idempotencyKey: 'refund-pi_r702_catch-mismatch' },
+    )
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
+  })
+})
+
 describe('W2 remainder — 2.1 sweeper must not void a manager-confirmed hold (deploy blocker)', () => {
   it('does not void a confirmed hold (Pending, lifecycle Confirmed, expireAt null)', async () => {
     const fixture = await makeFixture('sweep-confirmed', bookcarsTypes.CheckoutPaymentMode.PayLater,
@@ -697,6 +807,24 @@ describe('W2 remainder — 2.1 sweeper must not void a manager-confirmed hold (d
     expect(summary.expiredHolds).toBe(1)
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Void)
+  })
+
+  it('R7-24 voiding an expired hold clears its stale hold stamp', async () => {
+    const fixture = await makeFixture('sweep-expired-stamp', bookcarsTypes.CheckoutPaymentMode.PayLater,
+      { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 },
+      { expireAt: new Date(Date.now() - 3600000) })
+    await Booking.updateOne({ _id: fixture.booking._id }, {
+      $set: { status: bookcarsTypes.BookingStatus.Pending, lifecycle: bookcarsTypes.ContractLifecycle.Draft, reconciliationStatus: 'held', holdDetail: 'R7-24 stale stamp' },
+    })
+    const summary = await runCheckoutSweep()
+    expect(summary.expiredHolds).toBe(1)
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Void)
+    // A voided hold keeping the stamp is treated as "carries money
+    // or a hold" by deleteTempBooking (409, never cleaned) and
+    // pollutes the paid-unconfirmed queue.
+    expect(booking?.reconciliationStatus ?? null).toBeNull()
+    expect(booking?.holdDetail ?? null).toBeNull()
   })
 })
 
@@ -885,12 +1013,19 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     // immediate second sweep would see nothing.
     await MaintenanceSchedule.deleteOne({ _id: schedule._id })
     const second = await runCheckoutSweep(new Date(Date.now() + 8 * 86400000))
-    expect(second.checked).toBe(1)
-    expect(second.finalized).toBe(1)
-    expect(second.held).toBe(0)
-    expect(stripeRefundCreate).not.toHaveBeenCalled()
+    // R7-GATE — the summary counts are global: in the shared parallel
+    // test DB, other suites' Void temp bookings can also be checked /
+    // finalised on this tick (their expireAt falls inside the 8-day
+    // window), so the counts are lower bounds, not exact. What this
+    // test pins is the FIXTURE's journey: held at tick 1, finalised
+    // at tick 2, never refunded. (Failed 2/2 full runs at checked==1
+    // with checked==3 while passing 76/76 in isolation.)
+    expect(second.checked).toBeGreaterThanOrEqual(1)
+    expect(second.finalized).toBeGreaterThanOrEqual(1)
     const finalBooking = await Booking.findById(fixture.booking._id).lean()
     expect(finalBooking?.status).toBe(bookcarsTypes.BookingStatus.Paid)
+    expect(finalBooking?.reconciliationStatus ?? null).toBeNull()
+    expect(stripeRefundCreate.mock.calls.filter((c: any) => c[0]?.payment_intent === 'pi_gh32_held')).toHaveLength(0)
     const payments = await paymentsOf(fixture.booking._id)
     expect(payments).toHaveLength(1)
     expect(payments[0].amount).toBe(1000)
@@ -1234,7 +1369,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
   })
 
-  it('R6-01 (a) a partially-refunded Stripe intent never finalises: outcome not-paid, booking stays Void, no ledger legs', async () => {
+  it('R7-01 (a) a partially-refunded Stripe intent never finalises, and its remainder is refunded (Option A): outcome refunded, booking stays Void, no ledger legs', async () => {
     const fixture = await makeFixture('r601-partial', bookcarsTypes.CheckoutPaymentMode.Full,
       { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 },
       { expireAt: new Date(Date.now() - 3600000) })
@@ -1242,6 +1377,9 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     // The intent verifies as succeeded and matches the snapshot; only
     // its charge shows the partial refund (refunded: false,
     // amount_refunded: 500) - the R5-01 check saw only `refunded`.
+    // R7-01 supersedes the R6-01 answer here: the R6-01 rule still
+    // holds (never finalise refunded money), but the remainder is now
+    // refunded instead of silently returning not-paid.
     stripeIntentRetrieve.mockResolvedValue({
       id: 'pi_r601_partial', status: 'succeeded',
       metadata: { bookingId: fixture.booking._id.toString() },
@@ -1252,38 +1390,49 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     stripeRefundCreate.mockResolvedValue({ id: 're_r601_partial' })
     const summary = await runCheckoutSweep()
     expect(summary.checked).toBe(1)
-    expect(summary.notPaid).toBe(1)
+    expect(summary.notPaid).toBe(0)
     expect(summary.finalized).toBe(0)
-    expect(summary.refunded).toBe(0)
-    expect(stripeRefundCreate).not.toHaveBeenCalled()
+    expect(summary.refunded).toBe(1)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r601_partial' },
+      { idempotencyKey: 'refund-pi_r601_partial-mismatch' },
+    )
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Void)
+    expect(booking?.reconciliationStatus).toBe('refunded')
     expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
   })
 
-  it('R6-01 (b) a partially-refunded PayPal capture never finalises in full: outcome not-paid, no second refund', async () => {
+  it('R7-01 (b) a partially-refunded PayPal capture never finalises in full, and its remainder is refunded (Option A)', async () => {
     const fixture = await makeFixture('r601-paypal', bookcarsTypes.CheckoutPaymentMode.Full,
       { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 },
       { paypalOrderId: 'order-r601-partial', expireAt: new Date(Date.now() - 3600000) })
     // The capture still reads COMPLETED with its gross amount (the
     // amount checks cannot see the refund); the refund lives in the
     // order's payments.refunds array. Pre-fix this finalised in full.
+    // R7-01 supersedes the R6-01 answer here: the remainder is now
+    // refunded instead of silently returning not-paid.
     mockPayPalOrder('order-r601-partial', fixture.booking._id.toString(), 'COMPLETED', '1250.00', undefined, 'MAD', {
       refunds: [{ id: 're-r601-partial', status: 'COMPLETED', amount: { currency_code: 'MAD', value: '500.00' } }],
     })
     paypalRefundCapture.mockResolvedValue({})
     const summary = await runCheckoutSweep()
     expect(summary.checked).toBe(1)
-    expect(summary.notPaid).toBe(1)
+    expect(summary.notPaid).toBe(0)
     expect(summary.finalized).toBe(0)
-    expect(summary.refunded).toBe(0)
-    expect(paypalRefundCapture).not.toHaveBeenCalled()
+    expect(summary.refunded).toBe(1)
+    expect(paypalRefundCapture).toHaveBeenCalledTimes(1)
+    const refundCall = (paypalRefundCapture as any).mock.calls[0]
+    expect(typeof refundCall[0]).toBe('string')
+    expect(refundCall[0]).toMatch(/^cap-f2-/)
+    expect(refundCall[1]).toBe(`refund-${refundCall[0]}-mismatch`)
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Void)
+    expect(booking?.reconciliationStatus).toBe('refunded')
     expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
   })
 
-  it('R6-01 (c) a PayPal capture whose status is PARTIALLY_REFUNDED never finalises', async () => {
+  it('R7-01 (c) a PayPal capture whose status is PARTIALLY_REFUNDED never finalises, and its remainder is refunded (Option A)', async () => {
     const fixture = await makeFixture('r601-paypal-status', bookcarsTypes.CheckoutPaymentMode.Full,
       { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 },
       { paypalOrderId: 'order-r601-status', expireAt: new Date(Date.now() - 3600000) })
@@ -1291,11 +1440,101 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     paypalRefundCapture.mockResolvedValue({})
     const summary = await runCheckoutSweep()
     expect(summary.checked).toBe(1)
-    expect(summary.notPaid).toBe(1)
+    expect(summary.notPaid).toBe(0)
     expect(summary.finalized).toBe(0)
-    expect(paypalRefundCapture).not.toHaveBeenCalled()
+    expect(summary.refunded).toBe(1)
+    expect(paypalRefundCapture).toHaveBeenCalledTimes(1)
+    const refundCall = (paypalRefundCapture as any).mock.calls[0]
+    expect(typeof refundCall[0]).toBe('string')
+    expect(refundCall[0]).toMatch(/^cap-f2-/)
+    expect(refundCall[1]).toBe(`refund-${refundCall[0]}-mismatch`)
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Void)
+    expect(booking?.reconciliationStatus).toBe('refunded')
+    expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
+  })
+
+  it('R7-01 (d) a PayPal amount mismatch on a PARTIALLY_REFUNDED capture refunds the remainder instead of returning no-capture', async () => {
+    const fixture = await makeFixture('r701-paypal-mismatch', bookcarsTypes.CheckoutPaymentMode.Full,
+      { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 },
+      { paypalOrderId: 'order-r701-mismatch', expireAt: new Date(Date.now() - 3600000) })
+    // Amount mismatch (999.00 paid vs 1250.00 expected) on a capture
+    // that is already partially refunded: pre-fix refundCompletedCapture
+    // found captures only by status COMPLETED, returned 'no-capture',
+    // and the outcome was silent not-paid with the remainder stranded.
+    // The mismatch branch and finalizeOrRefund share that helper, so
+    // this pins the helper change for both call sites.
+    mockPayPalOrder('order-r701-mismatch', fixture.booking._id.toString(), 'COMPLETED', '999.00', '999.00', 'MAD', { captureStatus: 'PARTIALLY_REFUNDED' })
+    paypalRefundCapture.mockResolvedValue({})
+    const summary = await runCheckoutSweep()
+    expect(summary.checked).toBe(1)
+    expect(summary.notPaid).toBe(0)
+    expect(summary.finalized).toBe(0)
+    expect(summary.refunded).toBe(1)
+    expect(paypalRefundCapture).toHaveBeenCalledTimes(1)
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Void)
+    expect(booking?.reconciliationStatus).toBe('refunded')
+    expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
+  })
+
+  it('R7-01 (e) a Stripe session amount mismatch on a partially-refunded intent refunds the remainder', async () => {
+    const fixture = await makeFixture('r701-stripe-mismatch', bookcarsTypes.CheckoutPaymentMode.Full,
+      { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 },
+      { expireAt: new Date(Date.now() - 3600000) })
+    // Session amount_total 99900 vs 125000 expected: the mismatch
+    // branch. The intent verifies as succeeded; only its charge shows
+    // the partial refund. Pre-fix the branch returned not-paid.
+    mockStripeSessionPaid(fixture.booking, 'pi_r701_stripe_mismatch', 'MAD', 99900)
+    stripeIntentRetrieve.mockResolvedValue({
+      id: 'pi_r701_stripe_mismatch', status: 'succeeded',
+      metadata: { bookingId: fixture.booking._id.toString() },
+      currency: 'MAD', amount_received: 99900,
+      latest_charge: 'ch_r701_stripe_mismatch',
+    })
+    stripeChargeRetrieve.mockResolvedValue({ id: 'ch_r701_stripe_mismatch', refunded: false, amount_refunded: 200 })
+    stripeRefundCreate.mockResolvedValue({ id: 're_r701_stripe_mismatch' })
+    const summary = await runCheckoutSweep()
+    expect(summary.checked).toBe(1)
+    expect(summary.notPaid).toBe(0)
+    expect(summary.finalized).toBe(0)
+    expect(summary.refunded).toBe(1)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r701_stripe_mismatch' },
+      { idempotencyKey: 'refund-pi_r701_stripe_mismatch-mismatch' },
+    )
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Void)
+    expect(booking?.reconciliationStatus).toBe('refunded')
+    expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
+  })
+
+  it('R7-01 (f) a failed remainder refund is refund-failed, not silent not-paid: the hold is stamped and the TTL defused', async () => {
+    const fixture = await makeFixture('r701-refund-failed', bookcarsTypes.CheckoutPaymentMode.Full,
+      { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 },
+      { expireAt: new Date(Date.now() - 3600000) })
+    mockStripeSessionPaid(fixture.booking, 'pi_r701_refund_failed', 'MAD', 125000)
+    stripeIntentRetrieve.mockResolvedValue({
+      id: 'pi_r701_refund_failed', status: 'succeeded',
+      metadata: { bookingId: fixture.booking._id.toString() },
+      currency: 'MAD', amount_received: 125000,
+      latest_charge: 'ch_r701_refund_failed',
+    })
+    stripeChargeRetrieve.mockResolvedValue({ id: 'ch_r701_refund_failed', refunded: false, amount_refunded: 500 })
+    stripeRefundCreate.mockRejectedValue(new Error('Stripe API blip'))
+    const summary = await runCheckoutSweep()
+    expect(summary.checked).toBe(1)
+    expect(summary.errors).toBe(1)
+    expect(summary.finalized).toBe(0)
+    expect(summary.refunded).toBe(0)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r701_refund_failed' },
+      { idempotencyKey: 'refund-pi_r701_refund_failed-mismatch' },
+    )
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Void)
+    expect(booking?.reconciliationStatus).toBe('refund-failed')
+    expect(new Date(booking?.expireAt as unknown as Date).getTime()).toBeGreaterThan(Date.now())
     expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
   })
 
@@ -2124,5 +2363,49 @@ describe('R4-01 - sweeper defuses + notifies refund-failed and provider errors',
     const second = await runCheckoutSweep()
     expect(second.checked).toBe(0)
     expect(second.providerErrors).toBe(0)
+  })
+})
+
+describe('R7-09 — the PayPal orphan branch is guarded like the Stripe ones', () => {
+  // The orphan branch runs when reconcile sees a COMPLETED PayPal order
+  // whose booking is gone (TTL-deleted between selection and reconcile,
+  // or a redelivered event after a mismatch refund). It is reached here
+  // by calling reconcilePayPalOrder directly: the sweeper cannot select
+  // a deleted booking, so no sweeper path reaches it.
+  const orphanOrder = (refunds: Array<any>) => {
+    const captureId = `cap-r709-${rand()}`
+    return {
+      captureId,
+      order: {
+        id: `order-r709-${rand()}`,
+        status: 'COMPLETED',
+        purchase_units: [{
+          invoice_id: oid().toString(),
+          amount: { currency_code: 'MAD', value: '1250.00' },
+          payments: {
+            captures: [{ id: captureId, status: 'COMPLETED', amount: { currency_code: 'MAD', value: '1250.00' } }],
+            refunds,
+          },
+        }],
+      },
+    }
+  }
+
+  it('(a) a redelivered event after a mismatch refund reports refunded without a second refund call', async () => {
+    const { captureId, order } = orphanOrder([
+      { id: `ref-r709-${rand()}`, status: 'COMPLETED', amount: { currency_code: 'MAD', value: '1250.00' } },
+    ])
+    paypalRefundCapture.mockResolvedValue({})
+    const result = await reconcilePayPalOrder(order)
+    expect(result.outcome).toBe('refunded')
+    expect(paypalRefundCapture).not.toHaveBeenCalled()
+  })
+
+  it('(b) a dashboard refund landing between the check and the call is reported refunded, not thrown', async () => {
+    const { captureId, order } = orphanOrder([])
+    paypalRefundCapture.mockRejectedValue(new Error('Capture has already been refunded'))
+    const result = await reconcilePayPalOrder(order)
+    expect(result.outcome).toBe('refunded')
+    expect(paypalRefundCapture).toHaveBeenCalledWith(captureId, `bc-orphan-${captureId}`)
   })
 })

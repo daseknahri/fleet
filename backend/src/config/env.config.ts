@@ -940,6 +940,7 @@ export interface Booking extends Document {
     depositPaid?: number
     refundedRent?: number
     refundedDeposit?: number
+    refundedCharge?: number
     refundProviderReferences?: string[]
     refundedAt?: Date
     requestedBy?: Types.ObjectId

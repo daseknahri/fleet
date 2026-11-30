@@ -263,6 +263,25 @@ describe('F6 / W3 C-2 — manual cash Out balance check', () => {
     expect(res.status).toBe(400)
     await closeSession(session._id, { countedClosingBalance: 100, closingNote: 'F6 C-2 date' })
   })
+
+  it('R7-23 a replay under the same idempotency key with a different amount → 409, an identical replay → 200', async () => {
+    const session = await openSession(500)
+    // One fixed date for all three calls: addMovement defaults the
+    // date to now, and a replay must match the original exactly —
+    // including its date.
+    const date = new Date().toISOString()
+    const idempotencyKey = key('r723')
+    const first = await addMovement(session._id, { direction: 'in', amount: 100, source: 'manual', note: 'R7-23 original', date, idempotencyKey })
+    expect(first.status).toBe(201)
+    const mismatch = await addMovement(session._id, { direction: 'in', amount: 200, source: 'manual', note: 'R7-23 replay', date, idempotencyKey })
+    expect(mismatch.status).toBe(409)
+    expect(String(mismatch.text)).toContain('CASH_MOVEMENT_IDEMPOTENCY_MISMATCH')
+    const replay = await addMovement(session._id, { direction: 'in', amount: 100, source: 'manual', note: 'R7-23 original', date, idempotencyKey })
+    expect(replay.status).toBe(200)
+    expect(replay.body._id).toBe(first.body._id)
+    const closed = await closeSession(session._id, { countedClosingBalance: 600, closingNote: 'R7-23 cleanup' })
+    expect(closed.status).toBe(200)
+  })
 })
 
 describe('F6 / W3 C-5 — server-side cash journal', () => {
@@ -322,6 +341,48 @@ describe('F6 / W3 C-5 — server-side cash journal', () => {
     expect(csv.text).toContain(`"summary","income","25.00","${env.BASE_CURRENCY}"`)
     expect(csv.text).toContain(`"summary","expectedBalance","525.00","${env.BASE_CURRENCY}"`)
     await closeSession(session._id, { countedClosingBalance: 525, closingNote: 'F6 C-5 csv' })
+  })
+
+  it('R7-26 journal CSV carries the unlinkedBankTotal summary line', async () => {
+    // No session is open here (afterEach closed the previous one):
+    // post a bank payment with no session, so it is unlinked.
+    const current = await get(ownerToken, '/api/cash/sessions/current?account=cash')
+    expect(current.body).toBeNull()
+    const fresh = await makeBooking(carDeposit, 200, snapshot(200, 0), new Date(Date.now() + 86400000))
+    const payment = await createPayment({ booking: fresh._id.toString(), amount: 75, purpose: 'rent', method: types.RentalPaymentMethod.BankTransfer })
+    expect(payment.status).toBe(201)
+    expect(payment.body.cashSession).toBeUndefined()
+    const session = await openSession()
+    const csv = await get(ownerToken, `/api/cash/journal.csv?sessionId=${session._id}`)
+    expect(csv.status).toBe(200)
+    // The CSV carried the unlinked-cash total but not the bank one.
+    expect(csv.text).toContain(`"summary","unlinkedBankTotal","75.00","${env.BASE_CURRENCY}"`)
+    await RentalPayment.deleteMany({ booking: fresh._id })
+    await Booking.deleteOne({ _id: fresh._id })
+    await closeSession(session._id, { countedClosingBalance: 0, closingNote: 'R7-26 cleanup' })
+  })
+
+  it('R7-10 journal CSV with a mid-session `to` filter reports the full session expectedBalance', async () => {
+    const session = await openSession(500)
+    const today = new Date().toISOString().slice(0, 10)
+    const nowIso = new Date().toISOString()
+    const tomorrowIso = new Date(Date.now() + 86400000).toISOString()
+    // In-window movement (today) + a movement after the filter window
+    // (tomorrow). Both are dated on/after the session opening, so the
+    // movement validation accepts them.
+    expect((await addMovement(session._id, { direction: 'in', amount: 100, source: 'manual', note: 'R7-10 in-window', date: nowIso })).status).toBe(201)
+    expect((await addMovement(session._id, { direction: 'in', amount: 70, source: 'manual', note: 'R7-10 after-window', date: tomorrowIso })).status).toBe(201)
+    const csv = await get(ownerToken, `/api/cash/journal.csv?sessionId=${session._id}&to=${today}`)
+    expect(csv.status).toBe(200)
+    // The row list is filtered (only the in-window movement), and the
+    // period buckets stay filtered (income 100, not 170) — but the
+    // summary expectedBalance is the whole session: 500 + 100 + 70.
+    // Pre-fix it read 600 (opening + in-range movements only).
+    expect(csv.text).toContain('R7-10 in-window')
+    expect(csv.text).not.toContain('R7-10 after-window')
+    expect(csv.text).toContain(`"summary","income","100.00","${env.BASE_CURRENCY}"`)
+    expect(csv.text).toContain(`"summary","expectedBalance","670.00","${env.BASE_CURRENCY}"`)
+    await closeSession(session._id, { countedClosingBalance: 670, closingNote: 'R7-10 cleanup' })
   })
 
   it('a cash payment posted with no open session is listed as unlinked in the next session journal', async () => {
@@ -518,7 +579,12 @@ describe('F6 / W3 C-7 — ledger cash payments link to their cash session', () =
     const linked = await post(ownerToken, `/api/rental-payments/${payment.body._id}/link-cash-session`, { cashSessionId: session._id })
     expect(linked.status).toBe(200)
     expect(linked.body.movement.session).toBe(session._id)
-    const again = await post(ownerToken, `/api/rental-payments/${payment.body._id}/link-cash-session`, { cashSessionId: session._id })
+    // R7-03 — same-session relink now returns 200 (the same link), so
+    // the 409 case names a different session (a second open cash
+    // session cannot exist — unique partial index — so the other
+    // session is a valid but unlinked id; the existing-check fires
+    // before the session lookup).
+    const again = await post(ownerToken, `/api/rental-payments/${payment.body._id}/link-cash-session`, { cashSessionId: new mongoose.Types.ObjectId().toString() })
     expect(again.status).toBe(409)
     const bankPayment = await createPayment({ booking: fresh._id.toString(), amount: 10, purpose: 'rent', method: 'bankTransfer' })
     expect(bankPayment.status).toBe(201)

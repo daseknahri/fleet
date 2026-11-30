@@ -245,6 +245,14 @@ const Checkout = () => {
       // never does on this funnel - the guest branch reuses an existing user).
       if (status === 503 && /currency conversion/i.test(message)) {
         helper.error(err, strings.CHECKOUT_CURRENCY_UNAVAILABLE)
+      } else if (status === 409) {
+        // R7-28 — a 409 names the conflict: account mismatch (sign in
+        // or correct the email), car just booked (pick new dates), or
+        // a past pickup (pick new dates). Never a generic error.
+        if (/account mismatch/i.test(message)) helper.error(err, strings.CHECKOUT_ACCOUNT_MISMATCH)
+        else if (/car not bookable|car is no longer available|no longer available/i.test(message)) helper.error(err, strings.CHECKOUT_CAR_JUST_BOOKED)
+        else if (/past pickup|pickup date is in the past/i.test(message)) helper.error(err, strings.CHECKOUT_INVALID_DATES)
+        else helper.error(err, strings.CHECKOUT_VALIDATION_ERROR)
       } else if (status === 400) {
         if (/already registered/i.test(message)) helper.error(err, strings.INVALID_REQUEST)
         else if (/invalid driver information/i.test(message)) helper.error(err, strings.CHECKOUT_INVALID_DRIVER)
@@ -355,6 +363,14 @@ const Checkout = () => {
       // never does on this funnel - the guest branch reuses an existing user).
       if (status === 503 && /currency conversion/i.test(message)) {
         helper.error(err, strings.CHECKOUT_CURRENCY_UNAVAILABLE)
+      } else if (status === 409) {
+        // R7-28 — a 409 names the conflict: account mismatch (sign in
+        // or correct the email), car just booked (pick new dates), or
+        // a past pickup (pick new dates). Never a generic error.
+        if (/account mismatch/i.test(message)) helper.error(err, strings.CHECKOUT_ACCOUNT_MISMATCH)
+        else if (/car not bookable|car is no longer available|no longer available/i.test(message)) helper.error(err, strings.CHECKOUT_CAR_JUST_BOOKED)
+        else if (/past pickup|pickup date is in the past/i.test(message)) helper.error(err, strings.CHECKOUT_INVALID_DATES)
+        else helper.error(err, strings.CHECKOUT_VALIDATION_ERROR)
       } else if (status === 400) {
         if (/already registered/i.test(message)) helper.error(err, strings.INVALID_REQUEST)
         else if (/invalid driver information/i.test(message)) helper.error(err, strings.CHECKOUT_INVALID_DRIVER)
@@ -437,6 +453,16 @@ const Checkout = () => {
     try {
       _car = await CarService.getCar(carId)
       if (!_car) {
+        setNoMatch(true)
+        return
+      }
+
+      // R7-12 — a car in maintenance or stopped, or flagged
+      // unavailable, is not bookable: show the no-match branch
+      // instead of a form the backend will refuse (CAR_NOT_BOOKABLE).
+      if (_car.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
+        || _car.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped
+        || _car.available === false) {
         setNoMatch(true)
         return
       }

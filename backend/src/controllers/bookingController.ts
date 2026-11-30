@@ -27,7 +27,7 @@ import { deliverNotification } from '../utils/reminderNotify'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, saveBookingWithAvailability, saveBookingsWithAvailability, withCarLock } from '../utils/bookingReservationHelper'
-import { casablancaDayBounds, casablancaTodayStart } from '../utils/casablancaDate'
+import { casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
 import Invoice from '../models/Invoice'
@@ -774,6 +774,23 @@ export const finalizePaidCheckoutBooking = async (
   return true
 }
 
+/**
+ * R7-02 — mirror of checkoutReconciliation's isPaidStatus (R6-06):
+ * only Deposit/Paid/PaidInFull count as already-finalised. Duplicated
+ * here, not imported: checkoutReconciliation imports this controller,
+ * so importing it back would be a circular import. Keep the two sets
+ * in sync — a Void booking staff moved to Cancelled or Pending (which
+ * updateStatus allows) is NOT finalised, and must fall through to the
+ * refund path instead of answering 200.
+ */
+const PAID_STATUSES = [
+  bookcarsTypes.BookingStatus.Deposit,
+  bookcarsTypes.BookingStatus.Paid,
+  bookcarsTypes.BookingStatus.PaidInFull,
+] as const
+const isPaidStatus = (status: bookcarsTypes.BookingStatus): boolean =>
+  (PAID_STATUSES as readonly bookcarsTypes.BookingStatus[]).includes(status)
+
 /** Complete the mobile PaymentSheet flow using the provider's authoritative intent. */
 export const confirmPaymentIntent = async (req: Request, res: Response) => {
   let verifiedPaymentIntentId: string | undefined
@@ -800,7 +817,11 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
       res.sendStatus(404)
       return
     }
-    if (booking.paymentIntentId === paymentIntentId && booking.status !== bookcarsTypes.BookingStatus.Void) {
+    // R7-02 — only a paid status is already-finalised (R6-06 rule):
+    // a Cancelled or Pending booking with this intent id has NOT
+    // finalised, so it falls through to the refund path below instead
+    // of answering 200 with the money kept.
+    if (booking.paymentIntentId === paymentIntentId && isPaidStatus(booking.status)) {
       res.sendStatus(200)
       return
     }
@@ -932,7 +953,11 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
     const finalized = await finalizePaidCheckoutBooking(booking, 'stripe', paymentIntent.id)
     if (!finalized) {
       const existingPaidBooking = await Booking.findOne({ _id: booking._id, paymentIntentId: paymentIntent.id })
-      if (existingPaidBooking && existingPaidBooking.status !== bookcarsTypes.BookingStatus.Void) {
+      // R7-02 — only a paid status is already-finalised (R6-06 rule):
+      // finalisation correctly refused a non-paid booking, so the
+      // refusal is not success — any other status falls through to
+      // the refund below.
+      if (existingPaidBooking && isPaidStatus(existingPaidBooking.status)) {
         res.sendStatus(200)
         return
       }
@@ -969,8 +994,12 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
     if (verifiedPaymentIntentId) {
       try {
         const { bookingId: confirmBookingId } = req.body as { bookingId?: string }
+        // R7-02 — only a paid status is already-finalised (R6-06 rule):
+        // a Cancelled or Pending booking found here has NOT finalised
+        // despite the throw, so it falls through to the refund below
+        // instead of answering 200 with the money kept.
         const paidBooking = mongoose.isValidObjectId(confirmBookingId)
-          ? await Booking.findOne({ _id: confirmBookingId, paymentIntentId: verifiedPaymentIntentId, status: { $ne: bookcarsTypes.BookingStatus.Void } })
+          ? await Booking.findOne({ _id: confirmBookingId, paymentIntentId: verifiedPaymentIntentId, status: { $in: PAID_STATUSES } })
           : null
         if (paidBooking) {
           res.sendStatus(200)
@@ -1013,6 +1042,9 @@ export const checkout = async (req: Request, res: Response) => {
   let guestUserId: string | undefined
   let guestUserLicenseFile: string | undefined
   let guestAdditionalDriverId: string | undefined
+  // R7-33 — the booking was saved only after this flips: a failure
+  // before it leaves a guest account with no booking behind.
+  let bookingSaved = false
   try {
     let user: env.User | null
     const { body }: { body: bookcarsTypes.CheckoutPayload } = req
@@ -1045,6 +1077,22 @@ export const checkout = async (req: Request, res: Response) => {
     const carObj = await Car.findById(body.booking.car).populate('dateBasedPrices').lean()
     if (!carObj || carObj.deletedAt) {
       res.status(400).send('Car not found')
+      return
+    }
+    // R7-12 — a car in maintenance or stopped, or flagged unavailable,
+    // is NOT bookable (mirror the admin-create enforcement): checkout
+    // used to check deletedAt only, so a car flipped after search
+    // still took a payment.
+    if (carObj.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance) {
+      res.status(403).send('CAR_NOT_BOOKABLE: This car is in maintenance and cannot be booked.')
+      return
+    }
+    if (carObj.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped) {
+      res.status(403).send('CAR_NOT_BOOKABLE: This car is stopped and cannot be booked.')
+      return
+    }
+    if (carObj.available === false) {
+      res.status(409).send('CAR_NOT_BOOKABLE: This car is not available for booking.')
       return
     }
     const supplierId = carObj.supplier.toString()
@@ -1352,6 +1400,7 @@ export const checkout = async (req: Request, res: Response) => {
       // refused checkout burns no number (a save-time failure still can).
       await saveBookingWithAvailability(booking, { skipCarLock: true })
     })
+    bookingSaved = true
 
     // GA-PAR-05: only the pay-later checkout is finalised at this point.
     if (isPayLater) {
@@ -1512,6 +1561,32 @@ export const checkout = async (req: Request, res: Response) => {
       }
       res.status(409).send(err.message)
       return
+    }
+    // R7-33 — a non-conflict failure after the guest was created
+    // left the account behind with an activation email pointing at a
+    // booking that was never created (the conflict branch already
+    // cleaned up; this one did not). Remove exactly what this request
+    // created, best-effort and logged — but only when the booking was
+    // never saved.
+    if (!bookingSaved) {
+      if (guestUserCreatedInRequest && guestUserId) {
+        try {
+          if (guestUserLicenseFile) {
+            await asyncFs.unlink(path.resolve(env.CDN_LICENSES, guestUserLicenseFile)).catch(() => undefined)
+          }
+          await Token.deleteMany({ user: new mongoose.Types.ObjectId(guestUserId) })
+          await User.deleteOne({ _id: new mongoose.Types.ObjectId(guestUserId) })
+        } catch (cleanupError) {
+          logger.error('[booking.checkout] Could not clean up guest account after failed checkout', cleanupError)
+        }
+      }
+      if (guestAdditionalDriverId) {
+        try {
+          await AdditionalDriver.deleteOne({ _id: new mongoose.Types.ObjectId(guestAdditionalDriverId) })
+        } catch (cleanupError) {
+          logger.error('[booking.checkout] Could not clean up additional driver after failed checkout', cleanupError)
+        }
+      }
     }
     logger.error(`[booking.checkout] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
     res.status(400).send(i18n.t('ERROR'))
@@ -1960,6 +2035,24 @@ export const update = async (req: Request, res: Response) => {
         booking.onlineSignature = undefined
         booking.signingNonce = newSigningNonce()
       } else if (previousStatus === bookcarsTypes.BookingStatus.Cancelled && liveTargetStatuses.includes(status as bookcarsTypes.BookingStatus) && booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled) {
+        // R7-13 — mirror the R6-20 updateStatus guard: reactivating a
+        // Cancelled booking with a past pickup would resurrect a stale
+        // rental with a fresh 48 h hold. (booking.from is the new
+        // value here, so moving the dates in the same call still
+        // reactivates — the R6-20 message's "move the dates first"
+        // is satisfied by the same request.)
+        if (hasPastPickup(booking.from)) {
+          res.status(409).send('REACTIVATION_PAST_PICKUP: A cancelled booking whose pickup date is in the past cannot be reactivated; move the rental dates first, then reactivate.')
+          return
+        }
+        // R7-14 — never clear a pending cancellation record: a
+        // `manual`-decision cancel carries refundStatus 'pending', and
+        // the pending-refunds list + daily reminder both key on it.
+        // Reactivation waits until the refund is resolved.
+        if (booking.cancellationRecord?.refundStatus === 'pending') {
+          res.status(409).send(`REACTIVATION_PENDING_REFUND: This booking has an outstanding refund (refund decision: ${booking.cancellationRecord?.refundDecision || 'manual'}) — resolve the refund before reactivating.`)
+          return
+        }
         booking.lifecycle = bookcarsTypes.ContractLifecycle.Draft
         // Wave 2.8 (C13) — reactivation clears the cancellation record
         // (a live booking must not carry a stale refund decision) and
@@ -2221,6 +2314,12 @@ export const updateStatus = async (req: Request, res: Response) => {
         // a LIVE target reactivates: a Cancelled booking moved to Void
         // keeps lifecycle Cancelled and is not forced to Pending.
         if (previousStatuses[index] === bookcarsTypes.BookingStatus.Cancelled && liveTargetStatuses.includes(status as bookcarsTypes.BookingStatus)) {
+          // R7-14 — as in update(): never clear a pending cancellation
+          // record on reactivation (see above).
+          if (booking.cancellationRecord?.refundStatus === 'pending') {
+            res.status(409).send(`REACTIVATION_PENDING_REFUND: This booking has an outstanding refund (refund decision: ${booking.cancellationRecord?.refundDecision || 'manual'}) — resolve the refund before reactivating.`)
+            return
+          }
           booking.lifecycle = bookcarsTypes.ContractLifecycle.Draft
           booking.cancellationRecord = undefined
           booking.status = bookcarsTypes.BookingStatus.Pending
@@ -2375,6 +2474,26 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
 
   try {
     const booking = await Booking.findOne({ _id: bookingId, sessionId, status: bookcarsTypes.BookingStatus.Void, expireAt: { $ne: null } })
+    // R7-18 — a pay-later hold is Pending, so the Void-only match
+    // above never found it: Cancel answered 200 and deleted nothing,
+    // leaving the hold (and the car) locked until expiry. Release an
+    // unpaid Pending hold the same way (its own booking only, via the
+    // sessionId capability, when no money is posted).
+    const hold = booking ? null : await Booking.findOne({ _id: bookingId, sessionId, status: bookcarsTypes.BookingStatus.Pending, expireAt: { $ne: null } })
+    if (hold) {
+      const postedCount = await RentalPayment.countDocuments({ booking: hold._id, status: bookcarsTypes.RentalPaymentStatus.Posted })
+      const carriesMoney = !!hold.paymentIntentId
+        || !!hold.paypalOrderId
+        || !!hold.reconciliationStatus
+        || postedCount > 0
+      if (carriesMoney) {
+        res.status(409).send('This booking carries a payment and cannot be released from checkout; cancel it from the booking instead.')
+        return
+      }
+      const user = await User.findOne({ _id: hold.driver, verified: false, expireAt: { $ne: null } })
+      await user?.deleteOne()
+      await hold.deleteOne()
+    }
     if (booking) {
       // R6-04 - a Void booking carrying money or a hold must never be
       // hard-deleted by the temp cleanup: a held-for-review booking is
@@ -2638,9 +2757,20 @@ export const getBookings = async (req: Request, res: Response) => {
       // user,
       car,
     } = body
-    const from = (body.filter && body.filter.from && new Date(body.filter.from)) || null
+    // R7-15 — the from/to bounds go through parseDateRange (R6-14):
+    // a date-only `to` is the END of that Casablanca wall day, so
+    // bookings returning during the `to` day are included (the raw
+    // $lte on the parsed bound cut the day at its local midnight).
+    // (The dateBetween branch already uses casablancaDayBounds.)
+    const { from, to, invalid: rangeInvalid } = parseDateRange(
+      body.filter?.from ? String(body.filter.from) : undefined,
+      body.filter?.to ? String(body.filter.to) : undefined,
+    )
+    if (rangeInvalid) {
+      res.status(400).send('Invalid date filter')
+      return
+    }
     const dateBetween = (body.filter && body.filter.dateBetween && new Date(body.filter.dateBetween)) || null
-    const to = (body.filter && body.filter.to && new Date(body.filter.to)) || null
     const pickupLocation = (body.filter && body.filter.pickupLocation) || null
     const dropOffLocation = (body.filter && body.filter.dropOffLocation) || null
     let keyword = (body.filter && body.filter.keyword) || ''
@@ -3077,7 +3207,7 @@ export const cancelBooking = async (req: Request, res: Response) => {
  */
 
 type StaffCancelResult =
-  | { ok: true, refundedRent: number, refundedDeposit: number, refundProviderReferences: string[], refundStatus: bookcarsTypes.CancelRefundStatus, wireRefundPending?: boolean }
+  | { ok: true, refundedRent: number, refundedDeposit: number, refundedCharge: number, refundProviderReferences: string[], refundStatus: bookcarsTypes.CancelRefundStatus, wireRefundPending?: boolean }
   | { ok: false, status: number, message: string }
 
 const isValidCancelReason = (reason: unknown): reason is string =>
@@ -3262,6 +3392,7 @@ const executeStaffCancel = async (
 
   let refundedRent = 0
   let refundedDeposit = 0
+  let refundedCharge = 0
   const refundProviderReferences: string[] = []
   let reversedCount = 0
   // Wave 2.3 — the reversal ids of wire payments, for the pending
@@ -3282,6 +3413,11 @@ const executeStaffCancel = async (
         }
         if ((payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Deposit) {
           refundedDeposit += Number(payment.amount || 0)
+        } else if ((payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Charge) {
+          // R7-25 — charge credits are in neither rentPaid nor
+          // depositPaid: their own bucket, or the pending-refunds
+          // math overstates refunded rent.
+          refundedCharge += Number(payment.amount || 0)
         } else {
           refundedRent += Number(payment.amount || 0)
         }
@@ -3333,6 +3469,7 @@ const executeStaffCancel = async (
     depositPaid,
     refundedRent,
     refundedDeposit,
+    refundedCharge,
     refundProviderReferences,
     ...(refundStatus === 'refunded' ? { refundedAt: new Date() } : {}),
     ...(requestedBy ? { requestedBy } : {}),
@@ -3353,7 +3490,7 @@ const executeStaffCancel = async (
   } catch (err) {
     logger.error(`[booking.cancel] Cancellation notification failed for booking ${booking._id.toString()}; booking stays cancelled`, err)
   }
-  return { ok: true, refundedRent, refundedDeposit, refundProviderReferences, refundStatus, wireRefundPending }
+  return { ok: true, refundedRent, refundedDeposit, refundedCharge, refundProviderReferences, refundStatus, wireRefundPending }
 }
 
 /**
@@ -3407,6 +3544,7 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
         depositPaid: booking.cancellationRecord?.depositPaid,
         refundedRent: result.refundedRent,
         refundedDeposit: result.refundedDeposit,
+        refundedCharge: result.refundedCharge,
         refundProviderReferences: result.refundProviderReferences,
         // Wave 2.3 — a wire refund that posted without a Bank session
         // movement still needs following up (no open Bank session at
@@ -3563,6 +3701,7 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
         depositPaid: booking.cancellationRecord?.depositPaid,
         refundedRent: result.refundedRent,
         refundedDeposit: result.refundedDeposit,
+        refundedCharge: result.refundedCharge,
         refundProviderReferences: result.refundProviderReferences,
         // Wave 2.3 — see cancelBookingStaff above.
         wireRefundPending: result.wireRefundPending === true,
@@ -3771,6 +3910,11 @@ export const confirmReservation = async (req: Request, res: Response) => {
     booking.expireAt = null
     booking.confirmedBy = new mongoose.Types.ObjectId(scope.sessionUser._id.toString())
     booking.confirmedAt = new Date()
+    // R7-20 — clear the hold stamp on re-confirm (same pair ledger.ts
+    // clears when a refresh confirms a hold): a stale stamp would
+    // block the next legitimate refund.
+    booking.reconciliationStatus = undefined
+    booking.holdDetail = undefined
     // O-02 — a stored overlap exception carries this booking past the
     // booking-vs-booking conflict it was granted for (same rule as the
     // update flow). Only a real record counts: Mongoose hydrates the
@@ -3922,7 +4066,8 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
         continue
       }
       const confirmedAt = row.confirmedAt ? new Date(row.confirmedAt) : undefined
-      const daysSinceConfirmation = confirmedAt ? Math.floor((Date.now() - confirmedAt.getTime()) / 86400000) : 0
+      // R7-29 — whole wall days since confirmation (Casablanca).
+      const daysSinceConfirmation = confirmedAt ? Math.floor((new Date(`${wallDay(new Date())}T00:00:00Z`).getTime() - new Date(`${wallDay(confirmedAt)}T00:00:00Z`).getTime()) / 86400000) : 0
       // Legacy rows get a 48h confirm-or-cancel deadline from their
       // creation (their createdAt is long past, so the deadline reads
       // as "now" for old rows — the watchlist surfaces them first).

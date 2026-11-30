@@ -387,6 +387,39 @@ describe('F4 / W1 #17 — amend refuses a pickup date in the past', () => {
   })
 })
 
+describe('R7-11 — amend refuses a return date in the past on an Active booking', () => {
+  it('409s moving to to yesterday on an Active booking; the car stays on the original window', async () => {
+    const fixture = await makeFixture('r711-active', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Active,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    const originalTo = fixture.booking.to
+    const response = await amendAsAdmin(fixture.booking._id.toString(), {
+      reason: 'Return the car yesterday',
+      to: new Date(Date.now() - DAY).toISOString(),
+    })
+    expect(response.status).toBe(409)
+    expect(response.text).toContain('AMENDMENT_PAST_TO')
+    const stored = await Booking.findById(fixture.booking._id).lean()
+    expect(stored?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Active)
+    expect(new Date(stored!.to).getTime()).toBe(new Date(originalTo).getTime())
+  })
+
+  it('still allows moving to to a future date on an Active booking', async () => {
+    const fixture = await makeFixture('r711-active-future', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Active,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    const response = await amendAsAdmin(fixture.booking._id.toString(), {
+      reason: 'Customer keeps the car one more day',
+      to: new Date(Date.now() + 4 * DAY).toISOString(),
+    })
+    expect(response.status).toBe(200)
+  })
+})
+
 describe('F4 / W1 #7 — overdue list and no-show', () => {
   it('lists only Active bookings past their scheduled return, most overdue first', async () => {
     const fixture = await makeFixture('overdue-list', {
@@ -767,5 +800,25 @@ describe('F-07 follow-up — settlement preview rentalDays never null', () => {
     const preview = await api.preview()
     expect(preview.status).toBe(200)
     expect(preview.body.rentalDays).toBe(7)
+  })
+})
+
+describe('R7-27 — handover refuses a car with an expired document', () => {
+  it('409s EXPIRED_DOCUMENT_BLOCKS_HANDOVER when the insurance expired yesterday', async () => {
+    const fixture = await makeFixture('r7-27-expired-insurance', { status: bookcarsTypes.BookingStatus.Paid })
+    await Car.updateOne({ _id: fixture.car._id }, { insuranceExpiryDate: new Date(Date.now() - DAY) })
+    await payInFull(fixture)
+    const refused = await ops(fixture).handover()
+    expect(refused.status).toBe(409)
+    expect(refused.text).toContain('EXPIRED_DOCUMENT_BLOCKS_HANDOVER')
+  })
+})
+
+describe('R7-32 — no new charge on a Completed contract', () => {
+  it('409s createCharge on a Completed contract', async () => {
+    const fixture = await makeFixture('r7-32-completed-charge', { status: bookcarsTypes.BookingStatus.Paid, lifecycle: bookcarsTypes.ContractLifecycle.Completed })
+    const refused = await ops(fixture).createCharge({ type: bookcarsTypes.ContractChargeType.Damage, amount: 150, currency: 'MAD', reason: 'Bumper mark found after completion' })
+    expect(refused.status).toBe(409)
+    expect(refused.text).toContain('completed contract')
   })
 })
