@@ -808,6 +808,24 @@ describe('W2 remainder — 2.1 sweeper must not void a manager-confirmed hold (d
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Void)
   })
+
+  it('R7-24 voiding an expired hold clears its stale hold stamp', async () => {
+    const fixture = await makeFixture('sweep-expired-stamp', bookcarsTypes.CheckoutPaymentMode.PayLater,
+      { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 },
+      { expireAt: new Date(Date.now() - 3600000) })
+    await Booking.updateOne({ _id: fixture.booking._id }, {
+      $set: { status: bookcarsTypes.BookingStatus.Pending, lifecycle: bookcarsTypes.ContractLifecycle.Draft, reconciliationStatus: 'held', holdDetail: 'R7-24 stale stamp' },
+    })
+    const summary = await runCheckoutSweep()
+    expect(summary.expiredHolds).toBe(1)
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Void)
+    // A voided hold keeping the stamp is treated as "carries money
+    // or a hold" by deleteTempBooking (409, never cleaned) and
+    // pollutes the paid-unconfirmed queue.
+    expect(booking?.reconciliationStatus ?? null).toBeNull()
+    expect(booking?.holdDetail ?? null).toBeNull()
+  })
 })
 
 // GH-32 — the sweeper must not throw away a paid booking whose

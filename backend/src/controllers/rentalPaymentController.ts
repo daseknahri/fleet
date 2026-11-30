@@ -433,6 +433,11 @@ export type ReceivableAgeBucket = 'current' | '1-7' | '8-30' | '30+'
 // local extension keeps the backend compiling with no packages change.
 export interface ReceivableRow extends bookcarsTypes.OverdueReceivableRow {
   daysOverdue: number
+  // R7-29 — whole Casablanca wall days since confirmation (0 when
+  // never confirmed); the overdue endpoint's rows are the third site
+  // the pack's test reads (autoReminders + getConfirmedUnpaid are
+  // the two named sites).
+  daysSinceConfirmation: number
   paymentDueAt?: Date
   daysToPaymentDue: number | null
   depositHeld: number
@@ -561,6 +566,13 @@ export const overdue = async (req: Request, res: Response) => {
       const daysOverdue = receivable.overdue && dueAt
         ? Math.max(0, Math.floor((casablancaDayStart(now).getTime() - casablancaDayStart(dueAt).getTime()) / 86400000))
         : 0
+      // R7-29 — whole Casablanca wall days since confirmation, not
+      // 24h periods: same wall-day diff as daysOverdue above.
+      const confirmedAt = (booking as unknown as { confirmedAt?: Date | string | null }).confirmedAt
+        ? new Date((booking as unknown as { confirmedAt: Date | string }).confirmedAt) : undefined
+      const daysSinceConfirmation = confirmedAt
+        ? Math.max(0, Math.floor((casablancaDayStart(now).getTime() - casablancaDayStart(confirmedAt).getTime()) / 86400000))
+        : 0
       // §3.1 — TWO due dates, not one: the payment due date is the
       // hold deadline for a pay-later hold, the pickup day for an
       // unpaid booking whose pickup is still ahead, else the shared
@@ -587,6 +599,7 @@ export const overdue = async (req: Request, res: Response) => {
         overdue: receivable.overdue,
         currency: receivable.currency,
         daysOverdue,
+        daysSinceConfirmation,
         paymentDueAt,
         daysToPaymentDue,
         lastRemindedAt: reminders.lastRemindedAt,

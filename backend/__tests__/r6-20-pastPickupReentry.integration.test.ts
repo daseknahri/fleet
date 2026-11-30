@@ -170,6 +170,17 @@ describe('R6-20 — refuse past-dated re-entry', () => {
     expect(pastRetry.status).toBe(200)
   })
 
+  it('R7-20 confirming a hold with a stale hold stamp clears the stamp', async () => {
+    const booking = await makeBooking('confirm-stale-stamp', { fromOffsetDays: 1, toOffsetDays: 3 })
+    await Booking.updateOne({ _id: booking._id }, { $set: { reconciliationStatus: 'held', holdDetail: 'R7-20 stale stamp' } })
+    const res = await confirmAs(booking._id.toString())
+    expect(res.status).toBe(200)
+    const stored = await Booking.findById(booking._id).lean()
+    expect(stored?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
+    expect(stored?.reconciliationStatus ?? null).toBeNull()
+    expect(stored?.holdDetail ?? null).toBeNull()
+  })
+
   it('reactivating a Cancelled booking with past dates → 409, stays Cancelled', async () => {
     const booking = await makeBooking('reactivate-past', {
       fromOffsetDays: -1, toOffsetDays: 2,

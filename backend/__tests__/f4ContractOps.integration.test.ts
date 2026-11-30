@@ -802,3 +802,23 @@ describe('F-07 follow-up — settlement preview rentalDays never null', () => {
     expect(preview.body.rentalDays).toBe(7)
   })
 })
+
+describe('R7-27 — handover refuses a car with an expired document', () => {
+  it('409s EXPIRED_DOCUMENT_BLOCKS_HANDOVER when the insurance expired yesterday', async () => {
+    const fixture = await makeFixture('r7-27-expired-insurance', { status: bookcarsTypes.BookingStatus.Paid })
+    await Car.updateOne({ _id: fixture.car._id }, { insuranceExpiryDate: new Date(Date.now() - DAY) })
+    await payInFull(fixture)
+    const refused = await ops(fixture).handover()
+    expect(refused.status).toBe(409)
+    expect(refused.text).toContain('EXPIRED_DOCUMENT_BLOCKS_HANDOVER')
+  })
+})
+
+describe('R7-32 — no new charge on a Completed contract', () => {
+  it('409s createCharge on a Completed contract', async () => {
+    const fixture = await makeFixture('r7-32-completed-charge', { status: bookcarsTypes.BookingStatus.Paid, lifecycle: bookcarsTypes.ContractLifecycle.Completed })
+    const refused = await ops(fixture).createCharge({ type: bookcarsTypes.ContractChargeType.Damage, amount: 150, currency: 'MAD', reason: 'Bumper mark found after completion' })
+    expect(refused.status).toBe(409)
+    expect(refused.text).toContain('completed contract')
+  })
+})

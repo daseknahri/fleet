@@ -29,6 +29,7 @@ import ContractInspection from '../src/models/ContractInspection'
 import AgentSettlement from '../src/models/AgentSettlement'
 import stripeAPI from '../src/payment/stripe'
 import { BookingConflictError, saveBookingsWithAvailability } from '../src/utils/bookingReservationHelper'
+import { createLicenseCapabilityFilename } from '../src/utils/tempFileCapability'
 
 const __filename = url.fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -823,6 +824,52 @@ describe('R7-12 — checkout refuses a non-bookable car', () => {
     // later 'should delete bookings' test would fail on this leftover.
     // Delete it: the test's point (the window re-books) is already
     // proven by the 200 above.
+    await Booking.deleteOne({ _id: createdBookingId })
+  })
+})
+
+describe('R7-27 — checkout refuses a car with an expired document', () => {
+  // Same current payload shape as R7-12 (+150d, clear of every
+  // fixture window); the car differs only in its insurance expiry.
+  const checkoutPayload = (): bookcarsTypes.CheckoutPayload => ({
+    booking: {
+      supplier: SUPPLIER_ID,
+      car: CAR1_ID,
+      driver: DRIVER1_ID,
+      pickupLocation: LOCATION_ID,
+      dropOffLocation: LOCATION_ID,
+      from: new Date(Date.now() + 150 * 24 * 60 * 60 * 1000),
+      to: new Date(Date.now() + 153 * 24 * 60 * 60 * 1000),
+      status: bookcarsTypes.BookingStatus.Pending,
+      cancellation: true,
+      amendments: true,
+      theftProtection: false,
+      collisionDamageWaiver: false,
+      fullInsurance: false,
+      price: 312,
+      additionalDriver: true,
+    },
+    paymentMode: bookcarsTypes.CheckoutPaymentMode.PayLater,
+    currency: 'MAD',
+    paymentGateway: bookcarsTypes.PaymentGateway.Stripe,
+  })
+
+  it('409s when the insurance expired yesterday; the window re-books once it is renewed', async () => {
+    let createdBookingId: string | undefined
+    try {
+      await Car.updateOne({ _id: CAR1_ID }, { insuranceExpiryDate: new Date(Date.now() - 24 * 60 * 60 * 1000), available: true })
+      const res = await request(app).post('/api/checkout').send(checkoutPayload())
+      expect(res.statusCode).toBe(409)
+      expect(String(res.text)).toContain('expired document')
+      expect(String(res.text)).toContain('Insurance')
+    } finally {
+      await Car.updateOne({ _id: CAR1_ID }, { $unset: { insuranceExpiryDate: 1 } })
+    }
+    // Renewed: the window re-books (same TEMP_BOOKING hygiene as R7-12).
+    const res = await request(app).post('/api/checkout').send(checkoutPayload())
+    expect(res.statusCode).toBe(200)
+    expect(res.body.bookingId).toBeTruthy()
+    createdBookingId = res.body.bookingId as string
     await Booking.deleteOne({ _id: createdBookingId })
   })
 })
@@ -1858,6 +1905,64 @@ describe('R7-18 — deleteTempBooking releases an unpaid Pending pay-later hold'
     // Same TEMP_BOOKING hygiene as the R7-12 test: do not leave a
     // live-expireAt hold behind for later describes.
     await Booking.deleteOne({ _id: rebook.body.bookingId as string })
+  })
+})
+
+describe('R7-33 — a checkout that fails after the guest is created leaves no orphan guest', () => {
+  it('a license file that vanishes between validation and save → 400 and no guest account', async () => {
+    // A valid capability filename whose temp file does not exist:
+    // the pre-save checks pass (capability valid, license not
+    // required), the guest is created, then the post-save license
+    // move throws ENOENT into the generic catch. The fix removes
+    // the guest again; without it the account lingers with an
+    // activation email pointing at a booking that was never created.
+    const guestEmail = testHelper.GetRandomEmail()
+    const license = createLicenseCapabilityFilename('.pdf')
+    const payload: bookcarsTypes.CheckoutPayload = {
+      booking: {
+        supplier: SUPPLIER_ID,
+        car: CAR1_ID,
+        pickupLocation: LOCATION_ID,
+        dropOffLocation: LOCATION_ID,
+        from: new Date(Date.now() + 170 * 24 * 60 * 60 * 1000),
+        to: new Date(Date.now() + 173 * 24 * 60 * 60 * 1000),
+        status: bookcarsTypes.BookingStatus.Pending,
+        cancellation: true,
+        amendments: true,
+        theftProtection: false,
+        collisionDamageWaiver: false,
+        fullInsurance: false,
+        price: 312,
+        additionalDriver: false,
+      },
+      driver: {
+        fullName: 'R7-33 Guest Driver',
+        email: guestEmail,
+        phone: '+212600000000',
+        birthDate: new Date('1990-01-01'),
+        language: testHelper.LANGUAGE,
+        license,
+      },
+      paymentMode: bookcarsTypes.CheckoutPaymentMode.PayLater,
+      currency: 'MAD',
+      paymentGateway: bookcarsTypes.PaymentGateway.Stripe,
+    }
+    // The car must be bookable for the request to reach guest
+    // creation (R7-12 leaves it restored, but later describes may
+    // not); restore in finally.
+    await Car.updateOne({ _id: CAR1_ID }, { operationalStatus: bookcarsTypes.CarOperationalStatus.InService, available: true })
+    try {
+      const res = await request(app).post('/api/checkout').send(payload)
+      expect(res.statusCode).toBe(400)
+      expect(await User.findOne({ email: guestEmail })).toBeNull()
+    } finally {
+      const guest = await User.findOne({ email: guestEmail })
+      if (guest) {
+        await Booking.deleteMany({ driver: guest._id })
+        await guest.deleteOne()
+      }
+      await Car.updateOne({ _id: CAR1_ID }, { operationalStatus: bookcarsTypes.CarOperationalStatus.InService, available: true })
+    }
   })
 })
 

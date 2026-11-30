@@ -10,6 +10,7 @@ import User from '../src/models/User'
 import Car from '../src/models/Car'
 import Booking from '../src/models/Booking'
 import RentalPayment from '../src/models/RentalPayment'
+import { getRecordedPurposeTotal } from '../src/utils/ledger'
 import ContractCharge from '../src/models/ContractCharge'
 import MaintenanceExpense from '../src/models/MaintenanceExpense'
 import MaintenanceExpensePayment from '../src/models/MaintenanceExpensePayment'
@@ -901,5 +902,30 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
     expect(confirmed?.status).toBe(types.BookingStatus.Paid)
     expect(confirmed?.expireAt).toBeFalsy()
     await RentalPayment.deleteOne({ _id: payment.body._id })
+  })
+})
+
+describe('R7-22 — recorded-purpose totals count a legacy null-status row', () => {
+  it('a Posted row with status explicitly null counts toward the purpose total', async () => {
+    const booking = await makeBooking(utc('2026-11-11T10:00:00.000'), utc('2026-11-13T10:00:00.000'), 700, snapshot(700, 0))
+    await makePostedRent(booking, 100, utc('2026-11-10T12:00:00.000'))
+    // Legacy row: Posted, but status stored as an explicit null (not
+    // a missing field) — the old postedMatch missed it and the total
+    // read 100.
+    // Mongoose validation rejects an explicit null status (the path
+    // is required), so the legacy row goes in through the driver: a
+    // real pre-status row stored status null, and the production
+    // `{ status: null }` match counts both null and missing.
+    const legacy = await RentalPayment.collection.insertOne({
+      supplier: supplier._id, booking: booking._id, date: utc('2026-11-10T12:00:00.000'), amount: 50,
+      currency: env.BASE_CURRENCY, method: types.RentalPaymentMethod.Cash,
+      purpose: types.RentalPaymentPurpose.Rent, direction: types.RentalPaymentDirection.Credit,
+      source: types.RentalPaymentSource.Manual, status: null,
+      idempotencyKey: key('pay'),
+    } as any)
+    ids.push(legacy.insertedId)
+    // A Reversed row must not count.
+    await makePostedRent(booking, 1000, utc('2026-11-10T12:00:00.000'), types.RentalPaymentStatus.Reversed)
+    expect(await getRecordedPurposeTotal(booking._id, types.RentalPaymentPurpose.Rent)).toBe(150)
   })
 })

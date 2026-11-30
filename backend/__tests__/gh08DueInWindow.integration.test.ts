@@ -293,6 +293,32 @@ describe('GH-08 — schedule due inside the rental window', () => {
     expect(due.dueByDate).toBe(true)
   })
 
+  it('R7-30 (a) a schedule due on the wall day 30 days out reads Due, not Upcoming', async () => {
+    // Summer 2026 (UTC+1 in Casablanca — same window as R6-34):
+    // now 00:30 local Mon Jul 6 (23:30Z Sun Jul 5); due 10:00 local
+    // Wed Aug 5 (09:00Z). The due wall day is exactly 30 days out,
+    // so it is Due; the old process-local comparison read the due
+    // day as Aug 5 local-midnight vs soon Aug 4 and said Upcoming.
+    const due = resolveScheduleDue(
+      { nextDueDate: new Date('2026-08-05T09:00:00.000Z'), status: bookcarsTypes.MaintenanceScheduleStatus.Upcoming },
+      new Date('2026-07-05T23:30:00.000Z'),
+    )
+    expect(due.status).toBe(bookcarsTypes.MaintenanceScheduleStatus.Due)
+    expect(due.dueByDate).toBe(false)
+  })
+
+  it('R7-30 (b) a schedule due on the wall day 31 days out still reads Upcoming', async () => {
+    // Same now; due 00:30 local Thu Aug 6 (23:30Z Wed Aug 5): wall
+    // day 31 out — Upcoming on both the old and the new comparison,
+    // pinning the far side of the boundary.
+    const due = resolveScheduleDue(
+      { nextDueDate: new Date('2026-08-05T23:30:00.000Z'), status: bookcarsTypes.MaintenanceScheduleStatus.Upcoming },
+      new Date('2026-07-05T23:30:00.000Z'),
+    )
+    expect(due.status).toBe(bookcarsTypes.MaintenanceScheduleStatus.Upcoming)
+    expect(due.dueByDate).toBe(false)
+  })
+
   it('R6-34 (b) a schedule due 10:00 local Jul 5 does not block a rental starting 00:30 local Jul 6', async () => {
     // Summer 2026 (UTC+1 — probed on the laptop's Node; 2027+ is
     // UTC+0 in its tz data, so no future date discriminates): due

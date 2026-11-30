@@ -715,4 +715,27 @@ describe('R6-18 — autoReminders day windows on the Casablanca wall day', () =>
     expect(rows.length).toBeGreaterThanOrEqual(1)
     expect(rows[0].body).toContain('30 days')
   })
+
+  it('R7-29 confirmedUnpaid days count Casablanca wall days: confirmed 00:30 local, 1 day old just past the next midnight', async () => {
+    // Confirmed 00:30 local Mon Jul 6 (23:30Z Sun Jul 5). At 01:00
+    // local Mon the notice reads 0 days; just past midnight Tue it
+    // reads 1 — the millisecond count still read 0 at 23:00Z Mon
+    // (23.5h), a day late.
+    const booking = await makeBooking('r729-confirmed', {
+      from: new Date('2026-07-08T09:00:00.000Z'),
+      to: new Date('2026-07-10T09:00:00.000Z'), price: 300, deposit: 0,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed, status: bookcarsTypes.BookingStatus.Pending,
+    })
+    await Booking.updateOne({ _id: booking._id }, { $set: { confirmedAt: new Date('2026-07-05T23:30:00.000Z') } })
+    // 01:00 local Mon Jul 6: same wall day as the confirmation — 0 days.
+    await runAutoReminderPass(new Date('2026-07-06T00:00:00.000Z'), { force: true })
+    const day0 = await deliveries({ templateKey: 'auto.confirmedUnpaid', subjectId: String(booking._id), dedupeKey: `confirmed-unpaid:${booking._id}:2026-07-06`, channel: 'inApp', status: 'sent' })
+    expect(day0.length).toBeGreaterThanOrEqual(1)
+    expect(day0[0].body).toContain('0 day(s) ago')
+    // 00:00 local Tue Jul 7 (23:00Z Mon): the next wall day — 1 day.
+    await runAutoReminderPass(new Date('2026-07-06T23:00:00.000Z'), { force: true })
+    const day1 = await deliveries({ templateKey: 'auto.confirmedUnpaid', subjectId: String(booking._id), dedupeKey: `confirmed-unpaid:${booking._id}:2026-07-07`, channel: 'inApp', status: 'sent' })
+    expect(day1.length).toBeGreaterThanOrEqual(1)
+    expect(day1[0].body).toContain('1 day(s) ago')
+  })
 })

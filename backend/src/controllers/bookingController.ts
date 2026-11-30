@@ -27,7 +27,7 @@ import { deliverNotification } from '../utils/reminderNotify'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, saveBookingWithAvailability, saveBookingsWithAvailability, withCarLock } from '../utils/bookingReservationHelper'
-import { casablancaDayBounds, casablancaTodayStart, parseDateRange } from '../utils/casablancaDate'
+import { casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
 import Invoice from '../models/Invoice'
@@ -1042,6 +1042,9 @@ export const checkout = async (req: Request, res: Response) => {
   let guestUserId: string | undefined
   let guestUserLicenseFile: string | undefined
   let guestAdditionalDriverId: string | undefined
+  // R7-33 — the booking was saved only after this flips: a failure
+  // before it leaves a guest account with no booking behind.
+  let bookingSaved = false
   try {
     let user: env.User | null
     const { body }: { body: bookcarsTypes.CheckoutPayload } = req
@@ -1397,6 +1400,7 @@ export const checkout = async (req: Request, res: Response) => {
       // refused checkout burns no number (a save-time failure still can).
       await saveBookingWithAvailability(booking, { skipCarLock: true })
     })
+    bookingSaved = true
 
     // GA-PAR-05: only the pay-later checkout is finalised at this point.
     if (isPayLater) {
@@ -1557,6 +1561,32 @@ export const checkout = async (req: Request, res: Response) => {
       }
       res.status(409).send(err.message)
       return
+    }
+    // R7-33 — a non-conflict failure after the guest was created
+    // left the account behind with an activation email pointing at a
+    // booking that was never created (the conflict branch already
+    // cleaned up; this one did not). Remove exactly what this request
+    // created, best-effort and logged — but only when the booking was
+    // never saved.
+    if (!bookingSaved) {
+      if (guestUserCreatedInRequest && guestUserId) {
+        try {
+          if (guestUserLicenseFile) {
+            await asyncFs.unlink(path.resolve(env.CDN_LICENSES, guestUserLicenseFile)).catch(() => undefined)
+          }
+          await Token.deleteMany({ user: new mongoose.Types.ObjectId(guestUserId) })
+          await User.deleteOne({ _id: new mongoose.Types.ObjectId(guestUserId) })
+        } catch (cleanupError) {
+          logger.error('[booking.checkout] Could not clean up guest account after failed checkout', cleanupError)
+        }
+      }
+      if (guestAdditionalDriverId) {
+        try {
+          await AdditionalDriver.deleteOne({ _id: new mongoose.Types.ObjectId(guestAdditionalDriverId) })
+        } catch (cleanupError) {
+          logger.error('[booking.checkout] Could not clean up additional driver after failed checkout', cleanupError)
+        }
+      }
     }
     logger.error(`[booking.checkout] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
     res.status(400).send(i18n.t('ERROR'))
@@ -3177,7 +3207,7 @@ export const cancelBooking = async (req: Request, res: Response) => {
  */
 
 type StaffCancelResult =
-  | { ok: true, refundedRent: number, refundedDeposit: number, refundProviderReferences: string[], refundStatus: bookcarsTypes.CancelRefundStatus, wireRefundPending?: boolean }
+  | { ok: true, refundedRent: number, refundedDeposit: number, refundedCharge: number, refundProviderReferences: string[], refundStatus: bookcarsTypes.CancelRefundStatus, wireRefundPending?: boolean }
   | { ok: false, status: number, message: string }
 
 const isValidCancelReason = (reason: unknown): reason is string =>
@@ -3362,6 +3392,7 @@ const executeStaffCancel = async (
 
   let refundedRent = 0
   let refundedDeposit = 0
+  let refundedCharge = 0
   const refundProviderReferences: string[] = []
   let reversedCount = 0
   // Wave 2.3 — the reversal ids of wire payments, for the pending
@@ -3382,6 +3413,11 @@ const executeStaffCancel = async (
         }
         if ((payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Deposit) {
           refundedDeposit += Number(payment.amount || 0)
+        } else if ((payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Charge) {
+          // R7-25 — charge credits are in neither rentPaid nor
+          // depositPaid: their own bucket, or the pending-refunds
+          // math overstates refunded rent.
+          refundedCharge += Number(payment.amount || 0)
         } else {
           refundedRent += Number(payment.amount || 0)
         }
@@ -3433,6 +3469,7 @@ const executeStaffCancel = async (
     depositPaid,
     refundedRent,
     refundedDeposit,
+    refundedCharge,
     refundProviderReferences,
     ...(refundStatus === 'refunded' ? { refundedAt: new Date() } : {}),
     ...(requestedBy ? { requestedBy } : {}),
@@ -3453,7 +3490,7 @@ const executeStaffCancel = async (
   } catch (err) {
     logger.error(`[booking.cancel] Cancellation notification failed for booking ${booking._id.toString()}; booking stays cancelled`, err)
   }
-  return { ok: true, refundedRent, refundedDeposit, refundProviderReferences, refundStatus, wireRefundPending }
+  return { ok: true, refundedRent, refundedDeposit, refundedCharge, refundProviderReferences, refundStatus, wireRefundPending }
 }
 
 /**
@@ -3507,6 +3544,7 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
         depositPaid: booking.cancellationRecord?.depositPaid,
         refundedRent: result.refundedRent,
         refundedDeposit: result.refundedDeposit,
+        refundedCharge: result.refundedCharge,
         refundProviderReferences: result.refundProviderReferences,
         // Wave 2.3 — a wire refund that posted without a Bank session
         // movement still needs following up (no open Bank session at
@@ -3663,6 +3701,7 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
         depositPaid: booking.cancellationRecord?.depositPaid,
         refundedRent: result.refundedRent,
         refundedDeposit: result.refundedDeposit,
+        refundedCharge: result.refundedCharge,
         refundProviderReferences: result.refundProviderReferences,
         // Wave 2.3 — see cancelBookingStaff above.
         wireRefundPending: result.wireRefundPending === true,
@@ -3871,6 +3910,11 @@ export const confirmReservation = async (req: Request, res: Response) => {
     booking.expireAt = null
     booking.confirmedBy = new mongoose.Types.ObjectId(scope.sessionUser._id.toString())
     booking.confirmedAt = new Date()
+    // R7-20 — clear the hold stamp on re-confirm (same pair ledger.ts
+    // clears when a refresh confirms a hold): a stale stamp would
+    // block the next legitimate refund.
+    booking.reconciliationStatus = undefined
+    booking.holdDetail = undefined
     // O-02 — a stored overlap exception carries this booking past the
     // booking-vs-booking conflict it was granted for (same rule as the
     // update flow). Only a real record counts: Mongoose hydrates the
@@ -4022,7 +4066,8 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
         continue
       }
       const confirmedAt = row.confirmedAt ? new Date(row.confirmedAt) : undefined
-      const daysSinceConfirmation = confirmedAt ? Math.floor((Date.now() - confirmedAt.getTime()) / 86400000) : 0
+      // R7-29 — whole wall days since confirmation (Casablanca).
+      const daysSinceConfirmation = confirmedAt ? Math.floor((new Date(`${wallDay(new Date())}T00:00:00Z`).getTime() - new Date(`${wallDay(confirmedAt)}T00:00:00Z`).getTime()) / 86400000) : 0
       // Legacy rows get a 48h confirm-or-cancel deadline from their
       // creation (their createdAt is long past, so the deadline reads
       // as "now" for old rows — the watchlist surfaces them first).

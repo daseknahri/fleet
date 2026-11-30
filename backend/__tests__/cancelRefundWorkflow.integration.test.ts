@@ -290,6 +290,27 @@ describe('F3 / W1 #1 — staff cancel of paid/deposit bookings', () => {
     )
   })
 
+  it('R7-25 cancels a booking with a charge credit with refund full: the charge is refunded into its own bucket, not rent', async () => {
+    const fixture = await makeFixture('cancel-charge-full', { status: bookcarsTypes.BookingStatus.Paid, amountDueNow: 240 })
+    // The ledger's Charge cap is the sum of APPROVED charges: without
+    // one, posting the 40 charge credit refuses as an overpayment.
+    await ContractCharge.create({
+      supplier: fixture.supplier._id, booking: fixture.booking._id,
+      type: bookcarsTypes.ContractChargeType.Fee, reason: 'R7-25 charge', amount: 40, currency: 'MAD',
+      status: bookcarsTypes.ApprovalDecision.Approved,
+    } as any)
+    await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 200, 'stripe', 'pi_f3_charge_rent')
+    await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Charge, 40, 'stripe', 'pi_f3_charge_charge')
+    const response = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled', refundDecision: 'full' })
+    expect(response.status).toBe(200)
+    expect(response.body.refund.refundedRent).toBe(200)
+    expect(response.body.refund.refundedDeposit).toBe(0)
+    expect(response.body.refund.refundedCharge).toBe(40)
+    const stored = await Booking.findById(fixture.booking._id).lean()
+    expect(stored?.cancellationRecord?.refundedCharge).toBe(40)
+    expect(stored?.cancellationRecord?.refundedRent).toBe(200)
+  })
+
   it('refuses a cancel with no reason, with an invalid refund decision, and of an already-cancelled booking', async () => {
     const fixture = await makeFixture('cancel-invalid')
     const noReason = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'x', refundDecision: 'none' })

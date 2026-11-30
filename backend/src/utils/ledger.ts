@@ -92,6 +92,9 @@ const postedMatch = (bookingId: mongoose.Types.ObjectId) => ({
   $or: [
     { status: bookcarsTypes.RentalPaymentStatus.Posted },
     { status: { $exists: false } },
+    // R7-22 — a legacy Posted row with status explicitly null was
+    // missed: the recorded-purpose totals under-counted it.
+    { status: null },
   ],
 })
 

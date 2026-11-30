@@ -588,7 +588,11 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
         }
         const voided = await Booking.updateOne(
           { _id: hold._id, status: bookcarsTypes.BookingStatus.Pending },
-          { $set: { status: bookcarsTypes.BookingStatus.Void } },
+          // R7-24 — clear the hold stamp with the void: a stale
+          // reconciliationStatus makes deleteTempBooking refuse the row
+          // (409, "carries money or a hold") and pollutes the
+          // paid-unconfirmed queue.
+          { $set: { status: bookcarsTypes.BookingStatus.Void }, $unset: { holdDetail: '', reconciliationStatus: '' } },
         )
         if (voided.modifiedCount === 0) {
           continue

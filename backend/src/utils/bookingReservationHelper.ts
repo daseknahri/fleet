@@ -6,7 +6,7 @@ import Car from '../models/Car'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
-import { effectiveNextDueMileage, findOverdueSchedule } from './maintenanceSchedule'
+import { effectiveNextDueMileage, expiredDocumentOf, findOverdueSchedule } from './maintenanceSchedule'
 import { nextBookingReference } from './bookingReference'
 import * as helper from '../utils/helper'
 import { casablancaTodayStart, wallDay } from './casablancaDate'
@@ -128,6 +128,22 @@ export class DueInWindowMaintenanceError extends BookingConflictError {
     super()
     this.name = 'DueInWindowMaintenanceError'
     this.message = `The car has a maintenance schedule due during the rental (${scheduleTitle}: ${trigger}) and cannot be booked until it is serviced`
+  }
+}
+
+/**
+ * R7-27 (BLOCK) — a car with an expired document cannot be booked.
+ * Extends BookingConflictError like OverdueMaintenanceError, so every
+ * existing `instanceof BookingConflictError` catch answers 409 with
+ * this message — checkout, create, update, amend and confirm. The
+ * message names the document and its expiry date so the operator
+ * knows what to renew.
+ */
+export class ExpiredDocumentError extends BookingConflictError {
+  constructor(label: string, date: Date) {
+    super()
+    this.name = 'ExpiredDocumentError'
+    this.message = `The car has an expired document (${label}: expired ${date.toISOString().slice(0, 10)}) and cannot be booked until it is renewed`
   }
 }
 
@@ -254,7 +270,7 @@ export const checkBookingAvailability = async (
   // here broke two previously-passing suites outright (the shared
   // booking.test.ts fixtures model available:false cars) — the pack's
   // own helper-path test only requires Maintenance to refuse.
-  const car = await Car.findById(carId).select('_id operationalStatus deletedAt').lean()
+  const car = await Car.findById(carId).select('_id operationalStatus deletedAt insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
   if (!car || car.deletedAt
     || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
     || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped) {
@@ -287,6 +303,14 @@ export const checkBookingAvailability = async (
   const dueInWindow = await findDueInWindowSchedule(booking.supplier, carId, new Date(booking.from), new Date(booking.to), session)
   if (dueInWindow) {
     throw new DueInWindowMaintenanceError(dueInWindow.title, dueInWindow.trigger)
+  }
+  // R7-27 (BLOCK) — an expired car document blocks the booking
+  // outright (same never-bypassed rule as overdue maintenance: no
+  // overlap exception applies). Checked after the maintenance legs
+  // so an overdue service still reports first.
+  const expiredDoc = expiredDocumentOf(car)
+  if (expiredDoc) {
+    throw new ExpiredDocumentError(expiredDoc.label, expiredDoc.date)
   }
   const query = Booking.findOne({
     _id: { $nin: bookingIds },

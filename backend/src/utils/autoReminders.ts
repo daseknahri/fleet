@@ -432,7 +432,10 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
       continue
     }
     const confirmedAt = booking.confirmedAt ? new Date(booking.confirmedAt) : now
-    const days = Math.max(0, Math.floor((now.getTime() - confirmedAt.getTime()) / 86400000))
+    // R7-29 — whole wall days since confirmation (Casablanca):
+    // a booking confirmed at 23:30Z reads 1 day old at 00:30Z the
+    // next wall day, not 0 (same R6-18 idiom as daysOverdue above).
+    const days = Math.max(0, Math.floor((new Date(`${wallDay(now)}T00:00:00Z`).getTime() - new Date(`${wallDay(confirmedAt)}T00:00:00Z`).getTime()) / 86400000))
     counts.confirmedUnpaid += await fanoutEvent(supplierId, recipients, owner, {
       templateKey: 'auto.confirmedUnpaid',
       kind: 'confirmedUnpaid',

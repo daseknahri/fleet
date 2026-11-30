@@ -23,7 +23,7 @@ import { getContractReceivable, syncBookingPaidInFull } from '../utils/contractR
 import { LedgerError, getRecordedPurposeTotal, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions } from '../utils/ledger'
 import * as helper from '../utils/helper'
 import { inspectionTransition, validateInspectionFields } from '../utils/contractLifecycle'
-import { findBlockingScheduleForHandover } from '../utils/maintenanceSchedule'
+import { findBlockingScheduleForHandover, findExpiredDocument } from '../utils/maintenanceSchedule'
 import { reservationStatusOr } from '../utils/bookingReservationHelper'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { approvalRequiredFor, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
@@ -162,11 +162,26 @@ export const list = async (req: Request, res: Response) => {
 }
 }
 
+// R7-31 — roll back a deposit settlement posted by a complete()
+    // attempt whose booking save then failed (non-transactional path
+    // only: the transactional path rolls back by itself). Exported for
+    // the test.
+export const rollbackDepositSettlement = async (bookingId: mongoose.Types.ObjectId, attemptStart: Date) => {
+  await RentalPayment.deleteMany({
+    booking: bookingId,
+    idempotencyKey: { $regex: `^deposit-settlement-(return|return-partial|charge)-${bookingId.toString()}-` },
+  })
+  await ContractCharge.updateMany(
+    { booking: bookingId, settledAt: { $gte: attemptStart } },
+    { $set: { settledAt: null } },
+  )
+}
+
 const createInspection = async (req: Request, res: Response, type: bookcarsTypes.InspectionType) => {
   const session = await mongoose.startSession()
   try {
     let result: { booking: env.Booking; inspection: env.ContractInspection } | undefined
-    await session.withTransaction(async () => {
+    const runInspection = async () => {
       const booking = await bookingScope(req, session)
       if (invalidBooking(booking)) {
  throw new Error('CONTRACT_NOT_FOUND') 
@@ -251,6 +266,14 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
           if (blocking) {
             throw new Error(`MAINTENANCE_BLOCKS_HANDOVER: Maintenance "${blocking.title}" blocks handover (${blocking.trigger}). Complete the service first.`)
           }
+          // R7-27 (BLOCK) — the car must not leave the lot with an
+          // expired document (insurance / technical inspection /
+          // vignette / filed document), same gate as the maintenance
+          // re-check above.
+          const expiredDoc = await findExpiredDocument(booking!.supplier, booking!.car, session)
+          if (expiredDoc) {
+            throw new Error(`EXPIRED_DOCUMENT_BLOCKS_HANDOVER: Expired document "${expiredDoc.label}" (expired ${expiredDoc.date.toISOString().slice(0, 10)}) blocks handover. Renew the document first.`)
+          }
         }
       }
       const validated = validateInspectionFields(req.body as bookcarsTypes.CreateContractInspectionPayload, type)
@@ -319,7 +342,14 @@ throw new Error('INVALID_CONTRACT_TRANSITION')
         }
       }
       result = { booking: booking!, inspection }
-    })
+    }
+    // R7-21 — withTransaction throws on a standalone mongod (no replica
+    // set): run the same steps without a transaction there.
+    if (supportsTransactions()) {
+      await session.withTransaction(runInspection)
+    } else {
+      await runInspection()
+    }
     if (!result) {
 throw new Error('CONTRACT_OPERATION_FAILED')
 }
@@ -355,6 +385,11 @@ throw new Error('CONTRACT_OPERATION_FAILED')
  res.status(409).send(code); return 
 }
     if (code.startsWith('MAINTENANCE_BLOCKS_HANDOVER')) {
+ res.status(409).send(code); return 
+}
+    // R7-27 (BLOCK) — expired document at handover: 409, same as the
+    // maintenance block above; the message names the document.
+    if (code.startsWith('EXPIRED_DOCUMENT_BLOCKS_HANDOVER')) {
  res.status(409).send(code); return 
 }
     logger.error(`[contractOperations.${type}]`, err); res.status(400).send(i18n.t('ERROR'))
@@ -460,6 +495,14 @@ export const createCharge = async (req: Request, res: Response) => {
     // GA-PAR-22: no charge may be created on a trashed contract.
     if (booking.deletedAt) {
  res.status(409).send(trashedMessage('booking')); return 
+}
+    // R7-32 (REFUSE) — a Completed contract is closed: no new charge
+    // may be created on it. A late cost goes through a new case, not
+    // the closed booking. (The receivables row still shows any
+    // outstanding balance; the weekly chase never covered Completed
+    // rows, so refusing leaves nothing unchased that was chased.)
+    if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed) {
+ res.status(409).send('Cannot create a charge on a completed contract'); return 
 }
     const type = String(req.body?.type || '')
     const reason = String(req.body?.reason || '').trim()
@@ -1424,8 +1467,18 @@ export const complete = async (req: Request, res: Response) => {
             await booking!.save({ session: settleSession })
           })
         } else {
-          await postSettlement()
-          await booking!.save()
+          // R7-31 — the settlement posts before the booking saves, so a
+          // save failure would leave posted legs + stamped charges with
+          // no completed booking. Roll the settlement back so the
+          // completion can be retried cleanly (idempotency keys re-post).
+          const attemptStart = new Date()
+          try {
+            await postSettlement()
+            await booking!.save()
+          } catch (err) {
+            await rollbackDepositSettlement(booking!._id, attemptStart)
+            throw err
+          }
         }
       } finally {
         await settleSession.endSession()

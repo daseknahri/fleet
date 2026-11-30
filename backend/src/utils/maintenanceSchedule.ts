@@ -3,7 +3,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import Car from '../models/Car'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
-import { casablancaDayBounds, wallDay } from './casablancaDate'
+import { casablancaDayBounds, casablancaDayBoundsShifted, wallDay } from './casablancaDate'
 import * as helper from './helper'
 
 /**
@@ -47,8 +47,6 @@ export interface ScheduleDue {
   odometerKm?: number | null
 }
 
-const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate())
-
 export const effectiveNextDueMileage = (schedule: ScheduleDueInput): number | null => {
   if (schedule.nextDueMileage !== undefined && schedule.nextDueMileage !== null) {
     return schedule.nextDueMileage
@@ -65,24 +63,25 @@ export const resolveScheduleDue = (schedule: ScheduleDueInput, now = new Date())
   if (schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Completed) {
     return { status: bookcarsTypes.MaintenanceScheduleStatus.Completed, dueByDate: false, dueByMileage: false, effectiveNextDueMileage: nextMileage }
   }
-  const today = startOfDay(now)
   // GAP-MAINT-P0-1 — no due date (km-only schedule): the date leg is
   // skipped entirely; the schedule is due only by mileage.
-  const due = schedule.nextDueDate ? startOfDay(new Date(schedule.nextDueDate)) : null
   // R6-34 — the overdue leg compares wall days, not process-local
   // day starts: a schedule due on wall-day Jul 5 is overdue once
   // the wall day turns to Jul 6 — at 00:30 local Jul 6 (23:30Z
   // Jul 5) the process-local day is still Jul 5, so the old
-  // comparison missed it by a day. (`today`/`due` stay for the
-  // 30-day Due leg below — residual, unchanged.)
+  // comparison missed it by a day.
   const dueByDate = schedule.nextDueDate ? wallDay(schedule.nextDueDate) < wallDay(now) : false
   const odometerKm = schedule.car && typeof schedule.car === 'object' ? schedule.car.odometerKm : undefined
   const dueByMileage = nextMileage !== null && odometerKm !== undefined && odometerKm !== null && odometerKm >= nextMileage
-  const soon = new Date(today)
-  soon.setDate(soon.getDate() + 30)
+  // R7-30 — the 30-day Due leg compared process-local day starts, the
+  // same one-day slip as R6-34: a schedule due on wall-day D+30 read
+  // "not due" until the local clock caught up. Compare wall days
+  // instead (Casablanca): due within the wall day 30 days out.
+  const dueSoonWallDay = wallDay(casablancaDayBoundsShifted(now, 30)[0])
+  const dueWithin30WallDays = schedule.nextDueDate ? wallDay(schedule.nextDueDate) <= dueSoonWallDay : false
   const status = dueByDate || dueByMileage
     ? bookcarsTypes.MaintenanceScheduleStatus.Overdue
-    : due !== null && due.getTime() <= soon.getTime()
+    : dueWithin30WallDays
       ? bookcarsTypes.MaintenanceScheduleStatus.Due
       : bookcarsTypes.MaintenanceScheduleStatus.Upcoming
   return { status, dueByDate, dueByMileage, effectiveNextDueMileage: nextMileage, odometerKm: odometerKm ?? null }
@@ -145,6 +144,68 @@ export const findOverdueSchedule = async (
     }
   }
   return null
+}
+
+/**
+ * R7-27 (BLOCK) — the first expired document on a car, or null.
+ * Labels mirror the expiry reminders in autoReminders.ts (the three
+ * date fields first, then the filed documents). A document is expired
+ * when its date is in the past; a missing date never blocks. The
+ * handover path uses findExpiredDocument; checkBookingAvailability
+ * uses the pure check on the car it already fetched.
+ */
+export interface ExpiredDocument {
+  label: string
+  date: Date
+}
+
+export const expiredDocumentOf = (car: {
+  insuranceExpiryDate?: Date | string | null,
+  technicalInspectionExpiryDate?: Date | string | null,
+  vignetteExpiryDate?: Date | string | null,
+  documents?: Array<{ kind?: string, expiryDate?: Date | string | null }> | null,
+} | null | undefined): ExpiredDocument | null => {
+  if (!car) {
+    return null
+  }
+  const now = Date.now()
+  const fields: [string, Date | string | null | undefined][] = [
+    ['Insurance', car.insuranceExpiryDate],
+    ['Technical inspection', car.technicalInspectionExpiryDate],
+    ['Vignette', car.vignetteExpiryDate],
+  ]
+  for (const [label, value] of fields) {
+    if (!value) {
+      continue
+    }
+    const date = new Date(value)
+    if (date.getTime() < now) {
+      return { label, date }
+    }
+  }
+  for (const doc of car.documents || []) {
+    if (!doc?.expiryDate) {
+      continue
+    }
+    const date = new Date(doc.expiryDate)
+    if (date.getTime() < now) {
+      return { label: doc.kind ? `${doc.kind} document` : 'Document', date }
+    }
+  }
+  return null
+}
+
+export const findExpiredDocument = async (
+  supplier: mongoose.Types.ObjectId | string,
+  carId: mongoose.Types.ObjectId | string,
+  dbSession?: mongoose.ClientSession,
+): Promise<ExpiredDocument | null> => {
+  const query = Car.findOne({ _id: new mongoose.Types.ObjectId(carId), supplier })
+    .select('insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
+  if (dbSession) {
+    query.session(dbSession)
+  }
+  return expiredDocumentOf(await query)
 }
 
 /**
