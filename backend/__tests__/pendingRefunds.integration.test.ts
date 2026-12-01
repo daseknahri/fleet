@@ -65,6 +65,7 @@ const makeCancelled = async (
   record: {
     reason: string, refundDecision: bookcarsTypes.CancelRefundDecision, refundStatus: bookcarsTypes.CancelRefundStatus,
     rentPaid: number, depositPaid: number, refundedRent: number, refundedDeposit: number,
+    refundedCharge?: number,
     cancelledAt?: Date,
   },
 ) => {
@@ -90,6 +91,7 @@ const makeCancelled = async (
       depositPaid: record.depositPaid,
       refundedRent: record.refundedRent,
       refundedDeposit: record.refundedDeposit,
+      refundedCharge: record.refundedCharge || 0,
       refundProviderReferences: [],
     },
   } as any)
@@ -210,6 +212,7 @@ type PendingRow = {
   depositPaid: number
   refundedRent: number
   refundedDeposit: number
+  refundedCharge: number
 }
 
 describe('GH-11 — pending wire/manual refunds list', () => {
@@ -292,5 +295,27 @@ describe('GH-11 — pending wire/manual refunds list', () => {
     expect(row!.methods[0]).toEqual({ method: bookcarsTypes.RentalPaymentMethod.Cash, amount: 1500 })
     expect(row!.method).toBe(bookcarsTypes.RentalPaymentMethod.Cash)
     expect(row!.amount).toBe(2000)
+  })
+
+  it('R8-18 a reversed Charge credit is subtracted from the pending-refunds amount', async () => {
+    // R7-25 bucket split: rent 500 + deposit 250 paid, a 100 kept-deposit
+    // charge settled then reversed on the staff cancel. Before R8-18 the
+    // row read 750 (the 100 double-counted as still owed); now 650.
+    await makeCancelled('r818-charge', {
+      reason: 'Customer asked to cancel', refundDecision: 'full', refundStatus: 'pending',
+      rentPaid: 500, depositPaid: 250, refundedRent: 0, refundedDeposit: 0, refundedCharge: 100,
+      cancelledAt: new Date('2026-11-22T10:00:00.000Z'),
+    })
+    const res = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    expect(res.status).toBe(200)
+    const rows = res.body.rows as PendingRow[]
+    const row = rows.find((r) => r.booking._id === B['r818-charge'].toString())
+    expect(row).toBeDefined()
+    expect(row!.amount).toBe(650)
+    expect(row!.refundedCharge).toBe(100)
+    expect(row!.rentPaid).toBe(500)
+    expect(row!.depositPaid).toBe(250)
+    expect(row!.refundedRent).toBe(0)
+    expect(row!.refundedDeposit).toBe(0)
   })
 })

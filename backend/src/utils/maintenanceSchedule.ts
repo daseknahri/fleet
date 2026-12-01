@@ -153,6 +153,13 @@ export const findOverdueSchedule = async (
  * when its date is in the past; a missing date never blocks. The
  * handover path uses findExpiredDocument; checkBookingAvailability
  * uses the pure check on the car it already fetched.
+ * R8-47 (D11) — the expiry day is the LAST VALID day: the
+ * comparison is on wall days (the R6-34 idiom,
+ * `wallDay(date) < wallDay(now)`), so a document expiring today does
+ * not block until tomorrow — the same boundary resolveScheduleDue
+ * already uses for schedules due today. The stored dates are
+ * date-granularity (midnight), so an instant comparison would have
+ * stolen the whole expiry day.
  */
 export interface ExpiredDocument {
   label: string
@@ -168,7 +175,9 @@ export const expiredDocumentOf = (car: {
   if (!car) {
     return null
   }
-  const now = Date.now()
+  // R8-47 (D11) — wall-day comparison: the expiry day is the last
+  // valid day, so a document expiring today is not expired yet.
+  const todayWallDay = wallDay(new Date())
   const fields: [string, Date | string | null | undefined][] = [
     ['Insurance', car.insuranceExpiryDate],
     ['Technical inspection', car.technicalInspectionExpiryDate],
@@ -179,7 +188,7 @@ export const expiredDocumentOf = (car: {
       continue
     }
     const date = new Date(value)
-    if (date.getTime() < now) {
+    if (wallDay(date) < todayWallDay) {
       return { label, date }
     }
   }
@@ -188,7 +197,7 @@ export const expiredDocumentOf = (car: {
       continue
     }
     const date = new Date(doc.expiryDate)
-    if (date.getTime() < now) {
+    if (wallDay(date) < todayWallDay) {
       return { label: doc.kind ? `${doc.kind} document` : 'Document', date }
     }
   }

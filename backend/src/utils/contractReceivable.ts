@@ -101,6 +101,14 @@ export const isOverdue = (outstandingBalance: number, dueAt: Date | undefined, n
 export const getContractReceivable = async (
   booking: Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'> & { supplier?: env.Booking['supplier'] },
   completionAt?: Date,
+  // R8-32 — the `now` the due date is resolved against. Callers that
+  // run a pass over a fixed instant (autoReminders) pass it, so a
+  // Completed booking's dueAt (defined as "now") resolves to the
+  // pass's instant instead of a few milliseconds after it — without
+  // this, isOverdue(dueAt, now) is false by a millisecond race and a
+  // Completed-with-balance row is never chased. Default callers keep
+  // the old behaviour (resolve against the call instant).
+  now = new Date(),
 ): Promise<ContractReceivable> => {
   const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
   const exponent = currencyExponent(currency)
@@ -186,7 +194,7 @@ export const getContractReceivable = async (
   // F6 / W3 P-3 — the shared due-date rule (see above): overdue only
   // once the due date has passed. A balance with no known due date is
   // outstanding, never overdue.
-  const dueAt = outstandingBalance > 0 ? resolveDueAt(booking, completionAt) : undefined
+  const dueAt = outstandingBalance > 0 ? resolveDueAt(booking, completionAt, now) : undefined
 
   return {
     currency,
