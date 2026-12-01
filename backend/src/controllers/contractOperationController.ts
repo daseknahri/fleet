@@ -1366,9 +1366,12 @@ export const complete = async (req: Request, res: Response) => {
     // optional, explicit operator-confirmed record on the Booking only.
     // It creates NO RentalPayment, adds no ledger purpose, and does not
     // change getContractReceivable output (deposit stays reported
-    // separately, never netted). held defaults to the booking's deposit
-    // amount from its financial snapshot — the same figure
-    // contractReceivable reports as refundableDeposit.
+    // separately, never netted). R8-31 — held defaults to the posted
+    // deposit net (getRecordedPurposeTotal, Deposit), not the
+    // snapshot: after a partial deposit refund the snapshot figure is
+    // stale and the default was refused HELD_MISMATCH until the
+    // operator typed the net figure. The mismatch message in
+    // postDepositSettlement already names the net figure.
     const rawSettlement = (req.body as Record<string, unknown> | undefined)?.depositSettlement
     let settlementInput: { heldAmount: number, keptAmount: number, returnedAmount: number, method?: string, note?: string } | undefined
     if (rawSettlement !== undefined && rawSettlement !== null) {
@@ -1379,7 +1382,7 @@ export const complete = async (req: Request, res: Response) => {
       const ds = rawSettlement as Record<string, unknown>
       const currency = String(booking!.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
       const heldAmount = ds.heldAmount === undefined || ds.heldAmount === null
-        ? Number(booking!.financialSnapshot?.depositAmount || 0)
+        ? await getRecordedPurposeTotal(booking!._id, bookcarsTypes.RentalPaymentPurpose.Deposit)
         : Number(ds.heldAmount)
       const keptAmount = ds.keptAmount === undefined || ds.keptAmount === null ? Number.NaN : Number(ds.keptAmount)
       const returnedAmount = ds.returnedAmount === undefined || ds.returnedAmount === null ? Number.NaN : Number(ds.returnedAmount)

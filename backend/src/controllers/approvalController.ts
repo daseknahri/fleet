@@ -11,6 +11,7 @@ import Booking from '../models/Booking'
 import Invoice from '../models/Invoice'
 import RentalPayment from '../models/RentalPayment'
 import { APPROVAL_SUBJECT_TYPES, isSelfApproval } from '../utils/approvalPolicy'
+import { refreshBookingPaymentStatus } from '../utils/ledger'
 
 const scope = (req: Request) => req.user?.type === bookcarsTypes.UserType.Admin ? {} : { supplier: agencySupplierId(req) || '000000000000000000000000' }
 
@@ -216,6 +217,23 @@ export const decide = async (req: Request, res: Response) => {
       if (charge) {
         charge.status = approval.status; charge.decidedBy = approval.decidedBy; charge.decidedAt = approval.decidedAt; charge.decisionNote = approval.reason || undefined
         await charge.save()
+      }
+    }
+    // R8-25 — the queue decision syncs the charge record, but the
+    // booking status followed only when decideCharge ran the refresh:
+    // a Paid booking with a newly approved charge kept claiming Paid
+    // until some other refresh ran. Mirror decideCharge (best-effort:
+    // the decision itself already succeeded). A rejection leaves the
+    // status unchanged, as before.
+    if (approval.status === bookcarsTypes.ApprovalDecision.Approved
+      && approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {
+      try {
+        const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier }).select('booking').lean()
+        if (charge?.booking) {
+          await refreshBookingPaymentStatus(charge.booking)
+        }
+      } catch (refreshErr) {
+        logger.error('[approval.decide] booking payment status could not be refreshed', refreshErr)
       }
     }
     res.json((await withSubjectUrls(await withNames([approval.toObject()])))[0])

@@ -118,6 +118,10 @@ import * as logger from '../utils/logger'
  *   per-booking remaining (each clamped at 0 per booking, as above) —
  *   it can therefore differ from contractAmount − collected when a
  *   booking is overpaid.
+ *   (R8-24: the rate's numerator is the LIVE universe only — a
+ *   trashed booking's posted rent stays in `collected` (§2.5) but
+ *   never in the rate, so trashing a fully-paid booking cannot push
+ *   the rate above 100%.)
  *   (R7-08: the collections figures carry the supplier's VAT on the
  *   rent leg — contractAmount = rentalTotal + APPROVED charges + VAT,
  *   remaining = the same minus posted rent and charge credits, exactly

@@ -1047,3 +1047,142 @@ describe('R8-11 — a large close discrepancy needs a second approver (never the
     expect(closed.body.discrepancy).toBe(0)
   })
 })
+
+describe('R8-26 — the journal CSV exports the unlinked payment rows', () => {
+  it('CSV contains the unlinked cash + bank rows with their counts; totals unchanged', async () => {
+    // No session is open here (afterEach closed the previous one, and
+    // the R6-32 bank session was closed by its own test).
+    expect((await get(ownerToken, '/api/cash/sessions/current?account=cash')).body).toBeNull()
+    expect((await get(ownerToken, '/api/cash/sessions/current?account=bank')).body).toBeNull()
+    const fresh = await makeBooking(carDeposit, 200, snapshot(200, 0), new Date(Date.now() + 86400000))
+    const cash1 = await createPayment({ booking: fresh._id.toString(), amount: 50, purpose: 'rent' })
+    expect(cash1.status).toBe(201)
+    expect(cash1.body.cashSession).toBeUndefined()
+    const cash2 = await createPayment({ booking: fresh._id.toString(), amount: 30, purpose: 'rent' })
+    expect(cash2.status).toBe(201)
+    const bank = await createPayment({ booking: fresh._id.toString(), amount: 75, purpose: 'rent', method: types.RentalPaymentMethod.BankTransfer })
+    expect(bank.status).toBe(201)
+    expect(bank.body.bankSession).toBeUndefined()
+    const session = await openSession()
+    const j = await journal(session._id)
+    const csv = await get(ownerToken, `/api/cash/journal.csv?sessionId=${session._id}`)
+    expect(csv.status).toBe(200)
+    // The rows are in the export (cash section, then bank), with the counts.
+    expect(csv.text).toContain('unlinkedCashPayments')
+    expect(csv.text).toContain('unlinkedBankPayments')
+    expect(csv.text).toContain(cash1.body._id)
+    expect(csv.text).toContain(cash2.body._id)
+    expect(csv.text).toContain(bank.body._id)
+    // The summary totals are the same figures the JSON journal reports.
+    const totals = j as unknown as { unlinkedCashTotal: number, unlinkedBankTotal: number }
+    expect(csv.text).toContain(`"summary","unlinkedCashTotal","${totals.unlinkedCashTotal.toFixed(2)}","${env.BASE_CURRENCY}"`)
+    expect(csv.text).toContain(`"summary","unlinkedBankTotal","${totals.unlinkedBankTotal.toFixed(2)}","${env.BASE_CURRENCY}"`)
+    await RentalPayment.deleteMany({ booking: fresh._id })
+    await Booking.deleteOne({ _id: fresh._id })
+    await closeSession(session._id, { countedClosingBalance: j.totals.expectedBalance, closingNote: 'R8-26 cleanup' })
+  })
+})
+
+describe('R8-28 — deleting a Pending entry withdraws its approval request', () => {
+  it('delete with a Pending request withdraws the queue row; delete with an Approved request is refused', async () => {
+    const fresh = await makeBooking(carDeposit, 20000, snapshot(20000, 0), new Date(Date.now() + 86400000))
+    const posted = await createPayment({ booking: fresh._id.toString(), amount: 15000, purpose: 'rent' })
+    expect(posted.status).toBe(201)
+    const pending = await createPayment({
+      booking: fresh._id.toString(), amount: 12000, purpose: 'rent',
+      direction: 'debit', reason: 'R8-28 big refund',
+    })
+    expect(pending.status).toBe(201)
+    expect(pending.body.status).toBe('pending')
+    const request = await Approval.findOne({ supplier: supplier._id, subject: pending.body._id, subjectType: 'rental-payment' }).lean()
+    expect(request).toBeTruthy()
+    expect(request?.status).toBe(types.ApprovalDecision.Pending)
+    // With the request still Pending, deleting withdraws it: the queue
+    // row stays as a decided record, not an orphan for a payment that
+    // no longer exists.
+    const deleted = await del(ownerToken, `/api/rental-payments/${pending.body._id}`)
+    expect(deleted.status).toBe(204)
+    const withdrawn = await Approval.findById(request?._id).lean()
+    expect(withdrawn?.status).toBe(types.ApprovalDecision.Rejected)
+    expect(String(withdrawn?.reason)).toContain('Withdrawn')
+    expect(String(withdrawn?.decidedBy)).toBe(supplier._id.toString())
+    // A second pending refund, approved first: the delete is refused
+    // while the Approved request stands.
+    const pending2 = await createPayment({
+      booking: fresh._id.toString(), amount: 12000, purpose: 'rent',
+      direction: 'debit', reason: 'R8-28 second refund',
+    })
+    expect(pending2.status).toBe(201)
+    const request2 = await Approval.findOne({ supplier: supplier._id, subject: pending2.body._id, subjectType: 'rental-payment' }).lean()
+    expect(request2).toBeTruthy()
+    const decided = await post(managerToken, `/api/approvals/${request2?._id.toString()}/decide`, { decision: 'approved', reason: 'R8-28 approve second refund' })
+    expect(decided.status).toBe(200)
+    const refused = await del(ownerToken, `/api/rental-payments/${pending2.body._id}`)
+    expect(refused.status).toBe(409)
+    const stillThere = await RentalPayment.findById(pending2.body._id).lean()
+    expect(stillThere).toBeTruthy()
+    expect(stillThere?.status).toBe(types.RentalPaymentStatus.Pending)
+    await RentalPayment.deleteMany({ booking: fresh._id })
+    await Booking.deleteOne({ _id: fresh._id })
+  })
+})
+
+describe('R8-29 — a cross-session idempotency collision answers the R7-23 409, not a generic 400', () => {
+  it('same key in a second session with different fields → 409 mismatch; same fields → 200 with the original', async () => {
+    const sessionA = await openSession(500)
+    // The replay date must be on/after BOTH sessions' openings (a
+    // movement is dated inside its session), so it is set an hour in
+    // the future: session B opens later but still before it.
+    const date = new Date(Date.now() + 3600000).toISOString()
+    const idempotencyKey = key('r829')
+    const first = await addMovement(sessionA._id, { direction: 'in', amount: 100, source: 'manual', note: 'R8-29 original', date, idempotencyKey })
+    expect(first.status).toBe(201)
+    const closedA = await closeSession(sessionA._id, { countedClosingBalance: 600, closingNote: 'R8-29 session A' })
+    expect(closedA.status).toBe(200)
+    const sessionB = await openSession()
+    // Different amount under the same key in another session: the
+    // pre-fix answer was a generic 400 (the global unique index hit
+    // on save after the per-session lookup missed).
+    const mismatch = await addMovement(sessionB._id, { direction: 'in', amount: 200, source: 'manual', note: 'R8-29 replay', date, idempotencyKey })
+    expect(mismatch.status).toBe(409)
+    expect(String(mismatch.text)).toContain('CASH_MOVEMENT_IDEMPOTENCY_MISMATCH')
+    // Identical fields under the same key: the original movement is
+    // returned, not a second row.
+    const replay = await addMovement(sessionB._id, { direction: 'in', amount: 100, source: 'manual', note: 'R8-29 original', date, idempotencyKey })
+    expect(replay.status).toBe(200)
+    expect(replay.body._id).toBe(first.body._id)
+    const movements = await CashMovement.find({ idempotencyKey }).lean()
+    expect(movements).toHaveLength(1)
+    // afterEach closes session B.
+  })
+})
+
+describe('R8-37 — one confirmed predicate on the cash side', () => {
+  it('a null-status movement counts as confirmed in sessionBalance, the journal and the close', async () => {
+    const session = await openSession(100)
+    // Legacy row: status stored as an explicit null (Mongoose rejects
+    // it for the required path, so it goes in through the driver —
+    // same pattern as the R8-05 journal test).
+    const legacy = await CashMovement.collection.insertOne({
+      supplier: supplier._id, session: new mongoose.Types.ObjectId(session._id),
+      account: types.CashAccountType.Cash, currency: env.BASE_CURRENCY,
+      date: new Date(), direction: types.CashMovementDirection.In, amount: 50,
+      source: types.CashMovementSource.Manual, status: null,
+      note: 'R8-37 legacy null-status',
+    } as any)
+    const j = await journal(session._id)
+    // The journal (computeSessionBalance) counted the null row all
+    // along: expected 100 + 50. Pre-fix, sessionBalance excluded it,
+    // so the creation-time guard saw 100.
+    expect(j.totals.expectedBalance).toBe(150)
+    // A manual Out of 120 fits the 150 the journal reports: pre-fix
+    // the sessionBalance guard refused it (120 > 100).
+    const out = await addMovement(session._id, { direction: 'out', amount: 120, source: 'manual', note: 'R8-37 out' })
+    expect(out.status).toBe(201)
+    // The close agrees too: expected 100 + 50 − 120 = 30.
+    const closed = await closeSession(session._id, { countedClosingBalance: 30, closingNote: 'R8-37 close' })
+    expect(closed.status).toBe(200)
+    expect(closed.body.expectedClosingBalance).toBe(30)
+    await CashMovement.deleteOne({ _id: legacy.insertedId })
+  })
+})

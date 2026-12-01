@@ -10,7 +10,7 @@ import User from '../src/models/User'
 import Car from '../src/models/Car'
 import Booking from '../src/models/Booking'
 import RentalPayment from '../src/models/RentalPayment'
-import { getRecordedPurposeTotal } from '../src/utils/ledger'
+import { getRecordedPurposeTotal, postRentalPayment } from '../src/utils/ledger'
 import { getContractReceivable } from '../src/utils/contractReceivable'
 import ContractCharge from '../src/models/ContractCharge'
 import MaintenanceExpense from '../src/models/MaintenanceExpense'
@@ -1038,5 +1038,109 @@ describe('R8-09 — an invoice whose linked rent debits exceed its credits clamp
     expect(invoice?.paidAmount).toBe(0)
     expect(invoice?.paymentStatus).toBe('unpaid')
     expect((invoice?.payments || []).map((id) => id.toString())).toContain(posted.body._id.toString())
+  })
+})
+
+describe('R8-23 — the ledger idempotency replay validates direction, method, source and date', () => {
+  // R7-23 taught the cash side that a replay must match the original
+  // exactly; the money ledger compared only booking/currency/amount/
+  // purpose, so a mutated retry under the same key was answered 200
+  // with a row that is not what was asked for.
+  // One fixed key for every call in the test: key() mints a fresh key
+  // per call, and a replay needs the SAME key.
+  const idempotencyKey = key('r823')
+  const postLedger = (booking: env.Booking, body: Record<string, unknown>) => postRentalPayment({
+    bookingId: booking._id.toString(), date: new Date('2026-12-22T12:00:00.000Z'), amount: 100,
+    currency: env.BASE_CURRENCY, method: types.RentalPaymentMethod.Cash,
+    purpose: types.RentalPaymentPurpose.Rent, source: types.RentalPaymentSource.Manual,
+    idempotencyKey, ...body,
+  } as any)
+
+  it('same key, same fields replays the original; direction, method or date flipped 409s', async () => {
+    const booking = await makeBooking(utc('2026-12-22T10:00:00.000'), utc('2026-12-24T10:00:00.000'), 700, snapshot(700, 0))
+    const first = await postLedger(booking, {})
+    expect(first.status).toBe(types.RentalPaymentStatus.Posted)
+    const replay = await postLedger(booking, {})
+    expect(replay._id.toString()).toBe(first._id.toString())
+    await expect(postLedger(booking, { direction: types.RentalPaymentDirection.Debit }))
+      .rejects.toThrow('Idempotency key is already used for another payment')
+    await expect(postLedger(booking, { method: types.RentalPaymentMethod.BankTransfer }))
+      .rejects.toThrow('Idempotency key is already used for another payment')
+    await expect(postLedger(booking, { source: types.RentalPaymentSource.Adjustment }))
+      .rejects.toThrow('Idempotency key is already used for another payment')
+    await expect(postLedger(booking, { date: new Date('2026-12-23T12:00:00.000Z') }))
+      .rejects.toThrow('Idempotency key is already used for another payment')
+    // No duplicate money was created: the booking still carries exactly
+    // the one original 100 rent.
+    expect(await getRecordedPurposeTotal(booking._id, types.RentalPaymentPurpose.Rent)).toBe(100)
+  })
+})
+
+describe('R8-24 — collectionRatePct is computed over the live universe only', () => {
+  // R7-08 fixed the VAT cause of a rate above 100%; trashing a
+  // fully-paid booking did the same through the other input —
+  // `collected` keeps the trashed rent (§2.5) while `contractAmount`
+  // drops it. The rate now reads the live universe only; `collected`
+  // and `remaining` keep their accepted semantics.
+  it('trashing a fully-paid booking leaves the rate at the live figure and remaining unchanged', async () => {
+    const freshSupplier = await new User({
+      email: `f7-r824-${suffix}@test.bookcars.ma`, fullName: 'F7 R8-24 Fixture', language: 'en',
+      type: types.UserType.Supplier, active: true, verified: true, blacklisted: false, payLater: true,
+    }).save()
+    ids.push(freshSupplier._id)
+    const freshToken = await authHelper.encryptJWT({ id: freshSupplier._id.toString() })
+    const freshCar = await new Car({
+      name: 'F7 R8-24 Car', supplier: freshSupplier._id, minimumAge: 21,
+      locations: [new mongoose.Types.ObjectId()], dailyPrice: 100, deposit: 0,
+      available: true, type: types.CarType.Diesel, gearbox: types.GearboxType.Automatic,
+      aircon: true, seats: 5, doors: 4, fuelPolicy: types.FuelPolicy.FreeTank,
+      mileage: -1, cancellation: 0, amendments: 0, theftProtection: 0,
+      collisionDamageWaiver: 0, fullInsurance: 0, additionalDriver: 0,
+      range: types.CarRange.Midi, multimedia: [], rating: 5,
+    }).save()
+    ids.push(freshCar._id)
+    const makeFreshBooking = async (price: number) => {
+      const booking = await new Booking({
+        supplier: freshSupplier._id, car: freshCar._id, driver: new mongoose.Types.ObjectId(),
+        pickupLocation: new mongoose.Types.ObjectId(), dropOffLocation: new mongoose.Types.ObjectId(),
+        from: utc('2026-11-11T10:00:00.000'), to: utc('2026-11-13T10:00:00.000'),
+        status: types.BookingStatus.Reserved, price, lifecycle: types.ContractLifecycle.Confirmed,
+        cancellation: false, amendments: false, theftProtection: false,
+        collisionDamageWaiver: false, fullInsurance: false, additionalDriver: false,
+        financialSnapshot: snapshot(price, 0),
+      }).save()
+      ids.push(booking._id)
+      return booking
+    }
+    const paid = await makeFreshBooking(1000)
+    const unpaid = await makeFreshBooking(500)
+    await new RentalPayment({
+      supplier: freshSupplier._id, booking: paid._id, date: utc('2026-11-10T12:00:00.000'), amount: 1000,
+      currency: env.BASE_CURRENCY, method: types.RentalPaymentMethod.Cash,
+      purpose: types.RentalPaymentPurpose.Rent, direction: types.RentalPaymentDirection.Credit,
+      source: types.RentalPaymentSource.Manual, status: types.RentalPaymentStatus.Posted,
+      idempotencyKey: key('pay'),
+    }).save()
+    const before = await get(freshToken, '/api/rental-payments/collections-summary')
+    expect(before.status).toBe(200)
+    expect(before.body.contractAmount).toBe(1500)
+    expect(before.body.collected).toBe(1000)
+    expect(before.body.remaining).toBe(500)
+    expect(before.body.collectionRatePct).toBe(66.67)
+    await Booking.updateOne(
+      { _id: paid._id },
+      { $set: { deletedAt: new Date(), deletedBy: freshSupplier._id, deleteReason: 'R8-24 fixture' } },
+    )
+    const after = await get(freshToken, '/api/rental-payments/collections-summary')
+    expect(after.status).toBe(200)
+    // The trashed rent stays in `collected` (§2.5) and `remaining` is
+    // unchanged; the rate is live-only (0 collected live over 500),
+    // not 1000/500 = 200% as the pre-fix maths read it.
+    expect(after.body.contractAmount).toBe(500)
+    expect(after.body.collected).toBe(1000)
+    expect(after.body.remaining).toBe(500)
+    expect(after.body.collectionRatePct).toBe(0)
+    expect(after.body.collectionRatePct).toBeLessThanOrEqual(100)
+    await Booking.updateOne({ _id: unpaid._id }, { $set: { deletedAt: new Date(), deletedBy: freshSupplier._id, deleteReason: 'R8-24 fixture' } })
   })
 })
