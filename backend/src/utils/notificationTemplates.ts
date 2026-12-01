@@ -42,10 +42,12 @@ const templates: Record<bookcarsTypes.NotificationTemplateKey, Record<TemplateLo
     es: (v) => ({ subject: `Confirmada pero sin pagar: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Reserva confirmada hace ${v.days} día(s): ${v.car} para ${v.driver}, ${v.amount} ${v.currency} aún pendientes (recogida ${v.date}).` }),
   },
   'auto.overdue': {
-    en: (v) => ({ subject: `Overdue: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Overdue rental: ${v.car} for ${v.driver}, ${v.amount} ${v.currency} outstanding since ${v.date}. This is reminder #${v.repeatCount}.` }),
-    fr: (v) => ({ subject: `En retard : ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Location en retard : ${v.car} pour ${v.driver}, ${v.amount} ${v.currency} impayés depuis le ${v.date}. Ceci est le rappel n°${v.repeatCount}.` }),
-    ar: (v) => ({ subject: `متأخر: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `إيجار متأخر: ${v.car} للسائق ${v.driver}، ${v.amount} ${v.currency} غير مسددة منذ ${v.date}. هذا هو التذكير رقم ${v.repeatCount}.` }),
-    es: (v) => ({ subject: `Vencido: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Alquiler vencido: ${v.car} para ${v.driver}, ${v.amount} ${v.currency} pendientes desde el ${v.date}. Este es el recordatorio n.º ${v.repeatCount}.` }),
+    // R8-32 — `reason` is the closeWithBalance.reason of a Completed
+    // contract, appended only when present (live rows carry none).
+    en: (v) => ({ subject: `Overdue: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Overdue rental: ${v.car} for ${v.driver}, ${v.amount} ${v.currency} outstanding since ${v.date}. This is reminder #${v.repeatCount}.${v.reason ? ` Close note: ${v.reason}.` : ''}` }),
+    fr: (v) => ({ subject: `En retard : ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Location en retard : ${v.car} pour ${v.driver}, ${v.amount} ${v.currency} impayés depuis le ${v.date}. Ceci est le rappel n°${v.repeatCount}.${v.reason ? ` Note de clôture : ${v.reason}.` : ''}` }),
+    ar: (v) => ({ subject: `متأخر: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `إيجار متأخر: ${v.car} للسائق ${v.driver}، ${v.amount} ${v.currency} غير مسددة منذ ${v.date}. هذا هو التذكير رقم ${v.repeatCount}.${v.reason ? ` ملاحظة الإغلاق: ${v.reason}.` : ''}` }),
+    es: (v) => ({ subject: `Vencido: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Alquiler vencido: ${v.car} para ${v.driver}, ${v.amount} ${v.currency} pendientes desde el ${v.date}. Este es el recordatorio n.º ${v.repeatCount}.${v.reason ? ` Nota de cierre: ${v.reason}.` : ''}` }),
   },
   'auto.expiry': {
     en: (v) => ({ subject: `${v.doc} expires ${v.date} — ${v.car}`, body: `${v.doc} for ${v.car} expires on ${v.date}.` }),

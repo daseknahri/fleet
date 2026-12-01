@@ -336,7 +336,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     })
   }
 
-  // -- Overdue: live bookings whose rental ended, with an outstanding
+  // -- Overdue: bookings whose rental ended, with an outstanding
   // balance under the ONE shared definition (contractReceivable). ------
   // GH-03 / GH-14 — the repeat is WEEKLY, not once-ever: the dedupe
   // key is `overdue:<id>:<iso-week>` (the same ISO-week key the
@@ -344,18 +344,33 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
   // money is in, and the message carries the repeat count (week 1, 2,
   // 3, ... of the overdue). A second pass in the same week still finds
   // the claim taken and stays silent.
+  // R8-32 (D6) — the filter here is deliberately NOT
+  // LIVE_BOOKING_FILTER: a Completed contract closed with a balance
+  // (closeWithBalance) is chased too, under the same isOverdue rule
+  // and the same weekly dedupe, with the close reason carried as
+  // context in the message. This does NOT re-open R7-32 (REFUSE = no
+  // new charges on Completed bookings) — it only chases a balance
+  // that already exists. The query still excludes Void/Cancelled and
+  // trashed rows, like the live filter.
   const ended = await Booking.find({
-    ...LIVE_BOOKING_FILTER,
     supplier: supplierId,
+    status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
+    deletedAt: null,
     to: { $lt: todayStart },
   }).populate('car', 'name licensePlate').populate('driver', 'fullName').lean()
   let overdueAmount = 0
   for (const booking of ended) {
-    const receivable = await getContractReceivable(booking as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
+    // R8-32 — the pass's `now` is threaded into the receivable so a
+    // Completed row's dueAt (defined as "now") resolves to this
+    // instant; see getContractReceivable.
+    const receivable = await getContractReceivable(booking as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>, undefined, now)
     if (!isOverdue(receivable.outstandingBalance, receivable.dueAt, now)) {
       continue
     }
     const dueAt = receivable.dueAt ? new Date(receivable.dueAt) : new Date(booking.to)
+    // R8-32 — the reason the contract was closed with this balance
+    // still outstanding (Completed rows only; live rows carry none).
+    const closeReason = (booking as unknown as { closeWithBalance?: { reason?: string } }).closeWithBalance?.reason || undefined
     // R6-18 — whole wall days between the due wall date and today
     // (the workOrderStaleDays pattern): a 00:30-local return reads 0
     // on its return day, 1 the day after.
@@ -391,6 +406,9 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         currency: receivable.currency,
         repeatCount,
         days: daysOverdue,
+        // R8-32 — closeWithBalance.reason as context (Completed rows
+        // only; the template appends it only when present).
+        reason: closeReason,
       },
     })
     // GH-03 — 30+ days overdue escalates to the OWNER ONLY (staff get
@@ -561,6 +579,16 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
   const cars = await Car.find({ supplier: supplierId, deletedAt: null })
     .select('name licensePlate insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
   for (const car of cars) {
+    // R8-46 (D10) — the dedupe key depends on whether the document
+    // is already expired (wall days, the R8-47 boundary): an expired
+    // document repeats WEEKLY while it stays expired, because the
+    // R7-27 BLOCK now leaves the car unbookable indefinitely with no
+    // repeat signal; the 30-day advance warning keeps its once-ever
+    // key (one notice per expiry date).
+    const expiryDedupeKey = (label: string, date: Date): string => {
+      const base = `expiry:${car._id}:${label}:${dateKey(date)}`
+      return wallDay(date) < wallDay(now) ? `${base}:expired:${isoWeekKey(now)}` : base
+    }
     const fields: [string, Date | string | undefined][] = [
       ['Insurance', car.insuranceExpiryDate],
       ['Technical inspection', car.technicalInspectionExpiryDate],
@@ -575,7 +603,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         kind: 'expiry',
         subjectType: 'car',
         subjectId: String(car._id),
-        dedupeKey: `expiry:${car._id}:${label}:${dateKey(date)}`,
+        dedupeKey: expiryDedupeKey(label, date),
         vars: { doc: label, date: dateKey(date), car: carLabel(car) },
       })
     }
@@ -589,7 +617,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         kind: 'expiry',
         subjectType: 'car',
         subjectId: String(car._id),
-        dedupeKey: `expiry:${car._id}:${label}:${dateKey(date)}`,
+        dedupeKey: expiryDedupeKey(label, date),
         vars: { doc: label, date: dateKey(date), car: carLabel(car) },
       })
     }

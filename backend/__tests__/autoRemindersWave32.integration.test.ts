@@ -739,3 +739,103 @@ describe('R6-18 — autoReminders day windows on the Casablanca wall day', () =>
     expect(day1[0].body).toContain('1 day(s) ago')
   })
 })
+
+describe('R8-32 (D6) — Completed-with-balance rows are chased in the overdue loop', () => {
+  it('a Completed contract closed with a balance fires the weekly overdue reminder with the close reason', async () => {
+    const booking = await makeBooking('r832-completed', {
+      from: at(-5), to: at(-2), price: 200, deposit: 0,
+      lifecycle: bookcarsTypes.ContractLifecycle.Completed, status: bookcarsTypes.BookingStatus.Paid,
+    })
+    await Booking.updateOne({ _id: booking._id }, {
+      $set: {
+        closeWithBalance: {
+          reason: 'Customer will wire the balance tomorrow',
+          recordedBy: supplier._id, recordedAt: new Date(),
+        },
+      },
+    })
+    const week1 = new Date()
+    await runAutoReminderPass(week1, { force: true })
+    const key1 = `overdue:${booking._id}:${isoWeekKey(week1)}`
+    const rows1 = await deliveries({ templateKey: 'auto.overdue', subjectId: String(booking._id), dedupeKey: key1, channel: 'inApp', status: 'sent' })
+    expect(rows1.length).toBeGreaterThanOrEqual(1)
+    expect(rows1[0].body).toMatch(/reminder #1/)
+    expect(rows1[0].body).toMatch(/Close note: Customer will wire the balance tomorrow/)
+    // Same week, second pass: no re-send.
+    await runAutoReminderPass(week1, { force: true })
+    expect((await deliveries({ templateKey: 'auto.overdue', subjectId: String(booking._id), dedupeKey: key1, channel: 'inApp', status: 'sent' })).length)
+      .toBe(rows1.length)
+    // Next week: it repeats.
+    const week2 = new Date(week1.getTime() + 7 * day)
+    await runAutoReminderPass(week2, { force: true })
+    const key2 = `overdue:${booking._id}:${isoWeekKey(week2)}`
+    const rows2 = await deliveries({ templateKey: 'auto.overdue', subjectId: String(booking._id), dedupeKey: key2, channel: 'inApp', status: 'sent' })
+    expect(rows2.length).toBeGreaterThanOrEqual(1)
+    expect(rows2[0].body).toMatch(/Close note: Customer will wire the balance tomorrow/)
+  })
+
+  it('a Completed contract with no outstanding balance is not chased', async () => {
+    const booking = await makeBooking('r832-settled', {
+      from: at(-5), to: at(-2), price: 200, deposit: 0,
+      lifecycle: bookcarsTypes.ContractLifecycle.Completed, status: bookcarsTypes.BookingStatus.Paid,
+    })
+    await RentalPayment.create({
+      supplier: supplier._id, booking: booking._id, date: new Date(), amount: 200,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent, direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source: bookcarsTypes.RentalPaymentSource.Manual, status: bookcarsTypes.RentalPaymentStatus.Posted,
+    } as any)
+    await runAutoReminderPass(new Date(), { force: true })
+    expect((await deliveries({ templateKey: 'auto.overdue', subjectId: String(booking._id), channel: 'inApp', status: 'sent' }))).toHaveLength(0)
+  })
+})
+
+describe('R8-46 (D10) — expiry notices repeat weekly while the document is expired', () => {
+  const makeCarWithInsurance = async (label: string, insuranceExpiryDate: Date) => {
+    const c = await Car.create({
+      name: `R8-46 ${label}`, supplier: supplier._id, minimumAge: 21,
+      locations: [location._id], dailyPrice: 100, deposit: 250, available: true,
+      type: bookcarsTypes.CarType.Diesel, gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true, seats: 5, doors: 4, fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: -1, cancellation: 0, amendments: 0, theftProtection: 0,
+      collisionDamageWaiver: 0, fullInsurance: 0, additionalDriver: 0,
+      range: bookcarsTypes.CarRange.Midi, multimedia: [], rating: 5, blockOnPay: true,
+      insuranceExpiryDate,
+    } as any)
+    fixtureCarIds.push(c._id)
+    return c
+  }
+  const expiryRows = (carId: mongoose.Types.ObjectId, dedupeKey: string) =>
+    deliveries({ templateKey: 'auto.expiry', subjectType: 'car', subjectId: String(carId), dedupeKey, channel: 'inApp', recipient: supplier._id, status: 'sent' })
+
+  it('an expired document fires again the next week, but not twice in the same week', async () => {
+    const expiry = at(-10)
+    const c = await makeCarWithInsurance('expired', expiry)
+    const week1 = new Date()
+    await runAutoReminderPass(week1, { force: true })
+    const key1 = `expiry:${c._id}:Insurance:${dateKey(expiry)}:expired:${isoWeekKey(week1)}`
+    expect(await expiryRows(c._id, key1)).toHaveLength(1)
+    // Same week, second pass: the weekly claim is taken, no re-send.
+    await runAutoReminderPass(week1, { force: true })
+    expect(await expiryRows(c._id, key1)).toHaveLength(1)
+    // Next week: it repeats under the new week's key.
+    const week2 = new Date(week1.getTime() + 7 * day)
+    await runAutoReminderPass(week2, { force: true })
+    const key2 = `expiry:${c._id}:Insurance:${dateKey(expiry)}:expired:${isoWeekKey(week2)}`
+    expect(await expiryRows(c._id, key2)).toHaveLength(1)
+  })
+
+  it('an unexpired document within 30 days still fires once-ever (advance warning unchanged)', async () => {
+    const expiry = at(10)
+    const c = await makeCarWithInsurance('advance', expiry)
+    const week1 = new Date()
+    await runAutoReminderPass(week1, { force: true })
+    const key = `expiry:${c._id}:Insurance:${dateKey(expiry)}`
+    expect(await expiryRows(c._id, key)).toHaveLength(1)
+    // A week later it is 3 days out and still unexpired: same
+    // once-ever key, no second notice.
+    const week2 = new Date(week1.getTime() + 7 * day)
+    await runAutoReminderPass(week2, { force: true })
+    expect(await expiryRows(c._id, key)).toHaveLength(1)
+  })
+})

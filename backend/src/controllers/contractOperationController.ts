@@ -6,10 +6,12 @@ import fs from 'node:fs/promises'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import Booking from '../models/Booking'
+import CashMovement from '../models/CashMovement'
 import CashSession from '../models/CashSession'
 import ContractInspection from '../models/ContractInspection'
 import ContractCharge from '../models/ContractCharge'
 import ContractSnapshot from '../models/ContractSnapshot'
+import Invoice from '../models/Invoice'
 import RentalPayment from '../models/RentalPayment'
 import User from '../models/User'
 import Car from '../models/Car'
@@ -20,6 +22,7 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { getContractReceivable, syncBookingPaidInFull } from '../utils/contractReceivable'
+import { recomputeInvoicePayment } from '../utils/invoicePayment'
 import { postedStatusOr } from '../utils/postedStatus'
 import { LedgerError, getRecordedPurposeTotal, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions } from '../utils/ledger'
 import * as helper from '../utils/helper'
@@ -167,15 +170,77 @@ export const list = async (req: Request, res: Response) => {
     // attempt whose booking save then failed (non-transactional path
     // only: the transactional path rolls back by itself). Exported for
     // the test.
+    // R8-45 — the R7-31 rollback deleted only the reversal rows, so
+    // the originals stayed Reversed and the retry 409'd
+    // DEPOSIT_SETTLEMENT_HELD_MISMATCH (or INVALID_REVERSAL on the
+    // re-reversal): the exact bricked retry R7-31 was filed to
+    // prevent. The rollback now restores the originals as well: for
+    // each deleted reversal row (captured before deleting), flip its
+    // original back to Posted, delete the drawer movements linked to
+    // the reversal row (the original's own In movement stands, so the
+    // drawer is consistent with the original being Posted again),
+    // re-run recomputeInvoicePayment for invoices linked to the
+    // restored originals, and re-sync isPayedInFull. The provider
+    // refund cannot be undone — it is recorded explicitly on the
+    // restored original (refundProviderReference + an audit note), so
+    // the retry's already-refunded path (R7-07), not a fresh refund,
+    // handles it. Kept Charge credits (deposit-settlement-charge-
+    // keys) have no reversedFrom and are still only deleted.
 export const rollbackDepositSettlement = async (bookingId: mongoose.Types.ObjectId, attemptStart: Date) => {
-  await RentalPayment.deleteMany({
+  const reversalRows = await RentalPayment.find({
     booking: bookingId,
     idempotencyKey: { $regex: `^deposit-settlement-(return|return-partial|charge)-${bookingId.toString()}-` },
-  })
+  }).select('_id reversedFrom refundProviderReference').lean()
+  const reversalIds = reversalRows.map((row) => row._id)
+  const restoredOriginalIds: mongoose.Types.ObjectId[] = []
+  for (const row of reversalRows) {
+    if (!row.reversedFrom) {
+      continue
+    }
+    const original = await RentalPayment.findById(row.reversedFrom).select('_id status refundProviderReference note').lean()
+    if (!original || original.status !== bookcarsTypes.RentalPaymentStatus.Reversed) {
+      continue
+    }
+    const update: { status: string, refundProviderReference?: string, note?: string } = {
+      status: bookcarsTypes.RentalPaymentStatus.Posted,
+    }
+    if (row.refundProviderReference) {
+      // The money is already back with the customer; the restored
+      // original must say so, or a retry would refund it a second
+      // time. refundProviderReference is the audit field; the note
+      // names the rollback so the trail reads in payment lists.
+      update.refundProviderReference = row.refundProviderReference
+      const audit = `R8-45 rollback: provider refund ${row.refundProviderReference} already issued; retry uses the already-refunded path.`
+      update.note = ((original.note ? `${original.note} | ${audit}` : audit)).slice(0, 1000)
+    }
+    await RentalPayment.updateOne(
+      { _id: original._id, status: bookcarsTypes.RentalPaymentStatus.Reversed },
+      { $set: update },
+    )
+    restoredOriginalIds.push(original._id)
+  }
+  if (reversalIds.length > 0) {
+    await CashMovement.deleteMany({ rentalPayment: { $in: reversalIds } })
+    await RentalPayment.deleteMany({ _id: { $in: reversalIds } })
+  }
   await ContractCharge.updateMany(
     { booking: bookingId, settledAt: { $gte: attemptStart } },
     { $set: { settledAt: null } },
   )
+  if (restoredOriginalIds.length > 0) {
+    const invoices = await Invoice.find({ payments: { $in: restoredOriginalIds } }).select('_id').lean()
+    for (const invoice of invoices) {
+      await recomputeInvoicePayment(invoice._id)
+    }
+  }
+  // Best-effort: the rollback itself already succeeded, and a sync
+  // failure must not mask the original save error the caller is
+  // rethrowing (same shape as complete()'s post-success sync).
+  try {
+    await syncBookingPaidInFull(bookingId)
+  } catch (err) {
+    logger.error('[contractOperations.rollbackDepositSettlement] isPayedInFull could not be re-synced after rollback', err)
+  }
 }
 
 const createInspection = async (req: Request, res: Response, type: bookcarsTypes.InspectionType) => {

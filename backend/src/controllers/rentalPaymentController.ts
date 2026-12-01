@@ -896,6 +896,10 @@ export interface PendingRefundRow {
   depositPaid: number
   refundedRent: number
   refundedDeposit: number
+  // R8-18 (D5) — charge credits reversed on staff cancel, in neither
+  // rentPaid nor depositPaid (R7-25 bucket); subtracted from the row
+  // amount like refundedRent/refundedDeposit.
+  refundedCharge: number
 }
 
 export const pendingRefunds = async (req: Request, res: Response) => {
@@ -915,6 +919,7 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       const record = (booking as unknown as { cancellationRecord?: {
         reason?: string, cancelledAt?: Date, refundDecision?: bookcarsTypes.CancelRefundDecision,
         rentPaid?: number, depositPaid?: number, refundedRent?: number, refundedDeposit?: number,
+        refundedCharge?: number,
       } }).cancellationRecord
       if (!record) {
         continue
@@ -923,7 +928,12 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       const depositPaid = Number(record.depositPaid || 0)
       const refundedRent = Number(record.refundedRent || 0)
       const refundedDeposit = Number(record.refundedDeposit || 0)
-      const amount = round2(Math.max(0, rentPaid + depositPaid - refundedRent - refundedDeposit))
+      // R8-18 (D5) — the reversed Charge credit already returned that
+      // money, so it is subtracted here; before R7-25 it was counted
+      // inside refundedRent, after R7-25 it was counted nowhere and
+      // the row overstated the amount owed by exactly the credit.
+      const refundedCharge = Number(record.refundedCharge || 0)
+      const amount = round2(Math.max(0, rentPaid + depositPaid - refundedRent - refundedDeposit - refundedCharge))
       if (amount <= 0) {
         continue
       }
@@ -980,6 +990,7 @@ export const pendingRefunds = async (req: Request, res: Response) => {
         depositPaid,
         refundedRent,
         refundedDeposit,
+        refundedCharge,
       })
     }
     res.json({
