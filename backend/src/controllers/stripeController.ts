@@ -9,7 +9,9 @@ import Booking from '../models/Booking'
 import * as bookingController from './bookingController'
 import { BookingConflictError } from '../utils/bookingReservationHelper'
 import { toMinorUnits } from '../utils/paymentAmount'
-import { reconcileStripeIntent, reconcileStripeSession, refundSucceededIntent } from '../utils/checkoutReconciliation'
+import { reconcileStripeIntent, reconcileStripeSession } from '../utils/checkoutReconciliation'
+import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededIntent } from '../utils/providerRefundState'
+import type { ChargeRefundState } from '../utils/providerRefundState'
 
 /**
  * F1 / W4 GAP-05 — map a mismatch-refund outcome to the response. A
@@ -93,11 +95,14 @@ export const checkCheckoutSession = async (req: Request, res: Response) => {
       if (session.payment_status === 'paid' && mongoose.isValidObjectId(bookingId) && paymentIntent) {
         const intent = await stripeAPI.paymentIntents.retrieve(paymentIntent)
         if (intent.status === 'succeeded' && intent.metadata.bookingId === bookingId) {
-          await stripeAPI.refunds.create(
-            { payment_intent: intent.id },
-            { idempotencyKey: `orphan-session-${intent.id}` },
-          )
-          res.status(410).send('Booking expired; the payment was refunded')
+          // R8-20 — an already-refunded charge (dashboard refund between
+          // the retrieve and this call) is a successful refund, not a 500.
+          const orphanRefund = await refundSucceededIntent(stripeAPI, intent.id, `orphan-session-${intent.id}`)
+          if (orphanRefund === 'refunded') {
+            res.status(410).send('Booking expired; the payment was refunded')
+            return
+          }
+          res.status(500).send('Booking expired. Payment refund requires support review.')
           return
         }
       }
@@ -199,10 +204,43 @@ export const checkCheckoutSession = async (req: Request, res: Response) => {
         return
       }
 
+      // R8-01 (D1) — share the reconcile path's refund-state gate with
+      // the browser entry point: a dashboard refund while the booking is
+      // still an unfinalised Void hold must never finalise into a paid
+      // booking (a refunded intent still reports `succeeded`, and its
+      // amount_received never changes). A FULL refund answers `not-paid`
+      // (no finalise, no new refund); a PARTIAL refund refunds the
+      // remainder and answers `refunded`/409. A failed charge read
+      // answers 503 (R6-02: never read as "not refunded") — no finalise
+      // and no refund on a transient provider blip.
+      let refundState: ChargeRefundState
+      try {
+        refundState = await getChargeRefundState(stripeAPI, verifiedIntent)
+      } catch (err) {
+        logger.error('[stripe.checkCheckoutSession] Failed to read charge refund state', err)
+        res.status(503).send('Payment provider unavailable; support review is required')
+        return
+      }
+      if (refundState === 'full') {
+        res.status(409).send('Payment was already refunded; the booking was not confirmed. Support review is required.')
+        return
+      }
+      if (refundState === 'partial') {
+        if (respondMismatch(res, await refundSucceededIntent(stripeAPI, stripePaymentIntentId), 'Payment was partially refunded')) {
+          return
+        }
+        res.status(409).send('Payment was partially refunded; the remaining balance refund requires support review.')
+        return
+      }
+
       const finalized = await bookingController.finalizePaidCheckoutBooking(booking, 'stripe', stripePaymentIntentId)
       if (!finalized) {
         const existingPaidBooking = await Booking.findOne({ _id: booking._id, paymentIntentId: stripePaymentIntentId })
-        if (existingPaidBooking && existingPaidBooking.status !== bookcarsTypes.BookingStatus.Void) {
+        // R8-02 — only a paid status is already-finalised (R6-06 rule,
+        // mirrored from confirmPaymentIntent's R7-02): a Cancelled or
+        // Pending booking falls through to the refund below instead of
+        // answering 200 with the money kept.
+        if (existingPaidBooking && isPaidStatus(existingPaidBooking.status)) {
           res.sendStatus(200)
           return
         }
@@ -232,10 +270,11 @@ export const checkCheckoutSession = async (req: Request, res: Response) => {
       }
       try {
         const stripeAPI = (await import('../payment/stripe.js')).default
-        await stripeAPI.refunds.create(
-          { payment_intent: stripePaymentIntentId },
-          { idempotencyKey: `booking-conflict-${req.params.sessionId}` },
-        )
+        // R8-20 — an already-refunded charge is a successful refund, not a 500.
+        const conflictRefund = await refundSucceededIntent(stripeAPI, stripePaymentIntentId, `booking-conflict-${req.params.sessionId}`)
+        if (conflictRefund !== 'refunded') {
+          throw new Error('Payment refund failed after booking conflict')
+        }
         await Booking.deleteOne({ sessionId: req.params.sessionId, status: bookcarsTypes.BookingStatus.Void })
       } catch (refundError) {
         logger.error('[stripe.checkCheckoutSession] Failed to refund payment after booking conflict', refundError)
@@ -252,7 +291,8 @@ export const checkCheckoutSession = async (req: Request, res: Response) => {
     // throw, report success; otherwise refund the succeeded intent first.
     if (stripePaymentIntentId) {
       try {
-        const paidBooking = await Booking.findOne({ sessionId: req.params.sessionId, paymentIntentId: stripePaymentIntentId, status: { $ne: bookcarsTypes.BookingStatus.Void } })
+        // R8-02 — only a paid status is already-finalised (R6-06 rule).
+        const paidBooking = await Booking.findOne({ sessionId: req.params.sessionId, paymentIntentId: stripePaymentIntentId, status: { $in: PAID_STATUSES } })
         if (paidBooking) {
           res.sendStatus(200)
           return

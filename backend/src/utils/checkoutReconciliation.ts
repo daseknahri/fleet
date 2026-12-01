@@ -6,6 +6,23 @@ import * as bookingController from '../controllers/bookingController'
 import { BookingConflictError } from './bookingReservationHelper'
 import * as logger from './logger'
 import { currencyExponent, formatProviderAmount, toMinorUnits } from './paymentAmount'
+import {
+  getChargeRefundState,
+  getIntentRefundState,
+  getPayPalCaptureRefundState,
+  isAlreadyRefundedError,
+  isPaidStatus,
+  PAID_STATUSES,
+  refundCompletedCapture,
+  refundSucceededIntent,
+} from './providerRefundState'
+import type { ChargeRefundState, PayPalOrderLike, PayPalRefundState } from './providerRefundState'
+
+// R8-01 — the refund-state helpers moved to providerRefundState
+// (shared with the browser/mobile entry points, which cannot import
+// this module — it imports bookingController). Re-exported so
+// existing import sites keep working.
+export { refundCompletedCapture, refundSucceededIntent } from './providerRefundState'
 
 /**
  * F2 / W4 GAP-04 — provider reconciliation shared by the Stripe webhook
@@ -84,111 +101,6 @@ export interface CheckoutReconcileResult {
 }
 
 /**
- * R6-10 — Stripe raises when a refund is attempted on an
- * already-refunded charge (`charge_already_refunded`, or a message
- * saying the charge was already refunded). That is not a failed
- * refund: the money is already back with the customer. Callers treat
- * it as `refunded`, never as `failed` — a dashboard refund landing
- * between the pre-finalise check and the refund call must not turn
- * into a held booking + alarming notification for money already
- * returned.
- */
-const isAlreadyRefundedError = (err: unknown): boolean => {
-  const code = (err as { code?: unknown })?.code
-  const message = err instanceof Error ? err.message : String(err || '')
-  // R7-09 — the provider wording is "already BEEN refunded" (Stripe:
-  // "Charge ch_… has already been refunded"; PayPal: "Capture has
-  // already been refunded"), not the adjacent "already refunded" the
-  // old pattern required — so the old pattern never matched a real
-  // provider message, only the mocks. Match both forms.
-  return code === 'charge_already_refunded' || /already (been )?refunded/i.test(message)
-}
-
-/**
- * F1 / W4 GAP-05 — refund a succeeded PaymentIntent. Returns `'refunded'`
- * when the money was returned, `'not-paid'` when the intent never
- * succeeded (so there is nothing to refund), and `'failed'` when the
- * refund itself could not be completed (caller must return a
- * manual-review code). Moved here from stripeController so the webhook
- * and the sweeper use the same refund path as the browser return.
- * `idempotencyKey` defaults to the F1 mismatch key; callers that mirror
- * a browser-path refund pass that path's key so a repeat returns the
- * original refund instead of a second one.
- *
- * @param {Stripe} stripeAPI
- * @param {string} paymentIntentId
- * @param {string} [idempotencyKey]
- * @returns {Promise<'refunded' | 'not-paid' | 'failed'>}
- */
-export const refundSucceededIntent = async (
-  stripeAPI: Stripe,
-  paymentIntentId: string,
-  idempotencyKey?: string,
-): Promise<'refunded' | 'not-paid' | 'failed'> => {
-  try {
-    const intent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
-    if (!intent || intent.status !== 'succeeded') {
-      return 'not-paid'
-    }
-    await stripeAPI.refunds.create(
-      { payment_intent: intent.id },
-      { idempotencyKey: idempotencyKey || `refund-${intent.id}-mismatch` },
-    )
-    return 'refunded'
-  } catch (err) {
-    // R6-10 — already refunded (e.g. a dashboard refund between the
-    // pre-finalise check and this call) is a successful refund.
-    if (isAlreadyRefundedError(err)) {
-      logger.info(`[checkoutReconciliation] Refund for ${paymentIntentId} already completed (charge already refunded)`)
-      return 'refunded'
-    }
-    logger.error(`[checkoutReconciliation] Mismatch refund failed for ${paymentIntentId}`, err)
-    return 'failed'
-  }
-}
-
-export type PayPalOrderLike = {
-  purchase_units?: Array<{ payments?: { captures?: Array<{ id?: string, status?: string }> } }>
-}
-
-/**
- * F1 / W4 GAP-05 — refund a COMPLETED PayPal capture. Returns
- * `'refunded'` when the money was returned, `'no-capture'` when no
- * completed capture exists (so no money was taken), and `'failed'` when
- * the refund itself could not be completed. Moved here from
- * paypalController so the sweeper uses the same refund path as the
- * browser return. `idempotencyKey` defaults to the F1 mismatch key;
- * callers that mirror a browser-path refund pass that path's key.
- *
- * R7-01 — a PARTIALLY_REFUNDED capture is refundable too: refunding it
- * (no amount) returns its remaining balance, so the remainder is not
- * stranded when finalisation refuses the booking or a mismatch branch
- * runs. A REFUNDED capture still finds nothing (`'no-capture'`).
- *
- * @param {object} paypal
- * @param {object} order
- * @param {string} [idempotencyKey]
- * @returns {Promise<'refunded' | 'no-capture' | 'failed'>}
- */
-export const refundCompletedCapture = async (
-  paypal: { refundCapture: (captureId: string, requestId: string) => Promise<unknown> },
-  order: PayPalOrderLike,
-  idempotencyKey?: string,
-): Promise<'refunded' | 'no-capture' | 'failed'> => {
-  const capture = order?.purchase_units?.[0]?.payments?.captures?.find((c) => (c?.status === 'COMPLETED' || c?.status === 'PARTIALLY_REFUNDED') && c?.id)
-  if (!capture?.id) {
-    return 'no-capture'
-  }
-  try {
-    await paypal.refundCapture(capture.id, idempotencyKey || `refund-${capture.id}-mismatch`)
-    return 'refunded'
-  } catch (err) {
-    logger.error(`[checkoutReconciliation] Mismatch refund failed for capture ${capture.id}`, err)
-    return 'failed'
-  }
-}
-
-/**
  * F1 fix-up round 2 — Mongoose hydrates a missing financialSnapshot as
  * `{}` (truthy), so `!financialSnapshot` is dead at runtime. Treat a
  * snapshot without a numeric rental total as missing (same guard as
@@ -196,100 +108,6 @@ export const refundCompletedCapture = async (
  */
 const hasRealSnapshot = (booking: { financialSnapshot?: { rentalTotal?: unknown } }) =>
   !!booking.financialSnapshot && typeof booking.financialSnapshot.rentalTotal === 'number'
-
-/**
- * R6-06 — only a paid status counts as already-finalised. A Void
- * booking can be moved to Cancelled or Pending by the staff bulk
- * status flip (`updateStatus` only blocks moving to/from a payment
- * status), and reporting that as finalised would skip the refund the
- * customer is owed. `Reserved` is deliberately NOT in this set: it
- * is a legacy import-only status (create/update refuse to assign it,
- * and imports never carry a provider reference), so a Reserved
- * booking reaching reconcile never finalised through any provider
- * path — it falls through to the refund path like any other
- * non-paid status. Verified against live code before including:
- * bookingController create (:150), update (:1832) and updateStatus
- * (:2143) all refuse Reserved; ledger's Pending/Reserved upgrade leg
- * is the refresh path, not reconcile finalisation (which requires
- * status Void via saveBookingWithAvailability's expected-status
- * guard).
- */
-const PAID_STATUSES = [
-  bookcarsTypes.BookingStatus.Deposit,
-  bookcarsTypes.BookingStatus.Paid,
-  bookcarsTypes.BookingStatus.PaidInFull,
-] as const
-const isPaidStatus = (status: bookcarsTypes.BookingStatus): boolean =>
-  (PAID_STATUSES as readonly bookcarsTypes.BookingStatus[]).includes(status)
-
-
-/**
- * R5-01 / R6-01 / R6-02 - defence in depth: a refunded PaymentIntent
- * still reports `status: 'succeeded'`; refund state lives on the
- * charge, which the intent alone cannot show. Before finalising a
- * verified intent, check its charge: an already-refunded payment must
- * never finalise into a free confirmed booking.
- *
- * R6-01 - `refunded` is true only on a FULL refund; a partial refund
- * leaves `refunded: false` with `amount_refunded > 0`, so ANY refund
- * at all counts: `refunded || amount_refunded > 0`.
- *
- * R7-01 - the refund state is tri-state now, not boolean: a FULL refund
- * means nothing is left to return (the old `not-paid` answer stands),
- * but a PARTIAL refund leaves a remainder with the provider. Option A
- * (auto-refund): the remainder is refunded instead of falling through
- * to TTL deletion unmentioned. Once the remainder is refunded the
- * charge reads FULL, so a re-sweep answers `not-paid` and never
- * re-issues the refund.
- *
- * R6-02 - a failed charge read must THROW, never read as "not
- * refunded": the sweeper's provider-error defuse (checkoutSweeper.ts)
- * and the webhook's 500-for-redelivery cover a throwing retrieve,
- * but only if the throw reaches them. The old `catch { return false }`
- * swallowed a transient Stripe error and finalised refunded money.
- * Only "no charge reference" (`!chargeId`) falls through as `'none'`.
- */
-type ChargeRefundState = 'none' | 'partial' | 'full'
-
-const getChargeRefundState = async (
-  stripeAPI: Stripe,
-  intent: Stripe.PaymentIntent,
-): Promise<ChargeRefundState> => {
-  const chargeId = typeof intent.latest_charge === 'string'
-    ? intent.latest_charge
-    : intent.latest_charge?.id
-  if (!chargeId) {
-    return 'none'
-  }
-  const charge = await stripeAPI.charges.retrieve(chargeId)
-  const refunded = charge.amount_refunded || 0
-  if (charge.refunded || (charge.amount > 0 && refunded >= charge.amount)) {
-    return 'full'
-  }
-  if (refunded > 0) {
-    return 'partial'
-  }
-  return 'none'
-}
-
-/**
- * R5-01 fix-forward - the mismatch branches below only hold the intent
- * id, not the intent object. Retrieve it and apply the same
- * refund-state check: a re-swept fully-refunded booking returns
- * `not-paid` instead of issuing a second refund (Stripe would replay
- * the original refund under the same idempotency key - no double
- * money - but the sweep summary would count `refunded` +1 every pass,
- * which is exactly the count the sweep watch must stop).
- * R6-02 - a retrieve failure THROWS here too (same rule as
- * getChargeRefundState): only a missing intent falls through as `'none'`.
- */
-const getIntentRefundState = async (
-  stripeAPI: Stripe,
-  paymentIntentId: string,
-): Promise<ChargeRefundState> => {
-  const intent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
-  return intent ? await getChargeRefundState(stripeAPI, intent) : 'none'
-}
 
 /**
  * R7-01 Option A — resolve a detected refund state to the outcome the
@@ -684,53 +502,6 @@ export const reconcileStripeIntent = async (
 }
 
 /**
- * R6-01 - a PayPal capture refunded in full or in part must never
- * finalise. The order payload reports the refund two ways, and the
- * amount checks below can see neither: the capture's gross `amount`
- * never changes, so a partially-refunded capture still matches the
- * snapshot exactly. (1) The capture status becomes REFUNDED or
- * PARTIALLY_REFUNDED. (2) The purchase unit's `payments` carries a
- * `refunds` array with the refunded amounts. Any live refund (amount
- * > 0, not FAILED) counts.
- *
- * R7-01 - the refund state is tri-state now, not boolean: a FULL refund
- * means nothing is left to return (the old `not-paid` answer stands),
- * but a PARTIAL refund leaves a remainder with the provider. Option A
- * (auto-refund): the remainder is refunded instead of falling through
- * to TTL deletion unmentioned. A capture whose status still reads
- * COMPLETED but whose refunds total the gross amount counts as FULL
- * (the status lags the refund record).
- */
-type PayPalRefundState = 'none' | 'partial' | 'full'
-
-type PayPalPaymentsLike = {
-  captures?: Array<{ id?: string, status?: string, amount?: { currency_code?: string, value?: string } }>
-  refunds?: Array<{ id?: string, status?: string, amount?: { currency_code?: string, value?: string } }>
-}
-
-const getPayPalCaptureRefundState = (payments?: PayPalPaymentsLike): PayPalRefundState => {
-  const capture = payments?.captures?.[0]
-  if (capture?.status === 'REFUNDED') {
-    return 'full'
-  }
-  if (capture?.status === 'PARTIALLY_REFUNDED') {
-    return 'partial'
-  }
-  const refunds = payments?.refunds || []
-  const refundedTotal = refunds
-    .filter((refund) => refund?.status !== 'FAILED')
-    .reduce((sum, refund) => sum + Number.parseFloat(refund?.amount?.value || '0'), 0)
-  if (refundedTotal <= 0) {
-    return 'none'
-  }
-  const captureTotal = Number.parseFloat(capture?.amount?.value || '0')
-  if (captureTotal > 0 && refundedTotal >= captureTotal) {
-    return 'full'
-  }
-  return 'partial'
-}
-
-/**
  * R7-01 Option A — resolve a detected PayPal refund state to the
  * outcome the caller returns, or `null` when there is no refund at all
  * (the caller continues its existing path). A partial refund refunds
@@ -801,7 +572,7 @@ export const reconcilePayPalOrder = async (
     if (mongoose.isValidObjectId(invoiceId)
       && order?.id
       && order.status === 'COMPLETED'
-      && orphanCapture?.status === 'COMPLETED'
+      && (orphanCapture?.status === 'COMPLETED' || orphanCapture?.status === 'PARTIALLY_REFUNDED')
       && orphanCapture.id) {
       // R7-09 — mirror the Stripe orphan branches (R6-10): a
       // redelivered event after a mismatch refund must report
