@@ -7,7 +7,7 @@ import * as bookingController from './bookingController'
 import * as ipinfoHelper from '../utils/ipinfoHelper'
 import { BookingConflictError } from '../utils/bookingReservationHelper'
 import { currencyExponent, formatProviderAmount } from '../utils/paymentAmount'
-import { refundCompletedCapture } from '../utils/checkoutReconciliation'
+import { getPayPalCaptureRefundState, isPaidStatus, refundCaptureSafe, refundCompletedCapture } from '../utils/providerRefundState'
 
 /**
  * F1 / W4 GAP-05 — map a mismatch-refund outcome to the response. A
@@ -129,13 +129,23 @@ export const checkPayPalOrder = async (req: Request, res: Response) => {
       })
       const orphanPurchaseUnit = orphanOrder?.purchase_units?.[0]
       const orphanCapture = orphanPurchaseUnit?.payments?.captures?.[0]
+      // R8-19 — admit PARTIALLY_REFUNDED alongside COMPLETED: the
+      // fall-through refundCapture refunds the remainder (no amount).
+      // (A fully-refunded orphan needs no refund: the gate below fails
+      // and the branch answers 204 with nothing to return.)
       if (orphanPurchaseUnit?.invoice_id === bookingId
         && orphanOrder?.id === orderId
         && orphanOrder.status === 'COMPLETED'
-        && orphanCapture?.status === 'COMPLETED'
+        && (orphanCapture?.status === 'COMPLETED' || orphanCapture?.status === 'PARTIALLY_REFUNDED')
         && orphanCapture.id) {
-        await paypal.refundCapture(orphanCapture.id, `bc-orphan-${orphanCapture.id}`)
-        res.status(410).send('Booking expired; the payment was refunded')
+        // R8-20 — an already-refunded capture (dashboard refund between
+        // the read and this call) is a successful refund, not a 500.
+        const orphanRefund = await refundCaptureSafe(paypal, orphanCapture.id, `bc-orphan-${orphanCapture.id}`)
+        if (orphanRefund === 'refunded') {
+          res.status(410).send('Booking expired; the payment was refunded')
+          return
+        }
+        res.status(500).send('Booking expired. Payment refund requires support review.')
         return
       }
       const msg = `Booking with id ${bookingId} not found`
@@ -143,7 +153,11 @@ export const checkPayPalOrder = async (req: Request, res: Response) => {
       res.status(204).send(msg)
       return
     }
-    if (booking.paypalOrderId === orderId && booking.status !== bookcarsTypes.BookingStatus.Void) {
+    // R8-02 — only a paid status is already-finalised (R6-06 rule,
+    // mirrored from confirmPaymentIntent's R7-02): a Cancelled or Pending
+    // booking falls through to the verification + refund path below
+    // instead of answering 200 with the money kept.
+    if (booking.paypalOrderId === orderId && isPaidStatus(booking.status)) {
       res.sendStatus(200)
       return
     }
@@ -264,14 +278,40 @@ export const checkPayPalOrder = async (req: Request, res: Response) => {
         res.status(409).send('Completed PayPal order has no verified capture')
         return
       }
+      // R8-03 (D1) — apply the reconcile path's PayPal refund-state
+      // check before finalising: a capture whose status still reads
+      // COMPLETED but whose `payments.refunds` already record the refund
+      // (the status lags the refund record) must never finalise. A FULL
+      // refund answers `not-paid` (no finalise, no new refund); a PARTIAL
+      // refund refunds the remainder and answers `refunded`/409.
+      const refundState = getPayPalCaptureRefundState(purchaseUnit?.payments)
+      if (refundState === 'full') {
+        res.status(409).send('PayPal capture was already refunded; the booking was not confirmed. Support review is required.')
+        return
+      }
+      if (refundState === 'partial') {
+        if (respondMismatch(res, await refundCompletedCapture(paypal, order), 'PayPal capture was partially refunded')) {
+          return
+        }
+        res.status(409).send('PayPal capture was partially refunded; the remaining balance refund requires support review.')
+        return
+      }
+
       const finalized = await bookingController.finalizePaidCheckoutBooking(booking, 'paypal', orderId)
       if (!finalized) {
         const existingPaidBooking = await Booking.findOne({ _id: booking._id, paypalOrderId: orderId })
-        if (existingPaidBooking && existingPaidBooking.status !== bookcarsTypes.BookingStatus.Void) {
+        // R8-02 — only a paid status is already-finalised (R6-06 rule).
+        if (existingPaidBooking && isPaidStatus(existingPaidBooking.status)) {
           res.sendStatus(200)
           return
         }
-        await paypal.refundCapture(captureId, `bc-unavailable-${booking._id}`)
+        // R8-20 — an already-refunded capture is a successful refund,
+        // not a 500. A genuine failure throws into the generic catch,
+        // which retries with the finalize-failed key (as before).
+        const unavailableRefund = await refundCaptureSafe(paypal, captureId, `bc-unavailable-${booking._id}`)
+        if (unavailableRefund !== 'refunded') {
+          throw new Error('PayPal refund failed after booking unavailable')
+        }
         res.status(409).send('Booking unavailable; the payment was refunded')
         return
       }
@@ -283,7 +323,13 @@ export const checkPayPalOrder = async (req: Request, res: Response) => {
     //
     // 4. Delete Booking if the payment didn't succeed
     //
-    await booking.deleteOne()
+    // R8-02 — the early return above no longer screens out Cancelled /
+    // Pending bookings: they fall through to the refund path, and an
+    // unpaid one can reach this branch. Only a Void temp booking is
+    // deleted here; a staff-moved booking keeps its record.
+    if (booking.status === bookcarsTypes.BookingStatus.Void) {
+      await booking.deleteOne()
+    }
     res.status(400).send(order.status)
   } catch (err) {
     if (err instanceof BookingConflictError) {
@@ -294,7 +340,11 @@ export const checkPayPalOrder = async (req: Request, res: Response) => {
       }
       try {
         const paypal = await import('../payment/paypal.js')
-        await paypal.refundCapture(captureId, `bc-refund-${req.params.bookingId}`)
+        // R8-20 — an already-refunded capture is a successful refund, not a 500.
+        const conflictRefund = await refundCaptureSafe(paypal, captureId, `bc-refund-${req.params.bookingId}`)
+        if (conflictRefund !== 'refunded') {
+          throw new Error('PayPal refund failed after booking conflict')
+        }
         await Booking.deleteOne({ _id: req.params.bookingId, status: bookcarsTypes.BookingStatus.Void })
       } catch (refundError) {
         logger.error('[paypal.checkPayPalOrder] Failed to refund payment after booking conflict', refundError)
@@ -312,12 +362,17 @@ export const checkPayPalOrder = async (req: Request, res: Response) => {
     if (captureId) {
       try {
         const paidBooking = await Booking.findById(req.params.bookingId)
-        if (paidBooking && paidBooking.paypalOrderId === req.params.orderId && paidBooking.status !== bookcarsTypes.BookingStatus.Void) {
+        // R8-02 — only a paid status is already-finalised (R6-06 rule).
+        if (paidBooking && paidBooking.paypalOrderId === req.params.orderId && isPaidStatus(paidBooking.status)) {
           res.sendStatus(200)
           return
         }
         const paypal = await import('../payment/paypal.js')
-        await paypal.refundCapture(captureId, `refund-${captureId}-finalize-failed`)
+        // R8-20 — an already-refunded capture is a successful refund, not a 500.
+        const finalizeFailedRefund = await refundCaptureSafe(paypal, captureId, `refund-${captureId}-finalize-failed`)
+        if (finalizeFailedRefund !== 'refunded') {
+          throw new Error('PayPal refund failed after finalisation failure')
+        }
         res.status(409).send('Booking finalisation failed; the payment was refunded. Support review is required.')
         return
       } catch (refundError) {

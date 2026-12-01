@@ -6,6 +6,7 @@ import mongoose from 'mongoose'
 import * as databaseHelper from '../src/utils/databaseHelper.js'
 import User from '../src/models/User.js'
 import NotificationDelivery from '../src/models/NotificationDelivery.js'
+import CashMovement from '../src/models/CashMovement.js'
 import * as authHelper from '../src/utils/authHelper.js'
 
 export default async function globalSetup() {
@@ -43,6 +44,13 @@ export default async function globalSetup() {
       // the indexes in place.
       await User.ensureIndexes()
       await NotificationDelivery.ensureIndexes()
+      // R8 gate-fix — same Wave 2 flake class: the R3-12 concurrent
+      // double-link tests (gh33Relink, gh24ExpenseLink) rely on the sparse
+      // unique index on CashMovement.idempotencyKey for the loser's E11000.
+      // The database was just dropped, so build it now and await it —
+      // otherwise the index only appears when some suite boots the server,
+      // at a suite-order-dependent time, and R3-12 flakes.
+      await CashMovement.ensureIndexes()
       const adminFromEnv = await User.findOne({ email: env.ADMIN_EMAIL })
       if (!adminFromEnv) {
         const passwordHash = await authHelper.hashPassword('Un1tTest5')

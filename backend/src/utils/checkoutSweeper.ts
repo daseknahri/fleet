@@ -444,8 +444,31 @@ export const reconcileOneVoidBooking = async (
         await notifyRefundFailed(booking, reviewUntil, outcomeDetail)
       }
     }
+  } else if (outcome === 'not-paid') {
+    // R8-21 — a later tick proving the money is back clears a stale hold
+    // stamp: a booking defused as `refund-failed` (or `provider-error`)
+    // on one tick reads `full` on the next and reconciles to `not-paid`,
+    // but the stamp and the extended `expireAt` stayed until TTL
+    // deletion — and a Void booking with a stale stamp is exactly the row
+    // deleteTempBooking 409s ("carries money or a hold"). Same $unset as
+    // the R7-24 void branch. The TTL behaviour is unchanged (no
+    // `expireAt` change): the booking still cleans up on its own deadline.
+    // Guarded like the other side-effect writes (R6-07): a clear failure
+    // logs, the outcome stands, the next tick retries.
+    try {
+      const stamped = await Booking.findById(booking._id).select('reconciliationStatus').lean()
+      if (stamped && (stamped.reconciliationStatus === 'refund-failed' || stamped.reconciliationStatus === 'provider-error')) {
+        await Booking.updateOne(
+          { _id: booking._id },
+          { $unset: { reconciliationStatus: '', holdDetail: '' } },
+        )
+        logger.info(`[checkoutSweeper] Booking ${booking._id} reconciled to not-paid; cleared stale ${stamped.reconciliationStatus} hold stamp`)
+      }
+    } catch (clearErr) {
+      logger.error(`[checkoutSweeper] Hold-stamp clear failed for booking ${booking._id} (not-paid)`, clearErr)
+    }
   }
-  // 'not-paid' / 'no-booking': no side effect; the TTL owns cleanup.
+  // 'no-booking': no side effect; the TTL owns cleanup.
   return { outcome, detail: outcomeDetail }
 }
 
