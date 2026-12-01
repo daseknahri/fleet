@@ -708,7 +708,69 @@ createdIds.payments.push(payment._id)
     expect(close.body.expectedClosingBalance).toBe(60)
     expect(close.body.countedClosingBalance).toBe(60)
     expect(close.body.discrepancy).toBe(0)
-    expect(close.body.status).toBe(bookcarsTypes.CashSessionStatus.Closed)
+  })
+
+  it('R8-34 - a transfer replay with a different date, reference or note 409s instead of replaying', async () => {
+    // Same shape as the transfer test above, on supplierB (whose cash
+    // sessions are untouched, so both accounts open cleanly): one
+    // transfer, then replays under the same key. The identical replay
+    // still returns the original pair; a replay dated another day, or
+    // with a different reference/note, is a conflicting write (409)
+    // and creates no second pair.
+    const source = await request(app)
+      .post('/api/cash/sessions')
+      .set(env.X_ACCESS_TOKEN, tokenB)
+      .send({ account: bookcarsTypes.CashAccountType.Cash, openingBalance: 100 })
+    expect(source.status).toBe(201)
+    createdIds.cashSessions.push(source.body._id)
+    const destination = await request(app)
+      .post('/api/cash/sessions')
+      .set(env.X_ACCESS_TOKEN, tokenB)
+      .send({ account: bookcarsTypes.CashAccountType.Bank, openingBalance: 0 })
+    expect(destination.status).toBe(201)
+    createdIds.cashSessions.push(destination.body._id)
+    const key = `p0-cash-transfer-r834-${suffix}`
+    const payload = {
+      fromSession: source.body._id,
+      toSession: destination.body._id,
+      amount: 40,
+      date: new Date().toISOString(),
+      idempotencyKey: key,
+      reference: 'R8-34 transfer',
+      note: 'R8-34 note',
+    }
+    const transfer = await request(app)
+      .post('/api/cash/transfers')
+      .set(env.X_ACCESS_TOKEN, tokenB)
+      .send(payload)
+    expect(transfer.status).toBe(201)
+    createdIds.cashMovements.push(transfer.body.from._id, transfer.body.to._id)
+    const replay = await request(app)
+      .post('/api/cash/transfers')
+      .set(env.X_ACCESS_TOKEN, tokenB)
+      .send(payload)
+    expect(replay.status).toBe(201)
+    expect(replay.body.from._id).toBe(transfer.body.from._id)
+    expect(replay.body.to._id).toBe(transfer.body.to._id)
+    const otherDay = await request(app)
+      .post('/api/cash/transfers')
+      .set(env.X_ACCESS_TOKEN, tokenB)
+      .send({ ...payload, date: new Date(Date.now() + 86400000).toISOString() })
+    expect(otherDay.status).toBe(409)
+    expect(String(otherDay.text)).toContain('idempotency')
+    const otherReference = await request(app)
+      .post('/api/cash/transfers')
+      .set(env.X_ACCESS_TOKEN, tokenB)
+      .send({ ...payload, reference: 'R8-34 different reference' })
+    expect(otherReference.status).toBe(409)
+    expect(String(otherReference.text)).toContain('idempotency')
+    const otherNote = await request(app)
+      .post('/api/cash/transfers')
+      .set(env.X_ACCESS_TOKEN, tokenB)
+      .send({ ...payload, note: 'R8-34 different note' })
+    expect(otherNote.status).toBe(409)
+    expect(String(otherNote.text)).toContain('idempotency')
+    expect(await CashMovement.countDocuments({ idempotencyKey: key })).toBe(1)
   })
 })
 

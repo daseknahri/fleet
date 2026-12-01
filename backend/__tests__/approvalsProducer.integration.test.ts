@@ -810,3 +810,21 @@ describe('R8-25 — deciding a charge via the approvals queue refreshes the book
     expect(stored?.status).toBe(bookcarsTypes.BookingStatus.Paid)
   })
 })
+
+describe('R8-38 — a manual approval request needs a positive amount', () => {
+  it('create with amount 0 or negative is refused 400; a positive amount still creates', async () => {
+    const booking = await makeBooking(500, 'r838')
+    const base = {
+      supplier: supplierA._id.toString(), subject: booking._id.toString(), subjectType: 'booking',
+      currency: 'MAD', reason: 'R8-38 amount validation',
+    }
+    for (const amount of [0, -5]) {
+      const refused = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
+        .send({ ...base, amount })
+      expect(refused.status).toBe(400)
+    }
+    const created = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ ...base, amount: 100 })
+    expect(created.status).toBe(201)
+  })
+})

@@ -281,8 +281,12 @@ export const confirm = async (req: Request, res: Response) => {
       res.status(400).send('Invalid payment confirmation')
       return
     }
-    // Counter agents record pending entries; they never confirm them
-    // (owner decision 1.5: confirmation is accountant-or-above work).
+    // Counter agents never confirm a pending entry (owner decision
+    // 1.5: confirmation is accountant-or-above work). The entries that
+    // are pending are the approval-gated ones since Q15 (2026-11-21
+    // dropped four-eyes for ordinary rental entries); whether the
+    // pending rule survives for cash too is the open R8-33 /
+    // decision-7 ruling — no behaviour change here until it is ruled.
     if (req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent) {
       res.status(403).send('Counter agents cannot confirm payment entries')
       return

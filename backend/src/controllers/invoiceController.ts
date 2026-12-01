@@ -156,33 +156,91 @@ export const issue = async (req: Request, res: Response) => {
         return
       }
     }
-    const year = new Date().getFullYear()
-    const counter = await Counter.findOneAndUpdate(
-      { supplier: invoice.supplier, name: 'invoice', year },
-      { $inc: { value: 1 }, $setOnInsert: { supplier: invoice.supplier, name: 'invoice', year } },
-      { new: true, upsert: true, setDefaultsOnInsert: true },
-    )
-    invoice.number = `GA-${year}-${String(counter.value).padStart(6, '0')}`
-    invoice.status = bookcarsTypes.InvoiceStatus.Issued
-    invoice.issuedAt = new Date()
-    invoice.issuedBy = req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined
+    // R8-39 — the number assignment must be atomic: the old code
+    // incremented the counter and then saved, so a concurrent double
+    // issue consumed two numbers and the second save overwrote the
+    // first's number (one number lost), and a save failure after the
+    // increment left a gap in the fiscal sequence. Claim the invoice
+    // first with a single conditional Draft -> Issued update (the
+    // loser gets null and 409s without consuming a number), then
+    // increment the counter, then set the number with a second
+    // conditional update. If anything after the claim fails, the claim
+    // is rolled back to Draft and a consumed counter value is
+    // returned, so a failed issue leaves neither a numberless Issued
+    // invoice nor a silent gap. (A transaction around counter + save
+    // would not help on its own: the Draft check above happens before
+    // it, so two concurrent calls could still both pass it.)
     // GH-25 - snapshot the agency's fiscal identity at issue time, from the
     // supplier record. Later profile edits must not rewrite an issued
     // invoice's fiscal identity.
     const fiscalSupplier = await User.findById(invoice.supplier)
       .select('ice registreCommerce identifiantFiscal patente rib fiscalAddress city').lean()
-    if (fiscalSupplier) {
-      invoice.fiscalIdentity = {
-        ice: fiscalSupplier.ice || undefined,
-        registreCommerce: fiscalSupplier.registreCommerce || undefined,
-        identifiantFiscal: fiscalSupplier.identifiantFiscal || undefined,
-        patente: fiscalSupplier.patente || undefined,
-        rib: fiscalSupplier.rib || undefined,
-        fiscalAddress: fiscalSupplier.fiscalAddress || undefined,
-        city: fiscalSupplier.city || undefined,
+    const fiscalIdentity = fiscalSupplier ? {
+      ice: fiscalSupplier.ice || undefined,
+      registreCommerce: fiscalSupplier.registreCommerce || undefined,
+      identifiantFiscal: fiscalSupplier.identifiantFiscal || undefined,
+      patente: fiscalSupplier.patente || undefined,
+      rib: fiscalSupplier.rib || undefined,
+      fiscalAddress: fiscalSupplier.fiscalAddress || undefined,
+      city: fiscalSupplier.city || undefined,
+    } : undefined
+    const year = new Date().getFullYear()
+    const issuedAt = new Date()
+    const issuedBy = req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined
+    let counterValue: number | undefined
+    try {
+      const claimed = await Invoice.findOneAndUpdate(
+        { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Draft },
+        { $set: { status: bookcarsTypes.InvoiceStatus.Issued, issuedAt, ...(issuedBy ? { issuedBy } : {}), ...(fiscalIdentity ? { fiscalIdentity } : {}) } },
+        { new: true },
+      )
+      if (!claimed) {
+        res.status(409).send('Only draft invoices can be issued')
+        return
       }
+      const counter = await Counter.findOneAndUpdate(
+        { supplier: invoice.supplier, name: 'invoice', year },
+        { $inc: { value: 1 }, $setOnInsert: { supplier: invoice.supplier, name: 'invoice', year } },
+        { new: true, upsert: true, setDefaultsOnInsert: true },
+      )
+      counterValue = counter.value
+      const numbered = await Invoice.findOneAndUpdate(
+        { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, number: { $exists: false } },
+        { $set: { number: `GA-${year}-${String(counter.value).padStart(6, '0')}` } },
+        { new: true },
+      )
+      if (!numbered) {
+        throw new Error('Invoice number could not be assigned')
+      }
+      invoice.number = numbered.number
+      invoice.status = numbered.status
+      invoice.issuedAt = numbered.issuedAt
+      invoice.issuedBy = numbered.issuedBy
+      invoice.fiscalIdentity = numbered.fiscalIdentity
+    } catch (claimErr) {
+      // Best-effort rollback: the invoice goes back to Draft and a
+      // consumed counter value is returned, so a failed issue leaves
+      // neither a numberless Issued invoice nor a gap. The counter is
+      // only decremented when its value is still the one this call
+      // consumed — a later issue must never lose its number to a
+      // rollback. A rollback failure is logged, never masks the
+      // original error.
+      try {
+        if (counterValue !== undefined) {
+          await Counter.findOneAndUpdate(
+            { supplier: invoice.supplier, name: 'invoice', year, value: counterValue },
+            { $inc: { value: -1 } },
+          )
+        }
+        await Invoice.findOneAndUpdate(
+          { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, number: { $exists: false } },
+          { $set: { status: bookcarsTypes.InvoiceStatus.Draft }, $unset: { issuedAt: '', issuedBy: '', fiscalIdentity: '' } },
+        )
+      } catch (rollbackErr) {
+        logger.error('[invoice.issue] Failed to roll back a failed issue', rollbackErr)
+      }
+      throw claimErr
     }
-    await invoice.save()
     // GA5 - rent posted while the invoice was still Draft never had a
     // link target; at issue time the posted rent joins the invoice, so
     // paidAmount reflects money already in. Below-threshold only (the
