@@ -105,6 +105,16 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
   // The approved 150 MAD charge stands: it is collected at the counter
   // before completion (the 2.2 balance gate blocks a close with an
   // unpaid approved charge unless a reason is recorded).
+  // R8-08 fixture fix — a Charge credit now needs a deposit held: post
+  // the 150 deposit first (snapshot-less cap is the car's deposit,
+  // 300, so 150 posts). No settlement body is supplied, so complete()
+  // below is unaffected.
+  await postRentalPayment({
+    bookingId: booking._id.toString(), date: new Date(), amount: 150,
+    currency: 'MAD', method: types.RentalPaymentMethod.Cash,
+    purpose: types.RentalPaymentPurpose.Deposit,
+    source: types.RentalPaymentSource.Manual, actorId: supplier._id,
+  })
   await postRentalPayment({
     bookingId: booking._id.toString(), date: new Date(), amount: 150,
     currency: 'MAD', method: types.RentalPaymentMethod.Cash,

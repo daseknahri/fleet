@@ -8,6 +8,7 @@ import * as authHelper from '../src/utils/authHelper'
 import * as env from '../src/config/env.config'
 import User from '../src/models/User'
 import AgencyMembership from '../src/models/AgencyMembership'
+import Approval from '../src/models/Approval'
 import Car from '../src/models/Car'
 import Booking from '../src/models/Booking'
 import RentalPayment from '../src/models/RentalPayment'
@@ -37,6 +38,8 @@ const key = (prefix: string) => `f6-${prefix}-${suffix}-${keyCounter++}`
 let supplier: env.User
 let ownerToken: string
 let counterToken: string
+let managerToken: string
+let managerUser: env.User
 let carDeposit: env.Car
 let carNoDeposit: env.Car
 let booking1: env.Booking
@@ -162,6 +165,20 @@ beforeAll(async () => {
     role: types.AgencyRole.CounterAgent, status: types.AgencyMembershipStatus.Active,
   }).save()
   membershipIds.push(membership._id)
+  // R8-11 — a Manager user (Owner/Manager decider for the close
+  // discrepancy queue; the closer can never approve their own close).
+  const manager = await new User({
+    email: `f6-manager-${suffix}@test.bookcars.ma`, fullName: 'F6 Manager', language: 'en',
+    type: types.UserType.Staff, active: true, verified: true, blacklisted: false, payLater: true,
+  }).save()
+  managerUser = manager
+  ids.push(manager._id)
+  managerToken = await authHelper.encryptJWT({ id: manager._id.toString() })
+  const managerMembership = await new AgencyMembership({
+    supplier: supplier._id, user: manager._id,
+    role: types.AgencyRole.Manager, status: types.AgencyMembershipStatus.Active,
+  }).save()
+  membershipIds.push(managerMembership._id)
 
   carDeposit = await makeCar('deposit car', 200)
   carNoDeposit = await makeCar('no-deposit car', 0)
@@ -205,6 +222,7 @@ afterEach(async () => {
 })
 
 afterAll(async () => {
+  await Approval.deleteMany({ supplier: supplier._id })
   await RentalPayment.deleteMany({ idempotencyKey: { $regex: `^f6-.*-${suffix}` } })
   await ContractCharge.deleteMany({ supplier: supplier._id })
   await MaintenanceExpense.deleteMany({ supplier: supplier._id })
@@ -898,5 +916,134 @@ describe('R6-14 — a date-only `to` is the end of the Casablanca wall day', () 
     expect(csv.text).not.toContain('60.00')
     await RentalPayment.deleteMany({ booking: fresh._id })
     await Booking.deleteOne({ _id: fresh._id })
+  })
+})
+
+describe('R8-05 — the journal unlinked list counts a legacy null-status row', () => {
+  it('a null-status cash payment with no drawer movement appears in unlinkedCashPayments', async () => {
+    const session = await openSession(0)
+    const before = await journal(session._id)
+    const fresh = await makeBooking(carDeposit, 300, snapshot(300, 0), new Date(Date.now() + 86400000))
+    // Legacy row: Posted, but status stored as an explicit null (see
+    // financeF7 R7-22) — and no cashSession, so it is unlinked.
+    const legacy = await RentalPayment.collection.insertOne({
+      supplier: supplier._id, booking: fresh._id, date: new Date(), amount: 75,
+      currency: env.BASE_CURRENCY, method: types.RentalPaymentMethod.Cash,
+      purpose: types.RentalPaymentPurpose.Rent, direction: types.RentalPaymentDirection.Credit,
+      source: types.RentalPaymentSource.Manual, status: null,
+      idempotencyKey: key('pay'),
+    } as any)
+    const after = await journal(session._id)
+    expect(after.unlinkedCashPayments.some((row) => row.id === legacy.insertedId.toString())).toBe(true)
+    expect(after.unlinkedCashTotal).toBe(before.unlinkedCashTotal + 75)
+    await RentalPayment.deleteOne({ _id: legacy.insertedId })
+    await Booking.deleteOne({ _id: fresh._id })
+    const closed = await closeSession(session._id, { countedClosingBalance: 0, closingNote: 'R8-05 journal' })
+    expect(closed.status).toBe(200)
+  })
+})
+
+describe('R8-10 — a reversal that would drive the drawer negative is flagged, and the close names the shortfall', () => {
+  const reversePayment = async (paymentId: string) => {
+    const res = await post(ownerToken, `/api/rental-payments/${paymentId}/reverse`, { idempotencyKey: key('rev'), note: 'R8-10 test reversal' })
+    expect(res.status).toBe(201)
+    return res.body as { _id: string }
+  }
+
+  it('linked reversal over a thin drawer: session flagged, close 409 names the shortfall, top-up then closes', async () => {
+    const session = await openSession(0)
+    const fresh = await makeBooking(carDeposit, 300, snapshot(300, 0), new Date(Date.now() + 86400000))
+    const payment = await createPayment({ booking: fresh._id.toString(), amount: 100, purpose: 'rent' })
+    expect(payment.status).toBe(201)
+    expect(payment.body.cashSession).toBe(session._id)
+    // Thin the drawer to 10: a manual Out of 90 is allowed (expected
+    // stays >= 0); reversing the 100 rent then drives it to -90.
+    const out = await addMovement(session._id, { direction: 'out', amount: 90, source: 'manual', note: 'R8-10 thin drawer' })
+    expect(out.status).toBe(201)
+    const reversal = await reversePayment(payment.body._id)
+    const flagged = await CashSession.findById(session._id).lean()
+    expect(flagged?.reversalShortfall).toBe(90)
+    expect(String(flagged?.reversalShortfallNote)).toContain('90')
+    const movement = await CashMovement.findOne({ rentalPayment: reversal._id }).lean()
+    expect(movement).toBeTruthy()
+    expect(movement?.unattributedReversal).toBe(false)
+    // Pre-fix the close failed with a generic 400 (the `min: 0`
+    // schema on expectedClosingBalance); now it names the shortfall.
+    const refused = await closeSession(session._id, { countedClosingBalance: 0, closingNote: 'R8-10 shortfall' })
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('negative by 90.00')
+    const topped = await addMovement(session._id, { direction: 'in', amount: 90, source: 'manual', note: 'R8-10 top-up' })
+    expect(topped.status).toBe(201)
+    const closed = await closeSession(session._id, { countedClosingBalance: 0, closingNote: 'R8-10 topped up' })
+    expect(closed.status).toBe(200)
+    expect(closed.body.expectedClosingBalance).toBe(0)
+    const stored = await CashSession.findById(session._id).lean()
+    expect(stored?.reversalShortfall).toBe(90)
+    await RentalPayment.deleteMany({ booking: fresh._id })
+    await Booking.deleteOne({ _id: fresh._id })
+  })
+
+  it('unattributed reversal: the original never entered a drawer, the compensating Out lands in the open session and is flagged', async () => {
+    const current = await get(ownerToken, '/api/cash/sessions/current?account=cash')
+    expect(current.body).toBeNull()
+    const fresh = await makeBooking(carDeposit, 300, snapshot(300, 0), new Date(Date.now() + 86400000))
+    const payment = await createPayment({ booking: fresh._id.toString(), amount: 100, purpose: 'rent' })
+    expect(payment.status).toBe(201)
+    expect(payment.body.cashSession).toBeFalsy()
+    const session = await openSession(0)
+    const reversal = await reversePayment(payment.body._id)
+    const movement = await CashMovement.findOne({ rentalPayment: reversal._id }).lean()
+    expect(movement).toBeTruthy()
+    expect(movement?.session.toString()).toBe(session._id)
+    expect(movement?.unattributedReversal).toBe(true)
+    const flagged = await CashSession.findById(session._id).lean()
+    expect(flagged?.reversalShortfall).toBe(100)
+    expect(String(flagged?.reversalShortfallNote)).toContain('unattributed')
+    const topped = await addMovement(session._id, { direction: 'in', amount: 100, source: 'manual', note: 'R8-10 unattributed top-up' })
+    expect(topped.status).toBe(201)
+    const closed = await closeSession(session._id, { countedClosingBalance: 0, closingNote: 'R8-10 unattributed closed' })
+    expect(closed.status).toBe(200)
+    await RentalPayment.deleteMany({ booking: fresh._id })
+    await Booking.deleteOne({ _id: fresh._id })
+  })
+})
+
+describe('R8-11 — a large close discrepancy needs a second approver (never the closer)', () => {
+  it('a 12,000 discrepancy closed by the closer alone is refused 409 and opens a queue request', async () => {
+    const session = await openSession(0)
+    const refused = await closeSession(session._id, {
+      countedClosingBalance: 12000, closingNote: 'R8-11 large discrepancy',
+      discrepancyApproved: true, discrepancyReason: 'R8-11 test discrepancy',
+    })
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('Owner/Manager approval')
+    const request = await Approval.findOne({ supplier: supplier._id, subject: session._id, subjectType: 'cash-session-close' }).lean()
+    expect(request).toBeTruthy()
+    expect(request?.amount).toBe(12000)
+    expect(request?.status).toBe(types.ApprovalDecision.Pending)
+    const stillOpen = await CashSession.findById(session._id).lean()
+    expect(stillOpen?.status).toBe(types.CashSessionStatus.Open)
+    // The manager approves; the same close then succeeds with both
+    // identities recorded (closedBy = closer, approver = manager).
+    const decided = await post(managerToken, `/api/approvals/${request?._id.toString()}/decide`, { decision: 'approved', reason: 'R8-11 approve discrepancy' })
+    expect(decided.status).toBe(200)
+    const closed = await closeSession(session._id, {
+      countedClosingBalance: 12000, closingNote: 'R8-11 large discrepancy approved',
+      discrepancyApproved: true, discrepancyReason: 'R8-11 test discrepancy',
+    })
+    expect(closed.status).toBe(200)
+    expect(closed.body.discrepancy).toBe(12000)
+    expect(String(closed.body.closedBy)).toBe(supplier._id.toString())
+    expect(String(closed.body.discrepancyApprovedBy)).toBe(managerUser._id.toString())
+    const stored = await CashSession.findById(session._id).lean()
+    expect(stored?.discrepancyApprovedBy?.toString()).toBe(managerUser._id.toString())
+    expect(stored?.discrepancyApprovedAt).toBeTruthy()
+  })
+
+  it('a zero-discrepancy close is unchanged', async () => {
+    const session = await openSession(0)
+    const closed = await closeSession(session._id, { countedClosingBalance: 0, closingNote: 'R8-11 zero discrepancy' })
+    expect(closed.status).toBe(200)
+    expect(closed.body.discrepancy).toBe(0)
   })
 })

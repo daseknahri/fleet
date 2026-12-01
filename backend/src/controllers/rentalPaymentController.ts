@@ -9,8 +9,9 @@ import CashMovement from '../models/CashMovement'
 import ContractCharge from '../models/ContractCharge'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
-import { LedgerError, confirmRentalPayment, getPurposeRemaining, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
+import { LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
 import { getContractReceivable } from '../utils/contractReceivable'
+import { postedStatusOr } from '../utils/postedStatus'
 import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
@@ -176,7 +177,17 @@ export const create = async (req: Request, res: Response) => {
     // four-eyes rule is DROPPED â€” one person is good, so a counter
     // agent's entry posts immediately like every other recorder's.
     // Only an approval-gated refund stays pending.
-    const approvalGatedRefund = direction === bookcarsTypes.RentalPaymentDirection.Debit && approvalRequiredFor(amount)
+    // R8-06 — the threshold is read CUMULATIVELY (coordinator decision
+    // D2): a debit is gated when this booking's refunds so far plus this
+    // entry reach the threshold, so a large refund cannot be structured
+    // into sub-threshold entries. The queue request carries the
+    // cumulative figure, and confirm() checks the gate against the same
+    // cumulative total.
+    const cumulativeRefundBefore = direction === bookcarsTypes.RentalPaymentDirection.Debit
+      ? await getCumulativeRefundTotal(payload.booking)
+      : 0
+    const cumulativeRefundAfter = cumulativeRefundBefore + (direction === bookcarsTypes.RentalPaymentDirection.Debit ? amount : 0)
+    const approvalGatedRefund = direction === bookcarsTypes.RentalPaymentDirection.Debit && approvalRequiredFor(cumulativeRefundAfter)
     const pendingEntry = approvalGatedRefund
     const payment = await postRentalPayment({
       bookingId: payload.booking,
@@ -210,10 +221,10 @@ export const create = async (req: Request, res: Response) => {
           supplier: payment.supplier,
           subjectType: 'rental-payment',
           subject: payment._id.toString(),
-          amount,
+          amount: cumulativeRefundAfter,
           currency: payment.currency,
           requestedBy: user._id,
-          reason: `Manual refund ${amount} ${payment.currency} on booking ${payload.booking}: ${reason}`,
+          reason: `Manual refund ${amount} ${payment.currency} on booking ${payload.booking} (cumulative refunds ${cumulativeRefundAfter} ${payment.currency}): ${reason}`,
         })
       } catch (producerErr) {
         logger.error('[rentalPayment.create] approval producer failed', producerErr)
@@ -289,7 +300,14 @@ export const confirm = async (req: Request, res: Response) => {
     // confirmed into posted money until its queue request is approved.
     // A request missing for an older entry is recovered by creating a
     // manual approval request for the payment in /approbations.
-    if (payment.direction === bookcarsTypes.RentalPaymentDirection.Debit && approvalRequiredFor(payment.amount)) {
+    // R8-06 — the gate is read cumulatively (see create()): confirm
+    // re-measures the booking's refunds including this entry, so an
+    // approval opened for an earlier cumulative figure cannot be
+    // stretched over later entries.
+    const cumulativeRefund = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit
+      ? await getCumulativeRefundTotal(payment.booking)
+      : 0
+    if (payment.direction === bookcarsTypes.RentalPaymentDirection.Debit && approvalRequiredFor(cumulativeRefund)) {
       const gate = await findLatestApproval(payment.supplier, 'rental-payment', payment._id.toString())
       if (!gate) {
         res.status(409).send('This refund needs an approval request first'); return
@@ -305,17 +323,17 @@ export const confirm = async (req: Request, res: Response) => {
       // (update() used to allow it). An Approved-but-insufficient
       // gate refuses like R6-19's staff-cancel top-up: open a top-up
       // request for the full current amount and refuse 409.
-      if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) < payment.amount) {
+      if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) < cumulativeRefund) {
         await produceApprovalRequest({
           supplier: payment.supplier,
           subjectType: 'rental-payment',
           subject: payment._id.toString(),
-          amount: payment.amount,
+          amount: cumulativeRefund,
           currency: payment.currency,
           requestedBy: user._id,
-          reason: `Manual refund ${payment.amount} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${payment.currency}, shortfall ${payment.amount - (gate.amount || 0)} ${payment.currency}`,
+          reason: `Manual refund ${payment.amount} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${payment.currency}, shortfall ${cumulativeRefund - (gate.amount || 0)} ${payment.currency} against cumulative refunds of ${cumulativeRefund} ${payment.currency}`,
         })
-        res.status(409).send(`Refund approval is insufficient: approved for ${gate.amount || 0} ${payment.currency} but the refund is ${payment.amount} ${payment.currency} — a top-up approval request has been opened.`); return
+        res.status(409).send(`Refund approval is insufficient: approved for ${gate.amount || 0} ${payment.currency} but the cumulative refund is ${cumulativeRefund} ${payment.currency} — a top-up approval request has been opened.`); return
       }
     }
     const confirmed = await confirmRentalPayment({ paymentId: payment._id, actorId: user._id })
@@ -1284,7 +1302,8 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     const paymentBookingIds = [...bookingIds, ...trashedBookingIds]
     const [paymentRows, chargeRows] = await Promise.all([
       paymentBookingIds.length > 0 ? RentalPayment.aggregate([
-        { $match: { booking: { $in: paymentBookingIds }, status: bookcarsTypes.RentalPaymentStatus.Posted } },
+        // R8-05 — shared posted predicate (see postedStatus.ts).
+        { $match: { booking: { $in: paymentBookingIds }, $or: postedStatusOr } },
         { $group: { _id: { booking: '$booking', purpose: { $ifNull: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Rent] } }, total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
       ]) : [],
       bookingIds.length > 0 ? ContractCharge.aggregate([
@@ -1364,7 +1383,7 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     // limited to the collections universe: a payment on a Void or
     // Cancelled booking is still recorded money.
     const netRows = await RentalPayment.aggregate([
-      { $match: { ...getScope(req), $or: [{ status: bookcarsTypes.RentalPaymentStatus.Posted }, { status: { $exists: false } }, { status: null }] } },
+      { $match: { ...getScope(req), $or: postedStatusOr } },
       { $group: { _id: null, total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
     ])
     const postedNetTotal = round2(Number((netRows[0] as { total?: number } | undefined)?.total || 0))

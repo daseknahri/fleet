@@ -39,9 +39,17 @@ return sum
     return item.direction === bookcarsTypes.RentalPaymentDirection.Debit ? sum - value : sum + value
   }, 0)
   const exponent = currencyExponent(invoice.currency)
-  invoice.paidAmount = Number((paidMinor / (10 ** exponent)).toFixed(exponent))
+  // R8-09 — a manual rent refund debit can exceed the linked credits
+  // (a refund may settle outside the invoice, or the wrong leg may be
+  // linked by hand), so the signed sum can go negative — and the
+  // assignment below then threw on Invoice.paidAmount's `min: 0`,
+  // which broke the linking endpoint instead of reporting the state.
+  // An invoice cannot be paid less than zero: clamp, and the status
+  // reads `unpaid` (paidMinor <= 0) exactly as it did for a zero sum.
+  const paidMinorClamped = Math.max(0, paidMinor)
+  invoice.paidAmount = Number((paidMinorClamped / (10 ** exponent)).toFixed(exponent))
   const totalMinor = toMinorUnits(invoice.total, invoice.currency)
-  invoice.paymentStatus = paidMinor >= totalMinor ? 'paid' : paidMinor > 0 ? 'partial' : 'unpaid'
+  invoice.paymentStatus = paidMinorClamped >= totalMinor ? 'paid' : paidMinorClamped > 0 ? 'partial' : 'unpaid'
   await invoice.save(session ? { session } : undefined)
   return invoice
 }

@@ -41,6 +41,7 @@ import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from 
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
 import { getContractReceivable } from '../utils/contractReceivable'
+import { postedStatusOr } from '../utils/postedStatus'
 import stripeAPI from '../payment/stripe'
 import { toMinorUnits } from '../utils/paymentAmount'
 import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededIntent } from '../utils/providerRefundState'
@@ -1954,15 +1955,32 @@ export const update = async (req: Request, res: Response) => {
       // re-prices from the snapshot basis and is not a discretionary
       // discount, so it is not gated. A price increase is not a
       // discount and is not gated either.
+      // R8-07 — the threshold is read CUMULATIVELY against a FIXED
+      // baseline (coordinator decision D2): the reduction is measured
+      // from the booking's original price, not from the current
+      // (already-discounted) price, so a large discount cannot be
+      // structured as several small ones. The baseline is captured
+      // lazily on the first reduction (originalPrice): a booking
+      // reduced before this ships keeps its current price as the
+      // baseline — an earlier discount escapes, unavoidable without
+      // price history. A price increase never re-bases (it cannot
+      // shrink the cumulative reduction).
       if (!hasRealSnapshot) {
-        const oldPrice = Number(booking.price) || 0
+        const baselinePrice = Number(booking.originalPrice ?? booking.price) || 0
         const newPrice = Number(price)
-        const reduction = oldPrice - newPrice
-        if (Number.isFinite(reduction) && approvalRequiredFor(reduction)) {
+        const cumulativeReduction = baselinePrice - newPrice
+        if (Number.isFinite(cumulativeReduction) && approvalRequiredFor(cumulativeReduction)) {
           const gate = await findLatestApproval(booking.supplier, 'booking', booking._id.toString())
-          if (!gate || gate.status !== bookcarsTypes.ApprovalDecision.Approved || (gate.amount || 0) < reduction) {
-            res.status(409).send('Price reduction of ' + reduction + ' MAD needs approval by the agency manager/owner first'); return
+          if (!gate || gate.status !== bookcarsTypes.ApprovalDecision.Approved || (gate.amount || 0) < cumulativeReduction) {
+            res.status(409).send('Cumulative price reduction of ' + cumulativeReduction + ' MAD (from the original price of ' + baselinePrice + ' MAD) needs approval by the agency manager/owner first'); return
           }
+        }
+        // Persist the baseline on the first reduction so later edits
+        // measure against the same fixed figure. (A blocked edit
+        // returns above before the save, so nothing is persisted
+        // until an edit actually lands.)
+        if (booking.originalPrice === undefined || booking.originalPrice === null) {
+          booking.originalPrice = baselinePrice
         }
       }
 
@@ -3264,7 +3282,10 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
   const depositPaid = receivable.depositPayments
   const posted = await RentalPayment.find({
     booking: booking._id,
-    status: bookcarsTypes.RentalPaymentStatus.Posted,
+    // R8-05 — shared posted predicate (see postedStatus.ts): a legacy
+    // null-status credit is posted money and must be reversed on
+    // cancel, like every other posted credit.
+    $or: postedStatusOr,
     direction: { $ne: bookcarsTypes.RentalPaymentDirection.Debit },
   }).sort({ date: 1, _id: 1 }).lean()
   const byMethod = new Map<bookcarsTypes.RentalPaymentMethod, number>()
@@ -3426,6 +3447,63 @@ const executeStaffCancel = async (
   let refundedCharge = 0
   const refundProviderReferences: string[] = []
   let reversedCount = 0
+  // R8-12 — the legs this attempt (and any prior failed attempt)
+  // already refunded. A retry resumes from them: reversed legs are
+  // Reversed now, so the plan's `posted` list no longer contains
+  // them, and the idempotency key makes a repeated reversal of the
+  // same leg a no-op.
+  const reversedLegs: Array<{ paymentId: mongoose.Types.ObjectId, amount: number, purpose: string, method: string, refundProviderReference?: string, refundedAt: Date }> = []
+  // R8-12 — record partial cancel progress on the booking so the 502
+  // names the legs already refunded and a retry resumes from them.
+  // Best-effort (direct update, not the in-memory doc): the cancel
+  // already failed, so a recording failure must not mask the
+  // original error.
+  const recordPartialCancelRefund = async (legs: typeof reversedLegs, reasonText: string) => {
+    try {
+      await Booking.updateOne(
+        { _id: booking._id },
+        { $set: { partialCancelRefund: { attemptedAt: new Date(), reason: reasonText, refundDecision, legs } } },
+      )
+    } catch (recordErr) {
+      logger.error(`[booking.cancel] Could not record partial cancel progress for booking ${booking._id.toString()}`, recordErr)
+    }
+  }
+  // R8-12 — seed the totals from a prior failed attempt's partial
+  // record, so the final cancellation record reflects the whole
+  // cancellation (both attempts), not just the retry. The amounts at
+  // stake are seeded the same way: the plan at retry time only sees
+  // the legs still posted.
+  const priorLegs = (booking.partialCancelRefund?.legs || []).filter((leg) => leg.paymentId)
+  let priorRentPaid = 0
+  let priorDepositPaid = 0
+  for (const leg of priorLegs) {
+    const legAmount = Number(leg.amount || 0)
+    if (leg.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit) {
+      refundedDeposit += legAmount
+      priorDepositPaid += legAmount
+    } else if (leg.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
+      refundedCharge += legAmount
+    } else {
+      refundedRent += legAmount
+      priorRentPaid += legAmount
+    }
+    if (leg.refundProviderReference) {
+      refundProviderReferences.push(leg.refundProviderReference)
+    }
+    reversedLegs.push({
+      paymentId: new mongoose.Types.ObjectId(leg.paymentId),
+      amount: legAmount,
+      purpose: leg.purpose || bookcarsTypes.RentalPaymentPurpose.Rent,
+      method: leg.method || '',
+      refundProviderReference: leg.refundProviderReference,
+      refundedAt: leg.refundedAt || new Date(),
+    })
+  }
+  const rentPaidTotal = rentPaid + priorRentPaid
+  const depositPaidTotal = depositPaid + priorDepositPaid
+  // The refund status counts every leg refunded across attempts, not
+  // just this attempt's loop.
+  reversedCount = priorLegs.length
   // Wave 2.3 — the reversal ids of wire payments, for the pending
   // check below (a wire reversal with no Bank session movement).
   const reversedWireReversalIds: mongoose.Types.ObjectId[] = []
@@ -3439,6 +3517,14 @@ const executeStaffCancel = async (
           note: `Cancellation refund of booking ${booking.reference || booking._id.toString()}`,
         })
         reversedCount += 1
+        reversedLegs.push({
+          paymentId: payment._id,
+          amount: Number(payment.amount || 0),
+          purpose: payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent,
+          method: payment.method,
+          refundProviderReference: reversal.refundProviderReference,
+          refundedAt: new Date(),
+        })
         if (payment.method === bookcarsTypes.RentalPaymentMethod.BankTransfer) {
           reversedWireReversalIds.push(reversal._id)
         }
@@ -3457,6 +3543,19 @@ const executeStaffCancel = async (
         }
       } catch (err) {
         if (err instanceof LedgerError && err.code === 'REFUND_FAILED') {
+          // R8-12 — the loop is NOT atomic: legs reversed before the
+          // failure stay reversed (the provider refund already
+          // happened and cannot be un-happened). The old message
+          // claimed "Nothing was cancelled" even when money had
+          // already gone back — the 502 now names the legs already
+          // refunded, the progress is recorded on the booking, and a
+          // retry resumes from the remaining legs without
+          // double-refunding the recorded ones.
+          if (reversedLegs.length > 0) {
+            const legList = reversedLegs.map((leg) => `${leg.amount} ${plan.currency} ${leg.purpose} via ${leg.method}${leg.refundProviderReference ? ` (${leg.refundProviderReference})` : ''}`).join(', ')
+            await recordPartialCancelRefund(reversedLegs, `REFUND_FAILED: ${err.message}`)
+            return { ok: false, status: 502, message: `REFUND_FAILED: The provider refund could not be completed (${err.message}). ${reversedLegs.length} payment(s) were already refunded (${legList}) and are recorded on the booking; retry the cancellation to refund the remaining payments — already-refunded legs will not be refunded twice.` }
+          }
           return { ok: false, status: 502, message: `REFUND_FAILED: The provider refund could not be completed (${err.message}). Nothing was cancelled; retry the cancellation once the provider refund succeeds.` }
         }
         if (err instanceof LedgerError) {
@@ -3496,8 +3595,8 @@ const executeStaffCancel = async (
     cancelledAt: new Date(),
     refundDecision,
     refundStatus,
-    rentPaid,
-    depositPaid,
+    rentPaid: rentPaidTotal,
+    depositPaid: depositPaidTotal,
     refundedRent,
     refundedDeposit,
     refundedCharge,
@@ -3506,13 +3605,25 @@ const executeStaffCancel = async (
     ...(requestedBy ? { requestedBy } : {}),
     ...(requestedAt ? { requestedAt } : {}),
   }
+  // R8-12 — a successful cancel clears the partial record: the whole
+  // cancellation is now in the record above.
+  booking.partialCancelRefund = undefined
   // Wave 2.8 (C14) — a cancelled booking keeps no signature: clear it
   // and rotate the signing nonce so any outstanding link dies.
   booking.onlineSignature = undefined
   booking.signingNonce = newSigningNonce()
   // Cancelled reserves nothing, so the availability save only frees the
   // dates (and bumps the reservation version for any concurrent check).
-  await saveBookingWithAvailability(booking)
+  // R8-12 — the reversal loop already ran, so a save failure here
+  // must not silently drop the refunds: record the partial progress
+  // first, then rethrow (the caller maps it; the recorded legs let a
+  // retry resume without double-refunding).
+  try {
+    await saveBookingWithAvailability(booking)
+  } catch (saveErr) {
+    await recordPartialCancelRefund(reversedLegs, `Booking save failed after ${reversedLegs.length} refund(s): ${saveErr instanceof Error ? saveErr.message : String(saveErr)}`)
+    throw saveErr
+  }
 
   // The driver is told the booking was cancelled. A failing mailer must
   // not fail a completed cancellation (F1 / W4 GAP-06 lesson).

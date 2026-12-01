@@ -946,12 +946,33 @@ export interface Booking extends Document {
     requestedBy?: Types.ObjectId
     requestedAt?: Date
   }
+  /** R8-12 — partial staff-cancel progress: the legs a failed cancel
+   * attempt already refunded, so a retry resumes from them instead of
+   * refunding twice. Cleared when a cancel succeeds. */
+  partialCancelRefund?: {
+    attemptedAt?: Date
+    reason?: string
+    refundDecision?: bookcarsTypes.CancelRefundDecision
+    legs?: Array<{
+      paymentId?: Types.ObjectId
+      amount?: number
+      purpose?: string
+      method?: string
+      refundProviderReference?: string
+      refundedAt?: Date
+    }>
+  }
   // Wave 2.1 — staff confirmation of a pay-later hold (Owner/Manager
   // only): who confirmed it and when. expireAt is cleared at the same
   // time, so the hold reserves the car indefinitely.
   confirmedBy?: Types.ObjectId
   confirmedAt?: Date
   price: number
+  /** R8-07 — the fixed baseline price reductions are measured against
+   * (coordinator decision D2): captured lazily on the first reduction
+   * of a snapshot-less booking; unset bookings keep their current
+   * price as the baseline. */
+  originalPrice?: number
   sessionId?: string
   paymentIntentId?: string
   customerId?: string
@@ -1327,6 +1348,12 @@ export interface CashSession extends Document {
   discrepancyReason?: string
   discrepancyApprovedBy?: Types.ObjectId
   discrepancyApprovedAt?: Date
+  // R8-10 — reversal shortfall flag: a compensating reversal Out that
+  // would drive the session's expected balance below zero (see
+  // ledger.flagReversalShortfall).
+  reversalShortfall?: number
+  reversalShortfallAt?: Date
+  reversalShortfallNote?: string
 }
 
 /** Cash movement document. */
@@ -1354,6 +1381,10 @@ export interface CashMovement extends Document {
   reference?: string
   note?: string
   actor?: Types.ObjectId
+  // R8-10 — the compensating movement landed by the GH-33 fallback
+  // (the original payment never entered a drawer), not in the session
+  // that took the money.
+  unattributedReversal?: boolean
 }
 
 /** Maintenance expense document. */

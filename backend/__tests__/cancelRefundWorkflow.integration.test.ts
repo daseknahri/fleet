@@ -300,11 +300,16 @@ describe('F3 / W1 #1 — staff cancel of paid/deposit bookings', () => {
       status: bookcarsTypes.ApprovalDecision.Approved,
     } as any)
     await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 200, 'stripe', 'pi_f3_charge_rent')
+    // R8-08 fixture fix — a Charge credit now needs a deposit held:
+    // post the 250 deposit the 40 approved charge settles from. The
+    // cancel then also reverses the deposit leg, so refundedDeposit
+    // becomes 250 (was 0).
+    await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250, 'stripe', 'pi_f3_charge_deposit')
     await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Charge, 40, 'stripe', 'pi_f3_charge_charge')
     const response = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled', refundDecision: 'full' })
     expect(response.status).toBe(200)
     expect(response.body.refund.refundedRent).toBe(200)
-    expect(response.body.refund.refundedDeposit).toBe(0)
+    expect(response.body.refund.refundedDeposit).toBe(250)
     expect(response.body.refund.refundedCharge).toBe(40)
     const stored = await Booking.findById(fixture.booking._id).lean()
     expect(stored?.cancellationRecord?.refundedCharge).toBe(40)
@@ -715,5 +720,62 @@ describe('R6-19 — top-up approval when the existing approval is Approved-but-i
     } finally {
       await Approval.deleteMany({ supplier: fixture.supplier._id, subject: fixture.booking._id.toString() })
     }
+  })
+})
+
+describe('R8-12 — a staff-cancel refund that fails halfway names the legs already refunded and resumes', () => {
+  // The reversal loop is not atomic: a provider refund that fails on
+  // the second leg used to leave the first leg refunded while the 502
+  // claimed "Nothing was cancelled". The 502 now names the legs
+  // already refunded, records them on the booking, and a retry
+  // refunds only the remaining legs (no double refund).
+  it('second provider refund fails: 502 names the first leg, records partial progress, retry completes without a double refund', async () => {
+    const fixture = await makeFixture('cancel-r812', { status: bookcarsTypes.BookingStatus.Paid, rentalTotal: 1500 })
+    await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 1000, 'stripe', 'pi_r812_first')
+    await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 500, 'stripe', 'pi_r812_second')
+    stripeRefundCreate.mockResolvedValueOnce({ id: 're_r812_first' })
+    stripeRefundCreate.mockRejectedValueOnce(new Error('card_declined'))
+    const failed = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled', refundDecision: 'full' })
+    expect(failed.status).toBe(502)
+    expect(failed.text).toContain('REFUND_FAILED')
+    expect(failed.text).not.toContain('Nothing was cancelled')
+    expect(failed.text).toContain('already refunded')
+    expect(failed.text).toContain('1000')
+    const afterFail = await Booking.findById(fixture.booking._id).lean()
+    expect(afterFail?.status).toBe(bookcarsTypes.BookingStatus.Paid)
+    expect(afterFail?.partialCancelRefund?.legs).toHaveLength(1)
+    expect(afterFail?.partialCancelRefund?.legs?.[0]?.amount).toBe(1000)
+    expect(afterFail?.partialCancelRefund?.legs?.[0]?.purpose).toBe(bookcarsTypes.RentalPaymentPurpose.Rent)
+    const paymentsAfterFail = await paymentsOf(fixture.booking._id)
+    expect(paymentsAfterFail.filter((p) => p.status === bookcarsTypes.RentalPaymentStatus.Reversed)).toHaveLength(2)
+    expect(paymentsAfterFail.filter((p) => p.status === bookcarsTypes.RentalPaymentStatus.Posted)).toHaveLength(1)
+    expect(paymentsAfterFail.find((p) => p.status === bookcarsTypes.RentalPaymentStatus.Posted)?.amount).toBe(500)
+    expect(stripeRefundCreate).toHaveBeenCalledTimes(2)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r812_first' },
+      expect.anything(),
+    )
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r812_second' },
+      expect.anything(),
+    )
+
+    // Retry: the provider is back (default mock resolves). Only the
+    // second leg is refunded; the first is never refunded twice.
+    const retried = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled', refundDecision: 'full' })
+    expect(retried.status).toBe(200)
+    expect(retried.body.refund.status).toBe('refunded')
+    expect(retried.body.refund.rentPaid).toBe(1500)
+    expect(retried.body.refund.refundedRent).toBe(1500)
+    expect(stripeRefundCreate).toHaveBeenCalledTimes(3)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r812_second' },
+      expect.anything(),
+    )
+    expect(stripeRefundCreate.mock.calls.filter((call) => (call[0] as { payment_intent?: string }).payment_intent === 'pi_r812_first')).toHaveLength(1)
+    const stored = await Booking.findById(fixture.booking._id).lean()
+    expect(stored?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(stored?.cancellationRecord?.refundedRent).toBe(1500)
+    expect(stored?.partialCancelRefund).toBeUndefined()
   })
 })

@@ -12,6 +12,7 @@ import ContractCharge from '../models/ContractCharge'
 import { linkPostedRentPaymentToInvoice, recomputeInvoicePayment } from './invoicePayment'
 import { BookingConflictError, saveBookingWithAvailability } from './bookingReservationHelper'
 import { getContractReceivable, getSupplierVatRatePercent, syncBookingPaidInFull } from './contractReceivable'
+import { postedMatch } from './postedStatus'
 import { vatAmountMinor } from './fiscal'
 import * as logger from './logger'
 
@@ -87,17 +88,6 @@ export const supportsTransactions = () => {
   return !!topologyType && topologyType !== 'Single' && topologyType !== 'Unknown'
 }
 
-const postedMatch = (bookingId: mongoose.Types.ObjectId) => ({
-  booking: bookingId,
-  $or: [
-    { status: bookcarsTypes.RentalPaymentStatus.Posted },
-    { status: { $exists: false } },
-    // R7-22 — a legacy Posted row with status explicitly null was
-    // missed: the recorded-purpose totals under-counted it.
-    { status: null },
-  ],
-})
-
 // Wave 2.4 — exported for the deposit-settlement validation in
 // complete(): held must equal the posted deposit total.
 export const getRecordedPurposeTotal = async (bookingId: mongoose.Types.ObjectId, purpose: bookcarsTypes.RentalPaymentPurpose, session?: mongoose.ClientSession) => {
@@ -113,6 +103,29 @@ export const getRecordedPurposeTotal = async (bookingId: mongoose.Types.ObjectId
   if (session) {
 aggregate.session(session)
 }
+  const rows = await aggregate
+  return Number(rows[0]?.total || 0)
+}
+
+// R8-06 — the booking's cumulative manual refunds: every Posted or Pending
+// debit (any purpose — a debit is a refund entry), gross. Reversal rows
+// carry status Reversed, never Posted, so a staff-cancel reversal is not
+// counted here: the cancel has its own approval gate (booking-cancel).
+// The approvals threshold is read cumulatively (coordinator decision D2):
+// a debit that takes this figure to the threshold is approval-gated, so
+// a large refund cannot be structured into sub-threshold entries.
+export const getCumulativeRefundTotal = async (bookingId: mongoose.Types.ObjectId | string, session?: mongoose.ClientSession) => {
+  const aggregate = RentalPayment.aggregate([
+    { $match: {
+      booking: new mongoose.Types.ObjectId(bookingId),
+      direction: bookcarsTypes.RentalPaymentDirection.Debit,
+      status: { $in: [bookcarsTypes.RentalPaymentStatus.Posted, bookcarsTypes.RentalPaymentStatus.Pending] },
+    } },
+    { $group: { _id: null, total: { $sum: '$amount' } } },
+  ])
+  if (session) {
+    aggregate.session(session)
+  }
   const rows = await aggregate
   return Number(rows[0]?.total || 0)
 }
@@ -163,6 +176,15 @@ export const purposeCap = async (
   // Wave 2.4 — a Charge credit settles an approved charge with money
   // already held (the kept deposit): the allowance is the sum of the
   // booking's APPROVED charges, never the rental total.
+  // R8-08 — the manual path enforced only that half: a Charge credit
+  // could post with no deposit held at all, inventing the "kept deposit"
+  // from thin air and dropping the receivable with no money behind it.
+  // The cap is now the smaller of the approved charges and the posted
+  // deposit net (signed: deposit debits count negative). The sanctioned
+  // creator, postDepositSettlement, is unaffected: it enforces kept ==
+  // approved charges AND held == posted deposit, so kept never exceeds
+  // either leg. A charge the customer pays in cash stays a Rent-purpose
+  // payment; Charge remains deposit-only.
   if (purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
     if (!booking._id) {
       return 0
@@ -175,7 +197,9 @@ export const purposeCap = async (
       agg.session(dbSession)
     }
     const rows = await agg
-    return Number(rows[0]?.total || 0)
+    const approvedTotal = Number(rows[0]?.total || 0)
+    const depositNet = await getRecordedPurposeTotal(new mongoose.Types.ObjectId(booking._id), bookcarsTypes.RentalPaymentPurpose.Deposit, dbSession)
+    return Math.max(0, Math.min(approvedTotal, depositNet))
   }
   // Wave 2 remainder — 2.7 (Q11 = HT): the rent allowance is the HT
   // rental total PLUS the supplier's VAT when VAT is on — otherwise a
@@ -398,6 +422,49 @@ export const linkLedgerBankPayment = async (
   return movement
 }
 
+// R8-10 — the expected balance of a session under the same confirmed-only
+// rule close() uses (computeSessionBalance): opening + confirmed In −
+// confirmed Out. A reversal whose compensating Out would drive it below
+// zero is flagged on the session at reversal time instead of failing the
+// close hours later with a generic 400 (the `min: 0` schema on
+// expectedClosingBalance is NOT relaxed: a negative expected is a real
+// shortfall, not a data quirk).
+const sessionExpectedBalance = async (
+  sessionId: mongoose.Types.ObjectId,
+  openingBalance: number,
+  dbSession?: mongoose.ClientSession,
+) => {
+  const aggregate = CashMovement.aggregate([
+    { $match: { session: sessionId, $or: [{ status: 'confirmed' }, { status: { $exists: false } }, { status: null }] } },
+    { $group: { _id: null, total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.CashMovementDirection.In] }, '$amount', { $multiply: ['$amount', -1] }] } } } },
+  ])
+  if (dbSession) {
+    aggregate.session(dbSession)
+  }
+  const rows = await aggregate
+  return Number(openingBalance || 0) + Number(rows[0]?.total || 0)
+}
+
+// R8-10 — flag a compensating reversal Out that would drive the target
+// session's expected balance below zero, and record the attribution.
+// `unattributed` is true when the movement landed by the GH-33 fallback
+// (the original payment never entered a drawer).
+const flagReversalShortfall = async (
+  target: env.CashSession,
+  reversal: env.RentalPayment,
+  unattributed: boolean,
+  dbSession?: mongoose.ClientSession,
+) => {
+  const expectedBefore = await sessionExpectedBalance(target._id, target.openingBalance, dbSession)
+  const shortfall = normalizeLedgerAmount(reversal.amount - expectedBefore, target.currency)
+  if (shortfall > 0) {
+    target.reversalShortfall = shortfall
+    target.reversalShortfallAt = new Date()
+    target.reversalShortfallNote = `Reversal ${reversal._id.toString()} of ${reversal.amount} ${target.currency} exceeds the session's expected balance of ${expectedBefore} ${target.currency} by ${shortfall} ${target.currency}${unattributed ? ' (unattributed: the original payment never entered a drawer)' : ''}`
+    await target.save(dbSession ? { session: dbSession } : undefined)
+  }
+}
+
 const linkReversalCashMovement = async (
   original: env.RentalPayment,
   reversal: env.RentalPayment,
@@ -450,6 +517,10 @@ const linkReversalCashMovement = async (
     logger.error(`[ledger.linkReversalCashMovement] Cash session currency ${target.currency} does not match reversal currency ${reversal.currency}; cash reversal ${reversal._id.toString()} recorded without a drawer movement`)
     return null
   }
+  // R8-10 — flag the shortfall on the session now, while the reversal is
+  // in hand, so close() can name it instead of failing generically; and
+  // mark the movement unattributed when it landed by the GH-33 fallback.
+  await flagReversalShortfall(target, reversal, !openSession, dbSession)
   const movement = new CashMovement({
     supplier: reversal.supplier,
     session: target._id,
@@ -466,6 +537,7 @@ const linkReversalCashMovement = async (
     reference: reversal.reference,
     note: reversal.note,
     actor: reversal.actor,
+    unattributedReversal: !openSession,
   })
   await movement.save(dbSession ? { session: dbSession } : undefined)
   reversal.cashSession = target._id
@@ -529,6 +601,8 @@ const linkReversalBankMovement = async (
     logger.error(`[ledger.linkReversalBankMovement] Bank session currency ${target.currency} does not match reversal currency ${reversal.currency}; bank reversal ${reversal._id.toString()} recorded without a bank movement`)
     return null
   }
+  // R8-10 — same shortfall flag and unattributed mark as the cash mirror.
+  await flagReversalShortfall(target, reversal, !openSession, dbSession)
   const movement = new CashMovement({
     supplier: reversal.supplier,
     session: target._id,
@@ -545,6 +619,7 @@ const linkReversalBankMovement = async (
     reference: reversal.reference,
     note: reversal.note,
     actor: reversal.actor,
+    unattributedReversal: !openSession,
   })
   await movement.save(dbSession ? { session: dbSession } : undefined)
   reversal.bankSession = target._id

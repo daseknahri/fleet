@@ -32,6 +32,10 @@ const schema = new Schema<env.CashMovement>({
   reference: { type: String, maxlength: 160, trim: true },
   note: { type: String, maxlength: 1000, trim: true },
   actor: { type: Schema.Types.ObjectId, ref: 'User' },
+  // R8-10 — the compensating movement landed by the GH-33 fallback
+  // (the original payment never entered a drawer), not in the
+  // session that took the money.
+  unattributedReversal: { type: Boolean, default: false },
 }, { timestamps: true, strict: true, collection: 'CashMovement' })
 
 schema.index({ idempotencyKey: 1 }, { unique: true, sparse: true })
