@@ -22,6 +22,7 @@ import ReportView from '../src/models/ReportView'
 import CashMovement from '../src/models/CashMovement'
 import CashSession from '../src/models/CashSession'
 import Invoice from '../src/models/Invoice'
+import Counter from '../src/models/Counter'
 import Quote from '../src/models/Quote'
 
 jest.unstable_mockModule('../src/utils/mailHelper.js', () => ({
@@ -1142,5 +1143,36 @@ describe('R8-24 — collectionRatePct is computed over the live universe only', 
     expect(after.body.collectionRatePct).toBe(0)
     expect(after.body.collectionRatePct).toBeLessThanOrEqual(100)
     await Booking.updateOne({ _id: unpaid._id }, { $set: { deletedAt: new Date(), deletedBy: freshSupplier._id, deleteReason: 'R8-24 fixture' } })
+  })
+})
+
+describe('R8-39 — concurrent double-issue consumes exactly one invoice number', () => {
+  // issue() used to increment the counter and then save: two concurrent
+  // issues both consumed a number and the second save overwrote the
+  // first's number, losing one. The claim-first conditional update lets
+  // exactly one caller through; the loser 409s and no number is spent.
+  it('one issue succeeds, the other 409s, and the counter advances by one', async () => {
+    const booking = await makeBooking(utc('2026-12-18T10:00:00.000'), utc('2026-12-20T10:00:00.000'), 500, snapshot(500, 0))
+    const created = await post(ownerToken, '/api/invoices', { booking: booking._id.toString() })
+    expect(created.status).toBe(201)
+    const invoiceId = created.body._id as string
+    invoiceIds.push(new mongoose.Types.ObjectId(invoiceId))
+    const year = new Date().getFullYear()
+    const before = await Counter.findOne({ supplier: supplier._id, name: 'invoice', year }).lean()
+    const [first, second] = await Promise.all([
+      post(ownerToken, `/api/invoices/${invoiceId}/issue`, {}),
+      post(ownerToken, `/api/invoices/${invoiceId}/issue`, {}),
+    ])
+    expect([first.status, second.status].sort()).toEqual([200, 409])
+    const winner = first.status === 200 ? first : second
+    expect(winner.body.status).toBe(types.InvoiceStatus.Issued)
+    expect(winner.body.number).toMatch(/^GA-\d{4}-\d{6}$/)
+    const loser = first.status === 409 ? first : second
+    expect(String(loser.text)).toContain('Only draft invoices can be issued')
+    const after = await Counter.findOne({ supplier: supplier._id, name: 'invoice', year }).lean()
+    expect((after?.value || 0) - (before?.value || 0)).toBe(1)
+    const stored = await Invoice.findById(invoiceId).lean()
+    expect(stored?.status).toBe(types.InvoiceStatus.Issued)
+    expect(stored?.number).toBe(winner.body.number)
   })
 })

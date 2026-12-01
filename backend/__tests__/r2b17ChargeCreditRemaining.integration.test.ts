@@ -566,3 +566,49 @@ describe('R8-08 — Charge credits are capped at the posted deposit net', () => 
     expect(res.status).toBe(201)
   })
 })
+
+describe('R8-35 — the Charge cap counts approved charges in the booking currency only', () => {
+  // purposeCap summed approved charges across currencies while the
+  // receivable filters them by currency: a MAD booking with approved
+  // charges 1,000 MAD + 500 EUR read a cap of 1,500. The cap is now
+  // min(approved charges in the booking currency, posted deposit net).
+  const bookingIds: mongoose.Types.ObjectId[] = []
+  const chargeIds: mongoose.Types.ObjectId[] = []
+
+  const postHttp = (body: Record<string, unknown>) =>
+    request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
+      date: new Date().toISOString(), currency: 'MAD',
+      method: bookcarsTypes.RentalPaymentMethod.Cash, ...body,
+    })
+  const purposeRemaining = (id: mongoose.Types.ObjectId, purpose: string) =>
+    request(app).get(`/api/rental-payments/bookings/${id.toString()}/purpose-remaining`)
+      .query({ purpose }).set(env.X_ACCESS_TOKEN, adminToken)
+
+  afterAll(async () => {
+    await RentalPayment.deleteMany({ booking: { $in: bookingIds } })
+    await ContractCharge.deleteMany({ _id: { $in: chargeIds } })
+    await Booking.deleteMany({ _id: { $in: bookingIds } })
+  })
+
+  it('approved 1,000 MAD + 500 EUR on a MAD booking: the Charge cap is 1,000, not 1,500', async () => {
+    const booking = await makeBooking('r835', 1000)
+    bookingIds.push(booking._id)
+    await postPayment(booking._id, 2000, bookcarsTypes.RentalPaymentPurpose.Deposit)
+    for (const [amount, currency] of [[1000, 'MAD'], [500, 'EUR']] as const) {
+      const charge = await ContractCharge.create({
+        supplier: supplier._id, booking: booking._id, type: bookcarsTypes.ContractChargeType.Damage,
+        reason: 'R8-35 test charge', amount, currency, status: bookcarsTypes.ApprovalDecision.Approved,
+      } as any)
+      chargeIds.push(charge._id)
+    }
+    const res = await purposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge)
+    expect(res.status).toBe(200)
+    expect(res.body.cap).toBe(1000)
+    const over = await postHttp({
+      booking: booking._id.toString(), amount: 1001, purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      idempotencyKey: 'r835-charge-1001',
+    })
+    expect(over.status).toBe(400)
+    expect(String(over.text)).toContain('Payment exceeds the approved charge total')
+  })
+})

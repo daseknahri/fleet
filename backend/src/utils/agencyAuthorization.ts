@@ -160,10 +160,16 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ReadClients,
     AgencyPermission.ManageClients,
     AgencyPermission.ReadPrivateDocuments,
-    // Authorization matrix ("Record pending" for payment entry and the
-    // cash drawer), confirmed by owner decision 1.5 (GA-P10-DECISIONS-01):
-    // counter agents may record payment and cash entries, which stay
-    // pending until an accountant or above confirms them.
+    // Authorization matrix ("Record pending" for the cash drawer),
+    // confirmed by owner decision 1.5 (GA-P10-DECISIONS-01): counter
+    // agents may record cash entries, which stay pending until an
+    // accountant or above confirms them. Rental-payment entries are
+    // NOT pending by default since Q15 (owner decision 2026-11-21
+    // dropped the four-eyes rule there): they post immediately, and
+    // only an approval-gated refund stays pending. Whether decision
+    // 1.5's pending rule also still covers cash, or Q15 covers both
+    // paths, is the open R8-33 / decision-7 ruling — no behaviour
+    // change here until it is ruled.
     AgencyPermission.RecordPayments,
     AgencyPermission.ReadCash,
     AgencyPermission.RecordCash,

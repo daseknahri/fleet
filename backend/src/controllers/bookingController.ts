@@ -3290,6 +3290,16 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
   }).sort({ date: 1, _id: 1 }).lean()
   const byMethod = new Map<bookcarsTypes.RentalPaymentMethod, number>()
   for (const payment of posted) {
+    // R8-36 — Charge-purpose credits are kept-deposit money, not money
+    // that moves on cancel (they never enter a drawer): they stay in
+    // `posted` (the reversal loop still reverses them) but out of the
+    // per-method split, so the cash leg staff must prepare — and the
+    // CANCEL_NO_CASH_SESSION gate that reads this split — reflect only
+    // money that actually leaves. totalRefund already excludes them
+    // (rentPaid + depositPaid only).
+    if (payment.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
+      continue
+    }
     const method = payment.method as bookcarsTypes.RentalPaymentMethod
     byMethod.set(method, (byMethod.get(method) || 0) + Number(payment.amount || 0))
   }

@@ -331,6 +331,24 @@ destinationQuery.session(dbSession)
       || destination.amount !== input.amount) {
 throw new Error('Cash transfer idempotency key does not match')
 }
+    // R8-34 — mirror R7-23 (createMovement) in the transfer replay:
+    // the date and the reference/note are part of the transfer's
+    // identity, so a mutated retry under the same key is a conflicting
+    // write (409), not a replay. The date is compared by UTC calendar
+    // day, not by millisecond — the G3-D1 idiom from the ledger replay
+    // (R8-23): a retry re-mints `new Date()`, so an exact timestamp
+    // would 409 a legitimate replay; a transfer's date is a business
+    // day, and a replay dated a different day is a different transfer.
+    // Reference/note compare empty-normalised (the endpoint passes
+    // `reference || undefined`, so an omitted value and an empty one
+    // are the same transfer).
+    const sameDay = (a: Date, b: Date) => a.getUTCFullYear() === b.getUTCFullYear()
+      && a.getUTCMonth() === b.getUTCMonth() && a.getUTCDate() === b.getUTCDate()
+    if (!sameDay(new Date(existing.date), new Date(input.date))
+      || (existing.reference || '') !== (input.reference || '')
+      || (existing.note || '') !== (input.note || '')) {
+      throw new Error('Cash transfer idempotency key does not match')
+    }
     return { from: existing, to: destination }
   }
 

@@ -189,8 +189,12 @@ export const purposeCap = async (
     if (!booking._id) {
       return 0
     }
+    // R8-35 — the cap is per booking currency, like the receivable
+    // (contractReceivable.ts): approved charges in another currency
+    // must not inflate this booking's cap with mixed-currency units.
+    const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
     const agg = ContractCharge.aggregate([
-      { $match: { booking: new mongoose.Types.ObjectId(booking._id), status: bookcarsTypes.ApprovalDecision.Approved } },
+      { $match: { booking: new mongoose.Types.ObjectId(booking._id), status: bookcarsTypes.ApprovalDecision.Approved, currency } },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ])
     if (dbSession) {
@@ -835,10 +839,16 @@ return mongoose.connection.transaction((session) => postWithinSession(input, ses
 }
 
 /**
- * Confirm a pending payment entry (owner decision 1.5, GA-P10-DECISIONS-01:
- * counter-agent payment entries stay pending until an accountant or above
- * confirms them). Pending entries never counted toward recorded totals, so
- * confirmation re-validates the purpose allowance before posting.
+ * Confirm a pending payment entry. The entries that stay pending are the
+ * approval-gated ones (Q15, owner decision 2026-11-21, dropped the
+ * four-eyes rule for ordinary counter-agent rental entries: they post
+ * immediately like every other recorder's); a counter agent still never
+ * confirms a pending entry (owner decision 1.5, GA-P10-DECISIONS-01:
+ * confirmation is accountant-or-above work). Whether decision 1.5's
+ * pending rule also still covers the cash drawer is the open R8-33 /
+ * decision-7 ruling — no behaviour change here until it is ruled.
+ * Pending entries never counted toward recorded totals, so confirmation
+ * re-validates the purpose allowance before posting.
  */
 export const confirmRentalPayment = async (input: {
   paymentId: mongoose.Types.ObjectId | string

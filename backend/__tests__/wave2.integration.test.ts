@@ -508,6 +508,47 @@ describe('W2 2.3 â€” cancel + refund as one action (core)', () => {
     expect(byMethod.find((row) => row.method === bookcarsTypes.RentalPaymentMethod.Cash)?.amount).toBe(250)
   })
 
+  it('R8-36 - a Charge credit stays out of the refund plan per-method split', async () => {
+    // Rent by card 5,000, deposit by cash 3,000, Charge credit by cash
+    // 1,000 (kept deposit settling an approved charge): the plan's cash
+    // leg is the 3,000 deposit only, not 4,000 — the Charge credit never
+    // leaves a drawer, so it must not inflate the cash staff prepare.
+    const fixture = await makeFixture('r836-plan', { status: bookcarsTypes.BookingStatus.Paid, rentalTotal: 5000, depositAmount: 3000 })
+    await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 5000, 'stripe', 'pi_w2_r836_rent')
+    await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 3000, bookcarsTypes.RentalPaymentMethod.Cash)
+    await ContractCharge.create({
+      supplier: fixture.supplier._id, booking: fixture.booking._id, type: bookcarsTypes.ContractChargeType.Damage,
+      reason: 'R8-36 test charge', amount: 1000, currency: 'MAD', status: bookcarsTypes.ApprovalDecision.Approved,
+    } as any)
+    await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Charge, 1000, bookcarsTypes.RentalPaymentMethod.Cash)
+    const res = await request(app).get(`/api/bookings/${fixture.booking._id.toString()}/refund-plan`).set(env.X_ACCESS_TOKEN, adminToken)
+    expect(res.status).toBe(200)
+    expect(res.body.rentPaid).toBe(5000)
+    expect(res.body.depositPaid).toBe(3000)
+    expect(res.body.totalRefund).toBe(8000)
+    const byMethod = res.body.byMethod as Array<{ method: string, amount: number }>
+    expect(byMethod.find((row) => row.method === bookcarsTypes.RentalPaymentMethod.Card)?.amount).toBe(5000)
+    expect(byMethod.find((row) => row.method === bookcarsTypes.RentalPaymentMethod.Cash)?.amount).toBe(3000)
+  })
+
+  it('R8-36 - a cancel with no cash legs but a cash-method Charge credit is not refused for want of a cash session', async () => {
+    // The only cash-method posted payment is the Charge credit: before
+    // the fix the plan read a Cash leg and the cancel refused
+    // CANCEL_NO_CASH_SESSION with no session open. The money that
+    // moves is card-only, so the cancel now proceeds.
+    const fixture = await makeFixture('r836-cancel', { status: bookcarsTypes.BookingStatus.Paid, rentalTotal: 5000, depositAmount: 3000 })
+    await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 5000, 'stripe', 'pi_w2_r836c_rent')
+    await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 3000, 'stripe', 'pi_w2_r836c_deposit')
+    await ContractCharge.create({
+      supplier: fixture.supplier._id, booking: fixture.booking._id, type: bookcarsTypes.ContractChargeType.Damage,
+      reason: 'R8-36 test charge', amount: 1000, currency: 'MAD', status: bookcarsTypes.ApprovalDecision.Approved,
+    } as any)
+    await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Charge, 1000, bookcarsTypes.RentalPaymentMethod.Cash)
+    const done = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled', refundDecision: 'full' })
+    expect(done.status).toBe(200)
+    expect(done.body.refund.status).toBe('refunded')
+  })
+
   it('a refund at or above 10,000 MAD needs approval first: 409, then 200 once approved', async () => {
     const fixture = await makeFixture('refund-gate', { status: bookcarsTypes.BookingStatus.Paid, rentalTotal: 12000, amountDueNow: 12000 })
     await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 12000, 'stripe', 'pi_w2_gate_rent')
