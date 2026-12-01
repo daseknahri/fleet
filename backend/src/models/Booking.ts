@@ -101,6 +101,13 @@ const bookingSchema = new Schema<env.Booking>(
       type: Number,
       required: [true, "can't be blank"],
     },
+    // R8-07 — the fixed baseline price reductions are measured against
+    // (coordinator decision D2): captured lazily on the first
+    // reduction of a snapshot-less booking.
+    originalPrice: {
+      type: Number,
+      min: 0,
+    },
     cancelRequest: {
       type: Boolean,
       default: false,
@@ -144,6 +151,22 @@ const bookingSchema = new Schema<env.Booking>(
       refundedAt: { type: Date },
       requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       requestedAt: { type: Date },
+    },
+    // R8-12 — partial staff-cancel progress: the legs a failed cancel
+    // attempt already refunded, so a retry resumes from them instead
+    // of refunding twice. Cleared when a cancel succeeds.
+    partialCancelRefund: {
+      attemptedAt: { type: Date },
+      reason: { type: String, maxlength: 1000 },
+      refundDecision: { type: String, enum: ['full', 'none', 'manual'] },
+      legs: [{
+        paymentId: { type: Schema.Types.ObjectId },
+        amount: { type: Number, min: 0 },
+        purpose: { type: String },
+        method: { type: String },
+        refundProviderReference: { type: String },
+        refundedAt: { type: Date },
+      }],
     },
     sessionId: {
       type: String,

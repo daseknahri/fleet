@@ -9,6 +9,8 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { normalizeLedgerAmount } from '../utils/ledger'
+import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
+import { postedStatusOr } from '../utils/postedStatus'
 import { parseDateRange } from '../utils/casablancaDate'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { renderCashSessionPdf } from '../utils/cashSessionPdf'
@@ -596,6 +598,17 @@ export const close = async (req: Request, res: Response) => {
       const buckets = computeSessionBalance(session.openingBalance, session.currency, movements)
       const expected = buckets.expectedBalance
       const discrepancy = normalizeLedgerAmount(counted - expected, session.currency)
+      // R8-10 — a negative expected balance is a real shortfall (a
+      // reversal Out larger than the drawer), not a data quirk: refuse
+      // with a named 409 instead of letting the save below throw a
+      // generic 400 on the `min: 0` schema. The shortfall was flagged
+      // on the session at reversal time (see ledger
+      // flagReversalShortfall); the message names it so the operator
+      // can top the drawer up with a recorded cash-in movement first.
+      if (expected < 0) {
+        const shortfall = normalizeLedgerAmount(-expected, session.currency)
+        throw new Error(`Cannot close: the expected closing balance is negative by ${shortfall.toFixed(2)} ${session.currency} — a reversal refunded more cash than the drawer held${session.reversalShortfallNote ? ` (${session.reversalShortfallNote})` : ''}. Top the drawer up with a recorded cash-in movement before closing`)
+      }
       // (a) Pending entries are surfaced, never silently ignored: the
       // close is refused (409, with the pending figures named) until
       // every pending entry is resolved — or the operator explicitly
@@ -615,10 +628,57 @@ export const close = async (req: Request, res: Response) => {
       // needs an explicit approval + reason, recorded on the session
       // with the approver and time. The close() schema validation
       // itself (expectedClosingBalance min 0) is untouched.
+      // R8-11 — a nonzero discrepancy is approved by a SECOND person,
+      // never the closer (coordinator decision D3). Below the 10,000
+      // MAD threshold the closer's own approval still stands (the
+      // existing path, unchanged); at or above the threshold the close
+      // needs an Approved queue request for this session, decided by
+      // an Owner/Manager other than the closer, and the decider is
+      // recorded as the approver. A missing/insufficient/pending
+      // request refuses 409 and opens a top-up request (R6-19 shape)
+      // so the manager can approve it in /approbations.
       const discrepancyApproved = req.body?.discrepancyApproved === true
       const discrepancyReason = String(req.body?.discrepancyReason || '').trim()
       if (discrepancy !== 0 && (!discrepancyApproved || discrepancyReason.length < 3)) {
         throw new Error(`Closing discrepancy of ${discrepancy.toFixed(2)} ${session.currency} requires approval with a reason`)
+      }
+      let discrepancyGate: Awaited<ReturnType<typeof findLatestApproval>> | null = null
+      if (discrepancy !== 0 && approvalRequiredFor(Math.abs(discrepancy))) {
+        const absDiscrepancy = Math.abs(discrepancy)
+        discrepancyGate = await findLatestApproval(session.supplier, 'cash-session-close', session._id.toString())
+        if (!discrepancyGate) {
+          await produceApprovalRequest({
+            supplier: session.supplier,
+            subjectType: 'cash-session-close',
+            subject: session._id.toString(),
+            amount: absDiscrepancy,
+            currency: session.currency,
+            requestedBy: user._id,
+            reason: `Cash session close discrepancy of ${discrepancy.toFixed(2)} ${session.currency} needs an Owner/Manager approval: ${discrepancyReason}`,
+          })
+          throw new Error(`Closing discrepancy of ${discrepancy.toFixed(2)} ${session.currency} needs an Owner/Manager approval — an approval request has been opened`)
+        }
+        if (discrepancyGate.status === bookcarsTypes.ApprovalDecision.Pending) {
+          throw new Error(`Closing discrepancy of ${discrepancy.toFixed(2)} ${session.currency} approval is pending`)
+        }
+        if (discrepancyGate.status === bookcarsTypes.ApprovalDecision.Rejected) {
+          throw new Error(`Closing discrepancy of ${discrepancy.toFixed(2)} ${session.currency} approval was rejected`)
+        }
+        if ((discrepancyGate.amount || 0) < absDiscrepancy) {
+          await produceApprovalRequest({
+            supplier: session.supplier,
+            subjectType: 'cash-session-close',
+            subject: session._id.toString(),
+            amount: absDiscrepancy,
+            currency: session.currency,
+            requestedBy: user._id,
+            reason: `Cash session close discrepancy of ${discrepancy.toFixed(2)} ${session.currency}: top-up — approved for ${discrepancyGate.amount || 0} ${session.currency}, shortfall ${absDiscrepancy - (discrepancyGate.amount || 0)} ${session.currency}`,
+          })
+          throw new Error(`Closing discrepancy approval is insufficient: approved for ${discrepancyGate.amount || 0} ${session.currency} but the discrepancy is ${absDiscrepancy} ${session.currency} — a top-up approval request has been opened.`)
+        }
+        if (discrepancyGate.decidedBy?.toString() === user._id.toString()) {
+          throw new Error(`Closing discrepancy of ${discrepancy.toFixed(2)} ${session.currency} cannot be approved by the closer — an Owner/Manager other than the closer must decide it`)
+        }
       }
       session.status = bookcarsTypes.CashSessionStatus.Closed
       session.closedAt = new Date()
@@ -635,8 +695,14 @@ export const close = async (req: Request, res: Response) => {
       }
       if (discrepancy !== 0) {
         session.discrepancyReason = discrepancyReason
-        session.discrepancyApprovedBy = new mongoose.Types.ObjectId(user._id)
-        session.discrepancyApprovedAt = new Date()
+        // R8-11 — at or above the threshold the approver is the queue
+        // decider (never the closer); below it, the closer's own
+        // approval stands as before. Both identities are recorded:
+        // closedBy above, discrepancyApprovedBy here.
+        session.discrepancyApprovedBy = discrepancyGate?.decidedBy
+          ? new mongoose.Types.ObjectId(discrepancyGate.decidedBy)
+          : new mongoose.Types.ObjectId(user._id)
+        session.discrepancyApprovedAt = discrepancyGate?.decidedAt || new Date()
       }
       await session.save()
       return session
@@ -819,11 +885,17 @@ const buildJournal = async (req: Request) => {
   // C-7 reconciliation: posted cash payments of this agency with no
   // drawer movement (no open session when posted, or pre-linkage).
   // Pending payments are not money yet and never listed here.
+  // R8-05 — the posted predicate is shared (see postedStatus.ts), and
+  // the two $or clauses (posted status, unlinked session) combine
+  // under $and: a legacy null-status row is collected money and belongs
+  // in this list.
   const unlinkedFilter: Record<string, unknown> = {
     supplier: session.supplier,
     method: bookcarsTypes.RentalPaymentMethod.Cash,
-    status: bookcarsTypes.RentalPaymentStatus.Posted,
-    $or: [{ cashSession: { $exists: false } }, { cashSession: null }],
+    $and: [
+      { $or: postedStatusOr },
+      { $or: [{ cashSession: { $exists: false } }, { cashSession: null }] },
+    ],
   }
   if (from || to) {
     unlinkedFilter.date = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) }
@@ -855,11 +927,14 @@ const buildJournal = async (req: Request) => {
   // GH-33 - the bank mirror of the C-7 reconciliation list: posted
   // bank-transfer payments of this agency with no bank session
   // (bankSession unset). Same cap, same shape as the cash list.
+  // R8-05 — shared posted predicate, combined under $and as above.
   const unlinkedBankFilter: Record<string, unknown> = {
     supplier: session.supplier,
     method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
-    status: bookcarsTypes.RentalPaymentStatus.Posted,
-    $or: [{ bankSession: { $exists: false } }, { bankSession: null }],
+    $and: [
+      { $or: postedStatusOr },
+      { $or: [{ bankSession: { $exists: false } }, { bankSession: null }] },
+    ],
   }
   if (from || to) {
     unlinkedBankFilter.date = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) }

@@ -11,6 +11,7 @@ import Car from '../src/models/Car'
 import Booking from '../src/models/Booking'
 import RentalPayment from '../src/models/RentalPayment'
 import { getRecordedPurposeTotal } from '../src/utils/ledger'
+import { getContractReceivable } from '../src/utils/contractReceivable'
 import ContractCharge from '../src/models/ContractCharge'
 import MaintenanceExpense from '../src/models/MaintenanceExpense'
 import MaintenanceExpensePayment from '../src/models/MaintenanceExpensePayment'
@@ -927,5 +928,115 @@ describe('R7-22 — recorded-purpose totals count a legacy null-status row', () 
     // A Reversed row must not count.
     await makePostedRent(booking, 1000, utc('2026-11-10T12:00:00.000'), types.RentalPaymentStatus.Reversed)
     expect(await getRecordedPurposeTotal(booking._id, types.RentalPaymentPurpose.Rent)).toBe(150)
+  })
+})
+
+describe('R8-05 — one posted predicate: receivable, collections and purpose totals agree on a null-status row', () => {
+  // R7-22 fixed only the recorded-purpose totals: the receivable,
+  // collections, journal and settlement walk still matched
+  // `status: Posted` only, so the same legacy row was simultaneously
+  // collected and still owed. Every consumer now shares postedStatus.
+  const insertLegacyRow = async (booking: env.Booking, purpose: types.RentalPaymentPurpose, amount: number) => {
+    const legacy = await RentalPayment.collection.insertOne({
+      supplier: supplier._id, booking: booking._id, date: utc('2026-11-10T12:00:00.000'), amount,
+      currency: env.BASE_CURRENCY, method: types.RentalPaymentMethod.Cash,
+      purpose, direction: types.RentalPaymentDirection.Credit,
+      source: types.RentalPaymentSource.Manual, status: null,
+      idempotencyKey: key('pay'),
+    } as any)
+    ids.push(legacy.insertedId)
+    return legacy.insertedId
+  }
+
+  it('a null-status rent row counts in the receivable and the purpose total', async () => {
+    const booking = await makeBooking(utc('2026-11-11T10:00:00.000'), utc('2026-11-13T10:00:00.000'), 700, snapshot(700, 0))
+    await makePostedRent(booking, 100, utc('2026-11-10T12:00:00.000'))
+    await insertLegacyRow(booking, types.RentalPaymentPurpose.Rent, 50)
+    expect(await getRecordedPurposeTotal(booking._id, types.RentalPaymentPurpose.Rent)).toBe(150)
+    const receivable = await getContractReceivable(booking)
+    expect(receivable.postedPayments).toBe(150)
+    // Rent 700 + 20% VAT (supplier has VAT on) − 150 collected.
+    expect(receivable.outstandingBalance).toBe(690)
+  })
+
+  it('a null-status deposit row counts in the receivable and the purpose total (the settlement walk inputs agree)', async () => {
+    const booking = await makeBooking(utc('2026-11-11T10:00:00.000'), utc('2026-11-13T10:00:00.000'), 700, snapshot(700, 250))
+    await insertLegacyRow(booking, types.RentalPaymentPurpose.Deposit, 250)
+    expect(await getRecordedPurposeTotal(booking._id, types.RentalPaymentPurpose.Deposit)).toBe(250)
+    const receivable = await getContractReceivable(booking)
+    expect(receivable.depositPayments).toBe(250)
+  })
+
+  it('a null-status rent row moves the collections collected figure by exactly its amount', async () => {
+    const booking = await makeBooking(utc('2026-11-11T10:00:00.000'), utc('2026-11-13T10:00:00.000'), 700, snapshot(700, 0))
+    await makePostedRent(booking, 100, utc('2026-11-10T12:00:00.000'))
+    const before = await get(ownerToken, '/api/rental-payments/collections-summary')
+    expect(before.status).toBe(200)
+    await insertLegacyRow(booking, types.RentalPaymentPurpose.Rent, 50)
+    const after = await get(ownerToken, '/api/rental-payments/collections-summary')
+    expect(after.status).toBe(200)
+    expect(after.body.collected).toBe(before.body.collected + 50)
+  })
+})
+
+describe('R8-09 — an invoice whose linked rent debits exceed its credits clamps paidAmount at zero', () => {
+  // A manual rent refund debit can exceed the linked credits (a refund
+  // may settle outside the invoice, or the wrong leg may be linked by
+  // hand): the signed sum went negative and the assignment threw on
+  // Invoice.paidAmount's `min: 0`, breaking the linking endpoint.
+  // The recompute now clamps at zero and reads `unpaid`.
+  const makeInvoiceFixture = async (label: string) => {
+    const booking = await makeBooking(utc('2026-12-18T10:00:00.000'), utc('2026-12-20T10:00:00.000'), 2000, snapshot(2000, 0))
+    const created = await post(ownerToken, '/api/invoices', { booking: booking._id.toString() })
+    expect(created.status).toBe(201)
+    const invoiceId = created.body._id as string
+    invoiceIds.push(new mongoose.Types.ObjectId(invoiceId))
+    const issued = await post(ownerToken, `/api/invoices/${invoiceId}/issue`, {})
+    expect(issued.status).toBe(200)
+    // Rent posted AFTER issue: issue auto-links pre-issue rent (GA5),
+    // so posting first would already link both credits and the manual
+    // link below would 409 as already linked.
+    const rent1 = await makePostedRent(booking, 1000, utc('2026-12-10T12:00:00.000'))
+    await makePostedRent(booking, 1000, utc('2026-12-11T12:00:00.000'))
+    const linked = await post(ownerToken, `/api/invoices/${invoiceId}/payments`, { payment: rent1._id.toString() })
+    expect(linked.status).toBe(200)
+    expect(linked.body.paidAmount).toBe(1000)
+    expect(linked.body.paymentStatus).toBe('partial')
+    return { booking, invoiceId, rent1 }
+  }
+  const makePostedDebit = async (booking: env.Booking, amount: number) => {
+    const payment = await new RentalPayment({
+      supplier: supplier._id, booking: booking._id, date: utc('2026-12-12T12:00:00.000'), amount,
+      currency: env.BASE_CURRENCY, method: types.RentalPaymentMethod.Cash,
+      purpose: types.RentalPaymentPurpose.Rent, direction: types.RentalPaymentDirection.Debit,
+      source: types.RentalPaymentSource.Manual, status: types.RentalPaymentStatus.Posted,
+      idempotencyKey: key('pay'),
+    }).save()
+    ids.push(payment._id)
+    return payment
+  }
+
+  it('manually linking a 1,500 debit against 1,000 linked rent clamps paidAmount at 0 and reads unpaid', async () => {
+    const { booking, invoiceId } = await makeInvoiceFixture('r809-manual')
+    const debit = await makePostedDebit(booking, 1500)
+    const linked = await post(ownerToken, `/api/invoices/${invoiceId}/payments`, { payment: debit._id.toString() })
+    expect(linked.status).toBe(200)
+    expect(linked.body.paidAmount).toBe(0)
+    expect(linked.body.paymentStatus).toBe('unpaid')
+  })
+
+  it('auto-linking a 1,500 debit posted through the ledger clamps paidAmount at 0 and reads unpaid', async () => {
+    const { booking, invoiceId } = await makeInvoiceFixture('r809-auto')
+    const posted = await post(ownerToken, '/api/rental-payments', {
+      booking: booking._id.toString(), date: new Date().toISOString(), amount: 1500,
+      direction: types.RentalPaymentDirection.Debit, method: types.RentalPaymentMethod.Cash,
+      purpose: types.RentalPaymentPurpose.Rent, reason: 'R8-09 auto-link refund',
+      idempotencyKey: key('pay'),
+    })
+    expect(posted.status).toBe(201)
+    const invoice = await Invoice.findById(invoiceId).lean()
+    expect(invoice?.paidAmount).toBe(0)
+    expect(invoice?.paymentStatus).toBe('unpaid')
+    expect((invoice?.payments || []).map((id) => id.toString())).toContain(posted.body._id.toString())
   })
 })

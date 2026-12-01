@@ -183,8 +183,12 @@ describe('GH-17 isPayedInFull from the ledger', () => {
   })
 
   test('an approved charge outstanding reads false until the charge credit posts', async () => {
-    const booking = await makeBooking({ from: at(1), to: at(3), price: 200, deposit: 0 })
+    // R8-08 fixture fix — a Charge credit now needs a deposit held:
+    // snapshot deposit 50, post the 50 deposit first (the deposit
+    // does not affect isPayedInFull, which is rent + charges).
+    const booking = await makeBooking({ from: at(1), to: at(3), price: 200, deposit: 50 })
     await postPayment(booking._id, 200, bookcarsTypes.RentalPaymentPurpose.Rent)
+    await postPayment(booking._id, 50, bookcarsTypes.RentalPaymentPurpose.Deposit)
     expect(await storedFlag(booking._id)).toBe(true)
     const charge = await ContractCharge.create({
       supplier: supplier._id, booking: booking._id,

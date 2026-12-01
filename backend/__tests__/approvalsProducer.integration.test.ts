@@ -645,3 +645,121 @@ describe('R7-05 + R7-06 — approval-amount bypass and Void/Cancelled confirm gu
     expect(stored?.status).toBe(bookcarsTypes.RentalPaymentStatus.Pending)
   })
 })
+
+describe('R8-06 — the 10,000 MAD refund threshold is read cumulatively', () => {
+  // A large refund used to be structured into sub-threshold entries:
+  // each debit was gated on its own amount only. The threshold now
+  // reads the booking's cumulative refunds (Posted + Pending debits),
+  // and the queue request carries the cumulative figure.
+  const fundBooking = async (label: string, rent: number) => {
+    const booking = await makeBooking(20000, label)
+    const funded = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: rent, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `r806-fund-${label}-${suffix}` })
+    expect(funded.status).toBe(201)
+    ids.payments.push(funded.body._id)
+    return booking
+  }
+  const postDebit = async (booking: any, amount: number, keySuffix: string, label: string) => {
+    const res = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount, direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: `R8-06 ${keySuffix}`, idempotencyKey: `r806-${label}-${keySuffix}-${suffix}` })
+    expect(res.status).toBe(201)
+    ids.payments.push(res.body._id)
+    return res.body
+  }
+  const findRefundRequest = async (paymentId: string) => {
+    const list = await listApprovals(tokenA)
+    return list.find((row) => row.subject === paymentId && row.subjectType === 'rental-payment')
+  }
+
+  it('two 9,999 refunds: the first posts, the second stays Pending with a queue request for 19,998', async () => {
+    const booking = await fundBooking('r806a', 20000)
+    const first = await postDebit(booking, 9999, 'first', 'r806a')
+    expect(first.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+    const second = await postDebit(booking, 9999, 'second', 'r806a')
+    expect(second.status).toBe(bookcarsTypes.RentalPaymentStatus.Pending)
+    const approval = await findRefundRequest(second._id)
+    expect(approval).toBeTruthy()
+    expect(approval.amount).toBe(19998)
+    expect(approval.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
+    // Pre-fix this confirmed straight through: 9,999 alone is below
+    // the threshold, so no gate was ever checked.
+    const confirmed = await request(app).post(`/api/rental-payments/${second._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    expect(confirmed.status).toBe(409)
+    expect(String(confirmed.text)).toContain('pending')
+  })
+
+  it('approving the cumulative 19,998 lets the second refund confirm', async () => {
+    const booking = await fundBooking('r806b', 20000)
+    const first = await postDebit(booking, 9999, 'first', 'r806b')
+    expect(first.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+    const second = await postDebit(booking, 9999, 'second', 'r806b')
+    expect(second.status).toBe(bookcarsTypes.RentalPaymentStatus.Pending)
+    const approval = await findRefundRequest(second._id)
+    expect(approval).toBeTruthy()
+    expect(approval.amount).toBe(19998)
+    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+      .send({ decision: 'approved', reason: 'R8-06 approve cumulative' })
+    expect(decided.status).toBe(200)
+    const confirmed = await request(app).post(`/api/rental-payments/${second._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+    const debits = await RentalPayment.find({ booking: booking._id, direction: bookcarsTypes.RentalPaymentDirection.Debit }).lean()
+    expect(debits).toHaveLength(2)
+    expect(debits.every((row) => row.status === bookcarsTypes.RentalPaymentStatus.Posted)).toBe(true)
+  })
+
+  it('a single 10,000 refund is still gated (control)', async () => {
+    const booking = await fundBooking('r806c', 20000)
+    const refund = await postDebit(booking, 10000, 'single', 'r806c')
+    expect(refund.status).toBe(bookcarsTypes.RentalPaymentStatus.Pending)
+    const approval = await findRefundRequest(refund._id)
+    expect(approval).toBeTruthy()
+    expect(approval.amount).toBe(10000)
+  })
+})
+
+describe('R8-07 — price reductions are measured against a fixed original-price baseline', () => {
+  // A large discount used to be structured as several small ones:
+  // each reduction was measured from the current (already
+  // discounted) price. The reduction is now cumulative from the
+  // booking's original price, captured lazily on the first edit.
+  const toUpdatePayload = async (bookingId: mongoose.Types.ObjectId, price: number) => {
+    const fetched = await request(app).get(`/api/booking/${bookingId.toString()}/en`).set(env.X_ACCESS_TOKEN, tokenA)
+    expect(fetched.status).toBe(200)
+    const b = fetched.body
+    return {
+      ...b,
+      supplier: b.supplier._id, car: b.car._id, driver: b.driver._id,
+      pickupLocation: b.pickupLocation._id, dropOffLocation: b.dropOffLocation._id,
+      price,
+    }
+  }
+  const putPrice = async (bookingId: mongoose.Types.ObjectId, price: number) =>
+    request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ booking: await toUpdatePayload(bookingId, price) })
+
+  it('30,000 to 21,000 is allowed and captures the baseline; to 12,000 needs the cumulative 18,000 approved', async () => {
+    const booking = await makeBooking(30000, 'r807a')
+    const first = await putPrice(booking._id, 21000)
+    expect(first.status).toBe(200)
+    expect(first.body.price).toBe(21000)
+    const storedAfterFirst = await Booking.findById(booking._id).lean()
+    expect(storedAfterFirst?.originalPrice).toBe(30000)
+    // Second step alone is 9,000 — below the threshold — but the
+    // cumulative reduction from the 30,000 baseline is 18,000.
+    const blocked = await putPrice(booking._id, 12000)
+    expect(blocked.status).toBe(409)
+    const created = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ supplier: supplierA._id.toString(), subject: booking._id.toString(), subjectType: 'booking', amount: 18000, currency: 'MAD', reason: 'R8-07 cumulative price reduction' })
+    expect(created.status).toBe(201)
+    const decided = await request(app).post(`/api/approvals/${created.body._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+      .send({ decision: 'approved', reason: 'R8-07 approve cumulative' })
+    expect(decided.status).toBe(200)
+    const updated = await putPrice(booking._id, 12000)
+    expect(updated.status).toBe(200)
+    expect(updated.body.price).toBe(12000)
+    const stored = await Booking.findById(booking._id).lean()
+    expect(stored?.originalPrice).toBe(30000)
+    expect(stored?.price).toBe(12000)
+  })
+})

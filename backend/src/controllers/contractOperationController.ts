@@ -20,6 +20,7 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { getContractReceivable, syncBookingPaidInFull } from '../utils/contractReceivable'
+import { postedStatusOr } from '../utils/postedStatus'
 import { LedgerError, getRecordedPurposeTotal, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions } from '../utils/ledger'
 import * as helper from '../utils/helper'
 import { inspectionTransition, validateInspectionFields } from '../utils/contractLifecycle'
@@ -1107,10 +1108,14 @@ const postDepositSettlement = async (
   // debit forever, bricking completion with UNRECONCILED. The return
   // legs below still walk credits only - a debit is money already
   // returned, never something to return again.
+  // R8-05 — the walk reads the same posted predicate as heldPosted
+  // (see postedStatus.ts): a legacy null-status deposit row used to be
+  // counted in heldPosted but missed here, so walkSum never matched
+  // and complete() was bricked forever.
   const depositMovementsQuery = RentalPayment.find({
     booking: booking._id,
     purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
-    status: bookcarsTypes.RentalPaymentStatus.Posted,
+    $or: postedStatusOr,
   }).sort({ date: 1, _id: 1 })
   if (session) {
     depositMovementsQuery.session(session)

@@ -30,6 +30,14 @@ const schema = new Schema<env.CashSession>({
   discrepancyReason: { type: String, maxlength: 1000, trim: true },
   discrepancyApprovedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   discrepancyApprovedAt: Date,
+  // R8-10 — reversal shortfall flag: a compensating reversal Out
+  // that would drive the session's expected balance below zero
+  // (see ledger flagReversalShortfall). The `min: 0` on
+  // expectedClosingBalance is NOT relaxed: a negative expected is
+  // a real shortfall, and close() refuses it with a named 409.
+  reversalShortfall: { type: Number, min: 0 },
+  reversalShortfallAt: Date,
+  reversalShortfallNote: { type: String, maxlength: 1000, trim: true },
 }, { timestamps: true, strict: true, collection: 'CashSession' })
 
 schema.index({ supplier: 1, account: 1, status: 1 }, { partialFilterExpression: { status: bookcarsTypes.CashSessionStatus.Open }, unique: true })

@@ -8,6 +8,7 @@ import User from '../models/User'
 import { currencyExponent, toMinorUnits } from './paymentAmount'
 import * as logger from './logger'
 import { resolveVatRatePercent, vatAmountMinor } from './fiscal'
+import { postedStatusOr } from './postedStatus'
 
 export interface ContractReceivable {
   currency: string
@@ -119,9 +120,11 @@ export const getContractReceivable = async (
     total: number
   }>([
     {
+      // R8-05 — the posted predicate is shared (see postedStatus.ts):
+      // a legacy null-status row is collected money, not still owed.
       $match: {
         booking: new mongoose.Types.ObjectId(booking._id),
-        status: bookcarsTypes.RentalPaymentStatus.Posted,
+        $or: postedStatusOr,
       },
     },
     {
@@ -299,9 +302,10 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
     total: number
   }>([
     {
+      // R8-05 — shared posted predicate (see postedStatus.ts).
       $match: {
         booking: { $in: bookingIds },
-        status: bookcarsTypes.RentalPaymentStatus.Posted,
+        $or: postedStatusOr,
       },
     },
     {

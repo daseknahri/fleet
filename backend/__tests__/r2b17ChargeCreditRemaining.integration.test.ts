@@ -238,6 +238,10 @@ describe('R6-13 — Charge purpose cap in the payment dialog', () => {
     const booking = await makeBooking('r613', 1000)
     bookingId = booking._id
     await postPayment(bookingId, 1000, bookcarsTypes.RentalPaymentPurpose.Rent)
+    // R8-08 fixture fix — a Charge credit now needs a deposit held:
+    // post the 500 deposit the 500 approved charge settles from,
+    // so the cap stays min(approved 500, deposit 500) = 500.
+    await postPayment(bookingId, 500, bookcarsTypes.RentalPaymentPurpose.Deposit)
     const charge = await ContractCharge.create({
       supplier: supplier._id, booking: bookingId, type: bookcarsTypes.ContractChargeType.Damage,
       reason: 'R6-13 test charge', amount: 500, currency: 'MAD', status: bookcarsTypes.ApprovalDecision.Approved,
@@ -479,5 +483,86 @@ describe('R7-08 — collections summary adds VAT', () => {
       await RentalPayment.deleteMany({ booking: booking._id })
       await Booking.deleteOne({ _id: booking._id })
     }
+  })
+})
+
+describe('R8-08 — Charge credits are capped at the posted deposit net', () => {
+  // A Charge credit settles an approved charge with money already
+  // held (the kept deposit): the cap is min(approved charges,
+  // posted deposit net). Before this the manual path enforced only
+  // the approved-charges half, so a Charge credit could post with
+  // no deposit held at all, inventing the kept deposit from thin air.
+  const bookingIds: mongoose.Types.ObjectId[] = []
+  const chargeIds: mongoose.Types.ObjectId[] = []
+
+  const postHttp = (body: Record<string, unknown>) =>
+    request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
+      date: new Date().toISOString(), currency: 'MAD',
+      method: bookcarsTypes.RentalPaymentMethod.Cash, ...body,
+    })
+  const purposeRemaining = (id: mongoose.Types.ObjectId, purpose: string) =>
+    request(app).get(`/api/rental-payments/bookings/${id.toString()}/purpose-remaining`)
+      .query({ purpose }).set(env.X_ACCESS_TOKEN, adminToken)
+  const makeChargeFixture = async (label: string, approvedAmount: number, depositPosted: number) => {
+    const booking = await makeBooking(label, 1000)
+    bookingIds.push(booking._id)
+    if (depositPosted > 0) {
+      await postPayment(booking._id, depositPosted, bookcarsTypes.RentalPaymentPurpose.Deposit)
+    }
+    const charge = await ContractCharge.create({
+      supplier: supplier._id, booking: booking._id, type: bookcarsTypes.ContractChargeType.Damage,
+      reason: 'R8-08 test charge', amount: approvedAmount, currency: 'MAD', status: bookcarsTypes.ApprovalDecision.Approved,
+    } as any)
+    chargeIds.push(charge._id)
+    return booking
+  }
+
+  afterAll(async () => {
+    await RentalPayment.deleteMany({ booking: { $in: bookingIds } })
+    await ContractCharge.deleteMany({ _id: { $in: chargeIds } })
+    await Booking.deleteMany({ _id: { $in: bookingIds } })
+  })
+
+  it('approved 1,000 with no deposit held: the Charge cap is 0 and a Charge credit is refused', async () => {
+    const booking = await makeChargeFixture('r808a', 1000, 0)
+    const before = await purposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge)
+    expect(before.status).toBe(200)
+    expect(before.body.cap).toBe(0)
+    const res = await postHttp({
+      booking: booking._id.toString(), amount: 100, purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      idempotencyKey: 'r808a-charge-100',
+    })
+    expect(res.status).toBe(400)
+    expect(String(res.text)).toContain('Payment exceeds the approved charge total')
+  })
+
+  it('deposit 500 with approved charges 2,000: the Charge cap is 500', async () => {
+    const booking = await makeChargeFixture('r808b', 2000, 500)
+    const before = await purposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge)
+    expect(before.status).toBe(200)
+    expect(before.body.cap).toBe(500)
+    const res = await postHttp({
+      booking: booking._id.toString(), amount: 500, purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      idempotencyKey: 'r808b-charge-500',
+    })
+    expect(res.status).toBe(201)
+    const over = await postHttp({
+      booking: booking._id.toString(), amount: 1, purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      idempotencyKey: 'r808b-charge-1',
+    })
+    expect(over.status).toBe(400)
+    expect(String(over.text)).toContain('Payment exceeds the approved charge total')
+  })
+
+  it('deposit 2,000 with approved charges 1,000: the Charge cap is 1,000 and the full credit posts', async () => {
+    const booking = await makeChargeFixture('r808c', 1000, 2000)
+    const before = await purposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge)
+    expect(before.status).toBe(200)
+    expect(before.body.cap).toBe(1000)
+    const res = await postHttp({
+      booking: booking._id.toString(), amount: 1000, purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      idempotencyKey: 'r808c-charge-1000',
+    })
+    expect(res.status).toBe(201)
   })
 })
