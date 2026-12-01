@@ -1176,3 +1176,34 @@ describe('R8-39 — concurrent double-issue consumes exactly one invoice number'
     expect(stored?.number).toBe(winner.body.number)
   })
 })
+
+describe('R8-41 — issue refuses a Draft on a never-paid Void booking', () => {
+  it('409s VOID_UNPAID_INVOICE on a Void booking with no payment; issues when the Void booking carried a payment', async () => {
+    const voidBooking = await makeBooking(utc('2026-12-10'), utc('2026-12-12'), 1000, snapshot(1000, 200))
+    await Booking.updateOne({ _id: voidBooking._id }, { status: types.BookingStatus.Void })
+    const invoice = await new Invoice({
+      supplier: supplier._id, booking: voidBooking._id,
+      status: types.InvoiceStatus.Draft, currency: env.BASE_CURRENCY,
+      subtotal: 1000, taxAmount: 0, total: 1000,
+    }).save()
+    invoiceIds.push(invoice._id)
+    const refused = await post(ownerToken, `/api/invoices/${invoice._id.toString()}/issue`, {})
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('VOID_UNPAID_INVOICE')
+
+    // Control: a Void booking that DID carry a payment keeps the
+    // fiscal close-out allowance and issues.
+    const paidVoid = await makeBooking(utc('2026-12-14'), utc('2026-12-16'), 1000, snapshot(1000, 200))
+    await Booking.updateOne({ _id: paidVoid._id }, { status: types.BookingStatus.Void })
+    await makePostedRent(paidVoid, 1000, utc('2026-12-14'))
+    const invoice2 = await new Invoice({
+      supplier: supplier._id, booking: paidVoid._id,
+      status: types.InvoiceStatus.Draft, currency: env.BASE_CURRENCY,
+      subtotal: 1000, taxAmount: 0, total: 1000,
+    }).save()
+    invoiceIds.push(invoice2._id)
+    const issued = await post(ownerToken, `/api/invoices/${invoice2._id.toString()}/issue`, {})
+    expect(issued.status).toBe(200)
+    expect(issued.body.status).toBe(types.InvoiceStatus.Issued)
+  })
+})

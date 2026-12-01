@@ -217,3 +217,38 @@ describe('R6-17 — Confirmed-hold leg in customer search', () => {
     expect((await searchSuppliers())!.carCount).toBe(3)
   })
 })
+
+describe('R8-15 — trashed bookings do not hide a free car in search', () => {
+  it('a trashed Paid booking does not hide its car; a live Paid booking still does', async () => {
+    const carD = await makeCar('trashed-paid car')
+    const carE = await makeCar('live-paid car')
+    const trashed = await Booking.create({
+      supplier: supplier._id, car: carD._id, driver: driver._id,
+      pickupLocation: location._id, dropOffLocation: location._id,
+      from: at(1), to: at(3),
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Draft,
+      price: 1000,
+      financialSnapshot: snapshot(1000),
+      deletedAt: new Date(),
+    } as any)
+    fixtureBookingIds.push(trashed._id)
+    const live = await Booking.create({
+      supplier: supplier._id, car: carE._id, driver: driver._id,
+      pickupLocation: location._id, dropOffLocation: location._id,
+      from: at(1), to: at(3),
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Draft,
+      price: 1000,
+      financialSnapshot: snapshot(1000),
+    } as any)
+    fixtureBookingIds.push(live._id)
+
+    const cars = await searchCars()
+    expect(cars).toContain(carD._id.toString())
+    expect(cars).not.toContain(carE._id.toString())
+    // A, B and C are all listed again after the earlier test
+    // (3), plus the trashed-Paid car D (listed) = 4; E stays hidden.
+    expect((await searchSuppliers())!.carCount).toBe(4)
+  })
+})

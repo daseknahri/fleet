@@ -265,4 +265,25 @@ export const ensureDraftInvoice = async (booking: BookingLike | null | undefined
   }
 }
 
+/**
+ * R8-41 (D8) — void every Draft invoice of a booking whose hold is
+ * exiting (sweeper void, deleteTempBooking release). A Draft on a
+ * booking that never happened must not survive to be issued later;
+ * there is no Draft-delete route, and issuing it would consume a
+ * fiscal number for a rental that never happened. Never throws into
+ * the hold-exit path: a failure is logged and the exit stands.
+ */
+export const voidDraftInvoicesForBooking = async (bookingId: string | mongoose.Types.ObjectId): Promise<number> => {
+  try {
+    const res = await Invoice.updateMany(
+      { booking: bookingId, status: bookcarsTypes.InvoiceStatus.Draft },
+      { $set: { status: bookcarsTypes.InvoiceStatus.Voided } },
+    )
+    return res.modifiedCount ?? 0
+  } catch (err) {
+    logger.error('[invoiceCreation.voidDraftInvoicesForBooking]', err)
+    return 0
+  }
+}
+
 export default createInvoiceForBooking
