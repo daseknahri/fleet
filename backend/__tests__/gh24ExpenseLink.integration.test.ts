@@ -121,7 +121,7 @@ describe('GH-24 expense payment link', () => {
     expect(row).toBeDefined()
   })
 
-  test('link-bank-session links it into the named session; a second link 409s', async () => {
+  test('link-bank-session links it into the named session; a second link to the same session returns the movement', async () => {
     const list = await request(app)
       .get('/api/maintenance-expenses/unlinked-payments')
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -155,13 +155,16 @@ describe('GH-24 expense payment link', () => {
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect((listAfter.body as Array<{ _id: string }>).some((r) => r._id === paymentId)).toBe(false)
 
-    // A second link is refused explicitly.
+    // R8-17 — a second link to the SAME session now returns the
+    // existing movement (200), mirroring the R7-03 rental fix; the
+    // 409 stays for a different session (see below).
     const again = await request(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${paymentId}/link-bank-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ bankSessionId })
-    expect(again.status).toBe(409)
-    expect(again.text).toBe('This payment is already linked to a bank session')
+    expect(again.status).toBe(200)
+    expect(again.body.movement._id).toBe(link.body.movement._id)
+    expect(await CashMovement.countDocuments({ expensePayment: new mongoose.Types.ObjectId(paymentId) })).toBe(1)
   })
 
   test('linking a cash-method payment to the bank endpoint 409s', async () => {
@@ -269,6 +272,79 @@ describe('GH-24 expense payment link', () => {
     expect(first.status).toBe(200)
     expect(second.status).toBe(200)
     expect(first.body.movement).toBeDefined()
+    expect(second.body.movement).toBeDefined()
+    expect(second.body.movement._id).toBe(first.body.movement._id)
+    expect(await CashMovement.countDocuments({ expensePayment: new mongoose.Types.ObjectId(paymentId) })).toBe(1)
+  })
+
+  // R8-17 — a second link naming a DIFFERENT session still 409s.
+  // The movement is seeded directly against a session that is not
+  // the open one, so the pre-check sees a foreign link.
+  test('R8-17 second link to a different session still 409s (bank + cash)', async () => {
+    const seedLinkedExpensePayment = async (method: bookcarsTypes.RentalPaymentMethod, account: bookcarsTypes.CashAccountType) => {
+      const paymentId = await seedUnlinkedExpensePayment(method, 300)
+      await CashMovement.create({
+        supplier: new mongoose.Types.ObjectId(supplierId),
+        session: new mongoose.Types.ObjectId(),
+        account, currency: 'MAD', date: new Date(),
+        direction: bookcarsTypes.CashMovementDirection.Out, amount: 300,
+        source: bookcarsTypes.CashMovementSource.Manual, status: 'confirmed',
+        expensePayment: new mongoose.Types.ObjectId(paymentId),
+      } as any)
+      return paymentId
+    }
+
+    const bankPaymentId = await seedLinkedExpensePayment(bookcarsTypes.RentalPaymentMethod.BankTransfer, bookcarsTypes.CashAccountType.Bank)
+    const bankSessionId = await openSession(bookcarsTypes.CashAccountType.Bank)
+    const bankAgain = await request(app)
+      .post(`/api/maintenance-expenses/${expenseId}/payments/${bankPaymentId}/link-bank-session`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ bankSessionId })
+    expect(bankAgain.status).toBe(409)
+    expect(bankAgain.text).toBe('This payment is already linked to a bank session')
+
+    const cashPaymentId = await seedLinkedExpensePayment(bookcarsTypes.RentalPaymentMethod.Cash, bookcarsTypes.CashAccountType.Cash)
+    const cashSessionId = await openSession(bookcarsTypes.CashAccountType.Cash)
+    const cashAgain = await request(app)
+      .post(`/api/maintenance-expenses/${expenseId}/payments/${cashPaymentId}/link-cash-session`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ cashSessionId })
+    expect(cashAgain.status).toBe(409)
+    expect(cashAgain.text).toBe('This payment is already linked to a cash session')
+  })
+
+  // R8-17 — the forced-losing-ordering test, mirroring gh33's R7-03
+  // sequential tests: the second call's findOne necessarily runs
+  // after the first call's insert (sequential, same session). Pre-fix
+  // the second call 409d; now both 200 with the same movement and
+  // exactly one movement exists.
+  test('R8-17 sequential double-link, same session (bank): both 200, same movement, one movement', async () => {
+    const paymentId = await seedUnlinkedExpensePayment(bookcarsTypes.RentalPaymentMethod.BankTransfer, 260)
+    const bankSessionId = await openSession(bookcarsTypes.CashAccountType.Bank)
+    const link = () => request(app)
+      .post(`/api/maintenance-expenses/${expenseId}/payments/${paymentId}/link-bank-session`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ bankSessionId })
+    const first = await link()
+    expect(first.status).toBe(200)
+    const second = await link()
+    expect(second.status).toBe(200)
+    expect(second.body.movement).toBeDefined()
+    expect(second.body.movement._id).toBe(first.body.movement._id)
+    expect(await CashMovement.countDocuments({ expensePayment: new mongoose.Types.ObjectId(paymentId) })).toBe(1)
+  })
+
+  test('R8-17 sequential double-link, same session (cash): both 200, same movement, one movement', async () => {
+    const paymentId = await seedUnlinkedExpensePayment(bookcarsTypes.RentalPaymentMethod.Cash, 165)
+    const cashSessionId = await openSession(bookcarsTypes.CashAccountType.Cash)
+    const link = () => request(app)
+      .post(`/api/maintenance-expenses/${expenseId}/payments/${paymentId}/link-cash-session`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ cashSessionId })
+    const first = await link()
+    expect(first.status).toBe(200)
+    const second = await link()
+    expect(second.status).toBe(200)
     expect(second.body.movement).toBeDefined()
     expect(second.body.movement._id).toBe(first.body.movement._id)
     expect(await CashMovement.countDocuments({ expensePayment: new mongoose.Types.ObjectId(paymentId) })).toBe(1)

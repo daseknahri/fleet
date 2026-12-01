@@ -3171,3 +3171,70 @@ describe('R8-22 — PayPal refund state is evaluated over all captures', () => {
     expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
   })
 })
+
+describe('R8-41 — expired pay-later hold exit voids its Draft invoice and stamps the guest', () => {
+  it('sweeper void voids the Draft invoice and sets the guest expireAt', async () => {
+    const sweepSupplier = await User.create({
+      email: `f2-supplier-r841-${rand()}@test.bookcars.ma`,
+      fullName: 'F2 Supplier R8-41',
+      language: 'en', type: bookcarsTypes.UserType.Supplier,
+      active: true, verified: true, blacklisted: false, payLater: true,
+    })
+    fixtureUserIds.push(sweepSupplier._id)
+    // A pay-later guest never carries expireAt (checkout stamps it
+    // only for non-pay-later guests): the old cleanup missed exactly
+    // this guest.
+    const guest = await User.create({
+      email: `f2-driver-r841-${rand()}@test.bookcars.ma`,
+      fullName: 'F2 Driver R8-41',
+      language: 'en', type: bookcarsTypes.UserType.User,
+      active: true, verified: false, blacklisted: false,
+    })
+    fixtureUserIds.push(guest._id)
+    const valueEn = await LocationValue.create({ language: 'en', value: `F2 Casablanca Airport r841-${rand()}` })
+    fixtureLocationValueIds.push(valueEn._id)
+    const sweepLocation = await Location.create({ country: oid(), values: [valueEn._id] })
+    fixtureLocationIds.push(sweepLocation._id)
+    const sweepCar = await Car.create({
+      name: 'F2 car r841', supplier: sweepSupplier._id, minimumAge: 21,
+      locations: [sweepLocation._id], dailyPrice: 100, deposit: 0, available: true,
+      type: bookcarsTypes.CarType.Diesel, gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true, seats: 5, doors: 4, fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: -1, cancellation: 0, amendments: 0, theftProtection: 0,
+      collisionDamageWaiver: 0, fullInsurance: 0, additionalDriver: 0,
+      range: bookcarsTypes.CarRange.Midi, multimedia: [], rating: 5, blockOnPay: true,
+    } as any)
+    fixtureCarIds.push(sweepCar._id)
+    const hold = await Booking.create({
+      supplier: sweepSupplier._id, car: sweepCar._id, driver: guest._id,
+      pickupLocation: sweepLocation._id, dropOffLocation: sweepLocation._id,
+      from: new Date(Date.now() + 86400000), to: new Date(Date.now() + 3 * 86400000),
+      status: bookcarsTypes.BookingStatus.Pending,
+      lifecycle: bookcarsTypes.ContractLifecycle.Draft,
+      price: 1000,
+      sessionId: `cs_test_r841_${rand()}`,
+      expireAt: new Date(Date.now() - 3600000),
+      financialSnapshot: {
+        version: 1, baseCurrency: 'MAD', paymentCurrency: 'MAD',
+        mode: bookcarsTypes.CheckoutPaymentMode.PayLater,
+        rentalTotal: 1000, depositAmount: 0,
+        amountDueNow: 1000, amountDueNowInPaymentCurrency: 1000,
+        quotedAt: new Date(),
+      },
+    } as any)
+    fixtureBookingIds.push(hold._id)
+    const invoice = await Invoice.create({
+      supplier: sweepSupplier._id, booking: hold._id,
+      status: bookcarsTypes.InvoiceStatus.Draft, currency: 'MAD',
+      subtotal: 1000, taxAmount: 0, total: 1000,
+    })
+    const summary = await runCheckoutSweep()
+    expect(summary.expiredHolds).toBe(1)
+    const after = await Booking.findById(hold._id).lean()
+    expect(after?.status).toBe(bookcarsTypes.BookingStatus.Void)
+    const invoiceAfter = await Invoice.findById(invoice._id).lean()
+    expect(invoiceAfter?.status).toBe(bookcarsTypes.InvoiceStatus.Voided)
+    const guestAfter = await User.findById(guest._id).lean()
+    expect(guestAfter?.expireAt).not.toBeNull()
+  })
+})

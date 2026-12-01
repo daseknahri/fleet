@@ -51,16 +51,29 @@ export const reservationStatusOr = (now: Date) => ([
  * customer search exactly as it does in the enforcement helper.
  * The terminal-lifecycle exclusion stays at the call site (it is a
  * separate $and leg, not part of the reservation predicate).
+ * R8-15 — the `deletedAt` leg below mirrors the enforcement helper's
+ * `deletedAt: null` exclusion, so a trashed booking never hides a
+ * free car in search. `$eq` against null matches both null and
+ * missing, so legacy rows stay covered.
  */
 export const reservationStatusOrExpr = (now: Date) => ({
-  $or: [
-    { $in: ['$status', BOOKING_RESERVATION_STATUSES] },
-    { $and: [{ $eq: ['$status', bookcarsTypes.BookingStatus.Void] }, { $gt: ['$expireAt', now] }] },
-    { $and: [{ $eq: ['$status', bookcarsTypes.BookingStatus.Pending] }, { $gt: ['$expireAt', now] }] },
-    // R6-17 — confirmed pay-later hold (lifecycle Confirmed,
-    // expireAt cleared by the confirm action) reserves the car
-    // indefinitely, with no expiry to outlive.
-    { $and: [{ $eq: ['$status', bookcarsTypes.BookingStatus.Pending] }, { $eq: ['$lifecycle', bookcarsTypes.ContractLifecycle.Confirmed] }] },
+  $and: [
+    // R8-15 — a trashed booking does not reserve its car (same leg
+    // the enforcement helper carries as `deletedAt: null`). NOTE: a
+    // bare `$eq: ['$deletedAt', null]` does NOT match a missing field
+    // on this server (verified 2026-12-01: direct probe matched 0
+    // docs), so the leg goes through `$ifNull` — missing/null both
+    // read as null and match; a set (trashed) date does not.
+    { $eq: [{ $ifNull: ['$deletedAt', null] }, null] },
+    { $or: [
+      { $in: ['$status', BOOKING_RESERVATION_STATUSES] },
+      { $and: [{ $eq: ['$status', bookcarsTypes.BookingStatus.Void] }, { $gt: ['$expireAt', now] }] },
+      { $and: [{ $eq: ['$status', bookcarsTypes.BookingStatus.Pending] }, { $gt: ['$expireAt', now] }] },
+      // R6-17 — confirmed pay-later hold (lifecycle Confirmed,
+      // expireAt cleared by the confirm action) reserves the car
+      // indefinitely, with no expiry to outlive.
+      { $and: [{ $eq: ['$status', bookcarsTypes.BookingStatus.Pending] }, { $eq: ['$lifecycle', bookcarsTypes.ContractLifecycle.Confirmed] }] },
+    ] },
   ],
 })
 
@@ -170,7 +183,9 @@ export interface BookingSaveOptions {
   skipCarLock?: boolean
 }
 
-const reservesCar = (booking: env.Booking, now: Date) =>
+// R8-14 — exported for restoreBookings' intra-batch overlap check
+// (same filter saveBookingsWithAvailability's loop uses).
+export const reservesCar = (booking: env.Booking, now: Date) =>
   BOOKING_RESERVATION_STATUSES.includes(booking.status)
   || (booking.status === bookcarsTypes.BookingStatus.Void && !!booking.expireAt && booking.expireAt > now)
   || (booking.status === bookcarsTypes.BookingStatus.Pending && !!booking.expireAt && booking.expireAt > now)
@@ -187,7 +202,7 @@ const reservesCar = (booking: env.Booking, now: Date) =>
  * turnaround buffer is ever wanted, it must be an explicit, named,
  * configurable gap — never a silent inclusive boundary.
  */
-const overlaps = (first: env.Booking, second: env.Booking) =>
+export const overlaps = (first: env.Booking, second: env.Booking) =>
   first.from < second.to && first.to > second.from
 
 // Simple queue-based lock for non-transactional environments

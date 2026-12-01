@@ -26,7 +26,7 @@ import * as mailHelper from '../utils/mailHelper'
 import { deliverNotification } from '../utils/reminderNotify'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
-import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, saveBookingWithAvailability, saveBookingsWithAvailability, withCarLock } from '../utils/bookingReservationHelper'
+import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, overlaps, reservesCar, saveBookingWithAvailability, saveBookingsWithAvailability, withCarLock } from '../utils/bookingReservationHelper'
 import { casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
@@ -48,7 +48,9 @@ import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededInten
 import type { ChargeRefundState } from '../utils/providerRefundState'
 import { agencySupplierId, getAgencyContext, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { newSigningNonce, publicOnlineSignature } from '../utils/bookingSigning'
-import { ensureDraftInvoice } from '../utils/invoiceCreation'
+import { ensureDraftInvoice, voidDraftInvoicesForBooking } from '../utils/invoiceCreation'
+import { expiredDocumentOf } from '../utils/maintenanceSchedule'
+import { deleteOrphanGuest } from '../utils/orphanGuest'
 import { resolveLocationTranslation } from '../utils/locationHelper'
 import { isBookingOverdue } from '../utils/contractLifecycle'
 import { resolveBookingAgentSnapshot } from '../utils/agentCommission'
@@ -98,6 +100,33 @@ export const resolveOverlapExceptionGate = async (
     return { ok: false, status: 400, message: 'OVERLAP_EXCEPTION_REASON: An overlap exception requires a reason of 3 to 1000 characters.' }
   }
   return { ok: true, reason }
+}
+
+/**
+ * R8-13 (D4) — one shared blocked-client guard (GA-PAR-04, decided
+ * DELIBERATE policy: a blocked/blacklisted client cannot book). Used
+ * by checkout, update (driver re-select + reactivation), updateStatus
+ * reactivation and confirmReservation; create() and restoreBookings
+ * keep their own inline checks (restore answers 409, create 403 —
+ * same wording, different status). Returns the refusal message, or
+ * null when the driver is bookable. A missing driver is not a refusal
+ * here — the caller answers its own not-found 400.
+ */
+const clientBookableRefusal = (driver: {
+  clientStatus?: bookcarsTypes.ClientStatus | string | null,
+  blacklisted?: boolean | null,
+  deletedAt?: Date | string | null,
+} | null | undefined): string | null => {
+  if (!driver) {
+    return null
+  }
+  if (driver.deletedAt) {
+    return 'CLIENT_TRASHED: This client is trashed and cannot be booked.'
+  }
+  if (driver.clientStatus === bookcarsTypes.ClientStatus.Blocked || driver.blacklisted === true) {
+    return 'CLIENT_BLOCKED: This client is blocked and cannot be booked.'
+  }
+  return null
 }
 
 /**
@@ -188,9 +217,12 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
-    // GA-PAR-04: blocked-client guard (admin create path ONLY - checkout,
-    // update and auth are untouched). A client whose workflow status is
+    // GA-PAR-04: blocked-client guard. A client whose workflow status is
     // blocked, or who is blacklisted, cannot be booked; nothing persists.
+    // R8-13 (D4) — the same rule is shared with checkout, update,
+    // updateStatus reactivation and confirmReservation via
+    // clientBookableRefusal; the exclusion is deliberate policy, not
+    // an omission.
     if (driver.clientStatus === bookcarsTypes.ClientStatus.Blocked || driver.blacklisted === true) {
       res.status(403).send('CLIENT_BLOCKED: This client is blocked and cannot be booked.')
       return
@@ -1293,6 +1325,17 @@ export const checkout = async (req: Request, res: Response) => {
       res.status(403).send('CLIENT_TRASHED: This client is trashed and cannot be booked.')
       return
     }
+    // R8-13 (D4) — same shared guard as create(): a blocked or
+    // blacklisted client cannot check out. Both driver branches
+    // resolve into `user` above, so one check covers them; it sits
+    // before any booking or payment intent is created.
+    if (user.type === bookcarsTypes.UserType.User) {
+      const checkoutRefusal = clientBookableRefusal(user)
+      if (checkoutRefusal) {
+        res.status(403).send(checkoutRefusal)
+        return
+      }
+    }
     if (supplier.licenseRequired && !user!.license) {
       throw new Error("Driver's license required")
     }
@@ -1795,12 +1838,20 @@ export const update = async (req: Request, res: Response) => {
       }
 
       // GA-PAR-22: a trashed car cannot be (re)selected on update.
-      const vehicle = await Car.findOne({ _id: submittedCarId, supplier: booking.supplier, deletedAt: null }).select('_id locations').lean()
+      const vehicle = await Car.findOne({ _id: submittedCarId, supplier: booking.supplier, deletedAt: null }).select('_id locations available').lean()
       const carLocationIds = (vehicle?.locations || []).map((locationId: mongoose.Types.ObjectId | string) => locationId.toString())
       if (!vehicle
         || !carLocationIds.includes(submittedPickupLocationId)
         || !carLocationIds.includes(submittedDropOffLocationId)) {
         res.status(400).send('Vehicle and locations must belong to the booking agency')
+        return
+      }
+      // R8-44 — a delisted car cannot be (re)selected through an edit
+      // either: same 409 wording as checkout. Only a NEW car is
+      // checked — the same-car case stays exempt (a location
+      // correction on the car already booked is not a re-selection).
+      if (submittedCarId !== booking.car.toString() && vehicle.available === false) {
+        res.status(409).send('CAR_NOT_BOOKABLE: This car is not available for booking.')
         return
       }
 
@@ -1827,13 +1878,16 @@ export const update = async (req: Request, res: Response) => {
       // 403 CLIENT_TRASHED (same rule as create/checkout).
       const submittedDriverId = bookingId(body.booking.driver as string | { _id?: string })
       if (submittedDriverId && submittedDriverId !== booking.driver.toString()) {
-        const newDriver = await User.findOne({ _id: submittedDriverId, type: bookcarsTypes.UserType.User }).select('_id deletedAt').lean()
+        const newDriver = await User.findOne({ _id: submittedDriverId, type: bookcarsTypes.UserType.User }).select('_id clientStatus blacklisted deletedAt').lean()
         if (!newDriver) {
           res.status(400).send('Booking customer not found')
           return
         }
-        if (newDriver.deletedAt) {
-          res.status(403).send('CLIENT_TRASHED: This client is trashed and cannot be booked.')
+        // R8-13 (D4) — the shared blocked-client guard: a blocked or
+        // blacklisted driver cannot be re-assigned to a booking.
+        const driverRefusal = clientBookableRefusal(newDriver)
+        if (driverRefusal) {
+          res.status(403).send(driverRefusal)
           return
         }
       }
@@ -2060,6 +2114,19 @@ export const update = async (req: Request, res: Response) => {
       if (isReactivation && (reactivationReason.length < 3 || reactivationReason.length > 1000)) {
         res.status(400).send('REACTIVATION_REASON: Reactivating a cancelled booking requires a reason of 3 to 1000 characters.')
         return
+      }
+      // R8-13 (D4) — reactivating a booking whose CURRENT driver was
+      // blocked since is refused: the re-select check above only sees
+      // a *new* driver, so the current driver needs its own check.
+      // It runs before any mutation, like the reason validation.
+      if (isReactivation) {
+        const effectiveDriverId = submittedDriverId || booking.driver.toString()
+        const currentDriver = await User.findOne({ _id: effectiveDriverId, type: bookcarsTypes.UserType.User }).select('_id clientStatus blacklisted deletedAt').lean()
+        const reactivationRefusal = clientBookableRefusal(currentDriver)
+        if (reactivationRefusal) {
+          res.status(403).send(reactivationRefusal)
+          return
+        }
       }
 
       booking.supplier = new mongoose.Types.ObjectId(supplier as string)
@@ -2346,6 +2413,22 @@ export const updateStatus = async (req: Request, res: Response) => {
       res.status(409).send('REACTIVATION_PAST_PICKUP: A cancelled booking whose pickup date is in the past cannot be reactivated; move the rental dates first, then reactivate.')
       return
     }
+    // R8-13 (D4) — a reactivating booking whose driver was blocked
+    // since is refused, before anything mutates (bulk: the whole
+    // request refuses, like the past-pickup guard above).
+    if (reactivating) {
+      for (const booking of bookings) {
+        if (booking.status !== bookcarsTypes.BookingStatus.Cancelled || !liveTargetStatuses.includes(status as bookcarsTypes.BookingStatus)) {
+          continue
+        }
+        const driver = await User.findById(booking.driver).select('_id clientStatus blacklisted deletedAt').lean()
+        const refusal = clientBookableRefusal(driver)
+        if (refusal) {
+          res.status(403).send(refusal)
+          return
+        }
+      }
+    }
     for (const [index, booking] of bookings.entries()) {
       booking.status = status as bookcarsTypes.BookingStatus
       // F3 / W1 #1: lifecycle follows the status on cancellation (and
@@ -2539,8 +2622,12 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
         res.status(409).send('This booking carries a payment and cannot be released from checkout; cancel it from the booking instead.')
         return
       }
-      const user = await User.findOne({ _id: hold.driver, verified: false, expireAt: { $ne: null } })
-      await user?.deleteOne()
+      // R8-41 (D8) — void the hold's Draft invoice on release: the
+      // rental never happened, so the Draft must not survive to be
+      // issued later. The guest cleanup drops the old `expireAt`
+      // requirement (pay-later guests never get one — see orphanGuest).
+      await voidDraftInvoicesForBooking(hold._id)
+      await deleteOrphanGuest(hold.driver, hold._id)
       await hold.deleteOne()
     }
     if (booking) {
@@ -2558,8 +2645,11 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
         res.status(409).send('Paid or held bookings are released through the review queue, not the temp cleanup.')
         return
       }
-      const user = await User.findOne({ _id: booking.driver, verified: false, expireAt: { $ne: null } })
-      await user?.deleteOne()
+      // R8-41 (D8) — same Draft void + guest cleanup as the hold
+      // branch above: the booking is being hard-deleted, so its Draft
+      // invoice must not survive it.
+      await voidDraftInvoicesForBooking(booking._id)
+      await deleteOrphanGuest(booking.driver, booking._id)
     }
     await booking?.deleteOne()
     res.sendStatus(200)
@@ -3182,6 +3272,28 @@ export const cancelBooking = async (req: Request, res: Response) => {
       // GA-PAR-22: a trashed booking cannot be cancelled — restore first.
       if (booking.deletedAt) {
         res.status(409).send(trashedMessage('booking'))
+        return
+      }
+
+      // R8-42 — refuse cancel requests on dead bookings at filing
+      // time: the same guard set executeStaffCancel already enforces,
+      // moved here so junk never enters the queue (a Void placeholder,
+      // an already-Cancelled booking, or a contract that already ran
+      // its course). Missing bookings still answer 204 (no oracle).
+      if (booking.status === bookcarsTypes.BookingStatus.Void) {
+        res.status(409).send('TEMP_BOOKING: This is a temporary checkout booking; release it through the checkout flow instead of cancelling it.')
+        return
+      }
+      if (booking.status === bookcarsTypes.BookingStatus.Cancelled) {
+        res.status(409).send(`ALREADY_CANCELLED: Booking ${booking._id.toString()} is already cancelled.`)
+        return
+      }
+      if ([
+        bookcarsTypes.ContractLifecycle.Active,
+        bookcarsTypes.ContractLifecycle.ReturnReview,
+        bookcarsTypes.ContractLifecycle.Completed,
+      ].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle)) {
+        res.status(409).send('CANCEL_AFTER_HANDOVER: The car has already been handed over; settle the contract through the return flow instead of cancelling it.')
         return
       }
 
@@ -4047,6 +4159,15 @@ export const confirmReservation = async (req: Request, res: Response) => {
       res.json(await populateBookingForDetail(booking._id))
       return
     }
+    // R8-13 (D4) — a booking whose driver was blocked since the hold
+    // was created cannot be confirmed. (Placed after the safe retry:
+    // re-confirming an already-confirmed booking stays idempotent.)
+    const confirmDriver = await User.findById(booking.driver).select('_id clientStatus blacklisted deletedAt').lean()
+    const confirmRefusal = clientBookableRefusal(confirmDriver)
+    if (confirmRefusal) {
+      res.status(403).send(confirmRefusal)
+      return
+    }
     // R6-20 — a hold whose pickup date has passed cannot be confirmed
     // into a live contract with no expiry: the rental has already
     // started. The safe retry above still succeeds (idempotent).
@@ -4523,7 +4644,9 @@ export const trashBookings = async (req: Request, res: Response) => {
  *
  * Exact reversal of trash (the three fields are cleared, one history
  * row appended). Re-validation before any mutation, in the design's
- * order: (a) car exists + live else 409 CAR_TRASHED; (b) driver exists
+ * order: (a) car exists + live + bookable (operational status and
+ * documents, R8-40) else 409 CAR_TRASHED / CAR_NOT_BOOKABLE /
+ * EXPIRED_DOCUMENT_BLOCKS_RESTORE; (b) driver exists
  * + live else 409 CLIENT_TRASHED; (c) driver not Blocked/blacklisted
  * else 409 CLIENT_BLOCKED; (d) availability re-runs against LIVE
  * bookings only else 409 OVERLAP naming the conflicting booking (a
@@ -4585,9 +4708,27 @@ export const restoreBookings = async (req: Request, res: Response) => {
         res.status(409).send(`RESTORE_PAST_PICKUP: Booking ${booking._id.toString()} cannot be restored: its pickup date is in the past. Create a new booking instead.`)
         return
       }
-      const car = await Car.findById(booking.car).select('_id deletedAt').lean()
+      const car = await Car.findById(booking.car).select('_id deletedAt operationalStatus insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
       if (!car || car.deletedAt) {
         res.status(409).send(`CAR_TRASHED: The car of booking ${booking._id.toString()} is trashed or no longer exists. Restore the car first.`)
+        return
+      }
+      // R8-40 — the restore re-validation had no car-state leg: a
+      // booking trashed while its car was InService could return live
+      // on a car that cannot go out. Same legs as
+      // checkBookingAvailability (R7-12 operational status, R7-27
+      // expired documents), refused 409 like the other restore legs.
+      if (car.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance) {
+        res.status(409).send(`CAR_NOT_BOOKABLE: The car of booking ${booking._id.toString()} is in maintenance and cannot be restored to a live booking.`)
+        return
+      }
+      if (car.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped) {
+        res.status(409).send(`CAR_NOT_BOOKABLE: The car of booking ${booking._id.toString()} is stopped and cannot be restored to a live booking.`)
+        return
+      }
+      const expiredDoc = expiredDocumentOf(car)
+      if (expiredDoc) {
+        res.status(409).send(`EXPIRED_DOCUMENT_BLOCKS_RESTORE: Booking ${booking._id.toString()} cannot be restored: the car has an expired document (${expiredDoc.label}: expired ${expiredDoc.date.toISOString().slice(0, 10)}) and cannot be booked until it is renewed.`)
         return
       }
       const driver = await User.findById(booking.driver).select('_id clientStatus blacklisted deletedAt').lean()
@@ -4620,6 +4761,37 @@ export const restoreBookings = async (req: Request, res: Response) => {
           res.status(409).send(`OVERLAP: Booking ${booking._id.toString()} conflicts with booking ${conflict.conflictingBookingId} for the selected dates.`)
           return
         }
+      }
+    }
+
+    // R8-14 — pairwise intra-batch overlap: the per-booking loop
+    // above probes only LIVE bookings, so two trashed bookings for the
+    // same car with overlapping windows are invisible to each other.
+    // Same car + strict `from < to` overlap + same `reservesCar`
+    // filter as saveBookingsWithAvailability's loop; the whole request
+    // refuses on a clash. A stored PAR-10 exception naming the sibling
+    // stays valid for that pair (OQ-8).
+    const restoreNow = new Date()
+    for (let firstIndex = 0; firstIndex < bookings.length; firstIndex += 1) {
+      const first = bookings[firstIndex]
+      for (let secondIndex = firstIndex + 1; secondIndex < bookings.length; secondIndex += 1) {
+        const second = bookings[secondIndex]
+        if (first.car.toString() !== second.car.toString()
+          || !reservesCar(first, restoreNow) || !reservesCar(second, restoreNow)
+          || !overlaps(first, second)) {
+          continue
+        }
+        const firstExcepted = first.overlapException?.reason
+          ? first.overlapException?.conflictingBooking?.toString() === second._id.toString()
+          : false
+        const secondExcepted = second.overlapException?.reason
+          ? second.overlapException?.conflictingBooking?.toString() === first._id.toString()
+          : false
+        if (firstExcepted || secondExcepted) {
+          continue
+        }
+        res.status(409).send(`OVERLAP: Booking ${first._id.toString()} conflicts with booking ${second._id.toString()} for the selected dates.`)
+        return
       }
     }
 

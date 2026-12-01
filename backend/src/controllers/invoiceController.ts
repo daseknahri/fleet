@@ -130,10 +130,22 @@ export const issue = async (req: Request, res: Response) => {
 }
     // GA-PAR-22: a draft invoice on a trashed booking cannot be
     // issued — restore the booking first. (Void stays allowed: it is
-    // fiscal close-out, not contract advancement.)
-    const invoiceBooking = await Booking.findById(invoice.booking).select('_id deletedAt').lean()
+    // fiscal close-out, not contract advancement — except for a Void
+    // booking that never carried a payment, R8-41 below.)
+    const invoiceBooking = await Booking.findById(invoice.booking).select('_id deletedAt status paymentIntentId paypalOrderId').lean()
     if (invoiceBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
+}
+    // R8-41 (D8) — a Draft invoice on a Void booking that never
+    // carried a payment is an abandoned hold, not a fiscal close-out:
+    // issuing it would number and bill a rental that never happened.
+    // A Void booking that DID carry money keeps the close-out
+    // allowance above. "Never carried a payment" means no ledger row
+    // and no provider reference on the booking.
+    if (invoiceBooking?.status === bookcarsTypes.BookingStatus.Void
+      && !invoiceBooking.paymentIntentId && !invoiceBooking.paypalOrderId
+      && (await RentalPayment.countDocuments({ booking: invoice.booking })) === 0) {
+ res.status(409).send('VOID_UNPAID_INVOICE: This invoice belongs to a void booking that never carried a payment and cannot be issued.'); return 
 }
     // M7 (Wave 1.4) — the approval request is produced BEFORE the invoice
     // is marked Issued: an above-threshold invoice must never exist

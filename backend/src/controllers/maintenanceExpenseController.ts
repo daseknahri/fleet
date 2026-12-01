@@ -698,6 +698,16 @@ export const linkExpenseBankSession = async (req: Request, res: Response) => {
     }
     const existing = await CashMovement.findOne({ expensePayment: payment._id }).select('_id session')
     if (existing) {
+      // R8-17 — mirror the R7-03 fix: a concurrent double-link whose
+      // loser lands after the winner's insert is the SAME link when
+      // it names the same session — return it (200), not a spurious
+      // 409. The 409 stays for a movement linked to a DIFFERENT
+      // session.
+      if (existing.session?.toString() === sessionId) {
+        const movement = await CashMovement.findOne({ expensePayment: payment._id })
+        res.json({ payment, movement })
+        return
+      }
       res.status(409).send('This payment is already linked to a bank session')
       return
     }
@@ -754,6 +764,13 @@ export const linkExpenseCashSession = async (req: Request, res: Response) => {
     }
     const existing = await CashMovement.findOne({ expensePayment: payment._id }).select('_id session')
     if (existing) {
+      // R8-17 — mirror the R7-03 fix (same-session double-link
+      // returns the existing movement, 200; see the bank handler).
+      if (existing.session?.toString() === sessionId) {
+        const movement = await CashMovement.findOne({ expensePayment: payment._id })
+        res.json({ payment, movement })
+        return
+      }
       res.status(409).send('This payment is already linked to a cash session')
       return
     }

@@ -218,11 +218,24 @@ export const amend = async (req: Request, res: Response) => {
     // fires when `from` actually moves: extending the return of a
     // booking whose pickup already passed keeps its (past) `from`
     // untouched. An Active/ReturnReview contract's `from` is history by
-    // definition, so the guard does not apply there. "Today" is the
-    // start of the current Africa/Casablanca wall day (R3-07).
+    // definition, so ANY `from` move is refused there (R8-16), not
+    // just a past one. "Today" is the start of the current
+    // Africa/Casablanca wall day (R3-07).
     const fromChanged = newFrom.getTime() !== new Date(booking.from).getTime()
     if (fromChanged) {
       const amendLifecycle = booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft
+      // R8-16 — any `from` move on an Active (or ReturnReview)
+      // contract is refused: `from` is history once the car is out.
+      // Moving it forward would free a window while the car is still
+      // out (the R7-11 shape on the other end of the window); moving
+      // it back rewrites rental history. A genuine pickup-date
+      // correction on an Active contract goes through the return flow,
+      // not a silent window rewrite.
+      if (amendLifecycle === bookcarsTypes.ContractLifecycle.Active
+        || amendLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview) {
+        res.status(409).send('AMENDMENT_FROM_AFTER_HANDOVER: The pickup date cannot be changed once the car is out. Settle the contract through the return flow.')
+        return
+      }
       if (amendLifecycle === bookcarsTypes.ContractLifecycle.Draft || amendLifecycle === bookcarsTypes.ContractLifecycle.Confirmed) {
         const todayStart = casablancaTodayStart()
         if (newFrom < todayStart) {
@@ -237,12 +250,21 @@ export const amend = async (req: Request, res: Response) => {
     // `newTo <= now` (not `< casablancaTodayStart()`, which is too lax
     // for Active since the car is out *now*). The sanctioned way to
     // shorten an Active rental stays the return inspection's
-    // applyEarlyReturnAdjustment.
+    // applyEarlyReturnAdjustment. R8-43 (D9) extends it: ANY `to`
+    // shortening on Active is refused — shortening to a future date
+    // still frees the car on a day the customer is only contractually
+    // due back, so a late return collides with the next booking. All
+    // shortening goes through the return inspection, which knows the
+    // car is actually back. Extensions on Active stay allowed.
     const toChanged = newTo.getTime() !== new Date(booking.to).getTime()
     if (toChanged) {
       const toLifecycle = booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft
       if (toLifecycle === bookcarsTypes.ContractLifecycle.Active && newTo <= new Date()) {
         res.status(409).send('AMENDMENT_PAST_TO: The new return date cannot be in the past on an active contract. Shorten the rental through the return inspection instead.')
+        return
+      }
+      if (toLifecycle === bookcarsTypes.ContractLifecycle.Active && newTo < new Date(booking.to)) {
+        res.status(409).send('AMENDMENT_SHORTEN_ACTIVE: The return date cannot be shortened on an active contract. Shorten the rental through the return inspection instead.')
         return
       }
     }
@@ -279,9 +301,10 @@ export const amend = async (req: Request, res: Response) => {
 
     // F4 / W1 #6 — the corrected vehicle must belong to the agency and
     // serve both (possibly corrected) locations; a NEW vehicle must also
-    // be bookable (not maintenance/stopped), mirroring create. The
-    // same-car case skips the bookability refusal: the car was already
-    // booked, only its locations are being fixed.
+    // be bookable (not maintenance/stopped, and not delisted — R8-44),
+    // mirroring create. The same-car case skips the bookability
+    // refusal: the car was already booked, only its locations are
+    // being fixed.
     let targetCar: env.Car | null = null
     if (carChanged || locationsChanged || optionsChanged) {
       if (!mongoose.isValidObjectId(newCarId) || !mongoose.isValidObjectId(newPickupLocationId) || !mongoose.isValidObjectId(newDropOffLocationId)) {
@@ -300,6 +323,13 @@ export const amend = async (req: Request, res: Response) => {
         }
         if (targetCar.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped) {
           res.status(403).send('CAR_NOT_BOOKABLE: This car is stopped and cannot be booked.')
+          return
+        }
+        // R8-44 — a delisted car cannot be assigned through an
+        // amendment either: same 409 wording as checkout. The
+        // same-car case stays exempt (only a new car is checked).
+        if (targetCar.available === false) {
+          res.status(409).send('CAR_NOT_BOOKABLE: This car is not available for booking.')
           return
         }
       }

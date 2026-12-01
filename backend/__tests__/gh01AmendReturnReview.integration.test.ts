@@ -142,3 +142,82 @@ describe('GH-01 — date amendments on ReturnReview', () => {
     expect(new Date(response.body.to).getTime()).toBe(new Date(fixture.now + 3 * DAY).getTime())
   })
 })
+
+describe('R8-16 / R8-43 / R8-44 — amend guards on Active + vehicle re-selection', () => {
+  it('R8-16 refuses any `from` move on Active, forward or backward, window unchanged', async () => {
+    const fixture = await makeFixture('active-from-forward', bookcarsTypes.ContractLifecycle.Active)
+    const originalFrom = new Date(fixture.booking.from)
+    let response = await amendAsAdmin(fixture.booking._id.toString(), {
+      reason: 'Correct the pickup date',
+      from: new Date(fixture.now + 1 * DAY).toISOString(),
+    })
+    expect(response.status).toBe(409)
+    expect(response.text).toContain('AMENDMENT_FROM_AFTER_HANDOVER')
+    let reloaded = await Booking.findById(fixture.booking._id)
+    expect(new Date(reloaded!.from).getTime()).toBe(originalFrom.getTime())
+
+    response = await amendAsAdmin(fixture.booking._id.toString(), {
+      reason: 'Correct the pickup date back',
+      from: new Date(fixture.now - 3 * DAY).toISOString(),
+    })
+    expect(response.status).toBe(409)
+    expect(response.text).toContain('AMENDMENT_FROM_AFTER_HANDOVER')
+    reloaded = await Booking.findById(fixture.booking._id)
+    expect(new Date(reloaded!.from).getTime()).toBe(originalFrom.getTime())
+  })
+
+  it('R8-16 still allows a `from` move on Draft (past-from guard still applies)', async () => {
+    const fixture = await makeFixture('draft-from', bookcarsTypes.ContractLifecycle.Draft)
+    const response = await amendAsAdmin(fixture.booking._id.toString(), {
+      reason: 'Move the pickup one day later',
+      from: new Date(fixture.now + 1 * DAY).toISOString(),
+    })
+    expect(response.status).toBe(200)
+    expect(new Date(response.body.from).getTime()).toBe(new Date(fixture.now + 1 * DAY).getTime())
+  })
+
+  it('R8-43 (D9) refuses any `to` shortening on Active, even to a future date', async () => {
+    const fixture = await makeFixture('active-shorten', bookcarsTypes.ContractLifecycle.Active)
+    const originalTo = new Date(fixture.booking.to)
+    const response = await amendAsAdmin(fixture.booking._id.toString(), {
+      reason: 'Customer returns early',
+      to: new Date(fixture.now + 1 * DAY).toISOString(),
+    })
+    expect(response.status).toBe(409)
+    expect(response.text).toContain('AMENDMENT_SHORTEN_ACTIVE')
+    const reloaded = await Booking.findById(fixture.booking._id)
+    expect(new Date(reloaded!.to).getTime()).toBe(originalTo.getTime())
+    expect(reloaded!.amendmentHistory?.length || 0).toBe(0)
+  })
+
+  it('R8-44 amend vehicle change to an available:false car → 409; same-car option correction on a delisted car → 200', async () => {
+    const fixture = await makeFixture('amend-vehicle', bookcarsTypes.ContractLifecycle.Confirmed)
+    const delisted = await Car.create({
+      name: 'GH-01 delisted car', supplier: fixture.supplier._id, minimumAge: 21,
+      locations: [fixture.location._id], dailyPrice: 100, deposit: 250, available: false,
+      type: bookcarsTypes.CarType.Diesel, gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true, seats: 5, doors: 4, fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: -1, cancellation: 0, amendments: 0, theftProtection: 0,
+      collisionDamageWaiver: 0, fullInsurance: 0, additionalDriver: 0,
+      range: bookcarsTypes.CarRange.Midi, multimedia: [], rating: 5, blockOnPay: true,
+    } as any)
+    fixtureCarIds.push(delisted._id)
+    const refused = await amendAsAdmin(fixture.booking._id.toString(), {
+      reason: 'Swap to the other car',
+      car: delisted._id.toString(),
+    })
+    expect(refused.status).toBe(409)
+    expect(refused.text).toContain('CAR_NOT_BOOKABLE')
+    expect((await Booking.findById(fixture.booking._id).lean())?.car.toString()).toBe(fixture.car._id.toString())
+
+    // Same-car case stays exempt: delist the booked car, then correct
+    // an option on it.
+    await Car.updateOne({ _id: fixture.car._id }, { available: false })
+    const allowed = await amendAsAdmin(fixture.booking._id.toString(), {
+      reason: 'Add cancellation cover',
+      cancellation: true,
+    })
+    expect(allowed.status).toBe(200)
+    expect(allowed.body.cancellation).toBe(true)
+  })
+})

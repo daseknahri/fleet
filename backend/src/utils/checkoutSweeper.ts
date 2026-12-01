@@ -12,6 +12,8 @@ import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { createInAppNotification, deliverNotification, resolveReminderRecipients } from './reminderNotify'
 import { getContractReceivable } from './contractReceivable'
+import { voidDraftInvoicesForBooking } from './invoiceCreation'
+import { stampOrphanGuestExpiry } from './orphanGuest'
 import { reconcilePayPalOrder, reconcileStripeIntent, reconcileStripeSession } from './checkoutReconciliation'
 import type { CheckoutReconcileOutcome } from './checkoutReconciliation'
 
@@ -623,6 +625,17 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
         summary.expiredHolds += 1
         logger.info(`[checkoutSweeper] Pay-later hold expired, booking ${hold._id} voided`)
         await notifyHoldExpired(hold)
+        // R8-41 (D8) — void the hold's Draft invoice on exit (the
+        // rental never happened) and start the guest's TTL cleanup.
+        // Best-effort: a failure here never fails the sweep. The
+        // guest is stamped, not deleted outright: the sweeper runs
+        // unattended, and stamping `expireAt` is the checkout idiom
+        // for a temporary guest (USER_EXPIRE_AT); the deleteTempBooking
+        // path deletes immediately because it is a direct release.
+        // Both are guarded to guests with no other live booking
+        // (see orphanGuest).
+        await voidDraftInvoicesForBooking(hold._id)
+        await stampOrphanGuestExpiry(hold.driver, hold._id)
       } catch (err) {
         // R6-11 — a failed receivable read must defuse like R4-03,
         // not strand the hold: without this the booking is neither

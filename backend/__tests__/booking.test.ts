@@ -1051,6 +1051,13 @@ describe('POST /api/update-booking', () => {
   it('should update a booking', async () => {
     const token = await testHelper.signinAsAdmin()
 
+    // R8-44 — update() now refuses a re-select to an available:false
+    // car, and CAR2 is created unavailable: make it available for this
+    // test's vehicle change (the refusal itself is covered by the
+    // r8g5 R8-44 tests and the R7-12 describe below). No later test in
+    // this file depends on CAR2's flag; the cars are deleted in afterAll.
+    await Car.updateOne({ _id: CAR2_ID }, { available: true })
+
     // test success
     ADDITIONAL_DRIVER.fullName = 'Additional Driver 2'
     const payload: bookcarsTypes.UpsertBookingPayload = {
