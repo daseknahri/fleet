@@ -179,6 +179,7 @@ const ops = (fixture: any) => {
     return: (body: object = { occurredAt: new Date().toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Small bumper mark', photoFiles: ['return.jpg'] }) =>
       request(app).post(`${base}/return`).set(header).send(body),
     complete: () => request(app).post(`${base}/complete`).set(header),
+    completeWith: (body: object) => request(app).post(`${base}/complete`).set(header).send(body),
     snapshot: () => request(app).post(`${base}/snapshots`).set(header),
     preview: () => request(app).get(`${base}/settlement-preview`).set(header),
     createCharge: (body: object) => request(app).post(`${base}/charges`).set(header).send(body),
@@ -820,5 +821,46 @@ describe('R7-32 — no new charge on a Completed contract', () => {
     const refused = await ops(fixture).createCharge({ type: bookcarsTypes.ContractChargeType.Damage, amount: 150, currency: 'MAD', reason: 'Bumper mark found after completion' })
     expect(refused.status).toBe(409)
     expect(refused.text).toContain('completed contract')
+  })
+})
+
+describe('R8-31 — the settlement heldAmount defaults to the posted deposit net', () => {
+  it('deposit 5,000 collected, 1,000 refunded early → complete with no explicit heldAmount uses 4,000', async () => {
+    const fixture = await makeFixture('r831-held-default', { rentalTotal: 1000, depositAmount: 5000, fromOffsetDays: -2, toOffsetDays: 0 })
+    await payInFull(fixture)
+    const api = ops(fixture)
+    expect((await api.handover()).status).toBe(201)
+    expect((await api.return()).status).toBe(201)
+    // A 4,000 approved charge for the kept leg: below the 10,000
+    // threshold, so no queue request — but the charge itself starts
+    // Pending and must be decided before completion. It is raised at
+    // return, not before handover: approving it makes the booking
+    // Deposit again (R8-25 refresh) and handover refuses an unsettled
+    // receivable, so a pre-handover charge could never reach completion.
+    const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 4000, currency: 'MAD', reason: 'R8-31 kept charge' })
+    expect(charge.status).toBe(201)
+    fixtureChargeIds.push(charge.body._id)
+    const decided = await api.decideChargeAsAdmin(charge.body._id, { decision: 'approved', note: 'R8-31 approve kept charge' })
+    expect(decided.status).toBe(200)
+    // The early partial deposit refund: 1,000 of the 5,000 collected.
+    await postRentalPayment({
+      bookingId: fixture.booking._id.toString(), date: new Date(), amount: 1000,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+      direction: bookcarsTypes.RentalPaymentDirection.Debit,
+      source: bookcarsTypes.RentalPaymentSource.Manual, actorId: adminId,
+    })
+    const snap = await api.snapshot()
+    expect(snap.status).toBe(201)
+    // No heldAmount supplied: pre-fix it defaulted to the snapshot
+    // 5,000 and the 4,000 kept + 0 returned was refused 400 as not
+    // adding up. Now it defaults to the posted net 4,000 and proceeds.
+    const completed = await api.completeWith({ depositSettlement: { keptAmount: 4000, returnedAmount: 0 } })
+    expect(completed.status).toBe(200)
+    const booking = await Booking.findById(fixture.booking._id).lean() as any
+    expect(booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
+    expect(booking.depositSettlement.heldAmount).toBe(4000)
+    expect(booking.depositSettlement.keptAmount).toBe(4000)
+    expect(booking.depositSettlement.returnedAmount).toBe(0)
   })
 })

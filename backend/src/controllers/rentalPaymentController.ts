@@ -3,6 +3,7 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
 import RentalPayment from '../models/RentalPayment'
+import Approval from '../models/Approval'
 import Booking from '../models/Booking'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
@@ -855,7 +856,12 @@ export const overdue = async (req: Request, res: Response) => {
       // length: a rent-paid / deposit-due row is listed (so it does
       // not vanish) but it still owes a deposit. rentPaidCount is the
       // list length, kept so the tab's row count still has a name.
-      paidInFullCount: filteredPaidInFullRows.filter((row) => row.paidInFull).length,
+      // R8-27 — the count reads the UNFILTERED rows, like the money
+      // totals above (R2-B04): a filtered view (overdue, due-soon, an
+      // age bucket) used to zero the paid-in-full card while the
+      // OVERDUE card kept its agency-wide figure. rentPaidCount stays
+      // view-scoped — it is the visible list's length.
+      paidInFullCount: paidInFullRows.filter((row) => row.paidInFull).length,
       rentPaidCount: filteredPaidInFullRows.length,
     })
   } catch (err) {
@@ -1255,7 +1261,7 @@ export const remove = async (req: Request, res: Response) => {
       res.status(400).send('Invalid payment entry')
       return
     }
-    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status')
+    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status supplier')
     if (!payment) {
       res.sendStatus(404)
       return
@@ -1264,6 +1270,36 @@ export const remove = async (req: Request, res: Response) => {
       res.status(409).send('Only a pending payment entry can be deleted')
       return
     }
+    // R8-28 — deleting a Pending entry used to orphan its approval
+    // request: the queue kept a Pending row for a payment that no
+    // longer exists, and a decider could approve a refund that will
+    // never be confirmed. An Approved request blocks the delete (its
+    // decision was to confirm money that would then never exist) —
+    // the request must be withdrawn first. A Pending request is
+    // withdrawn with the decision recorded: ApprovalDecision has no
+    // Withdrawn state, so it is marked Rejected with an explicit
+    // reason and the deleter as decider.
+    const approvedRequest = await Approval.findOne({
+      supplier: payment.supplier, subject: payment._id.toString(),
+      subjectType: 'rental-payment', status: bookcarsTypes.ApprovalDecision.Approved,
+    }).select('_id').lean()
+    if (approvedRequest) {
+      res.status(409).send('An approved approval request exists for this payment entry; withdraw it before deleting the entry')
+      return
+    }
+    await Approval.updateMany(
+      {
+        supplier: payment.supplier, subject: payment._id.toString(),
+        subjectType: 'rental-payment', status: bookcarsTypes.ApprovalDecision.Pending,
+      },
+      {
+        $set: {
+          status: bookcarsTypes.ApprovalDecision.Rejected,
+          decidedBy: user._id, decidedAt: new Date(),
+          reason: 'Withdrawn: the payment entry was deleted',
+        },
+      },
+    )
     await RentalPayment.deleteOne({ _id: payment._id })
     res.sendStatus(204)
   } catch (err) {
@@ -1373,6 +1409,13 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     // GA-PAR-22 (§2.5): the trashed bookings' posted rent stays in
     // `collected`. `remaining` is the live-only per-booking sum and
     // therefore understates by up to that amount — accepted semantics.
+    // R8-24 — the RATE is live-only: it is computed from the collected
+    // figure before the trashed rent is added in. Trashing a fully-paid
+    // booking used to keep its rent in the numerator while dropping its
+    // contract amount from the denominator, so the rate could read
+    // above 100% (the R7-08 symptom through the other input). The
+    // dictionary note in reportController records the choice.
+    const liveCollected = collected
     collected += trashedBookingIds.reduce((s, id) => s + (rentByBooking.get(id.toString()) || 0), 0)
     contractAmount = round2(contractAmount)
     collected = round2(collected)
@@ -1393,7 +1436,7 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       contractAmount,
       collected,
       remaining,
-      collectionRatePct: contractAmount === 0 ? null : round2((collected / contractAmount) * 100),
+      collectionRatePct: contractAmount === 0 ? null : round2((liveCollected / contractAmount) * 100),
       bookingsCount: bookings.length,
       postedNetTotal,
     })

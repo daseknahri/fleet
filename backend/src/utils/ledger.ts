@@ -667,10 +667,33 @@ existingQuery.session(session)
     if (existing) {
       const existingPurpose = existing.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
       const existingAmount = normalizeLedgerAmount(existing.amount, existing.currency || currency)
+      // R8-23 — mirror R7-23 (cash createMovement) in the replay
+      // branch: direction, method, source and date are part of the
+      // posted row's identity, not just booking/currency/amount/
+      // purpose. A mutated retry under the same key is a conflicting
+      // write (409), not a replay of a row that is not what was
+      // asked for. Defaults match the insert below (Credit / Manual).
+      // The date is compared by CALENDAR DAY, not by millisecond:
+      // the established replay test (cancelRefundWorkflow, M4) and
+      // any real client re-mint `new Date()` on the retry, so an
+      // exact timestamp would 409 a legitimate replay; a payment's
+      // date is a business day, and a replay dated a different day
+      // is a different payment. R7-23 on the cash side keeps its
+      // exact comparison — its replay tests send a fixed date.
+      const existingDirection = existing.direction || bookcarsTypes.RentalPaymentDirection.Credit
+      const existingSource = existing.source || bookcarsTypes.RentalPaymentSource.Manual
+      const replayDirection = input.direction || bookcarsTypes.RentalPaymentDirection.Credit
+      const replaySource = input.source || bookcarsTypes.RentalPaymentSource.Manual
+      const sameDay = (a: Date, b: Date) => a.getUTCFullYear() === b.getUTCFullYear()
+        && a.getUTCMonth() === b.getUTCMonth() && a.getUTCDate() === b.getUTCDate()
       if (existing.booking.toString() !== bookingId.toString()
         || existing.currency !== currency
         || existingAmount !== amount
-        || existingPurpose !== purpose) {
+        || existingPurpose !== purpose
+        || existingDirection !== replayDirection
+        || existing.method !== input.method
+        || existingSource !== replaySource
+        || !sameDay(new Date(existing.date), new Date(input.date))) {
         throw new LedgerError('DUPLICATE_IDEMPOTENCY_KEY', 'Idempotency key is already used for another payment')
       }
       // F6 / W3 C-7 — a replayed posting also repairs its drawer link:

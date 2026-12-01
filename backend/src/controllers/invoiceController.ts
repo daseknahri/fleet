@@ -27,11 +27,14 @@ const heldRentFor = async (invoice: env.Invoice): Promise<number> => {
     booking: invoice.booking,
     purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, null] },
     status: bookcarsTypes.RentalPaymentStatus.Posted,
-    direction: { $ne: bookcarsTypes.RentalPaymentDirection.Debit },
-  }).select('amount').lean()
+  }).select('amount direction').lean()
   return held
     .filter((payment) => !linkedIds.has(payment._id.toString()))
-    .reduce((sum, payment) => sum + Number(payment.amount || 0), 0)
+    // R8-30 — net the unlinked debits in (signed sum, same R3-08 rule
+    // the journal unlinked totals use): an unlinked rent refund reduces
+    // the held rent instead of being ignored. A legacy row without a
+    // stored direction counts as credit, as before.
+    .reduce((sum, payment) => sum + (payment.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -1 : 1) * Number(payment.amount || 0), 0)
 }
 
 const populate = [{ path: 'booking', populate: [{ path: 'driver', select: 'fullName email phone' }, { path: 'car', select: 'name licensePlate' }] }, { path: 'supplier', select: 'fullName ice registreCommerce identifiantFiscal patente rib fiscalAddress city' }]

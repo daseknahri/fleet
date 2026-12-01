@@ -262,7 +262,28 @@ const supportsTransactions = () => {
 // Only confirmed movements count toward balances: counter-agent entries
 // stay pending until confirmed (owner decision 1.5, GA-P10-DECISIONS-01);
 // movements written before the status field existed count as confirmed.
-const confirmedMovementMatch = { $or: [{ status: 'confirmed' }, { status: { $exists: false } }] }
+// R8-37 — the match also counts an explicit null status as confirmed
+// (same rule as computeSessionBalance, the Z-report and the
+// confirmMovement restamp: `!movement.status || status ===
+// 'confirmed'`). Before, sessionBalance excluded null-status rows
+// while close() and the journal counted them, so the creation-time
+// balance checks could disagree with the close by exactly those rows.
+const confirmedMovementMatch = { $or: [{ status: 'confirmed' }, { status: { $exists: false } }, { status: null }] }
+
+// R3-12 — true when err is a duplicate-key error from the idempotencyKey
+// unique index (a concurrent double-create whose save collided after the
+// winner's movement landed). Mirrors rentalPaymentController's
+// isDuplicateKeyError.
+const isDuplicateKeyError = (err: unknown): boolean => {
+  if (typeof err !== 'object' || err === null || !('code' in err)) {
+    return false
+  }
+  const { code, keyPattern } = err as { code?: number, keyPattern?: Record<string, unknown> }
+  if (code !== 11000) {
+    return false
+  }
+  return !keyPattern || 'idempotencyKey' in keyPattern
+}
 
 const sessionBalance = async (sessionId: mongoose.Types.ObjectId, session?: mongoose.ClientSession) => {
   const aggregate = CashMovement.aggregate([
@@ -491,6 +512,34 @@ export const createMovement = async (req: Request, res: Response) => {
     if (err instanceof Error && err.message.startsWith('Cash movement exceeds the session balance')) {
       res.status(409).send(err.message)
       return
+    }
+    // R8-29 — the replay lookup above is scoped (key, supplier,
+    // session) but the unique index is global: a same-key create in a
+    // different session misses the lookup, hits the index on save, and
+    // lands here as a generic 400. Re-read by key alone and answer the
+    // R7-23 409 mismatch (or 200 with the original when the fields
+    // match) — same rescue shape as the link endpoints'
+    // isDuplicateKeyError catch. The request fields are re-derived
+    // from req.body here (the try-block locals are out of scope in the
+    // catch); the amount is normalised against the original movement's
+    // own currency, exactly as it was stored.
+    if (isDuplicateKeyError(err)) {
+      const racedKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : ''
+      if (racedKey) {
+        const raced = await CashMovement.findOne({ idempotencyKey: racedKey })
+        if (raced) {
+          const reqDate = new Date(req.body?.date)
+          const reqAmount = normalizeLedgerAmount(Number(req.body?.amount), raced.currency)
+          const reqDirection = req.body?.direction
+          const reqSource = req.body?.source || bookcarsTypes.CashMovementSource.Manual
+          if (raced.amount !== reqAmount || raced.direction !== reqDirection || raced.source !== reqSource || new Date(raced.date).getTime() !== reqDate.getTime()) {
+            res.status(409).send('CASH_MOVEMENT_IDEMPOTENCY_MISMATCH: This idempotency key was already used for a different cash movement.')
+            return
+          }
+          res.status(200).json(raced)
+          return
+        }
+      }
     }
  logger.error('[cash.createMovement]', err); res.status(400).send(i18n.t('ERROR')) 
 }
@@ -1083,9 +1132,35 @@ export const journalCsv = async (req: Request, res: Response) => {
       // while the unlinked-cash total was present.
       ['summary', 'unlinkedBankTotal', built.unlinkedBankTotal.toFixed(2), t.currency].map(escapeCsv).join(','),
     ]
+    // R8-26 — the CSV is the filed audit artifact: it carried the
+    // unlinked totals but none of the rows, while the JSON endpoint
+    // returns them (capped at 100 with counts). Append the unlinked
+    // rows (cash, then bank) as a second section, with the counts, so
+    // the export states what it omits when the cap cuts the list.
+    // Totals are untouched — this section only adds detail.
+    const unlinkedHeader = 'date,direction,purpose,status,amount,currency,bookingReference,linkedPayment'
+    const unlinkedRowOf = (row: bookcarsTypes.UnlinkedCashPaymentRow) => [
+      row.date ? new Date(row.date).toISOString() : '',
+      row.direction,
+      row.purpose || '',
+      row.status,
+      Number(row.amount || 0).toFixed(2),
+      row.currency,
+      row.bookingReference || '',
+      row.id,
+    ].map(escapeCsv).join(',')
+    const unlinkedSection = [
+      '',
+      ['section', 'unlinkedCashPayments', `count: ${built.unlinkedCashCount} (showing ${built.unlinkedCashPayments.length})`].map(escapeCsv).join(','),
+      unlinkedHeader,
+      ...built.unlinkedCashPayments.map(unlinkedRowOf),
+      ['section', 'unlinkedBankPayments', `count: ${built.unlinkedBankCount} (showing ${built.unlinkedBankPayments.length})`].map(escapeCsv).join(','),
+      unlinkedHeader,
+      ...built.unlinkedBankPayments.map(unlinkedRowOf),
+    ]
     res.type('text/csv')
       .set('Content-Disposition', `attachment; filename="gestion-auto-cash-journal-${built.session._id}.csv"`)
-      .send([header, ...lines, ...summary].join('\r\n') + '\r\n')
+      .send([header, ...lines, ...summary, ...unlinkedSection].join('\r\n') + '\r\n')
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Cash journal export failed'
     if (message === 'Cash session not found') {

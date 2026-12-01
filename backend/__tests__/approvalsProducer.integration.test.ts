@@ -763,3 +763,50 @@ describe('R8-07 — price reductions are measured against a fixed original-price
     expect(stored?.price).toBe(12000)
   })
 })
+
+describe('R8-25 — deciding a charge via the approvals queue refreshes the booking status', () => {
+  // decideCharge runs refreshBookingPaymentStatus after an approval
+  // (Paid falls back to Deposit when the charge creates an
+  // outstanding balance); the queue decide endpoint synced the charge
+  // record but never ran the refresh, so the Paid label went stale
+  // until some other refresh ran.
+  const makePaidBooking = async (label: string) => {
+    const booking = await makeBooking(1000, label)
+    const funded = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 1000, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `r825-fund-${label}-${suffix}` })
+    expect(funded.status).toBe(201)
+    ids.payments.push(funded.body._id)
+    const stored = await Booking.findById(booking._id).lean()
+    expect(stored?.status).toBe(bookcarsTypes.BookingStatus.Paid)
+    return booking
+  }
+  const createCharge = async (booking: any, label: string) => {
+    const charge = await request(app).post(`/api/contract-operations/${booking._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ type: bookcarsTypes.ContractChargeType.Fee, reason: `R8-25 ${label}`, amount: 12000, currency: 'MAD' })
+    expect(charge.status).toBe(201)
+    ids.charges.push(charge.body._id)
+    const approval = (await listApprovals(tokenA)).find((row) => row.subject === charge.body._id && row.subjectType === 'contract-charge')
+    expect(approval).toBeTruthy()
+    return { charge: charge.body, approval }
+  }
+
+  it('approve a charge via the queue → booking status falls back to Deposit', async () => {
+    const booking = await makePaidBooking('r825-approve')
+    const { approval } = await createCharge(booking, 'approve')
+    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+      .send({ decision: 'approved', reason: 'R8-25 queue approval' })
+    expect(decided.status).toBe(200)
+    const stored = await Booking.findById(booking._id).lean()
+    expect(stored?.status).toBe(bookcarsTypes.BookingStatus.Deposit)
+  })
+
+  it('reject a charge via the queue → booking status unchanged', async () => {
+    const booking = await makePaidBooking('r825-reject')
+    const { approval } = await createCharge(booking, 'reject')
+    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+      .send({ decision: 'rejected', reason: 'R8-25 queue rejection' })
+    expect(decided.status).toBe(200)
+    const stored = await Booking.findById(booking._id).lean()
+    expect(stored?.status).toBe(bookcarsTypes.BookingStatus.Paid)
+  })
+})

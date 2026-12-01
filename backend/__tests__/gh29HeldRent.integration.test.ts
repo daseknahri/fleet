@@ -188,3 +188,32 @@ describe('GH-29 held rent on invoices', () => {
     expect(row.heldRentAmount).toBe(0)
   })
 })
+
+describe('R8-30 — heldRentFor nets unlinked rent debits in', () => {
+  // The held figure filtered debits out entirely, so an unlinked rent
+  // refund left the held rent overstated by exactly the refund. The
+  // signed sum (same R3-08 rule the journal unlinked totals use) nets
+  // it in.
+  test('unlinked credit 1,000 + unlinked debit 200 reads heldRentAmount 800', async () => {
+    const booking = await makeBooking(10500)
+    await postRent(booking._id, 1000)
+    await postRentalPayment({
+      bookingId: booking._id.toString(), date: new Date(), amount: 200, currency: 'MAD',
+      method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+      direction: bookcarsTypes.RentalPaymentDirection.Debit,
+      source: bookcarsTypes.RentalPaymentSource.Manual,
+      actorId: adminId,
+    })
+    const invoice = await makeDraftInvoice(booking._id, 10500)
+    // Above-threshold issue refuses the auto-link, so both legs stay
+    // unlinked and the held figure is the net of the two.
+    const issued = await request(app)
+      .post(`/api/invoices/${invoice._id.toString()}/issue`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({})
+    expect(issued.status).toBe(200)
+    expect(issued.body.paidAmount).toBe(0)
+    expect(issued.body.heldRentAmount).toBe(800)
+  })
+})

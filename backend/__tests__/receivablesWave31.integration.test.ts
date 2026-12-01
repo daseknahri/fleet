@@ -464,3 +464,21 @@ describe('GH-02 / Wave 3.1 — extended receivables endpoint', () => {
     }
   })
 })
+
+describe('R8-27 — paidInFullCount is filter-independent like the other summary totals', () => {
+  // R2-B04 made outstandingTotal/overdueTotal filter-independent
+  // ("a filtered view must never zero the OVERDUE card"), but
+  // paidInFullCount still read the filtered list — it was 0 on every
+  // view except all / paid-in-full. It now reads the unfiltered rows;
+  // rentPaidCount stays the visible list's length.
+  it('filter=overdue keeps paidInFullCount at the unfiltered figure and the money totals unchanged', async () => {
+    const res = await getOverdue('?filter=overdue')
+    expect(res.status).toBe(200)
+    expect((res.body.rows as Row[])).toHaveLength(2)
+    expect(res.body.paidInFullRows).toHaveLength(0)
+    expect(res.body.paidInFullCount).toBe(1)
+    expect(res.body.rentPaidCount).toBe(0)
+    expect(res.body.outstandingTotal).toBe(1800)
+    expect(res.body.overdueTotal).toBe(700)
+  })
+})
