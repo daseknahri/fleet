@@ -8,6 +8,10 @@ export interface Approval {
   subjectType: string
   // F8 / W5 A5 — the record the subject navigates to, when it exists.
   subjectUrl?: string
+  // R9-22 — the human label for the subject (invoice number / booking
+  // reference), resolved by the backend; the heading falls back to
+  // type + amount without it, never to the raw subject id.
+  subjectLabel?: string
   amount?: number
   currency?: string
   status: bookcarsTypes.ApprovalDecision

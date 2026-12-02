@@ -351,6 +351,15 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
         // the lot with maintenance overdue, nor with a service falling
         // due inside the rental window.
         if (paymentConfirmed) {
+          // R9-12 — the car's operator-set operational status is the
+          // last gate before the car leaves: a car flipped to
+          // Maintenance/Stopped after confirmation must not hand over,
+          // even when no schedule is overdue and no document expired.
+          const handoverCar = await Car.findById(booking!.car).select('_id operationalStatus').session(session)
+          if (handoverCar && (handoverCar.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
+            || handoverCar.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped)) {
+            throw new Error(`CAR_NOT_BOOKABLE: This car is ${handoverCar.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance ? 'in maintenance' : 'stopped'} and cannot be handed over.`)
+          }
           const blocking = await findBlockingScheduleForHandover(booking!.supplier, booking!.car, new Date(booking!.from), new Date(booking!.to), session)
           if (blocking) {
             throw new Error(`MAINTENANCE_BLOCKS_HANDOVER: Maintenance "${blocking.title}" blocks handover (${blocking.trigger}). Complete the service first.`)
@@ -519,6 +528,11 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     // R7-27 (BLOCK) — expired document at handover: 409, same as the
     // maintenance block above; the message names the document.
     if (code.startsWith('EXPIRED_DOCUMENT_BLOCKS_HANDOVER')) {
+ res.status(409).send(code); return 
+}
+    // R9-12 — a Maintenance/Stopped car at handover: 409, same as the
+    // other handover blocks; the message names the status.
+    if (code.startsWith('CAR_NOT_BOOKABLE')) {
  res.status(409).send(code); return 
 }
     // R9-03 — early-return re-price refused while an invoice is

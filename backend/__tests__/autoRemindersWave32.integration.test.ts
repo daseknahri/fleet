@@ -119,7 +119,7 @@ const makeBooking = async (
     pickupLocation: location._id, dropOffLocation: location._id,
     from: opts.from, to: opts.to,
     status: opts.status || bookcarsTypes.BookingStatus.Pending,
-    lifecycle: opts.lifecycle || bookcarsTypes.ContractLifecycle.Draft,
+    lifecycle: opts.lifecycle || bookcarsTypes.ContractLifecycle.Draft, // R9-16: Draft is never chased — overdue fixtures must pass Confirmed explicitly.
     price: opts.price,
     financialSnapshot: {
       version: 1, baseCurrency: 'MAD', paymentCurrency: 'MAD',
@@ -270,7 +270,7 @@ describe('GH-03 / GH-14 / GH-11 — Wave 3.2 reminder events', () => {
   })
 
   it('overdue repeats weekly (not once-ever) and the message carries the repeat count', async () => {
-    const booking = await makeBooking('overdue', { from: at(-5), to: at(-2), price: 200, deposit: 0 })
+    const booking = await makeBooking('overdue', { from: at(-5), to: at(-2), price: 200, deposit: 0, lifecycle: bookcarsTypes.ContractLifecycle.Confirmed })
     const week1 = new Date()
     await runAutoReminderPass(week1, { force: true })
     const key1 = `overdue:${booking._id}:${isoWeekKey(week1)}`
@@ -293,7 +293,7 @@ describe('GH-03 / GH-14 / GH-11 — Wave 3.2 reminder events', () => {
   })
 
   it('overdue at 30+ days escalates to the owner only', async () => {
-    const booking = await makeBooking('escalate', { from: at(-40), to: at(-35), price: 200, deposit: 0 })
+    const booking = await makeBooking('escalate', { from: at(-40), to: at(-35), price: 200, deposit: 0, lifecycle: bookcarsTypes.ContractLifecycle.Confirmed })
     const result = await runAutoReminderPass(new Date(), { force: true })
     expect(result.overdueEscalated).toBeGreaterThanOrEqual(1)
     const ownerRows = await deliveries({ templateKey: 'auto.overdueEscalate', subjectId: String(booking._id), recipient: supplier._id, channel: 'inApp', status: 'sent' })
@@ -372,6 +372,7 @@ describe('GH-22 — Casablanca wall days', () => {
   it('overdue weekly repeat keys on the Casablanca week, not the UTC week', async () => {
     const booking = await makeBooking('gh22-overdue', {
       from: new Date('2026-06-30T10:00:00.000Z'), to: new Date('2026-07-03T10:00:00.000Z'), price: 200, deposit: 0,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
     })
     // Sun 2026-07-05 23:30 UTC = Mon 2026-07-06 00:30 Casablanca:
     // UTC week 27, Casablanca week 28.
@@ -623,7 +624,7 @@ describe('GH-35 — in-app rows carry their subject (deep links)', () => {
 
   // R2-B19 - the repeat count counts reminders SENT, not weeks overdue.
   it('R2-B19 overdue repeat count counts reminders sent, not weeks overdue', async () => {
-    const booking = await makeBooking('b19-missed-week', { from: at(-25), to: at(-22), price: 200, deposit: 0 })
+    const booking = await makeBooking('b19-missed-week', { from: at(-25), to: at(-22), price: 200, deposit: 0, lifecycle: bookcarsTypes.ContractLifecycle.Confirmed })
     // One prior sent row, 22 days overdue (old formula would say #4).
     await NotificationDelivery.create({
       supplier: supplier._id, templateKey: 'auto.overdue', subjectType: 'booking',
@@ -640,7 +641,7 @@ describe('GH-35 — in-app rows carry their subject (deep links)', () => {
   })
 
   it('R2-B19 first overdue reminder is #1 with no prior rows', async () => {
-    const booking = await makeBooking('b19-first', { from: at(-10), to: at(-8), price: 200, deposit: 0 })
+    const booking = await makeBooking('b19-first', { from: at(-10), to: at(-8), price: 200, deposit: 0, lifecycle: bookcarsTypes.ContractLifecycle.Confirmed })
     const now = new Date()
     await runAutoReminderPass(now, { force: true })
     const key = `overdue:${booking._id}:${isoWeekKey(now)}`
@@ -685,7 +686,7 @@ describe('R6-18 — autoReminders day windows on the Casablanca wall day', () =>
     const booking = await makeBooking('r618-overdue', {
       from: new Date('2026-07-05T09:00:00.000Z'),
       to: new Date('2026-07-05T23:30:00.000Z'), // Mon 2026-07-06 00:30 Casablanca
-      price: 200, deposit: 0,
+      price: 200, deposit: 0, lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
     })
     // 01:00 local on the return day: the return is still today.
     await runAutoReminderPass(new Date('2026-07-06T00:00:00.000Z'), { force: true })
@@ -704,7 +705,7 @@ describe('R6-18 — autoReminders day windows on the Casablanca wall day', () =>
     const booking = await makeBooking('r618-escalate', {
       from: new Date('2026-06-05T09:00:00.000Z'),
       to: new Date('2026-06-06T23:30:00.000Z'), // Sun 2026-06-07 00:30 Casablanca
-      price: 200, deposit: 0,
+      price: 200, deposit: 0, lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
     })
     // 01:00 local Mon 2026-07-06: 29 wall days overdue — no escalation.
     await runAutoReminderPass(new Date('2026-07-06T00:00:00.000Z'), { force: true })

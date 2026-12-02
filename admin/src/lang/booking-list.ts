@@ -21,6 +21,7 @@ const strings = new LocalizedStrings({
     OVERLAP_EXCEPTION: 'Exception de chevauchement',
     SIGNED_ONLINE: 'Signé en ligne',
     CANCEL_DISABLED_PAID: 'Une réservation payée ne peut pas être annulée par un changement de statut — utilisez l’action d’annulation sur la réservation (motif et décision de remboursement requis).',
+    INVERTED_DATES: 'La prise en charge est après le retour — vérifiez l’historique des retours/modifications.',
   },
   ar: {
     REFERENCE: 'المرجع',
@@ -41,6 +42,7 @@ const strings = new LocalizedStrings({
     OVERLAP_EXCEPTION: 'استثناء التداخل',
     SIGNED_ONLINE: 'وُقّع عبر الإنترنت',
     CANCEL_DISABLED_PAID: 'لا يمكن إلغاء حجز مدفوع بتغيير الحالة — استخدم إجراء الإلغاء في الحجز (يلزم سبب وقرار بشأن الاسترداد).',
+    INVERTED_DATES: 'الاستلام بعد الإرجاع — تحقق من سجل الإرجاع/التعديلات.',
   },
   en: {
     REFERENCE: 'Reference',
@@ -61,6 +63,7 @@ const strings = new LocalizedStrings({
     OVERLAP_EXCEPTION: 'Overlap exception',
     SIGNED_ONLINE: 'Signed online',
     CANCEL_DISABLED_PAID: 'A paid booking cannot be cancelled by a status change — use the cancel action on the booking (reason and refund decision required).',
+    INVERTED_DATES: 'Pickup is after return — check the return/amend history.',
   },
   es: {
     REFERENCE: 'Referencia',
@@ -81,6 +84,7 @@ const strings = new LocalizedStrings({
     OVERLAP_EXCEPTION: 'Excepción de solapamiento',
     SIGNED_ONLINE: 'Firmado en línea',
     CANCEL_DISABLED_PAID: 'Una reserva pagada no se puede cancelar con un cambio de estado — usa la acción de cancelación de la reserva (se requieren motivo y decisión de reembolso).',
+    INVERTED_DATES: 'La recogida es posterior a la devolución: revise el historial de devoluciones o modificaciones.',
   },
 })
 

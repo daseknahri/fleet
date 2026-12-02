@@ -39,6 +39,20 @@ const subjectTypeLabel = (subjectType: string) => (subjectType === 'invoice'
     : subjectType === 'rental-payment' ? strings.TYPE_RENTAL_PAYMENT
       : subjectType === 'booking' ? strings.TYPE_BOOKING : subjectType)
 
+// R9-22 — the stored subject IS the record id; a bare ObjectId must
+// never headline the queue. The backend resolves subjectLabel
+// (invoice number / booking reference); without it, the type + amount
+// is the heading.
+const subjectHeading = (approval: ApprovalService.Approval) => {
+  if (approval.subjectLabel) return approval.subjectLabel
+  return `${subjectTypeLabel(approval.subjectType)} · ${formatAmount(approval)}`
+}
+
+// R9-22 — reasons written by producers repeat the raw subject id
+// ("Invoice 6b04cce6… issued"); collapse bare ObjectIds to the
+// short id the rest of the admin already uses as an identifier.
+const scrubIds = (text?: string) => (text || '').replace(/\b[0-9a-f]{24}\b/g, (id) => id.slice(-8).toUpperCase())
+
 const Approbations = () => {
   const { user } = useUserContext() as UserContextType
   // F8 / W5 A3 — the queue is readable by requesters (ReadApprovals),
@@ -222,8 +236,8 @@ const Approbations = () => {
                   <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                     <Typography variant="h6" component="h2">
                       {approval.subjectUrl
-                        ? <Link href={approval.subjectUrl}>{approval.subject}</Link>
-                        : approval.subject}
+                        ? <Link href={approval.subjectUrl}>{subjectHeading(approval)}</Link>
+                        : subjectHeading(approval)}
                     </Typography>
                     <Chip size="small" label={subjectTypeLabel(approval.subjectType)} />
                     <Chip size="small" color={statusColor(approval.status)} label={statusLabel(approval.status)} />
@@ -239,7 +253,7 @@ const Approbations = () => {
                       {`${strings.DECIDED_BY}: ${personName(approval.decidedBy)} · ${strings.DECIDED_AT}: ${formatDateTime(approval.decidedAt)}`}
                     </Typography>
                   )}
-                  {approval.reason && <Typography variant="body2">{`${strings.REASON}: ${approval.reason}`}</Typography>}
+                  {approval.reason && <Typography variant="body2">{`${strings.REASON}: ${scrubIds(approval.reason)}`}</Typography>}
                   {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && (
                     <Box sx={{ display: 'flex', gap: 1, mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
                       <TextField

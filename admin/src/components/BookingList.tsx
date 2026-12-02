@@ -27,7 +27,7 @@ import {
   TextField,
 } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
-import { Edit as EditIcon, Delete as DeleteIcon, Check as CheckIcon } from '@mui/icons-material'
+import { Edit as EditIcon, Delete as DeleteIcon, Check as CheckIcon, WarningAmberRounded as WarningIcon } from '@mui/icons-material'
 import { format } from 'date-fns'
 import { ar as dfnsAR, fr as dfnsFR, enUS as dfnsENUS, es as dfnsES } from 'date-fns/locale'
 import * as bookcarsTypes from ':bookcars-types'
@@ -297,6 +297,14 @@ const BookingList = ({
         headerName: commonStrings.TO,
         flex: 1,
         valueGetter: (value: string) => getDate(value),
+        // R9-21 — a stored From-after-To shape (amend/return history)
+        // must not render silently: the warning icon names the problem.
+        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => {
+          const inverted = row.from && row.to && new Date(row.from) > new Date(row.to)
+          return inverted ? (
+            <span title={strings.INVERTED_DATES}><WarningIcon fontSize="small" color="warning" /> {getDate(value)}</span>
+          ) : getDate(value)
+        },
       },
       {
         field: 'price',
@@ -643,6 +651,9 @@ const BookingList = ({
                       {`${helper.getDaysShort(bookcarsHelper.days(from, to), _language)} (${bookcarsHelper.capitalize(
                         format(from, _format, { locale: _locale }),
                       )} - ${bookcarsHelper.capitalize(format(to, _format, { locale: _locale }))})`}
+                      {/* R9-21 — the stored shape renders silently on
+                          mobile too: flag the inversion under the dates. */}
+                      {from > to && (<><br /><small className="booking-date-warning">{strings.INVERTED_DATES}</small></>)}
                     </div>
                   </div>
                   <div className="booking-detail" style={{ height: bookingDetailHeight }}>
@@ -732,9 +743,13 @@ const BookingList = ({
                     >
                       {commonStrings.UPDATE}
                     </Button>
+                    {/* R9-29 — DELETE is demoted: a quiet text action
+                        below EDIT, never a second full-width primary
+                        on the card. */}
                     <Button
-                      variant="contained"
-                      className="btn-secondary"
+                      variant="text"
+                      color="error"
+                      className="btn-delete-quiet"
                       size="small"
                       data-id={booking._id}
                       data-index={index}

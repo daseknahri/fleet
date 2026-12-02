@@ -27,7 +27,8 @@ import * as logger from '../utils/logger'
  * keeps computing exactly as established):
  * - Date ranges are inclusive and use Africa/Casablanca; a date-only
  *   bound covers that whole Casablanca local day.
- * - collected (summary scope) = posted RentalPayments only, signed by
+ * - collected (summary scope) = posted RentalPayments of the
+ *   period-intersecting bookings (ALL payment dates), signed by
  *   direction (debit negative), split by purpose; deposits are NEVER
  *   revenue and are never netted against rent.
  * - receivable (summary scope) = the shared outstanding definition
@@ -196,9 +197,21 @@ import * as logger from '../utils/logger'
  * still gets that single agency. The dashboard overdue list comes
  * from GET /api/rental-payments/overdue (F6), i.e. the same shared
  * definition — never from a client-side recomputation.
+ *
+ * NEW definitions (v2026-12-02.1, R9-23) — the summary's collected
+ * figures join the contract universe: revenueCollected /
+ * depositsCollected = Σ posted RentalPayments of the
+ * period-intersecting bookings (ALL payment dates, signed by
+ * direction, split by purpose), the same per-booking `collected`
+ * the builder sums. The old date-based netting is gone: a refund
+ * debit posted inside the period for a contract outside it no longer
+ * drags the period's revenue negative (live: −4,100 MAD with 0
+ * contracts on 01/12/2026). Expenses stay date-based (an expense has
+ * no contract window to attribute to); the invoice count stays
+ * creation-date-based (invoices issued in the period).
  */
 
-export const METRIC_DICTIONARY_VERSION = '2026-11-25.1'
+export const METRIC_DICTIONARY_VERSION = '2026-12-02.1'
 
 const round = (n: number) => Number(n.toFixed(2))
 const date = (value: unknown, fallback: Date) => {
@@ -257,8 +270,20 @@ const build = async (req: Request) => {
     return null
   }
   const { from, to } = resolveRange(req.query)
-  const [payments, expenses, bookings, fleet, invoices] = await Promise.all([
-    RentalPayment.aggregate([{ $match: { supplier, date: { $gte: from, $lte: to }, status: types.RentalPaymentStatus.Posted } }, { $group: { _id: '$purpose', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } }]),
+  // R9-23 — the summary's contracts are the period-intersecting
+  // bookings, so its money must be those contracts' money: the
+  // payments aggregate is scoped to the intersecting bookings (all
+  // payment dates), not to payments dated inside the period. The old
+  // date-based netting let a refund debit posted in-period drag
+  // "Revenue collected" negative on a day with zero contracts (live:
+  // −4,100 MAD on 01/12/2026, the B1 + partial-refund debits whose
+  // contracts sit outside the day). A payment belongs to its
+  // contract, not to the day it was posted (the builder's
+  // v2026-11-11.1 definition, now shared by the summary).
+  const bookings = await Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: null }).select('_id from to price financialSnapshot lifecycle').lean()
+  const bookingIds = bookings.map((b) => b._id)
+  const [payments, expenses, fleet, invoices] = await Promise.all([
+    RentalPayment.aggregate([{ $match: { supplier, booking: { $in: bookingIds }, status: types.RentalPaymentStatus.Posted } }, { $group: { _id: '$purpose', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } }]),
     // F7 / W3 R-7 — the expense aggregate also sums paidAmount
     // (null or absent = untracked, counted as 0 paid) and counts the
     // untracked rows separately, so an unpaid bill is never silently
@@ -266,7 +291,6 @@ const build = async (req: Request) => {
     // match a missing field in aggregation (SERVER-20166); $ifNull
     // normalises absent to null first.
     MaintenanceExpense.aggregate([{ $match: { supplier, date: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$amount' }, paidTotal: { $sum: { $ifNull: ['$paidAmount', 0] } }, untrackedCount: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$paidAmount', null] }, null] }, 1, 0] } }, untrackedAmount: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$paidAmount', null] }, null] }, '$amount', 0] } }, count: { $sum: 1 } } }]),
-    Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: null }).select('_id from to price financialSnapshot lifecycle').lean(),
     // GA-PAR-22: the fleet figure behind the old summary counts live cars only.
     Car.countDocuments({ supplier, deletedAt: null }),
     Invoice.aggregate([{ $match: { supplier, status: { $ne: types.InvoiceStatus.Voided }, createdAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$total' }, paid: { $sum: '$paidAmount' }, count: { $sum: 1 } } }]),

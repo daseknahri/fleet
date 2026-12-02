@@ -352,9 +352,13 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
   // new charges on Completed bookings) — it only chases a balance
   // that already exists. The query still excludes Void/Cancelled and
   // trashed rows, like the live filter.
+  // R9-16 — Draft-lifecycle bookings are excluded: an abandoned
+  // admin draft is a rental that never happened, has no payment flow,
+  // and would otherwise be chased forever with no terminal state.
   const ended = await Booking.find({
     supplier: supplierId,
     status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
+    lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Draft] },
     deletedAt: null,
     to: { $lt: todayStart },
   }).populate('car', 'name licensePlate').populate('driver', 'fullName').lean()
@@ -785,8 +789,11 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     if (!record || !owner) {
       continue
     }
+    // R9-13 — the chase amount must agree with the pending-refunds
+    // row (rentalPaymentController.ts): a reversed Charge credit is
+    // money already back, so it comes off the amount chased.
     const amount = Math.max(0, Number(record.rentPaid || 0) + Number(record.depositPaid || 0)
-      - Number(record.refundedRent || 0) - Number(record.refundedDeposit || 0))
+      - Number(record.refundedRent || 0) - Number(record.refundedDeposit || 0) - Number(record.refundedCharge || 0))
     if (amount <= 0) {
       continue
     }

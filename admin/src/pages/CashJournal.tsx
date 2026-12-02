@@ -219,6 +219,18 @@ const CashJournal = () => {
     }
   }, [accountFocus, onLoad, user]) // reload when the operator switches the focused cash/bank account
 
+  // R9-26 — a disabled LINK with no explanation is a dead end: say
+  // why, and what to do. A payment links into the VIEWED session
+  // only, so the account switcher above must show the payment's
+  // account with an open session. Empty string = the link is enabled.
+  const linkHint = (account: bookcarsTypes.CashAccountType) => {
+    const current = currentByAccount[account]
+    if (current?.status === bookcarsTypes.CashSessionStatus.Open) {
+      return session?._id === current._id ? '' : strings.LINK_SWITCH_ACCOUNT.replace('{account}', accountName(account))
+    }
+    return current ? strings.LINK_SESSION_CLOSED : strings.LINK_NO_SESSION
+  }
+
   // GH-33 - link an unlinked payment into the VIEWED session (the journal
   // is per-session: linking into a different session than the one being
   // viewed would be a surprise, so the button is disabled unless the
@@ -520,6 +532,7 @@ const CashJournal = () => {
         {!loading && unlinkedCashPayments.length > 0 && (
           <section className="agency-cash__panel">
             <Typography variant="subtitle2">{strings.UNLINKED_CASH}</Typography>
+            {linkHint(bookcarsTypes.CashAccountType.Cash) && <Typography variant="caption">{linkHint(bookcarsTypes.CashAccountType.Cash)}</Typography>}
             {unlinkedCashPayments.map((row) => (
               <div className="agency-cash__row" key={row.id}>
                 <span>{formatDate(row.date)}</span>
@@ -534,6 +547,7 @@ const CashJournal = () => {
         {!loading && unlinkedBankPayments.length > 0 && (
           <section className="agency-cash__panel">
             <Typography variant="subtitle2">{strings.UNLINKED_BANK}</Typography>
+            {linkHint(bookcarsTypes.CashAccountType.Bank) && <Typography variant="caption">{linkHint(bookcarsTypes.CashAccountType.Bank)}</Typography>}
             {unlinkedBankPayments.map((row) => (
               <div className="agency-cash__row" key={row.id}>
                 <span>{formatDate(row.date)}</span>

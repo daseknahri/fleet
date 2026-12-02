@@ -177,18 +177,21 @@ afterAll(async () => {
 })
 
 describe('F7 / W3 R-2 — summary receivable is the shared definition', () => {
-  it('counts out-of-period payments and approved charges; keeps the old figure as periodReceivable', async () => {
+  it('counts out-of-period payments and approved charges; periodReceivable follows the same collected base', async () => {
     const res = await get(ownerToken, '/api/reports/summary?from=2026-11-10&to=2026-11-19')
     expect(res.status).toBe(200)
-    expect(res.body.metricDictionaryVersion).toBe('2026-11-25.1')
+    expect(res.body.metricDictionaryVersion).toBe('2026-12-02.1')
     const m = res.body.metrics
     // Booking A: max(0, 700 + 50 - (300 + 999)) = 0 — the Nov 20
     // payment counts even though it falls outside the window, and the
     // approved 50 charge counts. Booking B: 400 - 0 = 400.
     expect(m.receivable).toBe(400)
-    // Legacy period-dated figure: (700 + 400) - 300 in-period rent.
-    expect(m.periodReceivable).toBe(800)
-    expect(m.revenueCollected).toBe(300)
+    // R9-23 — periodReceivable is the legacy field off the SAME collected
+    // base: max(0, (700 + 400) - 1299) = 0. It no longer means
+    // "rentalTotal minus in-period rent"; it survives for migration only.
+    expect(m.periodReceivable).toBe(0)
+    // Contract-universe collected: 300 in-window + 999 out-of-window.
+    expect(m.revenueCollected).toBe(1299)
   })
 })
 
@@ -201,9 +204,10 @@ describe('F7 / W3 R-7 — net/margin on one cash basis', () => {
     expect(m.paidExpenses).toBe(30)
     expect(m.untrackedExpenses).toBe(1)
     expect(m.untrackedExpenseAmount).toBe(25.5)
-    // Cash basis: 300 collected - 30 paid = 270. Accrual: 300 - 75.5.
-    expect(m.estimatedMargin).toBe(270)
-    expect(m.accruedMargin).toBe(224.5)
+    // R9-23 — cash basis: 1299 collected (contract universe) - 30 paid = 1269.
+    // Accrual: 1299 - 75.5 = 1223.5.
+    expect(m.estimatedMargin).toBe(1269)
+    expect(m.accruedMargin).toBe(1223.5)
   })
 
   it('builder: net is cash-basis, netAccrued keeps the old figure, remaining matches the summary receivable', async () => {

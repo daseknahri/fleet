@@ -291,7 +291,7 @@ const Reminders = () => {
 
         {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
         {actionError && <Alert severity="error" sx={{ mb: 2 }}>{actionError}</Alert>}
-        {loadError && <Alert severity="error" sx={{ mb: 2 }}>{strings.ERROR}</Alert>}
+        {loadError && <Alert severity="error" sx={{ mb: 2 }} action={<Button size="small" onClick={() => load()} disabled={loading}>{strings.REFRESH}</Button>}>{strings.ERROR}</Alert>}
 
         <div className="agency-reminders__panel">
           <div className="agency-reminders__grid agency-reminders__head">
@@ -304,7 +304,10 @@ const Reminders = () => {
             <span>{strings.ACTIONS}</span>
           </div>
           {loading && <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress /></Box>}
-          {!loading && reminders.length === 0 && <Box sx={{ p: 3 }}>{strings.EMPTY}</Box>}
+          {/* R9-28 — the empty state only when the load did not
+              fail: showing "could not be loaded" AND "no reminders"
+              together contradicts itself. */}
+          {!loading && !loadError && reminders.length === 0 && <Box sx={{ p: 3 }}>{strings.EMPTY}</Box>}
           {!loading && reminders.map((reminder) => (
             <div className="agency-reminders__grid agency-reminders__row" key={reminder._id}>
               <span data-label={strings.TITLE_LABEL}>

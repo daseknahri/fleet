@@ -52,8 +52,18 @@ const getBooking = (payment: bookcarsTypes.RentalPayment): bookcarsTypes.Booking
 )
 
 // Visible contract label: the human reference (GA-PAR-02) when the booking
-// has one, otherwise the shortened _id the page used before.
-const bookingLabel = (booking?: bookcarsTypes.Booking) => booking?.reference || (booking?._id || '').slice(-8).toUpperCase() || '—'
+// has one. R9-24 — a reference-less booking (pre-GA-PAR-02 legacy rows)
+// must never read as a bare id fragment ("B6A897DD"): fall back to a
+// readable identifier — vehicle + customer + rental end — the same
+// facts the neighbouring columns already show.
+const bookingLabel = (booking?: bookcarsTypes.Booking) => {
+  if (booking?.reference) return booking.reference
+  const car = carName(booking)
+  const customer = customerName(booking)
+  const when = booking?.to ? formatDate(new Date(booking.to)) : ''
+  const parts = [car === '—' ? '' : car, customer === '—' ? '' : customer, when].filter(Boolean)
+  return parts.length ? parts.join(' — ') : '—'
+}
 
 const carName = (booking?: bookcarsTypes.Booking) => {
   if (!booking || typeof booking.car === 'string') {
@@ -808,7 +818,10 @@ const Payments = () => {
               <span data-label={strings.DEPOSIT_HELD}>{formatAmount(row.depositHeld)}</span>
               <span data-label={strings.DUE}>{formatDate(new Date(row.paymentDueAt || row.dueAt || row.booking.to))}</span>
               <span data-label={strings.AGE}>{ageLabel(row)}</span>
-              <span data-label={strings.LAST_REMINDED}>{row.lastRemindedAt ? `${formatDate(new Date(row.lastRemindedAt))} (${row.reminderCount})` : '—'}</span>
+              {/* R9-25 — the parenthetical counts delivery rows, not reminders
+    (R9-34 owns the count fix in Wave 4): until then the UI shows
+    the last-reminded date only, never the polluted number. */}
+              <span data-label={strings.LAST_REMINDED}>{row.lastRemindedAt ? formatDate(new Date(row.lastRemindedAt)) : '—'}</span>
               <span data-label={strings.ACTIONS}>
                 {row.actions.canTakePayment && canRecordPayments && (
                   <Button size="small" variant="outlined" onClick={() => openNew(row.booking._id)}>{strings.TAKE_PAYMENT}</Button>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
+  Alert,
   FormControl,
   FormControlLabel,
   Switch,
@@ -961,6 +962,14 @@ const UpdateBooking = () => {
                   language={UserService.getLanguage()}
                 />
               </FormControl>
+
+              {/* R9-21 — the form prevents *creating* an inversion (the
+                  From onChange clears To), but a stored inverted shape
+                  (amend/return history) must still warn, not render
+                  silently. */}
+              {from && to && from > to && (
+                <Alert severity="warning" sx={{ mt: 1 }}>{blStrings.INVERTED_DATES}</Alert>
+              )}
 
               <FormControl fullWidth margin="dense">
                 <StatusList

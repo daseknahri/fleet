@@ -188,6 +188,20 @@ div.bs-list div.bs-buttons button {
   margin-bottom: 5px;
 }
 
+/* R9-29 — the card's DELETE is a quiet text action, not a second
+   full-width primary: EDIT stays the only full-width button. */
+div.bs-list div.bs-buttons button.btn-delete-quiet {
+  width: auto;
+  justify-self: start;
+  margin-bottom: 0;
+}
+
+/* R9-21 — the From-after-To warning on a mobile card. */
+div.bs-list span.booking-date-warning {
+  color: #9a6b00;
+  font-weight: 600;
+}
+
 @media only screen and (width <=960px) {
   div.bs-list {
     width: calc(100% - 20px);

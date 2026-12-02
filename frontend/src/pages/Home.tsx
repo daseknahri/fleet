@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Button,
@@ -67,6 +67,24 @@ const Home = () => {
   const [midiPricePday, setMidiPricePday] = useState(50)
   const [maxiPricePhr, setMaxiPricePhr] = useState(4.5)
   const [maxiPricePday, setMaxiPricePday] = useState(80)
+
+  // R9-17 — the homepage map centres on the locations themselves
+  // (mean of the Morocco locations, zoom 6 so all markers are in
+  // view), never on the BookCars default / env centre: the deployed
+  // env still points at New York (VITE_BC_MAP_LATITUDE 40.7128), and
+  // .env.docker is a protected file this wave cannot change. Falls
+  // back to Casablanca when no location carries coordinates.
+  // Memoised so the Map's setView effect does not re-centre (and wipe
+  // the user's pan) on every re-render.
+  const mapCentre = useMemo(() => {
+    const points = (locations || []).filter((l) => l.latitude && l.longitude)
+    if (points.length === 0) {
+      return { position: new L.LatLng(33.5731, -7.5898), zoom: 6 }
+    }
+    const lat = points.reduce((sum, l) => sum + Number(l.latitude), 0) / points.length
+    const lng = points.reduce((sum, l) => sum + Number(l.longitude), 0) / points.length
+    return { position: new L.LatLng(lat, lng), zoom: 6 }
+  }, [locations])
 
   useEffect(() => {
     const init = async () => {
@@ -503,8 +521,8 @@ const Home = () => {
         <div className="home-map">
           <Map
             title={strings.MAP_TITLE}
-            position={new L.LatLng(env.MAP_LATITUDE, env.MAP_LONGITUDE)}
-            initialZoom={env.MAP_ZOOM}
+            position={mapCentre.position}
+            initialZoom={mapCentre.zoom}
             locations={locations}
             onSelelectPickUpLocation={async (locationId) => {
               setPickupLocation(locationId)

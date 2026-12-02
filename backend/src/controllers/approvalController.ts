@@ -47,7 +47,12 @@ const withNames = async <T extends { requestedBy?: unknown, decidedBy?: unknown 
 // refunds (rental payments) open the booking the payment belongs to;
 // price overrides open the booking itself. Unknown or deleted subjects
 // get no link (the subject still renders as text).
-const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unknown }>(rows: T[]): Promise<(T & { subjectUrl?: string })[]> => {
+// R9-22 — the same enrichment also resolves a human subjectLabel
+// (invoice number / booking reference), so the queue never headlines
+// a raw ObjectId: the stored subject IS the record id by design, and
+// the label is display-only. Unknown or deleted subjects get no label
+// either, and the UI falls back to type + amount.
+const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unknown }>(rows: T[]): Promise<(T & { subjectUrl?: string, subjectLabel?: string })[]> => {
   const invoiceIds = rows
     .filter((row) => row.subjectType === 'invoice' && mongoose.isValidObjectId(row.subject))
     .map((row) => String(row.subject))
@@ -57,32 +62,62 @@ const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unkn
   const paymentIds = rows
     .filter((row) => row.subjectType === 'rental-payment' && mongoose.isValidObjectId(row.subject))
     .map((row) => String(row.subject))
-  const [invoices, charges, payments] = await Promise.all([
-    invoiceIds.length ? Invoice.find({ _id: { $in: invoiceIds } }).select('_id').lean() : Promise.resolve([] as { _id: unknown }[]),
+  const bookingIds = rows
+    .filter((row) => row.subjectType === 'booking' && mongoose.isValidObjectId(row.subject))
+    .map((row) => String(row.subject))
+  const [invoices, charges, payments, subjectBookings] = await Promise.all([
+    invoiceIds.length ? Invoice.find({ _id: { $in: invoiceIds } }).select('_id number booking').lean() : Promise.resolve([] as { _id: unknown, number?: unknown, booking?: unknown }[]),
     chargeIds.length ? ContractCharge.find({ _id: { $in: chargeIds } }).select('_id booking').lean() : Promise.resolve([] as { _id: unknown, booking?: unknown }[]),
     paymentIds.length ? RentalPayment.find({ _id: { $in: paymentIds } }).select('_id booking').lean() : Promise.resolve([] as { _id: unknown, booking?: unknown }[]),
+    bookingIds.length ? Booking.find({ _id: { $in: bookingIds } }).select('_id reference').lean() : Promise.resolve([] as { _id: unknown, reference?: unknown }[]),
   ])
-  const invoiceSet = new Set(invoices.map((invoice) => String(invoice._id)))
+  const invoiceById = new Map(invoices.map((invoice) => [String(invoice._id), invoice]))
   const chargeById = new Map(charges.map((charge) => [String(charge._id), charge]))
   const paymentById = new Map(payments.map((payment) => [String(payment._id), payment]))
+  const bookingRefById = new Map(subjectBookings.map((booking) => [String(booking._id), booking.reference ? String(booking.reference) : '']))
+  // Booking references for the bookings behind invoices, charges and
+  // payments (one query for all three — the label names the contract,
+  // not the inner record).
+  const linkedBookingIds = [...invoices, ...charges, ...payments]
+    .map((row) => row.booking)
+    .filter((id): id is mongoose.Types.ObjectId | string => !!id)
+    .map((id) => String(id))
+  const linkedBookings = linkedBookingIds.length
+    ? await Booking.find({ _id: { $in: linkedBookingIds } }).select('_id reference').lean()
+    : []
+  for (const booking of linkedBookings) {
+    bookingRefById.set(String(booking._id), booking.reference ? String(booking.reference) : '')
+  }
   return rows.map((row) => {
-    if (row.subjectType === 'invoice' && invoiceSet.has(String(row.subject))) {
-      return { ...row, subjectUrl: `/invoices?id=${row.subject}` }
+    if (row.subjectType === 'invoice') {
+      const invoice = invoiceById.get(String(row.subject))
+      if (invoice) {
+        const ref = invoice.booking ? bookingRefById.get(String(invoice.booking)) : ''
+        return {
+          ...row,
+          subjectUrl: `/invoices?id=${row.subject}`,
+          subjectLabel: invoice.number ? `Invoice ${invoice.number}` : ref ? `Invoice for ${ref}` : 'Invoice (draft)',
+        }
+      }
+      return row
     }
     if (row.subjectType === 'contract-charge') {
       const charge = chargeById.get(String(row.subject))
       if (charge && charge.booking) {
-        return { ...row, subjectUrl: `/update-booking?b=${charge.booking}` }
+        const ref = bookingRefById.get(String(charge.booking))
+        return { ...row, subjectUrl: `/update-booking?b=${charge.booking}`, subjectLabel: ref ? `Charge \u2014 ${ref}` : 'Contract charge' }
       }
     }
     if (row.subjectType === 'rental-payment') {
       const payment = paymentById.get(String(row.subject))
       if (payment && payment.booking) {
-        return { ...row, subjectUrl: `/update-booking?b=${payment.booking}` }
+        const ref = bookingRefById.get(String(payment.booking))
+        return { ...row, subjectUrl: `/update-booking?b=${payment.booking}`, subjectLabel: ref ? `Refund \u2014 ${ref}` : 'Rental payment' }
       }
     }
     if (row.subjectType === 'booking' && mongoose.isValidObjectId(row.subject)) {
-      return { ...row, subjectUrl: `/update-booking?b=${row.subject}` }
+      const ref = bookingRefById.get(String(row.subject))
+      return { ...row, subjectUrl: `/update-booking?b=${row.subject}`, ...(ref ? { subjectLabel: ref } : {}) }
     }
     return row
   })

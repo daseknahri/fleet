@@ -477,6 +477,13 @@ const linkReversalCashMovement = async (
   if (original.method !== bookcarsTypes.RentalPaymentMethod.Cash) {
     return null
   }
+  // R9-11 — a Charge credit never entered a drawer (linkLedgerCashPayment
+  // early-returns for purpose Charge): its reversal must not post a
+  // phantom Out. Without this the drawer drops by the charge amount and
+  // can go negative, bricking close().
+  if (original.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
+    return null
+  }
   const originalMovementQuery = CashMovement.findOne({ rentalPayment: original._id })
   if (dbSession) {
     originalMovementQuery.session(dbSession)
@@ -559,6 +566,12 @@ const linkReversalBankMovement = async (
   dbSession?: mongoose.ClientSession,
 ): Promise<env.CashMovement | null> => {
   if (original.method !== bookcarsTypes.RentalPaymentMethod.BankTransfer) {
+    return null
+  }
+  // R9-11 — a Charge credit never entered a bank session
+  // (linkLedgerBankPayment early-returns for purpose Charge): its
+  // reversal must not post a phantom Out either.
+  if (original.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
     return null
   }
   const originalMovementQuery = CashMovement.findOne({ rentalPayment: original._id })
