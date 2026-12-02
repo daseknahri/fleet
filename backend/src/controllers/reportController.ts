@@ -12,6 +12,8 @@ import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import User from '../models/User'
 import ReportView from '../models/ReportView'
 import { getContractReceivable } from '../utils/contractReceivable'
+import ContractInspection from '../models/ContractInspection'
+import { lateReturnBookingFilter } from '../utils/bookingReservationHelper'
 import { parseDateRange } from '../utils/casablancaDate'
 import { renderCarPdf } from '../utils/carPdf'
 import { agencySupplierId } from '../utils/agencyAuthorization'
@@ -909,11 +911,27 @@ const fleetCounts = async (supplier: mongoose.Types.ObjectId | null, now: Date) 
     carFilter.supplier = supplier
     bookingFilter.supplier = supplier
   }
-  const [cars, bookings] = await Promise.all([
+  const [cars, bookings, lateBookings] = await Promise.all([
     Car.find(carFilter).select('_id available operationalStatus').lean(),
     Booking.find(bookingFilter).select('car').lean(),
+    // R10-C01 — late-return leg: an Active booking past `to` keeps
+    // the car on rent even though its window no longer covers
+    // `now`. Same predicate as public search, so the two surfaces
+    // cannot disagree.
+    Booking.find({ ...lateReturnBookingFilter(now), ...(supplier ? { supplier } : {}) }).select('_id car').lean(),
   ])
-  const onRentIds = new Set(bookings.map((b) => String(b.car)))
+  // R10-C01 — the literal "no return inspection" leg: a Return
+  // inspection moves the lifecycle to ReturnReview, so a late
+  // booking carrying one is already excluded by the lifecycle
+  // filter above; this guards the inconsistent-data case.
+  const returnedBookingIds = new Set((await ContractInspection.find({
+    booking: { $in: lateBookings.map((b) => b._id) },
+    type: types.InspectionType.Return,
+  }).select('booking').lean()).map((i) => String(i.booking)))
+  const onRentIds = new Set([
+    ...bookings.map((b) => String(b.car)),
+    ...lateBookings.filter((b) => !returnedBookingIds.has(String(b._id))).map((b) => String(b.car)),
+  ])
   let available = 0
   let onRent = 0
   for (const car of cars) {

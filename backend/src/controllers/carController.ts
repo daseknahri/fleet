@@ -15,7 +15,7 @@ import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
-import { BOOKING_RESERVATION_STATUSES, reservationStatusOr, reservationStatusOrExpr } from '../utils/bookingReservationHelper'
+import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatusOr, reservationStatusOrExpr } from '../utils/bookingReservationHelper'
 import { deriveFleetStatus, emptyFleetStatusCounts, fleetStatusForList, isFleetStatus } from '../utils/fleetStatus'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { defaultDeposit } from '../utils/depositDefaults'
@@ -3047,6 +3047,68 @@ export const getFrontendCars = async (req: Request, res: Response) => {
           }
         },
         // end of booking overlap check -----------------------------------
+
+        // R10-C01 — late-return block: an Active booking past `to`
+        // with no Return inspection keeps the car out for ANY future
+        // range (its window is in the past, so the overlap check
+        // above never sees it). Same predicate as the dashboard
+        // fleet counts (lateReturnBookingOrExpr) so the two surfaces
+        // cannot disagree; the nested inspection lookup is the
+        // literal "no return inspection" leg.
+        // ------------------------------------------------------------
+        {
+          $lookup: {
+            from: 'Booking',
+            let: { carId: '$_id' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $eq: ['$car', '$$carId'] },
+                      lateReturnBookingOrExpr(new Date()),
+                    ],
+                  },
+                },
+              },
+              {
+                $lookup: {
+                  from: 'ContractInspection',
+                  let: { bookingId: '$_id' },
+                  pipeline: [
+                    {
+                      $match: {
+                        $expr: {
+                          $and: [
+                            { $eq: ['$booking', '$$bookingId'] },
+                            { $eq: ['$type', bookcarsTypes.InspectionType.Return] },
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                  as: 'returnInspections',
+                },
+              },
+              {
+                $match: {
+                  $expr: {
+                    $eq: [{ $size: '$returnInspections' }, 0],
+                  },
+                },
+              },
+            ],
+            as: 'lateReturnBookings',
+          },
+        },
+        {
+          $match: {
+            $expr: {
+              $eq: [{ $size: '$lateReturnBookings' }, 0],
+            },
+          },
+        },
+        // end of late-return block -----------------------------------
 
         // begining of supplierCarLimit -----------------------------------
         {

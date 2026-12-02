@@ -89,6 +89,9 @@ export type AutoReminderKind = 'pickup' | 'return' | 'overdue' | 'expiry' | 'con
   | 'holdExpiring' | 'paymentDue' | 'missedPickup' | 'overdueEscalate' | 'pendingRefund'
 // GH-21 (P2) - stale work orders gate on the master boolean only.
   | 'staleWorkOrder'
+// R10-C03 — charge-approved + settlement emails to the driver gate
+// on the master boolean only, like paymentDue / holdExpiring.
+  | 'chargeApproved' | 'settlement'
 // Wave 2.1 — 'confirmedUnpaid' gates on the master boolean only, like
 // pickup / overdue (no per-category toggle).
 

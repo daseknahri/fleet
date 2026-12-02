@@ -32,6 +32,7 @@ import { findBlockingScheduleForHandover, findExpiredDocument } from '../utils/m
 import { BookingConflictError, checkBookingAvailability, reservationStatusOr } from '../utils/bookingReservationHelper'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { approvalRequiredFor, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
+import { emailCustomer } from '../utils/autoReminders'
 import { isSelfApproval } from '../utils/approvalPolicy'
 import { trashedMessage } from '../utils/trash'
 import { contractSnapshotQrPayload, generateContractQrPng, renderContractSnapshotPdf } from '../utils/contractSnapshotPdf'
@@ -758,6 +759,36 @@ export const decideCharge = async (req: Request, res: Response) => {
         await refreshBookingPaymentStatus(booking._id)
       } catch (refreshErr) {
         logger.error('[contractOperations.decideCharge] booking payment status could not be refreshed', refreshErr)
+      }
+    }
+    // R10-C03 — an approved charge reaches the driver by email
+    // (amount, reason, booking): the approval used to be silent,
+    // so even B14’s driver never learned the charge existed.
+    // Best-effort: the decision already succeeded. One email per
+    // charge (dedupe key), so a replayed decide cannot double-mail.
+    if (charge.status === bookcarsTypes.ApprovalDecision.Approved) {
+      try {
+        const owner = await User.findById(booking.supplier)
+        const driver = await User.findById(booking.driver)
+        const car = await Car.findById(booking.car).select('name licensePlate').lean()
+        await emailCustomer(booking.supplier.toString(), owner || undefined, driver, {
+          templateKey: 'auto.chargeApproved' as bookcarsTypes.NotificationTemplateKey,
+          kind: 'chargeApproved',
+          subjectType: 'booking',
+          subjectId: String(booking._id),
+          dedupeKey: `charge-approved:${charge._id}`,
+          vars: {
+            reference: booking.reference || String(booking._id),
+            car: car?.licensePlate ? `${car.name} (${car.licensePlate})` : car?.name || '?',
+            driver: driver?.fullName || '?',
+            amount: charge.amount,
+            currency: charge.currency,
+            reason: charge.reason,
+            type: charge.type,
+          },
+        }, `charge-approved:${charge._id}`)
+      } catch (mailErr) {
+        logger.error('[contractOperations.decideCharge] charge-approved email failed', mailErr)
       }
     }
     res.json(charge)
@@ -1666,6 +1697,32 @@ export const complete = async (req: Request, res: Response) => {
       logger.error('[contractOperations.complete] isPayedInFull could not be synced after completion', syncErr)
     }
     const receivable = await getContractReceivable(booking!, completedAt)
+    // R10-C03 — completion emails the driver the final settlement
+    // (contract total, rent paid, outstanding). Best-effort: the
+    // completion already succeeded. One email per booking (dedupe).
+    try {
+      const owner = await User.findById(booking!.supplier)
+      const driver = await User.findById(booking!.driver)
+      const car = await Car.findById(booking!.car).select('name licensePlate').lean()
+      await emailCustomer(booking!.supplier.toString(), owner || undefined, driver, {
+        templateKey: 'auto.settlement' as bookcarsTypes.NotificationTemplateKey,
+        kind: 'settlement',
+        subjectType: 'booking',
+        subjectId: String(booking!._id),
+        dedupeKey: `settlement:${booking!._id}`,
+        vars: {
+          reference: booking!.reference || String(booking!._id),
+          car: car?.licensePlate ? `${car.name} (${car.licensePlate})` : car?.name || '?',
+          driver: driver?.fullName || '?',
+          total: Number((receivable.rentalTotalInclVat + receivable.approvedCharges).toFixed(2)),
+          paid: receivable.postedPayments,
+          outstanding: receivable.outstandingBalance,
+          currency: receivable.currency,
+        },
+      }, `settlement:${booking!._id}`)
+    } catch (mailErr) {
+      logger.error('[contractOperations.complete] settlement email failed', mailErr)
+    }
     res.json({ booking, receivable })
   } catch (err) {
     const message = err instanceof Error ? err.message : ''

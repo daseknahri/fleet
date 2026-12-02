@@ -14,6 +14,10 @@ routes.route(routeNames.create).post(authJwt.verifyToken, agencyAuth.requireAgen
 // auth middleware — checkout identity comes from the body).
 routes.route(routeNames.checkout).post(checkoutRateLimiter, bookingController.checkout)
 routes.route(routeNames.confirmPaymentIntent).post(checkoutRateLimiter, bookingController.confirmPaymentIntent)
+// R10-C02 — customer pay-balance (driver-owned booking, rate-limited
+// like confirmPaymentIntent; the controller enforces ownership).
+routes.route(routeNames.createPayBalanceIntent).post(authJwt.verifyToken, checkoutRateLimiter, bookingController.createPayBalanceIntent)
+routes.route(routeNames.confirmPayBalance).post(authJwt.verifyToken, checkoutRateLimiter, bookingController.confirmPayBalance)
 routes.route(routeNames.update).put(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.update)
 routes.route(routeNames.updateStatus).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.updateStatus)
 routes.route(routeNames.delete).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.deleteBookings)

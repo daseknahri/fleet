@@ -184,6 +184,13 @@ const bookingSchema = new Schema<env.Booking>(
       unique: true,
       sparse: true,
     },
+    // R10-C02 — the open pay-balance PaymentIntent for this booking
+    // (never the checkout intent in paymentIntentId): a second
+    // create reuses the open intent instead of opening another
+    // one, so a double-click cannot double-charge the customer.
+    payBalancePaymentIntentId: {
+      type: String,
+    },
     customerId: {
       type: String,
     },

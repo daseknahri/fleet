@@ -118,3 +118,43 @@ export const getBookingId = (sessionId: string): Promise<string> =>
       { withCredentials: true }
     )
     .then((res) => res.data)
+
+/**
+ * R10-C02 — create a Stripe PaymentIntent for the outstanding
+ * balance of a booking, so the driver can pay it online.
+ *
+ * @param {string} bookingId
+ * @returns {Promise<PayBalanceIntentResult>}
+ */
+export interface PayBalanceIntentResult {
+  clientSecret: string
+  paymentIntentId: string
+  amount: number
+  currency: string
+}
+
+export const createPayBalanceIntent = (bookingId: string): Promise<PayBalanceIntentResult> =>
+  axiosInstance
+    .post(
+      `/api/bookings/${encodeURIComponent(bookingId)}/pay-balance-intent`,
+      null,
+      { withCredentials: true }
+    )
+    .then((res) => res.data)
+
+/**
+ * R10-C02 — confirm a pay-balance PaymentIntent after the customer
+ * paid it with Stripe, so the booking status follows the ledger.
+ *
+ * @param {string} bookingId
+ * @param {string} paymentIntentId
+ * @returns {Promise<number>} HTTP status
+ */
+export const confirmPayBalance = (bookingId: string, paymentIntentId: string): Promise<number> =>
+  axiosInstance
+    .post(
+      `/api/bookings/${encodeURIComponent(bookingId)}/confirm-pay-balance`,
+      { paymentIntentId },
+      { withCredentials: true }
+    )
+    .then((res) => res.status)

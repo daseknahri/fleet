@@ -36,7 +36,7 @@ import Quote from '../models/Quote'
 import ContractSnapshot from '../models/ContractSnapshot'
 import ContractInspection from '../models/ContractInspection'
 import AgentSettlement from '../models/AgentSettlement'
-import { postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
+import { getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
@@ -1103,6 +1103,459 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
       } catch (refundError) {
         logger.error('[booking.confirmPaymentIntent] Failed to refund payment after finalisation failure', refundError)
         res.status(500).send('Booking finalisation failed. Payment refund requires support review.')
+        return
+      }
+    }
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C02 — create a Stripe PaymentIntent for the outstanding
+ * balance of a driver-owned booking, so the customer can pay the
+ * balance online instead of at the counter only.
+ *
+ * Discipline (mirrors the checkout / confirmPaymentIntent shape):
+ * - the amount is priced server-side from getContractReceivable
+ *   (rent + approved charges + VAT, minus posted rent), converted
+ *   to the snapshot payment currency at the snapshot FX rate;
+ * - an open intent for the same balance is reused (stored id on
+ *   the booking), so a double-click opens exactly one intent;
+ * - a pay-later hold whose window already passed refuses 410 —
+ *   the hold is dead and the sweeper will void it, so no intent
+ *   is opened against it.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const createPayBalanceIntent = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid booking id')
+      return
+    }
+    const booking = await Booking.findById(id)
+    if (!booking) {
+      res.sendStatus(404)
+      return
+    }
+    // Customer-facing: only the driver may pay their own balance.
+    // Staff record payments through POST /api/rental-payments.
+    if (String(booking.driver) !== req.user?._id) {
+      res.status(403).send('Forbidden: only the booking driver can pay its balance')
+      return
+    }
+    if (booking.deletedAt) {
+      res.sendStatus(404)
+      return
+    }
+    if ([bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled].includes(booking.status)) {
+      res.status(409).send('Booking is not awaiting payment')
+      return
+    }
+    if (booking.expireAt && new Date(booking.expireAt) <= new Date()) {
+      res.status(410).send('Booking hold expired; the payment can no longer be taken online')
+      return
+    }
+    const receivable = await getContractReceivable(booking)
+    if (receivable.outstandingBalance <= 0) {
+      res.status(409).send('No outstanding balance on this booking')
+      return
+    }
+    const snapshot = booking.financialSnapshot
+    const hasRealSnapshot = !!snapshot && typeof snapshot.rentalTotal === 'number'
+    if (!hasRealSnapshot) {
+      res.status(409).send('Booking has no payment snapshot; payment is at the counter only')
+      return
+    }
+    const paymentCurrency = (snapshot.paymentCurrency || snapshot.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+    const fxRate = snapshot.fxRate && snapshot.fxRate > 0
+      ? snapshot.fxRate
+      : (snapshot.amountDueNow > 0 ? snapshot.amountDueNowInPaymentCurrency / snapshot.amountDueNow : 1)
+    const amountInPaymentCurrency = Number((receivable.outstandingBalance * fxRate).toFixed(2))
+    if (amountInPaymentCurrency <= 0) {
+      res.status(409).send('No outstanding balance on this booking')
+      return
+    }
+    const expectedMinor = toMinorUnits(amountInPaymentCurrency, paymentCurrency)
+    // Idempotent re-create: an open intent for the same balance is
+    // returned as-is (its client_secret still completes the same
+    // payment); a succeeded / cancelled / mismatched one is not
+    // reused — a fresh intent is opened below.
+    if (booking.payBalancePaymentIntentId) {
+      try {
+        const existing = await stripeAPI.paymentIntents.retrieve(booking.payBalancePaymentIntentId)
+        const reusable = ['requires_payment_method', 'requires_confirmation', 'requires_action', 'processing'].includes(existing.status)
+          && existing.currency.toUpperCase() === paymentCurrency
+          && existing.amount === expectedMinor
+          && existing.metadata?.bookingId === booking._id.toString()
+        if (reusable && existing.client_secret) {
+          res.json({
+            clientSecret: existing.client_secret,
+            paymentIntentId: existing.id,
+            amount: amountInPaymentCurrency,
+            currency: paymentCurrency,
+          })
+          return
+        }
+      } catch (err) {
+        logger.error('[booking.createPayBalanceIntent] Could not retrieve stored pay-balance intent, opening a new one', err)
+      }
+    }
+    const driver = await User.findById(booking.driver)
+    if (!driver) {
+      res.status(404).send('Driver not found')
+      return
+    }
+    let customerId = booking.customerId
+    if (!customerId) {
+      const customers = await stripeAPI.customers.list({ email: driver.email })
+      const customer = customers.data[0] || await stripeAPI.customers.create({ email: driver.email, name: driver.fullName })
+      customerId = customer.id
+      booking.customerId = customer.id
+      driver.customerId = customer.id
+      await driver.save()
+    }
+    const description = bookcarsHelper.truncateString(`${env.WEBSITE_NAME} - balance for booking ${booking.reference || booking._id.toString()}`, 500)
+    const intent = await stripeAPI.paymentIntents.create({
+      amount: expectedMinor,
+      currency: paymentCurrency.toLowerCase(),
+      receipt_email: driver.email,
+      description,
+      customer: customerId,
+      metadata: { bookingId: booking._id.toString(), kind: 'pay-balance' },
+      automatic_payment_methods: { enabled: true, allow_redirects: 'never' },
+    })
+    booking.payBalancePaymentIntentId = intent.id
+    await booking.save()
+    res.json({
+      clientSecret: intent.client_secret,
+      paymentIntentId: intent.id,
+      amount: amountInPaymentCurrency,
+      currency: paymentCurrency,
+    })
+  } catch (err) {
+    logger.error(`[booking.createPayBalanceIntent] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C02 — confirm a pay-balance PaymentIntent: verify the intent
+ * against the provider (the confirmPaymentIntent discipline — a
+ * succeeded intent that disagrees with the booking is refunded,
+ * never kept), post the money to the ledger as a provider payment,
+ * and refresh the booking payment status (Pending pay-later hold
+ * -> Paid with its hold window cleared, so a hold paid online
+ * before `expireAt` does not expire; Deposit -> PaidInFull).
+ * The posted leg links to the booking invoice (the receipt) via
+ * the ledger, exactly as a staff-posted payment does.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const confirmPayBalance = async (req: Request, res: Response) => {
+  let verifiedPaymentIntentId: string | undefined
+  try {
+    const { id } = req.params
+    const { paymentIntentId } = req.body as { paymentIntentId?: string }
+    if (!mongoose.isValidObjectId(id) || typeof paymentIntentId !== 'string' || !paymentIntentId.startsWith('pi_')) {
+      res.status(400).send('Invalid payment confirmation')
+      return
+    }
+    const booking = await Booking.findById(id)
+    if (!booking) {
+      // Orphan: the money was taken for a booking that is gone —
+      // refund a succeeded intent before answering (same shape as
+      // confirmPaymentIntent).
+      const orphanIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+      if (orphanIntent.status === 'succeeded' && orphanIntent.metadata.bookingId === id) {
+        verifiedPaymentIntentId = orphanIntent.id
+        const orphanRefund = await refundSucceededIntent(stripeAPI, orphanIntent.id, `orphan-pay-balance-${orphanIntent.id}`)
+        if (orphanRefund === 'refunded') {
+          res.status(410).send('Booking expired; the payment was refunded')
+          return
+        }
+        res.status(500).send('Booking expired. Payment refund requires support review.')
+        return
+      }
+      res.sendStatus(404)
+      return
+    }
+    if (String(booking.driver) !== req.user?._id) {
+      res.status(403).send('Forbidden: only the booking driver can pay its balance')
+      return
+    }
+    if (booking.deletedAt) {
+      res.sendStatus(404)
+      return
+    }
+    // Replay-safe: the same intent already posted (a retried
+    // confirm after a dropped response) answers 200 with the
+    // posted leg instead of posting twice.
+    const alreadyPosted = await RentalPayment.findOne({
+      booking: booking._id,
+      providerReference: paymentIntentId,
+      status: bookcarsTypes.RentalPaymentStatus.Posted,
+    }).lean()
+    if (alreadyPosted) {
+      const refresh = await refreshBookingPaymentStatus(booking._id)
+      res.json({ payment: alreadyPosted, statusRefresh: refresh })
+      return
+    }
+    if (booking.expireAt && new Date(booking.expireAt) <= new Date()) {
+      const expiredIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+      if (expiredIntent.status === 'succeeded') {
+        verifiedPaymentIntentId = expiredIntent.id
+        await stripeAPI.refunds.create(
+          { payment_intent: expiredIntent.id },
+          { idempotencyKey: `expired-pay-balance-${expiredIntent.id}` },
+        )
+        res.status(410).send('Booking hold expired; the payment was refunded')
+        return
+      }
+      res.status(410).send('Booking hold expired; the payment can no longer be taken online')
+      return
+    }
+    const snapshot = booking.financialSnapshot
+    const hasRealSnapshot = !!snapshot && typeof snapshot.rentalTotal === 'number'
+    if (!hasRealSnapshot || booking.payBalancePaymentIntentId !== paymentIntentId) {
+      // Unlinked intent: a succeeded one took money that is not
+      // this booking’s pay-balance intent — refund it before
+      // the 409 (confirmPaymentIntent discipline).
+      try {
+        const unlinkedIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+        if (unlinkedIntent.status === 'succeeded') {
+          try {
+            await stripeAPI.refunds.create(
+              { payment_intent: unlinkedIntent.id },
+              { idempotencyKey: `refund-${unlinkedIntent.id}-pay-balance-mismatch` },
+            )
+          } catch (refundError) {
+            logger.error('[booking.confirmPayBalance] Failed to refund unlinked payment intent', refundError)
+            res.status(500).send('Payment intent is not linked to this booking. Payment refund requires support review.')
+            return
+          }
+          res.status(409).send('Payment intent is not linked to this booking; the payment was refunded. Support review is required.')
+          return
+        }
+      } catch (err) {
+        logger.error(`[booking.confirmPayBalance] Could not retrieve unlinked payment intent ${paymentIntentId}`, err)
+      }
+      res.status(409).send('Payment intent is not linked to this booking')
+      return
+    }
+    const receivable = await getContractReceivable(booking)
+    if (receivable.outstandingBalance <= 0) {
+      res.status(409).send('No outstanding balance on this booking')
+      return
+    }
+    const paymentCurrency = (snapshot.paymentCurrency || snapshot.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+    const fxRate = snapshot.fxRate && snapshot.fxRate > 0
+      ? snapshot.fxRate
+      : (snapshot.amountDueNow > 0 ? snapshot.amountDueNowInPaymentCurrency / snapshot.amountDueNow : 1)
+    const amountInPaymentCurrency = Number((receivable.outstandingBalance * fxRate).toFixed(2))
+    const paymentIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (paymentIntent.status !== 'succeeded'
+      || paymentIntent.metadata.bookingId !== booking._id.toString()
+      || paymentIntent.metadata.kind !== 'pay-balance'
+      || paymentIntent.currency.toUpperCase() !== paymentCurrency
+      || paymentIntent.amount_received !== toMinorUnits(amountInPaymentCurrency, paymentCurrency)) {
+      // A succeeded intent that disagrees with the booking is
+      // refunded, never kept (confirmPaymentIntent discipline).
+      if (paymentIntent.status === 'succeeded') {
+        try {
+          await stripeAPI.refunds.create(
+            { payment_intent: paymentIntent.id },
+            { idempotencyKey: `refund-${paymentIntent.id}-pay-balance-mismatch` },
+          )
+          logger.error(`[booking.confirmPayBalance] Payment verification failed for booking ${booking._id}: expected ${amountInPaymentCurrency} ${paymentCurrency}, got ${paymentIntent.amount_received} ${paymentIntent.currency}; payment refunded`)
+          res.status(409).send('Payment verification failed; the payment was refunded. Support review is required.')
+          return
+        } catch (refundError) {
+          logger.error('[booking.confirmPayBalance] Failed to refund payment after verification mismatch', refundError)
+          res.status(500).send('Payment verification failed. Payment refund requires support review.')
+          return
+        }
+      }
+      res.status(400).send('Payment verification failed')
+      return
+    }
+    verifiedPaymentIntentId = paymentIntent.id
+    // R8-01 (D1) — the refund-state gate, shared with the checkout
+    // confirm path: a dashboard refund while the intent was open
+    // must never post into a paid booking.
+    let refundState: ChargeRefundState
+    try {
+      refundState = await getChargeRefundState(stripeAPI, paymentIntent)
+    } catch (err) {
+      logger.error('[booking.confirmPayBalance] Failed to read charge refund state', err)
+      res.status(503).send('Payment provider unavailable; support review is required')
+      return
+    }
+    if (refundState === 'full') {
+      res.status(409).send('Payment was already refunded; the balance was not paid. Support review is required.')
+      return
+    }
+    if (refundState === 'partial') {
+      const remainder = await refundSucceededIntent(stripeAPI, paymentIntent.id)
+      if (remainder === 'refunded') {
+        res.status(409).send('Payment was partially refunded; the remaining balance was refunded. Support review is required.')
+        return
+      }
+      if (remainder === 'failed') {
+        res.status(500).send('Payment was partially refunded. Payment refund requires support review.')
+        return
+      }
+      res.status(409).send('Payment was partially refunded; the remaining balance refund requires support review.')
+      return
+    }
+    // Post the money: the rent leg first (capped by the remaining
+    // rent allowance); a remainder is an approved charge the
+    // customer is settling, posted as Charge when the Charge cap
+    // allows it. A remainder that fits neither cap cannot be
+    // posted honestly — refund the intent instead of keeping money
+    // the ledger cannot record.
+    const baseCurrency = receivable.currency.toUpperCase()
+    const rentRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Rent)).remaining
+    const rentLeg = Math.min(receivable.outstandingBalance, rentRemaining)
+    const chargeLeg = Number((receivable.outstandingBalance - rentLeg).toFixed(2))
+    if (chargeLeg > 0) {
+      const chargeRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge)).remaining
+      if (chargeLeg > chargeRemaining) {
+        const unpostable = await refundSucceededIntent(stripeAPI, paymentIntent.id)
+        if (unpostable === 'refunded') {
+          res.status(409).send('Balance includes charges that must be settled at the counter; the payment was refunded. Support review is required.')
+          return
+        }
+        res.status(500).send('Balance includes charges that must be settled at the counter. Payment refund requires support review.')
+        return
+      }
+    }
+    // Settled legs mirror the checkout finalisation split (R6-25):
+    // a lone leg takes the FULL provider total, so no cent is lost
+    // to rounding; two legs split it with the remainder on Charge.
+    const settledRentAmount = rentLeg > 0
+      ? (chargeLeg > 0 ? Number((rentLeg * fxRate).toFixed(2)) : amountInPaymentCurrency)
+      : 0
+    const settledChargeAmount = chargeLeg > 0
+      ? Number((amountInPaymentCurrency - settledRentAmount).toFixed(2))
+      : 0
+    const posted: unknown[] = []
+    try {
+      if (rentLeg > 0) {
+        posted.push(await postProviderPayment({
+          bookingId: booking._id.toString(),
+          date: new Date(),
+          amount: rentLeg,
+          currency: baseCurrency,
+          provider: 'stripe',
+          providerReference: paymentIntent.id,
+          actorId: booking.driver?.toString(),
+          note: 'Online balance payment',
+          idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-rent`,
+          purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+          settledAmount: settledRentAmount,
+          settledCurrency: paymentCurrency,
+          fxRate,
+          fxSource: snapshot.fxSource,
+          fxAt: snapshot.fxAt,
+        }))
+      }
+      if (chargeLeg > 0) {
+        posted.push(await postProviderPayment({
+          bookingId: booking._id.toString(),
+          date: new Date(),
+          amount: chargeLeg,
+          currency: baseCurrency,
+          provider: 'stripe',
+          providerReference: paymentIntent.id,
+          actorId: booking.driver?.toString(),
+          note: 'Online balance payment (approved charge)',
+          idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-charge`,
+          purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+          settledAmount: settledChargeAmount,
+          settledCurrency: paymentCurrency,
+          fxRate,
+          fxSource: snapshot.fxSource,
+          fxAt: snapshot.fxAt,
+        }))
+      }
+    } catch (postErr) {
+      // The provider took the money but the ledger refused it:
+      // refund first, then answer (never a bare 400 with the
+      // money kept).
+      logger.error('[booking.confirmPayBalance] Ledger refused the online balance payment', postErr)
+      const postRefund = await refundSucceededIntent(stripeAPI, paymentIntent.id)
+      if (postRefund === 'refunded') {
+        res.status(409).send('Payment could not be recorded; the payment was refunded. Support review is required.')
+        return
+      }
+      res.status(500).send('Payment could not be recorded. Payment refund requires support review.')
+      return
+    }
+    // The booking status follows the ledger (Pending -> Paid with
+    // the hold window cleared, Deposit -> PaidInFull). A conflict
+    // here answers 409 with the posted payment flagged for
+    // reversal (R10-A02 (b) precedent) — the money movement is
+    // real and stays on the ledger, the booking stays unconfirmed.
+    const statusRefresh = await refreshBookingPaymentStatus(booking._id)
+    if (statusRefresh.conflict) {
+      res.status(409).json({ payments: posted, statusRefresh, reversalRequired: true })
+      return
+    }
+    res.json({ payments: posted, statusRefresh })
+  } catch (err) {
+    if (err instanceof BookingConflictError) {
+      if (verifiedPaymentIntentId) {
+        try {
+          const conflictRefund = await refundSucceededIntent(stripeAPI, verifiedPaymentIntentId, `booking-conflict-${verifiedPaymentIntentId}`)
+          if (conflictRefund !== 'refunded') {
+            throw new Error('Payment refund failed after booking conflict')
+          }
+        } catch (refundError) {
+          logger.error('[booking.confirmPayBalance] Failed to refund payment after booking conflict', refundError)
+          res.status(500).send('Booking unavailable. Payment refund requires support review.')
+          return
+        }
+      }
+      res.status(409).send(err.message)
+      return
+    }
+    logger.error(`[booking.confirmPayBalance] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
+    // Finalisation can throw after the provider payment succeeded:
+    // if the booking did post despite the throw, report success;
+    // otherwise refund the succeeded intent first.
+    if (verifiedPaymentIntentId) {
+      try {
+        const paidPayment = await RentalPayment.findOne({
+          providerReference: verifiedPaymentIntentId,
+          status: bookcarsTypes.RentalPaymentStatus.Posted,
+        })
+        if (paidPayment) {
+          const refresh = await refreshBookingPaymentStatus(paidPayment.booking)
+          res.json({ payments: [paidPayment], statusRefresh: refresh })
+          return
+        }
+        const failedIntent = await stripeAPI.paymentIntents.retrieve(verifiedPaymentIntentId)
+        if (failedIntent.status === 'succeeded') {
+          await stripeAPI.refunds.create(
+            { payment_intent: verifiedPaymentIntentId },
+            { idempotencyKey: `refund-${verifiedPaymentIntentId}-pay-balance-mismatch` },
+          )
+          res.status(409).send('Booking payment failed; the payment was refunded. Support review is required.')
+          return
+        }
+      } catch (refundError) {
+        logger.error('[booking.confirmPayBalance] Failed to refund payment after finalisation failure', refundError)
+        res.status(500).send('Booking payment failed. Payment refund requires support review.')
         return
       }
     }

@@ -102,9 +102,9 @@ const driverName = (booking: { driver?: { fullName?: string } | string | null })
   return typeof booking.driver === 'string' ? booking.driver : booking.driver.fullName || '?'
 }
 
-interface AutoEvent {
+export interface AutoEvent {
   templateKey: bookcarsTypes.NotificationTemplateKey
-  kind: 'pickup' | 'return' | 'overdue' | 'expiry' | 'confirmedUnpaid' | 'holdExpiring' | 'paymentDue' | 'missedPickup' | 'overdueEscalate' | 'pendingRefund' | 'staleWorkOrder'
+  kind: 'pickup' | 'return' | 'overdue' | 'expiry' | 'confirmedUnpaid' | 'holdExpiring' | 'paymentDue' | 'missedPickup' | 'overdueEscalate' | 'pendingRefund' | 'staleWorkOrder' | 'chargeApproved' | 'settlement'
   subjectType: string
   subjectId: string
   dedupeKey: string
@@ -214,7 +214,7 @@ const fanoutEvent = async (
 // independently). Email only — the customer gets no in-app/push copy
 // (they are not agency staff). Never throws; skipped when the driver
 // has no email or opted out of email notifications.
-const emailCustomer = async (
+export const emailCustomer = async (
   supplierId: string,
   owner: env.User | undefined,
   driver: unknown,
@@ -361,7 +361,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Draft] },
     deletedAt: null,
     to: { $lt: todayStart },
-  }).populate('car', 'name licensePlate').populate('driver', 'fullName').lean()
+  }).populate('car', 'name licensePlate').populate('driver', 'fullName email language enableEmailNotifications').lean()
   let overdueAmount = 0
   for (const booking of ended) {
     // R8-32 — the pass's `now` is threaded into the receivable so a
@@ -396,7 +396,11 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     })
     const repeatCount = priorOverdueSends + 1
     overdueAmount += receivable.outstandingBalance
-    counts.overdue += await fanoutEvent(supplierId, recipients, owner, {
+    // R10-C03 — the overdue chase reaches the customer too: the
+    // staff fan-out above plus one email to the driver, same
+    // template and same weekly dedupe shape as the paymentDue leg
+    // (own dedupe key, so the legs dedupe independently).
+    const overdueEvent: AutoEvent = {
       templateKey: 'auto.overdue',
       kind: 'overdue',
       subjectType: 'booking',
@@ -414,7 +418,8 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         // only; the template appends it only when present).
         reason: closeReason,
       },
-    })
+    }
+    counts.overdue += await fanoutEvent(supplierId, recipients, owner, overdueEvent) + (await emailCustomer(supplierId, owner, booking.driver, overdueEvent, `overdue-customer:${booking._id}:${isoWeekKey(now)}`) ? 1 : 0)
     // GH-03 — 30+ days overdue escalates to the OWNER ONLY (staff get
     // the weekly repeat above; the owner gets this on top of it, once
     // per week, until resolved).

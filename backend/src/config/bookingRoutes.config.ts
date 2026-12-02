@@ -2,6 +2,10 @@ const routes = {
   create: '/api/create-booking',
   checkout: '/api/checkout',
   confirmPaymentIntent: '/api/confirm-payment-intent',
+  // R10-C02 — customer pay-balance: a Stripe PaymentIntent against
+  // the booking's outstanding balance, confirmed by the driver.
+  createPayBalanceIntent: '/api/bookings/:id/pay-balance-intent',
+  confirmPayBalance: '/api/bookings/:id/confirm-pay-balance',
   update: '/api/update-booking',
   updateStatus: '/api/update-booking-status',
   delete: '/api/delete-bookings',

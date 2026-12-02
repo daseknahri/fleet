@@ -78,6 +78,45 @@ export const reservationStatusOrExpr = (now: Date) => ({
 })
 
 /**
+ * R10-C01 — "car blocked until the return inspection lands": an
+ * Active booking whose scheduled return `to` has passed. A Return
+ * inspection moves the lifecycle to ReturnReview, so lifecycle
+ * Active already implies no return inspection has landed; the two
+ * call sites still exclude a booking that somehow carries one, so
+ * the predicate is exactly "Active + past `to` + no Return
+ * inspection". Same Mongo filter as the overdue list
+ * (bookingController.getOverdueBookings) and the same rule as
+ * isBookingOverdue (contractLifecycle) — one definition, used by
+ * public search and the dashboard fleet counts, so the two
+ * surfaces cannot disagree. A late-return car blocks ANY future
+ * range: its [from, to) window is in the past, so the overlap
+ * check alone never sees it.
+ */
+export const lateReturnBookingFilter = (now: Date) => ({
+  lifecycle: bookcarsTypes.ContractLifecycle.Active,
+  to: { $lt: now },
+  status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
+  deletedAt: null,
+})
+
+/**
+ * R10-C01 — $expr-shaped mirror of lateReturnBookingFilter, for
+ * the search aggregation $lookup pipelines (field-path syntax).
+ * Same legs as reservationStatusOrExpr above, including the
+ * $ifNull deletedAt leg (a bare $eq against null does not match a
+ * missing field on this server).
+ */
+export const lateReturnBookingOrExpr = (now: Date) => ({
+  $and: [
+    { $eq: ['$lifecycle', bookcarsTypes.ContractLifecycle.Active] },
+    { $lt: ['$to', now] },
+    { $ne: ['$status', bookcarsTypes.BookingStatus.Void] },
+    { $ne: ['$status', bookcarsTypes.BookingStatus.Cancelled] },
+    { $eq: [{ $ifNull: ['$deletedAt', null] }, null] },
+  ],
+})
+
+/**
  * R6-20 — past-pickup re-entry guard (shared by confirm, reactivate
  * and restore): a booking whose pickup is before the start of the
  * current Casablanca wall day cannot re-enter as a live rental — the

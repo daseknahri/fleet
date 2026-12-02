@@ -975,6 +975,8 @@ export interface Booking extends Document {
   originalPrice?: number
   sessionId?: string
   paymentIntentId?: string
+  /** R10-C02 — the open pay-balance PaymentIntent id (see the model). */
+  payBalancePaymentIntentId?: string
   customerId?: string
   expireAt?: Date | null
   /** R5-05 - why a Void booking is held for manual review (see the
