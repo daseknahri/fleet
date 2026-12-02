@@ -365,10 +365,77 @@ export const reverse = async (req: Request, res: Response) => {
       return
     }
 
-    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id')
+    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) })
+      .select('_id status direction purpose amount currency supplier booking')
     if (!payment) {
       res.sendStatus(404)
       return
+    }
+
+    // R9-01 — reverse() used to bypass the refund approval gate
+    // entirely: any RecordPayments holder could reverse a Posted
+    // credit of any amount (triggering a real provider refund for
+    // Stripe/PayPal), while create() gates a manual debit at the
+    // 10,000 MAD cumulative threshold and forbids Counter Agents from
+    // recording debits at all. A reversal is the same money-out, so
+    // it goes through the same gate, measured the same way
+    // (getCumulativeRefundTotal + this amount, D2). Only Posted
+    // credits can be reversed (reverseRentalPayment enforces that);
+    // a non-credit or non-Posted row reaches the same gate below and
+    // is refused there by INVALID_REVERSAL.
+    if (payment.direction === bookcarsTypes.RentalPaymentDirection.Credit
+      && payment.status === bookcarsTypes.RentalPaymentStatus.Posted) {
+      // Counter Agents cannot reverse credits outright — mirror the
+      // debit rule in create().
+      if (req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent) {
+        res.status(403).send('Counter agents cannot reverse credit entries')
+        return
+      }
+      const cumulativeRefund = await getCumulativeRefundTotal(payment.booking) + Number(payment.amount || 0)
+      if (approvalRequiredFor(cumulativeRefund)) {
+        const gate = await findLatestApproval(payment.supplier, 'rental-payment', payment._id.toString())
+        if (!gate) {
+          // No gate record yet: open the request so the reversal waits
+          // in /approbations, then refuse (mirror confirm()'s
+          // recovery path — a manual request can be created there).
+          await produceApprovalRequest({
+            supplier: payment.supplier,
+            subjectType: 'rental-payment',
+            subject: payment._id.toString(),
+            amount: cumulativeRefund,
+            currency: payment.currency,
+            requestedBy: user._id,
+            reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} ${payment.purpose || ''} credit on booking ${payment.booking} (cumulative refunds ${cumulativeRefund} ${payment.currency})${note ? `: ${note}` : ''}`,
+          })
+          res.status(409).send('This reversal needs an approval request first — a request has been opened in /approbations')
+          return
+        }
+        if (gate.status === bookcarsTypes.ApprovalDecision.Pending) {
+          res.status(409).send('Reversal approval is pending')
+          return
+        }
+        if (gate.status === bookcarsTypes.ApprovalDecision.Rejected) {
+          res.status(409).send('Reversal approval was rejected')
+          return
+        }
+        // R7-05, mirror confirm(): an Approved-but-insufficient gate
+        // refuses and opens a top-up request for the full cumulative
+        // figure — an approval for a smaller amount cannot be
+        // stretched over this reversal.
+        if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) < cumulativeRefund) {
+          await produceApprovalRequest({
+            supplier: payment.supplier,
+            subjectType: 'rental-payment',
+            subject: payment._id.toString(),
+            amount: cumulativeRefund,
+            currency: payment.currency,
+            requestedBy: user._id,
+            reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${payment.currency}, shortfall ${cumulativeRefund - (gate.amount || 0)} ${payment.currency} against cumulative refunds of ${cumulativeRefund} ${payment.currency}`,
+          })
+          res.status(409).send(`Reversal approval is insufficient: approved for ${gate.amount || 0} ${payment.currency} but the cumulative refund is ${cumulativeRefund} ${payment.currency} — a top-up approval request has been opened.`)
+          return
+        }
+      }
     }
 
     const reversal = await reverseRentalPayment({
@@ -377,6 +444,16 @@ export const reverse = async (req: Request, res: Response) => {
       idempotencyKey,
       note: note || undefined,
     })
+    // R9-01 — the booking's payment status follows the ledger: a
+    // reversal reopens the outstanding balance, so Paid must fall.
+    // Best-effort (same shape as create()): the reversal already
+    // posted, so a refresh failure is logged, not thrown. Linked
+    // invoices are recomputed inside reverseRentalPayment.
+    try {
+      await refreshBookingPaymentStatus(payment.booking)
+    } catch (refreshErr) {
+      logger.error(`[rentalPayment.reverse] Reversal ${reversal._id.toString()} posted but booking payment status could not be refreshed`, refreshErr)
+    }
     await reversal.populate(populatedPaths)
     res.status(201).json(reversal)
   } catch (err) {

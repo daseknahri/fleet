@@ -32,6 +32,11 @@ import ContractSnapshot from '../models/ContractSnapshot'
 import Reminder from '../models/Reminder'
 import ReminderFiring from '../models/ReminderFiring'
 import ReportView from '../models/ReportView'
+import NotificationDelivery from '../models/NotificationDelivery'
+import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
+import Quote from '../models/Quote'
+import MaintenanceCategory from '../models/MaintenanceCategory'
 import * as databaseTTLHelper from './databaseTTLHelper'
 import * as databaseLangHelper from './databaseLangHelper'
 import * as settingController from '../controllers/settingController'
@@ -237,8 +242,17 @@ export const createCollection = async <T>(model: Model<T>, createIndexes: boolea
   }
 
   if (createIndexes) {
-    await model.createIndexes()
-    logger.info(`Indexes created for collection: ${modelName}`)
+    try {
+      await model.createIndexes()
+      logger.info(`Indexes created for collection: ${modelName}`)
+    } catch (err) {
+      // R9-02 — a failed index build (e.g. a unique build against
+      // pre-existing duplicates) used to reject the whole initialize()
+      // and exit the process. Log loudly and continue: the boot-time
+      // unique-index audit below reports the miss, and the process
+      // stays up to serve while it is fixed.
+      logger.error(`Failed to create indexes for collection: ${modelName}:`, err instanceof Error ? err.message : err)
+    }
   }
 }
 
@@ -296,7 +310,74 @@ export const models = defineModels([
   ReminderFiring,
   // GA-PAR-14: registered so initialize() creates its indexes at boot.
   ReportView,
+  // R9-02 (round 9): NotificationDelivery was never registered, so its
+  // UNIQUE dedupe claim index was never built in production and every
+  // auto reminder re-fired on every pass (2,291 rows on 65 duplicated
+  // claim keys). R9-14: the same unregistered-model cause left the
+  // unique indexes of these four siblings unbuilt in production too.
+  NotificationDelivery,
+  MaintenanceExpensePayment,
+  AgencyReturnSettings,
+  Quote,
+  MaintenanceCategory,
 ] as const)
+
+/**
+ * R9-02 — boot-time assertion: every UNIQUE index a registered model
+ * declares must actually exist live. Returns the missing ones (empty
+ * when the boot built everything). A declared unique index that is
+ * missing is a silent exactly-once / idempotency failure — the
+ * NotificationDelivery dedupe index was missing for exactly this
+ * reason — so the caller (initialize) logs each miss loudly. Matching
+ * is by declared index name when one exists, otherwise by key shape.
+ * Models whose collection does not exist yet are skipped: at boot
+ * createCollection() runs first and creates every registered
+ * collection, so a live miss is real.
+ */
+export interface MissingUniqueIndex {
+  model: string
+  collection: string
+  indexName: string
+  key: Record<string, unknown>
+}
+
+export const auditUniqueIndexes = async (): Promise<MissingUniqueIndex[]> => {
+  const missing: MissingUniqueIndex[] = []
+  for (const model of models) {
+    const typed = model as Model<unknown>
+    try {
+      // Mongoose's listCollections() takes no filter argument; filter
+      // client-side on the returned collection names.
+      const collections = await typed.db.listCollections()
+      const exists = collections.some((c) => c.name === typed.collection.name)
+      if (!exists) {
+        continue
+      }
+      const live = await typed.collection.indexes()
+      const declared = typed.schema.indexes()
+      for (const [key, options] of declared) {
+        if (!options || (options as { unique?: boolean }).unique !== true) {
+          continue
+        }
+        const name = (options as { name?: string }).name
+        const found = live.some((idx) => (name
+          ? idx.name === name
+          : JSON.stringify(idx.key) === JSON.stringify(key)))
+        if (!found) {
+          missing.push({
+            model: typed.modelName,
+            collection: typed.collection.name,
+            indexName: name || JSON.stringify(key),
+            key: key as Record<string, unknown>,
+          })
+        }
+      }
+    } catch (err) {
+      logger.error(`[databaseHelper.auditUniqueIndexes] Could not audit indexes for ${typed.modelName}:`, err instanceof Error ? err.message : err)
+    }
+  }
+  return missing
+}
 
 /**
  * Initializes database.
@@ -343,6 +424,21 @@ export const initialize = async (createIndexes: boolean = true): Promise<boolean
       checkAndUpdateTTL(User, USER_EXPIRE_AT_INDEX_NAME, env.USER_EXPIRE_AT),
       checkAndUpdateTTL(Token, TOKEN_EXPIRE_AT_INDEX_NAME, env.TOKEN_EXPIRE_AT),
     ])
+
+    //
+    // R9-02 — boot-time assertion: every declared unique index must
+    // exist live. A miss is logged loudly (and never throws boot):
+    // the dedupe / idempotency indexes are load-bearing, and a miss
+    // here is the earliest possible signal.
+    //
+    try {
+      const missingUnique = await auditUniqueIndexes()
+      for (const miss of missingUnique) {
+        logger.error(`[databaseHelper] MISSING UNIQUE INDEX: model ${miss.model} collection ${miss.collection} index ${miss.indexName} — declared unique index does not exist in the database`)
+      }
+    } catch (auditErr) {
+      logger.error('[databaseHelper] Unique-index audit failed:', auditErr instanceof Error ? auditErr.message : auditErr)
+    }
 
     //
     // Initialize collections

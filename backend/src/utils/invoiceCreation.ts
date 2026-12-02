@@ -272,12 +272,27 @@ export const ensureDraftInvoice = async (booking: BookingLike | null | undefined
  * there is no Draft-delete route, and issuing it would consume a
  * fiscal number for a rental that never happened. Never throws into
  * the hold-exit path: a failure is logged and the exit stands.
+ * R9-04 — the void is stamped like voidInvoice (voidedAt / voidedBy /
+ * voidReason), so a voided Draft is distinguishable from an
+ * Issued-then-voided invoice and the cleanup is auditable. The caller
+ * may pass the actor and a reason; the defaults name the R8-41
+ * hold-exit path.
  */
-export const voidDraftInvoicesForBooking = async (bookingId: string | mongoose.Types.ObjectId): Promise<number> => {
+export const voidDraftInvoicesForBooking = async (
+  bookingId: string | mongoose.Types.ObjectId,
+  opts: { by?: mongoose.Types.ObjectId | string, reason?: string } = {},
+): Promise<number> => {
   try {
     const res = await Invoice.updateMany(
       { booking: bookingId, status: bookcarsTypes.InvoiceStatus.Draft },
-      { $set: { status: bookcarsTypes.InvoiceStatus.Voided } },
+      {
+        $set: {
+          status: bookcarsTypes.InvoiceStatus.Voided,
+          voidedAt: new Date(),
+          ...(opts.by ? { voidedBy: new mongoose.Types.ObjectId(opts.by) } : {}),
+          voidReason: (opts.reason || 'Booking hold expired or booking removed; draft invoice voided before it could be issued.').slice(0, 1000),
+        },
+      },
     )
     return res.modifiedCount ?? 0
   } catch (err) {
