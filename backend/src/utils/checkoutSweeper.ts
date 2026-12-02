@@ -345,6 +345,11 @@ export const reconcileOneVoidBooking = async (
           { $set: { expireAt: now, reconciliationStatus: 'refunded' }, $unset: { holdDetail: '' } },
         )
       })
+      // R9-04 — the refunded booking keeps its Void status and its
+      // expireAt is set to now, so the TTL deletes the booking
+      // itself: void its Draft invoice now, or the TTL orphans it
+      // (issuable, unvoidable). Never throws (the util logs).
+      await voidDraftInvoicesForBooking(booking._id, { reason: 'Booking refunded at reconcile; draft invoice voided before TTL cleanup.' })
     }
     logger.info(`[checkoutSweeper] Booking ${booking._id} reconciled: ${outcome}`)
   } else if (outcome === 'held') {
@@ -469,8 +474,17 @@ export const reconcileOneVoidBooking = async (
     } catch (clearErr) {
       logger.error(`[checkoutSweeper] Hold-stamp clear failed for booking ${booking._id} (not-paid)`, clearErr)
     }
+    // R9-04 — a not-paid Void booking never happened: void its Draft
+    // invoice now, or the TTL deletes the booking and orphans it.
+    // Never throws (the util logs).
+    await voidDraftInvoicesForBooking(booking._id, { reason: 'Booking reconciled not-paid; draft invoice voided before TTL cleanup.' })
+  } else if (outcome === 'no-booking') {
+    // R9-04 — the provider object exists but no booking row matches
+    // it (already TTL-deleted): the booking is gone, so take its
+    // Draft invoice with it instead of leaving an issuable orphan.
+    // Never throws (the util logs).
+    await voidDraftInvoicesForBooking(booking._id, { reason: 'Booking no longer exists at reconcile; orphan draft invoice voided.' })
   }
-  // 'no-booking': no side effect; the TTL owns cleanup.
   return { outcome, detail: outcomeDetail }
 }
 

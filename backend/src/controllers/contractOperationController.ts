@@ -23,6 +23,7 @@ import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { getContractReceivable, syncBookingPaidInFull } from '../utils/contractReceivable'
 import { recomputeInvoicePayment } from '../utils/invoicePayment'
+import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/invoiceCreation'
 import { postedStatusOr } from '../utils/postedStatus'
 import { LedgerError, getRecordedPurposeTotal, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions } from '../utils/ledger'
 import * as helper from '../utils/helper'
@@ -107,14 +108,37 @@ const safeContractFilename = (filename: string) => filename === path.basename(fi
  * receivable (overpaidAmount). Mutates the booking in place; the caller
  * saves it inside the same transaction.
  */
+/**
+ * R9-03 — pure predicate for the early-return re-price: the return
+ * re-prices exactly when applyEarlyReturnAdjustment would adjust.
+ * Kept in lockstep with it (same conditions, no mutation) so the
+ * Issued-invoice guard in runInspection answers the same question
+ * the adjustment would — a guard that fires when no re-price would
+ * happen (or misses one that would) is worse than no guard.
+ */
+const earlyReturnWouldReprice = (
+  booking: env.Booking,
+  occurredAt: Date,
+): boolean => {
+  const scheduledTo = new Date(booking.to)
+  if (Number.isNaN(scheduledTo.getTime()) || occurredAt.getTime() >= scheduledTo.getTime() || occurredAt.getTime() < new Date(booking.from).getTime()) {
+    return false
+  }
+  const snapshot = booking.financialSnapshot
+  const hasRealSnapshot = !!snapshot && typeof snapshot.rentalTotal === 'number'
+  const basisTotal = hasRealSnapshot ? Number(snapshot.rentalTotal) : Number(booking.price || 0)
+  const scheduledDays = helper.daysOrZero(booking.from, booking.to)
+  const actualDays = Math.max(1, helper.daysOrZero(booking.from, occurredAt))
+  return scheduledDays >= 1 && actualDays >= 1 && actualDays < scheduledDays && Number.isFinite(basisTotal) && basisTotal >= 0
+}
+
 const applyEarlyReturnAdjustment = (
   booking: env.Booking,
   occurredAt: Date,
   actor?: mongoose.Types.ObjectId,
-): void => {
-  const scheduledTo = new Date(booking.to)
-  if (Number.isNaN(scheduledTo.getTime()) || occurredAt.getTime() >= scheduledTo.getTime() || occurredAt.getTime() < new Date(booking.from).getTime()) {
-    return
+): boolean => {
+  if (!earlyReturnWouldReprice(booking, occurredAt)) {
+    return false
   }
   const snapshot = booking.financialSnapshot
   const hasRealSnapshot = !!snapshot && typeof snapshot.rentalTotal === 'number'
@@ -123,12 +147,10 @@ const applyEarlyReturnAdjustment = (
   const exponent = currencyExponent(currency)
   const scheduledDays = helper.daysOrZero(booking.from, booking.to)
   const actualDays = Math.max(1, helper.daysOrZero(booking.from, occurredAt))
-  if (scheduledDays < 1 || actualDays < 1 || actualDays >= scheduledDays || !Number.isFinite(basisTotal) || basisTotal < 0) {
-    return
-  }
   const basisDailyRate = basisTotal / scheduledDays
   const adjustedRentalTotal = toMinorUnits(basisDailyRate * actualDays, currency) / (10 ** exponent)
   const now = new Date()
+  const scheduledTo = new Date(booking.to)
   booking.earlyReturn = {
     scheduledTo,
     returnedAt: occurredAt,
@@ -150,6 +172,7 @@ const applyEarlyReturnAdjustment = (
   }
   booking.price = adjustedRentalTotal
   booking.to = occurredAt
+  return true
 }
 
 export const list = async (req: Request, res: Response) => {
@@ -369,6 +392,18 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
         if (handover && payload.occurredAt.getTime() < new Date(handover.occurredAt).getTime()) {
           throw new Error('INVALID_INSPECTION')
         }
+        // R9-03 — an early return re-prices the contract, and an
+        // Issued invoice is a fiscal document that never mutates:
+        // refuse the re-price (mirror amend's
+        // AMENDMENT_ISSUED_INVOICE guard) before the inspection is
+        // created — void + reissue is the remedy. A return that
+        // would NOT re-price (on-time / late) is unaffected.
+        if (earlyReturnWouldReprice(booking!, payload.occurredAt)) {
+          const activeInvoice = await findActiveInvoice(booking!._id, booking!.supplier, session)
+          if (activeInvoice && activeInvoice.status === bookcarsTypes.InvoiceStatus.Issued) {
+            throw new Error(`EARLY_RETURN_ISSUED_INVOICE: Return re-price refused because invoice ${activeInvoice.number} is already issued. Void the invoice to re-price.`)
+          }
+        }
       }
       // Slotted photos are also appended to photoFiles so the snapshot /
       // completion logic that reads the legacy flat list is unchanged.
@@ -390,10 +425,38 @@ throw new Error('INVALID_CONTRACT_TRANSITION')
       // Next pass - an early return re-prices the rent from the original
       // snapshot basis and frees the car from the return day (see
       // applyEarlyReturnAdjustment). On-time/late returns do nothing.
+      let earlyReturnRepriced = false
       if (type === bookcarsTypes.InspectionType.Return) {
-        applyEarlyReturnAdjustment(booking!, payload.occurredAt, actor)
+        earlyReturnRepriced = applyEarlyReturnAdjustment(booking!, payload.occurredAt, actor)
       }
       await booking!.save({ session })
+      // R9-03 — the re-price moves the Draft invoice too (same call
+      // amend makes): without it the invoice keeps billing the full
+      // scheduled rent for days never used. Best-effort: the return
+      // itself already stands, so a refresh failure is logged, not
+      // thrown. Issued invoices never reach here (guarded above).
+      if (earlyReturnRepriced) {
+        try {
+          const activeInvoice = await findActiveInvoice(booking!._id, booking!.supplier, session)
+          if (activeInvoice && activeInvoice.status === bookcarsTypes.InvoiceStatus.Draft) {
+            const invoiceDoc = await Invoice.findById(activeInvoice._id).session(session)
+            if (invoiceDoc) {
+              await refreshDraftInvoiceAfterAmendment(
+                invoiceDoc,
+                Number(booking!.price || 0),
+                async ({ subtotal, taxAmount, total }) => {
+                  invoiceDoc.subtotal = subtotal
+                  invoiceDoc.taxAmount = taxAmount
+                  invoiceDoc.total = total
+                  await invoiceDoc.save({ session })
+                },
+              )
+            }
+          }
+        } catch (refreshErr) {
+          logger.error('[contractOperations.return] Draft invoice could not be refreshed after early-return re-price', refreshErr)
+        }
+      }
       // Wave 2 remainder — 2.2 / GPS option A: the inspection odometer
       // is the freshest km the system has — save it onto the car (max
       // rule: an inspection never lowers a stored reading; a wrong
@@ -456,6 +519,12 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     // R7-27 (BLOCK) — expired document at handover: 409, same as the
     // maintenance block above; the message names the document.
     if (code.startsWith('EXPIRED_DOCUMENT_BLOCKS_HANDOVER')) {
+ res.status(409).send(code); return 
+}
+    // R9-03 — early-return re-price refused while an invoice is
+    // Issued (mirror amend's AMENDMENT_ISSUED_INVOICE): 409, void +
+    // reissue is the remedy.
+    if (code.startsWith('EARLY_RETURN_ISSUED_INVOICE')) {
  res.status(409).send(code); return 
 }
     logger.error(`[contractOperations.${type}]`, err); res.status(400).send(i18n.t('ERROR'))

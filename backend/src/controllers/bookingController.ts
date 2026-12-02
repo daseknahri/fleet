@@ -48,7 +48,7 @@ import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededInten
 import type { ChargeRefundState } from '../utils/providerRefundState'
 import { agencySupplierId, getAgencyContext, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { newSigningNonce, publicOnlineSignature } from '../utils/bookingSigning'
-import { ensureDraftInvoice, voidDraftInvoicesForBooking } from '../utils/invoiceCreation'
+import { ensureDraftInvoice, findActiveInvoice, refreshDraftInvoiceAfterAmendment, voidDraftInvoicesForBooking } from '../utils/invoiceCreation'
 import { expiredDocumentOf } from '../utils/maintenanceSchedule'
 import { deleteOrphanGuest } from '../utils/orphanGuest'
 import { resolveLocationTranslation } from '../utils/locationHelper'
@@ -1954,6 +1954,9 @@ export const update = async (req: Request, res: Response) => {
       } = body.booking
 
       const previousStatus = booking.status
+      // R9-03 — the pre-edit price: a price change on a snapshot-less
+      // booking must move the Draft invoice too (below).
+      const priceBeforeUpdate = Number(booking.price || 0)
 
       // Mongoose hydrates a missing financialSnapshot as {} (truthy), so the
       // lock must only apply when a real snapshot with a rental total exists;
@@ -2290,6 +2293,35 @@ export const update = async (req: Request, res: Response) => {
         }
       } catch (refreshErr) {
         logger.error('[booking.update] booking payment status could not be refreshed', refreshErr)
+      }
+
+      // R9-03 — a price change on a snapshot-less booking moves the
+      // Draft invoice with it (same call amend makes): without it the
+      // invoice keeps billing the old price. Snapshot bookings never
+      // reach here (their price is locked to the snapshot above), and
+      // an Issued invoice never reaches here either (only Drafts are
+      // refreshed). Best-effort: the update itself succeeded.
+      if (!hasRealSnapshot && Number(booking.price) !== priceBeforeUpdate) {
+        try {
+          const activeInvoice = await findActiveInvoice(booking._id, booking.supplier)
+          if (activeInvoice && activeInvoice.status === bookcarsTypes.InvoiceStatus.Draft) {
+            const invoiceDoc = await Invoice.findById(activeInvoice._id)
+            if (invoiceDoc) {
+              await refreshDraftInvoiceAfterAmendment(
+                invoiceDoc,
+                Number(booking.price || 0),
+                async ({ subtotal, taxAmount, total }) => {
+                  invoiceDoc.subtotal = subtotal
+                  invoiceDoc.taxAmount = taxAmount
+                  invoiceDoc.total = total
+                  await invoiceDoc.save()
+                },
+              )
+            }
+          }
+        } catch (invoiceErr) {
+          logger.error('[booking.update] Draft invoice could not be refreshed after price change', invoiceErr)
+        }
       }
 
       res.json(booking)

@@ -136,16 +136,40 @@ export const issue = async (req: Request, res: Response) => {
     if (invoiceBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
 }
+    // R9-04 (D-R9-01) — a Draft invoice whose booking no longer
+    // exists is an orphan: every R8-41 guard above is null-safe and
+    // skips a missing booking entirely, so one ordinary click would
+    // number and bill a rental that does not exist. Refuse before
+    // anything is claimed or counted.
+    if (!invoiceBooking) {
+ res.status(409).send('BOOKING_NOT_FOUND: This invoice belongs to a booking that no longer exists and cannot be issued.'); return 
+}
+    // R9-04 — a Draft invoice on a Cancelled booking bills a rental
+    // that was cancelled (live: 8 such Drafts, incl. fully-refunded
+    // rentals at full price). Same refusal as the Void check above.
+    if (invoiceBooking.status === bookcarsTypes.BookingStatus.Cancelled) {
+ res.status(409).send('CANCELLED_INVOICE: This invoice belongs to a cancelled booking and cannot be issued.'); return 
+}
     // R8-41 (D8) — a Draft invoice on a Void booking that never
     // carried a payment is an abandoned hold, not a fiscal close-out:
     // issuing it would number and bill a rental that never happened.
     // A Void booking that DID carry money keeps the close-out
     // allowance above. "Never carried a payment" means no ledger row
     // and no provider reference on the booking.
+    const paymentCount = await RentalPayment.countDocuments({ booking: invoice.booking })
     if (invoiceBooking?.status === bookcarsTypes.BookingStatus.Void
       && !invoiceBooking.paymentIntentId && !invoiceBooking.paypalOrderId
-      && (await RentalPayment.countDocuments({ booking: invoice.booking })) === 0) {
+      && paymentCount === 0) {
  res.status(409).send('VOID_UNPAID_INVOICE: This invoice belongs to a void booking that never carried a payment and cannot be issued.'); return 
+}
+    // R9-04 — a booking whose money all came back (payments exist,
+    // none Posted) has nothing kept to bill: issuing its Draft would
+    // number a full-price invoice for a fully-refunded rental. A
+    // booking that never carried a payment at all (pay-later, draft
+    // issued before payment) is untouched by this check.
+    if (paymentCount > 0
+      && (await RentalPayment.countDocuments({ booking: invoice.booking, status: bookcarsTypes.RentalPaymentStatus.Posted })) === 0) {
+ res.status(409).send('FULLY_REFUNDED_INVOICE: This invoice belongs to a booking whose payments were all reversed or refunded and cannot be issued.'); return 
 }
     // M7 (Wave 1.4) — the approval request is produced BEFORE the invoice
     // is marked Issued: an above-threshold invoice must never exist
@@ -305,6 +329,33 @@ export const voidInvoice = async (req: Request, res: Response) => {
     res.json(invoice)
   } catch (err) {
  logger.error('[invoice.void]', err); res.status(400).send(i18n.t('ERROR')) 
+}
+}
+
+/**
+ * R9-04 — void a DRAFT invoice (D-R9-04 cleanup path for the 16 live
+ * orphan / Cancelled-booking Drafts, and the route the sweeper's
+ * voidDraftInvoicesForBooking mirrors). A Draft has no number and no
+ * fiscal effect yet, so voiding it is data hygiene, not a fiscal act:
+ * it is stamped like voidInvoice (voidedAt / voidedBy / voidReason)
+ * and keeps its row as a cancelled record. Issued invoices keep the
+ * existing void route; only Drafts reach this one.
+ */
+export const voidDraftInvoice = async (req: Request, res: Response) => {
+  try {
+    const reason = String(req.body?.reason || '').trim()
+    const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Draft || reason.length < 3 || reason.length > 1000) {
+ res.status(400).send('Invalid draft invoice void'); return 
+}
+    invoice.status = bookcarsTypes.InvoiceStatus.Voided
+    invoice.voidedAt = new Date()
+    invoice.voidedBy = req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined
+    invoice.voidReason = reason
+    await invoice.save()
+    res.json(invoice)
+  } catch (err) {
+ logger.error('[invoice.voidDraft]', err); res.status(400).send(i18n.t('ERROR'))
 }
 }
 
