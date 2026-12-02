@@ -261,13 +261,19 @@ div.car-container article div.car-info ul.car-info-list li.gearbox,
 div.car-container article div.car-info ul.car-info-list li.seats,
 div.car-container article div.car-info ul.car-info-list li.doors,
 div.car-container article div.car-info ul.car-info-list li.aircon {
-  width: 60px;
+  /* R9-05 - the chip grows with its label: the fixed 60px box burst on
+     "Air conditioning" on every car card (search + checkout). The row
+     already wraps, so a wide chip drops to the next line instead. */
+  width: auto;
+  min-width: 60px;
+  flex: 0 0 auto;
   margin-bottom: 10px;
-  padding-top: 3px;
+  padding: 3px 8px 0;
   box-shadow: 0 0 0 1px #ddd inset;
   margin-inline-start: 5px;
   border-radius: 5px;
   text-align: center;
+  white-space: nowrap;
 }
 
 div.car-container article div.car-info .accordion {
@@ -368,5 +374,34 @@ div.car-container article div.action {
 
   section.car-list article div.car-info {
     width: 100%;
+  }
+}
+
+/* R9-06 - phone widths: stack the card header so the name gets the full
+   card width and the price sits below it. The model name must never
+   ellipsize away on a narrow screen. */
+@media only screen and (width <=480px) {
+  div.car-container article div.car-info div.car-info-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  div.car-container article div.car-info div.car-info-header div.name {
+    padding: 0;
+    width: 100%;
+  }
+
+  div.car-container article div.price {
+    align-items: flex-start;
+  }
+
+  div.car-container article span.price-days,
+  div.car-container article span.price-day {
+    justify-content: flex-start;
+  }
+
+  div.car-container article span.price-main {
+    font-size: 2em;
   }
 }

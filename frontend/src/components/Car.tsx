@@ -21,6 +21,7 @@ import * as bookcarsHelper from ':bookcars-helper'
 import SafeImage from '@/components/SafeImage'
 import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
+import { buildCheckoutSearch } from '@/utils/checkoutState'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/cars'
 import Badge from '@/components/Badge'
@@ -472,7 +473,10 @@ const Car = ({
                       // R2-A03 - tab-scoped backup of the checkout inputs,
                       // so a refresh on /checkout restores the same car/dates.
                       sessionStorage.setItem('bc-checkout-state', JSON.stringify({ carId: car._id, pickupLocationId: pickupLocation, dropOffLocationId: dropOffLocation, from: from.toISOString(), to: to.toISOString() }))
-                      navigate('/checkout', {
+                      // R9-09 - the checkout URL carries the selection too,
+                      // so a refresh (same tab, new tab, reopened tab)
+                      // restores the booking instead of the dead-end page.
+                      navigate(`/checkout${buildCheckoutSearch({ carId: car._id, pickupLocationId: pickupLocation, dropOffLocationId: dropOffLocation, from, to })}`, {
                         state: {
                           carId: car._id,
                           pickupLocationId: pickupLocation,

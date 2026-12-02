@@ -16,6 +16,7 @@ import { strings as suStrings } from '@/lang/sign-up'
 import { strings } from '@/lang/sign-in'
 import { strings as csStrings } from '@/lang/checkout-status'
 import * as UserService from '@/services/UserService'
+import { parseCheckoutState, buildCheckoutSearch } from '@/utils/checkoutState'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import Error from '@/components/Error'
 import Layout from '@/components/Layout'
@@ -84,15 +85,40 @@ const SignIn = () => {
       if (params.has('from')) {
         const from = params.get('from')
         if (from === 'checkout') {
-          navigate('/checkout', {
-            state: {
-              carId: params.get('c'),
-              pickupLocationId: params.get('p'),
-              dropOffLocationId: params.get('d'),
-              from: new Date(Number(params.get('f'))),
-              to: new Date(Number(params.get('t'))),
-            }
+          // R9-09 - carry the checkout selection in the URL (and refresh
+          // the sessionStorage backup) so a refresh after sign-in restores
+          // the booking instead of the dead-end page.
+          const checkoutState = parseCheckoutState({
+            carId: params.get('c'),
+            pickupLocationId: params.get('p'),
+            dropOffLocationId: params.get('d'),
+            from: new Date(Number(params.get('f'))),
+            to: new Date(Number(params.get('t'))),
           })
+          if (checkoutState) {
+            try {
+              sessionStorage.setItem('bc-checkout-state', JSON.stringify({
+                carId: checkoutState.carId,
+                pickupLocationId: checkoutState.pickupLocationId,
+                dropOffLocationId: checkoutState.dropOffLocationId,
+                from: checkoutState.from.toISOString(),
+                to: checkoutState.to.toISOString(),
+              }))
+            } catch {
+              // Storage unavailable - the URL below still restores it.
+            }
+            navigate(`/checkout${buildCheckoutSearch(checkoutState)}`, {
+              state: {
+                carId: checkoutState.carId,
+                pickupLocationId: checkoutState.pickupLocationId,
+                dropOffLocationId: checkoutState.dropOffLocationId,
+                from: checkoutState.from,
+                to: checkoutState.to,
+              }
+            })
+          } else {
+            navigate('/checkout')
+          }
         } else {
           navigate('/')
         }

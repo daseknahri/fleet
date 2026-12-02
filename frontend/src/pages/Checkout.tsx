@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   OutlinedInput,
   InputLabel,
@@ -43,6 +43,7 @@ import { strings as commonStrings } from '@/lang/common'
 import { strings as csStrings } from '@/lang/cars'
 import { strings } from '@/lang/checkout'
 import * as helper from '@/utils/helper'
+import { resolveCheckoutState, readCheckoutBackup, readCheckoutBackupRaw } from '@/utils/checkoutState'
 import * as UserService from '@/services/UserService'
 import * as CarService from '@/services/CarService'
 import * as LocationService from '@/services/LocationService'
@@ -75,6 +76,7 @@ const stripePromise = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Strip
 
 const Checkout = () => {
   const location = useLocation()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const { reCaptchaLoaded, generateReCaptchaToken } = useRecaptchaContext() as RecaptchaContextType
 
@@ -409,36 +411,16 @@ const Checkout = () => {
     setAuthenticated(_user !== undefined)
     setLanguage(UserService.getLanguage())
 
-    // R2-A03 - resolve the checkout inputs: router state first, then
-    // the sessionStorage backup written by Car.tsx (refresh-proof).
-    const resolved = (() => {
-      const { state } = location
-      if (state?.carId && state?.pickupLocationId && state?.dropOffLocationId && state?.from && state?.to) {
-        return {
-          carId: state.carId,
-          pickupLocationId: state.pickupLocationId,
-          dropOffLocationId: state.dropOffLocationId,
-          from: state.from instanceof Date ? state.from : new Date(state.from),
-          to: state.to instanceof Date ? state.to : new Date(state.to),
-        }
-      }
-      try {
-        const stored = sessionStorage.getItem('bc-checkout-state')
-        if (stored) {
-          const parsed = JSON.parse(stored)
-          if (parsed?.carId && parsed?.pickupLocationId && parsed?.dropOffLocationId && parsed?.from && parsed?.to) {
-            const from = new Date(parsed.from)
-            const to = new Date(parsed.to)
-            if (!Number.isNaN(from.getTime()) && !Number.isNaN(to.getTime())) {
-              return { carId: parsed.carId, pickupLocationId: parsed.pickupLocationId, dropOffLocationId: parsed.dropOffLocationId, from, to }
-            }
-          }
-        }
-      } catch {
-        // Corrupted storage counts as missing - the NoMatch branch below.
-      }
-      return null
-    })()
+    // R9-09 - resolve the checkout inputs: checkout URL first, then
+    // router state, then the sessionStorage backup written by Car.tsx.
+    // The URL leg is what R2-A03 was missing: sessionStorage is
+    // tab-scoped, so a refresh after reopening the tab still landed on
+    // the dead-end page. Same order as the search page.
+    const resolved = resolveCheckoutState({
+      routerState: location.state,
+      searchParams,
+      storageRaw: readCheckoutBackupRaw(),
+    })
     if (!resolved) {
       setNoMatch(true)
       return
@@ -517,9 +499,9 @@ const Checkout = () => {
       // to this same car: a draft from an earlier booking must not leak
       // its option choices into a different car's form.
       try {
-        const storedState = sessionStorage.getItem('bc-checkout-state')
+        const storedState = readCheckoutBackup()
         const draftRaw = sessionStorage.getItem('bc-checkout-form')
-        if (storedState && draftRaw && JSON.parse(storedState).carId === carId) {
+        if (storedState && draftRaw && storedState.carId === carId) {
           const draft = JSON.parse(draftRaw)
           reset({
             ...draft,
@@ -981,32 +963,35 @@ const Checkout = () => {
 
                     {/* Total price */}
 
+                    {/* R9-08 - one row per label/amount pair; the deposit
+                        is a sibling row, never nested inside the price. */}
                     <div className="payment-info">
-                      <div className="payment-info-title">
-                        {
-                          payDeposit ? strings.DEPOSIT : `${strings.PRICE_FOR} ${days} ${days > 1 ? strings.DAYS : strings.DAY}`
-                        }
-                      </div>
-                      <div className="payment-info-price">
-                        {
-                          bookcarsHelper.formatPrice(
-                            payLater ? price : amountDueNow ?? (
-                              payDeposit ? depositPrice : payInFull ? price + depositPrice : price
-                            ),
-                            commonStrings.CURRENCY,
-                            language,
-                          )
-                        }
-                    {depositPrice > 0 && !payDeposit && !payInFull && (
-                      <div className="payment-info">
-                        <div className="payment-info-title">{strings.DEPOSIT_DUE_AT_PICKUP}</div>
+                      <div className="payment-info-row">
+                        <div className="payment-info-title">
+                          {
+                            payDeposit ? strings.DEPOSIT : `${strings.PRICE_FOR} ${days} ${days > 1 ? strings.DAYS : strings.DAY}`
+                          }
+                        </div>
                         <div className="payment-info-price">
-                          {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
+                          {
+                            bookcarsHelper.formatPrice(
+                              payLater ? price : amountDueNow ?? (
+                                payDeposit ? depositPrice : payInFull ? price + depositPrice : price
+                              ),
+                              commonStrings.CURRENCY,
+                              language,
+                            )
+                          }
                         </div>
                       </div>
-                    )}
-
-                      </div>
+                      {depositPrice > 0 && !payDeposit && !payInFull && (
+                        <div className="payment-info-row">
+                          <div className="payment-info-title">{strings.DEPOSIT_DUE_AT_PICKUP}</div>
+                          <div className="payment-info-price">
+                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {(!car.supplier.payLater || !payLater) && (
