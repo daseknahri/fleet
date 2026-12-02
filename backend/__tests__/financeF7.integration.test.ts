@@ -847,7 +847,7 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
   // schedule blocks the car: the 201 must surface the refresh conflict
   // (not hide it), the booking stays Pending, and the retry endpoint
   // confirms it once the schedule is completed.
-  it('surfaces a blocked payment confirmation on the 201 and confirms on retry once the schedule is completed', async () => {
+  it('surfaces a blocked payment confirmation on the 409 and confirms on retry once the schedule is completed', async () => {
     // The schedule is Completed after the restore test: checkout a new
     // pay-later hold first (checkout itself is blocked while overdue).
     const created = await post(ownerToken, '/api/checkout', bookingPayload('2027-01-04T10:00:00.000Z', '2027-01-06T10:00:00.000Z'))
@@ -881,9 +881,12 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
       currency: env.BASE_CURRENCY, method: types.RentalPaymentMethod.Cash,
       purpose: types.RentalPaymentPurpose.Rent, idempotencyKey: key('f02-pay'),
     })
-    expect(payment.status).toBe(201)
+    // R10-A02 (b) - a refresh conflict is a 409 now, not a 201
+    // with a nested flag; the payment posted and is flagged for reversal.
+    expect(payment.status).toBe(409)
     expect(payment.body.statusRefresh?.conflict).toBe(true)
     expect(payment.body.statusRefresh?.conflictReason).toContain('F7 M4 oil service')
+    expect(payment.body.reversalRequired).toBe(true)
     const stillPending = await Booking.findById(retryBookingId).lean()
     expect(stillPending?.status).toBe(types.BookingStatus.Pending)
     expect(stillPending?.expireAt).toBeTruthy()

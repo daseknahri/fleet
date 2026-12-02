@@ -405,3 +405,34 @@ div.car-container article div.action {
     font-size: 2em;
   }
 }
+
+/* R9-61 - reserved periods on the car card. */
+
+.car-container .reserved-periods {
+  margin: 8px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  background: #fafafa;
+}
+
+.car-container .reserved-periods-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.car-container .reserved-periods-help {
+  font-size: 13px;
+  color: #555;
+  margin: 4px 0;
+}
+
+.car-container .reserved-periods-list {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+}
+
+.car-container .reserved-periods-item {
+  font-size: 13px;
+  line-height: 1.6;
+}

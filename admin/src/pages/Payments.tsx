@@ -552,8 +552,28 @@ const Payments = () => {
         setRefreshConflict(null)
       }
     } catch (error) {
-      helper.error(error, helper.getErrorMessage(error, strings.SAVE_ERROR))
-      setFormError(true)
+      // R10-A02 (b) - the payment posted but its confirmation conflicts
+      // (409 with the conflict in the body): the payment stays on the
+      // list for reversal and the blocking banner shows, instead of a
+      // bare save error with the dialog left open.
+      const conflictBody = (error as { response?: { data?: { statusRefresh?: { conflict?: boolean, conflictReason?: string } } } })?.response?.data
+      if (conflictBody?.statusRefresh?.conflict) {
+        const conflictPayment = conflictBody as unknown as bookcarsTypes.RentalPayment
+        setPayments((rows) => [conflictPayment, ...rows])
+        setPaymentsTotal((total) => total + 1)
+        await refreshReceivables()
+        await refreshPendingRefunds()
+        await refreshCollections()
+        setRefundBooking(null)
+        setDialogOpen(false)
+        createKey.current = ''
+        setNotice('')
+        setRefreshConflict({ bookingId: form.booking, reason: conflictBody.statusRefresh.conflictReason || '' })
+        setFormError(false)
+      } else {
+        helper.error(error, helper.getErrorMessage(error, strings.SAVE_ERROR))
+        setFormError(true)
+      }
     } finally {
       setSaving(false)
     }

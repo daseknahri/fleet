@@ -28,6 +28,7 @@ import Badge from '@/components/Badge'
 import Error from '@/components/Error'
 import * as UserService from '@/services/UserService'
 import * as PaymentService from '@/services/PaymentService'
+import * as CarService from '@/services/CarService'
 
 import DoorsIcon from '@/assets/img/car-door.png'
 import DistanceIcon from '@/assets/img/distance-icon.png'
@@ -81,6 +82,10 @@ const Car = ({
   const [conversionFallback, setConversionFallback] = useState(false)
   const [priceError, setPriceError] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
+  // R9-61 - upcoming reserved periods for this car (the list below
+  // the extras). The search dates are picked before the car, so the
+  // card list - not a greyed picker - is the honest surface here.
+  const [reservedPeriods, setReservedPeriods] = useState<bookcarsTypes.CarReservedPeriod[]>([])
 
   const handleRetry = () => {
     // R2-A14 - the option/price fetches live in effects; a retryKey bump
@@ -134,6 +139,24 @@ const Car = ({
 
     fetchDeposit()
   }, [car.deposit, retryKey])
+
+  useEffect(() => {
+    let cancelled = false
+    CarService.getReservedPeriods(car._id)
+      .then((periods) => {
+        if (!cancelled) {
+          setReservedPeriods(periods)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setReservedPeriods([])
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [car._id])
 
   useEffect(() => {
     const init = async () => {
@@ -461,6 +484,20 @@ const Car = ({
           </ul>
           {/* </AccordionDetails>
           </Accordion> */}
+
+          {reservedPeriods.length > 0 && (
+            <div className="reserved-periods">
+              <div className="reserved-periods-title">{strings.RESERVED_PERIODS_TITLE}</div>
+              <p className="reserved-periods-help">{strings.RESERVED_PERIODS_HELP}</p>
+              <ul className="reserved-periods-list">
+                {reservedPeriods.slice(0, 5).map((period) => (
+                  <li key={`${period.from}-${period.to}`} className="reserved-periods-item">
+                    {`${new Date(period.from).toLocaleDateString(language)} - ${new Date(period.to).toLocaleDateString(language)}`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {!hidePrice && (
             <div className="action">

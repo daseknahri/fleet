@@ -17,6 +17,8 @@ interface DateTimePickerProps {
   variant?: TextFieldVariants
   readOnly?: boolean
   showClear?: boolean
+  // R9-61 - grey out reserved days (the caller owns the predicate).
+  shouldDisableDate?: (date: Date) => boolean
   onChange?: (value: Date | null) => void
   onError?: (error: DateTimeValidationError, value: Date | null) => void
 }
@@ -31,6 +33,7 @@ const DateTimePicker = ({
   language,
   readOnly,
   showClear,
+  shouldDisableDate,
   onChange,
   onError
 }: DateTimePickerProps) => {
@@ -78,6 +81,7 @@ const DateTimePicker = ({
         onError={onError}
         minDate={minDate}
         maxDate={maxDate}
+        shouldDisableDate={shouldDisableDate}
         timeSteps={{ hours: 1, minutes: 5 }}
         slotProps={{
           textField: {

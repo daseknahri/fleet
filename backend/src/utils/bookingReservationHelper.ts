@@ -181,6 +181,26 @@ export interface BookingSaveOptions {
    * under one lock). Setting it without holding the lock re-opens the
    * check-then-save race. */
   skipCarLock?: boolean
+  /**
+   * R9-60 - the create-time check also blocks on a live Pending booking
+   * (an admin draft: Pending, Draft lifecycle, no expireAt). The shared
+   * reservation predicate deliberately excludes drafts (O-02: a draft
+   * does not reserve the car), so confirm/update/amend keep ignoring
+   * them - but a NEW reservation must not be created on top of one:
+   * the user saw two overlapping reservations in the table and both
+   * looked live. Only create() sets this flag.
+   */
+  includePendingBookings?: boolean
+  /**
+   * R9-60 - run only the booking-vs-booking overlap leg (skip the car
+   * / downtime / maintenance / expired-document legs). Used by
+   * create(): a staff draft is deliberately creatable over a downtime
+   * window (the a-note design - the maintenance guard engages at
+   * transition, not at create), but it must not be creatable on top
+   * of another live booking. Only the overlap leg belongs at
+   * creation time.
+   */
+  bookingConflictsOnly?: boolean
 }
 
 // R8-14 — exported for restoreBookings' intra-batch overlap check
@@ -285,47 +305,53 @@ export const checkBookingAvailability = async (
   // here broke two previously-passing suites outright (the shared
   // booking.test.ts fixtures model available:false cars) — the pack's
   // own helper-path test only requires Maintenance to refuse.
-  const car = await Car.findById(carId).select('_id operationalStatus deletedAt insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
-  if (!car || car.deletedAt
-    || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
-    || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped) {
-    throw new BookingConflictError()
-  }
-  const downtimeQuery = MaintenanceWorkOrder.findOne({
-    supplier: booking.supplier,
-    car: new mongoose.Types.ObjectId(carId),
-    status: { $in: [bookcarsTypes.WorkOrderStatus.Scheduled, bookcarsTypes.WorkOrderStatus.InProgress] },
-    scheduledStart: { $lt: booking.to },
-    scheduledEnd: { $gt: booking.from },
-  }).select('_id').lean()
-  if (session) {
-    downtimeQuery.session(session)
-  }
-  if (await downtimeQuery) {
-    // GA-PAR-10 / ruling N9: maintenance work-order conflicts are
-    // NEVER bypassed by an overlap exception - no flag overrides this.
-    throw new BookingConflictError()
-  }
-  // F7 / W3 M-4 — an overdue maintenance schedule blocks the
-  // booking outright (same never-bypassed rule as downtime: no
-  // overlap exception applies, whatever the booking dates are).
-  const overdue = await findOverdueSchedule(booking.supplier, carId, session)
-  if (overdue) {
-    throw new OverdueMaintenanceError(overdue.title, overdue.trigger)
-  }
-  // GH-08 — a schedule that becomes due DURING the rental blocks it
-  // too (date or mileage leg), same never-bypassed rule.
-  const dueInWindow = await findDueInWindowSchedule(booking.supplier, carId, new Date(booking.from), new Date(booking.to), session)
-  if (dueInWindow) {
-    throw new DueInWindowMaintenanceError(dueInWindow.title, dueInWindow.trigger)
-  }
-  // R7-27 (BLOCK) — an expired car document blocks the booking
-  // outright (same never-bypassed rule as overdue maintenance: no
-  // overlap exception applies). Checked after the maintenance legs
-  // so an overdue service still reports first.
-  const expiredDoc = expiredDocumentOf(car)
-  if (expiredDoc) {
-    throw new ExpiredDocumentError(expiredDoc.label, expiredDoc.date)
+  // R9-60 - bookingConflictsOnly (create()): only the booking-vs-booking
+  // leg below runs; the car / downtime / maintenance / document legs
+  // stay at transition time (finalize/update/confirm), per the a-note
+  // design - a staff draft is creatable over a downtime window.
+  if (!options.bookingConflictsOnly) {
+    const car = await Car.findById(carId).select('_id operationalStatus deletedAt insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
+    if (!car || car.deletedAt
+      || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
+      || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped) {
+      throw new BookingConflictError()
+    }
+    const downtimeQuery = MaintenanceWorkOrder.findOne({
+      supplier: booking.supplier,
+      car: new mongoose.Types.ObjectId(carId),
+      status: { $in: [bookcarsTypes.WorkOrderStatus.Scheduled, bookcarsTypes.WorkOrderStatus.InProgress] },
+      scheduledStart: { $lt: booking.to },
+      scheduledEnd: { $gt: booking.from },
+    }).select('_id').lean()
+    if (session) {
+      downtimeQuery.session(session)
+    }
+    if (await downtimeQuery) {
+      // GA-PAR-10 / ruling N9: maintenance work-order conflicts are
+      // NEVER bypassed by an overlap exception - no flag overrides this.
+      throw new BookingConflictError()
+    }
+    // F7 / W3 M-4 — an overdue maintenance schedule blocks the
+    // booking outright (same never-bypassed rule as downtime: no
+    // overlap exception applies, whatever the booking dates are).
+    const overdue = await findOverdueSchedule(booking.supplier, carId, session)
+    if (overdue) {
+      throw new OverdueMaintenanceError(overdue.title, overdue.trigger)
+    }
+    // GH-08 — a schedule that becomes due DURING the rental blocks it
+    // too (date or mileage leg), same never-bypassed rule.
+    const dueInWindow = await findDueInWindowSchedule(booking.supplier, carId, new Date(booking.from), new Date(booking.to), session)
+    if (dueInWindow) {
+      throw new DueInWindowMaintenanceError(dueInWindow.title, dueInWindow.trigger)
+    }
+    // R7-27 (BLOCK) — an expired car document blocks the booking
+    // outright (same never-bypassed rule as overdue maintenance: no
+    // overlap exception applies). Checked after the maintenance legs
+    // so an overdue service still reports first.
+    const expiredDoc = expiredDocumentOf(car)
+    if (expiredDoc) {
+      throw new ExpiredDocumentError(expiredDoc.label, expiredDoc.date)
+    }
   }
   const query = Booking.findOne({
     _id: { $nin: bookingIds },
@@ -335,7 +361,11 @@ export const checkBookingAvailability = async (
     // F4 / W1 #4 — strict range: a booking whose pickup is exactly
     // this booking's return (or vice versa) does not overlap.
     from: { $lt: booking.to },
-    to: { $gt: booking.from }, $or: reservationStatusOr(now),
+    to: { $gt: booking.from },
+    // R9-60 - with includePendingBookings, a live Pending booking also
+    // blocks (an admin draft). The shared predicate alone would let a
+    // new draft be created on top of an existing draft.
+    $or: options.includePendingBookings ? [...reservationStatusOr(now), { status: bookcarsTypes.BookingStatus.Pending }] : reservationStatusOr(now),
     // A contract that already ran its course (or was cancelled at the
     // lifecycle level) no longer reserves the car, whatever its payment
     // status still says (GAQ12B1: completed lifecycle + reserved status

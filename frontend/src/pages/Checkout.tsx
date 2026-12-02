@@ -614,6 +614,9 @@ const Checkout = () => {
                       </div>
                     </div>
 
+                    <p className="checkout-help">{strings.RESERVED_MEANING}</p>
+                    <p className="checkout-help">{strings.AFTER_SUBMIT_HELP}</p>
+
                     {!authenticated && (
                       <div className="driver-details">
                         <div className="checkout-info">
@@ -631,6 +634,7 @@ const Checkout = () => {
                               error={!!errors.fullName}
                               autoComplete="name"
                             />
+                            <FormHelperText>{strings.FULL_NAME_HELP}</FormHelperText>
                           </FormControl>
                           <FormControl fullWidth margin="dense">
                             <InputLabel className="required" htmlFor="checkout-email">{commonStrings.EMAIL}</InputLabel>
@@ -704,7 +708,7 @@ const Checkout = () => {
                               language={language}
                             />
                             <FormHelperText error={!!errors.birthDate}>
-                              {(errors.birthDate && errors.birthDate.message) || ''}
+                              {(errors.birthDate && errors.birthDate.message) || strings.BIRTH_DATE_HELP}
                             </FormHelperText>
                           </FormControl>
 
@@ -937,6 +941,8 @@ const Checkout = () => {
                         </FormControl>
                       </div>
                     </div>
+
+                    <p className="checkout-help">{strings.DEPOSIT_HELP}</p>
 
                     {/* Checkout checklist */}
 

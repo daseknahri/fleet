@@ -17,15 +17,24 @@ div.bs-list .booking-grid {
 
 div.bs-list a.cell-supplier {
   display: inline-flex;
+  align-items: center;
+  gap: 6px;
   position: relative;
   vertical-align: middle;
-  width: 60px;
+  width: auto;
   height: 30px;
 }
 
 div.bs-list a.cell-supplier img {
-  max-width: 100%;
-  max-height: 100%;
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+div.bs-list a.cell-supplier .cell-supplier-name {
+  white-space: nowrap;
 }
 
 div.bs-update-status {
@@ -215,4 +224,27 @@ div.bs-list span.booking-date-warning {
     inset: 0;
     overflow-y: auto;
   }
+}
+
+/* R9-63 - lifecycle sub-label next to the status + strong car/dates. */
+
+.booking-status-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.booking-status-cell .lifecycle-label,
+.bs .lifecycle-label {
+  font-size: 11px;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+
+.bs .lifecycle-label {
+  margin-inline-start: 8px;
+}
+
+.booking-detail-value-strong {
+  font-weight: 700;
 }

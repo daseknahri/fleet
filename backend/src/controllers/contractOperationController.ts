@@ -29,7 +29,7 @@ import { LedgerError, getRecordedPurposeTotal, postRentalPayment, refreshBooking
 import * as helper from '../utils/helper'
 import { inspectionTransition, validateInspectionFields } from '../utils/contractLifecycle'
 import { findBlockingScheduleForHandover, findExpiredDocument } from '../utils/maintenanceSchedule'
-import { reservationStatusOr } from '../utils/bookingReservationHelper'
+import { BookingConflictError, checkBookingAvailability, reservationStatusOr } from '../utils/bookingReservationHelper'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { approvalRequiredFor, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import { isSelfApproval } from '../utils/approvalPolicy'
@@ -372,6 +372,15 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
           if (expiredDoc) {
             throw new Error(`EXPIRED_DOCUMENT_BLOCKS_HANDOVER: Expired document "${expiredDoc.label}" (expired ${expiredDoc.date.toISOString().slice(0, 10)}) blocks handover. Renew the document first.`)
           }
+          // R10-A02 - the handover is the last point where the car
+          // physically leaves: re-validate availability against other
+          // reserving bookings (the booking-vs-booking leg checkout
+          // enforces, inside this transaction). The car / maintenance /
+          // document legs are already re-checked above with their own
+          // named gates, so only the overlap leg runs here. A conflict
+          // refuses 409 and the booking stays Draft - a conflicted
+          // draft must never go Active.
+          await checkBookingAvailability(booking!, [booking!._id], { bookingConflictsOnly: true }, session)
         }
       }
       const validated = validateInspectionFields(req.body as bookcarsTypes.CreateContractInspectionPayload, type)
@@ -541,6 +550,12 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     if (code.startsWith('EARLY_RETURN_ISSUED_INVOICE')) {
  res.status(409).send(code); return 
 }
+    // R10-A02 - an availability conflict at handover refuses 409
+    // with the conflict named (the BookingConflictError message),
+    // like checkout and admin create.
+    if (err instanceof BookingConflictError) {
+      res.status(409).send(err.message); return
+    }
     logger.error(`[contractOperations.${type}]`, err); res.status(400).send(i18n.t('ERROR'))
   } finally {
  await session.endSession() 

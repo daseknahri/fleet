@@ -269,3 +269,10 @@ div.checkout .btn-cancel {
     width: 390px;
   }
 }
+
+/* R9-62 - help text under the booking details. */
+.checkout-help {
+  font-size: 13px;
+  color: #555;
+  margin: 4px 0 8px;
+}

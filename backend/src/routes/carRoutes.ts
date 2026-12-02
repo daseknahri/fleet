@@ -44,6 +44,11 @@ routes.route(routeNames.uploadCarImage).post([authJwt.verifyToken, pinAgencySele
 routes.route(routeNames.deleteCarImage).post(authJwt.verifyToken, pinAgencySelector, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageFleet), carController.deleteCarImage)
 routes.route(routeNames.uploadCarDocument).post([authJwt.verifyToken, pinAgencySelector, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageFleet), multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], carController.uploadCarDocument)
 routes.route(routeNames.deleteCarDocument).delete(authJwt.verifyToken, pinAgencySelector, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageFleet), carController.deleteCarDocument)
+// R9-61 - reserved-periods BEFORE getCar: Express matches in
+// registration order and /api/car/:id/:language would otherwise
+// swallow 'reserved-periods' as a language (the endpoint answered
+// 400 in the targeted gate).
+routes.route(routeNames.getCarReservedPeriods).get(authJwt.verifyTokenOptional, carController.getCarReservedPeriods)
 routes.route(routeNames.getCar).get(authJwt.verifyTokenOptional, carController.getCar)
 routes.route(routeNames.getCars).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet), carController.getCars)
 routes.route(routeNames.getBookingCars).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet), carController.getBookingCars)

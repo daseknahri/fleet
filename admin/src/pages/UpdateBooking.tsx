@@ -743,6 +743,7 @@ const UpdateBooking = () => {
           <div className="booking-reference">
             {`${blStrings.REFERENCE} : ${booking.reference || (booking._id || '').slice(-8).toUpperCase()}`}
           </div>
+          <p style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 0' }}>{strings.AFTER_SUBMIT_HELP}</p>
           {booking.overlapException && (
             <div className="overlap-exception-record">
               <span>{strings.OVERLAP_EXCEPTION_RECORDED}</span>
@@ -970,6 +971,7 @@ const UpdateBooking = () => {
               {from && to && from > to && (
                 <Alert severity="warning" sx={{ mt: 1 }}>{blStrings.INVERTED_DATES}</Alert>
               )}
+              <FormHelperText>{strings.DATES_HELP}</FormHelperText>
 
               <FormControl fullWidth margin="dense">
                 <StatusList

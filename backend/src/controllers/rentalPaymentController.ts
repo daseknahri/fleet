@@ -258,6 +258,15 @@ export const create = async (req: Request, res: Response) => {
     if (user.type === bookcarsTypes.UserType.Admin) {
       await logAdminCrossAgencyAccess(req, [payment.supplier.toString()], 'payment:create')
     }
+    // R10-A02 (b) - a posted payment whose refresh reports a conflict
+    // (the car's dates are now taken) is a 409, not a 201 with a nested
+    // flag: the payment already posted (the money movement is real and
+    // stays on the ledger) and is flagged for reversal; the booking
+    // stays unconfirmed. The handover gate (a) is the real block.
+    if (statusRefresh?.conflict) {
+      res.status(409).json({ ...payment.toJSON(), statusRefresh, reversalRequired: true })
+      return
+    }
     res.status(201).json(statusRefresh ? { ...payment.toJSON(), statusRefresh } : payment)
   } catch (err) {
     if (err instanceof LedgerError) {

@@ -15,7 +15,7 @@ import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
-import { BOOKING_RESERVATION_STATUSES, reservationStatusOrExpr } from '../utils/bookingReservationHelper'
+import { BOOKING_RESERVATION_STATUSES, reservationStatusOr, reservationStatusOrExpr } from '../utils/bookingReservationHelper'
 import { deriveFleetStatus, emptyFleetStatusCounts, fleetStatusForList, isFleetStatus } from '../utils/fleetStatus'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { defaultDeposit } from '../utils/depositDefaults'
@@ -2383,6 +2383,60 @@ export const getCar = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[car.getCar] ${i18n.t('ERROR')} ${id}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R9-61 - reserved periods for one car (upcoming only): the date
+ * pickers in the admin create flow and the customer car card show
+ * which ranges are already taken instead of a bare picker. Same
+ * conflict set as the create-time check (reservation predicate +
+ * live Pending drafts), so what the picker shows as reserved is
+ * exactly what a new booking would 409 on. Public read (same as
+ * getCar): only from/to/status/reference, no customer data.
+ * `?exclude=<bookingId>` drops one booking (the row being edited).
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const getCarReservedPeriods = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid car')
+      return
+    }
+    const car = await Car.findOne({ _id: id, deletedAt: null }).select('_id').lean()
+    if (!car) {
+      res.status(404).send('Car not found')
+      return
+    }
+    const now = new Date()
+    const exclude = typeof req.query.exclude === 'string' && mongoose.isValidObjectId(req.query.exclude)
+      ? new mongoose.Types.ObjectId(req.query.exclude)
+      : null
+    const periods = await Booking.find({
+      ...(exclude ? { _id: { $ne: exclude } } : {}),
+      car: new mongoose.Types.ObjectId(id),
+      deletedAt: null,
+      to: { $gte: now },
+      $or: [...reservationStatusOr(now), { status: bookcarsTypes.BookingStatus.Pending }],
+      lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled] },
+    }).select('from to status reference').sort({ from: 1 }).limit(50).lean()
+    res.json({
+      periods: periods.map((period) => ({
+        from: period.from,
+        to: period.to,
+        status: period.status,
+        reference: period.reference,
+      })),
+    })
+  } catch (err) {
+    logger.error(`[car.getCarReservedPeriods] ${i18n.t('ERROR')} ${req.params.id}`, err)
     res.status(400).send(i18n.t('ERROR'))
   }
 }

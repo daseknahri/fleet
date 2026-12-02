@@ -316,24 +316,46 @@ export const create = async (req: Request, res: Response) => {
     // (e.g. a blockOnPay=false car), no record is stamped — an exception
     // that excepts nothing would be audit noise.
     let overlapConflictingBookingId: string | undefined
-    // O-02 — an admin draft does not reserve the car (Pending, no
-    // expireAt, Draft lifecycle), so the save below skips the
-    // availability check entirely and a gated exception would never be
-    // stamped. When an exception reason was supplied, run the check
-    // explicitly to discover the conflicting booking; maintenance
-    // conflicts still throw here (never excepted).
+    // O-02 - an admin draft does not reserve the car (Pending, no
+    // expireAt, Draft lifecycle). When an exception reason was supplied,
+    // run the FULL check explicitly first: the save below only runs the
+    // booking-vs-booking leg (R9-60), so only this check discovers a
+    // maintenance conflict (never excepted) for the exception stamp.
     if (overlapGate.reason) {
       await checkBookingAvailability(booking, [booking._id], {
         allowOverlapException: true,
         onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
       })
     }
-    // GH-15 / R3-04 — the reference is allocated inside
+    // R9-60 - the save below used to skip the availability check
+    // entirely for drafts, so two overlapping reservations could be
+    // created for the same car and both showed live in the table.
+    // The booking-vs-booking check now runs on EVERY create (and
+    // also blocks on a live Pending draft, which the shared predicate
+    // otherwise ignores), so a conflicting create 409s here instead
+    // of surfacing later at confirm time. Only the overlap leg runs
+    // at create: the car / downtime / maintenance / document legs
+    // stay at transition time, per the a-note design. The check and
+    // the save run under one per-car lock (the checkout TOCTOU
+    // pattern), so two overlapping creates fired at once serialise:
+    // exactly one wins. A gated exception still bypasses
+    // booking-vs-booking conflicts only and is stamped below when a
+    // conflict was actually found.
+    // GH-15 / R3-04 - the reference is allocated inside
     // saveBookingWithAvailability, after its internal re-check, so a
     // refused create burns no number (a save-time failure still can).
-    await saveBookingWithAvailability(booking, {
-      allowOverlapException: !!overlapGate.reason,
-      onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
+    await withCarLock([carId], async () => {
+      await checkBookingAvailability(booking, [booking._id], {
+        allowOverlapException: !!overlapGate.reason,
+        includePendingBookings: true,
+        bookingConflictsOnly: true,
+        onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
+      })
+      await saveBookingWithAvailability(booking, {
+        skipCarLock: true,
+        allowOverlapException: !!overlapGate.reason,
+        onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
+      })
     })
     if (overlapGate.reason && overlapConflictingBookingId) {
       booking.overlapException = {

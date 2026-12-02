@@ -220,7 +220,7 @@ describe('GA-P0-EVIDENCE-AVAILABILITY-01 - maintenance downtime blocks availabil
 
   it('(a-note) a non-reserving pending booking over the same window is created but holds no car', async () => {
     const res = await tryStaffBooking(W_OVERLAP.from, W_OVERLAP.to, bookcarsTypes.BookingStatus.Pending)
-    record('a-note-pending-not-reserving', { status: res.status, booking: res.body?._id, bookingStatus: res.body?.status, note: 'Pending is not a reserving status, so the guard does not engage at create; the same guard re-runs when a booking transitions into a reserving status (finalize/update/updateStatus), so the block cannot be bypassed through this path.' })
+    record('a-note-pending-not-reserving', { status: res.status, booking: res.body?._id, bookingStatus: res.body?.status, note: 'Pending is not a reserving status, so the maintenance guard does not engage at create (R9-60: the booking-vs-booking guard does engage at create now - a second staff create over this window would 409, but a checkout still ignores the draft); the same guard re-runs when a booking transitions into a reserving status (finalize/update/updateStatus), so the block cannot be bypassed through this path.' })
     expect(res.status).toBe(200)
     expect(res.body.status).toBe(bookcarsTypes.BookingStatus.Pending)
     ids.bookings.push(new mongoose.Types.ObjectId(res.body._id))

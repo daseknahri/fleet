@@ -1585,6 +1585,18 @@ export interface DateBasedPrice {
   dailyPrice: number | string
 }
 
+/**
+ * R9-61 - one reserved period of a car, as returned by
+ * GET /api/car/:id/reserved-periods: what the date pickers show as
+ * already taken. Dates arrive as ISO strings over JSON.
+ */
+export interface CarReservedPeriod {
+  from: string
+  to: string
+  status: BookingStatus
+  reference?: string
+}
+
 export interface Car {
   _id: string
   name: string
