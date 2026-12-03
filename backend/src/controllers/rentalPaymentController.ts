@@ -22,6 +22,7 @@ import { METRIC_DICTIONARY_VERSION } from './reportController'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
+import { emailDriver } from '../utils/driverEmail'
 
 const getScope = (req: Request): Record<string, unknown> => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
@@ -252,6 +253,24 @@ export const create = async (req: Request, res: Response) => {
       }
     }
     await payment.populate(populatedPaths)
+    // R10-C04 — a posted collection gets a receipt email to the
+    // driver. Best-effort (emailDriver never throws): the payment
+    // already posted. Pending (gated) entries get their receipt
+    // on confirm, not here; debits are money-out, not receipts.
+    if (!pendingEntry && direction === bookcarsTypes.RentalPaymentDirection.Credit) {
+      const receiptBooking = payment.booking as unknown as { reference?: string, car?: { name?: string } } | undefined
+      await emailDriver({
+        bookingId: payload.booking,
+        templateKey: 'payment.receipt',
+        vars: {
+          amount: Number(payment.amount || 0),
+          currency: payment.currency,
+          method: payment.method || '',
+          reference: receiptBooking?.reference || '',
+          car: receiptBooking?.car?.name || '',
+        },
+      })
+    }
     // Wave 2.11 â€” a platform admin posts against a single resource
     // (the booking): audit with the payment's agency. Only when no
     // selector was sent â€” the middleware already logged selector calls.
@@ -464,6 +483,25 @@ export const reverse = async (req: Request, res: Response) => {
       logger.error(`[rentalPayment.reverse] Reversal ${reversal._id.toString()} posted but booking payment status could not be refreshed`, refreshErr)
     }
     await reversal.populate(populatedPaths)
+    // R10-C04 — a reversed credit is money back to the customer:
+    // the refund notice goes to the driver. Best-effort, after
+    // the reversal is recorded. Reversed debits (adjustment
+    // corrections) get none.
+    if (payment.direction === bookcarsTypes.RentalPaymentDirection.Credit) {
+      const reversalBooking = reversal.booking as unknown as { reference?: string, car?: { name?: string } } | undefined
+      await emailDriver({
+        bookingId: payment.booking,
+        templateKey: 'payment.refundNotice',
+        vars: {
+          amount: Number(payment.amount || 0),
+          currency: payment.currency,
+          method: reversal.method || '',
+          reference: reversalBooking?.reference || '',
+          car: reversalBooking?.car?.name || '',
+          note: note || '',
+        },
+      })
+    }
     res.status(201).json(reversal)
   } catch (err) {
     if (err instanceof LedgerError) {

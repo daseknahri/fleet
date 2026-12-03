@@ -93,6 +93,7 @@ const Checkout = () => {
   const [emailInfo, setEmailInfo] = useState(true)
   const [phoneInfo, setPhoneInfo] = useState(true)
   const [price, setPrice] = useState(0)
+  const [oneWayFee, setOneWayFee] = useState(0)
   const [depositPrice, setDepositPrice] = useState(0)
   const [amountDueNow, setAmountDueNow] = useState<number>()
   const [success, setSuccess] = useState(false)
@@ -477,13 +478,15 @@ const Checkout = () => {
 
       const priceChangeRate = _car.supplier.priceChangeRate || 0
       const _price = await PaymentService.convertPrice(bookcarsHelper.calculateTotalPrice(_car, _from, _to, priceChangeRate))
+      const _oneWayFee = _car.oneWayFee ? await PaymentService.convertPrice(_car.oneWayFee) : 0
       let _depositPrice = _car.deposit > 0 ? await PaymentService.convertPrice(_car.deposit) : 0
       _depositPrice += _depositPrice * (priceChangeRate / 100)
 
       const included = (val: number) => val === 0
 
       setCar(_car)
-      setPrice(_price)
+      setPrice(_price + _oneWayFee)
+      setOneWayFee(_oneWayFee)
       setDepositPrice(_depositPrice)
       setPickupLocation(_pickupLocation)
       setDropOffLocation(_dropOffLocation)
@@ -562,7 +565,7 @@ const Checkout = () => {
                       language={language}
                       clientSecret={clientSecret}
                       payPalLoaded={payPalLoaded}
-                      onPriceChange={(value) => setPrice(value)}
+                      onPriceChange={(value) => setPrice(value + oneWayFee)}
                       onAdManuallyCheckedChange={(value) => setAdManuallyChecked(value)}
                       onCancellationChange={(value) => setValue('cancellation', value)}
                       onAmendmentsChange={(value) => setValue('amendments', value)}
@@ -594,8 +597,14 @@ const Checkout = () => {
                         </div>
                         <div className="checkout-detail" style={{ height: bookingDetailHeight }}>
                           <span className="checkout-detail-title">{strings.CAR}</span>
-                          <div className="checkout-detail-value">{`${car.name} (${bookcarsHelper.formatPrice(price / days, commonStrings.CURRENCY, language)}${commonStrings.DAILY})`}</div>
+                          <div className="checkout-detail-value">{`${car.name} (${bookcarsHelper.formatPrice((price - oneWayFee) / days, commonStrings.CURRENCY, language)}${commonStrings.DAILY})`}</div>
                         </div>
+                        {oneWayFee > 0 && (
+                          <div className="checkout-detail" style={{ height: bookingDetailHeight }}>
+                            <span className="checkout-detail-title">{strings.ONE_WAY_FEE}</span>
+                            <div className="checkout-detail-value">{bookcarsHelper.formatPrice(oneWayFee, commonStrings.CURRENCY, language)}</div>
+                          </div>
+                        )}
                         {!env.HIDE_SUPPLIERS && (
                           <div className="checkout-detail" style={{ height: bookingDetailHeight }}>
                             <span className="checkout-detail-title">{commonStrings.SUPPLIER}</span>

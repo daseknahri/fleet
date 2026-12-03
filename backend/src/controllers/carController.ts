@@ -15,11 +15,12 @@ import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
-import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatusOr, reservationStatusOrExpr } from '../utils/bookingReservationHelper'
+import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatusOr, reservationStatusOrExpr, validateBookingWindow } from '../utils/bookingReservationHelper'
 import { deriveFleetStatus, emptyFleetStatusCounts, fleetStatusForList, isFleetStatus } from '../utils/fleetStatus'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { defaultDeposit } from '../utils/depositDefaults'
 import DateBasedPrice from '../models/DateBasedPrice'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import User from '../models/User'
 import Notification from '../models/Notification'
 import NotificationCounter from '../models/NotificationCounter'
@@ -2376,6 +2377,12 @@ export const getCar = async (req: Request, res: Response) => {
         location.name = location.values.filter((value) => value.language === language)[0].value
       }
 
+      // R10-C11 — the agency's flat one-way fee, a public-safe
+      // single number, so checkout can show it before the server
+      // prices it (the server remains authoritative).
+      const returnSettings = await AgencyReturnSettings.findOne({ supplier: car.supplier._id }).select('oneWayFee').lean()
+      ;(car as unknown as Record<string, unknown>).oneWayFee = Number(returnSettings?.oneWayFee || 0)
+
       res.json(car)
       return
     }
@@ -2826,6 +2833,13 @@ export const getFrontendCars = async (req: Request, res: Response) => {
 
     if (new Date(from) >= new Date(to)) {
       res.status(400).send('Invalid rental dates')
+      return
+    }
+    // R10-C06 — the booking settings are enforced server-side in
+    // search too (lead time, minimum duration, hour window).
+    const windowError = await validateBookingWindow(new Date(from), new Date(to))
+    if (windowError) {
+      res.status(400).send(windowError)
       return
     }
 

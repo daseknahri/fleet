@@ -13,6 +13,7 @@ import { agencySupplierId } from '../utils/agencyAuthorization'
 import { linkPostedRentPaymentToInvoice, recomputeInvoicePayment } from '../utils/invoicePayment'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { renderInvoicePdf } from '../utils/invoicePdf'
+import { emailDriver } from '../utils/driverEmail'
 import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceCreation'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 
@@ -299,6 +300,45 @@ export const issue = async (req: Request, res: Response) => {
       return
     }
     await fresh.populate(populate)
+    // R10-C04 — the issued invoice goes to the driver by email
+    // with the PDF attached. Best-effort (emailDriver never
+    // throws): the issue itself is already recorded. PDF inputs
+    // mirror sendInvoicePdf below (supplier merged with the
+    // fiscalIdentity snapshot, booking populated driver/car).
+    try {
+      const [emailSupplier, emailBooking] = await Promise.all([
+        User.findById(fresh.supplier)
+          .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city')
+          .lean(),
+        Booking.findById(fresh.booking)
+          .populate([
+            { path: 'driver', select: 'fullName email phone cinNumber' },
+            { path: 'car', select: 'name licensePlate' },
+          ])
+          .lean(),
+      ])
+      const freshObj = fresh.toObject()
+      const pdfBuffer = await renderInvoicePdf({
+        invoice: freshObj,
+        supplier: { ...(emailSupplier as object | null || {}), ...(freshObj.fiscalIdentity || {}) } as never,
+        booking: emailBooking as never,
+      })
+      const emailBookingObj = emailBooking as unknown as { reference?: string, car?: { name?: string } } | null
+      await emailDriver({
+        bookingId: invoice.booking,
+        templateKey: 'invoice.issued',
+        vars: {
+          number: fresh.number || fresh._id.toString(),
+          reference: emailBookingObj?.reference || '',
+          car: emailBookingObj?.car?.name || '',
+          total: Number(fresh.total || 0),
+          currency: (fresh.currency || 'MAD').toUpperCase(),
+        },
+        pdf: { filename: `invoice-${fresh.number || fresh._id}.pdf`, content: pdfBuffer },
+      })
+    } catch (emailErr) {
+      logger.error('[invoice.issue] Issued-invoice email failed', emailErr)
+    }
     res.json({ ...fresh.toJSON(), heldRentAmount: await heldRentFor(fresh) })
   } catch (err) {
  logger.error('[invoice.issue]', err); res.status(400).send(i18n.t('ERROR')) 

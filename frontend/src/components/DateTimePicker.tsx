@@ -80,6 +80,7 @@ const DateTimePicker = ({
         minTime={minTime}
         maxTime={maxTime}
         timeSteps={{ hours: 1, minutes: 5 }}
+        desktopModeMediaQuery="@media (min-width: 601px)"
         slotProps={{
           textField: {
             variant: variant || 'standard',

@@ -16,11 +16,13 @@ import {
   DialogActions,
   Button,
   CircularProgress,
-  Stack
+  Stack,
+  TextField
 } from '@mui/material'
 import {
   Visibility as ViewIcon,
-  Cancel as CancelIcon
+  Cancel as CancelIcon,
+  Edit as EditIcon
 } from '@mui/icons-material'
 import { formatDateCasablanca, formatDateTimeCasablanca } from '@/utils/dateHelper'
 import * as bookcarsTypes from ':bookcars-types'
@@ -33,6 +35,7 @@ import { strings } from '@/lang/booking-list'
 import { strings as commonStrings } from '@/lang/common'
 import env from '@/config/env.config'
 import BookingStatus from '@/components/BookingStatus'
+import DateTimePicker from '@/components/DateTimePicker'
 import Extras from '@/components/Extras'
 import Progress from '@/components/Progress'
 
@@ -88,6 +91,12 @@ const BookingList = ({
   const [openCancelDialog, setOpenCancelDialog] = useState(false)
   const [cancelRequestSent, setCancelRequestSent] = useState(false)
   const [cancelRequestProcessing, setCancelRequestProcessing] = useState(false)
+  const [openAmendDialog, setOpenAmendDialog] = useState(false)
+  const [amendRequestSent, setAmendRequestSent] = useState(false)
+  const [amendRequestProcessing, setAmendRequestProcessing] = useState(false)
+  const [amendFrom, setAmendFrom] = useState<Date | undefined>()
+  const [amendTo, setAmendTo] = useState<Date | undefined>()
+  const [amendReason, setAmendReason] = useState('')
 
   useEffect(() => {
     if (!env.isMobile) {
@@ -279,6 +288,26 @@ const BookingList = ({
                     </IconButton>
                   </Tooltip>
                 )}
+              {!row.amendRequest
+                && row.amendments
+                && row.status !== bookcarsTypes.BookingStatus.Cancelled
+                && new Date(row.from) >= today && (
+                  <Tooltip title={strings.AMEND}>
+                    <IconButton onClick={(e) => {
+                      e.stopPropagation()
+                      setSelectedId(row._id || '')
+                      setAmendFrom(new Date(row.from))
+                      setAmendTo(new Date(row.to))
+                      setAmendReason('')
+                      setOpenAmendDialog(true)
+                    }}>
+                      <EditIcon />
+                    </IconButton>
+                  </Tooltip>
+                )}
+              {row.amendRequest && (
+                <span title={row.amendRequestAt ? `${strings.AMEND_REQUESTED} — ${formatDateCasablanca(row.amendRequestAt)}` : strings.AMEND_REQUESTED}>{strings.AMEND_REQUESTED}</span>
+              )}
               {row.cancelRequest && (
                 <span title={row.cancelRequestAt ? `${strings.CANCEL_REQUESTED} — ${formatDateCasablanca(row.cancelRequestAt)}` : strings.CANCEL_REQUESTED}>{strings.CANCEL_REQUESTED}</span>
               )}
@@ -391,6 +420,46 @@ const BookingList = ({
     }
   }
 
+  const handleCloseAmendBooking = () => {
+    setOpenAmendDialog(false)
+    if (amendRequestSent) {
+      setTimeout(() => {
+        setAmendRequestSent(false)
+      }, 500)
+    }
+  }
+
+  const handleConfirmAmendBooking = async () => {
+    if (!amendFrom || !amendTo || amendFrom >= amendTo || amendReason.trim().length < 3) {
+      return
+    }
+    try {
+      setAmendRequestProcessing(true)
+      const status = await BookingService.requestAmend(selectedId, { from: amendFrom, to: amendTo, reason: amendReason.trim() })
+      if (status === 200) {
+        const row = rows.find((r) => r._id === selectedId)
+        if (row) {
+          row.amendRequest = true
+          row.amendRequestAt = new Date()
+          setAmendRequestSent(true)
+          setRows(rows)
+          setSelectedId('')
+          setAmendRequestProcessing(false)
+        } else {
+          helper.error()
+        }
+      } else {
+        helper.error()
+        setOpenAmendDialog(false)
+        setAmendRequestProcessing(false)
+      }
+    } catch (err) {
+      helper.error(err)
+      setOpenAmendDialog(false)
+      setAmendRequestProcessing(false)
+    }
+  }
+
   const bookingDetailHeight = env.SUPPLIER_IMAGE_HEIGHT + 10
 
   return (
@@ -471,6 +540,12 @@ const BookingList = ({
                       <div className="booking-detail-value">{booking.cancelRequestAt ? formatDateCasablanca(booking.cancelRequestAt) : '—'}</div>
                     </div>
                   )}
+                  {booking.amendRequest && (
+                    <div className="booking-detail" style={{ height: bookingDetailHeight }}>
+                      <span className="booking-detail-title">{strings.AMEND_REQUESTED}</span>
+                      <div className="booking-detail-value">{booking.amendRequestAt ? formatDateCasablanca(booking.amendRequestAt) : '—'}</div>
+                    </div>
+                  )}
 
                   <div className="bs-buttons">
                     <Button
@@ -492,6 +567,24 @@ const BookingList = ({
                           }}
                         >
                           {strings.CANCEL}
+                        </Button>
+                      )}
+                    {!booking.amendRequest
+                      && booking.amendments
+                      && booking.status !== bookcarsTypes.BookingStatus.Cancelled
+                      && new Date(booking.from) > new Date() && (
+                        <Button
+                          variant="contained"
+                          className="btn-secondary"
+                          onClick={() => {
+                            setSelectedId(booking._id as string)
+                            setAmendFrom(new Date(booking.from))
+                            setAmendTo(new Date(booking.to))
+                            setAmendReason('')
+                            setOpenAmendDialog(true)
+                          }}
+                        >
+                          {strings.AMEND}
                         </Button>
                       )}
                   </div>
@@ -544,6 +637,37 @@ const BookingList = ({
           )}
           {!cancelRequestSent && !cancelRequestProcessing && (rows.find((r) => r._id === selectedId)?.cancellation ?? false) && (
             <Button onClick={handleConfirmCancelBooking} variant="contained" className="btn-primary">
+              {commonStrings.CONFIRM}
+            </Button>
+          )}
+        </DialogActions>
+      </Dialog>
+
+      <Dialog disableEscapeKeyDown maxWidth="xs" open={openAmendDialog}>
+        <DialogTitle className="dialog-header">{!amendRequestSent && !amendRequestProcessing && strings.AMEND_BOOKING}</DialogTitle>
+        <DialogContent className="dialog-content">
+          {amendRequestProcessing ? (
+            <Stack sx={{ color: '#232323' }}>
+              <CircularProgress color="inherit" />
+            </Stack>
+          ) : amendRequestSent ? (
+            strings.AMEND_BOOKING_REQUEST_SENT
+          ) : (
+            <>
+              <DateTimePicker label={commonStrings.FROM} value={amendFrom} onChange={(date) => setAmendFrom(date || undefined)} language={language} />
+              <DateTimePicker label={commonStrings.TO} value={amendTo} onChange={(date) => setAmendTo(date || undefined)} language={language} />
+              <TextField label={strings.AMEND_REASON} fullWidth multiline rows={2} value={amendReason} onChange={(e) => setAmendReason(e.target.value)} margin="normal" />
+            </>
+          )}
+        </DialogContent>
+        <DialogActions className="dialog-actions">
+          {!amendRequestProcessing && (
+            <Button onClick={handleCloseAmendBooking} variant="outlined" color="primary" className="btn-secondary">
+              {commonStrings.CLOSE}
+            </Button>
+          )}
+          {!amendRequestSent && !amendRequestProcessing && (
+            <Button onClick={handleConfirmAmendBooking} variant="contained" className="btn-primary" disabled={!amendFrom || !amendTo || amendFrom >= amendTo || amendReason.trim().length < 3}>
               {commonStrings.CONFIRM}
             </Button>
           )}

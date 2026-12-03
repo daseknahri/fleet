@@ -10,7 +10,7 @@ const routes = express.Router()
 // before :id-shaped routes are matched for the same method is not an
 // issue (distinct path suffix), but keep it explicit and first anyway.
 routes.get(routeNames.firings, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageReminders), controller.firings)
-routes.get(routeNames.list, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReminders), controller.list)
+routes.get(routeNames.list, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReminders, { allowPlatformAdminAll: true }), controller.list)
 routes.post(routeNames.create, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageReminders), controller.create)
 routes.get(routeNames.get, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReminders), controller.getOne)
 routes.put(routeNames.update, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageReminders), controller.update)

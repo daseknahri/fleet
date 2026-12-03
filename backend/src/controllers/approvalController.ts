@@ -247,6 +247,26 @@ export const decide = async (req: Request, res: Response) => {
         logger.error('[approval.decide] rejected invoice could not be auto-voided', voidErr)
       }
     }
+    // R10-A05 — a rejected gated refund deletes its Pending debit:
+    // the debit was created Pending by rentalPayment.create and
+    // confirm() refuses it once the gate is Rejected, so without
+    // this it would sit counting in getCumulativeRefundTotal
+    // forever and the same refund could never be re-requested at
+    // the same amount. Pending entries never link cash/bank
+    // movements (the link functions require status Posted), so
+    // deleting is safe. A deletion failure is logged, not thrown
+    // — the decision itself is already recorded.
+    if (approval.status === bookcarsTypes.ApprovalDecision.Rejected
+      && approval.subjectType === 'rental-payment' && mongoose.isValidObjectId(approval.subject)) {
+      try {
+        const pendingDebit = await RentalPayment.findOne({ _id: approval.subject, direction: bookcarsTypes.RentalPaymentDirection.Debit, status: bookcarsTypes.RentalPaymentStatus.Pending })
+        if (pendingDebit) {
+          await pendingDebit.deleteOne()
+        }
+      } catch (deleteErr) {
+        logger.error('[approval.decide] rejected refund debit could not be deleted', deleteErr)
+      }
+    }
     // Contract charges decided here also settle their domain record, so
     // the queue decision and the charge workflow never diverge.
     if (approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {

@@ -156,24 +156,26 @@ const Reminders = () => {
   const load = useCallback(async () => {
     setLoading(true)
     setLoadError(false)
+    // R10-NEW-05 — the reminders list and the delivery log load
+    // independently: one failing endpoint must not blank the
+    // other (the admin list 400'd while the log held 2,317 rows).
     try {
       setReminders(await ReminderService.list(supplierScope))
-      await loadDeliveries(deliveryStatus || undefined)
-      if (supplierScope) {
-        try {
-          const carResult = await CarService.getCars('', { suppliers: [supplierScope] }, 1, 200)
-          setCars(carResult?.[0]?.resultData || [])
-        } catch { /* pickers stay empty; ids can still be saved from existing links */ }
-        try {
-          const userResult = await UserService.getUsers({ user: supplierScope, types: [bookcarsTypes.UserType.User] }, '', 1, 200)
-          setClients(userResult?.[0]?.resultData || [])
-        } catch { /* same as cars */ }
-      }
     } catch {
       setLoadError(true)
-    } finally {
-      setLoading(false)
     }
+    await loadDeliveries(deliveryStatus || undefined)
+    if (supplierScope) {
+      try {
+        const carResult = await CarService.getCars('', { suppliers: [supplierScope] }, 1, 200)
+        setCars(carResult?.[0]?.resultData || [])
+      } catch { /* pickers stay empty; ids can still be saved from existing links */ }
+      try {
+        const userResult = await UserService.getUsers({ user: supplierScope, types: [bookcarsTypes.UserType.User] }, '', 1, 200)
+        setClients(userResult?.[0]?.resultData || [])
+      } catch { /* same as cars */ }
+    }
+    setLoading(false)
   }, [supplierScope, loadDeliveries, deliveryStatus])
 
   const onLoad = useCallback(() => { load() }, [load])

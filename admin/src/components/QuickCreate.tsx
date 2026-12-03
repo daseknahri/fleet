@@ -1171,6 +1171,7 @@ const QuickCreate = () => {
             <DateTimePicker
               label={commonStrings.FROM}
               value={bookingFrom}
+              minDate={new Date()}
               showClear
               required
               shouldDisableDate={bookingShouldDisableDate}

@@ -15,6 +15,10 @@ const schema = new Schema<env.AgencyReturnSettings>({
   fuelPricePerLitre: { type: Number, min: 0 },
   washFee: { type: Number, min: 0 },
   defaultDeposit: { type: Number, min: 0 },
+  lateFeePerHour: { type: Number, min: 0 },
+  lateFeePerDay: { type: Number, min: 0 },
+  oneWayFee: { type: Number, min: 0 },
+  noShowFeeAmount: { type: Number, min: 0 },
 }, { timestamps: true, strict: true, collection: 'AgencyReturnSettings' })
 
 export default model<env.AgencyReturnSettings>('AgencyReturnSettings', schema)

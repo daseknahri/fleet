@@ -93,6 +93,21 @@ export const cancel = (id: string): Promise<number> =>
     ).then((res) => res.status)
 
 /**
+ * Request an amendment to a Booking (date / location change).
+ *
+ * @param {string} id
+ * @param {bookcarsTypes.RequestAmendPayload} data
+ * @returns {Promise<number>}
+ */
+export const requestAmend = (id: string, data: bookcarsTypes.RequestAmendPayload): Promise<number> =>
+  axiosInstance
+    .post(
+      `/api/bookings/${encodeURIComponent(id)}/request-amend`,
+      data,
+      { withCredentials: true }
+    ).then((res) => res.status)
+
+/**
  * Delete temporary Booking created from checkout session.
  *
  * @param {string} bookingId

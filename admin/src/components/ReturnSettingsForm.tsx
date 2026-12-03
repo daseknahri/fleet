@@ -19,7 +19,7 @@ interface Props {
  * This form edits only the per-agency AgencyReturnSettings document.
  */
 const ReturnSettingsForm = ({ supplierId }: Props) => {
-  const [form, setForm] = useState({ includedKmPerDay: '', extraKmPrice: '', fuelPricePerLitre: '', washFee: '', defaultDeposit: '' })
+  const [form, setForm] = useState({ includedKmPerDay: '', extraKmPrice: '', fuelPricePerLitre: '', washFee: '', defaultDeposit: '', lateFeePerHour: '', lateFeePerDay: '', oneWayFee: '', noShowFeeAmount: '' })
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -33,6 +33,10 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
             fuelPricePerLitre: settings.fuelPricePerLitre?.toString() || '',
             washFee: settings.washFee?.toString() || '',
             defaultDeposit: settings.defaultDeposit?.toString() || '',
+            lateFeePerHour: settings.lateFeePerHour?.toString() || '',
+            lateFeePerDay: settings.lateFeePerDay?.toString() || '',
+            oneWayFee: settings.oneWayFee?.toString() || '',
+            noShowFeeAmount: settings.noShowFeeAmount?.toString() || '',
           })
         }
       })
@@ -50,6 +54,10 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
         fuelPricePerLitre: num(form.fuelPricePerLitre),
         washFee: num(form.washFee),
         defaultDeposit: num(form.defaultDeposit),
+        lateFeePerHour: num(form.lateFeePerHour),
+        lateFeePerDay: num(form.lateFeePerDay),
+        oneWayFee: num(form.oneWayFee),
+        noShowFeeAmount: num(form.noShowFeeAmount),
       }
       const res = await AgencyReturnSettingsService.updateAgencyReturnSettings(payload, supplierId)
       if (res.status === 200) {
@@ -83,9 +91,13 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
         {field(strings.FUEL_PRICE_PER_LITRE, 'fuelPricePerLitre')}
         {field(strings.WASH_FEE, 'washFee')}
         {field(strings.DEFAULT_DEPOSIT, 'defaultDeposit')}
+        {field(strings.LATE_FEE_PER_HOUR, 'lateFeePerHour')}
+        {field(strings.LATE_FEE_PER_DAY, 'lateFeePerDay')}
+        {field(strings.ONE_WAY_FEE, 'oneWayFee')}
+        {field(strings.NO_SHOW_FEE_AMOUNT, 'noShowFeeAmount')}
       </div>
       <Button sx={{ mt: 1 }} variant="contained" size="small" disabled={busy} onClick={save}>{commonStrings.SAVE}</Button>
-      {form.includedKmPerDay === '' && form.extraKmPrice === '' && form.fuelPricePerLitre === '' && form.washFee === '' && form.defaultDeposit === '' && (
+      {form.includedKmPerDay === '' && form.extraKmPrice === '' && form.fuelPricePerLitre === '' && form.washFee === '' && form.defaultDeposit === '' && form.lateFeePerHour === '' && form.lateFeePerDay === '' && form.oneWayFee === '' && form.noShowFeeAmount === '' && (
         <Typography variant="body2" sx={{ mt: 1 }}>{strings.RETURN_RATES_NOT_SET}</Typography>
       )}
     </Paper>

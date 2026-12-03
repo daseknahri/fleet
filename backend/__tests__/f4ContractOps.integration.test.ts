@@ -20,6 +20,7 @@ import Car from '../src/models/Car'
 import Location from '../src/models/Location'
 import LocationValue from '../src/models/LocationValue'
 import { postRentalPayment } from '../src/utils/ledger'
+import { getContractReceivable } from '../src/utils/contractReceivable'
 
 // Workstream A, cluster F4 — contract corrections, late/no-show/dispute,
 // snapshot + preview hardening (W1 #6, #7, #12, #14, #17). Same harness
@@ -503,39 +504,38 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     expect(invalid.text).toContain('NO_SHOW_INVALID_STATE')
   })
 
-  it('refuses to mark a paid booking as a no-show and leaves it untouched', async () => {
-    // Confirmed + Paid: the normal post-F4 state of a paid booking
-    // awaiting pickup. The money disposition belongs to the staff
-    // cancel workflow (explicit refund decision), not to no-show.
+  it('marks a paid booking as a no-show and forfeits the deposit already paid', async () => {
+    // R10-C14 - the old NO_SHOW_PAID_BOOKING refusal is gone: a paid
+    // no-show succeeds and forfeits the deposit already held (no new
+    // charge - the money is already in hand), recorded as a forfeiture.
     const paid = await makeFixture('no-show-paid', {
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
       fromOffsetDays: -1, toOffsetDays: 2,
     })
-    const refused = await request(app).post(`/api/bookings/${paid.booking._id.toString()}/mark-no-show`)
+    await payInFull(paid)
+    const marked = await request(app).post(`/api/bookings/${paid.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
-    expect(refused.status).toBe(409)
-    expect(refused.text).toContain('NO_SHOW_PAID_BOOKING')
-    const untouched = await Booking.findById(paid.booking._id).lean()
-    expect(untouched!.status).toBe(bookcarsTypes.BookingStatus.Paid)
-    expect(untouched!.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
-    expect(untouched!.noShowAt).toBeFalsy()
-    // `cancellationRecord` itself is always present: Mongoose materialises
-    // the single-nested subdocument on every load, with the array default
-    // `refundProviderReferences: []`. No cancellation was recorded, so the
-    // meaningful fields stay unset.
-    expect(untouched!.cancellationRecord?.cancelledAt).toBeFalsy()
-    expect(untouched!.cancellationRecord?.refundDecision).toBeFalsy()
+    expect(marked.status).toBe(200)
+    const stored = await Booking.findById(paid.booking._id).lean()
+    expect(stored!.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(stored!.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Cancelled)
+    expect(stored!.noShowAt).toBeTruthy()
+    expect(stored!.cancellationRecord?.refundDecision).toBe('none')
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(250)
     // Legacy shape: Draft lifecycle with money already collected.
     const legacy = await makeFixture('no-show-paid-legacy', {
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.Draft,
       fromOffsetDays: -1, toOffsetDays: 2,
     })
-    const refusedLegacy = await request(app).post(`/api/bookings/${legacy.booking._id.toString()}/mark-no-show`)
+    await payInFull(legacy)
+    const markedLegacy = await request(app).post(`/api/bookings/${legacy.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
-    expect(refusedLegacy.status).toBe(409)
-    expect(refusedLegacy.text).toContain('NO_SHOW_PAID_BOOKING')
+    expect(markedLegacy.status).toBe(200)
+    const storedLegacy = await Booking.findById(legacy.booking._id).lean()
+    expect(storedLegacy!.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(storedLegacy!.cancellationRecord?.forfeitedAmount).toBe(250)
   })
 })
 
@@ -815,12 +815,25 @@ describe('R7-27 — handover refuses a car with an expired document', () => {
   })
 })
 
-describe('R7-32 — no new charge on a Completed contract', () => {
-  it('409s createCharge on a Completed contract', async () => {
+describe('R7-32 — a charge on a Completed contract is allowed with a second-person decision', () => {
+  it('creates a charge on a Completed contract, approval-gated by a second person', async () => {
+    // R10-C09 - the old 409 is gone: damage found after completion is
+    // charged through the normal machinery, decided by a second person
+    // (the supplier cannot decide its own charge), and the contract
+    // stays Completed with the receivable reopened.
     const fixture = await makeFixture('r7-32-completed-charge', { status: bookcarsTypes.BookingStatus.Paid, lifecycle: bookcarsTypes.ContractLifecycle.Completed })
-    const refused = await ops(fixture).createCharge({ type: bookcarsTypes.ContractChargeType.Damage, amount: 150, currency: 'MAD', reason: 'Bumper mark found after completion' })
-    expect(refused.status).toBe(409)
-    expect(refused.text).toContain('completed contract')
+    await payInFull(fixture)
+    const created = await ops(fixture).createCharge({ type: bookcarsTypes.ContractChargeType.Damage, amount: 150, currency: 'MAD', reason: 'Bumper mark found after completion' })
+    expect(created.status).toBe(201)
+    fixtureChargeIds.push(created.body._id)
+    const decided = await ops(fixture).decideChargeAsAdmin(created.body._id, { decision: bookcarsTypes.ApprovalDecision.Approved, note: 'Reviewed with return inspection' })
+    expect(decided.status).toBe(200)
+    const stored = await Booking.findById(fixture.booking._id).lean()
+    expect(stored!.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
+    expect(stored!.isPayedInFull).toBe(false)
+    expect((await ContractCharge.findById(created.body._id).lean())?.status).toBe(bookcarsTypes.ApprovalDecision.Approved)
+    const receivable = await getContractReceivable(stored as any)
+    expect(receivable.outstandingBalance).toBe(150)
   })
 })
 

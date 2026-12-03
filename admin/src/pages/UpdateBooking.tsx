@@ -1414,12 +1414,14 @@ const UpdateBooking = () => {
           </div>
           <div className="col-2">
             {
-              days > 0 && (
+              // NEW-25 — price is undefined until the booking loads (Booking.price is optional);
+              // formatPrice(undefined) throws in formatNumber.toFixed and crashed this page once.
+              days > 0 && price !== undefined && (
                 <div className="col-2-header">
                   <div className="price">
                     <span className="price-days">{helper.getDays(days)}</span>
-                    <span className="price-main">{bookcarsHelper.formatPrice(price as number, commonStrings.CURRENCY, language)}</span>
-                    <span className="price-day">{`${csStrings.PRICE_PER_DAY} ${bookcarsHelper.formatPrice((price as number) / days, commonStrings.CURRENCY, language)}`}</span>
+                    <span className="price-main">{bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}</span>
+                    <span className="price-day">{`${csStrings.PRICE_PER_DAY} ${bookcarsHelper.formatPrice(price / days, commonStrings.CURRENCY, language)}`}</span>
                   </div>
                 </div>
               )

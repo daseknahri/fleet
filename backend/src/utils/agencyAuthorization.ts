@@ -140,6 +140,10 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ReadExpenses,
     AgencyPermission.ManageExpenses,
     AgencyPermission.ReadPayments,
+    // R10-C12 — Manager records payments (the senior operational
+    // role; the exclusion looked like an oversight, and the grant
+    // is reversible — the user can overrule).
+    AgencyPermission.RecordPayments,
     AgencyPermission.ReadCash,
     AgencyPermission.ManageCash,
     AgencyPermission.RecordCash,

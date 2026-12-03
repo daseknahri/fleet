@@ -68,7 +68,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement amendmentHistory onlineSignature deletedAt earlyReturn')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee')
   if (session) {
     query.session(session)
   }
@@ -356,10 +356,19 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
           // last gate before the car leaves: a car flipped to
           // Maintenance/Stopped after confirmation must not hand over,
           // even when no schedule is overdue and no document expired.
-          const handoverCar = await Car.findById(booking!.car).select('_id operationalStatus').session(session)
+          const handoverCar = await Car.findById(booking!.car).select('_id operationalStatus lastKnownLocation').session(session)
           if (handoverCar && (handoverCar.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
             || handoverCar.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped)) {
             throw new Error(`CAR_NOT_BOOKABLE: This car is ${handoverCar.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance ? 'in maintenance' : 'stopped'} and cannot be handed over.`)
+          }
+          // R10-C15 — the car's last-known location must match the
+          // pickup location: a car dropped off one-way elsewhere
+          // does not hand over from here until it is repositioned,
+          // unless staff explicitly confirm the different location.
+          if (handoverCar && handoverCar.lastKnownLocation
+            && handoverCar.lastKnownLocation.toString() !== booking!.pickupLocation?.toString()
+            && (req.body as { confirmDifferentLocation?: unknown } | undefined)?.confirmDifferentLocation !== true) {
+            throw new Error('CAR_LOCATION_MISMATCH: This car was last recorded at a different location and cannot be picked up here until it is repositioned. Confirm the different location to hand over anyway.')
           }
           const blocking = await findBlockingScheduleForHandover(booking!.supplier, booking!.car, new Date(booking!.from), new Date(booking!.to), session)
           if (blocking) {
@@ -489,6 +498,20 @@ throw new Error('INVALID_CONTRACT_TRANSITION')
           await car.save({ session })
         }
       }
+      // R10-C15 — the inspection stamps the car's last-known
+      // location: the return location on return, the pickup
+      // location on handover. (The odometer block above only
+      // saves when the km advances; the location stamp always
+      // saves, so a same-km return still moves the car.)
+      {
+        const car = await Car.findById(booking!.car).session(session)
+        const locationId = type === bookcarsTypes.InspectionType.Return ? booking!.dropOffLocation : booking!.pickupLocation
+        if (car && locationId && car.lastKnownLocation?.toString() !== locationId.toString()) {
+          car.lastKnownLocation = locationId
+          car.lastKnownLocationAt = new Date()
+          await car.save({ session })
+        }
+      }
       result = { booking: booking!, inspection }
     }
     // R7-21 — withTransaction throws on a standalone mongod (no replica
@@ -543,6 +566,12 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     // R9-12 — a Maintenance/Stopped car at handover: 409, same as the
     // other handover blocks; the message names the status.
     if (code.startsWith('CAR_NOT_BOOKABLE')) {
+ res.status(409).send(code); return 
+}
+    // R10-C15 — a car at the wrong location at handover: 409,
+    // same as the other handover blocks; the message names the
+    // mismatch so the UI can offer the confirm override.
+    if (code.startsWith('CAR_LOCATION_MISMATCH')) {
  res.status(409).send(code); return 
 }
     // R9-03 — early-return re-price refused while an invoice is
@@ -661,14 +690,14 @@ export const createCharge = async (req: Request, res: Response) => {
     if (booking.deletedAt) {
  res.status(409).send(trashedMessage('booking')); return 
 }
-    // R7-32 (REFUSE) — a Completed contract is closed: no new charge
-    // may be created on it. A late cost goes through a new case, not
-    // the closed booking. (The receivables row still shows any
-    // outstanding balance; the weekly chase never covered Completed
-    // rows, so refusing leaves nothing unchased that was chased.)
-    if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed) {
- res.status(409).send('Cannot create a charge on a completed contract'); return 
-}
+    // R10-C09 — a Completed contract CAN take a charge now: a cost
+    // found after completion (e.g. damage) is charged on the
+    // booking with a second-person decision (decideCharge) and a
+    // reopened receivable (getContractReceivable counts it, the
+    // weekly chase covers Completed-with-balance rows). The R7-32
+    // refusal is replaced by that rule; the lifecycle stays
+    // Completed and the Paid label never downgrades
+    // (ledger.refreshBookingPaymentStatus).
     const type = String(req.body?.type || '')
     const reason = String(req.body?.reason || '').trim()
     const amount = Number(req.body?.amount)
@@ -1158,6 +1187,11 @@ export const settlementPreview = async (req: Request, res: Response) => {
       washFee: settings?.washFee ?? null,
       defaultDeposit: settings?.defaultDeposit ?? null,
       tankCapacityLitres,
+      // R10-C08/C11/C14 — the new return rates (null = not configured).
+      lateFeePerHour: settings?.lateFeePerHour ?? null,
+      lateFeePerDay: settings?.lateFeePerDay ?? null,
+      oneWayFee: settings?.oneWayFee ?? null,
+      noShowFeeAmount: settings?.noShowFeeAmount ?? null,
     }
     const lines: bookcarsTypes.SettlementPreviewLine[] = []
     const unavailable: bookcarsTypes.SettlementPreviewOmission[] = []
@@ -1232,11 +1266,11 @@ export const settlementPreview = async (req: Request, res: Response) => {
       }
     }
 
-    // F4 / W1 #7 — late return, informational only: the return
-    // inspection's occurredAt vs the scheduled `to`. No amount and no
-    // fee: a late fee is an ADR-001-gated charge decision, never an
-    // invented number. Staff who need to charge for the delay create a
-    // manual charge (type Fee) from this figure.
+    // F4 / W1 #7 — late return: the return inspection's occurredAt
+    // vs the scheduled `to`. R10-C08 — the fee IS computed now,
+    // from the configured late rate (per-day preferred, else
+    // per-hour); with no rate set the line is omitted, never an
+    // invented number.
     const lateReturn = returnInsp && returnInsp.occurredAt && new Date(returnInsp.occurredAt).getTime() > new Date(booking!.to).getTime()
       ? {
         returnedAt: new Date(returnInsp.occurredAt),
@@ -1244,6 +1278,51 @@ export const settlementPreview = async (req: Request, res: Response) => {
         lateHours: bookcarsHelper.hours(booking!.to, returnInsp.occurredAt),
       }
       : undefined
+    // R10-C08 — the late fee from the configured rate: per-day
+    // preferred (ceil(lateHours / 24) days), else per-hour
+    // (ceil(lateHours) hours). Neither rate set means an
+    // omission, not a zero.
+    if (lateReturn) {
+      if (rates.lateFeePerDay !== null && rates.lateFeePerDay > 0) {
+        const lateDays = Math.ceil(lateReturn.lateHours / 24)
+        lines.push({
+          kind: bookcarsTypes.ContractChargeType.Fee,
+          amount: roundMoney(lateDays * rates.lateFeePerDay),
+          inputs: { lateHours: lateReturn.lateHours, lateDays, lateFeePerDay: rates.lateFeePerDay },
+        })
+      } else if (rates.lateFeePerHour !== null && rates.lateFeePerHour > 0) {
+        const lateHoursBilled = Math.ceil(lateReturn.lateHours)
+        lines.push({
+          kind: bookcarsTypes.ContractChargeType.Fee,
+          amount: roundMoney(lateHoursBilled * rates.lateFeePerHour),
+          inputs: { lateHours: lateReturn.lateHours, lateHoursBilled, lateFeePerHour: rates.lateFeePerHour },
+        })
+      } else {
+        omit('lateFee', 'missingLateFeeRate')
+      }
+    }
+    // R10-C11 — one-way: the checkout already charged the fee
+    // into the rental total when booking.oneWayFee > 0
+    // (informational only here — never a second chargeable
+    // line); otherwise a different drop-off from pickup with a
+    // configured rate proposes the fee.
+    const pickupLocationId = booking!.pickupLocation?.toString()
+    const dropOffLocationId = booking!.dropOffLocation?.toString()
+    const isOneWay = !!pickupLocationId && !!dropOffLocationId && pickupLocationId !== dropOffLocationId
+    let previewOneWay: { amount: number, alreadyCharged: boolean } | undefined
+    if (Number(booking!.oneWayFee || 0) > 0) {
+      previewOneWay = { amount: roundMoney(Number(booking!.oneWayFee)), alreadyCharged: true }
+    } else if (isOneWay) {
+      if (rates.oneWayFee !== null && rates.oneWayFee > 0) {
+        lines.push({
+          kind: bookcarsTypes.ContractChargeType.Fee,
+          amount: roundMoney(rates.oneWayFee),
+          inputs: { oneWayFee: rates.oneWayFee },
+        })
+      } else {
+        omit('oneWayFee', 'missingOneWayFeeRate')
+      }
+    }
     const preview: bookcarsTypes.SettlementPreview = {
       booking: String(booking!._id),
       currency,
@@ -1252,7 +1331,11 @@ export const settlementPreview = async (req: Request, res: Response) => {
       lines,
       unavailable,
       omissions: unavailable,
+      // R10-C07 — no return-rates document at all: the settlement
+      // screen warns the owner with a path to Settings.
+      returnRatesNotConfigured: !settings,
       ...(lateReturn ? { lateReturn } : {}),
+      ...(previewOneWay ? { oneWayFee: previewOneWay } : {}),
     }
     res.json(preview)
   } catch (err) {

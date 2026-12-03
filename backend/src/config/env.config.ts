@@ -891,6 +891,10 @@ export interface AgencyReturnSettings extends Document {
   fuelPricePerLitre?: number
   washFee?: number
   defaultDeposit?: number
+  lateFeePerHour?: number
+  lateFeePerDay?: number
+  oneWayFee?: number
+  noShowFeeAmount?: number
 }
 
 /**
@@ -925,6 +929,15 @@ export interface Booking extends Document {
   cancelRequestAt?: Date
   /** F3 / W1 #9 — who filed the cancel request. */
   cancelRequestBy?: Types.ObjectId
+  /** R10-C16 — customer amend request (mirror of cancelRequest). */
+  amendRequest?: boolean
+  amendRequestAt?: Date
+  amendRequestBy?: Types.ObjectId
+  amendRequestFrom?: Date
+  amendRequestTo?: Date
+  amendRequestPickupLocation?: Types.ObjectId
+  amendRequestDropOffLocation?: Types.ObjectId
+  amendRequestReason?: string
   /** F4 / W1 #7 — server-stamped no-show record (mark-no-show). */
   noShowAt?: Date
   /** F4 / W1 #7 — who marked the booking as a no-show. */
@@ -943,6 +956,9 @@ export interface Booking extends Document {
     refundedCharge?: number
     refundProviderReferences?: string[]
     refundedAt?: Date
+    partialRefundAmount?: number
+    partialRefundReason?: string
+    forfeitedAmount?: number
     requestedBy?: Types.ObjectId
     requestedAt?: Date
   }
@@ -968,6 +984,8 @@ export interface Booking extends Document {
   confirmedBy?: Types.ObjectId
   confirmedAt?: Date
   price: number
+  /** R10-C11 — flat one-way fee collected at checkout (0 when same-location). */
+  oneWayFee?: number
   /** R8-07 — the fixed baseline price reductions are measured against
    * (coordinator decision D2): captured lazily on the first reduction
    * of a snapshot-less booking; unset bookings keep their current
@@ -1608,6 +1626,9 @@ export interface Car extends Omit<Document, 'model'> {
   model?: string
   year?: number
   odometerKm?: number
+  /** R10-C15 — where the car was last left + when. */
+  lastKnownLocation?: Types.ObjectId
+  lastKnownLocationAt?: Date
 
   hourlyPrice: number | null
   discountedHourlyPrice: number | null
@@ -1739,6 +1760,15 @@ export interface BookingInfo {
   cancelRequestAt?: Date
   /** F3 / W1 #9 — who filed the cancel request. */
   cancelRequestBy?: Types.ObjectId
+  /** R10-C16 — customer amend request (mirror of cancelRequest). */
+  amendRequest?: boolean
+  amendRequestAt?: Date
+  amendRequestBy?: Types.ObjectId
+  amendRequestFrom?: Date
+  amendRequestTo?: Date
+  amendRequestPickupLocation?: Types.ObjectId
+  amendRequestDropOffLocation?: Types.ObjectId
+  amendRequestReason?: string
   /** F4 / W1 #7 — server-stamped no-show record (mark-no-show). */
   noShowAt?: Date
   /** F4 / W1 #7 — who marked the booking as a no-show. */

@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Alert, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  MenuItem, TextField, Typography,
+  IconButton, Menu, MenuItem, TextField, Typography,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
+import MoreVertIcon from '@mui/icons-material/MoreVert'
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded'
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded'
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded'
@@ -121,6 +122,13 @@ const Payments = () => {
   const agencyPermissions = useAgencyPermissions()
   const paymentsDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ReadPayments)
   const canRecordPayments = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.RecordPayments)
+  // R10-B-03 — the retry-confirmation condition (R4-02 / R3-01),
+  // shared by the overflow menu and the row: a Void hold's
+  // outstandingBalance is NOT gated on <= 0.
+  const canRetryConfirmation = (row: ReceivableRow) => (row.outstandingBalance <= 0 && row.lifecycle === bookcarsTypes.ContractLifecycle.Draft && row.status === bookcarsTypes.BookingStatus.Pending)
+    || (row.lifecycle === bookcarsTypes.ContractLifecycle.Draft && row.status === bookcarsTypes.BookingStatus.Void)
+  const hasSecondaryActions = (row: ReceivableRow) => row.actions.canConfirm || row.actions.canCancel || row.actions.canMarkNoShow || canRetryConfirmation(row)
+  const closeActionsMenu = () => { setActionsMenuAnchor(null); setActionsMenuRow(null) }
   const [bookings, setBookings] = useState<bookcarsTypes.Booking[]>([])
   const [payments, setPayments] = useState<bookcarsTypes.RentalPayment[]>([])
   const [collections, setCollections] = useState<bookcarsTypes.CollectionsSummary | null>(null)
@@ -182,6 +190,9 @@ const Payments = () => {
   const [pendingRefunds, setPendingRefunds] = useState<RentalPaymentService.PendingRefundsResponse | null>(null)
   const [confirmingId, setConfirmingId] = useState('')
   const [noShowId, setNoShowId] = useState('')
+  // R10-B-03 — overflow-menu state for the receivables row actions.
+  const [actionsMenuAnchor, setActionsMenuAnchor] = useState<HTMLElement | null>(null)
+  const [actionsMenuRow, setActionsMenuRow] = useState<ReceivableRow | null>(null)
   const reversalInFlight = useRef<Set<string>>(new Set())
   // Keep one key per payment interaction so a lost response can be safely retried.
   // A new payment ID gets a new key; the server remains the final idempotency authority.
@@ -846,22 +857,14 @@ const Payments = () => {
                 {row.actions.canTakePayment && canRecordPayments && (
                   <Button size="small" variant="outlined" onClick={() => openNew(row.booking._id)}>{strings.TAKE_PAYMENT}</Button>
                 )}
-                {row.actions.canConfirm && (
-                  <Button size="small" variant="outlined" disabled={confirmingId === row.booking._id} onClick={() => handleConfirmReservation(row.booking._id)}>{strings.CONFIRM_RESERVATION}</Button>
-                )}
-                {/* R4-02 / R3-01 follow-on — the retry button also shows on Void holds (Draft + Void).
-                    A Void hold's outstandingBalance is NOT gated on <= 0: Deposit-mode holds still owe
-                    the rent, but the retry (provider reconcile) is exactly what posts the deposit leg
-                    and confirms them. */}
-                {((row.outstandingBalance <= 0 && row.lifecycle === bookcarsTypes.ContractLifecycle.Draft && row.status === bookcarsTypes.BookingStatus.Pending)
-                  || (row.lifecycle === bookcarsTypes.ContractLifecycle.Draft && row.status === bookcarsTypes.BookingStatus.Void)) && (
-                  <Button size="small" variant="outlined" disabled={refreshing} onClick={() => void runRetryConfirmation({ bookingId: row.booking._id, reason: strings.PAID_UNCONFIRMED_REASON })}>{strings.RETRY_CONFIRMATION}</Button>
-                )}
-                {row.actions.canCancel && (
-                  <Button size="small" variant="outlined" onClick={() => navigate(`/update-booking?b=${row.booking._id}`)}>{strings.OPEN_BOOKING}</Button>
-                )}
-                {row.actions.canMarkNoShow && (
-                  <Button size="small" color="error" variant="outlined" disabled={noShowId === row.booking._id} onClick={() => handleMarkNoShow(row.booking._id)}>{strings.MARK_NO_SHOW}</Button>
+                {/* R10-B-03 — the secondary actions live in an
+                    overflow menu: every row shows one primary
+                    action (Take payment), row heights stay
+                    consistent. */}
+                {hasSecondaryActions(row) && (
+                  <IconButton size="small" aria-label={strings.MORE_ACTIONS} onClick={(e) => { setActionsMenuAnchor(e.currentTarget); setActionsMenuRow(row) }}>
+                    <MoreVertIcon />
+                  </IconButton>
                 )}
               </span>
             </div>
@@ -948,6 +951,20 @@ const Payments = () => {
         )}
       </div>
       )}
+      <Menu anchorEl={actionsMenuAnchor} open={!!actionsMenuRow} onClose={closeActionsMenu}>
+        {actionsMenuRow?.actions.canConfirm && (
+          <MenuItem disabled={confirmingId === actionsMenuRow.booking._id} onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); handleConfirmReservation(id) }}>{strings.CONFIRM_RESERVATION}</MenuItem>
+        )}
+        {actionsMenuRow && canRetryConfirmation(actionsMenuRow) && (
+          <MenuItem disabled={refreshing} onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); void runRetryConfirmation({ bookingId: id, reason: strings.PAID_UNCONFIRMED_REASON }) }}>{strings.RETRY_CONFIRMATION}</MenuItem>
+        )}
+        {actionsMenuRow?.actions.canCancel && (
+          <MenuItem onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); navigate(`/update-booking?b=${id}`) }}>{strings.OPEN_BOOKING}</MenuItem>
+        )}
+        {actionsMenuRow?.actions.canMarkNoShow && (
+          <MenuItem disabled={noShowId === actionsMenuRow.booking._id} onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); handleMarkNoShow(id) }}>{strings.MARK_NO_SHOW}</MenuItem>
+        )}
+      </Menu>
       <Dialog open={dialogOpen} onClose={() => { if (!saving) { setDialogOpen(false); setRefundBooking(null) } }} fullWidth maxWidth="sm">
         <DialogTitle>{editingPayment ? strings.EDIT_PAYMENT : strings.NEW}</DialogTitle>
         <DialogContent className="agency-payments__form">

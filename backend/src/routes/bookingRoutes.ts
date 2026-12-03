@@ -39,6 +39,13 @@ routes.route(routeNames.cancelBooking).post(authJwt.verifyToken, bookingControll
 routes.route(routeNames.cancelBookingStaff).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.cancelBookingStaff)
 routes.route(routeNames.getCancelRequests).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.getCancelRequests)
 routes.route(routeNames.decideCancelRequest).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.decideCancelRequest)
+routes.route(routeNames.markManualRefundDone).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.markManualRefundDone)
+// R10-C16 — amend-request queue (ManageBookings, like the
+// cancel-request queue it mirrors); the customer filing route is
+// verifyToken-only, like cancelBooking.
+routes.route(routeNames.requestAmend).post(authJwt.verifyToken, bookingController.requestAmend)
+routes.route(routeNames.getAmendRequests).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.getAmendRequests)
+routes.route(routeNames.decideAmendRequest).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.decideAmendRequest)
 // Wave 2.3 — refund plan (ManageBookings, same capability as the cancel
 // it precedes). Wave 2.1 — confirm a hold (Owner/Manager enforced in
 // the controller) + the confirmed-unpaid watchlist (ReadBookings).

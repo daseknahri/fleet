@@ -26,7 +26,7 @@ import * as mailHelper from '../utils/mailHelper'
 import { deliverNotification } from '../utils/reminderNotify'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
-import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, overlaps, reservesCar, saveBookingWithAvailability, saveBookingsWithAvailability, withCarLock } from '../utils/bookingReservationHelper'
+import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, overlaps, reservesCar, saveBookingWithAvailability, saveBookingsWithAvailability, validateBookingWindow, withCarLock } from '../utils/bookingReservationHelper'
 import { casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
@@ -35,6 +35,8 @@ import ContractCharge from '../models/ContractCharge'
 import Quote from '../models/Quote'
 import ContractSnapshot from '../models/ContractSnapshot'
 import ContractInspection from '../models/ContractInspection'
+import * as bookingAmendmentController from './bookingAmendmentController'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
 import { getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
@@ -253,6 +255,14 @@ export const create = async (req: Request, res: Response) => {
     const todayStart = casablancaTodayStart()
     if (fromDate < todayStart) {
       res.status(400).send('CREATE_PAST_FROM: The pickup date cannot be in the past.')
+      return
+    }
+    // R10-C06 — the booking settings are enforced server-side
+    // (they were UI-only before): lead time, minimum duration
+    // and the pickup/drop-off hour window.
+    const windowError = await validateBookingWindow(fromDate, toDate)
+    if (windowError) {
+      res.status(400).send(windowError)
       return
     }
 
@@ -1660,6 +1670,12 @@ export const checkout = async (req: Request, res: Response) => {
       res.status(400).send('CHECKOUT_PAST_FROM: The pickup date cannot be in the past.')
       return
     }
+    // R10-C06 — same server-side enforcement as admin create.
+    const checkoutWindowError = await validateBookingWindow(fromDate, toDate)
+    if (checkoutWindowError) {
+      res.status(400).send(checkoutWindowError)
+      return
+    }
     const carLocationIds = (carObj.locations || []).map((locationId: mongoose.Types.ObjectId | string) => locationId.toString())
     if (!carLocationIds.includes(body.booking.pickupLocation.toString())
       || !carLocationIds.includes(body.booking.dropOffLocation.toString())) {
@@ -1834,6 +1850,16 @@ export const checkout = async (req: Request, res: Response) => {
       }
     )
     const expectedBasePriceInBaseCurrency = await bookcarsHelper.convertPrice(expectedBasePrice, env.BASE_CURRENCY, env.BASE_CURRENCY)
+    // R10-C11 — flat one-way fee (server-authoritative): a
+    // different drop-off from pickup charges the agency's
+    // configured fee, folded into the rental total so price /
+    // snapshot / amountDueNow agree. No fee when the agency has
+    // not configured one.
+    const returnSettings = await AgencyReturnSettings.findOne({ supplier: supplier._id }).select('oneWayFee').lean()
+    const oneWayFeeAmount = body.booking.pickupLocation.toString() !== body.booking.dropOffLocation.toString()
+      ? Number(returnSettings?.oneWayFee || 0)
+      : 0
+    const rentalTotalInBaseCurrency = Number((expectedBasePriceInBaseCurrency + oneWayFeeAmount).toFixed(2))
 
     const depositAmount = Number((Number(carObj.deposit || 0) * (1 + (supplier.priceChangeRate || 0) / 100)).toFixed(2))
     if (paymentMode === bookcarsTypes.CheckoutPaymentMode.Deposit && depositAmount <= 0) {
@@ -1842,8 +1868,8 @@ export const checkout = async (req: Request, res: Response) => {
     }
     const amountDueNow = paymentMode === bookcarsTypes.CheckoutPaymentMode.PayLater ? 0
       : paymentMode === bookcarsTypes.CheckoutPaymentMode.Deposit ? depositAmount
-        : paymentMode === bookcarsTypes.CheckoutPaymentMode.Full ? Number((expectedBasePriceInBaseCurrency + depositAmount).toFixed(2))
-          : expectedBasePriceInBaseCurrency
+        : paymentMode === bookcarsTypes.CheckoutPaymentMode.Full ? Number((rentalTotalInBaseCurrency + depositAmount).toFixed(2))
+          : rentalTotalInBaseCurrency
     if (paymentMode !== bookcarsTypes.CheckoutPaymentMode.PayLater && amountDueNow <= 0) {
       res.status(400).send('The selected checkout amount must be greater than zero')
       return
@@ -1876,7 +1902,8 @@ export const checkout = async (req: Request, res: Response) => {
       baseCurrency: env.BASE_CURRENCY,
       paymentCurrency,
       mode: paymentMode,
-      rentalTotal: expectedBasePriceInBaseCurrency,
+      rentalTotal: rentalTotalInBaseCurrency,
+      oneWayFee: oneWayFeeAmount,
       depositAmount,
       amountDueNow,
       amountDueNowInPaymentCurrency,
@@ -1927,7 +1954,8 @@ export const checkout = async (req: Request, res: Response) => {
       fullInsurance: !!body.booking.fullInsurance,
       additionalDriver: !!body.booking.additionalDriver,
       _additionalDriver: additionalDriverId,
-      price: expectedBasePriceInBaseCurrency,
+      price: rentalTotalInBaseCurrency,
+      oneWayFee: oneWayFeeAmount,
       isDeposit: paymentMode === bookcarsTypes.CheckoutPaymentMode.Deposit,
       isPayedInFull: paymentMode === bookcarsTypes.CheckoutPaymentMode.Full,
       financialSnapshot,
@@ -3882,7 +3910,7 @@ const isValidCancelReason = (reason: unknown): reason is string =>
   typeof reason === 'string' && reason.trim().length >= 3 && reason.trim().length <= 1000
 
 const isValidRefundDecision = (decision: unknown): decision is bookcarsTypes.CancelRefundDecision =>
-  decision === 'full' || decision === 'none' || decision === 'manual'
+  decision === 'full' || decision === 'none' || decision === 'manual' || decision === 'partial'
 
 /**
  * Wave 2.3 — the refund plan, computed and shown BEFORE a staff cancel
@@ -3983,6 +4011,7 @@ const executeStaffCancel = async (
   actorId: string,
   reason: string,
   refundDecision: bookcarsTypes.CancelRefundDecision,
+  partial?: { amount: number, reason: string },
 ): Promise<StaffCancelResult> => {
   // Guards — every refusal happens before any money moves.
   if (booking.deletedAt) {
@@ -4014,6 +4043,33 @@ const executeStaffCancel = async (
   const { plan, posted } = await computeRefundPlan(booking)
   const rentPaid = plan.rentPaid
   const depositPaid = plan.depositPaid
+  // R10-C13 — a partial refund reverses whole posted legs
+  // oldest-first (the same order as the `full` loop): the amount
+  // must equal a prefix sum of the posted legs, and the legs it
+  // covers are exactly that prefix. Anything else is refused
+  // with the achievable whole-leg amounts.
+  const partialAmount = refundDecision === 'partial' ? Number(partial?.amount || 0) : 0
+  const partialReason = refundDecision === 'partial' ? (partial?.reason || '') : ''
+  let partialLegs: env.RentalPayment[] = []
+  if (refundDecision === 'partial') {
+    if (!Number.isFinite(partialAmount) || partialAmount <= 0 || partialAmount > plan.totalRefund) {
+      return { ok: false, status: 400, message: `CANCEL_PARTIAL_REFUND_AMOUNT: A partial refund must be greater than 0 and at most the refundable total (${plan.totalRefund} ${plan.currency}).` }
+    }
+    const round2 = (n: number) => Number(n.toFixed(2))
+    let running = 0
+    const prefixSums: number[] = []
+    for (const payment of posted) {
+      running = round2(running + Number(payment.amount || 0))
+      prefixSums.push(running)
+      partialLegs.push(payment)
+      if (running === round2(partialAmount)) {
+        break
+      }
+    }
+    if (running !== round2(partialAmount)) {
+      return { ok: false, status: 400, message: `PARTIAL_REFUND_LEGS: A partial refund reverses whole posted payments, oldest first; ${partialAmount} ${plan.currency} is not a whole-leg total. Achievable amounts: ${prefixSums.join(', ')} ${plan.currency}.` }
+    }
+  }
   const requestedBy = booking.cancelRequestBy
   const requestedAt = booking.cancelRequestAt
 
@@ -4024,9 +4080,14 @@ const executeStaffCancel = async (
   // refuses the same way. The gate applies to `full` and `manual`:
   // both put the posted total at stake (manual refunds it later, in
   // the provider dashboard). `none` keeps everything, so no gate.
-  if (refundDecision !== 'none' && plan.approvalRequired) {
+  // R10-C13 — the gate is measured on the amount actually at
+  // stake: the partial amount for a partial refund, the full
+  // total otherwise.
+  const gateAmount = refundDecision === 'partial' ? partialAmount : plan.totalRefund
+  const gateRequired = refundDecision === 'partial' ? approvalRequiredFor(gateAmount) : plan.approvalRequired
+  if (refundDecision !== 'none' && gateRequired) {
     const gate = await findLatestApproval(booking.supplier, 'booking-cancel', booking._id.toString())
-    const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= plan.totalRefund
+    const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= gateAmount
     if (!approved) {
       // R6-19 — an Approved-but-insufficient approval also opens a
       // top-up request (for the full current refund): the old code
@@ -4041,32 +4102,39 @@ const executeStaffCancel = async (
           supplier: booking.supplier,
           subjectType: 'booking-cancel',
           subject: booking._id.toString(),
-          amount: plan.totalRefund,
+          amount: gateAmount,
           currency: plan.currency,
           requestedBy: new mongoose.Types.ObjectId(actorId),
           reason: insufficient
-            ? `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${plan.totalRefund} ${plan.currency} (${refundDecision}) — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${plan.totalRefund - (gate.amount || 0)} ${plan.currency}`
-            : `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${plan.totalRefund} ${plan.currency} (${refundDecision})`,
+            ? `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${gateAmount} ${plan.currency} (${refundDecision}) — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${gateAmount - (gate.amount || 0)} ${plan.currency}`
+            : `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${gateAmount} ${plan.currency} (${refundDecision})`,
         })
       }
       if (gate?.status === bookcarsTypes.ApprovalDecision.Rejected) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REJECTED: The refund of ${plan.totalRefund} ${plan.currency} was rejected in approvals. It cannot be refunded through this cancel; change the refund decision or ask for a new approval.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REJECTED: The refund of ${gateAmount} ${plan.currency} was rejected in approvals. It cannot be refunded through this cancel; change the refund decision or ask for a new approval.` }
       }
       if (gate?.status === bookcarsTypes.ApprovalDecision.Pending) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_PENDING: A refund of ${plan.totalRefund} ${plan.currency} needs approval by the agency manager/owner first; the approval request is still pending.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_PENDING: A refund of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; the approval request is still pending.` }
       }
       if (insufficient) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: This booking was approved for ${gate.amount || 0} ${plan.currency} but the refund is ${plan.totalRefund} ${plan.currency} — a top-up approval request for ${plan.totalRefund} ${plan.currency} has been opened.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: This booking was approved for ${gate.amount || 0} ${plan.currency} but the refund is ${gateAmount} ${plan.currency} — a top-up approval request for ${gateAmount} ${plan.currency} has been opened.` }
       }
-      return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: A refund of ${plan.totalRefund} ${plan.currency} needs approval by the agency manager/owner first; an approval request has been opened.` }
+      return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: A refund of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; an approval request has been opened.` }
     }
   }
 
   // Wave 2.3 — a cash refund needs an open Cash session to hand the
   // money back through: with none open the whole cancel is refused,
   // so no refund is half-executed.
-  if (refundDecision === 'full'
-    && plan.byMethod.some((split) => split.method === bookcarsTypes.RentalPaymentMethod.Cash && split.amount > 0)
+  // R10-C13 — the cash-session gate covers `full` and `partial`,
+  // and only the legs actually reversed (Charge-purpose credits
+  // never enter a drawer, so they never demand a session).
+  const legsToReverse = refundDecision === 'partial' ? partialLegs : refundDecision === 'full' ? posted : []
+  const cashToRefund = legsToReverse
+    .filter((leg) => leg.purpose !== bookcarsTypes.RentalPaymentPurpose.Charge && leg.method === bookcarsTypes.RentalPaymentMethod.Cash)
+    .reduce((sum, leg) => sum + Number(leg.amount || 0), 0)
+  if ((refundDecision === 'full' || refundDecision === 'partial')
+    && cashToRefund > 0
     && !plan.cashSessionOpen) {
     return { ok: false, status: 409, message: 'CANCEL_NO_CASH_SESSION: This cancellation refunds cash payments, but no cash session is open. Open a cash session first, then cancel.' }
   }
@@ -4136,8 +4204,8 @@ const executeStaffCancel = async (
   // Wave 2.3 — the reversal ids of wire payments, for the pending
   // check below (a wire reversal with no Bank session movement).
   const reversedWireReversalIds: mongoose.Types.ObjectId[] = []
-  if (refundDecision === 'full') {
-    for (const payment of posted) {
+  if (refundDecision === 'full' || refundDecision === 'partial') {
+    for (const payment of legsToReverse) {
       try {
         const reversal = await reverseRentalPayment({
           paymentId: payment._id,
@@ -4223,6 +4291,7 @@ const executeStaffCancel = async (
     cancelledBy: new mongoose.Types.ObjectId(actorId),
     cancelledAt: new Date(),
     refundDecision,
+    ...(refundDecision === 'partial' ? { partialRefundAmount: partialAmount, partialRefundReason: partialReason } : {}),
     refundStatus,
     rentPaid: rentPaidTotal,
     depositPaid: depositPaidTotal,
@@ -4278,7 +4347,7 @@ const executeStaffCancel = async (
 export const cancelBookingStaff = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    const { reason, refundDecision } = req.body as bookcarsTypes.CancelBookingPayload
+    const { reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.CancelBookingPayload
     if (!mongoose.isValidObjectId(id)) {
       res.status(400).send('Invalid booking')
       return
@@ -4288,8 +4357,18 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
       return
     }
     if (!isValidRefundDecision(refundDecision)) {
-      res.status(400).send('CANCEL_REFUND_DECISION: The refund decision is required: full (refund everything collected), none (keep the money collected), or manual (refund later in the provider dashboard). No partial refund is executed here.')
+      res.status(400).send('CANCEL_REFUND_DECISION: The refund decision is required: full (refund everything collected), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
       return
+    }
+    if (refundDecision === 'partial') {
+      if (typeof partialRefundAmount !== 'number' || !Number.isFinite(partialRefundAmount) || partialRefundAmount <= 0) {
+        res.status(400).send('CANCEL_PARTIAL_REFUND_AMOUNT: A partial refund requires an amount greater than 0.')
+        return
+      }
+      if (!isValidCancelReason(partialRefundReason)) {
+        res.status(400).send('CANCEL_PARTIAL_REFUND_REASON: A partial refund requires a reason of 3 to 1000 characters.')
+        return
+      }
     }
     const booking = await Booking.findById(id)
     if (!booking) {
@@ -4301,7 +4380,7 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
       res.status(scope.status).send(scope.message)
       return
     }
-    const result = await executeStaffCancel(booking, scope.sessionUser._id.toString(), reason, refundDecision)
+    const result = await executeStaffCancel(booking, scope.sessionUser._id.toString(), reason, refundDecision, refundDecision === 'partial' ? { amount: partialRefundAmount!, reason: partialRefundReason! } : undefined)
     if (!result.ok) {
       res.status(result.status).send(result.message)
       return
@@ -4310,6 +4389,7 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
       booking: await populateBookingForDetail(booking._id),
       refund: {
         decision: refundDecision,
+        ...(refundDecision === 'partial' ? { partialRefundAmount: booking.cancellationRecord?.partialRefundAmount, partialRefundReason: booking.cancellationRecord?.partialRefundReason } : {}),
         status: result.refundStatus,
         rentPaid: booking.cancellationRecord?.rentPaid,
         depositPaid: booking.cancellationRecord?.depositPaid,
@@ -4419,7 +4499,7 @@ export const getCancelRequests = async (req: Request, res: Response) => {
 export const decideCancelRequest = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    const { decision, reason, refundDecision } = req.body as bookcarsTypes.DecideCancelRequestPayload
+    const { decision, reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.DecideCancelRequestPayload
     if (!mongoose.isValidObjectId(id)) {
       res.status(400).send('Invalid booking')
       return
@@ -4433,8 +4513,18 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       return
     }
     if (decision === 'approve' && !isValidRefundDecision(refundDecision)) {
-      res.status(400).send('CANCEL_REFUND_DECISION: Approving a cancel request requires a refund decision: full (refund everything collected), none (keep the money collected), or manual (refund later in the provider dashboard). No partial refund is executed here.')
+      res.status(400).send('CANCEL_REFUND_DECISION: Approving a cancel request requires a refund decision: full (refund everything collected), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
       return
+    }
+    if (decision === 'approve' && refundDecision === 'partial') {
+      if (typeof partialRefundAmount !== 'number' || !Number.isFinite(partialRefundAmount) || partialRefundAmount <= 0) {
+        res.status(400).send('CANCEL_PARTIAL_REFUND_AMOUNT: A partial refund requires an amount greater than 0.')
+        return
+      }
+      if (!isValidCancelReason(partialRefundReason)) {
+        res.status(400).send('CANCEL_PARTIAL_REFUND_REASON: A partial refund requires a reason of 3 to 1000 characters.')
+        return
+      }
     }
     const booking = await Booking.findById(id)
     if (!booking) {
@@ -4458,7 +4548,7 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       res.json(booking)
       return
     }
-    const result = await executeStaffCancel(booking, scope.sessionUser._id.toString(), reason, refundDecision!)
+    const result = await executeStaffCancel(booking, scope.sessionUser._id.toString(), reason, refundDecision!, refundDecision === 'partial' ? { amount: partialRefundAmount!, reason: partialRefundReason! } : undefined)
     if (!result.ok) {
       res.status(result.status).send(result.message)
       return
@@ -4467,6 +4557,7 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       booking: await populateBookingForDetail(booking._id),
       refund: {
         decision: refundDecision,
+        ...(refundDecision === 'partial' ? { partialRefundAmount: booking.cancellationRecord?.partialRefundAmount, partialRefundReason: booking.cancellationRecord?.partialRefundReason } : {}),
         status: result.refundStatus,
         rentPaid: booking.cancellationRecord?.rentPaid,
         depositPaid: booking.cancellationRecord?.depositPaid,
@@ -4480,6 +4571,373 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[booking.decideCancelRequest] ${i18n.t('ERROR')} ${req.params.id}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C13 — mark a manual refund done: a booking cancelled with
+ * refundDecision 'manual' sits at refundStatus 'pending' until
+ * staff confirm the money went back in the provider dashboard.
+ * This clears the pending status (and records the provider
+ * references, if given). Staff only (ManageBookings, like the
+ * cancel it follows).
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const markManualRefundDone = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    const { refundProviderReferences } = (req.body || {}) as { refundProviderReferences?: unknown }
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid booking')
+      return
+    }
+    const booking = await Booking.findById(id)
+    if (!booking) {
+      res.status(404).send('Booking not found')
+      return
+    }
+    const scope = await authorizeStaffBooking(req, booking, 'mark manual refunds done')
+    if (!scope.ok) {
+      res.status(scope.status).send(scope.message)
+      return
+    }
+    if (booking.cancellationRecord?.refundDecision !== 'manual' || booking.cancellationRecord?.refundStatus !== 'pending') {
+      res.status(409).send('MANUAL_REFUND_NOT_PENDING: This booking has no pending manual refund to mark done.')
+      return
+    }
+    const references = Array.isArray(refundProviderReferences)
+      ? refundProviderReferences.filter((ref): ref is string => typeof ref === 'string' && ref.trim().length > 0)
+      : []
+    booking.cancellationRecord.refundStatus = 'refunded'
+    booking.cancellationRecord.refundedAt = new Date()
+    if (references.length > 0) {
+      booking.cancellationRecord.refundProviderReferences = [...(booking.cancellationRecord.refundProviderReferences || []), ...references]
+    }
+    await booking.save()
+    res.json(await populateBookingForDetail(booking._id))
+  } catch (err) {
+    logger.error(`[booking.markManualRefundDone] ${i18n.t('ERROR')} ${req.params.id}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C16 — customer amend request: a customer files a date /
+ * location change request that staff decide in the amend-request
+ * queue (mirrors cancelBooking: same ownership check, same
+ * lifecycle guards, missing booking answers 204 with no oracle,
+ * an already-filed request stays 204). Approving never happens
+ * here — decideAmendRequest executes the stored request through
+ * the existing amend handler, so re-pricing and availability
+ * still run at decision time.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const requestAmend = async (req: Request, res: Response) => {
+  const { id } = req.params
+  try {
+    const booking = await Booking
+      .findOne({ _id: new mongoose.Types.ObjectId(id) })
+      .populate<{ supplier: env.User }>('supplier')
+      .populate<{ driver: env.User }>('driver')
+    if (booking && !booking.amendRequest) {
+      const sessionUserId = req.user?._id
+      const sessionUser = sessionUserId ? await User.findById(sessionUserId) : null
+      const isOwner = !!sessionUserId && booking.driver._id.toString() === sessionUserId
+      const sessionAgencyId = agencySupplierId(req)
+      const isSupplier = !!sessionUser
+        && [bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)
+        && booking.supplier._id?.toString() === sessionAgencyId
+      const isAdmin = !!sessionUser && sessionUser.type === bookcarsTypes.UserType.Admin
+      if (!isOwner && !isSupplier && !isAdmin) {
+        logger.error(`[booking.requestAmend] Forbidden attempt to request an amendment for booking ${id} by user ${sessionUserId}`)
+        res.status(403).send('Forbidden: You cannot amend this booking')
+        return
+      }
+      if (booking.deletedAt) {
+        res.status(409).send(trashedMessage('booking'))
+        return
+      }
+      if (booking.status === bookcarsTypes.BookingStatus.Void) {
+        res.status(409).send('TEMP_BOOKING: This is a temporary checkout booking; release it through the checkout flow instead of amending it.')
+        return
+      }
+      if (booking.status === bookcarsTypes.BookingStatus.Cancelled) {
+        res.status(409).send(`ALREADY_CANCELLED: Booking ${booking._id.toString()} is already cancelled.`)
+        return
+      }
+      if ([
+        bookcarsTypes.ContractLifecycle.Active,
+        bookcarsTypes.ContractLifecycle.ReturnReview,
+        bookcarsTypes.ContractLifecycle.Completed,
+      ].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle)) {
+        res.status(409).send('AMEND_AFTER_HANDOVER: The car has already been handed over; settle the contract through the return flow instead of amending it.')
+        return
+      }
+      if (booking.expireAt) {
+        res.status(409).send('AMEND_REQUEST_HOLD: This booking is an unfinalised hold; complete or release it first, then amend.')
+        return
+      }
+      if (!booking.amendments) {
+        res.status(409).send('This booking cannot be amended online. Please contact the agency to amend it.')
+        return
+      }
+      const body = req.body as bookcarsTypes.RequestAmendPayload
+      const fromDate = new Date(body.from)
+      const toDate = new Date(body.to)
+      if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime()) || fromDate >= toDate) {
+        res.status(400).send('Invalid rental dates')
+        return
+      }
+      if (fromDate < casablancaTodayStart()) {
+        res.status(400).send('AMEND_REQUEST_PAST_FROM: The requested pickup date cannot be in the past.')
+        return
+      }
+      if (!isValidCancelReason(body.reason)) {
+        res.status(400).send('AMEND_REQUEST_REASON: Requesting an amendment requires a reason of 3 to 1000 characters.')
+        return
+      }
+      const locationId = (value: unknown): mongoose.Types.ObjectId | undefined => {
+        if (typeof value !== 'string' || !mongoose.isValidObjectId(value)) {
+          return undefined
+        }
+        return new mongoose.Types.ObjectId(value)
+      }
+      if ((body.pickupLocation !== undefined && !locationId(body.pickupLocation)) || (body.dropOffLocation !== undefined && !locationId(body.dropOffLocation))) {
+        res.status(400).send('Invalid location')
+        return
+      }
+      booking.amendRequest = true
+      booking.amendRequestAt = new Date()
+      if (sessionUserId && mongoose.isValidObjectId(sessionUserId)) {
+        booking.amendRequestBy = new mongoose.Types.ObjectId(sessionUserId)
+      }
+      booking.amendRequestFrom = fromDate
+      booking.amendRequestTo = toDate
+      booking.amendRequestPickupLocation = locationId(body.pickupLocation)
+      booking.amendRequestDropOffLocation = locationId(body.dropOffLocation)
+      booking.amendRequestReason = body.reason.trim()
+      await booking.save()
+      const supplier = await User.findById(booking.supplier)
+      if (!supplier) {
+        logger.info(`Supplier ${booking.supplier} not found`)
+        res.sendStatus(204)
+        return
+      }
+      i18n.locale = supplier.language
+      await notify(booking.driver, booking._id.toString(), supplier, `Amendment requested for booking ${booking.reference || booking._id.toString()}: ${fromDate.toISOString().slice(0, 10)} to ${toDate.toISOString().slice(0, 10)}.`)
+      const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
+      if (admin) {
+        i18n.locale = admin.language
+        await notify(booking.driver, booking._id.toString(), admin, `Amendment requested for booking ${booking.reference || booking._id.toString()}: ${fromDate.toISOString().slice(0, 10)} to ${toDate.toISOString().slice(0, 10)}.`)
+      }
+      res.sendStatus(200)
+      return
+    }
+    res.sendStatus(204)
+  } catch (err) {
+    logger.error(`[booking.requestAmend] ${i18n.t('ERROR')} ${id}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C16 — the amend-request queue: pending customer amend
+ * requests with the requested dates / locations resolved in the
+ * queue language, so staff can decide each request with the
+ * change in view. Same response shape and agency scoping as the
+ * cancel-request queue.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const getAmendRequests = async (req: Request, res: Response) => {
+  try {
+    const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
+    const page = Number.parseInt(req.params.page, 10)
+    const size = Number.parseInt(req.params.size, 10)
+    const language = req.params.language || 'en'
+    let suppliers = (body.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
+    const sessionUserId = req.user?._id
+    const sessionUser = await User.findById(sessionUserId)
+    if (!sessionUser || sessionUser.type === bookcarsTypes.UserType.User) {
+      logger.error(`[booking.getAmendRequests] Unauthorized attempt by user ${sessionUserId}`)
+      res.status(403).send('Forbidden: You cannot get booking information')
+      return
+    }
+    if ([bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)) {
+      const supplierId = agencySupplierId(req)
+      if (!supplierId) {
+        res.status(403).send('Agency membership is required')
+        return
+      }
+      suppliers = [new mongoose.Types.ObjectId(supplierId)]
+    }
+    const filter: mongoose.QueryFilter<env.Booking> = {
+      supplier: { $in: suppliers },
+      amendRequest: true,
+      ...notTemporaryBookingFilter(),
+      deletedAt: null,
+    }
+    const totalRecords = await Booking.countDocuments(filter)
+    const rows = await Booking.find(filter)
+      .populate<{ supplier: env.UserInfo }>('supplier', '_id fullName avatar')
+      .populate<{ car: env.CarInfo }>('car', '_id name')
+      .populate<{ driver: env.UserInfo }>('driver', '_id fullName avatar')
+      .sort({ amendRequestAt: -1, _id: 1 })
+      .skip((page - 1) * size)
+      .limit(size)
+      .lean()
+    const locationName = async (locationId: mongoose.Types.ObjectId | undefined): Promise<string | undefined> => {
+      if (!locationId) {
+        return undefined
+      }
+      const location = await Location.findById(locationId).populate<{ values: env.LocationValue[] }>('values')
+      return location ? resolveLocationTranslation(location.values, language) : undefined
+    }
+    const resultData: bookcarsTypes.AmendRequestRow[] = []
+    for (const row of rows) {
+      const r = row as unknown as Record<string, unknown>
+      delete r.signingNonce
+      resultData.push({
+        booking: row as unknown as bookcarsTypes.Booking,
+        requestedAt: (r.amendRequestAt as Date | undefined),
+        requestedFrom: (r.amendRequestFrom as Date | undefined),
+        requestedTo: (r.amendRequestTo as Date | undefined),
+        requestedPickupLocation: await locationName(row.amendRequestPickupLocation as mongoose.Types.ObjectId | undefined),
+        requestedDropOffLocation: await locationName(row.amendRequestDropOffLocation as mongoose.Types.ObjectId | undefined),
+        requestedReason: (r.amendRequestReason as string | undefined),
+      })
+    }
+    res.json([{ resultData, pageInfo: [{ totalRecords }] }])
+  } catch (err) {
+    logger.error(`[booking.getAmendRequests] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C16 — decide a customer amend request. Deny clears the
+ * flag with a reason and leaves the booking untouched; approve
+ * executes the stored request through the existing amend
+ * handler (same re-price / availability / history path as a
+ * staff amendment), via a synthetic req/res. On amend failure
+ * the request stays pending; on success the flags are cleared.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const decideAmendRequest = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    const { decision, reason } = req.body as bookcarsTypes.DecideAmendRequestPayload
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid booking')
+      return
+    }
+    if (decision !== 'approve' && decision !== 'deny') {
+      res.status(400).send('Invalid amend-request decision')
+      return
+    }
+    if (!isValidCancelReason(reason)) {
+      res.status(400).send('AMEND_REQUEST_REASON: Deciding an amend request requires a reason of 3 to 1000 characters.')
+      return
+    }
+    const booking = await Booking.findById(id)
+    if (!booking) {
+      res.status(404).send('Booking not found')
+      return
+    }
+    const scope = await authorizeStaffBooking(req, booking, 'decide amend requests')
+    if (!scope.ok) {
+      res.status(scope.status).send(scope.message)
+      return
+    }
+    if (!booking.amendRequest) {
+      res.status(409).send(`NO_AMEND_REQUEST: Booking ${booking._id.toString()} has no pending amend request.`)
+      return
+    }
+    if (decision === 'deny') {
+      booking.amendRequest = false
+      booking.amendRequestAt = undefined
+      booking.amendRequestBy = undefined
+      booking.amendRequestFrom = undefined
+      booking.amendRequestTo = undefined
+      booking.amendRequestPickupLocation = undefined
+      booking.amendRequestDropOffLocation = undefined
+      booking.amendRequestReason = undefined
+      await booking.save()
+      res.json(booking)
+      return
+    }
+    // Approve: the stored request becomes an amend payload. The
+    // amend handler reads req.params.id, req.user, req.agency
+    // and req.body, so the synthetic request carries the
+    // deciding staff member's identity and agency context.
+    const amendBody: Record<string, unknown> = {
+      from: booking.amendRequestFrom,
+      to: booking.amendRequestTo,
+      reason,
+    }
+    if (booking.amendRequestPickupLocation) {
+      amendBody.pickupLocation = booking.amendRequestPickupLocation.toString()
+    }
+    if (booking.amendRequestDropOffLocation) {
+      amendBody.dropOffLocation = booking.amendRequestDropOffLocation.toString()
+    }
+    const amendReq = {
+      params: { id },
+      user: req.user,
+      agency: (req as unknown as Record<string, unknown>).agency,
+      body: amendBody,
+    } as unknown as Request
+    let amendStatus = 200
+    let amendMessage: unknown = null
+    let amendSent = false
+    const amendRes = {
+      status: (code: number) => { amendStatus = code; return amendRes },
+      json: (body: unknown) => { amendMessage = body; amendSent = true; return amendRes },
+      send: (body?: unknown) => { amendMessage = body; amendSent = true; return amendRes },
+      sendStatus: (code: number) => { amendStatus = code; amendSent = true; return amendRes },
+    } as unknown as Response
+    await bookingAmendmentController.amend(amendReq, amendRes)
+    if (!amendSent || amendStatus >= 400) {
+      res.status(amendStatus >= 400 ? amendStatus : 400).send(typeof amendMessage === 'string' && amendMessage ? amendMessage : 'AMEND_FAILED: The requested amendment could not be applied; the request stays pending.')
+      return
+    }
+    // Success: clear the request flags on a fresh read (the
+    // amend handler saved its own copy of the booking).
+    const updated = await Booking.findById(id)
+    if (updated) {
+      updated.amendRequest = false
+      updated.amendRequestAt = undefined
+      updated.amendRequestBy = undefined
+      updated.amendRequestFrom = undefined
+      updated.amendRequestTo = undefined
+      updated.amendRequestPickupLocation = undefined
+      updated.amendRequestDropOffLocation = undefined
+      updated.amendRequestReason = undefined
+      await updated.save()
+    }
+    res.json(amendMessage)
+  } catch (err) {
+    logger.error(`[booking.decideAmendRequest] ${i18n.t('ERROR')} ${req.params.id}`, err)
     res.status(400).send(i18n.t('ERROR'))
   }
 }
@@ -4897,6 +5355,61 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
  * @param {Response} res
  * @returns {unknown}
  */
+/**
+ * R10-C14 — the shared no-show application: used by markNoShow
+ * (staff) and the auto-no-show pass (C10). A paid no-show
+ * forfeits the deposit already paid (no new charge is needed):
+ * the forfeiture is the configured noShowFeeAmount capped at
+ * the deposit paid, else the full deposit paid. A configured fee
+ * below the deposit leaves the remainder held as a credit on the
+ * cancelled booking (visible in the record as depositPaid −
+ * forfeitedAmount, refundable manually later). Also clears any
+ * pending amend request (C16) and the cancel request, and writes
+ * the cancellationRecord with the forfeiture.
+ */
+export const applyNoShow = async (booking: env.Booking, actorId: string): Promise<void> => {
+  const receivable = await getContractReceivable(booking)
+  const depositPaid = receivable.depositPayments
+  const settings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('noShowFeeAmount').lean()
+  const configuredFee = Number(settings?.noShowFeeAmount || 0)
+  const forfeitedAmount = configuredFee > 0 ? Math.min(configuredFee, depositPaid) : depositPaid
+  booking.status = bookcarsTypes.BookingStatus.Cancelled
+  booking.lifecycle = bookcarsTypes.ContractLifecycle.Cancelled
+  booking.noShowAt = new Date()
+  booking.noShowBy = new mongoose.Types.ObjectId(actorId)
+  booking.onlineSignature = undefined
+  booking.signingNonce = newSigningNonce()
+  booking.cancelRequest = false
+  booking.cancelRequestAt = undefined
+  booking.cancelRequestBy = undefined
+  booking.amendRequest = false
+  booking.amendRequestAt = undefined
+  booking.amendRequestBy = undefined
+  booking.amendRequestFrom = undefined
+  booking.amendRequestTo = undefined
+  booking.amendRequestPickupLocation = undefined
+  booking.amendRequestDropOffLocation = undefined
+  booking.amendRequestReason = undefined
+  booking.cancellationRecord = {
+    reason: 'No-show: the customer did not collect the car.',
+    cancelledBy: new mongoose.Types.ObjectId(actorId),
+    cancelledAt: new Date(),
+    refundDecision: 'none',
+    refundStatus: 'none',
+    rentPaid: receivable.postedPayments,
+    depositPaid,
+    refundedRent: 0,
+    refundedDeposit: 0,
+    refundedCharge: 0,
+    refundProviderReferences: [],
+    forfeitedAmount,
+  }
+  // Cancelled reserves nothing, so the availability save only
+  // frees the dates (and bumps the reservation version for any
+  // concurrent check) — the same shape as executeStaffCancel.
+  await saveBookingWithAvailability(booking)
+}
+
 export const markNoShow = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
@@ -4934,40 +5447,17 @@ export const markNoShow = async (req: Request, res: Response) => {
       res.status(409).send('NO_SHOW_INVALID_STATE: Only a booking that has not been handed over can be marked as a no-show. The car has already been collected or the contract has moved on; settle it through the return flow instead.')
       return
     }
-    // F4-2 / W1 #7 — a paid booking is never no-showed here. Marking
-    // it no-show would cancel it with no refund decision and no
-    // cancellationRecord, bypassing the F3 cancel workflow's
-    // explicit-refund-decision rule for paid cancels: the money would
-    // stay Posted against a Cancelled booking with no audit trail of
-    // its disposition, and any retain decision is ADR-001-gated. Staff
-    // must cancel through POST /api/bookings/:id/cancel instead, where
-    // the decision is recorded. The no-show path therefore covers
-    // exactly the unpaid bookings the gap sketch names. Placed after
-    // the lifecycle check on purpose, so a handed-over paid booking
-    // still answers NO_SHOW_INVALID_STATE.
-    if ([bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull].includes(booking.status)) {
-      res.status(409).send('NO_SHOW_PAID_BOOKING: This booking has money collected; cancel it through the staff cancel workflow with an explicit refund decision instead of marking it as a no-show.')
-      return
-    }
+    // R10-C14 — a paid booking CAN be no-showed now: the deposit
+    // already paid is forfeited and recorded by applyNoShow, so
+    // no new charge and no refund decision are needed. The F4-2
+    // refusal (NO_SHOW_PAID_BOOKING) is replaced by that rule.
+    // Placed after the lifecycle check on purpose, so a
+    // handed-over paid booking still answers NO_SHOW_INVALID_STATE.
     if (Date.now() <= new Date(booking.from).getTime()) {
       res.status(409).send('NO_SHOW_TOO_EARLY: The scheduled pickup time has not passed yet.')
       return
     }
-    booking.status = bookcarsTypes.BookingStatus.Cancelled
-    booking.lifecycle = bookcarsTypes.ContractLifecycle.Cancelled
-    booking.noShowAt = new Date()
-    booking.noShowBy = new mongoose.Types.ObjectId(scope.sessionUser._id.toString())
-    // Wave 2.8 (C14) — a cancelled booking keeps no signature: clear
-    // it and rotate the signing nonce so any outstanding link dies.
-    booking.onlineSignature = undefined
-    booking.signingNonce = newSigningNonce()
-    booking.cancelRequest = false
-    booking.cancelRequestAt = undefined
-    booking.cancelRequestBy = undefined
-    // Cancelled reserves nothing, so the availability save only frees
-    // the dates (and bumps the reservation version for any concurrent
-    // check) — the same shape as executeStaffCancel.
-    await saveBookingWithAvailability(booking)
+    await applyNoShow(booking, scope.sessionUser._id.toString())
     try {
       await notifyDriver(booking)
     } catch (err) {
@@ -5197,6 +5687,13 @@ export const restoreBookings = async (req: Request, res: Response) => {
       res.status(400).send('RESTORE_NOT_FOUND: One or more bookings were not found.')
       return
     }
+    // R10-A03 — the validation + save runs under the per-car
+    // lock: two concurrent restores of overlapping trashed
+    // bookings for one car re-check under the lock, so exactly
+    // one succeeds and the other 409s (the conflict probe in the
+    // loop below runs under the lock now).
+    const carIds = [...new Set(bookings.map((booking) => booking.car.toString()))]
+    await withCarLock(carIds, async () => {
     // Validate everything before mutating anything (H-025).
     for (const booking of bookings) {
       if (isAgencyUser && sessionAgencyId !== booking.supplier?.toString()) {
@@ -5307,6 +5804,7 @@ export const restoreBookings = async (req: Request, res: Response) => {
       await booking.save()
     }
     res.sendStatus(200)
+    })
   } catch (err) {
     logger.error(`[booking.restoreBookings] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
     res.status(400).send(i18n.t('ERROR'))

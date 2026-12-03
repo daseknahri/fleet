@@ -14,6 +14,7 @@ import { resolveScheduleDue } from './maintenanceSchedule'
 import { staleWorkOrderCutoff, workOrderStaleDays } from './workOrderStale'
 import { casablancaDayBounds, casablancaDayBoundsShifted, casablancaWeekBounds, wallDay } from './casablancaDate'
 import { renderNotificationTemplate } from './notificationTemplates'
+import { resolveLocationTranslation } from './locationHelper'
 import {
   autoReminderEmailAllowed,
   createInAppNotification,
@@ -102,6 +103,13 @@ const driverName = (booking: { driver?: { fullName?: string } | string | null })
   return typeof booking.driver === 'string' ? booking.driver : booking.driver.fullName || '?'
 }
 
+// R10-C05 — a populated location's name in the driver's language
+// (first value as fallback), for the customer reminder legs.
+const locationLabel = (location: unknown, language: string): string => {
+  const values = (location as { values?: Array<{ language: string, value: string }> } | null | undefined)?.values
+  return resolveLocationTranslation(values, language)
+}
+
 export interface AutoEvent {
   templateKey: bookcarsTypes.NotificationTemplateKey
   kind: 'pickup' | 'return' | 'overdue' | 'expiry' | 'confirmedUnpaid' | 'holdExpiring' | 'paymentDue' | 'missedPickup' | 'overdueEscalate' | 'pendingRefund' | 'staleWorkOrder' | 'chargeApproved' | 'settlement'
@@ -130,6 +138,9 @@ export interface AutoReminderPassResult {
   holdExpiring: number
   paymentDue: number
   missedPickup: number
+  // R10-C10 — bookings auto-no-showed by this pass (missed more
+  // than MISSED_PICKUP_CHASE_DAYS days ago).
+  autoNoShow: number
   overdueEscalated: number
   pendingRefunds: number
   // GH-21 - stale work orders (weekly repeat).
@@ -262,7 +273,7 @@ export const emailCustomer = async (
 }
 
 const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<AutoReminderPassResult, 'skipped' | 'agencies'>> => {
-  const counts = { pickups: 0, returns: 0, overdue: 0, expiries: 0, recaps: 0, confirmedUnpaid: 0, holdExpiring: 0, paymentDue: 0, missedPickup: 0, overdueEscalated: 0, pendingRefunds: 0, staleWorkOrders: 0 }
+  const counts = { pickups: 0, returns: 0, overdue: 0, expiries: 0, recaps: 0, confirmedUnpaid: 0, holdExpiring: 0, paymentDue: 0, missedPickup: 0, autoNoShow: 0, overdueEscalated: 0, pendingRefunds: 0, staleWorkOrders: 0 }
   const recipients = await resolveReminderRecipients(supplierId)
   if (recipients.length === 0) {
     return counts
@@ -287,7 +298,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     ...LIVE_BOOKING_FILTER,
     supplier: supplierId,
     from: { $gte: todayStart, $lte: tomorrowEnd },
-  }).populate('car', 'name licensePlate').populate('driver', 'fullName').lean()
+  }).populate('car', 'name licensePlate').populate('driver', 'fullName email language enableEmailNotifications').populate({ path: 'pickupLocation', populate: { path: 'values', model: 'LocationValue' } }).lean()
   for (const booking of pickups) {
     const from = new Date(booking.from)
     const when = from.getTime() < tomorrowStart.getTime() ? 'today' : 'tomorrow'
@@ -307,6 +318,27 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
       },
     })
+    // R10-C05 — the customer leg: the driver gets the same pickup
+    // reminder by email, under its own dedupe key, with the pickup
+    // location in the message. Same owner master toggle as the
+    // staff leg (emailCustomer enforces it).
+    const pickupDriverLanguage = (booking.driver as { language?: string } | undefined)?.language || 'en'
+    counts.pickups += (await emailCustomer(supplierId, owner, booking.driver, {
+      templateKey: 'auto.pickupCustomer' as bookcarsTypes.NotificationTemplateKey,
+      kind: 'pickup',
+      subjectType: 'booking',
+      subjectId: String(booking._id),
+      dedupeKey: `pickup-customer:${booking._id}:${dateKey(booking.from)}`,
+      vars: {
+        when,
+        whenFr: when === 'today' ? "aujourd'hui" : 'demain',
+        whenAr: when === 'today' ? 'اليوم' : 'غدًا',
+        whenEs: when === 'today' ? 'hoy' : 'mañana',
+        date: dateKey(booking.from),
+        car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
+        location: locationLabel(booking.pickupLocation, pickupDriverLanguage),
+      },
+    }, `pickup-customer:${booking._id}:${dateKey(booking.from)}`) ? 1 : 0)
   }
 
   // -- Returns: live bookings ending today or tomorrow. ----------------
@@ -314,7 +346,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     ...LIVE_BOOKING_FILTER,
     supplier: supplierId,
     to: { $gte: todayStart, $lte: tomorrowEnd },
-  }).populate('car', 'name licensePlate').populate('driver', 'fullName').lean()
+  }).populate('car', 'name licensePlate').populate('driver', 'fullName email language enableEmailNotifications').populate({ path: 'dropOffLocation', populate: { path: 'values', model: 'LocationValue' } }).lean()
   for (const booking of returns) {
     const to = new Date(booking.to)
     const when = to.getTime() < tomorrowStart.getTime() ? 'today' : 'tomorrow'
@@ -334,6 +366,26 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
       },
     })
+    // R10-C05 — the customer leg: the driver gets the same return
+    // reminder by email, under its own dedupe key, with the
+    // return location in the message.
+    const returnDriverLanguage = (booking.driver as { language?: string } | undefined)?.language || 'en'
+    counts.returns += (await emailCustomer(supplierId, owner, booking.driver, {
+      templateKey: 'auto.returnCustomer' as bookcarsTypes.NotificationTemplateKey,
+      kind: 'return',
+      subjectType: 'booking',
+      subjectId: String(booking._id),
+      dedupeKey: `return-customer:${booking._id}:${dateKey(booking.to)}`,
+      vars: {
+        when,
+        whenFr: when === 'today' ? "aujourd'hui" : 'demain',
+        whenAr: when === 'today' ? 'اليوم' : 'غدًا',
+        whenEs: when === 'today' ? 'hoy' : 'mañana',
+        date: dateKey(booking.to),
+        car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
+        location: locationLabel(booking.dropOffLocation, returnDriverLanguage),
+      },
+    }, `return-customer:${booking._id}:${dateKey(booking.to)}`) ? 1 : 0)
   }
 
   // -- Overdue: bookings whose rental ended, with an outstanding
@@ -581,6 +633,36 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         currency: receivable.currency,
       },
     })
+  }
+
+  // R10-C10 — auto-no-show: a booking missed MORE than
+  // MISSED_PICKUP_CHASE_DAYS days ago (from < chaseStart)
+  // auto-no-shows and frees the car. Disjoint from the chase
+  // cohort above ([chaseStart, todayStart)), so the chase email
+  // and the auto-no-show never fire in the same pass for the same
+  // booking. Lifecycle Draft/Confirmed, noShowAt null, not
+  // trashed, no pending cancel request (a requested cancel stays
+  // for staff). The auto-pass actor is the supplier.
+  const staleMissed = await Booking.find({
+    ...LIVE_BOOKING_FILTER,
+    supplier: supplierId,
+    lifecycle: { $in: [bookcarsTypes.ContractLifecycle.Draft, bookcarsTypes.ContractLifecycle.Confirmed] },
+    from: { $lt: chaseStart },
+    noShowAt: null,
+    cancelRequest: false,
+  }).select('_id').lean()
+  for (const stale of staleMissed) {
+    try {
+      const staleBooking = await Booking.findById(stale._id)
+      if (!staleBooking) {
+        continue
+      }
+      const { applyNoShow } = await import('../controllers/bookingController')
+      await applyNoShow(staleBooking, supplierId)
+      counts.autoNoShow += 1
+    } catch (err) {
+      logger.error(`[autoReminders] auto-no-show failed for booking ${stale._id}`, err)
+    }
   }
 
   // -- Expiry: car document dates within 30 days + open maintenance
@@ -834,7 +916,7 @@ export const runAutoReminderPass = async (
 ): Promise<AutoReminderPassResult> => {
   const result: AutoReminderPassResult = {
     skipped: false, agencies: 0, pickups: 0, returns: 0, overdue: 0, expiries: 0, recaps: 0, confirmedUnpaid: 0,
-    holdExpiring: 0, paymentDue: 0, missedPickup: 0, overdueEscalated: 0, pendingRefunds: 0, staleWorkOrders: 0,
+    holdExpiring: 0, paymentDue: 0, missedPickup: 0, autoNoShow: 0, overdueEscalated: 0, pendingRefunds: 0, staleWorkOrders: 0,
   }
   if (!opts?.force && now.getTime() - lastPassAt < PASS_INTERVAL_MS) {
     result.skipped = true
@@ -856,6 +938,7 @@ export const runAutoReminderPass = async (
         result.holdExpiring += counts.holdExpiring
         result.paymentDue += counts.paymentDue
         result.missedPickup += counts.missedPickup
+        result.autoNoShow += counts.autoNoShow
         result.overdueEscalated += counts.overdueEscalated
         result.pendingRefunds += counts.pendingRefunds
         result.staleWorkOrders += counts.staleWorkOrders

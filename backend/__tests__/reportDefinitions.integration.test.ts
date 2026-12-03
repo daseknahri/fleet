@@ -126,7 +126,7 @@ afterAll(async () => {
   await databaseHelper.close()
 })
 
-describe('GA-P2-REPORT-DEFINITIONS-01 - metric dictionary v2026-12-02.1 verification', () => {
+describe('GA-P2-REPORT-DEFINITIONS-01 - metric dictionary v2026-12-02.3 verification', () => {
   it('matches every hand-computed metric for the date-only range the UI sends', async () => {
     const res = await request(app).get('/api/reports/summary?from=2026-11-10&to=2026-11-19').set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(200)
@@ -137,7 +137,9 @@ describe('GA-P2-REPORT-DEFINITIONS-01 - metric dictionary v2026-12-02.1 verifica
     // bumped it to 2026-11-16.2 (dashboard summary serves Admin too); R2-B18
     // bumped it to 2026-11-25.1 (live pay-later holds excluded from the live finds);
     // R9-23 bumped it to 2026-12-02.1 (summary collected joins the contract universe).
-    expect(res.body.metricDictionaryVersion).toBe('2026-12-02.1')
+    // W3Ext (B-02 / NEW-04) bumped it to 2026-12-02.2 (rentRefunded figure on both surfaces).
+    // W3Ext fix (R2-B18 split) bumped it to 2026-12-02.3 (dashboard excludes live holds).
+    expect(res.body.metricDictionaryVersion).toBe('2026-12-02.3')
     expect(res.body.currency).toBe(env.BASE_CURRENCY.toUpperCase())
     expect(res.body.timezone).toBe('Africa/Casablanca')
     // Casablanca day boundaries for the selected local days, then every

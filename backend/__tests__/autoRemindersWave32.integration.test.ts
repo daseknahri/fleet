@@ -604,9 +604,10 @@ describe('GH-35 — in-app rows carry their subject (deep links)', () => {
   it('R2-B14 pass counts are deliveries, not attempts', async () => {
     const booking = await makeBooking('b14-pickup', { from: at(0), to: at(2), price: 300, deposit: 0 })
     const r1 = await runAutoReminderPass(new Date(), { force: true })
-    // 2 recipients (supplier + staff) x in-app + email = 4; push has no
-    // tokens, so it delivers 0 and counts 0.
-    expect(r1.pickups).toBe(4)
+    // 2 recipients (supplier + staff) x in-app + email = 4, plus the
+    // customer email leg (R10-C05); push has no tokens, so it
+    // delivers 0 and counts 0.
+    expect(r1.pickups).toBe(5)
     // Immediate second pass: every claim already taken, all counts 0.
     const r2 = await runAutoReminderPass(new Date(), { force: true })
     expect(r2.pickups).toBe(0)
@@ -703,10 +704,14 @@ describe('R6-18 — autoReminders day windows on the Casablanca wall day', () =>
     // The plain overdue template does not render `days`; the
     // escalation template does ("ESCALATION — N days overdue"), so
     // the 29/30 boundary is pinned through the escalation event.
+    // Active, not Confirmed: a 30-days-overdue return means the car
+    // was collected, and the C10 auto-no-show would cancel a
+    // Confirmed fixture before the Jul 7 escalation. The overdue
+    // loop includes Active (it excludes only Draft, R9-16).
     const booking = await makeBooking('r618-escalate', {
       from: new Date('2026-06-05T09:00:00.000Z'),
       to: new Date('2026-06-06T23:30:00.000Z'), // Sun 2026-06-07 00:30 Casablanca
-      price: 200, deposit: 0, lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      price: 200, deposit: 0, lifecycle: bookcarsTypes.ContractLifecycle.Active,
     })
     // 01:00 local Mon 2026-07-06: 29 wall days overdue — no escalation.
     await runAutoReminderPass(new Date('2026-07-06T00:00:00.000Z'), { force: true })

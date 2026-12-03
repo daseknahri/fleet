@@ -30,7 +30,7 @@
 .agency-maintenance__toolbar .MuiTextField-root:first-child { width: min(380px, 100%); }
 .agency-maintenance__toolbar .MuiTextField-root:last-child { min-width: 170px; }
 .agency-maintenance__toolbar .MuiInputBase-root { border-radius: 9px; background: #fff; font-size: 12px; }
-.agency-maintenance__table-head, .agency-maintenance__row { display: grid; grid-template-columns: 105px 105px minmax(150px, 1.2fr) 100px 95px minmax(120px, 1fr) 88px; align-items: center; gap: 12px; padding: 12px 16px; }
+.agency-maintenance__table-head, .agency-maintenance__row { display: grid; grid-template-columns: 105px 105px minmax(150px, 1.2fr) 100px 95px minmax(120px, 1fr) 200px; align-items: center; gap: 12px; padding: 12px 16px; }
 .agency-maintenance__table-head { border-top: 1px solid #edf1ef; border-bottom: 1px solid #edf1ef; background: #fafcfb; color: #697472; font-size: 12px; font-weight: 750; text-transform: uppercase; letter-spacing: .04em; }
 .agency-maintenance__row { min-height: 57px; border-bottom: 1px solid #eff2f1; color: #586563; font-size: 12px; }
 .agency-maintenance__row:last-child { border-bottom: 0; }
@@ -38,7 +38,7 @@
 .agency-maintenance__date { white-space: nowrap; }
 .agency-maintenance__vehicle { min-width: 0; }
 .agency-maintenance__type { display: inline-block; padding: 5px 8px; border-radius: 999px; background: #eef5f2; color: #477366; font-size: 12px; font-weight: 700; white-space: nowrap; }
-.agency-maintenance__actions { display: flex; justify-content: flex-end; }
+.agency-maintenance__actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
 .agency-maintenance__actions .MuiButton-root { min-width: 32px; padding: 5px; color: #687976; }
 .agency-maintenance__actions .MuiSvgIcon-root { font-size: 18px; }
 .agency-maintenance__empty { display: flex; min-height: 180px; align-items: center; justify-content: center; flex-direction: column; color: #697674; text-align: center; }

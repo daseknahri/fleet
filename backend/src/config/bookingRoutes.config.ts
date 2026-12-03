@@ -27,6 +27,16 @@ const routes = {
   cancelBookingStaff: '/api/bookings/:id/cancel',
   getCancelRequests: '/api/cancel-requests/:page/:size/:language',
   decideCancelRequest: '/api/bookings/:id/decide-cancel-request',
+  // R10-C13 — mark a manual refund done (ManageBookings, like the
+  // cancel it follows).
+  markManualRefundDone: '/api/bookings/:id/mark-manual-refund-done',
+  // R10-C16 — customer amend-request flow, mirroring the
+  // cancel-request queue. requestAmend is customer-facing
+  // (verifyToken only, like cancelBooking); the queue and the
+  // decision are ManageBookings work.
+  requestAmend: '/api/bookings/:id/request-amend',
+  getAmendRequests: '/api/amend-requests/:page/:size/:language',
+  decideAmendRequest: '/api/bookings/:id/decide-amend-request',
   // Wave 2.3 — refund plan shown before a staff cancel is confirmed.
   getRefundPlan: '/api/bookings/:id/refund-plan',
   // Wave 2.1 — staff confirmation of a pay-later hold (Owner/Manager

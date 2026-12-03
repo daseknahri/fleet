@@ -1090,6 +1090,11 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
   // carries no expireAt — Pending would silently free the car.
   const downgrade = [bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull].includes(booking.status)
     && receivable.outstandingBalance > 0
+    // R10-C09 — a Completed booking never downgrades: a post-completion
+    // charge reopens the receivable (getContractReceivable counts it,
+    // the chase covers it) but the contract's Paid label stands. The
+    // GH-17 flag sync below still runs, so isPayedInFull follows the ledger.
+    && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Completed
   const target = downgrade ? bookcarsTypes.BookingStatus.Deposit : upgradeTarget
   // Nothing outstanding, and either real money was posted or the contract
   // total is zero (a genuinely free booking confirms with no payment).
@@ -1143,15 +1148,46 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
     // conflicting booking refuses the flip.
     await saveBookingWithAvailability(booking)
   } catch (err) {
+    if (err instanceof BookingConflictError) {
+      logger.error(`[ledger.refreshBookingPaymentStatus] Booking ${booking._id.toString()} cannot be confirmed: the car is no longer available for the dates`, err)
+      // NEW-06 — the conflict refuses the availability re-check,
+      // but the money-derived fields (status, isPayedInFull,
+      // lifecycle, expireAt) are still true: the payment posted,
+      // the booking is paid. Persist them with a plain save (no
+      // availability re-check — this save changes no dates, car or
+      // locations), so a handed-over booking never sits Active with
+      // status Pending while money is posted. The conflict is still
+      // reported (conflict: true), so the caller still 409s with
+      // reversalRequired and the handover gate still blocks.
+      // W3ext fix #1 - the NEW-06 fallback save is scoped to a live
+      // booking (previous lifecycle set and not Draft) with a pure
+      // booking-vs-booking overlap (conflictingBookingId set). A Draft
+      // hold (GH-32) must stay Pending in the paid-unconfirmed queue,
+      // and a maintenance/document/version conflict (F7 M-4) must stay
+      // Pending with its hold window - persisting the flip would
+      // silently confirm a booking the gate refused.
+      const isLiveBooking = !!previousLifecycle && previousLifecycle !== bookcarsTypes.ContractLifecycle.Draft
+      const isPureOverlap = !!err.conflictingBookingId
+      if (isLiveBooking && isPureOverlap) {
+        try {
+          await booking.save()
+          return { status: target, updated: true, ...base, conflict: true, conflictReason: err.message }
+        } catch (fallbackErr) {
+          logger.error(`[ledger.refreshBookingPaymentStatus] Booking ${booking._id.toString()} conflict fallback save failed`, fallbackErr)
+        }
+      }
+      booking.status = previousStatus
+      booking.lifecycle = previousLifecycle
+      booking.expireAt = previousExpireAt
+      booking.reconciliationStatus = previousReconciliationStatus
+      booking.holdDetail = previousHoldDetail
+      return { status: previousStatus, updated: false, ...base, conflict: true, conflictReason: err.message }
+    }
     booking.status = previousStatus
     booking.lifecycle = previousLifecycle
     booking.expireAt = previousExpireAt
     booking.reconciliationStatus = previousReconciliationStatus
     booking.holdDetail = previousHoldDetail
-    if (err instanceof BookingConflictError) {
-      logger.error(`[ledger.refreshBookingPaymentStatus] Booking ${booking._id.toString()} cannot be confirmed: the car is no longer available for the dates`, err)
-      return { status: previousStatus, updated: false, ...base, conflict: true, conflictReason: err.message }
-    }
     throw err
   }
   return { status: target, updated: true, ...base, conflict: false }

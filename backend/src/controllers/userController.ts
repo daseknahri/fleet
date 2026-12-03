@@ -23,6 +23,7 @@ import Notification from '../models/Notification'
 import AgencyMembership from '../models/AgencyMembership'
 import NotificationCounter from '../models/NotificationCounter'
 import Car from '../models/Car'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AdditionalDriver from '../models/AdditionalDriver'
 import * as logger from '../utils/logger'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
@@ -125,6 +126,13 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
     ;(body as { signupOrigin?: string }).signupOrigin = 'self'
 
     const { password } = body
+    // R10-NEW-09 — server-side minimum password length (the UI
+    // form enforces 6 chars, but the API accepted any length,
+    // including 3-character passwords).
+    if (typeof password !== 'string' || password.length < 6) {
+      res.status(400).send('Password must be at least 6 characters long')
+      return
+    }
     const passwordHash = await authHelper.hashPassword(password)
     body.password = passwordHash
 
@@ -428,6 +436,25 @@ export const create = async (req: Request, res: Response) => {
 
     const user = new User(body)
     await user.save()
+
+    // R10-C07 — seed sensible return-rate defaults at agency setup
+    // so a fresh agency never settles with null rates.
+    // Best-effort: a seeding failure is logged, never fails the
+    // creation. The late / one-way / no-show fees are left unset
+    // for the owner to choose.
+    if (targetType === bookcarsTypes.UserType.Supplier) {
+      try {
+        await AgencyReturnSettings.create({
+          supplier: user._id,
+          includedKmPerDay: 200,
+          extraKmPrice: 2,
+          fuelPricePerLitre: 15,
+          washFee: 50,
+        })
+      } catch (seedErr) {
+        logger.error('[user.create] Agency return settings could not be seeded', seedErr)
+      }
+    }
 
     // contracts
     const finalContracts: bookcarsTypes.Contract[] = []
@@ -2221,6 +2248,13 @@ export const changePassword = async (req: Request, res: Response) => {
       return
     }
     // end of security check
+
+    // R10-NEW-10 — same server-side minimum as sign-up: a
+    // password change must not accept a 3-character password.
+    if (typeof newPassword !== 'string' || newPassword.length < 6) {
+      res.status(400).send('Password must be at least 6 characters long')
+      return
+    }
 
     // Social accounts do not require current password
     const isSocial = !!user.isSocial && !user.password
