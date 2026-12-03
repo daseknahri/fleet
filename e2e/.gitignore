@@ -1,0 +1,7 @@
+# Playwright run artifacts — never commit.
+.test-env.json
+.auth/
+.cdn/
+logs/
+test-results/
+playwright-report/

@@ -32,12 +32,15 @@
     "prepare": "husky install",
     "lint": "eslint . --cache --cache-location .eslintcache",
     "seed:dev": "npm --prefix backend run seed:dev",
-    "clean:dev": "npm --prefix backend run clean:dev"
+    "clean:dev": "npm --prefix backend run clean:dev",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "chalk": "^5.4.1",
     "eslint": "^9.27.0",
     "husky": "^9.1.7",
+    "mongodb-memory-server": "^11.3.0",
     "p-limit": "^6.2.0"
   }
 }
