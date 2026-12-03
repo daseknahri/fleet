@@ -423,8 +423,16 @@ const Booking = () => {
 
   const days = bookcarsHelper.days(from, to)
 
+  // NEW-03 (W7) - guest booking lookup: the ?session= capability path
+  // must not require sign-in. The strict Layout signs a guest out and
+  // redirects home before onLoad runs, so the lookup landing was
+  // unreachable. The guard is loosened only when a non-empty session
+  // token is present; every other guest still hits the strict sign-out,
+  // and the server still enforces the session check in getBooking.
+  const guestSession = new URLSearchParams(window.location.search).get('session')
+
   return (
-    <Layout onLoad={onLoad} strict>
+    <Layout onLoad={onLoad} strict={!guestSession}>
       {visible && booking && (
         <div className="booking">
           <h1 className="sr-only">{headerStrings.BOOKINGS}</h1>

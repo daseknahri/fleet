@@ -5007,12 +5007,18 @@ export const getRefundPlan = async (req: Request, res: Response) => {
  * and staff-cancel mutations return the same shape.
  */
 export const populateBookingForDetail = async (id: string | mongoose.Types.ObjectId) => Booking.findById(id)
-  .populate<{ supplier: env.UserInfo }>('supplier')
+  // NEW-01 (W7) - supplier populates are whitelisted to the same public
+  // fields getBooking reshapes to: the unselected populate returned the
+  // agency owner's full User doc, bcrypt hash included, to any staff
+  // role with ManageBookings. lean() bypasses the User toJSON strip,
+  // so the select is the operative guard on this path.
+  .populate<{ supplier: env.UserInfo }>('supplier', '_id fullName avatar payLater priceChangeRate')
   .populate<{ car: env.CarInfo }>({
     path: 'car',
     populate: {
       path: 'supplier',
       model: 'User',
+      select: '_id fullName avatar payLater priceChangeRate',
     },
   })
   .populate<{ driver: env.UserInfo }>({
