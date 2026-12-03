@@ -402,11 +402,13 @@ export const create = async (req: Request, res: Response) => {
  * @param {boolean} notificationMessage
  * @returns {void}
  */
-export const notify = async (driver: env.User, bookingId: string, user: env.User, notificationMessage: string) => {
+export const notify = async (driver: env.User, bookingId: string, user: env.User, notificationMessage: string, displayId?: string) => {
   i18n.locale = user.language
 
-  // notification
-  const message = `${driver.fullName} ${notificationMessage} ${bookingId}.`
+  // notification — the stored row keeps the ObjectId (booking link), but
+  // the human-facing message / mail subject shows the reference when the
+  // caller knows it (A NEW, W4b: a raw ObjectId in a subject is unreadable).
+  const message = `${driver.fullName} ${notificationMessage} ${displayId || bookingId}.`
   const notification = new Notification({
     user: user._id,
     message,
@@ -505,11 +507,11 @@ export const confirm = async (user: env.User, supplier: env.User, booking: env.B
   const mailOptions: SendMailOptions = {
     from: env.SMTP_FROM,
     to: user.email,
-    subject: `${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART1')} ${booking._id} ${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART2')}`,
+    subject: `${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART1')} ${booking.reference || booking._id} ${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART2')}`,
     html:
       `<p>
         ${i18n.t('HELLO')}${user.fullName},<br><br>
-        ${!payLater ? `${i18n.t('BOOKING_CONFIRMED_PART1')} ${booking._id} ${i18n.t('BOOKING_CONFIRMED_PART2')}`
+        ${!payLater ? `${i18n.t('BOOKING_CONFIRMED_PART1')} ${booking.reference || booking._id} ${i18n.t('BOOKING_CONFIRMED_PART2')}`
         + '<br><br>' : ''}
         ${i18n.t('BOOKING_CONFIRMED_PART3')}${car.supplier.fullName}${i18n.t('BOOKING_CONFIRMED_PART4')}${pickupLocationName}${i18n.t('BOOKING_CONFIRMED_PART5')}`
       + `${from} ${i18n.t('BOOKING_CONFIRMED_PART6')}`
@@ -1974,7 +1976,11 @@ export const checkout = async (req: Request, res: Response) => {
       // GH-15 / R3-04 — the reference is allocated inside
       // saveBookingWithAvailability, after its internal re-check, so a
       // refused checkout burns no number (a save-time failure still can).
-      await saveBookingWithAvailability(booking, { skipCarLock: true })
+      // A NEW (W4b) — the paid-mode placeholder is a Void row the
+      // provider-error path deletes, so it must not allocate a reference
+      // number yet (finalizePaidCheckoutBooking allocates). Pay-later
+      // bookings are real Pending holds and keep allocating at creation.
+      await saveBookingWithAvailability(booking, { skipCarLock: true, deferReference: !isPayLater })
     })
     bookingSaved = true
 
@@ -2057,6 +2063,11 @@ export const checkout = async (req: Request, res: Response) => {
         await Booking.deleteOne({ _id: booking._id, status: bookcarsTypes.BookingStatus.Void }).catch((deleteError) => {
           logger.error('[booking.checkout] Could not release unpaid temporary booking', deleteError)
         })
+        // A NEW (W4b) — mark the provider failure so the outer catch
+        // answers a named 502 instead of a bare 'Internal Error: '.
+        if (providerError && typeof providerError === 'object') {
+          (providerError as { paymentProviderFailure?: boolean }).paymentProviderFailure = true
+        }
         throw providerError
       }
     }
@@ -2164,8 +2175,17 @@ export const checkout = async (req: Request, res: Response) => {
         }
       }
     }
-    logger.error(`[booking.checkout] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
-    res.status(400).send(i18n.t('ERROR'))
+    // A NEW (W4b) — a non-conflict checkout failure used to surface
+    // the bare 'Internal Error: ' while the real reason went only to the
+    // server log. A provider failure is a 502 (nothing was taken); any
+    // other failure is a named 400. Neither leaks internals.
+    if ((err as { paymentProviderFailure?: boolean })?.paymentProviderFailure) {
+      logger.error(`[booking.checkout] ${i18n.t('CHECKOUT_PROVIDER_ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
+      res.status(502).send(i18n.t('CHECKOUT_PROVIDER_ERROR'))
+      return
+    }
+    logger.error(`[booking.checkout] ${i18n.t('CHECKOUT_FAILED')}`, err instanceof Error ? err.message : 'Unknown error')
+    res.status(400).send(i18n.t('CHECKOUT_FAILED'))
   }
 }
 
@@ -2185,7 +2205,7 @@ const notifyDriver = async (booking: env.Booking) => {
 
   i18n.locale = driver.language
 
-  const message = `${i18n.t('BOOKING_UPDATED_NOTIFICATION_PART1')} ${booking._id} ${i18n.t('BOOKING_UPDATED_NOTIFICATION_PART2')}`
+  const message = `${i18n.t('BOOKING_UPDATED_NOTIFICATION_PART1')} ${booking.reference || booking._id} ${i18n.t('BOOKING_UPDATED_NOTIFICATION_PART2')}`
   const notification = new Notification({
     user: driver._id,
     message,
@@ -3854,13 +3874,13 @@ export const cancelBooking = async (req: Request, res: Response) => {
         return
       }
       i18n.locale = supplier.language
-      await notify(booking.driver, booking._id.toString(), supplier, i18n.t('CANCEL_BOOKING_NOTIFICATION'))
+      await notify(booking.driver, booking._id.toString(), supplier, i18n.t('CANCEL_BOOKING_NOTIFICATION'), booking.reference || booking._id.toString())
 
       // Notify admin
       const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
       if (admin) {
         i18n.locale = admin.language
-        await notify(booking.driver, booking._id.toString(), admin, i18n.t('CANCEL_BOOKING_NOTIFICATION'))
+        await notify(booking.driver, booking._id.toString(), admin, i18n.t('CANCEL_BOOKING_NOTIFICATION'), booking.reference || booking._id.toString())
       }
 
       res.sendStatus(200)

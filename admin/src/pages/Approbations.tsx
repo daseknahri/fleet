@@ -12,6 +12,8 @@ import env from '@/config/env.config'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 
+import '@/assets/css/dashboard.css'
+
 const uiLocale = () => {
   const language = UserService.getLanguage()
   return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'

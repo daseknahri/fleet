@@ -1114,6 +1114,26 @@ const Dashboard = () => {
 
   const paymentChipFor = (booking: Booking) => {
     if (paymentsBlock.status !== 'ready') return <Chip size="small" label="—" className="agency-dashboard__status agency-dashboard__status--muted" />
+    // C NEW-05 (W4b) — anchor on the stored status, the same source the
+    // bookings table shows. The posted-rent math is only the fallback:
+    // it cannot see deposit settlements or the Completed lifecycle, so
+    // it used to call a fully-paid contract Partial.
+    const lifecycleCompleted = booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+    const depositDue = booking.status === bookcarsTypes.BookingStatus.Paid
+      && !booking.depositSettlement
+      && !lifecycleCompleted
+      && Number(booking.financialSnapshot?.depositAmount || 0) > Number(booking.depositPaid || 0)
+    if (lifecycleCompleted || booking.status === bookcarsTypes.BookingStatus.PaidInFull) {
+      return <Chip size="small" label={strings.PAID_IN_FULL} className="agency-dashboard__status" />
+    }
+    if (booking.status === bookcarsTypes.BookingStatus.Paid) {
+      return depositDue
+        ? <Chip size="small" color="warning" label={strings.PARTIALLY_PAID} />
+        : <Chip size="small" label={strings.PAID_IN_FULL} className="agency-dashboard__status" />
+    }
+    if (booking.status === bookcarsTypes.BookingStatus.Deposit) {
+      return <Chip size="small" color="warning" label={strings.PARTIALLY_PAID} />
+    }
     const posted = postedRentByBooking.get(booking._id || '') || 0
     const total = rentalTotalOf(booking)
     if (total > 0 && posted >= total - 0.005) return <Chip size="small" label={strings.PAID_IN_FULL} className="agency-dashboard__status" />

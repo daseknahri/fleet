@@ -81,7 +81,8 @@
 }
 
 .msg {
-  margin: 15px;
+  /* W4b D-NEW-05 — the generic 404 page was flush at x=0; standard page padding. */
+  margin: 42px clamp(18px, 4vw, 56px) 64px;
 }
 
 .msg h2 {
@@ -269,6 +270,15 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* W4b D-NEW-09 — visible page title (replaces the visually-hidden
+   sr-only h1 on Cars / Locations / Suppliers / Users). */
+.page-title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #232323;
+  margin: 0 0 16px;
 }
 
 .form-label {

@@ -289,6 +289,17 @@ export interface BookingSaveOptions {
    * creation time.
    */
   bookingConflictsOnly?: boolean
+  /**
+   * A NEW (W4b) - do NOT allocate a reference number on this save.
+   * The paid-checkout placeholder is a Void row that gets deleted when
+   * the provider fails, so allocating there burns a customer-visible
+   * number. Only checkout's paid-mode placeholder sets this; the
+   * finalisation save (finalizePaidCheckoutBooking) allocates, and
+   * pay-later bookings (real Pending holds) keep allocating at
+   * creation. A rollback that restores Void AFTER finalisation keeps
+   * its already-allocated reference (rare, by design).
+   */
+  deferReference?: boolean
 }
 
 // R8-14 — exported for restoreBookings' intra-batch overlap check
@@ -482,9 +493,10 @@ export const saveBookingsWithAvailability = async (bookings: env.Booking[], opti
   if (reservingBookings.length === 0) {
     // R3-04 — same guarded allocation as the reserving branch: the
     // bare save below is the only failure left, so the burn is narrowed
-    // to save-time failures, not eliminated.
+    // to save-time failures, not eliminated. A NEW (W4b): a deferred
+    // save allocates nothing — the caller allocates on finalisation.
     for (const booking of bookings) {
-      if (!booking.reference) {
+      if (!options.deferReference && !booking.reference) {
         booking.reference = await nextBookingReference(booking.supplier)
       }
     }
@@ -588,9 +600,10 @@ export const saveBookingsWithAvailability = async (bookings: env.Booking[], opti
     // point can 409/throw except the save's own write, so a refused
     // checkout or create no longer burns a number. Only bookings with
     // no reference allocate — update/amend/status-change callers pass
-    // bookings that already carry one.
+    // bookings that already carry one. A NEW (W4b): a deferred save
+    // allocates nothing (checkout's paid-mode placeholder).
     for (const booking of bookings) {
-      if (!booking.reference) {
+      if (!options.deferReference && !booking.reference) {
         booking.reference = await nextBookingReference(booking.supplier)
       }
     }

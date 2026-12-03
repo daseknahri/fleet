@@ -428,7 +428,7 @@ describe('R10-A04 — car-version CAS: concurrent non-overlapping saves', () => 
 describe('R10-A05 — a rejected gated refund leaves no dead Pending debit', () => {
   it('reject resets the cumulative total; a sub-threshold refund then posts, and a re-request gates again', async () => {
     const f = await makeFixture('a05', { price: 12000, amountDueNow: 12000 })
-    const pay = (body: object) => request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, f.supplierToken).send(body)
+    const pay = (body: object) => request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, f.supplierToken).send({ idempotencyKey: `w3ext-pay-${rand()}`, ...body })
     const rent = await pay({
       booking: f.booking._id.toString(), date: new Date().toISOString(),
       amount: 12000, currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
@@ -577,7 +577,7 @@ describe('NEW-05 — Reminders page read path for the platform admin', () => {
 describe('NEW-06 — a conflicted payment refresh still persists the money-derived status', () => {
   it('an Active booking with posted money keeps its Paid status even when the refresh conflicts', async () => {
     const f = await makeFixture('new06', { fromOffsetDays: 1, toOffsetDays: 3, price: 2400, amountDueNow: 2400 })
-    const pay = (body: object) => request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, f.supplierToken).send(body)
+    const pay = (body: object) => request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, f.supplierToken).send({ idempotencyKey: `w3ext-pay-${rand()}`, ...body })
     // A second, overlapping live booking for the same car, forced in
     // through the model (the API would refuse the overlap) — it must
     // exist BEFORE the payment that flips A to Paid, so the flip's
@@ -683,7 +683,7 @@ describe('R10-C04 — receipt, refund-notice and invoice-PDF emails', () => {
     // Receipt on a posted payment.
     mailSendMock.mockClear()
     const paid = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, f.supplierToken).send({
-      booking: f.booking._id.toString(), date: new Date().toISOString(),
+      booking: f.booking._id.toString(), date: new Date().toISOString(), idempotencyKey: `w3ext-c04-${rand()}`,
       amount: 100, currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
       purpose: bookcarsTypes.RentalPaymentPurpose.Rent, direction: bookcarsTypes.RentalPaymentDirection.Credit,
     })
@@ -918,7 +918,7 @@ describe('R10-C12 — a Manager can record payments', () => {
     const manager = await makeStaff('c12-manager', f.supplier, bookcarsTypes.AgencyRole.Manager)
     const managerToken = await tokenFor(manager._id)
     const res = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, managerToken).send({
-      booking: f.booking._id.toString(), date: new Date().toISOString(),
+      booking: f.booking._id.toString(), date: new Date().toISOString(), idempotencyKey: `w3ext-c12-${rand()}`,
       amount: 100, currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
       purpose: bookcarsTypes.RentalPaymentPurpose.Rent, direction: bookcarsTypes.RentalPaymentDirection.Credit,
     })

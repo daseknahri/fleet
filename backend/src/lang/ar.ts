@@ -2,6 +2,8 @@ import * as env from '../config/env.config'
 
 export const ar = {
   ERROR: 'خطأ داخلي: ',
+  CHECKOUT_FAILED: 'فشلت عملية الحجز. يُرجى إعادة المحاولة — إذا استمرت المشكلة، اتصل بالوكالة.',
+  CHECKOUT_PROVIDER_ERROR: 'تعذّر الوصول إلى مزوّد الدفع. لم يتم خصم أي مبلغ — يُرجى إعادة المحاولة.',
   DB_ERROR: 'فشل قاعدة البيانات: ',
   SMTP_ERROR: 'خطأ SMTP - فشل إرسال البريد الإلكتروني: ',
   ACCOUNT_ACTIVATION_SUBJECT: 'تفعيل الحساب',

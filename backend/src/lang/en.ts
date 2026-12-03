@@ -2,6 +2,8 @@ import * as env from '../config/env.config'
 
 export const en = {
   ERROR: 'Internal Error: ',
+  CHECKOUT_FAILED: 'Checkout failed. Please try again — if the problem persists, contact the agency.',
+  CHECKOUT_PROVIDER_ERROR: 'The payment provider could not be reached. No payment was taken — please try again.',
   DB_ERROR: 'Database Failure: ',
   SMTP_ERROR: 'SMTP Error - Failed to send email: ',
   ACCOUNT_ACTIVATION_SUBJECT: 'Account Activation',

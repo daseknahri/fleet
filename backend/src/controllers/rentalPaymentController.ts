@@ -144,13 +144,20 @@ export const create = async (req: Request, res: Response) => {
       : bookcarsTypes.RentalPaymentDirection.Credit
     const idempotencyKey = typeof payload?.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : undefined
     const providerReference = typeof payload?.providerReference === 'string' ? payload.providerReference.trim() : undefined
+    // R10-A06 — a manual payment without a key is a replay risk: the
+    // key is REQUIRED (same 8–200 shape reverse() enforces), so a
+    // retried request can never post twice. Payments.tsx already sends
+    // one (crypto.randomUUID() per entry).
+    if (!idempotencyKey || idempotencyKey.length < 8 || idempotencyKey.length > 200) {
+      res.status(400).send('An idempotency key (8-200 characters) is required for manual payments')
+      return
+    }
     if (!user || !mongoose.isValidObjectId(payload?.booking) || Number.isNaN(date.getTime())
       || !Number.isFinite(amount) || amount <= 0
       || !Object.values(bookcarsTypes.RentalPaymentMethod).includes(payload.method)
       || (payload.purpose !== undefined && !Object.values(bookcarsTypes.RentalPaymentPurpose).includes(payload.purpose))
       || (payload.direction !== undefined && !Object.values(bookcarsTypes.RentalPaymentDirection).includes(payload.direction))
       || reference.length > 160 || note.length > 1000 || reason.length > 1000
-      || (idempotencyKey !== undefined && (idempotencyKey.length < 8 || idempotencyKey.length > 200))
       || (providerReference !== undefined && providerReference.length > 200)) {
       res.status(400).send('Invalid rental payment')
       return

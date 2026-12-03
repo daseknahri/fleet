@@ -18,7 +18,7 @@ import Footer from '@/components/Footer'
 import Error from '@/components/Error'
 import { schema, FormFields } from '@/models/BookingLookupForm'
 
-import '@/assets/css/activate.css'
+import '@/assets/css/booking-lookup.css'
 
 // R2-A15 - guest booking lookup by reference + email. On success the
 // booking detail opens via the session capability token (?session=),

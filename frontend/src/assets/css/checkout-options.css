@@ -39,16 +39,7 @@ div.checkout-options span.checkout-option-label::after {
 
 div.checkout-options span.checkout-option-value {
   color: rgb(0 0 0 / 55%);
-}
-
-/* Device width is less than or equal to 960px */
-
-@media only screen and (width <=960px) {
-
-  div.checkout-options span.checkout-option-value {
-    display: table-row;
-  }
-
+  display: table-row;
 }
 
 /* Device width is greater than or equal to 960px */

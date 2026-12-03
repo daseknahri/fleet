@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Button, FormControl, Input, InputLabel, Paper, Typography } from '@mui/material'
 import * as bookcarsTypes from ':bookcars-types'
 import * as helper from '@/utils/helper'
@@ -7,11 +8,11 @@ import { strings } from '@/lang/bank-details-form'
 import { strings as commonStrings } from '@/lang/common'
 import Layout from '@/components/Layout'
 import Backdrop from '@/components/SimpleBackdrop'
-import NoMatch from './NoMatch'
 
 import '@/assets/css/bank-details.css'
 
 const BankDetails = () => {
+  const navigate = useNavigate()
   const [bankDetails, setBankDetails] = useState<bookcarsTypes.BankDetails | null>(null)
   const [noMatch, setNoMatch] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -48,6 +49,14 @@ const BankDetails = () => {
           </Paper>
         )}
 
+        {!loading && !loadError && noMatch && (
+          <Paper className="bank-details-form bank-details-form-wrapper" elevation={10} sx={{ textAlign: 'center' }}>
+            <h1 className="bank-details-form-title">{strings.BANK_DETAILS}</h1>
+            <Typography>{strings.PAGE_DISABLED}</Typography>
+            <Button variant="contained" className="btn-primary" sx={{ mt: 2 }} onClick={() => navigate('/settings')}>{strings.OPEN_SETTINGS}</Button>
+          </Paper>
+        )}
+
         {bankDetails && !noMatch && (
           <Paper className="bank-details-form bank-details-form-wrapper" elevation={10}>
             <h1 className="bank-details-form-title">{strings.BANK_DETAILS}</h1>
@@ -76,7 +85,6 @@ const BankDetails = () => {
         )}
       </div>
 
-      {noMatch && <NoMatch hideHeader />}
     </Layout>
   )
 }

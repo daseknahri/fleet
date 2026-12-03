@@ -2,6 +2,8 @@ import * as env from '../config/env.config'
 
 export const es = {
   ERROR: 'Error interno: ',
+  CHECKOUT_FAILED: 'La reserva falló. Inténtelo de nuevo — si el problema persiste, contacte con la agencia.',
+  CHECKOUT_PROVIDER_ERROR: 'No se pudo contactar con el proveedor de pagos. No se ha realizado ningún cargo — inténtelo de nuevo.',
   DB_ERROR: 'Error en la solicitud a la base de datos: ',
   SMTP_ERROR: 'Error SMTP - Fallo en el envío del correo electrónico: ',
   ACCOUNT_ACTIVATION_SUBJECT: 'Activación de su cuenta',

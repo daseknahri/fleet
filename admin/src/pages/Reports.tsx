@@ -13,6 +13,8 @@ import strings from '@/lang/reports'
 import env from '@/config/env.config'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 
+import '@/assets/css/dashboard.css'
+
 type Preset = 'month' | '7' | '14' | '28' | 'custom'
 
 const dayIso = (d: Date) => d.toISOString().slice(0, 10)

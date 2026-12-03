@@ -192,7 +192,7 @@ const Cars = () => {
     <Layout onLoad={onLoad} strict>
       {user && (
         <div className="cars">
-          <h1 className="sr-only">{commonStrings.CARS}</h1>
+          <h1 className="page-title">{commonStrings.CARS}</h1>
           <div className="col-1">
             <div className="col-1-container">
               <Search onSubmit={handleSearch} className="search" />

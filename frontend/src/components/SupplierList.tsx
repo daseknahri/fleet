@@ -39,6 +39,9 @@ const SupplierList = () => {
               <SafeImage src={bookcarsHelper.joinURL(env.CDN_USERS, supplier.avatar)} alt={supplier.fullName} />
             </div>
             <div className="name">{supplier.fullName}</div>
+            {(supplier.location || supplier.city || supplier.phone) && (
+              <div className="meta">{[supplier.location || supplier.city, supplier.phone].filter(Boolean).join(' · ')}</div>
+            )}
           </div>
         ))
       )}

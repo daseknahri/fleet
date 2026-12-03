@@ -87,7 +87,8 @@
 }
 
 .msg {
-  margin: 15px;
+  /* W4b D-NEW-05 — the generic 404 page was flush at x=0; standard page padding. */
+  margin: 42px clamp(18px, 4vw, 56px) 64px;
 }
 
 .msg h2 {

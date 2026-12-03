@@ -1842,6 +1842,21 @@ export interface ContractSnapshot {
   createdAt?: Date
 }
 
+/** B NEW-B02 (W4b) — why one unlinked posted rent payment is not on its invoice. */
+export type HeldRentReason = 'linkedElsewhere' | 'aboveThreshold' | 'noIssuedInvoice' | 'unlinked'
+
+export interface HeldRentPayment {
+  id: string
+  /** Signed amount (a debit / refund nets against the held rent, same rule as heldRentAmount). */
+  amount: number
+  direction: RentalPaymentDirection
+  date: string
+  method: RentalPaymentMethod
+  reason: HeldRentReason
+  /** The other invoice's number, when reason is linkedElsewhere. */
+  linkedInvoice?: string
+}
+
 export interface Invoice {
   _id?: string
   supplier: string | User
@@ -1864,6 +1879,10 @@ export interface Invoice {
    *  (above-threshold: awaiting approval / manual link). Computed on read,
    *  never stored. */
   heldRentAmount?: number
+  /** B NEW-B02 (W4b) — the unlinked posted rent payments behind
+   * heldRentAmount, each with the reason it is not linked. Computed
+   * on read, never stored. */
+  heldRentPayments?: HeldRentPayment[]
   payments?: string[]
   // F7 / W3 B-2 — what the invoice looked like when it was voided.
   // Voiding clears paidAmount / paymentStatus / payments (see

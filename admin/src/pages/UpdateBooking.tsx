@@ -1498,6 +1498,9 @@ const UpdateBooking = () => {
                   <p>{strings.CANCEL_REFUND_PLAN_TOTAL}: {refundPlan.totalRefund} {refundPlan.currency}{refundPlan.byMethod.map((split) => ` · ${split.method} ${split.amount}`).join('')}</p>
                   {refundPlan.approvalRequired && <p>{strings.CANCEL_REFUND_PLAN_APPROVAL}</p>}
                   {!refundPlan.cashSessionOpen && <p>{strings.CANCEL_REFUND_PLAN_NO_CASH}</p>}
+                  {refundPlan && !refundPlan.cashSessionOpen && (
+                    <Button variant="outlined" size="small" onClick={() => navigate('/caisse')} sx={{ mt: 1 }}>{strings.CANCEL_OPEN_CASH_SESSION}</Button>
+                  )}
                   {!refundPlan.bankSessionOpen && <p>{strings.CANCEL_REFUND_PLAN_NO_BANK}</p>}
                 </div>
               )}
@@ -1506,7 +1509,7 @@ const UpdateBooking = () => {
               <Button onClick={() => setOpenCancelDialog(false)} variant="contained" className="btn-secondary">
                 {commonStrings.CANCEL}
               </Button>
-              <Button onClick={handleConfirmCancel} variant="contained" color="error" disabled={cancelBusy || !cancelRefundDecision || cancelReason.trim().length < 3}>
+              <Button onClick={handleConfirmCancel} variant="contained" color="error" disabled={cancelBusy || !cancelRefundDecision || cancelReason.trim().length < 3 || (cancelRefundDecision === 'full' && !!refundPlan && refundPlan.byMethod.some((split) => split.method === bookcarsTypes.RentalPaymentMethod.Cash && split.amount > 0) && !refundPlan.cashSessionOpen)}>
                 {strings.CANCEL_SUBMIT}
               </Button>
             </DialogActions>
@@ -1540,7 +1543,7 @@ const UpdateBooking = () => {
         </div>
       )}
 
-      {loading && <Backdrop text={commonStrings.PLEASE_WAIT} />}
+      {loading && !visible && <Backdrop text={commonStrings.PLEASE_WAIT} />}
       {noMatch && <NoMatch hideHeader />}
       {formError && <Error />}
     </Layout>

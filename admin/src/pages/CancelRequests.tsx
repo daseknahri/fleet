@@ -28,6 +28,8 @@ import env from '@/config/env.config'
 import { strings } from '@/lang/cancel-requests'
 import { strings as commonStrings } from '@/lang/common'
 import * as helper from '@/utils/helper'
+
+import '@/assets/css/dashboard.css'
 import * as langHelper from '@/utils/langHelper'
 import * as BookingService from '@/services/BookingService'
 import * as SupplierService from '@/services/SupplierService'
@@ -216,8 +218,10 @@ const CancelRequests = () => {
   return (
     <Layout onLoad={onLoad} strict>
       {user && (
-        <div className="cancel-requests">
-          <h2>{strings.TITLE}</h2>
+        <div className="agency-dashboard">
+          <div className="agency-dashboard__heading">
+            <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}</Typography>
+          </div>
           {!canManageBookings ? (
             <AccessDenied />
           ) : (

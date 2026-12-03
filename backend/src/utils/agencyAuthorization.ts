@@ -87,6 +87,11 @@ export enum AgencyPermission {
   ManageAgencyProfile = 'manageAgencyProfile',
   ReadBookings = 'readBookings',
   ManageBookings = 'manageBookings',
+  // R10-C18 — record handover / return inspections without the full
+  // ManageBookings capability, so the Mechanic role can do its own
+  // inspections (Manager + CounterAgent keep it for parity — they
+  // held ManageBookings before, so no access is lost).
+  RecordInspections = 'recordInspections',
   ReadFleet = 'readFleet',
   ManageFleet = 'manageFleet',
   ReadLocations = 'readLocations',
@@ -129,6 +134,7 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ReadAgencyProfile,
     AgencyPermission.ReadBookings,
     AgencyPermission.ManageBookings,
+    AgencyPermission.RecordInspections,
     AgencyPermission.ReadFleet,
     AgencyPermission.ManageFleet,
     AgencyPermission.ReadLocations,
@@ -159,6 +165,7 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
   [bookcarsTypes.AgencyRole.CounterAgent]: [
     AgencyPermission.ReadBookings,
     AgencyPermission.ManageBookings,
+    AgencyPermission.RecordInspections,
     AgencyPermission.ReadFleet,
     AgencyPermission.ReadLocations,
     AgencyPermission.ReadClients,
@@ -210,6 +217,9 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
   ],
   [bookcarsTypes.AgencyRole.Mechanic]: [
     AgencyPermission.ReadBookings,
+    // R10-C18 — the Mechanic records handover / return inspections
+    // (its own working surface); it still cannot manage bookings.
+    AgencyPermission.RecordInspections,
     AgencyPermission.ReadFleet,
     AgencyPermission.ReadLocations,
     AgencyPermission.ReadExpenses,
@@ -227,6 +237,10 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ReadCash,
     AgencyPermission.ReadInvoices,
     AgencyPermission.ReadAgents,
+    // R10-C19 — the ReadOnly role could not see expenses or the
+    // approvals queue it is meant to audit-read.
+    AgencyPermission.ReadExpenses,
+    AgencyPermission.ReadApprovals,
     // GA-PAR-13: reminders are read-only for the ReadOnly role.
     AgencyPermission.ReadReminders,
   ],

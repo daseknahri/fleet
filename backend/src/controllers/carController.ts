@@ -2804,6 +2804,18 @@ export const getFrontendCars = async (req: Request, res: Response) => {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
     const page = Number.parseInt(req.params.page, 10)
     const size = Number.parseInt(req.params.size, 10)
+    // R10-C20 / C NEW-07 — validated BEFORE the mapping below: a
+    // non-array suppliers (or an invalid pickupLocation) used to throw
+    // inside the mapping and come back as a bare 400 'Internal Error: '.
+    if (!Array.isArray(body.suppliers) || body.suppliers.length === 0
+      || !body.suppliers.every((id) => mongoose.isValidObjectId(id))) {
+      res.status(400).send('Invalid suppliers filter')
+      return
+    }
+    if (!mongoose.isValidObjectId(body.pickupLocation)) {
+      res.status(400).send('Invalid pickup location')
+      return
+    }
     const suppliers = body.suppliers!.map((id) => new mongoose.Types.ObjectId(id))
     const pickupLocation = new mongoose.Types.ObjectId(body.pickupLocation)
     const {
@@ -2822,6 +2834,26 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       includeAlreadyBookedCars,
       includeComingSoonCars,
     } = body
+
+    // R10-C20 / C NEW-07 — a non-array filter used to reach Mongo
+    // ($in needs an array) and come back as a bare 400 'Internal Error:
+    // ', and an empty carType / gearbox array silently matched nothing.
+    // Empty now means 'no filter'; a non-array is a named 400. The
+    // deliberate mileage.length === 0 -> empty-list branch below is
+    // unchanged.
+    for (const [name, value] of [
+      ['carType', carType],
+      ['gearbox', gearbox],
+      ['fuelPolicy', fuelPolicy],
+      ['ranges', ranges],
+      ['mileage', mileage],
+      ['multimedia', multimedia],
+    ] as const) {
+      if (value !== undefined && !Array.isArray(value)) {
+        res.status(400).send(`Invalid ${name} filter`)
+        return
+      }
+    }
 
     if (!from) {
       throw new Error('from date is required')
@@ -2858,8 +2890,6 @@ export const getFrontendCars = async (req: Request, res: Response) => {
         { supplier: { $in: suppliers } },
         // { locations: pickupLocation },
         { locations: { $in: locationIds } },
-        { type: { $in: carType } },
-        { gearbox: { $in: gearbox } },
         { available: true },
         { fullyBooked: { $in: [false, null] } },
         // Fleet statuses (scorecard #15): the public site never shows a
@@ -2870,6 +2900,15 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       ],
     }
 
+    // R10-C20 — an empty type / gearbox array is 'no filter', not
+    // '$in: []' (which matches nothing).
+    if (carType && carType.length > 0) {
+      $match.$and!.push({ type: { $in: carType } })
+    }
+    if (gearbox && gearbox.length > 0) {
+      $match.$and!.push({ gearbox: { $in: gearbox } })
+    }
+
     if (!includeAlreadyBookedCars) {
       $match.$and!.push({ $or: [{ fullyBooked: false }, { fullyBooked: null }] })
     }
@@ -2878,7 +2917,7 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       $match.$and!.push({ $or: [{ comingSoon: false }, { comingSoon: null }] })
     }
 
-    if (fuelPolicy) {
+    if (fuelPolicy && fuelPolicy.length > 0) {
       $match.$and!.push({ fuelPolicy: { $in: fuelPolicy } })
     }
 
@@ -2909,7 +2948,7 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       $match.$and!.push({ deposit: { $lte: deposit } })
     }
 
-    if (ranges) {
+    if (ranges && ranges.length > 0) {
       $match.$and!.push({ range: { $in: ranges } })
     }
 

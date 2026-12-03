@@ -71,7 +71,7 @@ const carName = (booking?: bookcarsTypes.Booking) => {
   if (!booking || typeof booking.car === 'string') {
     return '—'
   }
-  return `${booking.car.name}${booking.car.licensePlate ? ` ·· ${booking.car.licensePlate}` : ''}`
+  return `${booking.car.name}${booking.car.licensePlate ? ` · ${booking.car.licensePlate}` : ''}`
 }
 
 const customerName = (booking?: bookcarsTypes.Booking) => (
