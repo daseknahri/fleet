@@ -281,15 +281,17 @@ describe('GH-03 / GH-14 / GH-11 — Wave 3.2 reminder events', () => {
     await runAutoReminderPass(week1, { force: true })
     expect((await deliveries({ templateKey: 'auto.overdue', subjectId: String(booking._id), dedupeKey: key1, channel: 'inApp', status: 'sent' })).length)
       .toBe(rows1.length)
-    // Next week: it repeats, and the count is now #6 - R2-B19 counts
-    // reminders SENT (one weekly pass sends 5 auto.overdue rows: 4
-    // staff + 1 customer email, R10-C03), not weeks overdue.
+    // Next week: it repeats, and the count is now #2 - R9-34 counts
+    // EVENTS, not delivery rows: one weekly pass fans out to 5
+    // auto.overdue rows (4 staff + 1 customer email, R10-C03), but
+    // that is one event, so the second week's message says #2 (the
+    // old R2-B19 row count said #6).
     const week2 = new Date(week1.getTime() + 7 * day)
     await runAutoReminderPass(week2, { force: true })
     const key2 = `overdue:${booking._id}:${isoWeekKey(week2)}`
     const rows2 = await deliveries({ templateKey: 'auto.overdue', subjectId: String(booking._id), dedupeKey: key2, channel: 'inApp', status: 'sent' })
     expect(rows2.length).toBeGreaterThanOrEqual(1)
-    expect(rows2[0].body).toMatch(/reminder #6/)
+    expect(rows2[0].body).toMatch(/reminder #2/)
   })
 
   it('overdue at 30+ days escalates to the owner only', async () => {
@@ -387,14 +389,14 @@ describe('GH-22 — Casablanca wall days', () => {
     await runAutoReminderPass(new Date('2026-07-06T01:00:00.000Z'), { force: true })
     expect((await deliveries({ templateKey: 'auto.overdue', subjectId: String(booking._id), dedupeKey: key1, channel: 'inApp', status: 'sent' })).length)
       .toBe(rows1.length)
-    // Next Casablanca week: repeats, count #6 - R2-B19 counts
-    // reminders SENT (5 per weekly pass: 4 staff + 1 customer
-    // email, R10-C03), not weeks overdue.
+    // Next Casablanca week: repeats, count #2 - R9-34 counts
+    // EVENTS, not delivery rows (5 rows per weekly pass is one
+    // event: 4 staff + 1 customer email, R10-C03).
     await runAutoReminderPass(new Date('2026-07-13T01:00:00.000Z'), { force: true })
     const key2 = `overdue:${booking._id}:2026-W29`
     const rows2 = await deliveries({ templateKey: 'auto.overdue', subjectId: String(booking._id), dedupeKey: key2, channel: 'inApp', status: 'sent' })
     expect(rows2.length).toBeGreaterThanOrEqual(1)
-    expect(rows2[0].body).toMatch(/reminder #6/)
+    expect(rows2[0].body).toMatch(/reminder #2/)
   })
 
   it('R3-06 weekly recap counts the Casablanca week, not the previous UTC week', async () => {

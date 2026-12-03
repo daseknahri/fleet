@@ -55,6 +55,7 @@ const DatePicker = ({
       <MuiDatePicker
         inputRef={ref}
         label={label}
+        format="dd/MM/yyyy"
         views={['year', 'month', 'day']}
         value={value}
         readOnly={readOnly}

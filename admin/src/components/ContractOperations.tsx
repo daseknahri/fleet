@@ -437,12 +437,12 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
                   <Typography key={item.key} variant="body2" color="text.secondary">{`${item.label()}: ${x.checklist![item.key] ? strings.YES : strings.NO}`}</Typography>
                 ))}
                 {(x.photos || []).map((photo) => (
-                  <Button key={`${photo.slot}-${photo.file}`} size="small" onClick={() => openPhoto(photo.file)}>{`${slotLabel(photo.slot)}: ${photo.file}`}</Button>
+                  <Button key={`${photo.slot}-${photo.file}`} size="small" title={photo.file} onClick={() => openPhoto(photo.file)}>{`${slotLabel(photo.slot)} — ${formatDateTime(x.occurredAt)}`}</Button>
                 ))}
                 {(x.photoFiles?.length || x.signatureFile) && (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {(x.photoFiles || []).map((file) => (
-                      <Button key={file} size="small" onClick={() => openPhoto(file)}>{`${strings.PHOTO}: ${file}`}</Button>
+                      <Button key={file} size="small" title={file} onClick={() => openPhoto(file)}>{`${strings.PHOTO} — ${formatDateTime(x.occurredAt)}`}</Button>
                     ))}
                     {x.signatureFile && (
                       <Button size="small" onClick={() => openPhoto(x.signatureFile!)}>{`${strings.SIGNATURE}: ${x.signatureFile}`}</Button>
@@ -464,8 +464,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
                   return (
                     <div key={slot} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                       <Typography variant="body2">{slotLabel(slot)}</Typography>
-                      {hPhoto ? <Button size="small" onClick={() => openPhoto(hPhoto.file)}>{`${strings.HANDOVER_SHORT}: ${hPhoto.file}`}</Button> : <Typography variant="caption" color="text.secondary">{`${strings.HANDOVER_SHORT}: ${strings.NO_PHOTO_SLOT}`}</Typography>}
-                      {rPhoto ? <Button size="small" onClick={() => openPhoto(rPhoto.file)}>{`${strings.RETURN_SHORT}: ${rPhoto.file}`}</Button> : <Typography variant="caption" color="text.secondary">{`${strings.RETURN_SHORT}: ${strings.NO_PHOTO_SLOT}`}</Typography>}
+                      {hPhoto ? <Button size="small" title={hPhoto.file} onClick={() => openPhoto(hPhoto.file)}>{`${strings.HANDOVER_SHORT} — ${formatDateTime(handoverInsp.occurredAt)}`}</Button> : <Typography variant="caption" color="text.secondary">{`${strings.HANDOVER_SHORT}: ${strings.NO_PHOTO_SLOT}`}</Typography>}
+                      {rPhoto ? <Button size="small" title={rPhoto.file} onClick={() => openPhoto(rPhoto.file)}>{`${strings.RETURN_SHORT} — ${formatDateTime(returnInsp.occurredAt)}`}</Button> : <Typography variant="caption" color="text.secondary">{`${strings.RETURN_SHORT}: ${strings.NO_PHOTO_SLOT}`}</Typography>}
                     </div>
                   )
                 })}

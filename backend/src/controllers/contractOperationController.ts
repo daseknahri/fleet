@@ -122,7 +122,13 @@ const earlyReturnWouldReprice = (
   occurredAt: Date,
 ): boolean => {
   const scheduledTo = new Date(booking.to)
-  if (Number.isNaN(scheduledTo.getTime()) || occurredAt.getTime() >= scheduledTo.getTime() || occurredAt.getTime() < new Date(booking.from).getTime()) {
+  // R9-39 (a') — a return before `from` (early handover + immediate
+  // return) is a 1-day early return, not a no-op: the old guard excluded
+  // it from the re-price, so the full scheduled price stood for zero
+  // days used. actualDays is already Math.max(1, ...) below, so the
+  // charge is one day's rate; `to` is clamped to `from` in
+  // applyEarlyReturnAdjustment (never inverted, see R9-21).
+  if (Number.isNaN(scheduledTo.getTime()) || occurredAt.getTime() >= scheduledTo.getTime()) {
     return false
   }
   const snapshot = booking.financialSnapshot
@@ -172,7 +178,10 @@ const applyEarlyReturnAdjustment = (
     }
   }
   booking.price = adjustedRentalTotal
-  booking.to = occurredAt
+  // R9-39 (a') — `to` never moves before `from`: a return before the
+  // rental starts ends the contract at its start (zero-length window,
+  // blocks nothing) instead of the inverted range R9-21 files on.
+  booking.to = occurredAt.getTime() < new Date(booking.from).getTime() ? new Date(booking.from) : occurredAt
   return true
 }
 
@@ -244,8 +253,35 @@ export const rollbackDepositSettlement = async (bookingId: mongoose.Types.Object
     restoredOriginalIds.push(original._id)
   }
   if (reversalIds.length > 0) {
+    // R9-31 — the rollback deletes the compensating movement that
+    // flagReversalShortfall (R8-10) flagged: clear the flag on each
+    // affected session whose computed expected balance is back at or
+    // above zero, or a later close failure would quote a note naming
+    // a reversal that no longer exists. A session whose expected
+    // balance is still negative keeps its flag (another live
+    // reversal still justifies it). Same confirmed-only balance
+    // rule close() uses (opening + confirmed In - confirmed Out).
+    const doomedMovements = await CashMovement.find({ rentalPayment: { $in: reversalIds } }).select('session').lean()
+    const affectedSessionIds = [...new Set(doomedMovements.map((movement) => String(movement.session)).filter(Boolean))]
     await CashMovement.deleteMany({ rentalPayment: { $in: reversalIds } })
     await RentalPayment.deleteMany({ _id: { $in: reversalIds } })
+    for (const sessionId of affectedSessionIds) {
+      const sessionDoc = await CashSession.findById(sessionId).select('_id openingBalance reversalShortfall').lean()
+      if (!sessionDoc || sessionDoc.reversalShortfall === undefined || sessionDoc.reversalShortfall === null) {
+        continue
+      }
+      const balanceRows = await CashMovement.aggregate([
+        { $match: { session: sessionDoc._id, $or: [{ status: 'confirmed' }, { status: { $exists: false } }, { status: null }] } },
+        { $group: { _id: null, total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.CashMovementDirection.In] }, '$amount', { $multiply: ['$amount', -1] }] } } } },
+      ])
+      const expectedNow = Number(sessionDoc.openingBalance || 0) + Number(balanceRows[0]?.total || 0)
+      if (expectedNow >= 0) {
+        await CashSession.updateOne(
+          { _id: sessionDoc._id },
+          { $unset: { reversalShortfall: '', reversalShortfallAt: '', reversalShortfallNote: '' } },
+        )
+      }
+    }
   }
   await ContractCharge.updateMany(
     { booking: bookingId, settledAt: { $gte: attemptStart } },
@@ -420,6 +456,11 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
         if (handover && payload.occurredAt.getTime() < new Date(handover.occurredAt).getTime()) {
           throw new Error('INVALID_INSPECTION')
         }
+        // R9-39 (a') — a return before `from` is NOT refused: the
+        // f4/wave2 fixtures (and real early pickups) hand over and
+        // return before `from`, and a 409 there broke them. It
+        // re-prices as a 1-day early return instead (see
+        // earlyReturnWouldReprice / applyEarlyReturnAdjustment).
         // R9-03 — an early return re-prices the contract, and an
         // Issued invoice is a fiscal document that never mutates:
         // refuse the re-price (mirror amend's

@@ -42,7 +42,7 @@ import { getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, 
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
-import { getContractReceivable } from '../utils/contractReceivable'
+import { getContractReceivable, isOverdue } from '../utils/contractReceivable'
 import { postedStatusOr } from '../utils/postedStatus'
 import stripeAPI from '../payment/stripe'
 import { toMinorUnits } from '../utils/paymentAmount'
@@ -891,13 +891,13 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
         const strayIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
         if (strayIntent.status === 'succeeded') {
           verifiedPaymentIntentId = strayIntent.id
-          try {
-            await stripeAPI.refunds.create(
-              { payment_intent: strayIntent.id },
-              { idempotencyKey: `refund-${strayIntent.id}-mismatch` },
-            )
-          } catch (refundError) {
-            logger.error('[booking.confirmPaymentIntent] Failed to refund payment for booking not awaiting payment', refundError)
+          // R9-30 — route through refundSucceededIntent: a dashboard
+          // full refund landing between the retrieve and this call
+          // raises charge_already_refunded, which is a successful
+          // refund (money already back), not a 500.
+          const strayRefund = await refundSucceededIntent(stripeAPI, strayIntent.id, `refund-${strayIntent.id}-mismatch`)
+          if (strayRefund !== 'refunded') {
+            logger.error('[booking.confirmPaymentIntent] Failed to refund payment for booking not awaiting payment', new Error(`refund result: ${strayRefund}`))
             res.status(500).send('Booking is not awaiting payment. Payment refund requires support review.')
             return
           }
@@ -920,13 +920,11 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
       // refunded, answered 409.
       if (expiredPaymentIntent.status === 'succeeded') {
         verifiedPaymentIntentId = expiredPaymentIntent.id
-        try {
-          await stripeAPI.refunds.create(
-            { payment_intent: expiredPaymentIntent.id },
-            { idempotencyKey: `expired-booking-${expiredPaymentIntent.id}` },
-          )
-        } catch (refundError) {
-          logger.error('[booking.confirmPaymentIntent] Failed to refund payment for expired booking', refundError)
+        // R9-30 — refundSucceededIntent treats an already-refunded
+        // charge as success (see the not-awaiting-payment branch).
+        const expiredRefund = await refundSucceededIntent(stripeAPI, expiredPaymentIntent.id, `expired-booking-${expiredPaymentIntent.id}`)
+        if (expiredRefund !== 'refunded') {
+          logger.error('[booking.confirmPaymentIntent] Failed to refund payment for expired booking', new Error(`refund result: ${expiredRefund}`))
           res.status(500).send('Booking expired. Payment refund requires support review.')
           return
         }
@@ -959,13 +957,11 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
       try {
         const unlinkedIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
         if (unlinkedIntent.status === 'succeeded') {
-          try {
-            await stripeAPI.refunds.create(
-              { payment_intent: unlinkedIntent.id },
-              { idempotencyKey: `refund-${unlinkedIntent.id}-mismatch` },
-            )
-          } catch (refundError) {
-            logger.error('[booking.confirmPaymentIntent] Failed to refund unlinked payment intent', refundError)
+          // R9-30 — refundSucceededIntent treats an already-refunded
+          // charge as success (see the not-awaiting-payment branch).
+          const unlinkedRefund = await refundSucceededIntent(stripeAPI, unlinkedIntent.id, `refund-${unlinkedIntent.id}-mismatch`)
+          if (unlinkedRefund !== 'refunded') {
+            logger.error('[booking.confirmPaymentIntent] Failed to refund unlinked payment intent', new Error(`refund result: ${unlinkedRefund}`))
             res.status(500).send('Payment intent is not linked to this booking. Payment refund requires support review.')
             return
           }
@@ -988,19 +984,17 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
       // verification mismatch must not keep the money. Refund it first and
       // return a distinct manual-review code.
       if (paymentIntent.status === 'succeeded') {
-        try {
-          await stripeAPI.refunds.create(
-            { payment_intent: paymentIntent.id },
-            { idempotencyKey: `refund-${paymentIntent.id}-mismatch` },
-          )
-          logger.error(`[booking.confirmPaymentIntent] Payment verification failed for booking ${booking._id}: expected ${snapshot.amountDueNowInPaymentCurrency} ${snapshot.paymentCurrency}, got ${paymentIntent.amount_received} ${paymentIntent.currency}; payment refunded`)
-          res.status(409).send('Payment verification failed; the payment was refunded. Support review is required.')
-          return
-        } catch (refundError) {
-          logger.error('[booking.confirmPaymentIntent] Failed to refund payment after verification mismatch', refundError)
+        // R9-30 — refundSucceededIntent treats an already-refunded
+        // charge as success (see the not-awaiting-payment branch).
+        const mismatchRefund = await refundSucceededIntent(stripeAPI, paymentIntent.id, `refund-${paymentIntent.id}-mismatch`)
+        if (mismatchRefund !== 'refunded') {
+          logger.error('[booking.confirmPaymentIntent] Failed to refund payment after verification mismatch', new Error(`refund result: ${mismatchRefund}`))
           res.status(500).send('Payment verification failed. Payment refund requires support review.')
           return
         }
+        logger.error(`[booking.confirmPaymentIntent] Payment verification failed for booking ${booking._id}: expected ${snapshot.amountDueNowInPaymentCurrency} ${snapshot.paymentCurrency}, got ${paymentIntent.amount_received} ${paymentIntent.currency}; payment refunded`)
+        res.status(409).send('Payment verification failed; the payment was refunded. Support review is required.')
+        return
       }
       res.status(400).send('Payment verification failed')
       return
@@ -1103,10 +1097,14 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
         }
         const failedIntent = await stripeAPI.paymentIntents.retrieve(verifiedPaymentIntentId)
         if (failedIntent.status === 'succeeded') {
-          await stripeAPI.refunds.create(
-            { payment_intent: verifiedPaymentIntentId },
-            { idempotencyKey: `refund-${verifiedPaymentIntentId}-mismatch` },
-          )
+          // R9-30 — refundSucceededIntent treats an already-refunded
+          // charge as success (see the not-awaiting-payment branch); a
+          // non-'refunded' result throws into the refundError catch
+          // below, exactly as a throwing create did.
+          const failedRefund = await refundSucceededIntent(stripeAPI, verifiedPaymentIntentId, `refund-${verifiedPaymentIntentId}-mismatch`)
+          if (failedRefund !== 'refunded') {
+            throw new Error(`Payment refund failed after finalisation failure (refund result: ${failedRefund})`)
+          }
           res.status(409).send('Booking finalisation failed; the payment was refunded. Support review is required.')
           return
         }
@@ -5513,35 +5511,57 @@ export const getOverdueBookings = async (req: Request, res: Response) => {
     }
 
     const now = new Date()
+    // R9-36 — the late-RETURN list was Active-only, so it missed the
+    // two money-overdue shapes: Confirmed-unpaid past `to`
+    // (GA-261123-0004) and Completed-with-balance (GA-261201-0003).
+    // Widened to the shared overdue definition (any non-Void /
+    // non-Cancelled row with isOverdue true), exactly as the auto
+    // chase and the receivables list read it. Drafts stay excluded
+    // (R9-16: a draft is a rental that never happened). Car-return
+    // rows keep kind 'car-return' (the old shape: Active past `to`);
+    // money rows carry kind 'money' so the two surfaces stay
+    // distinguishable in the same view. The candidate set is small
+    // (tens of rows), so the overdue filter runs in memory after the
+    // receivable read, then paginates.
     const filter: mongoose.QueryFilter<env.Booking> = {
       supplier: { $in: suppliers },
-      lifecycle: bookcarsTypes.ContractLifecycle.Active,
-      to: { $lt: now },
       status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
+      lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Draft] },
       deletedAt: null,
     }
-    const totalRecords = await Booking.countDocuments(filter)
-    const rows = await Booking.find(filter)
+    const candidates = await Booking.find(filter)
       .populate<{ supplier: env.UserInfo }>('supplier', '_id fullName avatar')
       .populate<{ car: env.CarInfo }>('car', '_id name')
       .populate<{ driver: env.UserInfo }>('driver', '_id fullName avatar')
       .sort({ to: 1, _id: 1 })
-      .skip((page - 1) * size)
-      .limit(size)
       .lean()
 
-    const resultData: bookcarsTypes.OverdueBookingRow[] = []
-    for (const row of rows) {
-      const receivable = await getContractReceivable(row as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
+    const allRows: bookcarsTypes.OverdueBookingRow[] = []
+    for (const row of candidates) {
+      // R9-36 — thread the handler's `now` into the receivable: a
+      // Completed row's dueAt IS `now` (resolveDueAt), so calling
+      // without it resolves dueAt to a hair AFTER `now` and the
+      // isOverdue check below is false by a millisecond race (the
+      // same race R8-32 fixed in autoReminders by threading `now`).
+      const receivable = await getContractReceivable(row as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>, undefined, now)
+      if (!isOverdue(receivable.outstandingBalance, receivable.dueAt, now)) {
+        continue
+      }
       const r = row as unknown as Record<string, unknown>
       delete r.signingNonce
-      resultData.push({
+      const isCarReturn = row.lifecycle === bookcarsTypes.ContractLifecycle.Active && new Date(row.to).getTime() < now.getTime()
+      const overdueSince = isCarReturn ? row.to : (receivable.dueAt ? new Date(receivable.dueAt) : row.to)
+      allRows.push({
         booking: row as unknown as bookcarsTypes.Booking,
         currency: receivable.currency,
-        overdueSince: row.to,
-        overdueHours: bookcarsHelper.hours(row.to, now),
+        overdueSince,
+        overdueHours: bookcarsHelper.hours(overdueSince, now),
+        kind: isCarReturn ? 'car-return' : 'money',
       })
     }
+    allRows.sort((a, b) => new Date(a.overdueSince).getTime() - new Date(b.overdueSince).getTime() || String(a.booking._id).localeCompare(String(b.booking._id)))
+    const totalRecords = allRows.length
+    const resultData = allRows.slice((page - 1) * size, (page - 1) * size + size)
 
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {

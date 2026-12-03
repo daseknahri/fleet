@@ -679,15 +679,32 @@ export const overdue = async (req: Request, res: Response) => {
       subjectId: { $in: bookingIds },
       templateKey: { $in: MONEY_REMINDER_TEMPLATE_KEYS },
       status: 'sent',
-    }).select('subjectId sentAt').lean() : []
+    }).select('subjectId sentAt dedupeKey').lean() : []
     const remindersByBooking = new Map<string, { lastRemindedAt?: Date, reminderCount: number }>()
+    // R9-34 — reminderCount counts reminder EVENTS (distinct
+    // dedupeKeys), not delivery rows: one event fans out to a row per
+    // channel, so the row count overstated the chase ~2x. Rows with no
+    // dedupeKey (legacy) fall back to their own _id, i.e. count once.
+    // The R10-C03 customer leg shares the template key under its own
+    // `-customer:` dedupe key; the receivables row counts the staff
+    // chase events, so customer-leg rows are skipped here.
+    const seenDedupeKeysByBooking = new Map<string, Set<string>>()
     // R6-28 — the merge is shared: the Void holds get the same
     // second read below, so their rows show the real chase history.
-    const mergeReminderRows = (rows: { subjectId?: unknown, sentAt?: Date | string | null }[]) => {
+    const mergeReminderRows = (rows: { subjectId?: unknown, sentAt?: Date | string | null, dedupeKey?: string, _id?: unknown }[]) => {
       for (const delivery of rows) {
+        if (delivery.dedupeKey && delivery.dedupeKey.includes('-customer:')) {
+          continue
+        }
         const key = String(delivery.subjectId)
         const entry = remindersByBooking.get(key) || { lastRemindedAt: undefined, reminderCount: 0 }
-        entry.reminderCount += 1
+        const dedupeKey = delivery.dedupeKey || `row:${String(delivery._id || '')}`
+        const seen = seenDedupeKeysByBooking.get(key) || new Set<string>()
+        if (!seen.has(dedupeKey)) {
+          seen.add(dedupeKey)
+          entry.reminderCount += 1
+        }
+        seenDedupeKeysByBooking.set(key, seen)
         const sentAt = delivery.sentAt ? new Date(delivery.sentAt) : undefined
         if (sentAt && (!entry.lastRemindedAt || sentAt.getTime() > entry.lastRemindedAt.getTime())) {
           entry.lastRemindedAt = sentAt
@@ -858,7 +875,7 @@ export const overdue = async (req: Request, res: Response) => {
         subjectId: { $in: voidHoldIds },
         templateKey: { $in: MONEY_REMINDER_TEMPLATE_KEYS },
         status: 'sent',
-      }).select('subjectId sentAt').lean())
+      }).select('subjectId sentAt dedupeKey').lean())
     }
     for (const booking of voidHoldBookings) {
       // ?clientId= filters by the booking's driver.
@@ -1069,9 +1086,11 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       // what is still owed, not the gross leg. The row amount stays
       // the cancellation-record figure (B12 5c — carried, not this
       // pack).
+      // R9-33 — the shared postedStatusOr predicate, not a literal
+      // Posted: legacy null/missing-status rows count too.
       const posted = await RentalPayment.find({
         booking: booking._id,
-        status: bookcarsTypes.RentalPaymentStatus.Posted,
+        $or: postedStatusOr,
       }).select('method amount direction').lean()
       const byMethod = new Map<bookcarsTypes.RentalPaymentMethod, number>()
       for (const payment of posted) {
@@ -1089,7 +1108,7 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       if (record.refundDecision === 'full') {
         const reversals = await RentalPayment.find({
           booking: booking._id,
-          status: bookcarsTypes.RentalPaymentStatus.Posted,
+          $or: postedStatusOr,
           direction: bookcarsTypes.RentalPaymentDirection.Debit,
           method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
         }).select('_id').lean()

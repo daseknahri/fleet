@@ -31,7 +31,6 @@ import * as UserService from '@/services/UserService'
 import * as SupplierService from '@/services/SupplierService'
 import * as CountryService from '@/services/CountryService'
 import * as LocationService from '@/services/LocationService'
-import * as PaymentService from '@/services/PaymentService'
 import Layout from '@/components/Layout'
 import SupplierCarrousel from '@/components/SupplierCarrousel'
 import TabPanel, { a11yProps } from '@/components/TabPanel'
@@ -61,12 +60,6 @@ const Home = () => {
   const [ranges, setRanges] = useState([bookcarsTypes.CarRange.Mini, bookcarsTypes.CarRange.Midi])
   const [openRangeSearchFormDialog, setOpenRangeSearchFormDialog] = useState(false)
   const [videoLoaded, setVideoLoaded] = useState(false)
-  const [miniPricePhr, setMiniPricePhr] = useState(2.5)
-  const [miniPricePday, setMiniPricePday] = useState(40)
-  const [midiPricePhr, setMidiPricePhr] = useState(3.5)
-  const [midiPricePday, setMidiPricePday] = useState(50)
-  const [maxiPricePhr, setMaxiPricePhr] = useState(4.5)
-  const [maxiPricePday, setMaxiPricePday] = useState(80)
 
   // R9-17 — the homepage map centres on the locations themselves
   // (mean of the Morocco locations, zoom 6 so all markers are in
@@ -85,25 +78,6 @@ const Home = () => {
     const lng = points.reduce((sum, l) => sum + Number(l.longitude), 0) / points.length
     return { position: new L.LatLng(lat, lng), zoom: 6 }
   }, [locations])
-
-  useEffect(() => {
-    const init = async () => {
-      const _miniPricePhr = await PaymentService.convertPrice(miniPricePhr)
-      setMiniPricePhr(_miniPricePhr)
-      const _miniPricePday = await PaymentService.convertPrice(miniPricePday)
-      setMiniPricePday(_miniPricePday)
-      const _midiPricePhr = await PaymentService.convertPrice(midiPricePhr)
-      setMidiPricePhr(_midiPricePhr)
-      const _midiPricePday = await PaymentService.convertPrice(midiPricePday)
-      setMidiPricePday(_midiPricePday)
-      const _maxiPricePhr = await PaymentService.convertPrice(maxiPricePhr)
-      setMaxiPricePhr(_maxiPricePhr)
-      const _maxiPricePday = await PaymentService.convertPrice(maxiPricePday)
-      setMaxiPricePday(_maxiPricePday)
-    }
-
-    init()
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
     setTabValue(newValue)
@@ -379,16 +353,6 @@ const Home = () => {
                   label={strings.MINI}
                 /> */}
                 <span>{carsStrings.CAR_RANGE_MINI}</span>
-                <ul>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(miniPricePhr, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_HOUR}</span>
-                  </li>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(miniPricePday, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_DAY}</span>
-                  </li>
-                </ul>
               </div>
               <div className="car-size-action">
                 <Button
@@ -428,16 +392,6 @@ const Home = () => {
                   label={strings.MIDI}
                 /> */}
                 <span>{carsStrings.CAR_RANGE_MIDI}</span>
-                <ul>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(midiPricePhr, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_HOUR}</span>
-                  </li>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(midiPricePday, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_DAY}</span>
-                  </li>
-                </ul>
               </div>
               <div className="car-size-action">
                 <Button
@@ -476,16 +430,6 @@ const Home = () => {
                   label={strings.MAXI}
                 /> */}
                 <span>{carsStrings.CAR_RANGE_MAXI}</span>
-                <ul>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(maxiPricePhr, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_HOUR}</span>
-                  </li>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(maxiPricePday, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_DAY}</span>
-                  </li>
-                </ul>
               </div>
               <div className="car-size-action">
                 <Button

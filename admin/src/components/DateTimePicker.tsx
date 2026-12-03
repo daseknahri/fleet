@@ -57,6 +57,7 @@ const DateTimePicker = ({
     <LocalizationProvider adapterLocale={language === 'fr' ? fr : language === 'es' ? es : enUS} dateAdapter={AdapterDateFns}>
       <MuiDateTimePicker
         label={label}
+        format="dd/MM/yyyy HH:mm"
         value={value}
         readOnly={readOnly}
         views={['year', 'month', 'day', 'hours', 'minutes']}

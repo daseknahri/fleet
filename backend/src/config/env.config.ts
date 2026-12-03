@@ -523,7 +523,7 @@ export const PAY_LATER_HOLD_EXPIRE_AT = payLaterHoldExpireAt
  * When the checkout sweeper holds a fully-paid booking for manual
  * review (GH-32) instead of voiding/refunding it, the booking's
  * `expireAt` is extended by this long: the TTL index would otherwise
- * delete the booking ~70 min after its original expiry (BOOKING_EXPIRE_AT),
+ * delete the booking ~23 h after its original expiry (BOOKING_EXPIRE_AT, live),
  * orphaning the payments. A still-blocked booking is re-held (and
  * re-extended) when the window passes. Default is 604800 seconds (7d).
  * Configurable via `BC_HELD_BOOKING_REVIEW_EXPIRE_AT`, clamped to 1d–30d.
@@ -536,6 +536,24 @@ let heldBookingReviewExpireAt = Number.parseInt(__env__('BC_HELD_BOOKING_REVIEW_
 heldBookingReviewExpireAt = heldBookingReviewExpireAt < 86400 ? 86400 : heldBookingReviewExpireAt
 heldBookingReviewExpireAt = heldBookingReviewExpireAt > 2592000 ? 2592000 : heldBookingReviewExpireAt
 export const HELD_BOOKING_REVIEW_EXPIRE_AT = heldBookingReviewExpireAt
+
+/**
+ * R9-41 — abandoned admin-draft trash window in seconds.
+ * An admin draft (Draft lifecycle, Pending status, no `expireAt` —
+ * it never reserved the car) that has not been touched for this long
+ * is trashed by the checkout sweep, so abandoned drafts do not pile
+ * up forever. Drafts carrying money (Posted payments, non-void
+ * invoices, a paymentIntentId / paypalOrderId / reconciliationStatus)
+ * are never trashed, and a draft touched within the window is kept.
+ * Default is 604800 seconds (7d). Configurable via
+ * `BC_ADMIN_DRAFT_EXPIRE_AT`, clamped to 1d–30d.
+ *
+ * @type {number}
+ */
+let adminDraftExpireAt = Number.parseInt(__env__('BC_ADMIN_DRAFT_EXPIRE_AT', false, '604800'), 10)
+adminDraftExpireAt = adminDraftExpireAt < 86400 ? 86400 : adminDraftExpireAt
+adminDraftExpireAt = adminDraftExpireAt > 2592000 ? 2592000 : adminDraftExpireAt
+export const ADMIN_DRAFT_EXPIRE_AT = adminDraftExpireAt
 
 /**
  * User expiration in seconds.

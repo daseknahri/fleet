@@ -19,6 +19,7 @@ import {
   autoReminderEmailAllowed,
   createInAppNotification,
   deliverNotification,
+  hasPushToken,
   resolveReminderRecipients,
   sendPush,
   weeklyRecapEmailAllowed,
@@ -208,6 +209,12 @@ const fanoutEvent = async (
     }
   }
   for (const recipient of recipients) {
+    // R9-42 — skip recipients with no push token before claiming a
+    // delivery row: sendPush returns false with no token and the leg
+    // threw 'Push not delivered' on every pass (0 tokens registered).
+    if (!(await hasPushToken(recipient._id))) {
+      continue
+    }
     if (await deliverNotification(supplierId, { ...base, channel: 'push', recipient: recipient._id }, async () => {
       if (!(await sendPush(recipient, rendered.body, undefined))) {
         throw new Error('Push not delivered')
@@ -426,27 +433,45 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     const dueAt = receivable.dueAt ? new Date(receivable.dueAt) : new Date(booking.to)
     // R8-32 — the reason the contract was closed with this balance
     // still outstanding (Completed rows only; live rows carry none).
-    const closeReason = (booking as unknown as { closeWithBalance?: { reason?: string } }).closeWithBalance?.reason || undefined
+    const closeWithBalance = (booking as unknown as { closeWithBalance?: { reason?: string, recordedAt?: Date | string } }).closeWithBalance
+    const closeReason = closeWithBalance?.reason || undefined
     // R6-18 — whole wall days between the due wall date and today
     // (the workOrderStaleDays pattern): a 00:30-local return reads 0
     // on its return day, 1 the day after.
-    const daysOverdue = Math.max(0, Math.floor((new Date(`${wallDay(now)}T00:00:00Z`).getTime() - new Date(`${wallDay(dueAt)}T00:00:00Z`).getTime()) / 86400000))
+    // R9-32 (D-R9-02) — for Completed rows dueAt is the pass `now`
+    // (resolveDueAt: a Completed lifecycle means "the money is due"),
+    // so daysOverdue was always 0 and the 30-day owner escalation
+    // below could never fire. Age a Completed balance from its
+    // completion date instead: closeWithBalance.recordedAt when the
+    // contract was closed with a balance, else the rental end.
+    const completionDate = booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+      ? (closeWithBalance?.recordedAt ? new Date(closeWithBalance.recordedAt) : new Date(booking.to))
+      : dueAt
+    const daysOverdue = Math.max(0, Math.floor((new Date(`${wallDay(now)}T00:00:00Z`).getTime() - new Date(`${wallDay(completionDate)}T00:00:00Z`).getTime()) / 86400000))
     // R2-B19 - the repeat count is reminders SENT, not weeks overdue:
-    // count prior `sent` auto.overdue rows for this booking in the
+    // count prior `sent` auto.overdue events for this booking in the
     // delivery log (same pattern as lastRemindedAt/reminderCount in
-    // rentalPaymentController.ts:418-433) and add 1 for this week's
-    // send. A missed week (backend down, pass skipped) no longer skips
-    // a number: the message says #2 when two were sent, even if three
+    // rentalPaymentController.ts) and add 1 for this week's send. A
+    // missed week (backend down, pass skipped) no longer skips a
+    // number: the message says #2 when two were sent, even if three
     // weeks have passed. Failed rows never count (R2-B01 deletes failed
     // auto rows on failure, so only sent rows exist to count).
-    const priorOverdueSends = await NotificationDelivery.countDocuments({
+    // R9-34 — count distinct dedupeKeys (one per event), not delivery
+    // rows: one weekly event fans out to 2 rows (email + inApp), so
+    // the row count overstated the chase by ~2x ("reminder #3" after
+    // a single real reminder). The key is restricted to the staff
+    // chase shape (`overdue:<id>:<week>`): the R10-C03 customer leg
+    // shares templateKey 'auto.overdue' under its own key
+    // (`overdue-customer:<id>:<week>`) and must not inflate the count.
+    const priorOverdueEvents = await NotificationDelivery.distinct('dedupeKey', {
       supplier: supplierId,
       subjectType: 'booking',
       subjectId: String(booking._id),
       templateKey: 'auto.overdue',
       status: 'sent',
+      dedupeKey: { $regex: '^overdue:' },
     })
-    const repeatCount = priorOverdueSends + 1
+    const repeatCount = priorOverdueEvents.length + 1
     overdueAmount += receivable.outstandingBalance
     // R10-C03 — the overdue chase reaches the customer too: the
     // staff fan-out above plus one email to the driver, same
@@ -755,7 +780,12 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
       kind: 'expiry',
       subjectType: 'maintenance-schedule',
       subjectId: String(schedule._id),
-      dedupeKey: `expiry-schedule:${schedule._id}:${due.status}:${triggerKey}`,
+      // R9-35 — mirror R8-46 (expired documents repeat weekly): an
+      // Overdue schedule repeats once per ISO week while it stays
+      // overdue, because findOverdueSchedule blocks checkout /
+      // handover indefinitely with no repeat signal. Due/advance
+      // keeps its once-ever key.
+      dedupeKey: `expiry-schedule:${schedule._id}:${due.status}:${triggerKey}${due.status === bookcarsTypes.MaintenanceScheduleStatus.Overdue ? `:${isoWeekKey(now)}` : ''}`,
       vars: { doc: `Maintenance: ${schedule.title}`, date: triggerLabel, car: carName },
     })
   }

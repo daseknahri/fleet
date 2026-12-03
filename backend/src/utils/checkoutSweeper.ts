@@ -5,7 +5,9 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
 import i18n from '../lang/i18n'
 import Booking from '../models/Booking'
+import Invoice from '../models/Invoice'
 import Notification from '../models/Notification'
+import RentalPayment from '../models/RentalPayment'
 import NotificationCounter from '../models/NotificationCounter'
 import User from '../models/User'
 import * as logger from './logger'
@@ -13,6 +15,8 @@ import * as mailHelper from './mailHelper'
 import { createInAppNotification, deliverNotification, resolveReminderRecipients } from './reminderNotify'
 import { getContractReceivable } from './contractReceivable'
 import { voidDraftInvoicesForBooking } from './invoiceCreation'
+import { postedStatusOr } from './postedStatus'
+import { applyTrash } from './trash'
 import { stampOrphanGuestExpiry } from './orphanGuest'
 import { reconcilePayPalOrder, reconcileStripeIntent, reconcileStripeSession } from './checkoutReconciliation'
 import type { CheckoutReconcileOutcome } from './checkoutReconciliation'
@@ -81,6 +85,8 @@ export interface CheckoutSweepSummary {
   held: number
   /** R4-03 - reconcile-loop provider errors: the booking was preserved (TTL defused) because its payment state could not be established. */
   providerErrors: number
+  /** R9-41 — abandoned admin drafts trashed (untouched 7+ days, money-less) this pass. */
+  abandonedDraftsTrashed: number
 }
 
 /**
@@ -221,7 +227,7 @@ export const reconcileOneVoidBooking = async (
   } catch (err) {
     // R4-03 - a provider lookup failure is NOT "still inside its TTL
     // window": the booking entered this loop because its expireAt
-    // already passed, so the TTL deletes it ~70 min after expiry
+    // already passed, so the TTL deletes it ~23 h after expiry (BOOKING_EXPIRE_AT, live)
     // whether or not the provider ever answers. A sustained outage
     // would delete bookings whose payment state was never established.
     // Defuse like held (status-guarded), count separately, and notify
@@ -320,7 +326,7 @@ export const reconcileOneVoidBooking = async (
       // booking was re-swept every 15 minutes forever and never
       // TTL-deleted. Setting it to `now` frees the car immediately
       // (reservesCar only counts an unexpired hold) and lets the
-      // TTL clean the record up ~70 min later, as before R4-01.
+      // TTL clean the record up ~23 h later, as before R4-01.
       // No time filter on the update: the sweep only selects
       // bookings whose expireAt already passed, so a $gt: now
       // filter could never match and the clear would never fire.
@@ -365,7 +371,7 @@ export const reconcileOneVoidBooking = async (
     }
     // R3-01 — defuse the TTL on the same pass: a held Void booking
     // keeps its past `expireAt`, so the TTL index would delete it
-    // ~70 min after expiry (BOOKING_EXPIRE_AT) and orphan the
+    // ~23 h after expiry (BOOKING_EXPIRE_AT, live) and orphan the
     // provider payment. Extending drops the booking out of both
     // sweep queries until the new deadline, so the 15-minute
     // finalisation retry becomes a per-review-window retry; a
@@ -409,7 +415,7 @@ export const reconcileOneVoidBooking = async (
   } else if (outcome === 'refund-failed') {
     // R4-01 - same TTL defuse as held: a Void booking with a failed
     // refund keeps its past `expireAt`, so the TTL index would delete it
-    // ~70 min after expiry and orphan the provider payment with no record
+    // ~23 h after expiry and orphan the provider payment with no record
     // and no refund trigger. Extend to the review window and notify, so a
     // still-failed refund is re-held (and re-notified) each window like held.
     // R5-06 - same first-sight/warn de-noise as the held branch
@@ -503,6 +509,7 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
     expiredHolds: 0,
     held: 0,
     providerErrors: 0,
+    abandonedDraftsTrashed: 0,
   }
   try {
     const bookings = await Booking.find({
@@ -604,7 +611,7 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
           }
           // R3-01 — defuse the TTL on the same pass (same reason as the
           // reconcile-loop hold above): the hold keeps its past
-          // `expireAt`, so the TTL would delete the paid booking ~70 min
+          // `expireAt`, so the TTL would delete the paid booking ~23 h
           // after expiry. Extending drops it out of this query until the
           // new deadline, so the per-pass error above fires at most once
           // per hold cycle (see R3-13). The status guard means a booking
@@ -654,7 +661,7 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
         // R6-11 — a failed receivable read must defuse like R4-03,
         // not strand the hold: without this the booking is neither
         // voided nor held, its past expireAt stays, and the TTL
-        // deletes a possibly fully-paid hold ~70 min later with no
+        // deletes a possibly fully-paid hold ~23 h later with no
         // notice. Extend to the review window, stamp provider-error,
         // notify once per window (the extension drops it out of
         // this query until the deadline, like the held branch).
@@ -691,6 +698,61 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
     logger.error('[checkoutSweeper] expired-hold sweep failed', err)
     summary.errors += 1
   }
+  // R9-41 — abandoned admin drafts: a Draft-lifecycle, Pending-status
+  // admin draft carries no `expireAt` (it never reserved the car —
+  // giving it one would make reservesCar treat it as a hold and could
+  // 409 real bookings), so nothing ever cleaned it up. Trash drafts
+  // untouched for ADMIN_DRAFT_EXPIRE_AT (7 d default) via the shared
+  // applyTrash (exact-reversal invariant: deletedAt/deletedBy/
+  // deleteReason + one trashHistory row, plain save). `expireAt: null`
+  // excludes pay-later holds (they carry an expireAt); the money-less
+  // guard keeps any draft that carries money (Posted payments,
+  // non-void invoices, a provider reference or a reconciliation stamp)
+  // out of the trash. deletedBy is the booking's supplier (the agency
+  // owner); the row restores from Trash.
+  try {
+    const cutoff = new Date(now.getTime() - env.ADMIN_DRAFT_EXPIRE_AT * 1000)
+    const staleDrafts = await Booking.find({
+      status: bookcarsTypes.BookingStatus.Pending,
+      lifecycle: bookcarsTypes.ContractLifecycle.Draft,
+      deletedAt: null,
+      expireAt: null,
+      updatedAt: { $lte: cutoff },
+      paymentIntentId: { $in: [null, ''] },
+      paypalOrderId: { $in: [null, ''] },
+      // No reconciliation stamp: $nin over the known stamps matches
+      // null/missing, without the '' literal the union type rejects.
+      // ('not-paid' is a reconcile outcome, never a stored stamp.)
+      // Any unknown future stamp also stays out of the trash.
+      reconciliationStatus: { $nin: ['held', 'refund-failed', 'provider-error', 'refunded'] },
+    }).select('_id supplier reference').lean()
+    for (const draft of staleDrafts) {
+      try {
+        const postedPayments = await RentalPayment.countDocuments({ booking: draft._id, $or: postedStatusOr })
+        if (postedPayments > 0) {
+          continue
+        }
+        const liveInvoices = await Invoice.countDocuments({ booking: draft._id, status: { $ne: bookcarsTypes.InvoiceStatus.Voided } })
+        if (liveInvoices > 0) {
+          continue
+        }
+        const doc = await Booking.findById(draft._id)
+        if (!doc || doc.deletedAt || doc.status !== bookcarsTypes.BookingStatus.Pending || doc.lifecycle !== bookcarsTypes.ContractLifecycle.Draft) {
+          continue
+        }
+        applyTrash(doc, doc.supplier, 'Abandoned admin draft: untouched for 7 days (auto-trash)')
+        await doc.save()
+        summary.abandonedDraftsTrashed += 1
+        logger.info(`[checkoutSweeper] Abandoned admin draft ${draft._id} trashed (untouched for ${env.ADMIN_DRAFT_EXPIRE_AT / 86400} days)`)
+      } catch (err) {
+        logger.error(`[checkoutSweeper] Abandoned-draft trash failed for booking ${draft._id}; continuing sweep`, err)
+        summary.errors += 1
+      }
+    }
+  } catch (err) {
+    logger.error('[checkoutSweeper] abandoned-draft sweep failed', err)
+    summary.errors += 1
+  }
   // R3-13 — prune the de-noise set to this pass's holds, so a booking
   // that stops being held drops out and a later re-hold logs error
   // again (fresh signal), while a continuously-held booking stays
@@ -700,7 +762,7 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
       heldAlreadyLogged.delete(key)
     }
   }
-  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.errors > 0) {
+  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.errors > 0) {
     logger.info(`[checkoutSweeper] sweep finished: ${JSON.stringify(summary)}`)
   }
   return summary

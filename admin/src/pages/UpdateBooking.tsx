@@ -1390,9 +1390,11 @@ const UpdateBooking = () => {
                           {strings.SIGNING_COPY}
                         </Button>
                       )}
-                      <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleRevokeSigningLink} disabled={signingBusy}>
-                        {strings.SIGNING_REVOKE}
-                      </Button>
+                      {signingLink && (
+                        <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleRevokeSigningLink} disabled={signingBusy}>
+                          {strings.SIGNING_REVOKE}
+                        </Button>
+                      )}
                     </div>
                   </>
                 )}

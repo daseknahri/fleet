@@ -958,6 +958,13 @@ export interface OverdueBookingRow {
   overdueSince: Date
   /** Whole hours past the scheduled return (ceiled, helper.hours). */
   overdueHours: number
+  /**
+   * R9-36 — which overdue shape the row is: 'car-return' (Active
+   * past `to`, the original late-return list) or 'money' (any other
+   * non-Void/Cancelled row overdue by the shared definition —
+   * Confirmed-unpaid past `to`, Completed-with-balance).
+   */
+  kind?: 'car-return' | 'money'
 }
 
 /**

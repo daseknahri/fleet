@@ -447,7 +447,27 @@ const bookingSchema = new Schema<env.Booking>(
       // are automatically deleted if the payment checkout session expires.
       //
       type: Date,
-      index: { name: BOOKING_EXPIRE_AT_INDEX_NAME, expireAfterSeconds: env.BOOKING_EXPIRE_AT, background: true },
+      index: {
+        name: BOOKING_EXPIRE_AT_INDEX_NAME,
+        expireAfterSeconds: env.BOOKING_EXPIRE_AT,
+        background: true,
+        // R9-40 — the TTL must never hard-delete a stamped,
+        // money-carrying hold: 'held' / 'refund-failed' /
+        // 'provider-error' rows keep their refund trail
+        // (paymentIntentId, reconciliationStatus, holdDetail) until a
+        // human resolves them. A 'refunded' row stays eligible: its
+        // refund already happened and its Draft invoice was voided,
+        // so TTL cleanup is its designed end state. NOTE: the live
+        // index predates this filter — drop + recreate it in prod
+        // (same name) for the filter to take effect; Mongoose will
+        // not rebuild an existing index.
+        // NOTE: $nin / $ne / $not are NOT supported in partial index
+        // filters (MongoDB rejects the index spec). The enum is
+        // exactly four values, so the eligible set is written
+        // positively: missing/null ($in:[null] matches a missing
+        // field) or 'refunded'.
+        partialFilterExpression: { reconciliationStatus: { $in: [null, 'refunded'] } },
+      },
     },
     // R5-05 - why a Void booking is held for manual review (set by the
     // sweeper's defuse branches, cleared when the hold resolves). Lets

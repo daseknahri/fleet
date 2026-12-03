@@ -923,7 +923,7 @@ const Dashboard = () => {
                 const closedToday = closedTodayByAccount[account]
                 return (
                   <React.Fragment key={account}>
-                    <Typography className="agency-dashboard__metric-detail">
+                    <Typography className={`agency-dashboard__metric-detail${expected !== null && expected < 0 ? ' agency-dashboard__metric-detail--negative' : ''}`}>
                       {`${account === bookcarsTypes.CashAccountType.Bank ? strings.TREASURY_BANK : strings.TREASURY_CASH}: ${session ? (expected === null ? '—' : formatAmount(expected)) : strings.NO_OPEN_SESSION}`}
                     </Typography>
                     {session && session._id && expected === null && cashBlock.movementErrors[session._id] && (

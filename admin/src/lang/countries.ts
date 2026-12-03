@@ -16,7 +16,7 @@ const strings = new LocalizedStrings({
     CANNOT_DELETE_COUNTRY: 'This country cannot be deleted because it is related to locations.',
     EMPTY_LIST: 'No countries.',
     COUNTRY: 'country',
-    COUNTRIES: 'countries',
+    COUNTRIES: 'Countries',
   },
   ar: {
     NEW_COUNTRY: 'بلد جديد',
