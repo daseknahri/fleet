@@ -4044,7 +4044,7 @@ export const cancelBooking = async (req: Request, res: Response) => {
  */
 
 type StaffCancelResult =
-  | { ok: true, refundedRent: number, refundedDeposit: number, refundedCharge: number, refundProviderReferences: string[], refundStatus: bookcarsTypes.CancelRefundStatus, wireRefundPending?: boolean }
+  | { ok: true, refundedRent: number, refundedDeposit: number, refundedCharge: number, refundProviderReferences: string[], refundStatus: bookcarsTypes.CancelRefundStatus, wireRefundPending?: boolean, keptPerD2: number }
   | { ok: false, status: number, message: string }
 
 const isValidCancelReason = (reason: unknown): reason is string =>
@@ -4052,6 +4052,36 @@ const isValidCancelReason = (reason: unknown): reason is string =>
 
 const isValidRefundDecision = (decision: unknown): decision is bookcarsTypes.CancelRefundDecision =>
   decision === 'full' || decision === 'none' || decision === 'manual' || decision === 'partial'
+
+// R11-N01 — the legs a 'full' (full-per-policy) refund reverses.
+// Deposits and charge credits reverse in full; rent reverses
+// oldest-first up to rentPaid − keptPerD2, the straddling rent leg
+// partially (the kept remainder stays Posted on that leg).
+type FullReversalLeg = { payment: env.RentalPayment, amount: number }
+const selectFullReversalLegs = (posted: env.RentalPayment[], rentPaid: number, keptPerD2: number): FullReversalLeg[] => {
+  const round2 = (n: number) => Number(n.toFixed(2))
+  let rentRemaining = Math.max(0, round2(rentPaid - keptPerD2))
+  const legs: FullReversalLeg[] = []
+  for (const payment of posted) {
+    const purpose = payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
+    const amount = Number(payment.amount || 0)
+    if (purpose === bookcarsTypes.RentalPaymentPurpose.Charge || purpose === bookcarsTypes.RentalPaymentPurpose.Deposit) {
+      legs.push({ payment, amount })
+      continue
+    }
+    if (rentRemaining <= 0) {
+      continue
+    }
+    if (amount <= rentRemaining) {
+      legs.push({ payment, amount })
+      rentRemaining = round2(rentRemaining - amount)
+    } else {
+      legs.push({ payment, amount: rentRemaining })
+      rentRemaining = 0
+    }
+  }
+  return legs
+}
 
 /**
  * Wave 2.3 — the refund plan, computed and shown BEFORE a staff cancel
@@ -4064,6 +4094,7 @@ const isValidRefundDecision = (decision: unknown): decision is bookcarsTypes.Can
 const computeRefundPlan = async (booking: env.Booking): Promise<{
   plan: bookcarsTypes.RefundPlan
   posted: env.RentalPayment[]
+  fullReversalLegs: FullReversalLeg[]
 }> => {
   const receivable = await getContractReceivable(booking)
   const rentPaid = receivable.postedPayments
@@ -4076,22 +4107,38 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
     $or: postedStatusOr,
     direction: { $ne: bookcarsTypes.RentalPaymentDirection.Debit },
   }).sort({ date: 1, _id: 1 }).lean()
+  // R11-N01 (D2) — the user-decided cancellation policy (4 Dec): free
+  // until 24h before pickup; inside 24h the first day's rent is kept.
+  // The first day is the contract rate (rentalTotal / wall days — the
+  // same basis amendments use), capped at the rent actually collected.
+  const round2 = (n: number) => Number(n.toFixed(2))
+  const now = new Date()
+  const from = booking.from ? new Date(booking.from) : undefined
+  const days = helper.daysOrZero(booking.from, booking.to)
+  const firstDayRent = days > 0 ? round2(receivable.rentalTotal / days) : 0
+  const d2Applies = !!from && !Number.isNaN(from.getTime()) && now.getTime() > from.getTime() - 24 * 60 * 60 * 1000
+  const keptPerD2 = d2Applies ? Math.min(firstDayRent, rentPaid) : 0
+  // The legs a 'full' (full-per-policy) refund reverses. The
+  // per-method split below reflects exactly those legs, so the cash leg
+  // staff must prepare — and the CANCEL_NO_CASH_SESSION gate that reads
+  // this split — match the money that actually leaves.
+  const fullReversalLegs = selectFullReversalLegs(posted, rentPaid, keptPerD2)
   const byMethod = new Map<bookcarsTypes.RentalPaymentMethod, number>()
-  for (const payment of posted) {
+  for (const { payment, amount } of fullReversalLegs) {
     // R8-36 — Charge-purpose credits are kept-deposit money, not money
     // that moves on cancel (they never enter a drawer): they stay in
-    // `posted` (the reversal loop still reverses them) but out of the
-    // per-method split, so the cash leg staff must prepare — and the
+    // the reversal selection (the loop still reverses them) but out of
+    // the per-method split, so the cash leg staff must prepare — and the
     // CANCEL_NO_CASH_SESSION gate that reads this split — reflect only
     // money that actually leaves. totalRefund already excludes them
-    // (rentPaid + depositPaid only).
+    // (rentPaid + depositPaid − keptPerD2 only).
     if (payment.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
       continue
     }
     const method = payment.method as bookcarsTypes.RentalPaymentMethod
-    byMethod.set(method, (byMethod.get(method) || 0) + Number(payment.amount || 0))
+    byMethod.set(method, (byMethod.get(method) || 0) + amount)
   }
-  const totalRefund = rentPaid + depositPaid
+  const totalRefund = round2(rentPaid + depositPaid - keptPerD2)
   const latestApproval = await findLatestApproval(booking.supplier, 'booking-cancel', booking._id.toString())
   const approvalStatus: bookcarsTypes.RefundPlan['approvalStatus'] = !latestApproval
     ? 'none'
@@ -4112,6 +4159,9 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
       depositPaid,
       outstandingBalance: receivable.outstandingBalance,
       totalRefund,
+      firstDayRent,
+      d2Applies,
+      keptPerD2,
       byMethod: [...byMethod.entries()].map(([method, amount]) => ({ method, amount })),
       approvalRequired: approvalRequiredFor(totalRefund),
       approvalStatus,
@@ -4119,6 +4169,7 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
       bankSessionOpen: !!bankSession,
     },
     posted: posted as env.RentalPayment[],
+    fullReversalLegs,
   }
 }
 
@@ -4181,7 +4232,7 @@ const executeStaffCancel = async (
   // Wave 2.3 — the refund plan is computed FIRST, and the cancel is
   // gated on it: approvals, then the cash-session requirement. Every
   // refusal below happens before any money moves.
-  const { plan, posted } = await computeRefundPlan(booking)
+  const { plan, posted, fullReversalLegs } = await computeRefundPlan(booking)
   const rentPaid = plan.rentPaid
   const depositPaid = plan.depositPaid
   // R10-C13 — a partial refund reverses whole posted legs
@@ -4270,10 +4321,17 @@ const executeStaffCancel = async (
   // R10-C13 — the cash-session gate covers `full` and `partial`,
   // and only the legs actually reversed (Charge-purpose credits
   // never enter a drawer, so they never demand a session).
-  const legsToReverse = refundDecision === 'partial' ? partialLegs : refundDecision === 'full' ? posted : []
+  // R11-N01 — 'full' reverses the D2-aware selection (deposits in full,
+  // rent up to rentPaid − keptPerD2, the straddling rent leg partially);
+  // 'partial' still reverses whole legs oldest-first (R10-C13).
+  const legsToReverse: Array<{ payment: env.RentalPayment, amount: number }> = refundDecision === 'partial'
+    ? partialLegs.map((payment) => ({ payment, amount: Number(payment.amount || 0) }))
+    : refundDecision === 'full'
+      ? fullReversalLegs
+      : []
   const cashToRefund = legsToReverse
-    .filter((leg) => leg.purpose !== bookcarsTypes.RentalPaymentPurpose.Charge && leg.method === bookcarsTypes.RentalPaymentMethod.Cash)
-    .reduce((sum, leg) => sum + Number(leg.amount || 0), 0)
+    .filter(({ payment }) => payment.purpose !== bookcarsTypes.RentalPaymentPurpose.Charge && payment.method === bookcarsTypes.RentalPaymentMethod.Cash)
+    .reduce((sum, { amount }) => sum + amount, 0)
   if ((refundDecision === 'full' || refundDecision === 'partial')
     && cashToRefund > 0
     && !plan.cashSessionOpen) {
@@ -4346,18 +4404,21 @@ const executeStaffCancel = async (
   // check below (a wire reversal with no Bank session movement).
   const reversedWireReversalIds: mongoose.Types.ObjectId[] = []
   if (refundDecision === 'full' || refundDecision === 'partial') {
-    for (const payment of legsToReverse) {
+    for (const { payment, amount: reversalAmount } of legsToReverse) {
       try {
         const reversal = await reverseRentalPayment({
           paymentId: payment._id,
           actorId,
           idempotencyKey: `cancel-refund-${booking._id.toString()}-${payment._id.toString()}`,
           note: `Cancellation refund of booking ${booking.reference || booking._id.toString()}`,
+          // R11-N01 — a straddling rent leg reverses only its refundable
+          // part; the kept remainder stays Posted on that leg.
+          ...(reversalAmount < Number(payment.amount || 0) ? { amount: reversalAmount } : {}),
         })
         reversedCount += 1
         reversedLegs.push({
           paymentId: payment._id,
-          amount: Number(payment.amount || 0),
+          amount: reversalAmount,
           purpose: payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent,
           method: payment.method,
           refundProviderReference: reversal.refundProviderReference,
@@ -4367,14 +4428,14 @@ const executeStaffCancel = async (
           reversedWireReversalIds.push(reversal._id)
         }
         if ((payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Deposit) {
-          refundedDeposit += Number(payment.amount || 0)
+          refundedDeposit += reversalAmount
         } else if ((payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Charge) {
           // R7-25 — charge credits are in neither rentPaid nor
           // depositPaid: their own bucket, or the pending-refunds
           // math overstates refunded rent.
-          refundedCharge += Number(payment.amount || 0)
+          refundedCharge += reversalAmount
         } else {
-          refundedRent += Number(payment.amount || 0)
+          refundedRent += reversalAmount
         }
         if (reversal.refundProviderReference) {
           refundProviderReferences.push(reversal.refundProviderReference)
@@ -4439,6 +4500,8 @@ const executeStaffCancel = async (
     refundedRent,
     refundedDeposit,
     refundedCharge,
+    // R11-N01 — first day's rent kept per D2 (0 when D2 does not apply).
+    keptPerD2: plan.keptPerD2,
     refundProviderReferences,
     ...(refundStatus === 'refunded' ? { refundedAt: new Date() } : {}),
     ...(requestedBy ? { requestedBy } : {}),
@@ -4471,7 +4534,7 @@ const executeStaffCancel = async (
   } catch (err) {
     logger.error(`[booking.cancel] Cancellation notification failed for booking ${booking._id.toString()}; booking stays cancelled`, err)
   }
-  return { ok: true, refundedRent, refundedDeposit, refundedCharge, refundProviderReferences, refundStatus, wireRefundPending }
+  return { ok: true, refundedRent, refundedDeposit, refundedCharge, refundProviderReferences, refundStatus, wireRefundPending, keptPerD2: plan.keptPerD2 ?? 0 }
 }
 
 /**
@@ -4537,6 +4600,7 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
         refundedRent: result.refundedRent,
         refundedDeposit: result.refundedDeposit,
         refundedCharge: result.refundedCharge,
+        keptPerD2: result.keptPerD2,
         refundProviderReferences: result.refundProviderReferences,
         // Wave 2.3 — a wire refund that posted without a Bank session
         // movement still needs following up (no open Bank session at
@@ -4705,6 +4769,7 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
         refundedRent: result.refundedRent,
         refundedDeposit: result.refundedDeposit,
         refundedCharge: result.refundedCharge,
+        keptPerD2: result.keptPerD2,
         refundProviderReferences: result.refundProviderReferences,
         // Wave 2.3 — see cancelBookingStaff above.
         wireRefundPending: result.wireRefundPending === true,

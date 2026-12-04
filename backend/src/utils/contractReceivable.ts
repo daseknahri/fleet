@@ -99,7 +99,7 @@ export const isOverdue = (outstandingBalance: number, dueAt: Date | undefined, n
   outstandingBalance > 0 && !!dueAt && dueAt.getTime() <= now.getTime()
 
 export const getContractReceivable = async (
-  booking: Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'> & { supplier?: env.Booking['supplier'] },
+  booking: Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'> & { supplier?: env.Booking['supplier'], status?: bookcarsTypes.BookingStatus | string },
   completionAt?: Date,
   // R8-32 — the `now` the due date is resolved against. Callers that
   // run a pass over a fixed instant (autoReminders) pass it, so a
@@ -184,13 +184,22 @@ export const getContractReceivable = async (
     toMinorUnits(rentalTotal + approvedCharges, currency) + vatMinor - toMinorUnits(postedPayments, currency) - toMinorUnits(chargeCredits, currency),
   )
 
-  const outstandingBalance = outstandingMinor / (10 ** exponent)
+  // R11-N10 — a cancelled booking owes nothing: the rental will not
+  // happen, so the derived balance must be zero even though the ledger
+  // still shows the rent the customer paid (now reversed). Deliberately
+  // lifecycle-only, NOT status Void: a voided hold is not a cancelled
+  // contract — the sweeper's paid-unconfirmed rows must keep showing
+  // the ledger figure (GH-32 pins outstanding 1000 for a Void hold
+  // with zero legs). The posted totals above stay truthful (they are
+  // facts about the ledger); only the derived balance is zeroed.
+  const terminalNoReceivable = booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
+  const outstandingBalance = terminalNoReceivable ? 0 : outstandingMinor / (10 ** exponent)
   const overpaidMinor = Math.max(
     0,
     toMinorUnits(postedPayments, currency) + toMinorUnits(chargeCredits, currency)
       - toMinorUnits(rentalTotal + approvedCharges, currency) - vatMinor,
   )
-  const overpaidAmount = overpaidMinor / (10 ** exponent)
+  const overpaidAmount = terminalNoReceivable ? 0 : overpaidMinor / (10 ** exponent)
   // F6 / W3 P-3 — the shared due-date rule (see above): overdue only
   // once the due date has passed. A balance with no known due date is
   // outstanding, never overdue.
