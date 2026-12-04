@@ -875,8 +875,10 @@ describe('POST /api/frontend-cars/:page/:size', () => {
         moreThanFourDoors: true,
       },
       fuelPolicy: [bookcarsTypes.FuelPolicy.LikeForLike],
-      from: new Date(2024, 0, 1),
-      to: new Date(2024, 1, 1),
+      // C06: the booking window must be in the future - the window
+      // enforcement refuses a past window with 400.
+      from: new Date(2027, 0, 1),
+      to: new Date(2027, 1, 1),
     }
     let res = await request(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
@@ -954,7 +956,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(400)
-    payload.from = new Date(2024, 0, 1)
+    payload.from = new Date(2027, 0, 1)
 
     // test failure (to missing)
     payload.to = undefined
@@ -962,7 +964,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(400)
-    payload.to = new Date(2024, 1, 1)
+    payload.to = new Date(2027, 1, 1)
 
     // test failure (no payload)
     res = await request(app)

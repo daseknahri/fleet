@@ -202,13 +202,17 @@ section.car-list article div.car-info ul.car-info-list li.gearbox,
 section.car-list article div.car-info ul.car-info-list li.seats,
 section.car-list article div.car-info ul.car-info-list li.doors,
 section.car-list article div.car-info ul.car-info-list li.aircon {
-  width: 60px;
+  /* R9-05 - the chip grows with its label (see frontend car.css). */
+  width: auto;
+  min-width: 60px;
+  flex: 0 0 auto;
   margin-bottom: 10px;
-  padding-top: 3px;
+  padding: 3px 8px 0;
   box-shadow: 0 0 0 1px #ddd inset;
   margin-inline-start: 5px;
   border-radius: 5px;
   text-align: center;
+  white-space: nowrap;
 }
 
 /* Fleet statuses (scorecard #15): status badge colours on the car rows
@@ -321,5 +325,19 @@ section.car-list article div.action {
 
   section.car-list article div.car-info {
     width: 100%;
+  }
+}
+
+/* R9-06 - phone widths: stack the card header (name full width, price
+   below it) so a long car name is never squeezed by its price. */
+@media only screen and (width <=480px) {
+  section.car-list article div.car-info div.car-info-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  section.car-list article div.car-info div.car-info-header div.name {
+    padding: 0;
   }
 }

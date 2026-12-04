@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Alert, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-  MenuItem, TextField, Typography,
+  Alert, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+  IconButton, Menu, MenuItem, TextField, Typography,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
+import MoreVertIcon from '@mui/icons-material/MoreVert'
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded'
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded'
+import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded'
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
@@ -20,6 +22,7 @@ import * as UserService from '@/services/UserService'
 import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 import { strings } from '@/lang/payments'
+import { strings as commonStrings } from '@/lang/common'
 import HelpIcon from '@/components/HelpIcon'
 
 import '@/assets/css/payments.css'
@@ -52,14 +55,24 @@ const getBooking = (payment: bookcarsTypes.RentalPayment): bookcarsTypes.Booking
 )
 
 // Visible contract label: the human reference (GA-PAR-02) when the booking
-// has one, otherwise the shortened _id the page used before.
-const bookingLabel = (booking?: bookcarsTypes.Booking) => booking?.reference || (booking?._id || '').slice(-8).toUpperCase() || '—'
+// has one. R9-24 — a reference-less booking (pre-GA-PAR-02 legacy rows)
+// must never read as a bare id fragment ("B6A897DD"): fall back to a
+// readable identifier — vehicle + customer + rental end — the same
+// facts the neighbouring columns already show.
+const bookingLabel = (booking?: bookcarsTypes.Booking) => {
+  if (booking?.reference) return booking.reference
+  const car = carName(booking)
+  const customer = customerName(booking)
+  const when = booking?.to ? formatDate(new Date(booking.to)) : ''
+  const parts = [car === '—' ? '' : car, customer === '—' ? '' : customer, when].filter(Boolean)
+  return parts.length ? parts.join(' — ') : '—'
+}
 
 const carName = (booking?: bookcarsTypes.Booking) => {
   if (!booking || typeof booking.car === 'string') {
     return '—'
   }
-  return `${booking.car.name}${booking.car.licensePlate ? ` ·· ${booking.car.licensePlate}` : ''}`
+  return `${booking.car.name}${booking.car.licensePlate ? ` · ${booking.car.licensePlate}` : ''}`
 }
 
 const customerName = (booking?: bookcarsTypes.Booking) => (
@@ -83,7 +96,7 @@ const uiLocale = () => {
 
 const formatDate = (date: Date) => new Intl.DateTimeFormat(uiLocale(), { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(date))
 
-const formatAmount = (amount: number) => `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(amount)} ${env.CURRENCY}`
+const formatAmount = (amount: number) => `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(amount)}\u00A0${env.CURRENCY}`
 
 // GH-02 — the extended receivable row: a local extension of the
 // shared OverdueReceivableRow until the shared type gains these
@@ -111,6 +124,13 @@ const Payments = () => {
   const agencyPermissions = useAgencyPermissions()
   const paymentsDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ReadPayments)
   const canRecordPayments = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.RecordPayments)
+  // R10-B-03 — the retry-confirmation condition (R4-02 / R3-01),
+  // shared by the overflow menu and the row: a Void hold's
+  // outstandingBalance is NOT gated on <= 0.
+  const canRetryConfirmation = (row: ReceivableRow) => (row.outstandingBalance <= 0 && row.lifecycle === bookcarsTypes.ContractLifecycle.Draft && row.status === bookcarsTypes.BookingStatus.Pending)
+    || (row.lifecycle === bookcarsTypes.ContractLifecycle.Draft && row.status === bookcarsTypes.BookingStatus.Void)
+  const hasSecondaryActions = (row: ReceivableRow) => row.actions.canConfirm || row.actions.canCancel || row.actions.canMarkNoShow || canRetryConfirmation(row)
+  const closeActionsMenu = () => { setActionsMenuAnchor(null); setActionsMenuRow(null) }
   const [bookings, setBookings] = useState<bookcarsTypes.Booking[]>([])
   const [payments, setPayments] = useState<bookcarsTypes.RentalPayment[]>([])
   const [collections, setCollections] = useState<bookcarsTypes.CollectionsSummary | null>(null)
@@ -172,6 +192,9 @@ const Payments = () => {
   const [pendingRefunds, setPendingRefunds] = useState<RentalPaymentService.PendingRefundsResponse | null>(null)
   const [confirmingId, setConfirmingId] = useState('')
   const [noShowId, setNoShowId] = useState('')
+  // R10-B-03 — overflow-menu state for the receivables row actions.
+  const [actionsMenuAnchor, setActionsMenuAnchor] = useState<HTMLElement | null>(null)
+  const [actionsMenuRow, setActionsMenuRow] = useState<ReceivableRow | null>(null)
   const reversalInFlight = useRef<Set<string>>(new Set())
   // Keep one key per payment interaction so a lost response can be safely retried.
   // A new payment ID gets a new key; the server remains the final idempotency authority.
@@ -542,8 +565,28 @@ const Payments = () => {
         setRefreshConflict(null)
       }
     } catch (error) {
-      helper.error(error, helper.getErrorMessage(error, strings.SAVE_ERROR))
-      setFormError(true)
+      // R10-A02 (b) - the payment posted but its confirmation conflicts
+      // (409 with the conflict in the body): the payment stays on the
+      // list for reversal and the blocking banner shows, instead of a
+      // bare save error with the dialog left open.
+      const conflictBody = (error as { response?: { data?: { statusRefresh?: { conflict?: boolean, conflictReason?: string } } } })?.response?.data
+      if (conflictBody?.statusRefresh?.conflict) {
+        const conflictPayment = conflictBody as unknown as bookcarsTypes.RentalPayment
+        setPayments((rows) => [conflictPayment, ...rows])
+        setPaymentsTotal((total) => total + 1)
+        await refreshReceivables()
+        await refreshPendingRefunds()
+        await refreshCollections()
+        setRefundBooking(null)
+        setDialogOpen(false)
+        createKey.current = ''
+        setNotice('')
+        setRefreshConflict({ bookingId: form.booking, reason: conflictBody.statusRefresh.conflictReason || '' })
+        setFormError(false)
+      } else {
+        helper.error(error, helper.getErrorMessage(error, strings.SAVE_ERROR))
+        setFormError(true)
+      }
     } finally {
       setSaving(false)
     }
@@ -757,10 +800,10 @@ const Payments = () => {
           </Alert>
         )}
         <div className="agency-payments__summary">
-          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.TOTAL}</small><strong>{loading || postedNetTotal === null ? '—' : formatAmount(postedNetTotal)}</strong></CardContent></Card>
-          <Card><CardContent><span className="agency-payments__summary-icon">T</span><small>{strings.ENTRIES}</small><strong>{loading ? '—' : paymentsTotal}</strong></CardContent></Card>
-          <Card><CardContent><span className="agency-payments__summary-icon agency-payments__summary-icon--warning"><WarningAmberRoundedIcon /></span><small>{strings.OVERDUE}</small><strong>{loading || overdueTotal === null ? '—' : formatAmount(overdueTotal)}</strong></CardContent></Card>
-          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.COLLECTIONS}</small><strong>{loading || !collections ? '—' : `${formatAmount(collections.collected)} / ${formatAmount(collections.contractAmount)}`}</strong>{collections && <small>{strings.COLLECTION_RATE}: {collections.collectionRatePct === null ? '—' : `${collections.collectionRatePct.toFixed(2)}%`}</small>}</CardContent></Card>
+          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.TOTAL}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : postedNetTotal === null ? '—' : formatAmount(postedNetTotal)}</strong></CardContent></Card>
+          <Card><CardContent><span className="agency-payments__summary-icon"><ReceiptLongRoundedIcon /></span><small>{strings.ENTRIES}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : paymentsTotal}</strong></CardContent></Card>
+          <Card><CardContent><span className="agency-payments__summary-icon agency-payments__summary-icon--warning"><WarningAmberRoundedIcon /></span><small>{strings.OVERDUE}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : overdueTotal === null ? '—' : formatAmount(overdueTotal)}</strong></CardContent></Card>
+          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.COLLECTIONS}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : !collections ? '—' : `${formatAmount(collections.collected)} / ${formatAmount(collections.contractAmount)}`}</strong>{collections && <small>{strings.COLLECTION_RATE}: {collections.collectionRatePct === null ? '—' : `${collections.collectionRatePct.toFixed(2)}%`}</small>}</CardContent></Card>
         </div>
         <div className="agency-payments__tabs" role="tablist">
           <Button variant={activeTab === 'receivables' ? 'contained' : 'outlined'} size="small" onClick={() => setActiveTab('receivables')}>{strings.TAB_RECEIVABLES}</Button>
@@ -795,7 +838,7 @@ const Payments = () => {
             </TextField>
           </div>
           <div className="agency-payments__table-head agency-payments__receivables-head"><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.OUTSTANDING}</span><span>{strings.PAID}</span><span>{strings.DEPOSIT}</span><span>{strings.DEPOSIT_HELD}</span><span>{strings.DUE}</span><span>{strings.AGE}</span><span>{strings.LAST_REMINDED}</span><span>{strings.ACTIONS}</span></div>
-          {loading ? <div className="agency-payments__empty">…</div> : visibleReceivableRows.length === 0 ? (
+          {loading ? <div className="agency-payments__empty"><CircularProgress size={20} /> {commonStrings.LOADING}</div> : visibleReceivableRows.length === 0 ? (
             <div className="agency-payments__empty"><WarningAmberRoundedIcon /><p>{strings.NO_OVERDUE}</p></div>
           ) : visibleReceivableRows.map((row) => (
             <div className="agency-payments__row agency-payments__receivables-row" key={row.booking._id}>
@@ -808,27 +851,22 @@ const Payments = () => {
               <span data-label={strings.DEPOSIT_HELD}>{formatAmount(row.depositHeld)}</span>
               <span data-label={strings.DUE}>{formatDate(new Date(row.paymentDueAt || row.dueAt || row.booking.to))}</span>
               <span data-label={strings.AGE}>{ageLabel(row)}</span>
-              <span data-label={strings.LAST_REMINDED}>{row.lastRemindedAt ? `${formatDate(new Date(row.lastRemindedAt))} (${row.reminderCount})` : '—'}</span>
+              {/* R9-25 — the parenthetical counts delivery rows, not reminders
+    (R9-34 owns the count fix in Wave 4): until then the UI shows
+    the last-reminded date only, never the polluted number. */}
+              <span data-label={strings.LAST_REMINDED}>{row.lastRemindedAt ? formatDate(new Date(row.lastRemindedAt)) : '—'}</span>
               <span data-label={strings.ACTIONS}>
                 {row.actions.canTakePayment && canRecordPayments && (
                   <Button size="small" variant="outlined" onClick={() => openNew(row.booking._id)}>{strings.TAKE_PAYMENT}</Button>
                 )}
-                {row.actions.canConfirm && (
-                  <Button size="small" variant="outlined" disabled={confirmingId === row.booking._id} onClick={() => handleConfirmReservation(row.booking._id)}>{strings.CONFIRM_RESERVATION}</Button>
-                )}
-                {/* R4-02 / R3-01 follow-on — the retry button also shows on Void holds (Draft + Void).
-                    A Void hold's outstandingBalance is NOT gated on <= 0: Deposit-mode holds still owe
-                    the rent, but the retry (provider reconcile) is exactly what posts the deposit leg
-                    and confirms them. */}
-                {((row.outstandingBalance <= 0 && row.lifecycle === bookcarsTypes.ContractLifecycle.Draft && row.status === bookcarsTypes.BookingStatus.Pending)
-                  || (row.lifecycle === bookcarsTypes.ContractLifecycle.Draft && row.status === bookcarsTypes.BookingStatus.Void)) && (
-                  <Button size="small" variant="outlined" disabled={refreshing} onClick={() => void runRetryConfirmation({ bookingId: row.booking._id, reason: strings.PAID_UNCONFIRMED_REASON })}>{strings.RETRY_CONFIRMATION}</Button>
-                )}
-                {row.actions.canCancel && (
-                  <Button size="small" variant="outlined" onClick={() => navigate(`/update-booking?b=${row.booking._id}`)}>{strings.OPEN_BOOKING}</Button>
-                )}
-                {row.actions.canMarkNoShow && (
-                  <Button size="small" color="error" variant="outlined" disabled={noShowId === row.booking._id} onClick={() => handleMarkNoShow(row.booking._id)}>{strings.MARK_NO_SHOW}</Button>
+                {/* R10-B-03 — the secondary actions live in an
+                    overflow menu: every row shows one primary
+                    action (Take payment), row heights stay
+                    consistent. */}
+                {hasSecondaryActions(row) && (
+                  <IconButton size="small" aria-label={strings.MORE_ACTIONS} onClick={(e) => { setActionsMenuAnchor(e.currentTarget); setActionsMenuRow(row) }}>
+                    <MoreVertIcon />
+                  </IconButton>
                 )}
               </span>
             </div>
@@ -839,7 +877,7 @@ const Payments = () => {
         <section className="agency-payments__panel agency-payments__receivables">
           <div className="agency-payments__panel-title">{strings.REFUNDS_TITLE}</div>
           <div className="agency-payments__table-head agency-payments__receivables-head"><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.AMOUNT}</span><span>{strings.REFUND_METHOD}</span><span>{strings.REFUND_REASON}</span><span>{strings.REFUND_SINCE}</span><span>{strings.ACTIONS}</span></div>
-          {loading ? <div className="agency-payments__empty">…</div> : !pendingRefunds || pendingRefunds.rows.length === 0 ? (
+          {loading ? <div className="agency-payments__empty"><CircularProgress size={20} /> {commonStrings.LOADING}</div> : !pendingRefunds || pendingRefunds.rows.length === 0 ? (
             <div className="agency-payments__empty"><WarningAmberRoundedIcon /><p>{strings.NO_REFUNDS}</p></div>
           ) : pendingRefunds.rows.map((refund) => (
             <div className="agency-payments__row agency-payments__receivables-row" key={refund.booking._id}>
@@ -862,7 +900,7 @@ const Payments = () => {
             <Button variant="outlined" startIcon={<DownloadRoundedIcon />} onClick={handleExportCsv}>{strings.EXPORT_CSV}</Button>
           </div>
           <div className="agency-payments__table-head agency-payments__payments-head"><span>{strings.DATE}</span><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.METHOD}</span><span>{strings.PURPOSE}</span><span>{strings.AMOUNT}</span><span>{strings.STATUS}</span><span>{strings.REFERENCE}</span><span>{strings.ACTIONS}</span></div>
-          {loading ? <div className="agency-payments__empty">…</div> : filtered.length === 0 ? (
+          {loading ? <div className="agency-payments__empty"><CircularProgress size={20} /> {commonStrings.LOADING}</div> : filtered.length === 0 ? (
             <div className="agency-payments__empty"><PaymentsRoundedIcon /><p>{strings.EMPTY}</p></div>
           ) : filtered.map((payment) => {
             const booking = getBooking(payment)
@@ -915,6 +953,20 @@ const Payments = () => {
         )}
       </div>
       )}
+      <Menu anchorEl={actionsMenuAnchor} open={!!actionsMenuRow} onClose={closeActionsMenu}>
+        {actionsMenuRow?.actions.canConfirm && (
+          <MenuItem disabled={confirmingId === actionsMenuRow.booking._id} onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); handleConfirmReservation(id) }}>{strings.CONFIRM_RESERVATION}</MenuItem>
+        )}
+        {actionsMenuRow && canRetryConfirmation(actionsMenuRow) && (
+          <MenuItem disabled={refreshing} onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); void runRetryConfirmation({ bookingId: id, reason: strings.PAID_UNCONFIRMED_REASON }) }}>{strings.RETRY_CONFIRMATION}</MenuItem>
+        )}
+        {actionsMenuRow?.actions.canCancel && (
+          <MenuItem onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); navigate(`/update-booking?b=${id}`) }}>{strings.OPEN_BOOKING}</MenuItem>
+        )}
+        {actionsMenuRow?.actions.canMarkNoShow && (
+          <MenuItem disabled={noShowId === actionsMenuRow.booking._id} onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); handleMarkNoShow(id) }}>{strings.MARK_NO_SHOW}</MenuItem>
+        )}
+      </Menu>
       <Dialog open={dialogOpen} onClose={() => { if (!saving) { setDialogOpen(false); setRefundBooking(null) } }} fullWidth maxWidth="sm">
         <DialogTitle>{editingPayment ? strings.EDIT_PAYMENT : strings.NEW}</DialogTitle>
         <DialogContent className="agency-payments__form">

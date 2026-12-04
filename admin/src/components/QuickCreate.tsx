@@ -532,6 +532,9 @@ const QuickCreate = () => {
   const [bookingToError, setBookingToError] = useState(false)
   const [bookingStatus, setBookingStatus] = useState<bookcarsTypes.BookingStatus | undefined>(undefined)
   const [bookingMinDate, setBookingMinDate] = useState<Date | undefined>(undefined)
+  // R9-61 - reserved periods of the chosen car (greyed-out picker
+  // days + the list below the pickers; the submit guard reads it).
+  const [bookingReservedPeriods, setBookingReservedPeriods] = useState<bookcarsTypes.CarReservedPeriod[]>([])
   const [bookingErrors, setBookingErrors] = useState<Record<string, string>>({})
 
   const resetBooking = () => {
@@ -546,6 +549,7 @@ const QuickCreate = () => {
     setBookingToError(false)
     setBookingStatus(undefined)
     setBookingMinDate(undefined)
+    setBookingReservedPeriods([])
     setBookingErrors({})
   }
 
@@ -558,6 +562,40 @@ const QuickCreate = () => {
       setBookingMinDate(undefined)
     }
   }, [bookingFrom])
+
+  // R9-61 - load the chosen car's reserved periods whenever it changes.
+  useEffect(() => {
+    let cancelled = false
+    const carId = bookingCar?._id
+    if (!carId) {
+      setBookingReservedPeriods([])
+      return undefined
+    }
+    CarService.getReservedPeriods(carId)
+      .then((periods) => {
+        if (!cancelled) {
+          setBookingReservedPeriods(periods)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBookingReservedPeriods([])
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [bookingCar?._id])
+
+  // R9-61 - a calendar day is disabled when it overlaps a reserved
+  // period ([from, to): a day starting exactly at `to` is free).
+  const bookingShouldDisableDate = (date: Date) => {
+    const dayStart = new Date(date)
+    dayStart.setHours(0, 0, 0, 0)
+    const dayEnd = new Date(dayStart)
+    dayEnd.setDate(dayEnd.getDate() + 1)
+    return bookingReservedPeriods.some((period) => dayStart < new Date(period.to) && dayEnd > new Date(period.from))
+  }
 
   const submitBooking = async () => {
     if (!bookingCar || bookingFromError || bookingToError) {
@@ -612,6 +650,13 @@ const QuickCreate = () => {
     }
     setBookingErrors(errors)
     if (Object.keys(errors).length > 0) {
+      return
+    }
+
+    // R9-60 - UI guard: refuse a conflicting submit (the server 409s
+    // anyway; this stops the user before the round trip).
+    if (bookingFrom && bookingTo && bookingReservedPeriods.some((period) => bookingFrom < new Date(period.to) && bookingTo > new Date(period.from))) {
+      setBookingErrors({ from: createBookingStrings.OVERLAP_WARNING })
       return
     }
 
@@ -1126,8 +1171,10 @@ const QuickCreate = () => {
             <DateTimePicker
               label={commonStrings.FROM}
               value={bookingFrom}
+              minDate={new Date()}
               showClear
               required
+              shouldDisableDate={bookingShouldDisableDate}
               onChange={(date) => {
                 setBookingFrom(date || undefined)
                 if (date && bookingTo && date > bookingTo) {
@@ -1148,6 +1195,7 @@ const QuickCreate = () => {
               minDate={bookingMinDate}
               showClear
               required
+              shouldDisableDate={bookingShouldDisableDate}
               onChange={(date) => {
                 setBookingTo(date || undefined)
               }}
@@ -1158,6 +1206,19 @@ const QuickCreate = () => {
             />
             {bookingErrors.to && <FormHelperText error>{bookingErrors.to}</FormHelperText>}
           </FormControl>
+          {bookingCar && bookingReservedPeriods.length > 0 && (
+            <div style={{ margin: '8px 0 4px', padding: '10px 12px', border: '1px solid #e0e0e0', borderRadius: 4, background: '#fafafa' }}>
+              <div style={{ fontWeight: 600, marginBottom: 4 }}>{createBookingStrings.RESERVED_PERIODS_TITLE}</div>
+              <p style={{ fontSize: 13, color: '#555', margin: '4px 0' }}>{createBookingStrings.RESERVED_PERIODS_HELP}</p>
+              <ul style={{ margin: '4px 0 0', paddingInlineStart: 18 }}>
+                {bookingReservedPeriods.map((period) => (
+                  <li key={`${period.from}-${period.to}`} style={{ fontSize: 13, lineHeight: 1.6 }}>
+                    {`${new Date(period.from).toLocaleDateString(UserService.getLanguage())} - ${new Date(period.to).toLocaleDateString(UserService.getLanguage())} (${helper.getBookingStatus(period.status)})`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <FormControl fullWidth margin="dense">
             <StatusList
               disablePaymentStatuses

@@ -85,6 +85,15 @@ const chargeTypeLabel = (type: bookcarsTypes.ContractChargeType) => {
   return strings.CHARGE_DAMAGE
 }
 
+// R10-C08/C11 — a Fee preview line is labelled by what computed
+// it: a late-hours input means the late fee, a oneWayFee input
+// means the one-way fee; any other Fee line keeps CHARGE_FEE.
+const previewLineLabel = (line: { kind: bookcarsTypes.ContractChargeType, inputs?: bookcarsTypes.SettlementPreviewLine['inputs'] }) => {
+  if (line.kind === bookcarsTypes.ContractChargeType.Fee && line.inputs && typeof line.inputs.lateHours === 'number') return strings.CHARGE_LATE_FEE
+  if (line.kind === bookcarsTypes.ContractChargeType.Fee && line.inputs && typeof line.inputs.oneWayFee === 'number') return strings.CHARGE_ONE_WAY_FEE
+  return chargeTypeLabel(line.kind)
+}
+
 const chargeStatusLabel = (status: bookcarsTypes.ApprovalDecision) => (
   status === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVED
     : status === bookcarsTypes.ApprovalDecision.Rejected ? strings.REJECTED : strings.PENDING
@@ -116,7 +125,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   const pendingSlot = useRef<bookcarsTypes.InspectionPhotoSlot | null>(null)
   const slotInput = useRef<HTMLInputElement>(null)
   const [preview, setPreview] = useState<bookcarsTypes.SettlementPreview>()
-  const [previewLines, setPreviewLines] = useState<{ kind: bookcarsTypes.ContractChargeType; amount: string; include: boolean }[]>([])
+  const [previewLines, setPreviewLines] = useState<{ kind: bookcarsTypes.ContractChargeType; amount: string; include: boolean; inputs?: bookcarsTypes.SettlementPreviewLine['inputs'] }[]>([])
   const [deposit, setDeposit] = useState({ held: '', kept: '', method: '', note: '' })
   // GH-06 — reason for closing with an outstanding balance (the
   // backend's closeWithBalanceReason; F-04 shows it on the completed
@@ -329,7 +338,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     try {
       const result = await ContractOperationService.settlementPreview(bookingId, supplierId)
       setPreview(result)
-      setPreviewLines(result.lines.map((line) => ({ kind: line.kind, amount: String(line.amount), include: true })))
+      setPreviewLines(result.lines.map((line) => ({ kind: line.kind, amount: String(line.amount), include: true, inputs: line.inputs })))
     } catch (err) {
       setError(helper.getErrorMessage(err, strings.ERROR))
     } finally {
@@ -346,7 +355,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
         // Persisting a proposed line = the existing createCharge flow;
         // dropped lines are simply never created. No netting against
         // the deposit happens here or anywhere else.
-        await ContractOperationService.createCharge(bookingId, { type: line.kind, amount: Number(line.amount), currency: preview.currency, reason: chargeTypeLabel(line.kind) }, supplierId)
+        await ContractOperationService.createCharge(bookingId, { type: line.kind, amount: Number(line.amount), currency: preview.currency, reason: previewLineLabel(line) }, supplierId)
       }
       setPreview(undefined)
       setPreviewLines([])
@@ -428,12 +437,12 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
                   <Typography key={item.key} variant="body2" color="text.secondary">{`${item.label()}: ${x.checklist![item.key] ? strings.YES : strings.NO}`}</Typography>
                 ))}
                 {(x.photos || []).map((photo) => (
-                  <Button key={`${photo.slot}-${photo.file}`} size="small" onClick={() => openPhoto(photo.file)}>{`${slotLabel(photo.slot)}: ${photo.file}`}</Button>
+                  <Button key={`${photo.slot}-${photo.file}`} size="small" title={photo.file} onClick={() => openPhoto(photo.file)}>{`${slotLabel(photo.slot)} — ${formatDateTime(x.occurredAt)}`}</Button>
                 ))}
                 {(x.photoFiles?.length || x.signatureFile) && (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {(x.photoFiles || []).map((file) => (
-                      <Button key={file} size="small" onClick={() => openPhoto(file)}>{`${strings.PHOTO}: ${file}`}</Button>
+                      <Button key={file} size="small" title={file} onClick={() => openPhoto(file)}>{`${strings.PHOTO} — ${formatDateTime(x.occurredAt)}`}</Button>
                     ))}
                     {x.signatureFile && (
                       <Button size="small" onClick={() => openPhoto(x.signatureFile!)}>{`${strings.SIGNATURE}: ${x.signatureFile}`}</Button>
@@ -455,8 +464,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
                   return (
                     <div key={slot} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                       <Typography variant="body2">{slotLabel(slot)}</Typography>
-                      {hPhoto ? <Button size="small" onClick={() => openPhoto(hPhoto.file)}>{`${strings.HANDOVER_SHORT}: ${hPhoto.file}`}</Button> : <Typography variant="caption" color="text.secondary">{`${strings.HANDOVER_SHORT}: ${strings.NO_PHOTO_SLOT}`}</Typography>}
-                      {rPhoto ? <Button size="small" onClick={() => openPhoto(rPhoto.file)}>{`${strings.RETURN_SHORT}: ${rPhoto.file}`}</Button> : <Typography variant="caption" color="text.secondary">{`${strings.RETURN_SHORT}: ${strings.NO_PHOTO_SLOT}`}</Typography>}
+                      {hPhoto ? <Button size="small" title={hPhoto.file} onClick={() => openPhoto(hPhoto.file)}>{`${strings.HANDOVER_SHORT} — ${formatDateTime(handoverInsp.occurredAt)}`}</Button> : <Typography variant="caption" color="text.secondary">{`${strings.HANDOVER_SHORT}: ${strings.NO_PHOTO_SLOT}`}</Typography>}
+                      {rPhoto ? <Button size="small" title={rPhoto.file} onClick={() => openPhoto(rPhoto.file)}>{`${strings.RETURN_SHORT} — ${formatDateTime(returnInsp.occurredAt)}`}</Button> : <Typography variant="caption" color="text.secondary">{`${strings.RETURN_SHORT}: ${strings.NO_PHOTO_SLOT}`}</Typography>}
                     </div>
                   )
                 })}
@@ -557,10 +566,16 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
             {preview && (
               <>
                 <Typography variant="body2">{`${strings.SETTLEMENT_LINES} — ${preview.rentalDays} d — ${preview.currency}`}</Typography>
+                {preview.returnRatesNotConfigured && (
+                  <Alert severity="warning" sx={{ mt: 1 }}>{strings.RETURN_RATES_NOT_CONFIGURED} <Button component="a" href={supplierId ? `/update-supplier?c=${supplierId}` : '/update-supplier'} size="small">{strings.SETTINGS_LINK}</Button></Alert>
+                )}
+                {preview.oneWayFee && (
+                  <Typography variant="body2">{`${strings.CHARGE_ONE_WAY_FEE}: ${preview.oneWayFee.amount} ${preview.currency}${preview.oneWayFee.alreadyCharged ? ` — ${strings.ALREADY_CHARGED}` : ''}`}</Typography>
+                )}
                 {previewLines.map((line, index) => (
                   <div key={line.kind} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     <FormControlLabel control={<Checkbox checked={line.include} onChange={(e) => setPreviewLines(previewLines.map((l, i) => (i === index ? { ...l, include: e.target.checked } : l)))} />} label={strings.INCLUDE_LINE} />
-                    <Typography variant="body2">{chargeTypeLabel(line.kind)}</Typography>
+                    <Typography variant="body2">{previewLineLabel(line)}</Typography>
                     <TextField label={strings.AMOUNT} type="number" value={line.amount} onChange={(e) => setPreviewLines(previewLines.map((l, i) => (i === index ? { ...l, amount: e.target.value } : l)))} />
                     <Button size="small" disabled={busy} onClick={() => setPreviewLines(previewLines.filter((_, i) => i !== index))}>{strings.REJECT}</Button>
                   </div>

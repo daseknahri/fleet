@@ -2,7 +2,7 @@ import React, { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Button, FormControl, FormHelperText, Input, InputLabel, Paper } from '@mui/material'
+import { Button, FormControl, FormHelperText, Input, InputLabel, Paper, Typography } from '@mui/material'
 import * as bookcarsTypes from ':bookcars-types'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as settingsStrings } from '@/lang/settings'
@@ -61,6 +61,7 @@ const SettingForm = ({ settings, onSubmit: onFormSubmit }: SettingFormProps) => 
     <Paper className="settings-form settings-form-wrapper" elevation={10}>
       <form onSubmit={handleSubmit(onSubmit)}>
         <h1 className="settings-form-title">{strings.SETTINGS}</h1>
+        <Typography variant="body2" sx={{ mb: 1 }}>{strings.ENFORCED_NOTE}</Typography>
 
         <FormControl fullWidth margin="dense">
           <InputLabel className="required" htmlFor="setting-minPickupHours">{strings.MIN_PICKUP_HOURS}</InputLabel>

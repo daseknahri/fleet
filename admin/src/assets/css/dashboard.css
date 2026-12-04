@@ -112,6 +112,12 @@
   font-size: 11px;
 }
 
+/* R9-57 — a negative treasury balance reads as a warning, not a plain figure. */
+.agency-dashboard__metric-detail--negative {
+  color: #a33b35;
+  font-weight: 650;
+}
+
 .agency-dashboard__content {
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(260px, .8fr);

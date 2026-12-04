@@ -156,24 +156,26 @@ const Reminders = () => {
   const load = useCallback(async () => {
     setLoading(true)
     setLoadError(false)
+    // R10-NEW-05 — the reminders list and the delivery log load
+    // independently: one failing endpoint must not blank the
+    // other (the admin list 400'd while the log held 2,317 rows).
     try {
       setReminders(await ReminderService.list(supplierScope))
-      await loadDeliveries(deliveryStatus || undefined)
-      if (supplierScope) {
-        try {
-          const carResult = await CarService.getCars('', { suppliers: [supplierScope] }, 1, 200)
-          setCars(carResult?.[0]?.resultData || [])
-        } catch { /* pickers stay empty; ids can still be saved from existing links */ }
-        try {
-          const userResult = await UserService.getUsers({ user: supplierScope, types: [bookcarsTypes.UserType.User] }, '', 1, 200)
-          setClients(userResult?.[0]?.resultData || [])
-        } catch { /* same as cars */ }
-      }
     } catch {
       setLoadError(true)
-    } finally {
-      setLoading(false)
     }
+    await loadDeliveries(deliveryStatus || undefined)
+    if (supplierScope) {
+      try {
+        const carResult = await CarService.getCars('', { suppliers: [supplierScope] }, 1, 200)
+        setCars(carResult?.[0]?.resultData || [])
+      } catch { /* pickers stay empty; ids can still be saved from existing links */ }
+      try {
+        const userResult = await UserService.getUsers({ user: supplierScope, types: [bookcarsTypes.UserType.User] }, '', 1, 200)
+        setClients(userResult?.[0]?.resultData || [])
+      } catch { /* same as cars */ }
+    }
+    setLoading(false)
   }, [supplierScope, loadDeliveries, deliveryStatus])
 
   const onLoad = useCallback(() => { load() }, [load])
@@ -291,7 +293,7 @@ const Reminders = () => {
 
         {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
         {actionError && <Alert severity="error" sx={{ mb: 2 }}>{actionError}</Alert>}
-        {loadError && <Alert severity="error" sx={{ mb: 2 }}>{strings.ERROR}</Alert>}
+        {loadError && <Alert severity="error" sx={{ mb: 2 }} action={<Button size="small" onClick={() => load()} disabled={loading}>{strings.REFRESH}</Button>}>{strings.ERROR}</Alert>}
 
         <div className="agency-reminders__panel">
           <div className="agency-reminders__grid agency-reminders__head">
@@ -304,7 +306,10 @@ const Reminders = () => {
             <span>{strings.ACTIONS}</span>
           </div>
           {loading && <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress /></Box>}
-          {!loading && reminders.length === 0 && <Box sx={{ p: 3 }}>{strings.EMPTY}</Box>}
+          {/* R9-28 — the empty state only when the load did not
+              fail: showing "could not be loaded" AND "no reminders"
+              together contradicts itself. */}
+          {!loading && !loadError && reminders.length === 0 && <Box sx={{ p: 3 }}>{strings.EMPTY}</Box>}
           {!loading && reminders.map((reminder) => (
             <div className="agency-reminders__grid agency-reminders__row" key={reminder._id}>
               <span data-label={strings.TITLE_LABEL}>

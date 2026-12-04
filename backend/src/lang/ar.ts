@@ -2,6 +2,8 @@ import * as env from '../config/env.config'
 
 export const ar = {
   ERROR: 'خطأ داخلي: ',
+  CHECKOUT_FAILED: 'فشلت عملية الحجز. يُرجى إعادة المحاولة — إذا استمرت المشكلة، اتصل بالوكالة.',
+  CHECKOUT_PROVIDER_ERROR: 'تعذّر الوصول إلى مزوّد الدفع. لم يتم خصم أي مبلغ — يُرجى إعادة المحاولة.',
   DB_ERROR: 'فشل قاعدة البيانات: ',
   SMTP_ERROR: 'خطأ SMTP - فشل إرسال البريد الإلكتروني: ',
   ACCOUNT_ACTIVATION_SUBJECT: 'تفعيل الحساب',
@@ -36,6 +38,7 @@ export const ar = {
   BOOKING_CONFIRMED_PART12: ` (${env.TIMEZONE}).`,
   BOOKING_CONFIRMED_PART13: 'يرجى احترام تواريخ وأوقات الاستلام والإرجاع.',
   BOOKING_CONFIRMED_PART14: 'يمكنك متابعة حجزك على: ',
+  BOOKING_CONFIRMED_PART15: 'ابحث عن حجزك في أي وقت باستخدام مرجعك وبريدك الإلكتروني: ',
   BOOKING_AMOUNT_RENT_TOTAL: 'إجمالي الإيجار (شامل الضريبة): ',
   BOOKING_AMOUNT_DEPOSIT: 'الضمان المحتجز: ',
   BOOKING_AMOUNT_ALREADY_PAID: 'المدفوع: ',

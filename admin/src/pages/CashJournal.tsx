@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography } from '@mui/material'
 import AccountBalanceWalletRoundedIcon from '@mui/icons-material/AccountBalanceWalletRounded'
+import SavingsRoundedIcon from '@mui/icons-material/SavingsRounded'
+import ScaleRoundedIcon from '@mui/icons-material/ScaleRounded'
 import * as bookcarsTypes from ':bookcars-types'
 import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
@@ -218,6 +220,18 @@ const CashJournal = () => {
       void onLoad(user)
     }
   }, [accountFocus, onLoad, user]) // reload when the operator switches the focused cash/bank account
+
+  // R9-26 — a disabled LINK with no explanation is a dead end: say
+  // why, and what to do. A payment links into the VIEWED session
+  // only, so the account switcher above must show the payment's
+  // account with an open session. Empty string = the link is enabled.
+  const linkHint = (account: bookcarsTypes.CashAccountType) => {
+    const current = currentByAccount[account]
+    if (current?.status === bookcarsTypes.CashSessionStatus.Open) {
+      return session?._id === current._id ? '' : strings.LINK_SWITCH_ACCOUNT.replace('{account}', accountName(account))
+    }
+    return current ? strings.LINK_SESSION_CLOSED : strings.LINK_NO_SESSION
+  }
 
   // GH-33 - link an unlinked payment into the VIEWED session (the journal
   // is per-session: linking into a different session than the one being
@@ -510,8 +524,8 @@ const CashJournal = () => {
         <div className="agency-cash__summary">
           <Card><CardContent><span className="agency-cash__summary-icon"><AccountBalanceWalletRoundedIcon /></span><small>{strings.INCOME}</small><strong>{loading ? '—' : formatAmount(income)}</strong></CardContent></Card>
           <Card><CardContent><span className="agency-cash__summary-icon agency-cash__summary-icon--out">−</span><small>{strings.EXPENSES}</small><strong>{loading ? '—' : formatAmount(expenses)}</strong></CardContent></Card>
-          <Card><CardContent><span className="agency-cash__summary-icon agency-cash__summary-icon--net">{strings.ENTRIES.slice(0, 1)}</span><small>{strings.NET}</small><strong>{loading ? '—' : formatAmount(net)}</strong></CardContent></Card>
-          <Card><CardContent><span className="agency-cash__summary-icon">D</span><small>{strings.DEPOSITS}</small><strong>{loading ? '—' : formatAmount(deposits)}</strong></CardContent></Card>
+          <Card><CardContent><span className="agency-cash__summary-icon agency-cash__summary-icon--net"><ScaleRoundedIcon /></span><small>{strings.NET}</small><strong className={!loading && net < 0 ? 'agency-cash__amount--out' : undefined}>{loading ? '—' : formatAmount(net)}</strong></CardContent></Card>
+          <Card><CardContent><span className="agency-cash__summary-icon"><SavingsRoundedIcon /></span><small>{strings.DEPOSITS}</small><strong>{loading ? '—' : formatAmount(deposits)}</strong></CardContent></Card>
           <Card><CardContent><span className="agency-cash__summary-icon agency-cash__summary-icon--out">−</span><small>{strings.DEPOSIT_REFUNDS}</small><strong>{loading ? '—' : formatAmount(depositRefunds)}</strong></CardContent></Card>
         </div>
         {!loading && (pendingIn > 0 || pendingOut > 0) && <Typography variant="caption" className="agency-cash__pending">{strings.PENDING}: +{formatAmount(pendingIn)} / −{formatAmount(pendingOut)}</Typography>}
@@ -520,6 +534,7 @@ const CashJournal = () => {
         {!loading && unlinkedCashPayments.length > 0 && (
           <section className="agency-cash__panel">
             <Typography variant="subtitle2">{strings.UNLINKED_CASH}</Typography>
+            {linkHint(bookcarsTypes.CashAccountType.Cash) && <Typography variant="caption">{linkHint(bookcarsTypes.CashAccountType.Cash)}</Typography>}
             {unlinkedCashPayments.map((row) => (
               <div className="agency-cash__row" key={row.id}>
                 <span>{formatDate(row.date)}</span>
@@ -534,6 +549,7 @@ const CashJournal = () => {
         {!loading && unlinkedBankPayments.length > 0 && (
           <section className="agency-cash__panel">
             <Typography variant="subtitle2">{strings.UNLINKED_BANK}</Typography>
+            {linkHint(bookcarsTypes.CashAccountType.Bank) && <Typography variant="caption">{linkHint(bookcarsTypes.CashAccountType.Bank)}</Typography>}
             {unlinkedBankPayments.map((row) => (
               <div className="agency-cash__row" key={row.id}>
                 <span>{formatDate(row.date)}</span>

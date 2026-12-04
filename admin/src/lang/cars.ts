@@ -214,7 +214,7 @@ const strings = new LocalizedStrings({
     LESS_THAN_VALUE_1: `Less than ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_1}${!isUS ? (` ${env.CURRENCY}`) : ''}`,
     LESS_THAN_VALUE_2: `Less than ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_2}${!isUS ? (` ${env.CURRENCY}`) : ''}`,
     LESS_THAN_VALUE_3: `Less than ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_3}${!isUS ? (` ${env.CURRENCY}`) : ''}`,
-    AVAILABILITY: 'Availablity',
+    AVAILABILITY: 'Availability',
     // Fleet statuses (scorecard #15)
     FLEET_STATUS: 'Fleet status',
     FLEET_STATUS_IN_SERVICE: 'In service',

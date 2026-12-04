@@ -1,11 +1,15 @@
 import React, { useState } from 'react'
 import {
+  Button,
+  CircularProgress,
   FormControl,
   FormControlLabel,
   Switch,
-  Button
+  TextField
 } from '@mui/material'
-import { Info as InfoIcon } from '@mui/icons-material'
+import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js'
+import { loadStripe } from '@stripe/stripe-js'
+import { Info as InfoIcon, Star as StarIcon, StarBorder as StarBorderIcon } from '@mui/icons-material'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
@@ -35,6 +39,51 @@ import DateTimePicker from '@/components/DateTimePicker'
 
 import '@/assets/css/booking.css'
 
+// R10-C02 — make sure to call `loadStripe` outside of a component’s
+// render to avoid recreating the `Stripe` object on every render.
+const stripePromise = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe ? loadStripe(env.STRIPE_PUBLISHABLE_KEY) : null
+
+/**
+ * R10-C02 — the card form for an outstanding-balance payment:
+ * Stripe PaymentElement over the intent the server priced, then
+ * the parent confirms the succeeded intent with the backend (the
+ * ledger posting + status refresh happen there, never here).
+ */
+const PayBalanceForm = ({ amountLabel, onPaid, onError }: { amountLabel: string, onPaid: (paymentIntentId: string) => void, onError: () => void }) => {
+  const stripe = useStripe()
+  const elements = useElements()
+  const [processing, setProcessing] = useState(false)
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!stripe || !elements) {
+      return
+    }
+    setProcessing(true)
+    const { error, paymentIntent } = await stripe.confirmPayment({ elements, redirect: 'if_required' })
+    if (error) {
+      setProcessing(false)
+      onError()
+      return
+    }
+    if (paymentIntent && paymentIntent.status === 'succeeded') {
+      onPaid(paymentIntent.id)
+      return
+    }
+    setProcessing(false)
+    onError()
+  }
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <PaymentElement />
+      <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" disabled={!stripe || processing}>
+        {processing ? <CircularProgress color="inherit" size={24} /> : bookingStrings.PAY_BALANCE_PAY.replace('{amount}', amountLabel)}
+      </Button>
+    </form>
+  )
+}
+
 const Booking = () => {
   const [loading, setLoading] = useState(false)
   const [noMatch, setNoMatch] = useState(false)
@@ -59,6 +108,18 @@ const Booking = () => {
   const [fullInsurance, setFullInsurance] = useState(false)
   const [additionalDriver, setAdditionalDriver] = useState(false)
   const [minDate, setMinDate] = useState<Date>()
+  // R10-C02 — online pay-balance state (clientSecret opens the card
+  // form; payDone survives the booking reload after a paid balance).
+  const [payClientSecret, setPayClientSecret] = useState<string | null>(null)
+  const [paying, setPaying] = useState(false)
+  const [payError, setPayError] = useState(false)
+  const [payDone, setPayDone] = useState(false)
+  // PS-03 (D4) — post-reservation rating.
+  const [rating, setRating] = useState<BookingService.BookingRating | null>(null)
+  const [ratingStars, setRatingStars] = useState(0)
+  const [ratingComment, setRatingComment] = useState('')
+  const [ratingSubmitting, setRatingSubmitting] = useState(false)
+  const [ratingError, setRatingError] = useState(false)
   const edit = false
 
   const handleSupplierChange = (values: bookcarsTypes.Option[]) => {
@@ -255,6 +316,76 @@ const Booking = () => {
     }
   }
 
+  // R10-C02 — open the card form for the outstanding balance.
+  /**
+   * PS-03 (D4) — submit the post-reservation rating. Identity is the
+   * guest session token, or the booking reference + the signed-in
+   * driver's email (the same checks the endpoint accepts).
+   */
+  const handleSubmitRating = async () => {
+    if (!booking || ratingStars < 1 || ratingStars > 5) {
+      return
+    }
+    setRatingSubmitting(true)
+    setRatingError(false)
+    try {
+      const result = await BookingService.submitRating(booking._id as string, {
+        stars: ratingStars,
+        comment: ratingComment.trim() || undefined,
+        sessionId: guestSession || undefined,
+        reference: booking.reference,
+        email: UserService.getCurrentUser()?.email,
+      })
+      setRating({ stars: result.stars, comment: result.comment || undefined })
+    } catch {
+      setRatingError(true)
+    } finally {
+      setRatingSubmitting(false)
+    }
+  }
+
+  const handlePayBalance = async () => {
+    if (!booking) {
+      return
+    }
+    setPaying(true)
+    setPayError(false)
+    try {
+      const result = await BookingService.createPayBalanceIntent(booking._id as string)
+      if (result?.clientSecret) {
+        setPayClientSecret(result.clientSecret)
+      } else {
+        setPayError(true)
+      }
+    } catch {
+      setPayError(true)
+    } finally {
+      setPaying(false)
+    }
+  }
+
+  // R10-C02 — the card payment succeeded at Stripe: confirm it
+  // with the backend (ledger + status refresh), then reload the
+  // booking so the balance line reads the new truth.
+  const handlePayBalancePaid = async (paymentIntentId: string) => {
+    if (!booking) {
+      return
+    }
+    try {
+      const status = await BookingService.confirmPayBalance(booking._id as string, paymentIntentId)
+      if (status === 200) {
+        setPayDone(true)
+        setPayClientSecret(null)
+        setPayError(false)
+        await onLoad()
+      } else {
+        setPayError(true)
+      }
+    } catch {
+      setPayError(true)
+    }
+  }
+
   const onLoad = async () => {
     setLoading(true)
     setLanguage(UserService.getLanguage())
@@ -267,6 +398,15 @@ const Booking = () => {
           const _booking = await BookingService.getBooking(id, params.get('session') || undefined)
           if (_booking) {
             setBooking(_booking)
+            // PS-03 (D4) — load any rating already left for this booking.
+            BookingService.getRating(_booking._id as string, {
+              sessionId: params.get('session') || undefined,
+              reference: _booking.reference,
+              email: UserService.getCurrentUser()?.email,
+            }).then((r) => {
+              setRating(r)
+              setRatingStars(r.stars)
+            }).catch(() => {})
             setPrice(await PaymentService.convertPrice(_booking.price!))
             // R2-A06 - invoice summary for the customer; 401/403/204 -> null (no invoice available).
             InvoiceService.getByBooking(_booking._id as string).then(setInvoice).catch(() => setInvoice(null))
@@ -326,8 +466,25 @@ const Booking = () => {
 
   const days = bookcarsHelper.days(from, to)
 
+  // NEW-03 (W7) - guest booking lookup: the ?session= capability path
+  // must not require sign-in. The strict Layout signs a guest out and
+  // redirects home before onLoad runs, so the lookup landing was
+  // unreachable. The guard is loosened only when a non-empty session
+  // token is present; every other guest still hits the strict sign-out,
+  // and the server still enforces the session check in getBooking.
+  const guestSession = new URLSearchParams(window.location.search).get('session')
+
+  // PS-03 (D4) — the rating prompt is live only after the rental ends,
+  // only for a booking that was not cancelled/voided, and only for the
+  // guest (session token) or the signed-in driver.
+  const rateable = !!booking
+    && new Date(booking.to).getTime() < Date.now()
+    && booking.status !== bookcarsTypes.BookingStatus.Cancelled
+    && booking.status !== bookcarsTypes.BookingStatus.Void
+    && (!!guestSession || UserService.getCurrentUser()?._id === (booking.driver as bookcarsTypes.User)?._id)
+
   return (
-    <Layout onLoad={onLoad} strict>
+    <Layout onLoad={onLoad} strict={!guestSession}>
       {visible && booking && (
         <div className="booking">
           <h1 className="sr-only">{headerStrings.BOOKINGS}</h1>
@@ -530,6 +687,37 @@ const Booking = () => {
                     : bookingStrings.BALANCE_NOTHING_DUE}
                 </div>
               )}
+              {/* R10-C02 — online pay-balance: only the signed-in
+                  driver, only while a balance is owed, only when
+                  Stripe is the gateway. Guests (session view) and
+                  staff keep the counter path. */}
+              {typeof booking.outstandingBalance === 'number' && booking.outstandingBalance > 0
+                && env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe
+                && UserService.getCurrentUser()?._id === (booking.driver as bookcarsTypes.User)?._id && (
+                  <div className="booking-pay-balance">
+                    {payDone ? (
+                      <div className="booking-balance">{bookingStrings.PAY_BALANCE_SUCCESS}</div>
+                    ) : payClientSecret ? (
+                      <Elements stripe={stripePromise} options={{ clientSecret: payClientSecret }}>
+                        <PayBalanceForm
+                          amountLabel={bookcarsHelper.formatPrice(booking.outstandingBalance, commonStrings.CURRENCY, language)}
+                          onPaid={handlePayBalancePaid}
+                          onError={() => setPayError(true)}
+                        />
+                        <Button variant="outlined" color="primary" className="btn-cancel btn-margin-bottom" onClick={() => setPayClientSecret(null)}>
+                          {commonStrings.CANCEL}
+                        </Button>
+                      </Elements>
+                    ) : (
+                      <Button variant="contained" className="btn-primary btn-margin-bottom" onClick={handlePayBalance} disabled={paying}>
+                        {paying ? <CircularProgress color="inherit" size={24} /> : bookingStrings.PAY_BALANCE}
+                      </Button>
+                    )}
+                    {payError && (
+                      <div className="booking-balance">{bookingStrings.PAY_BALANCE_FAILED}</div>
+                    )}
+                  </div>
+                )}
               {invoice && invoice.status === 'Issued' && (
                 <div className="booking-invoice">
                   <Button variant="text" onClick={() => InvoiceService.downloadPdf(invoice.id, `invoice-${invoice.number || invoice.id}.pdf`)}>{bookingStrings.INVOICE_VIEW}</Button>
@@ -548,6 +736,38 @@ const Booking = () => {
               hidePrice
               hideSupplier={env.HIDE_SUPPLIERS}
             />
+            {booking && rateable && (
+              <div className="booking-rating">
+                <h2>{bookingStrings.RATING_TITLE}</h2>
+                {rating ? (
+                  <p>{bookingStrings.RATING_SUBMITTED.replace('{stars}', String(rating.stars))}</p>
+                ) : (
+                  <>
+                    <p>{bookingStrings.RATING_PROMPT}</p>
+                    <div className="booking-rating-stars" role="radiogroup" aria-label={bookingStrings.RATING_TITLE}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Button key={n} onClick={() => setRatingStars(n)} aria-label={`${n} / 5`} className="booking-rating-star">
+                          {n <= ratingStars ? <StarIcon /> : <StarBorderIcon />}
+                        </Button>
+                      ))}
+                    </div>
+                    <TextField
+                      fullWidth
+                      multiline
+                      rows={2}
+                      value={ratingComment}
+                      onChange={(e) => setRatingComment(e.target.value)}
+                      label={bookingStrings.RATING_COMMENT}
+                      margin="dense"
+                    />
+                    {ratingError && <p className="booking-rating-error">{bookingStrings.RATING_ERROR}</p>}
+                    <Button variant="contained" disabled={ratingStars === 0 || ratingSubmitting} onClick={handleSubmitRating}>
+                      {bookingStrings.RATING_SUBMIT}
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

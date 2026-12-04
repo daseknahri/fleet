@@ -2,7 +2,7 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import Booking from '../models/Booking'
 import Car from '../models/Car'
-import { reservationStatusOr } from './bookingReservationHelper'
+import { lateReturnBookingFilter, reservationStatusOr } from './bookingReservationHelper'
 
 // Fleet statuses (scorecard #15): the derived status of a car and the
 // counts behind the fleet list.
@@ -66,7 +66,15 @@ export const findCurrentlyRentedCarIds = async (
     to: { $gte: now },
     $or: reservationStatusOr(now),
   }).select('car').lean()
-  return new Set(bookings.map((booking) => booking.car.toString()))
+  // R10-C01 follow-up (W6 known inconsistency) — the late-return
+  // predicate: an Active booking whose `to` has passed still
+  // holds the car (no Return inspection yet), so it reads as
+  // rented on search, dashboard and the admin fleet list alike.
+  const lateBookings = await Booking.find({
+    supplier: { $in: supplierIds },
+    ...lateReturnBookingFilter(now),
+  }).select('car').lean()
+  return new Set([...bookings, ...lateBookings].map((booking) => booking.car.toString()))
 }
 
 /** Derive the display status of one car row. The operator status wins over `rented`. */

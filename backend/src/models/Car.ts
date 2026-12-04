@@ -42,6 +42,15 @@ const carSchema = new Schema<env.Car>(
       type: Number,
       min: 0,
     },
+    // R10-C15 — where the car was last left (handover stamps the
+    // pickup location, return stamps the drop-off location) + when.
+    lastKnownLocation: {
+      type: Schema.Types.ObjectId,
+      ref: 'Location',
+    },
+    lastKnownLocationAt: {
+      type: Date,
+    },
     supplier: {
       type: Schema.Types.ObjectId,
       required: [true, "can't be blank"],
@@ -248,6 +257,13 @@ const carSchema = new Schema<env.Car>(
       type: Number,
       min: 1,
       max: 5,
+    },
+    // PS-03 (D4) — how many real ratings the aggregate is built from.
+    // Stars are shown on cards only when ratingCount > 0.
+    ratingCount: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
     trips: {
       type: Number,

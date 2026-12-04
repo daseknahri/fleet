@@ -139,6 +139,15 @@ export const open = async (req: Request, res: Response) => {
     })
     res.status(201).json(session)
   } catch (err) {
+    // R9-38 — the concurrent double-open loses the pre-check race
+    // and hits the unique partial index (supplier, account, status
+    // Open) on CashSession.create: answer the same 409 the pre-check
+    // returns, not a generic 400. Any 11000 here is that index (the
+    // only write in open()).
+    if ((err as { code?: unknown })?.code === 11000) {
+      res.status(409).send('An open cash session already exists')
+      return
+    }
  logger.error('[cash.open]', err); res.status(400).send(i18n.t('ERROR')) 
 }
 }
@@ -599,6 +608,40 @@ export const confirmMovement = async (req: Request, res: Response) => {
           throw new Error(`Cash movement exceeds the session balance (expected balance ${expectedBalance.toFixed(2)} ${session.currency})`)
         }
       }
+      // R9-37 — post-close restamp approval re-check (R8-11 bypass
+      // shape): confirming a carried pending entry AFTER its session
+      // closed restamps the stored discrepancy with no approval read
+      // at all. Compute the post-confirm discrepancy BEFORE saving:
+      // if it reaches the 10,000 MAD threshold and grows beyond the
+      // discrepancy last approved (the close-time figure, or the last
+      // restamped figure — every restamp passes this same gate), the
+      // confirm needs an Approved `cash-session-close` queue request
+      // decided by someone other than the confirmer, covering the new
+      // |discrepancy|. A confirm that shrinks the discrepancy, or
+      // stays below the threshold, needs no gate (same tolerance as
+      // close()).
+      const closedForGate = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, status: bookcarsTypes.CashSessionStatus.Closed })
+      if (closedForGate) {
+        const allBefore = await CashMovement.find({ session: closedForGate._id }).lean()
+        const expectedBefore = normalizeLedgerAmount(allBefore.filter((movement) => !movement.status || movement.status === 'confirmed').reduce((sum, movement) => {
+          const value = movement.amount
+          return movement.direction === bookcarsTypes.CashMovementDirection.In ? sum + value : sum - value
+        }, closedForGate.openingBalance), closedForGate.currency)
+        const freshEffect = fresh.direction === bookcarsTypes.CashMovementDirection.In ? fresh.amount : -fresh.amount
+        const expectedAfter = normalizeLedgerAmount(expectedBefore + freshEffect, closedForGate.currency)
+        const newDiscrepancy = normalizeLedgerAmount((closedForGate.countedClosingBalance ?? 0) - expectedAfter, closedForGate.currency)
+        const oldDiscrepancy = closedForGate.discrepancy ?? 0
+        if (approvalRequiredFor(Math.abs(newDiscrepancy)) && Math.abs(newDiscrepancy) > Math.abs(oldDiscrepancy)) {
+          const gate = await findLatestApproval(closedForGate.supplier, 'cash-session-close', closedForGate._id.toString())
+          const gateOk = !!gate
+            && gate.status === bookcarsTypes.ApprovalDecision.Approved
+            && (gate.amount || 0) >= Math.abs(newDiscrepancy)
+            && gate.decidedBy?.toString() !== user._id.toString()
+          if (!gateOk) {
+            throw new Error(`Post-close confirmation would move the discrepancy to ${newDiscrepancy.toFixed(2)} ${closedForGate.currency}, above the approved ${oldDiscrepancy.toFixed(2)} ${closedForGate.currency} — an Owner/Manager other than the confirmer must approve it in /approbations first`)
+          }
+        }
+      }
       fresh.status = 'confirmed'
       fresh.confirmedBy = new mongoose.Types.ObjectId(user._id)
       fresh.confirmedAt = new Date()
@@ -634,6 +677,12 @@ export const confirmMovement = async (req: Request, res: Response) => {
     }
     if (err instanceof Error && err.message === 'Cash session not found') {
       res.status(404).send(err.message)
+      return
+    }
+    // R9-37 — a post-close confirm that would push the discrepancy
+    // over threshold without a second-person approval refuses 409.
+    if (err instanceof Error && err.message.startsWith('Post-close confirmation would move the discrepancy')) {
+      res.status(409).send(err.message)
       return
     }
  logger.error('[cash.confirmMovement]', err); res.status(400).send(i18n.t('ERROR')) 

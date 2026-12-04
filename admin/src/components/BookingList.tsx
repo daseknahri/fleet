@@ -27,7 +27,7 @@ import {
   TextField,
 } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
-import { Edit as EditIcon, Delete as DeleteIcon, Check as CheckIcon } from '@mui/icons-material'
+import { Edit as EditIcon, Delete as DeleteIcon, Check as CheckIcon, WarningAmberRounded as WarningIcon } from '@mui/icons-material'
 import { format } from 'date-fns'
 import { ar as dfnsAR, fr as dfnsFR, enUS as dfnsENUS, es as dfnsES } from 'date-fns/locale'
 import * as bookcarsTypes from ':bookcars-types'
@@ -255,12 +255,26 @@ const BookingList = ({
     throw new Error('Invalid date')
   }
 
+  // R9-63 - plain-language lifecycle under the status chip / banner.
+  const getLifecycleLabel = (lifecycle?: bookcarsTypes.ContractLifecycle) => {
+    switch (lifecycle) {
+      case bookcarsTypes.ContractLifecycle.Draft: return strings.LIFECYCLE_DRAFT
+      case bookcarsTypes.ContractLifecycle.Confirmed: return strings.LIFECYCLE_CONFIRMED
+      case bookcarsTypes.ContractLifecycle.Active: return strings.LIFECYCLE_ACTIVE
+      case bookcarsTypes.ContractLifecycle.ReturnReview: return strings.LIFECYCLE_RETURN_REVIEW
+      case bookcarsTypes.ContractLifecycle.Completed: return strings.LIFECYCLE_COMPLETED
+      case bookcarsTypes.ContractLifecycle.Cancelled: return strings.LIFECYCLE_CANCELLED
+      default: return ''
+    }
+  }
+
   const getColumns = (): GridColDef<bookcarsTypes.Booking>[] => {
     const _columns: GridColDef<bookcarsTypes.Booking>[] = [
       {
         field: 'reference',
         headerName: strings.REFERENCE,
-        flex: 1,
+        flex: 1.2,
+        minWidth: 150,
         sortable: false,
         renderCell: ({ row }: GridRenderCellParams<bookcarsTypes.Booking>) => (
           <span>
@@ -297,6 +311,19 @@ const BookingList = ({
         headerName: commonStrings.TO,
         flex: 1,
         valueGetter: (value: string) => getDate(value),
+        // R9-21 — a stored From-after-To shape (amend/return history)
+        // must not render silently: the warning icon names the problem.
+        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => {
+          const inverted = row.from && row.to && new Date(row.from) > new Date(row.to)
+          // UX-05 — value is already the formatted date: valueGetter ran
+          // getDate on the ISO string. Calling getDate(value) again fed
+          // "28-11-2026" back into `new Date`, which is Invalid Date
+          // ("0NaN-0NaN-NaN") — or, when the day is <= 12, silently
+          // parsed as MM-DD-YYYY and swapped day/month. Render value.
+          return inverted ? (
+            <span title={strings.INVERTED_DATES}><WarningIcon fontSize="small" color="warning" /> {value}</span>
+          ) : value
+        },
       },
       {
         field: 'price',
@@ -311,12 +338,20 @@ const BookingList = ({
         flex: 1,
         // Wave 1.6 — split 'Paid': rent paid but deposit still due reads
         // 'Rent paid — deposit due' (depositPaid is attached by getBookings).
-        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, bookcarsTypes.BookingStatus>) => <BookingStatus value={value!} showIcon completed={row.lifecycle === bookcarsTypes.ContractLifecycle.Completed} depositDue={value === bookcarsTypes.BookingStatus.Paid && !row.depositSettlement && row.lifecycle !== bookcarsTypes.ContractLifecycle.Completed && Number(row.financialSnapshot?.depositAmount || 0) > Number(row.depositPaid || 0)} />,
+        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, bookcarsTypes.BookingStatus>) => (
+          <div className="booking-status-cell">
+            <BookingStatus value={value!} showIcon completed={row.lifecycle === bookcarsTypes.ContractLifecycle.Completed} depositDue={value === bookcarsTypes.BookingStatus.Paid && !row.depositSettlement && row.lifecycle !== bookcarsTypes.ContractLifecycle.Completed && Number(row.financialSnapshot?.depositAmount || 0) > Number(row.depositPaid || 0)} />
+            {getLifecycleLabel(row.lifecycle) && <span className="lifecycle-label">{getLifecycleLabel(row.lifecycle)}</span>}
+          </div>
+        ),
         valueGetter: (value: string) => value,
       },
       {
         field: 'action',
         headerName: commonStrings.ACTIONS,
+        width: 120,
+        align: 'center',
+        headerAlign: 'center',
         sortable: false,
         disableColumnMenu: true,
         renderCell: ({ row }: GridRenderCellParams<bookcarsTypes.Booking>) => {
@@ -367,7 +402,7 @@ const BookingList = ({
             </Tooltip>
           </div>
         ) : (
-          <span className="sr-only">{commonStrings.ACTIONS}</span>
+          <span>{commonStrings.ACTIONS}</span>
         )),
       },
     ]
@@ -380,7 +415,8 @@ const BookingList = ({
       _columns.unshift({
         field: 'car',
         headerName: strings.CAR,
-        flex: 1,
+        flex: 1.5,
+        minWidth: 180,
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => <Link href={`/car?cr=${(row.car as bookcarsTypes.Car)._id}`}>{value}</Link>,
         valueGetter: (value: bookcarsTypes.Car) => value?.name,
       })
@@ -390,10 +426,12 @@ const BookingList = ({
       _columns.unshift({
         field: 'supplier',
         headerName: commonStrings.SUPPLIER,
-        flex: 1,
+        flex: 1.2,
+        minWidth: 150,
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => (
           <Link href={`/supplier?c=${(row.supplier as bookcarsTypes.User)._id}`} className="cell-supplier">
             <img src={bookcarsHelper.joinURL(env.CDN_USERS, (row.supplier as bookcarsTypes.User).avatar)} alt={value} />
+            <span className="cell-supplier-name">{value}</span>
           </Link>
         ),
         valueGetter: (value: bookcarsTypes.User) => value?.fullName,
@@ -606,6 +644,24 @@ const BookingList = ({
                 <div key={booking._id} className="booking-details">
                   <div className={`bs bs-${booking.status.toLowerCase()}`}>
                     <span>{helper.getBookingStatus(booking.status)}</span>
+                    {getLifecycleLabel(booking.lifecycle) && <span className="lifecycle-label">{getLifecycleLabel(booking.lifecycle)}</span>}
+                  </div>
+                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
+                    <span className="booking-detail-title">{strings.CAR}</span>
+                    <div className="booking-detail-value booking-detail-value-strong">
+                      <Link href={`car/?cr=${(booking.car as bookcarsTypes.Car)._id}`}>{(booking.car as bookcarsTypes.Car).name}</Link>
+                    </div>
+                  </div>
+                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
+                    <span className="booking-detail-title">{strings.DAYS}</span>
+                    <div className="booking-detail-value booking-detail-value-strong">
+                      {`${helper.getDaysShort(bookcarsHelper.days(from, to), _language)} (${bookcarsHelper.capitalize(
+                        format(from, _format, { locale: _locale }),
+                      )} - ${bookcarsHelper.capitalize(format(to, _format, { locale: _locale }))})`}
+                      {/* R9-21 — the stored shape renders silently on
+                          mobile too: flag the inversion under the dates. */}
+                      {from > to && (<><br /><small className="booking-date-warning">{strings.INVERTED_DATES}</small></>)}
+                    </div>
                   </div>
                   <div className="booking-detail" style={{ height: bookingDetailHeight }}>
                     <span className="booking-detail-title">{strings.REFERENCE}</span>
@@ -626,23 +682,9 @@ const BookingList = ({
                     </div>
                   )}
                   <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                    <span className="booking-detail-title">{strings.CAR}</span>
-                    <div className="booking-detail-value">
-                      <Link href={`car/?cr=${(booking.car as bookcarsTypes.Car)._id}`}>{(booking.car as bookcarsTypes.Car).name}</Link>
-                    </div>
-                  </div>
-                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
                     <span className="booking-detail-title">{strings.DRIVER}</span>
                     <div className="booking-detail-value">
                       <Link href={`user/?u=${(booking.driver as bookcarsTypes.User)._id}`}>{(booking.driver as bookcarsTypes.User).fullName}</Link>
-                    </div>
-                  </div>
-                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                    <span className="booking-detail-title">{strings.DAYS}</span>
-                    <div className="booking-detail-value">
-                      {`${helper.getDaysShort(bookcarsHelper.days(from, to), _language)} (${bookcarsHelper.capitalize(
-                        format(from, _format, { locale: _locale }),
-                      )} - ${bookcarsHelper.capitalize(format(to, _format, { locale: _locale }))})`}
                     </div>
                   </div>
                   <div className="booking-detail" style={{ height: bookingDetailHeight }}>
@@ -732,9 +774,13 @@ const BookingList = ({
                     >
                       {commonStrings.UPDATE}
                     </Button>
+                    {/* R9-29 — DELETE is demoted: a quiet text action
+                        below EDIT, never a second full-width primary
+                        on the card. */}
                     <Button
-                      variant="contained"
-                      className="btn-secondary"
+                      variant="text"
+                      color="error"
+                      className="btn-delete-quiet"
                       size="small"
                       data-id={booking._id}
                       data-index={index}

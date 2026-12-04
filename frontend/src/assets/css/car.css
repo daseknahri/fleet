@@ -261,13 +261,19 @@ div.car-container article div.car-info ul.car-info-list li.gearbox,
 div.car-container article div.car-info ul.car-info-list li.seats,
 div.car-container article div.car-info ul.car-info-list li.doors,
 div.car-container article div.car-info ul.car-info-list li.aircon {
-  width: 60px;
+  /* R9-05 - the chip grows with its label: the fixed 60px box burst on
+     "Air conditioning" on every car card (search + checkout). The row
+     already wraps, so a wide chip drops to the next line instead. */
+  width: auto;
+  min-width: 60px;
+  flex: 0 0 auto;
   margin-bottom: 10px;
-  padding-top: 3px;
+  padding: 3px 8px 0;
   box-shadow: 0 0 0 1px #ddd inset;
   margin-inline-start: 5px;
   border-radius: 5px;
   text-align: center;
+  white-space: nowrap;
 }
 
 div.car-container article div.car-info .accordion {
@@ -369,4 +375,76 @@ div.car-container article div.action {
   section.car-list article div.car-info {
     width: 100%;
   }
+}
+
+/* R9-06 - phone widths: stack the card header so the name gets the full
+   card width and the price sits below it. The model name must never
+   ellipsize away on a narrow screen. */
+@media only screen and (width <=480px) {
+  div.car-container article div.car-info div.car-info-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  div.car-container article div.car-info div.car-info-header div.name {
+    padding: 0;
+    width: 100%;
+  }
+
+  div.car-container article div.price {
+    align-items: flex-start;
+  }
+
+  div.car-container article span.price-days,
+  div.car-container article span.price-day {
+    justify-content: flex-start;
+  }
+
+  div.car-container article span.price-main {
+    font-size: 2em;
+  }
+}
+
+/* R9-61 - reserved periods on the car card. */
+
+.car-container .reserved-periods {
+  margin: 8px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  background: #fafafa;
+}
+
+.car-container .reserved-periods-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.car-container .reserved-periods-help {
+  font-size: 13px;
+  color: #555;
+  margin: 4px 0;
+}
+
+.car-container .reserved-periods-list {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+}
+
+.car-container .reserved-periods-item {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* PS-01 — car identity line (year + plate) under the card name. */
+div.car-container article div.car-info div.car-identity {
+  padding: 0 11px;
+  font-size: 0.95em;
+  color: #666;
+}
+
+/* PS-04 — cancellation policy line in the extras list. */
+div.car-container article ul.extras-list li.cancellation-policy span.car-info-list-text {
+  font-weight: 600;
 }

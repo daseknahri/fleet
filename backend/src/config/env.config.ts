@@ -51,7 +51,7 @@ export const expireAt = 'expireAt'
  *
  * @type {string}
  */
-export const WEBSITE_NAME = __env__('BC_WEBSITE_NAME', false, 'BookCars')
+export const WEBSITE_NAME = __env__('BC_WEBSITE_NAME', false, 'Gestion Auto')
 
 /**
  * Base currency. Default is USD.
@@ -523,7 +523,7 @@ export const PAY_LATER_HOLD_EXPIRE_AT = payLaterHoldExpireAt
  * When the checkout sweeper holds a fully-paid booking for manual
  * review (GH-32) instead of voiding/refunding it, the booking's
  * `expireAt` is extended by this long: the TTL index would otherwise
- * delete the booking ~70 min after its original expiry (BOOKING_EXPIRE_AT),
+ * delete the booking ~23 h after its original expiry (BOOKING_EXPIRE_AT, live),
  * orphaning the payments. A still-blocked booking is re-held (and
  * re-extended) when the window passes. Default is 604800 seconds (7d).
  * Configurable via `BC_HELD_BOOKING_REVIEW_EXPIRE_AT`, clamped to 1d–30d.
@@ -536,6 +536,24 @@ let heldBookingReviewExpireAt = Number.parseInt(__env__('BC_HELD_BOOKING_REVIEW_
 heldBookingReviewExpireAt = heldBookingReviewExpireAt < 86400 ? 86400 : heldBookingReviewExpireAt
 heldBookingReviewExpireAt = heldBookingReviewExpireAt > 2592000 ? 2592000 : heldBookingReviewExpireAt
 export const HELD_BOOKING_REVIEW_EXPIRE_AT = heldBookingReviewExpireAt
+
+/**
+ * R9-41 — abandoned admin-draft trash window in seconds.
+ * An admin draft (Draft lifecycle, Pending status, no `expireAt` —
+ * it never reserved the car) that has not been touched for this long
+ * is trashed by the checkout sweep, so abandoned drafts do not pile
+ * up forever. Drafts carrying money (Posted payments, non-void
+ * invoices, a paymentIntentId / paypalOrderId / reconciliationStatus)
+ * are never trashed, and a draft touched within the window is kept.
+ * Default is 604800 seconds (7d). Configurable via
+ * `BC_ADMIN_DRAFT_EXPIRE_AT`, clamped to 1d–30d.
+ *
+ * @type {number}
+ */
+let adminDraftExpireAt = Number.parseInt(__env__('BC_ADMIN_DRAFT_EXPIRE_AT', false, '604800'), 10)
+adminDraftExpireAt = adminDraftExpireAt < 86400 ? 86400 : adminDraftExpireAt
+adminDraftExpireAt = adminDraftExpireAt > 2592000 ? 2592000 : adminDraftExpireAt
+export const ADMIN_DRAFT_EXPIRE_AT = adminDraftExpireAt
 
 /**
  * User expiration in seconds.
@@ -891,6 +909,10 @@ export interface AgencyReturnSettings extends Document {
   fuelPricePerLitre?: number
   washFee?: number
   defaultDeposit?: number
+  lateFeePerHour?: number
+  lateFeePerDay?: number
+  oneWayFee?: number
+  noShowFeeAmount?: number
 }
 
 /**
@@ -925,6 +947,15 @@ export interface Booking extends Document {
   cancelRequestAt?: Date
   /** F3 / W1 #9 — who filed the cancel request. */
   cancelRequestBy?: Types.ObjectId
+  /** R10-C16 — customer amend request (mirror of cancelRequest). */
+  amendRequest?: boolean
+  amendRequestAt?: Date
+  amendRequestBy?: Types.ObjectId
+  amendRequestFrom?: Date
+  amendRequestTo?: Date
+  amendRequestPickupLocation?: Types.ObjectId
+  amendRequestDropOffLocation?: Types.ObjectId
+  amendRequestReason?: string
   /** F4 / W1 #7 — server-stamped no-show record (mark-no-show). */
   noShowAt?: Date
   /** F4 / W1 #7 — who marked the booking as a no-show. */
@@ -943,6 +974,9 @@ export interface Booking extends Document {
     refundedCharge?: number
     refundProviderReferences?: string[]
     refundedAt?: Date
+    partialRefundAmount?: number
+    partialRefundReason?: string
+    forfeitedAmount?: number
     requestedBy?: Types.ObjectId
     requestedAt?: Date
   }
@@ -968,6 +1002,8 @@ export interface Booking extends Document {
   confirmedBy?: Types.ObjectId
   confirmedAt?: Date
   price: number
+  /** R10-C11 — flat one-way fee collected at checkout (0 when same-location). */
+  oneWayFee?: number
   /** R8-07 — the fixed baseline price reductions are measured against
    * (coordinator decision D2): captured lazily on the first reduction
    * of a snapshot-less booking; unset bookings keep their current
@@ -975,6 +1011,8 @@ export interface Booking extends Document {
   originalPrice?: number
   sessionId?: string
   paymentIntentId?: string
+  /** R10-C02 — the open pay-balance PaymentIntent id (see the model). */
+  payBalancePaymentIntentId?: string
   customerId?: string
   expireAt?: Date | null
   /** R5-05 - why a Void booking is held for manual review (see the
@@ -1606,6 +1644,9 @@ export interface Car extends Omit<Document, 'model'> {
   model?: string
   year?: number
   odometerKm?: number
+  /** R10-C15 — where the car was last left + when. */
+  lastKnownLocation?: Types.ObjectId
+  lastKnownLocationAt?: Date
 
   hourlyPrice: number | null
   discountedHourlyPrice: number | null
@@ -1649,6 +1690,7 @@ export interface Car extends Omit<Document, 'model'> {
   range: string
   multimedia: string[]
   rating?: number
+  ratingCount?: number
   trips: number
   co2?: number
   tankCapacityLitres?: number
@@ -1673,6 +1715,24 @@ export interface Car extends Omit<Document, 'model'> {
   garage?: CarGarage
   // Scorecard #18: service state (all optional, informational only).
   service?: CarService
+}
+
+/**
+ * Rating (PS-03, D4) — one rating per booking, left by the guest after
+ * the rental ends. The car's aggregate is recomputed from these rows.
+ *
+ * @export
+ * @interface Rating
+ * @typedef {Rating}
+ */
+export interface Rating extends Document {
+  booking: Types.ObjectId
+  car: Types.ObjectId
+  driver?: Types.ObjectId
+  stars: number
+  comment?: string
+  createdAt?: Date
+  updatedAt?: Date
 }
 
 /**
@@ -1737,6 +1797,15 @@ export interface BookingInfo {
   cancelRequestAt?: Date
   /** F3 / W1 #9 — who filed the cancel request. */
   cancelRequestBy?: Types.ObjectId
+  /** R10-C16 — customer amend request (mirror of cancelRequest). */
+  amendRequest?: boolean
+  amendRequestAt?: Date
+  amendRequestBy?: Types.ObjectId
+  amendRequestFrom?: Date
+  amendRequestTo?: Date
+  amendRequestPickupLocation?: Types.ObjectId
+  amendRequestDropOffLocation?: Types.ObjectId
+  amendRequestReason?: string
   /** F4 / W1 #7 — server-stamped no-show record (mark-no-show). */
   noShowAt?: Date
   /** F4 / W1 #7 — who marked the booking as a no-show. */

@@ -23,6 +23,7 @@ const ForgotPassword = () => {
 
   const {
     register,
+    setValue,
     handleSubmit,
     formState: { errors, isSubmitting },
     clearErrors,
@@ -64,10 +65,12 @@ const ForgotPassword = () => {
                 <InputLabel className="required">{commonStrings.EMAIL}</InputLabel>
                 <Input
                   {...register('email')}
-                  onChange={() => {
+                  onChange={(e) => {
                     if (errors.email) {
                       clearErrors('email')
                     }
+                    // Without the next line, if the field is auto-filled by the browser, react-form does not know it
+                    setValue('email', e.target.value)
                   }}
                   type="email"
                   error={!!errors.email}

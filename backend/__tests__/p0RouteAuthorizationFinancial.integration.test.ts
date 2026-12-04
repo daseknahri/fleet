@@ -379,6 +379,12 @@ createdIds.payments.push(payment._id)
 
   it('allocates rent and refundable deposit purposes independently and rejects deposit overpayment', async () => {
     const allocationBooking = await makeBooking(supplierA, carA, locationA, 'A')
+    // R10-A02 (b) - the file reuses one car + one window for every 'A'
+    // booking, so a payment that confirms this one conflicts with the
+    // earlier Reserved rows: move it to a free window first (its dates
+    // are irrelevant to the allocation assertions).
+    allocationBooking.from = new Date(Date.now() + 20 * 86400000)
+    allocationBooking.to = new Date(Date.now() + 22 * 86400000)
     allocationBooking.financialSnapshot = {
       version: 1,
       baseCurrency: 'MAD',
@@ -496,6 +502,12 @@ createdIds.payments.push(payment._id)
   it('links partial and full invoice payments, rejects duplicates and cross-agency payments', async () => {
     const invoiceBooking = await makeBooking(supplierA, carA, locationA, 'A')
     createdIds.bookings.push(invoiceBooking._id)
+    // R10-A02 (b) - same free-window move as the allocation test: the
+    // full payment's confirmation would otherwise conflict with the
+    // earlier Reserved rows on the shared window.
+    invoiceBooking.from = new Date(Date.now() + 30 * 86400000)
+    invoiceBooking.to = new Date(Date.now() + 32 * 86400000)
+    await invoiceBooking.save()
     const created = await request(app)
       .post('/api/invoices')
       .set(env.X_ACCESS_TOKEN, tokenA)

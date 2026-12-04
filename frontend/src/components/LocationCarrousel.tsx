@@ -115,7 +115,7 @@ const LocationCarrousel = ({
               {/* <Badge backgroundColor="#FFE0B2" color="#EF8743" text="200 m from you" />
               <Badge backgroundColor="#FEEBEE" color="#F37977" text="-20% sale" /> */}
             </div>
-            <p>{`${location.name}${location.parkingSpots && location.parkingSpots?.length > 0 ? ` · ${location.parkingSpots?.length} ${location.parkingSpots?.length === 1 ? strings.AVALIABLE_LOCATION : strings.AVALIABLE_LOCATIONS}` : ''}`}</p>
+            {location.parkingSpots && location.parkingSpots?.length > 0 && <p>{`· ${location.parkingSpots?.length} ${location.parkingSpots?.length === 1 ? strings.AVALIABLE_LOCATION : strings.AVALIABLE_LOCATIONS}`}</p>}
             <Button
               variant="text"
               color="inherit"

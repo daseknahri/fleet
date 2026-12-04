@@ -17,6 +17,8 @@ interface DateTimePickerProps {
   variant?: TextFieldVariants
   readOnly?: boolean
   showClear?: boolean
+  // R9-61 - grey out reserved days (the caller owns the predicate).
+  shouldDisableDate?: (date: Date) => boolean
   onChange?: (value: Date | null) => void
   onError?: (error: DateTimeValidationError, value: Date | null) => void
 }
@@ -31,6 +33,7 @@ const DateTimePicker = ({
   language,
   readOnly,
   showClear,
+  shouldDisableDate,
   onChange,
   onError
 }: DateTimePickerProps) => {
@@ -54,6 +57,7 @@ const DateTimePicker = ({
     <LocalizationProvider adapterLocale={language === 'fr' ? fr : language === 'es' ? es : enUS} dateAdapter={AdapterDateFns}>
       <MuiDateTimePicker
         label={label}
+        format="dd/MM/yyyy HH:mm"
         value={value}
         readOnly={readOnly}
         views={['year', 'month', 'day', 'hours', 'minutes']}
@@ -78,7 +82,9 @@ const DateTimePicker = ({
         onError={onError}
         minDate={minDate}
         maxDate={maxDate}
+        shouldDisableDate={shouldDisableDate}
         timeSteps={{ hours: 1, minutes: 5 }}
+        desktopModeMediaQuery="@media (min-width: 601px)"
         slotProps={{
           textField: {
             variant: variant || 'standard',

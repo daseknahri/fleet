@@ -22,6 +22,7 @@ import { METRIC_DICTIONARY_VERSION } from './reportController'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
+import { emailDriver } from '../utils/driverEmail'
 
 const getScope = (req: Request): Record<string, unknown> => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
@@ -143,13 +144,20 @@ export const create = async (req: Request, res: Response) => {
       : bookcarsTypes.RentalPaymentDirection.Credit
     const idempotencyKey = typeof payload?.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : undefined
     const providerReference = typeof payload?.providerReference === 'string' ? payload.providerReference.trim() : undefined
+    // R10-A06 — a manual payment without a key is a replay risk: the
+    // key is REQUIRED (same 8–200 shape reverse() enforces), so a
+    // retried request can never post twice. Payments.tsx already sends
+    // one (crypto.randomUUID() per entry).
+    if (!idempotencyKey || idempotencyKey.length < 8 || idempotencyKey.length > 200) {
+      res.status(400).send('An idempotency key (8-200 characters) is required for manual payments')
+      return
+    }
     if (!user || !mongoose.isValidObjectId(payload?.booking) || Number.isNaN(date.getTime())
       || !Number.isFinite(amount) || amount <= 0
       || !Object.values(bookcarsTypes.RentalPaymentMethod).includes(payload.method)
       || (payload.purpose !== undefined && !Object.values(bookcarsTypes.RentalPaymentPurpose).includes(payload.purpose))
       || (payload.direction !== undefined && !Object.values(bookcarsTypes.RentalPaymentDirection).includes(payload.direction))
       || reference.length > 160 || note.length > 1000 || reason.length > 1000
-      || (idempotencyKey !== undefined && (idempotencyKey.length < 8 || idempotencyKey.length > 200))
       || (providerReference !== undefined && providerReference.length > 200)) {
       res.status(400).send('Invalid rental payment')
       return
@@ -252,11 +260,38 @@ export const create = async (req: Request, res: Response) => {
       }
     }
     await payment.populate(populatedPaths)
+    // R10-C04 — a posted collection gets a receipt email to the
+    // driver. Best-effort (emailDriver never throws): the payment
+    // already posted. Pending (gated) entries get their receipt
+    // on confirm, not here; debits are money-out, not receipts.
+    if (!pendingEntry && direction === bookcarsTypes.RentalPaymentDirection.Credit) {
+      const receiptBooking = payment.booking as unknown as { reference?: string, car?: { name?: string } } | undefined
+      await emailDriver({
+        bookingId: payload.booking,
+        templateKey: 'payment.receipt',
+        vars: {
+          amount: Number(payment.amount || 0),
+          currency: payment.currency,
+          method: payment.method || '',
+          reference: receiptBooking?.reference || '',
+          car: receiptBooking?.car?.name || '',
+        },
+      })
+    }
     // Wave 2.11 â€” a platform admin posts against a single resource
     // (the booking): audit with the payment's agency. Only when no
     // selector was sent â€” the middleware already logged selector calls.
     if (user.type === bookcarsTypes.UserType.Admin) {
       await logAdminCrossAgencyAccess(req, [payment.supplier.toString()], 'payment:create')
+    }
+    // R10-A02 (b) - a posted payment whose refresh reports a conflict
+    // (the car's dates are now taken) is a 409, not a 201 with a nested
+    // flag: the payment already posted (the money movement is real and
+    // stays on the ledger) and is flagged for reversal; the booking
+    // stays unconfirmed. The handover gate (a) is the real block.
+    if (statusRefresh?.conflict) {
+      res.status(409).json({ ...payment.toJSON(), statusRefresh, reversalRequired: true })
+      return
     }
     res.status(201).json(statusRefresh ? { ...payment.toJSON(), statusRefresh } : payment)
   } catch (err) {
@@ -455,6 +490,25 @@ export const reverse = async (req: Request, res: Response) => {
       logger.error(`[rentalPayment.reverse] Reversal ${reversal._id.toString()} posted but booking payment status could not be refreshed`, refreshErr)
     }
     await reversal.populate(populatedPaths)
+    // R10-C04 — a reversed credit is money back to the customer:
+    // the refund notice goes to the driver. Best-effort, after
+    // the reversal is recorded. Reversed debits (adjustment
+    // corrections) get none.
+    if (payment.direction === bookcarsTypes.RentalPaymentDirection.Credit) {
+      const reversalBooking = reversal.booking as unknown as { reference?: string, car?: { name?: string } } | undefined
+      await emailDriver({
+        bookingId: payment.booking,
+        templateKey: 'payment.refundNotice',
+        vars: {
+          amount: Number(payment.amount || 0),
+          currency: payment.currency,
+          method: reversal.method || '',
+          reference: reversalBooking?.reference || '',
+          car: reversalBooking?.car?.name || '',
+          note: note || '',
+        },
+      })
+    }
     res.status(201).json(reversal)
   } catch (err) {
     if (err instanceof LedgerError) {
@@ -632,15 +686,32 @@ export const overdue = async (req: Request, res: Response) => {
       subjectId: { $in: bookingIds },
       templateKey: { $in: MONEY_REMINDER_TEMPLATE_KEYS },
       status: 'sent',
-    }).select('subjectId sentAt').lean() : []
+    }).select('subjectId sentAt dedupeKey').lean() : []
     const remindersByBooking = new Map<string, { lastRemindedAt?: Date, reminderCount: number }>()
+    // R9-34 — reminderCount counts reminder EVENTS (distinct
+    // dedupeKeys), not delivery rows: one event fans out to a row per
+    // channel, so the row count overstated the chase ~2x. Rows with no
+    // dedupeKey (legacy) fall back to their own _id, i.e. count once.
+    // The R10-C03 customer leg shares the template key under its own
+    // `-customer:` dedupe key; the receivables row counts the staff
+    // chase events, so customer-leg rows are skipped here.
+    const seenDedupeKeysByBooking = new Map<string, Set<string>>()
     // R6-28 — the merge is shared: the Void holds get the same
     // second read below, so their rows show the real chase history.
-    const mergeReminderRows = (rows: { subjectId?: unknown, sentAt?: Date | string | null }[]) => {
+    const mergeReminderRows = (rows: { subjectId?: unknown, sentAt?: Date | string | null, dedupeKey?: string, _id?: unknown }[]) => {
       for (const delivery of rows) {
+        if (delivery.dedupeKey && delivery.dedupeKey.includes('-customer:')) {
+          continue
+        }
         const key = String(delivery.subjectId)
         const entry = remindersByBooking.get(key) || { lastRemindedAt: undefined, reminderCount: 0 }
-        entry.reminderCount += 1
+        const dedupeKey = delivery.dedupeKey || `row:${String(delivery._id || '')}`
+        const seen = seenDedupeKeysByBooking.get(key) || new Set<string>()
+        if (!seen.has(dedupeKey)) {
+          seen.add(dedupeKey)
+          entry.reminderCount += 1
+        }
+        seenDedupeKeysByBooking.set(key, seen)
         const sentAt = delivery.sentAt ? new Date(delivery.sentAt) : undefined
         if (sentAt && (!entry.lastRemindedAt || sentAt.getTime() > entry.lastRemindedAt.getTime())) {
           entry.lastRemindedAt = sentAt
@@ -811,7 +882,7 @@ export const overdue = async (req: Request, res: Response) => {
         subjectId: { $in: voidHoldIds },
         templateKey: { $in: MONEY_REMINDER_TEMPLATE_KEYS },
         status: 'sent',
-      }).select('subjectId sentAt').lean())
+      }).select('subjectId sentAt dedupeKey').lean())
     }
     for (const booking of voidHoldBookings) {
       // ?clientId= filters by the booking's driver.
@@ -1022,9 +1093,11 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       // what is still owed, not the gross leg. The row amount stays
       // the cancellation-record figure (B12 5c — carried, not this
       // pack).
+      // R9-33 — the shared postedStatusOr predicate, not a literal
+      // Posted: legacy null/missing-status rows count too.
       const posted = await RentalPayment.find({
         booking: booking._id,
-        status: bookcarsTypes.RentalPaymentStatus.Posted,
+        $or: postedStatusOr,
       }).select('method amount direction').lean()
       const byMethod = new Map<bookcarsTypes.RentalPaymentMethod, number>()
       for (const payment of posted) {
@@ -1042,7 +1115,7 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       if (record.refundDecision === 'full') {
         const reversals = await RentalPayment.find({
           booking: booking._id,
-          status: bookcarsTypes.RentalPaymentStatus.Posted,
+          $or: postedStatusOr,
           direction: bookcarsTypes.RentalPaymentDirection.Debit,
           method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
         }).select('_id').lean()

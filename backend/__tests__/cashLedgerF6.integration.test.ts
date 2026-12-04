@@ -446,10 +446,12 @@ describe('F6 / W3 P-3 — one shared outstanding / receivable definition', () =>
   it('overdue endpoint uses the shared charges-included definition', async () => {
     const res = await get(ownerToken, '/api/rental-payments/overdue')
     expect(res.status).toBe(200)
-    expect(res.body.metricDictionaryVersion).toBe('2026-11-25.1')
+    expect(res.body.metricDictionaryVersion).toBe('2026-12-02.3')
     // F7 — the pin tracks the dictionary version (bumped for the shared
-    // receivable + cash-basis net). The outstanding figures below are
-    // unchanged.
+    // receivable + cash-basis net; R9-23 bumped it again when summary
+    // collected joined the contract universe). The outstanding figures
+    // below are unchanged — the overdue endpoint reads
+    // getContractReceivable, which R9-23 did not touch.
     const rows = res.body.rows as Array<{ booking: { _id: string }, outstandingBalance: number, depositDue: number, dueAt?: string, overdue: boolean }>
     const byId = new Map(rows.map((row) => [row.booking._id, row]))
     // booking1: 500 - 300 posted rent = 200 outstanding, due tomorrow.

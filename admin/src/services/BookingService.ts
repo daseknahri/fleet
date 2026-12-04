@@ -250,6 +250,42 @@ export const decideCancelRequest = (id: string, data: bookcarsTypes.DecideCancel
     .then((res) => res.data)
 
 /**
+ * R10-C16 — the amend-request queue: pending customer amend requests
+ * with the requested dates / locations resolved in the queue language.
+ *
+ * @param {string[]} suppliers
+ * @param {number} page
+ * @param {number} size
+ * @returns {Promise<bookcarsTypes.Result<bookcarsTypes.AmendRequestRow>>}
+ */
+export const getAmendRequests = (suppliers: string[], page: number, size: number): Promise<bookcarsTypes.Result<bookcarsTypes.AmendRequestRow>> =>
+  axiosInstance
+    .post(
+      `/api/amend-requests/${page}/${size}/${UserService.getLanguage()}`,
+      { suppliers },
+      { withCredentials: true }
+    )
+    .then((res) => res.data)
+
+/**
+ * R10-C16 — decide a customer amend request (approve executes the
+ * stored request through the existing amend handler; deny clears
+ * the flag).
+ *
+ * @param {string} id
+ * @param {bookcarsTypes.DecideAmendRequestPayload} data
+ * @returns {Promise<bookcarsTypes.Booking>}
+ */
+export const decideAmendRequest = (id: string, data: bookcarsTypes.DecideAmendRequestPayload): Promise<bookcarsTypes.Booking> =>
+  axiosInstance
+    .post(
+      `/api/bookings/${encodeURIComponent(id)}/decide-amend-request`,
+      data,
+      { withCredentials: true }
+    )
+    .then((res) => res.data)
+
+/**
  * Wave 2.3 — the refund plan for one booking, computed and shown BEFORE
  * a staff cancel is confirmed: amounts at stake, the per-method split,
  * whether approvals are required, and whether a cash/bank session is

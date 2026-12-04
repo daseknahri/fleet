@@ -13,6 +13,7 @@ import { agencySupplierId } from '../utils/agencyAuthorization'
 import { linkPostedRentPaymentToInvoice, recomputeInvoicePayment } from '../utils/invoicePayment'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { renderInvoicePdf } from '../utils/invoicePdf'
+import { emailDriver } from '../utils/driverEmail'
 import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceCreation'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 
@@ -37,6 +38,57 @@ const heldRentFor = async (invoice: env.Invoice): Promise<number> => {
     .reduce((sum, payment) => sum + (payment.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -1 : 1) * Number(payment.amount || 0), 0)
 }
 
+// B NEW-B02 (W4b) — the payments behind heldRentAmount, each with the
+// reason it is not linked to this invoice, so the 'Rent held' line can
+// explain itself instead of showing an unexplained figure. The amount
+// is signed (a debit nets against the held rent, same rule as
+// heldRentFor) so the rows sum to heldRentAmount.
+const heldRentDetailsFor = async (invoice: env.Invoice): Promise<bookcarsTypes.HeldRentPayment[]> => {
+  const linkedIds = new Set((invoice.payments || []).map((item) => item.toString()))
+  const held = await RentalPayment.find({
+    booking: invoice.booking,
+    purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, null] },
+    status: bookcarsTypes.RentalPaymentStatus.Posted,
+  }).select('amount direction date method').lean()
+  const rows = held.filter((payment) => !linkedIds.has(payment._id.toString()))
+  if (rows.length === 0) {
+    return []
+  }
+  // Where did each payment go instead? Another invoice for the same
+  // booking may already hold it.
+  const siblings = await Invoice.find({ booking: invoice.booking, _id: { $ne: invoice._id } }).select('number payments status').lean()
+  const linkedElsewhere = new Map<string, string>()
+  for (const sibling of siblings) {
+    for (const paymentId of sibling.payments || []) {
+      linkedElsewhere.set(paymentId.toString(), sibling.number || sibling._id.toString())
+    }
+  }
+  const hasIssued = siblings.some((sibling) => sibling.status === bookcarsTypes.InvoiceStatus.Issued)
+    || invoice.status === bookcarsTypes.InvoiceStatus.Issued
+  // The auto-link guard (invoicePayment.ts) refuses when the invoice
+  // total needs approval — that is the above-threshold reason.
+  const thresholdBlocked = approvalRequiredFor(invoice.total)
+  return rows.map((payment) => {
+    const linkedInvoice = linkedElsewhere.get(payment._id.toString())
+    const reason: bookcarsTypes.HeldRentReason = linkedInvoice
+      ? 'linkedElsewhere'
+      : !hasIssued
+        ? 'noIssuedInvoice'
+        : thresholdBlocked
+          ? 'aboveThreshold'
+          : 'unlinked'
+    return {
+      id: payment._id.toString(),
+      amount: (payment.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -1 : 1) * Number(payment.amount || 0),
+      direction: payment.direction,
+      date: payment.date ? new Date(payment.date).toISOString() : '',
+      method: payment.method,
+      reason,
+      ...(linkedInvoice ? { linkedInvoice } : {}),
+    }
+  })
+}
+
 const populate = [{ path: 'booking', populate: [{ path: 'driver', select: 'fullName email phone' }, { path: 'car', select: 'name licensePlate' }] }, { path: 'supplier', select: 'fullName ice registreCommerce identifiantFiscal patente rib fiscalAddress city' }]
 
 export const list = async (req: Request, res: Response) => {
@@ -58,12 +110,12 @@ export const list = async (req: Request, res: Response) => {
     }
     if (!parsed.pagination) {
       const found = await Invoice.find(filter).sort({ createdAt: -1 }).populate(populate)
-      res.json(await Promise.all(found.map(async (item) => ({ ...item.toJSON(), heldRentAmount: await heldRentFor(item) }))))
+      res.json(await Promise.all(found.map(async (item) => ({ ...item.toJSON(), heldRentAmount: await heldRentFor(item), heldRentPayments: await heldRentDetailsFor(item) }))))
       return
     }
     const total = await Invoice.countDocuments(filter)
     const invoices = await Invoice.find(filter).sort({ createdAt: -1 }).skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size).populate(populate)
-    const rows = await Promise.all(invoices.map(async (item) => ({ ...item.toJSON(), heldRentAmount: await heldRentFor(item) })))
+    const rows = await Promise.all(invoices.map(async (item) => ({ ...item.toJSON(), heldRentAmount: await heldRentFor(item), heldRentPayments: await heldRentDetailsFor(item) })))
     res.json(pagedResponse(rows, total, parsed.pagination))
 } catch (err) {
  logger.error('[invoice.list]', err); res.status(400).send(i18n.t('ERROR')) 
@@ -113,7 +165,7 @@ export const create = async (req: Request, res: Response) => {
       throw creationErr
     }
     await invoice.populate(populate)
-    res.status(201).json({ ...invoice.toJSON(), heldRentAmount: await heldRentFor(invoice) })
+    res.status(201).json({ ...invoice.toJSON(), heldRentAmount: await heldRentFor(invoice), heldRentPayments: await heldRentDetailsFor(invoice) })
   } catch (err) {
  logger.error('[invoice.create]', err); res.status(400).send(i18n.t('ERROR'))
 }
@@ -299,7 +351,46 @@ export const issue = async (req: Request, res: Response) => {
       return
     }
     await fresh.populate(populate)
-    res.json({ ...fresh.toJSON(), heldRentAmount: await heldRentFor(fresh) })
+    // R10-C04 — the issued invoice goes to the driver by email
+    // with the PDF attached. Best-effort (emailDriver never
+    // throws): the issue itself is already recorded. PDF inputs
+    // mirror sendInvoicePdf below (supplier merged with the
+    // fiscalIdentity snapshot, booking populated driver/car).
+    try {
+      const [emailSupplier, emailBooking] = await Promise.all([
+        User.findById(fresh.supplier)
+          .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city')
+          .lean(),
+        Booking.findById(fresh.booking)
+          .populate([
+            { path: 'driver', select: 'fullName email phone cinNumber' },
+            { path: 'car', select: 'name licensePlate' },
+          ])
+          .lean(),
+      ])
+      const freshObj = fresh.toObject()
+      const pdfBuffer = await renderInvoicePdf({
+        invoice: freshObj,
+        supplier: { ...(emailSupplier as object | null || {}), ...(freshObj.fiscalIdentity || {}) } as never,
+        booking: emailBooking as never,
+      })
+      const emailBookingObj = emailBooking as unknown as { reference?: string, car?: { name?: string } } | null
+      await emailDriver({
+        bookingId: invoice.booking,
+        templateKey: 'invoice.issued',
+        vars: {
+          number: fresh.number || fresh._id.toString(),
+          reference: emailBookingObj?.reference || '',
+          car: emailBookingObj?.car?.name || '',
+          total: Number(fresh.total || 0),
+          currency: (fresh.currency || 'MAD').toUpperCase(),
+        },
+        pdf: { filename: `invoice-${fresh.number || fresh._id}.pdf`, content: pdfBuffer },
+      })
+    } catch (emailErr) {
+      logger.error('[invoice.issue] Issued-invoice email failed', emailErr)
+    }
+    res.json({ ...fresh.toJSON(), heldRentAmount: await heldRentFor(fresh), heldRentPayments: await heldRentDetailsFor(fresh) })
   } catch (err) {
  logger.error('[invoice.issue]', err); res.status(400).send(i18n.t('ERROR')) 
 }
@@ -424,7 +515,7 @@ export const recordPayment = async (req: Request, res: Response) => {
  res.status(404).send('Invoice not found'); return 
 }
     await updated.populate(populate)
-    res.json({ ...updated.toJSON(), heldRentAmount: await heldRentFor(updated) })
+    res.json({ ...updated.toJSON(), heldRentAmount: await heldRentFor(updated), heldRentPayments: await heldRentDetailsFor(updated) })
   } catch (err) {
     logger.error('[invoice.recordPayment]', err)
     res.status(400).send(i18n.t('ERROR'))

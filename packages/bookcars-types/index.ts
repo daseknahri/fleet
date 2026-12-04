@@ -558,6 +558,14 @@ export interface AgencyReturnSettings {
   fuelPricePerLitre?: number
   washFee?: number
   defaultDeposit?: number
+  /** R10-C08 — late-return fee per hour (used only when lateFeePerDay is unset). */
+  lateFeePerHour?: number
+  /** R10-C08 — late-return fee per day (preferred over the per-hour rate). */
+  lateFeePerDay?: number
+  /** R10-C11 — flat one-way fee charged at checkout when drop-off differs from pickup. */
+  oneWayFee?: number
+  /** R10-C14 — no-show fee cap: the forfeiture is min(this, deposit paid); unset = full deposit. */
+  noShowFeeAmount?: number
   createdAt?: Date
   updatedAt?: Date
 }
@@ -569,6 +577,10 @@ export interface UpdateAgencyReturnSettingsPayload {
   fuelPricePerLitre?: number | null
   washFee?: number | null
   defaultDeposit?: number | null
+  lateFeePerHour?: number | null
+  lateFeePerDay?: number | null
+  oneWayFee?: number | null
+  noShowFeeAmount?: number | null
 }
 
 export interface SettlementPreviewLine {
@@ -592,6 +604,10 @@ export interface SettlementPreview {
     fuelPricePerLitre?: number | null
     washFee?: number | null
     defaultDeposit?: number | null
+    lateFeePerHour?: number | null
+    lateFeePerDay?: number | null
+    oneWayFee?: number | null
+    noShowFeeAmount?: number | null
     tankCapacityLitres?: number | null
   }
   lines: SettlementPreviewLine[]
@@ -605,6 +621,12 @@ export interface SettlementPreview {
     dueAt: Date
     lateHours: number
   }
+  /** R10-C07 — true when the agency has no return-settings document at all. */
+  returnRatesNotConfigured?: boolean
+  /** R10-C11 — the one-way fee on this booking. `alreadyCharged` is true
+   * when checkout already collected it (informational only — never a
+   * chargeable line); when false it arrives as a chargeable Fee line. */
+  oneWayFee?: { amount: number, alreadyCharged: boolean }
 }
 
 /** GA-PAR-22 — one trash-history row (append-only, per document). */
@@ -679,6 +701,16 @@ export interface Booking {
   cancelRequestAt?: Date
   /** F3 / W1 #9 — who filed the cancel request (server-stamped). */
   cancelRequestBy?: string | User
+  /** R10-C16 — customer amend request (mirror of cancelRequest): the
+   * requested new dates / locations + reason, server-stamped. */
+  amendRequest?: boolean
+  amendRequestAt?: Date
+  amendRequestBy?: string | User
+  amendRequestFrom?: Date
+  amendRequestTo?: Date
+  amendRequestPickupLocation?: string
+  amendRequestDropOffLocation?: string
+  amendRequestReason?: string
   /** F4 / W1 #7 — server-stamped no-show record (mark-no-show). */
   noShowAt?: Date
   /** F4 / W1 #7 — who marked the booking as a no-show. */
@@ -686,6 +718,8 @@ export interface Booking {
   /** F3 / W1 #1 — staff cancellation record (reason, refund decision, amounts at stake). */
   cancellationRecord?: BookingCancellationRecord
   price?: number
+  /** R10-C11 — flat one-way fee collected at checkout (0 when same-location). */
+  oneWayFee?: number
   sessionId?: string
   paymentIntentId?: string
   customerId?: string
@@ -755,10 +789,12 @@ export interface Booking {
  * collected; `manual` cancels now and leaves the refund to staff in the
  * provider dashboard (`refundStatus: 'pending'`). `rentPaid` /
  * `depositPaid` are the computed amounts at stake at cancel time, so staff
- * can see exactly what the decision covers. A partial refund is NOT
- * executed by this workflow — it stays a `manual` (pending) step.
+ * can see exactly what the decision covers. `partial` reverses whole
+ * posted legs, oldest first, whose amounts sum exactly to the
+ * requested amount (a leg is never split); it is approval-gated
+ * like `full` and `manual`.
  */
-export type CancelRefundDecision = 'full' | 'none' | 'manual'
+export type CancelRefundDecision = 'full' | 'none' | 'manual' | 'partial'
 
 export type CancelRefundStatus = 'none' | 'refunded' | 'pending'
 
@@ -780,6 +816,11 @@ export interface BookingCancellationRecord {
   refundedCharge: number
   /** Provider refund references returned by executed reversals, if any. */
   refundProviderReferences?: string[]
+  /** R10-C13 — the partial-refund amount + reason, when refundDecision is 'partial'. */
+  partialRefundAmount?: number
+  partialRefundReason?: string
+  /** R10-C14 — deposit forfeited on a no-show: min(configured no-show fee, deposit paid). */
+  forfeitedAmount?: number
   refundedAt?: Date
   /** Who filed the customer cancel request this cancellation answers, if any. */
   requestedBy?: string
@@ -852,6 +893,9 @@ export interface ConfirmedUnpaidRow {
 export interface CancelBookingPayload {
   reason: string
   refundDecision: CancelRefundDecision
+  /** R10-C13 — required when refundDecision is 'partial'. */
+  partialRefundAmount?: number
+  partialRefundReason?: string
 }
 
 /** F3 / W1 #9 — cancel-request decision payload. */
@@ -860,6 +904,9 @@ export interface DecideCancelRequestPayload {
   reason: string
   /** Required when approving; ignored when denying. */
   refundDecision?: CancelRefundDecision
+  /** R10-C13 — required when approving with refundDecision 'partial'. */
+  partialRefundAmount?: number
+  partialRefundReason?: string
 }
 
 /** F3 / W1 #9 — one row of the cancel-request queue. */
@@ -875,6 +922,34 @@ export interface CancelRequestRow {
   requestedAt?: Date
 }
 
+/** R10-C16 — one row of the amend-request queue (mirror of CancelRequestRow). */
+export interface AmendRequestRow {
+  booking: Booking
+  requestedAt?: Date
+  requestedFrom?: Date
+  requestedTo?: Date
+  /** Requested pickup / drop-off location names, resolved in the queue language. */
+  requestedPickupLocation?: string
+  requestedDropOffLocation?: string
+  requestedReason?: string
+}
+
+/** R10-C16 — customer amend-request payload (POST /api/bookings/:id/request-amend). */
+export interface RequestAmendPayload {
+  from: Date | string
+  to: Date | string
+  pickupLocation?: string
+  dropOffLocation?: string
+  reason: string
+}
+
+/** R10-C16 — amend-request decision payload. Approving executes the
+ * stored request through the existing amend handler; denying clears it. */
+export interface DecideAmendRequestPayload {
+  decision: 'approve' | 'deny'
+  reason: string
+}
+
 /** F4 / W1 #7 — one row of the overdue (late-return) list. */
 export interface OverdueBookingRow {
   booking: Booking
@@ -883,6 +958,13 @@ export interface OverdueBookingRow {
   overdueSince: Date
   /** Whole hours past the scheduled return (ceiled, helper.hours). */
   overdueHours: number
+  /**
+   * R9-36 — which overdue shape the row is: 'car-return' (Active
+   * past `to`, the original late-return list) or 'money' (any other
+   * non-Void/Cancelled row overdue by the shared definition —
+   * Confirmed-unpaid past `to`, Completed-with-balance).
+   */
+  kind?: 'car-return' | 'money'
 }
 
 /**
@@ -1099,6 +1181,8 @@ export interface BookingFinancialSnapshot {
   fxSource?: string
   /** F2 / W4 GAP-10 — when the rate was captured (== `quotedAt`). */
   fxAt?: Date
+  /** R10-C11 — flat one-way fee folded into rentalTotal (0 when same-location). */
+  oneWayFee?: number
 }
 
 export interface CheckoutPayload {
@@ -1585,6 +1669,18 @@ export interface DateBasedPrice {
   dailyPrice: number | string
 }
 
+/**
+ * R9-61 - one reserved period of a car, as returned by
+ * GET /api/car/:id/reserved-periods: what the date pickers show as
+ * already taken. Dates arrive as ISO strings over JSON.
+ */
+export interface CarReservedPeriod {
+  from: string
+  to: string
+  status: BookingStatus
+  reference?: string
+}
+
 export interface Car {
   _id: string
   name: string
@@ -1599,6 +1695,12 @@ export interface Car {
   model?: string
   year?: number
   odometerKm?: number
+  /** R10-C15 — where the car was last left (handover stamps the pickup
+   * location, return stamps the drop-off location) + when. */
+  lastKnownLocation?: string | Location
+  lastKnownLocationAt?: Date
+  /** R10-C11 — flat one-way fee for this agency, attached by getCar (not stored on the car). */
+  oneWayFee?: number
   insuranceProvider?: string
   insurancePolicyNumber?: string
   // F5b (W2-14): additional gallery photos beyond the cover `image`
@@ -1649,6 +1751,7 @@ export interface Car {
   range: string
   multimedia: CarMultimedia[] | undefined
   rating?: number
+  ratingCount?: number
   trips: number
   co2?: number
   tankCapacityLitres?: number
@@ -1740,6 +1843,21 @@ export interface ContractSnapshot {
   createdAt?: Date
 }
 
+/** B NEW-B02 (W4b) — why one unlinked posted rent payment is not on its invoice. */
+export type HeldRentReason = 'linkedElsewhere' | 'aboveThreshold' | 'noIssuedInvoice' | 'unlinked'
+
+export interface HeldRentPayment {
+  id: string
+  /** Signed amount (a debit / refund nets against the held rent, same rule as heldRentAmount). */
+  amount: number
+  direction: RentalPaymentDirection
+  date: string
+  method: RentalPaymentMethod
+  reason: HeldRentReason
+  /** The other invoice's number, when reason is linkedElsewhere. */
+  linkedInvoice?: string
+}
+
 export interface Invoice {
   _id?: string
   supplier: string | User
@@ -1762,6 +1880,10 @@ export interface Invoice {
    *  (above-threshold: awaiting approval / manual link). Computed on read,
    *  never stored. */
   heldRentAmount?: number
+  /** B NEW-B02 (W4b) — the unlinked posted rent payments behind
+   * heldRentAmount, each with the reason it is not linked. Computed
+   * on read, never stored. */
+  heldRentPayments?: HeldRentPayment[]
   payments?: string[]
   // F7 / W3 B-2 — what the invoice looked like when it was voided.
   // Voiding clears paidAmount / paymentStatus / payments (see

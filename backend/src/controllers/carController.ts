@@ -15,11 +15,12 @@ import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
-import { BOOKING_RESERVATION_STATUSES, reservationStatusOrExpr } from '../utils/bookingReservationHelper'
+import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatusOr, reservationStatusOrExpr, validateBookingWindow } from '../utils/bookingReservationHelper'
 import { deriveFleetStatus, emptyFleetStatusCounts, fleetStatusForList, isFleetStatus } from '../utils/fleetStatus'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { defaultDeposit } from '../utils/depositDefaults'
 import DateBasedPrice from '../models/DateBasedPrice'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import User from '../models/User'
 import Notification from '../models/Notification'
 import NotificationCounter from '../models/NotificationCounter'
@@ -2376,6 +2377,12 @@ export const getCar = async (req: Request, res: Response) => {
         location.name = location.values.filter((value) => value.language === language)[0].value
       }
 
+      // R10-C11 — the agency's flat one-way fee, a public-safe
+      // single number, so checkout can show it before the server
+      // prices it (the server remains authoritative).
+      const returnSettings = await AgencyReturnSettings.findOne({ supplier: car.supplier._id }).select('oneWayFee').lean()
+      ;(car as unknown as Record<string, unknown>).oneWayFee = Number(returnSettings?.oneWayFee || 0)
+
       res.json(car)
       return
     }
@@ -2383,6 +2390,60 @@ export const getCar = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[car.getCar] ${i18n.t('ERROR')} ${id}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R9-61 - reserved periods for one car (upcoming only): the date
+ * pickers in the admin create flow and the customer car card show
+ * which ranges are already taken instead of a bare picker. Same
+ * conflict set as the create-time check (reservation predicate +
+ * live Pending drafts), so what the picker shows as reserved is
+ * exactly what a new booking would 409 on. Public read (same as
+ * getCar): only from/to/status/reference, no customer data.
+ * `?exclude=<bookingId>` drops one booking (the row being edited).
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const getCarReservedPeriods = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid car')
+      return
+    }
+    const car = await Car.findOne({ _id: id, deletedAt: null }).select('_id').lean()
+    if (!car) {
+      res.status(404).send('Car not found')
+      return
+    }
+    const now = new Date()
+    const exclude = typeof req.query.exclude === 'string' && mongoose.isValidObjectId(req.query.exclude)
+      ? new mongoose.Types.ObjectId(req.query.exclude)
+      : null
+    const periods = await Booking.find({
+      ...(exclude ? { _id: { $ne: exclude } } : {}),
+      car: new mongoose.Types.ObjectId(id),
+      deletedAt: null,
+      to: { $gte: now },
+      $or: [...reservationStatusOr(now), { status: bookcarsTypes.BookingStatus.Pending }],
+      lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled] },
+    }).select('from to status reference').sort({ from: 1 }).limit(50).lean()
+    res.json({
+      periods: periods.map((period) => ({
+        from: period.from,
+        to: period.to,
+        status: period.status,
+        reference: period.reference,
+      })),
+    })
+  } catch (err) {
+    logger.error(`[car.getCarReservedPeriods] ${i18n.t('ERROR')} ${req.params.id}`, err)
     res.status(400).send(i18n.t('ERROR'))
   }
 }
@@ -2730,6 +2791,46 @@ export const getBookingCars = async (req: Request, res: Response) => {
 }
 
 /**
+ * Get the live fleet summary for the homepage claims (UX-02 / UX-04).
+ * Public, no auth: only aggregate counts, no per-car data. Same
+ * visibility as the storefront search — bookable cars only (available,
+ * in service, not trashed). fullyBooked is NOT filtered: a car out on
+ * a booking is still part of the fleet. mileage -1 is unlimited
+ * (helper.getMileage); minMileage is the smallest limited allowance,
+ * null when every car is unlimited.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const getFrontendFleetSummary = async (req: Request, res: Response) => {
+  try {
+    const cars = await Car.find({
+      available: true,
+      operationalStatus: { $in: [bookcarsTypes.CarOperationalStatus.InService, null] },
+      deletedAt: null,
+    }).select('mileage').lean()
+
+    const totalCars = cars.length
+    const unlimitedCars = cars.filter((car) => car.mileage === -1).length
+    const limited = cars.map((car) => car.mileage).filter((mileage) => mileage !== undefined && mileage !== null && mileage > -1)
+    const minMileage = limited.length > 0 ? Math.min(...limited) : null
+
+    res.json({
+      totalCars,
+      unlimitedCars,
+      allUnlimitedMileage: totalCars > 0 && unlimitedCars === totalCars,
+      minMileage,
+    })
+  } catch (err) {
+    logger.error(`[car.getFrontendFleetSummary] ${i18n.t('ERROR')} ${req.query.s}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
  * Get Cars available for rental.
  *
  * @export
@@ -2743,6 +2844,18 @@ export const getFrontendCars = async (req: Request, res: Response) => {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
     const page = Number.parseInt(req.params.page, 10)
     const size = Number.parseInt(req.params.size, 10)
+    // R10-C20 / C NEW-07 — validated BEFORE the mapping below: a
+    // non-array suppliers (or an invalid pickupLocation) used to throw
+    // inside the mapping and come back as a bare 400 'Internal Error: '.
+    if (!Array.isArray(body.suppliers) || body.suppliers.length === 0
+      || !body.suppliers.every((id) => mongoose.isValidObjectId(id))) {
+      res.status(400).send('Invalid suppliers filter')
+      return
+    }
+    if (!mongoose.isValidObjectId(body.pickupLocation)) {
+      res.status(400).send('Invalid pickup location')
+      return
+    }
     const suppliers = body.suppliers!.map((id) => new mongoose.Types.ObjectId(id))
     const pickupLocation = new mongoose.Types.ObjectId(body.pickupLocation)
     const {
@@ -2762,6 +2875,26 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       includeComingSoonCars,
     } = body
 
+    // R10-C20 / C NEW-07 — a non-array filter used to reach Mongo
+    // ($in needs an array) and come back as a bare 400 'Internal Error:
+    // ', and an empty carType / gearbox array silently matched nothing.
+    // Empty now means 'no filter'; a non-array is a named 400. The
+    // deliberate mileage.length === 0 -> empty-list branch below is
+    // unchanged.
+    for (const [name, value] of [
+      ['carType', carType],
+      ['gearbox', gearbox],
+      ['fuelPolicy', fuelPolicy],
+      ['ranges', ranges],
+      ['mileage', mileage],
+      ['multimedia', multimedia],
+    ] as const) {
+      if (value !== undefined && !Array.isArray(value)) {
+        res.status(400).send(`Invalid ${name} filter`)
+        return
+      }
+    }
+
     if (!from) {
       throw new Error('from date is required')
     }
@@ -2772,6 +2905,13 @@ export const getFrontendCars = async (req: Request, res: Response) => {
 
     if (new Date(from) >= new Date(to)) {
       res.status(400).send('Invalid rental dates')
+      return
+    }
+    // R10-C06 — the booking settings are enforced server-side in
+    // search too (lead time, minimum duration, hour window).
+    const windowError = await validateBookingWindow(new Date(from), new Date(to))
+    if (windowError) {
+      res.status(400).send(windowError)
       return
     }
 
@@ -2790,8 +2930,6 @@ export const getFrontendCars = async (req: Request, res: Response) => {
         { supplier: { $in: suppliers } },
         // { locations: pickupLocation },
         { locations: { $in: locationIds } },
-        { type: { $in: carType } },
-        { gearbox: { $in: gearbox } },
         { available: true },
         { fullyBooked: { $in: [false, null] } },
         // Fleet statuses (scorecard #15): the public site never shows a
@@ -2802,6 +2940,15 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       ],
     }
 
+    // R10-C20 — an empty type / gearbox array is 'no filter', not
+    // '$in: []' (which matches nothing).
+    if (carType && carType.length > 0) {
+      $match.$and!.push({ type: { $in: carType } })
+    }
+    if (gearbox && gearbox.length > 0) {
+      $match.$and!.push({ gearbox: { $in: gearbox } })
+    }
+
     if (!includeAlreadyBookedCars) {
       $match.$and!.push({ $or: [{ fullyBooked: false }, { fullyBooked: null }] })
     }
@@ -2810,7 +2957,7 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       $match.$and!.push({ $or: [{ comingSoon: false }, { comingSoon: null }] })
     }
 
-    if (fuelPolicy) {
+    if (fuelPolicy && fuelPolicy.length > 0) {
       $match.$and!.push({ fuelPolicy: { $in: fuelPolicy } })
     }
 
@@ -2841,7 +2988,7 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       $match.$and!.push({ deposit: { $lte: deposit } })
     }
 
-    if (ranges) {
+    if (ranges && ranges.length > 0) {
       $match.$and!.push({ range: { $in: ranges } })
     }
 
@@ -2993,6 +3140,68 @@ export const getFrontendCars = async (req: Request, res: Response) => {
           }
         },
         // end of booking overlap check -----------------------------------
+
+        // R10-C01 — late-return block: an Active booking past `to`
+        // with no Return inspection keeps the car out for ANY future
+        // range (its window is in the past, so the overlap check
+        // above never sees it). Same predicate as the dashboard
+        // fleet counts (lateReturnBookingOrExpr) so the two surfaces
+        // cannot disagree; the nested inspection lookup is the
+        // literal "no return inspection" leg.
+        // ------------------------------------------------------------
+        {
+          $lookup: {
+            from: 'Booking',
+            let: { carId: '$_id' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $eq: ['$car', '$$carId'] },
+                      lateReturnBookingOrExpr(new Date()),
+                    ],
+                  },
+                },
+              },
+              {
+                $lookup: {
+                  from: 'ContractInspection',
+                  let: { bookingId: '$_id' },
+                  pipeline: [
+                    {
+                      $match: {
+                        $expr: {
+                          $and: [
+                            { $eq: ['$booking', '$$bookingId'] },
+                            { $eq: ['$type', bookcarsTypes.InspectionType.Return] },
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                  as: 'returnInspections',
+                },
+              },
+              {
+                $match: {
+                  $expr: {
+                    $eq: [{ $size: '$returnInspections' }, 0],
+                  },
+                },
+              },
+            ],
+            as: 'lateReturnBookings',
+          },
+        },
+        {
+          $match: {
+            $expr: {
+              $eq: [{ $size: '$lateReturnBookings' }, 0],
+            },
+          },
+        },
+        // end of late-return block -----------------------------------
 
         // begining of supplierCarLimit -----------------------------------
         {

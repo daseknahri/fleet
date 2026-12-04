@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   OutlinedInput,
   InputLabel,
@@ -43,6 +43,7 @@ import { strings as commonStrings } from '@/lang/common'
 import { strings as csStrings } from '@/lang/cars'
 import { strings } from '@/lang/checkout'
 import * as helper from '@/utils/helper'
+import { resolveCheckoutState, readCheckoutBackup, readCheckoutBackupRaw } from '@/utils/checkoutState'
 import * as UserService from '@/services/UserService'
 import * as CarService from '@/services/CarService'
 import * as LocationService from '@/services/LocationService'
@@ -75,6 +76,7 @@ const stripePromise = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Strip
 
 const Checkout = () => {
   const location = useLocation()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const { reCaptchaLoaded, generateReCaptchaToken } = useRecaptchaContext() as RecaptchaContextType
 
@@ -91,6 +93,7 @@ const Checkout = () => {
   const [emailInfo, setEmailInfo] = useState(true)
   const [phoneInfo, setPhoneInfo] = useState(true)
   const [price, setPrice] = useState(0)
+  const [oneWayFee, setOneWayFee] = useState(0)
   const [depositPrice, setDepositPrice] = useState(0)
   const [amountDueNow, setAmountDueNow] = useState<number>()
   const [success, setSuccess] = useState(false)
@@ -189,6 +192,12 @@ const Checkout = () => {
   const payLater = useWatch({ control, name: 'payLater' })
   const payDeposit = useWatch({ control, name: 'payDeposit' })
   const payInFull = useWatch({ control, name: 'payInFull' })
+
+  // PS-09 / PS-14 — the headline total, shared by the payment summary
+  // and the mobile sticky bar so both always agree. Before submit it is
+  // the local computation; after submit the backend's financial snapshot
+  // (amountDueNow) wins, exactly as the summary did.
+  const totalAmount = payLater ? price : amountDueNow ?? (payDeposit ? depositPrice : payInFull ? price + depositPrice : price)
 
   const validatePhone = (phone: string) => {
     return isMobilePhone(phone)
@@ -409,36 +418,16 @@ const Checkout = () => {
     setAuthenticated(_user !== undefined)
     setLanguage(UserService.getLanguage())
 
-    // R2-A03 - resolve the checkout inputs: router state first, then
-    // the sessionStorage backup written by Car.tsx (refresh-proof).
-    const resolved = (() => {
-      const { state } = location
-      if (state?.carId && state?.pickupLocationId && state?.dropOffLocationId && state?.from && state?.to) {
-        return {
-          carId: state.carId,
-          pickupLocationId: state.pickupLocationId,
-          dropOffLocationId: state.dropOffLocationId,
-          from: state.from instanceof Date ? state.from : new Date(state.from),
-          to: state.to instanceof Date ? state.to : new Date(state.to),
-        }
-      }
-      try {
-        const stored = sessionStorage.getItem('bc-checkout-state')
-        if (stored) {
-          const parsed = JSON.parse(stored)
-          if (parsed?.carId && parsed?.pickupLocationId && parsed?.dropOffLocationId && parsed?.from && parsed?.to) {
-            const from = new Date(parsed.from)
-            const to = new Date(parsed.to)
-            if (!Number.isNaN(from.getTime()) && !Number.isNaN(to.getTime())) {
-              return { carId: parsed.carId, pickupLocationId: parsed.pickupLocationId, dropOffLocationId: parsed.dropOffLocationId, from, to }
-            }
-          }
-        }
-      } catch {
-        // Corrupted storage counts as missing - the NoMatch branch below.
-      }
-      return null
-    })()
+    // R9-09 - resolve the checkout inputs: checkout URL first, then
+    // router state, then the sessionStorage backup written by Car.tsx.
+    // The URL leg is what R2-A03 was missing: sessionStorage is
+    // tab-scoped, so a refresh after reopening the tab still landed on
+    // the dead-end page. Same order as the search page.
+    const resolved = resolveCheckoutState({
+      routerState: location.state,
+      searchParams,
+      storageRaw: readCheckoutBackupRaw(),
+    })
     if (!resolved) {
       setNoMatch(true)
       return
@@ -495,13 +484,15 @@ const Checkout = () => {
 
       const priceChangeRate = _car.supplier.priceChangeRate || 0
       const _price = await PaymentService.convertPrice(bookcarsHelper.calculateTotalPrice(_car, _from, _to, priceChangeRate))
+      const _oneWayFee = _car.oneWayFee ? await PaymentService.convertPrice(_car.oneWayFee) : 0
       let _depositPrice = _car.deposit > 0 ? await PaymentService.convertPrice(_car.deposit) : 0
       _depositPrice += _depositPrice * (priceChangeRate / 100)
 
       const included = (val: number) => val === 0
 
       setCar(_car)
-      setPrice(_price)
+      setPrice(_price + _oneWayFee)
+      setOneWayFee(_oneWayFee)
       setDepositPrice(_depositPrice)
       setPickupLocation(_pickupLocation)
       setDropOffLocation(_dropOffLocation)
@@ -517,9 +508,9 @@ const Checkout = () => {
       // to this same car: a draft from an earlier booking must not leak
       // its option choices into a different car's form.
       try {
-        const storedState = sessionStorage.getItem('bc-checkout-state')
+        const storedState = readCheckoutBackup()
         const draftRaw = sessionStorage.getItem('bc-checkout-form')
-        if (storedState && draftRaw && JSON.parse(storedState).carId === carId) {
+        if (storedState && draftRaw && storedState.carId === carId) {
           const draft = JSON.parse(draftRaw)
           reset({
             ...draft,
@@ -546,7 +537,7 @@ const Checkout = () => {
             <div className="checkout">
               <Paper className="checkout-form" elevation={10}>
                 <h1 className="checkout-form-title">{strings.BOOKING_HEADING}</h1>
-                <form onSubmit={handleSubmit(onSubmit, onError)} noValidate>
+                <form id="checkout-form" onSubmit={handleSubmit(onSubmit, onError)} noValidate>
                   <div>
                     {(
                       (pickupLocation.latitude && pickupLocation.longitude)
@@ -580,7 +571,7 @@ const Checkout = () => {
                       language={language}
                       clientSecret={clientSecret}
                       payPalLoaded={payPalLoaded}
-                      onPriceChange={(value) => setPrice(value)}
+                      onPriceChange={(value) => setPrice(value + oneWayFee)}
                       onAdManuallyCheckedChange={(value) => setAdManuallyChecked(value)}
                       onCancellationChange={(value) => setValue('cancellation', value)}
                       onAmendmentsChange={(value) => setValue('amendments', value)}
@@ -612,8 +603,14 @@ const Checkout = () => {
                         </div>
                         <div className="checkout-detail" style={{ height: bookingDetailHeight }}>
                           <span className="checkout-detail-title">{strings.CAR}</span>
-                          <div className="checkout-detail-value">{`${car.name} (${bookcarsHelper.formatPrice(price / days, commonStrings.CURRENCY, language)}${commonStrings.DAILY})`}</div>
+                          <div className="checkout-detail-value">{`${car.name} (${bookcarsHelper.formatPrice((price - oneWayFee) / days, commonStrings.CURRENCY, language)}${commonStrings.DAILY})`}</div>
                         </div>
+                        {oneWayFee > 0 && (
+                          <div className="checkout-detail" style={{ height: bookingDetailHeight }}>
+                            <span className="checkout-detail-title">{strings.ONE_WAY_FEE}</span>
+                            <div className="checkout-detail-value">{bookcarsHelper.formatPrice(oneWayFee, commonStrings.CURRENCY, language)}</div>
+                          </div>
+                        )}
                         {!env.HIDE_SUPPLIERS && (
                           <div className="checkout-detail" style={{ height: bookingDetailHeight }}>
                             <span className="checkout-detail-title">{commonStrings.SUPPLIER}</span>
@@ -632,6 +629,9 @@ const Checkout = () => {
                       </div>
                     </div>
 
+                    <p className="checkout-help">{strings.RESERVED_MEANING}</p>
+                    <p className="checkout-help">{strings.AFTER_SUBMIT_HELP}</p>
+
                     {!authenticated && (
                       <div className="driver-details">
                         <div className="checkout-info">
@@ -649,6 +649,7 @@ const Checkout = () => {
                               error={!!errors.fullName}
                               autoComplete="name"
                             />
+                            <FormHelperText>{strings.FULL_NAME_HELP}</FormHelperText>
                           </FormControl>
                           <FormControl fullWidth margin="dense">
                             <InputLabel className="required" htmlFor="checkout-email">{commonStrings.EMAIL}</InputLabel>
@@ -722,7 +723,7 @@ const Checkout = () => {
                               language={language}
                             />
                             <FormHelperText error={!!errors.birthDate}>
-                              {(errors.birthDate && errors.birthDate.message) || ''}
+                              {(errors.birthDate && errors.birthDate.message) || strings.BIRTH_DATE_HELP}
                             </FormHelperText>
                           </FormControl>
 
@@ -866,7 +867,7 @@ const Checkout = () => {
                               language={language}
                             />
                             <FormHelperText error={!!errors.additionalDriverBirthDate}>
-                              {(errors.additionalDriverBirthDate && errors.additionalDriverBirthDate.message) || ''}
+                              {(errors.additionalDriverBirthDate && errors.additionalDriverBirthDate.message) || strings.BIRTH_DATE_HELP}
                             </FormHelperText>
                           </FormControl>
                         </div>
@@ -956,6 +957,8 @@ const Checkout = () => {
                       </div>
                     </div>
 
+                    <p className="checkout-help">{strings.DEPOSIT_HELP}</p>
+
                     {/* Checkout checklist */}
 
                     <div className="checkout-details-container">
@@ -981,32 +984,73 @@ const Checkout = () => {
 
                     {/* Total price */}
 
+                    {/* R9-08 - one row per label/amount pair; the deposit
+                        is a sibling row, never nested inside the price. */}
+                    {/* UX-01 / UX-01b — the first summary row is ALWAYS the
+                        rental price ("Price for N Days" = price, rental
+                        only). It used to show totalAmount behind a label
+                        that flipped with the payment option: pay-in-full
+                        showed price + deposit under the rental label, and
+                        pay-deposit relabelled the row "Deposit" so the
+                        rental price was never labelled. The deposit is a
+                        sibling row of its own (below), never folded into
+                        this one. totalAmount is untouched — the sticky bar
+                        still uses it as the amount due now. */}
                     <div className="payment-info">
-                      <div className="payment-info-title">
-                        {
-                          payDeposit ? strings.DEPOSIT : `${strings.PRICE_FOR} ${days} ${days > 1 ? strings.DAYS : strings.DAY}`
-                        }
-                      </div>
-                      <div className="payment-info-price">
-                        {
-                          bookcarsHelper.formatPrice(
-                            payLater ? price : amountDueNow ?? (
-                              payDeposit ? depositPrice : payInFull ? price + depositPrice : price
-                            ),
-                            commonStrings.CURRENCY,
-                            language,
-                          )
-                        }
-                    {depositPrice > 0 && !payDeposit && !payInFull && (
-                      <div className="payment-info">
-                        <div className="payment-info-title">{strings.DEPOSIT_DUE_AT_PICKUP}</div>
+                      <div className="payment-info-row">
+                        <div className="payment-info-title">
+                          {`${strings.PRICE_FOR} ${days} ${days > 1 ? strings.DAYS : strings.DAY}`}
+                        </div>
                         <div className="payment-info-price">
-                          {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
+                          {
+                            bookcarsHelper.formatPrice(
+                              price,
+                              commonStrings.CURRENCY,
+                              language,
+                            )
+                          }
                         </div>
                       </div>
-                    )}
-
-                      </div>
+                      {payLater && (
+                        <div className="payment-info-row">
+                          <div className="payment-info-title">{strings.DUE_NOW}</div>
+                          <div className="payment-info-price">
+                            {bookcarsHelper.formatPrice(0, commonStrings.CURRENCY, language)}
+                          </div>
+                        </div>
+                      )}
+                      {payDeposit && depositPrice > 0 && (
+                        <div className="payment-info-row">
+                          <div className="payment-info-title">{strings.DEPOSIT}</div>
+                          <div className="payment-info-price">
+                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
+                          </div>
+                        </div>
+                      )}
+                      {payDeposit && (
+                        <div className="payment-info-row">
+                          <div className="payment-info-title">{strings.DUE_AT_PICKUP}</div>
+                          <div className="payment-info-price">
+                            {bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}
+                          </div>
+                        </div>
+                      )}
+                      {payInFull && depositPrice > 0 && (
+                        <div className="payment-info-row">
+                          <div className="payment-info-title">{strings.DEPOSIT_INCLUDED}</div>
+                          <div className="payment-info-price">
+                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
+                          </div>
+                        </div>
+                      )}
+                      {depositPrice > 0 && !payDeposit && !payInFull && (
+                        <div className="payment-info-row">
+                          <div className="payment-info-title">{strings.DEPOSIT_DUE_AT_PICKUP}</div>
+                          <div className="payment-info-price">
+                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {(!car.supplier.payLater || !payLater) && (
@@ -1154,6 +1198,32 @@ const Checkout = () => {
                 </form>
               </Paper>
             </div>
+
+            {((env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe && !clientSecret)
+              || (env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.PayPal && !payPalInit)
+              || payLater) && (
+              <div className="checkout-sticky-bar">
+                <div className="checkout-sticky-bar-info">
+                  <span className="checkout-sticky-bar-total">
+                    {`${strings.COST}: ${bookcarsHelper.formatPrice(totalAmount, commonStrings.CURRENCY, language)}`}
+                  </span>
+                  {depositPrice > 0 && (
+                    <span className="checkout-sticky-bar-deposit">
+                      {`${strings.DEPOSIT}: ${bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}`}
+                    </span>
+                  )}
+                </div>
+                <Button
+                  type="submit"
+                  form="checkout-form"
+                  variant="contained"
+                  className="btn-checkout"
+                  disabled={isSubmitting || (payPalLoaded && !payPalInit)}
+                >
+                  {strings.BOOK}
+                </Button>
+              </div>
+            )}
 
             <Footer />
           </>

@@ -2,6 +2,8 @@ import * as env from '../config/env.config'
 
 export const es = {
   ERROR: 'Error interno: ',
+  CHECKOUT_FAILED: 'La reserva falló. Inténtelo de nuevo — si el problema persiste, contacte con la agencia.',
+  CHECKOUT_PROVIDER_ERROR: 'No se pudo contactar con el proveedor de pagos. No se ha realizado ningún cargo — inténtelo de nuevo.',
   DB_ERROR: 'Error en la solicitud a la base de datos: ',
   SMTP_ERROR: 'Error SMTP - Fallo en el envío del correo electrónico: ',
   ACCOUNT_ACTIVATION_SUBJECT: 'Activación de su cuenta',
@@ -36,6 +38,7 @@ export const es = {
   BOOKING_CONFIRMED_PART12: ` (${env.TIMEZONE}).`,
   BOOKING_CONFIRMED_PART13: 'Por favor, respete las fechas y horarios de recogida y devolución del vehículo.',
   BOOKING_CONFIRMED_PART14: 'Puede seguir su reserva en: ',
+  BOOKING_CONFIRMED_PART15: 'Busque su reserva en cualquier momento con su referencia y su correo electrónico: ',
   BOOKING_AMOUNT_RENT_TOTAL: 'Total del alquiler (IVA incl.): ',
   BOOKING_AMOUNT_DEPOSIT: 'Depósito retenido: ',
   BOOKING_AMOUNT_ALREADY_PAID: 'Ya pagado: ',

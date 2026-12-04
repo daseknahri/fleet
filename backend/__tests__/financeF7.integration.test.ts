@@ -177,18 +177,21 @@ afterAll(async () => {
 })
 
 describe('F7 / W3 R-2 — summary receivable is the shared definition', () => {
-  it('counts out-of-period payments and approved charges; keeps the old figure as periodReceivable', async () => {
+  it('counts out-of-period payments and approved charges; periodReceivable follows the same collected base', async () => {
     const res = await get(ownerToken, '/api/reports/summary?from=2026-11-10&to=2026-11-19')
     expect(res.status).toBe(200)
-    expect(res.body.metricDictionaryVersion).toBe('2026-11-25.1')
+    expect(res.body.metricDictionaryVersion).toBe('2026-12-02.3')
     const m = res.body.metrics
     // Booking A: max(0, 700 + 50 - (300 + 999)) = 0 — the Nov 20
     // payment counts even though it falls outside the window, and the
     // approved 50 charge counts. Booking B: 400 - 0 = 400.
     expect(m.receivable).toBe(400)
-    // Legacy period-dated figure: (700 + 400) - 300 in-period rent.
-    expect(m.periodReceivable).toBe(800)
-    expect(m.revenueCollected).toBe(300)
+    // R9-23 — periodReceivable is the legacy field off the SAME collected
+    // base: max(0, (700 + 400) - 1299) = 0. It no longer means
+    // "rentalTotal minus in-period rent"; it survives for migration only.
+    expect(m.periodReceivable).toBe(0)
+    // Contract-universe collected: 300 in-window + 999 out-of-window.
+    expect(m.revenueCollected).toBe(1299)
   })
 })
 
@@ -201,9 +204,10 @@ describe('F7 / W3 R-7 — net/margin on one cash basis', () => {
     expect(m.paidExpenses).toBe(30)
     expect(m.untrackedExpenses).toBe(1)
     expect(m.untrackedExpenseAmount).toBe(25.5)
-    // Cash basis: 300 collected - 30 paid = 270. Accrual: 300 - 75.5.
-    expect(m.estimatedMargin).toBe(270)
-    expect(m.accruedMargin).toBe(224.5)
+    // R9-23 — cash basis: 1299 collected (contract universe) - 30 paid = 1269.
+    // Accrual: 1299 - 75.5 = 1223.5.
+    expect(m.estimatedMargin).toBe(1269)
+    expect(m.accruedMargin).toBe(1223.5)
   })
 
   it('builder: net is cash-basis, netAccrued keeps the old figure, remaining matches the summary receivable', async () => {
@@ -843,7 +847,7 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
   // schedule blocks the car: the 201 must surface the refresh conflict
   // (not hide it), the booking stays Pending, and the retry endpoint
   // confirms it once the schedule is completed.
-  it('surfaces a blocked payment confirmation on the 201 and confirms on retry once the schedule is completed', async () => {
+  it('surfaces a blocked payment confirmation on the 409 and confirms on retry once the schedule is completed', async () => {
     // The schedule is Completed after the restore test: checkout a new
     // pay-later hold first (checkout itself is blocked while overdue).
     const created = await post(ownerToken, '/api/checkout', bookingPayload('2027-01-04T10:00:00.000Z', '2027-01-06T10:00:00.000Z'))
@@ -877,9 +881,12 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
       currency: env.BASE_CURRENCY, method: types.RentalPaymentMethod.Cash,
       purpose: types.RentalPaymentPurpose.Rent, idempotencyKey: key('f02-pay'),
     })
-    expect(payment.status).toBe(201)
+    // R10-A02 (b) - a refresh conflict is a 409 now, not a 201
+    // with a nested flag; the payment posted and is flagged for reversal.
+    expect(payment.status).toBe(409)
     expect(payment.body.statusRefresh?.conflict).toBe(true)
     expect(payment.body.statusRefresh?.conflictReason).toContain('F7 M4 oil service')
+    expect(payment.body.reversalRequired).toBe(true)
     const stillPending = await Booking.findById(retryBookingId).lean()
     expect(stillPending?.status).toBe(types.BookingStatus.Pending)
     expect(stillPending?.expireAt).toBeTruthy()

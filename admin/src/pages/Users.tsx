@@ -43,6 +43,7 @@ const Users = () => {
     <Layout onLoad={onLoad} strict>
       {user && (
         <div className="users">
+          <h1 className="page-title">{strings.USERS}</h1>
           <div className="col-1">
             <div className="div.col-1-container">
               <Search onSubmit={handleSearch} className="search" />

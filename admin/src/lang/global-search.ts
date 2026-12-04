@@ -3,7 +3,7 @@ import * as langHelper from '@/utils/langHelper'
 
 const strings = new LocalizedStrings({
   fr: {
-    SEARCH_PLACEHOLDER: 'Rechercher un contrat, un véhicule, un client…',
+    SEARCH_PLACEHOLDER: 'Rechercher contrats, véhicules…',
     SEARCH_LABEL: 'Recherche globale',
     NO_RESULTS: 'Aucun résultat',
   },
@@ -13,12 +13,12 @@ const strings = new LocalizedStrings({
     NO_RESULTS: 'لا توجد نتائج',
   },
   en: {
-    SEARCH_PLACEHOLDER: 'Search a booking, a car, a client…',
+    SEARCH_PLACEHOLDER: 'Search bookings, cars…',
     SEARCH_LABEL: 'Global search',
     NO_RESULTS: 'No results',
   },
   es: {
-    SEARCH_PLACEHOLDER: 'Buscar una reserva, un coche, un cliente…',
+    SEARCH_PLACEHOLDER: 'Buscar reservas, coches…',
     SEARCH_LABEL: 'Búsqueda global',
     NO_RESULTS: 'Sin resultados',
   },

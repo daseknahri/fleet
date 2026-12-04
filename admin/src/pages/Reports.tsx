@@ -13,6 +13,8 @@ import strings from '@/lang/reports'
 import env from '@/config/env.config'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 
+import '@/assets/css/dashboard.css'
+
 type Preset = 'month' | '7' | '14' | '28' | 'custom'
 
 const dayIso = (d: Date) => d.toISOString().slice(0, 10)
@@ -308,7 +310,7 @@ const Reports = () => {
           <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
             {cards.map(([key, label]) => (
               <Box sx={{ flex: '1 1 220px', minWidth: 220 }} key={key}>
-                <Card><CardContent><Typography color="text.secondary">{label}</Typography><Typography variant="h5" component="h2">{money(value(key))}</Typography></CardContent></Card>
+                <Card><CardContent><Typography color="text.secondary">{label}</Typography><Typography variant="h5" component="h2">{money(value(key))}</Typography>{key === 'revenueCollected' && value('rentRefunded') > 0 && (<Typography color="text.secondary">{strings.REFUNDED_INCL.replace('{amount}', money(value('rentRefunded')))}</Typography>)}</CardContent></Card>
               </Box>
             ))}
             <Box sx={{ flex: '1 1 220px', minWidth: 220 }}>

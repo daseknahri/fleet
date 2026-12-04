@@ -12,6 +12,8 @@ import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import User from '../models/User'
 import ReportView from '../models/ReportView'
 import { getContractReceivable } from '../utils/contractReceivable'
+import ContractInspection from '../models/ContractInspection'
+import { lateReturnBookingFilter, notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
 import { parseDateRange } from '../utils/casablancaDate'
 import { renderCarPdf } from '../utils/carPdf'
 import { agencySupplierId } from '../utils/agencyAuthorization'
@@ -27,7 +29,8 @@ import * as logger from '../utils/logger'
  * keeps computing exactly as established):
  * - Date ranges are inclusive and use Africa/Casablanca; a date-only
  *   bound covers that whole Casablanca local day.
- * - collected (summary scope) = posted RentalPayments only, signed by
+ * - collected (summary scope) = posted RentalPayments of the
+ *   period-intersecting bookings (ALL payment dates), signed by
  *   direction (debit negative), split by purpose; deposits are NEVER
  *   revenue and are never netted against rent.
  * - receivable (summary scope) = the shared outstanding definition
@@ -196,9 +199,41 @@ import * as logger from '../utils/logger'
  * still gets that single agency. The dashboard overdue list comes
  * from GET /api/rental-payments/overdue (F6), i.e. the same shared
  * definition — never from a client-side recomputation.
+ *
+ * NEW definitions (v2026-12-02.1, R9-23) — the summary's collected
+ * figures join the contract universe: revenueCollected /
+ * depositsCollected = Σ posted RentalPayments of the
+ * period-intersecting bookings (ALL payment dates, signed by
+ * direction, split by purpose), the same per-booking `collected`
+ * the builder sums. The old date-based netting is gone: a refund
+ * debit posted inside the period for a contract outside it no longer
+ * drags the period's revenue negative (live: −4,100 MAD with 0
+ * contracts on 01/12/2026). Expenses stay date-based (an expense has
+ * no contract window to attribute to); the invoice count stays
+ * creation-date-based (invoices issued in the period).
+ *
+ * NEW definitions (v2026-12-02.2, R10-B-02 + NEW-04) — one
+ * contract universe for both surfaces: computePeriod no longer
+ * filters `expireAt: null`, so a live pay-later hold counts in the
+ * builder exactly as it counts in the summary (only Void
+ * placeholders are excluded, via notTemporaryBookingFilter); the
+ * summary also counts a trashed intersecting booking's posted
+ * payments, mirroring computePeriod. Both surfaces now expose
+ * `rentRefunded` (posted Debit rent, positive) so a collected
+ * figure reduced by refunds is never shown without explanation.
+ *
+ * NEW (v2026-12-02.3, R2-B18 split) - the dashboard keeps the
+ * R2-B18 rule while the builder and summary keep B-02: a live
+ * pay-later hold (Pending with expireAt set) counts in the builder
+ * and the summary, but the dashboard summary excludes it from its
+ * contract universe (computePeriod with excludeLiveHolds, the old
+ * `expireAt: null` filter). Collections and the client balance
+ * count the hold (R6-15). The v2026-12-02.2 "one universe" claim
+ * was wrong for the dashboard; the dashboard and the builder can
+ * disagree on contractAmount/contracts by exactly the live holds.
  */
 
-export const METRIC_DICTIONARY_VERSION = '2026-11-25.1'
+export const METRIC_DICTIONARY_VERSION = '2026-12-02.3'
 
 const round = (n: number) => Number(n.toFixed(2))
 const date = (value: unknown, fallback: Date) => {
@@ -257,8 +292,26 @@ const build = async (req: Request) => {
     return null
   }
   const { from, to } = resolveRange(req.query)
-  const [payments, expenses, bookings, fleet, invoices] = await Promise.all([
-    RentalPayment.aggregate([{ $match: { supplier, date: { $gte: from, $lte: to }, status: types.RentalPaymentStatus.Posted } }, { $group: { _id: '$purpose', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } }]),
+  // R9-23 — the summary's contracts are the period-intersecting
+  // bookings, so its money must be those contracts' money: the
+  // payments aggregate is scoped to the intersecting bookings (all
+  // payment dates), not to payments dated inside the period. The old
+  // date-based netting let a refund debit posted in-period drag
+  // "Revenue collected" negative on a day with zero contracts (live:
+  // −4,100 MAD on 01/12/2026, the B1 + partial-refund debits whose
+  // contracts sit outside the day). A payment belongs to its
+  // contract, not to the day it was posted (the builder's
+  // v2026-11-11.1 definition, now shared by the summary).
+  const bookings = await Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: null }).select('_id from to price financialSnapshot lifecycle').lean()
+  const bookingIds = bookings.map((b) => b._id)
+  // R10-NEW-04 — the summary's payment universe mirrors computePeriod:
+  // a trashed intersecting booking's posted payments still count as
+  // collected (money actually received), so Reports and the dashboard
+  // agree. Contracts / receivable stay live-only.
+  const trashedBookingIds = (await Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: { $ne: null } }).select('_id').lean()).map((b) => b._id)
+  const paymentBookingIds = [...bookingIds, ...trashedBookingIds]
+  const [payments, expenses, fleet, invoices] = await Promise.all([
+    RentalPayment.aggregate([{ $match: { supplier, booking: { $in: paymentBookingIds }, status: types.RentalPaymentStatus.Posted } }, { $group: { _id: '$purpose', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } }, refunded: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, '$amount', 0] } } } }]),
     // F7 / W3 R-7 — the expense aggregate also sums paidAmount
     // (null or absent = untracked, counted as 0 paid) and counts the
     // untracked rows separately, so an unpaid bill is never silently
@@ -266,13 +319,15 @@ const build = async (req: Request) => {
     // match a missing field in aggregation (SERVER-20166); $ifNull
     // normalises absent to null first.
     MaintenanceExpense.aggregate([{ $match: { supplier, date: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$amount' }, paidTotal: { $sum: { $ifNull: ['$paidAmount', 0] } }, untrackedCount: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$paidAmount', null] }, null] }, 1, 0] } }, untrackedAmount: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$paidAmount', null] }, null] }, '$amount', 0] } }, count: { $sum: 1 } } }]),
-    Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: null }).select('_id from to price financialSnapshot lifecycle').lean(),
     // GA-PAR-22: the fleet figure behind the old summary counts live cars only.
     Car.countDocuments({ supplier, deletedAt: null }),
     Invoice.aggregate([{ $match: { supplier, status: { $ne: types.InvoiceStatus.Voided }, createdAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$total' }, paid: { $sum: '$paidAmount' }, count: { $sum: 1 } } }]),
   ])
   const rent = Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Rent)?.total || 0)
   const deposit = Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Deposit)?.total || 0)
+  // R10-NEW-04 — posted Debit rent, positive: the refund figure behind
+  // a collected total, shown next to Revenue collected.
+  const rentRefunded = round(Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Rent)?.refunded || 0))
   const expense = Number(expenses[0]?.total || 0)
   const paidExpenses = round(Number(expenses[0]?.paidTotal || 0))
   const untrackedExpenses = Number(expenses[0]?.untrackedCount || 0)
@@ -292,7 +347,7 @@ const build = async (req: Request) => {
   // F7 / W3 R-7 — net/margin on ONE basis, the ledger's cash basis:
   // estimatedMargin = collected rent − paidExpenses. The accrual
   // figure (rent − full expenses) survives as accruedMargin.
-  const metrics = { contracts: bookings.length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: round(bookedDays / capacity * 100), invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense) }
+  const metrics = { contracts: bookings.length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: round(bookedDays / capacity * 100), invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense) }
   return { metricDictionaryVersion: METRIC_DICTIONARY_VERSION, currency: env.BASE_CURRENCY.toUpperCase(), timezone: env.TIMEZONE, from, to, metrics }
 }
 
@@ -362,7 +417,7 @@ interface PeriodData {
   bookings: BookingFigure[]
   expenses: ExpenseFigure[]
   periodDays: number
-  totals: { contractAmount: number, collected: number, remaining: number, expenses: number, paidExpenses: number, net: number, netAccrued: number, untrackedExpenses: number, untrackedExpenseAmount: number, bookingsCount: number }
+  totals: { contractAmount: number, collected: number, remaining: number, expenses: number, paidExpenses: number, net: number, netAccrued: number, untrackedExpenses: number, untrackedExpenseAmount: number, bookingsCount: number, rentRefunded: number }
 }
 
 const localDateParts = (d: Date) => {
@@ -422,18 +477,24 @@ const SCOPE_METHODS: Record<Exclude<ReportScope, 'all'>, types.RentalPaymentMeth
   bank: [types.RentalPaymentMethod.BankTransfer, types.RentalPaymentMethod.Card],
 }
 
-const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: Date, carId?: string, scope: ReportScope = 'all'): Promise<PeriodData> => {
+const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: Date, carId?: string, scope: ReportScope = 'all', excludeLiveHolds = false): Promise<PeriodData> => {
   const carObjectId = carId ? new mongoose.Types.ObjectId(carId) : undefined
   const bookings = await Booking.find({
     supplier,
     from: { $lt: to },
     to: { $gt: from },
     status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] },
-    // R2-B18 (option a) — dictionary v2026-11-11.1/11.2: unexpired
-    // checkout placeholders (expireAt set) are excluded from the
-    // dashboard/collections universe. A confirmed booking has
-    // expireAt cleared (confirmReservation), so it stays included.
-    expireAt: null,
+    // R10-B-02 — dictionary v2026-12-02.2: the old `expireAt: null`
+    // filter excluded live pay-later holds from the builder while
+    // the summary counted them, so the two Net figures disagreed
+    // whenever a hold was live. Only Void placeholders are
+    // excluded now (notTemporaryBookingFilter); a hold reserves
+    // the car and counts like any live booking.
+    // R2-B18 split (v2026-12-02.3): the dashboard excludes live
+    // pay-later holds (the old `expireAt: null` filter); the builder
+    // and summary include them (B-02). Only the dashboard passes
+    // excludeLiveHolds=true.
+    ...(excludeLiveHolds ? { expireAt: null } : notTemporaryBookingFilter()),
     // GA-PAR-22: trashed bookings leave contractAmount / contracts /
     // occupancy (§2.5); their posted payments still count as
     // collected, so `remaining` can understate — accepted semantics.
@@ -457,7 +518,7 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
     ...(carObjectId ? { car: carObjectId } : {}),
   }).select('_id').lean()).map((b) => b._id)
   const paymentBookingIds = [...bookingIds, ...trashedBookingIds]
-  const [paymentRows, chargeRows, expenseRows] = await Promise.all([
+  const [paymentRows, chargeRows, expenseRows, refundRows] = await Promise.all([
     paymentBookingIds.length > 0 ? RentalPayment.aggregate([
       { $match: { booking: { $in: paymentBookingIds }, status: types.RentalPaymentStatus.Posted, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
       { $group: { _id: { booking: '$booking', purpose: { $ifNull: ['$purpose', types.RentalPaymentPurpose.Rent] } }, total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
@@ -471,6 +532,13 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
       date: { $gte: from, $lte: to },
       ...(carObjectId ? { car: carObjectId } : {}),
     }).select('_id car date amount paidAmount').lean(),
+    // R10-NEW-04 — posted Debit rent for the same payment universe
+    // (live + trashed intersecting bookings), positive, so the UI
+    // can explain a collected figure reduced by refunds.
+    paymentBookingIds.length > 0 ? RentalPayment.aggregate([
+      { $match: { booking: { $in: paymentBookingIds }, status: types.RentalPaymentStatus.Posted, direction: types.RentalPaymentDirection.Debit, purpose: types.RentalPaymentPurpose.Rent, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
+      { $group: { _id: null, total: { $sum: '$amount' } } },
+    ]) : [],
   ])
 
   const rentByBooking = new Map<string, number>()
@@ -542,12 +610,14 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
   // trash confirm dialog (§5.7).
   const trashedCollected = round(trashedBookingIds.reduce((s, id) => s + (rentByBooking.get(id.toString()) || 0), 0))
   const collectedTotal = round(figures.reduce((s, b) => s + b.collected, 0) + trashedCollected)
+  const rentRefunded = round(Number((refundRows as Array<{ total: number }>)[0]?.total || 0))
   const expenseTotal = round(expenses.reduce((s, e) => s + e.amount, 0))
   const paidExpenseTotal = round(expenses.reduce((s, e) => s + (e.paidAmount ?? 0), 0))
   const untrackedExpenseRows = expenses.filter((e) => e.paidAmount === null)
   const totals = {
     contractAmount: round(figures.reduce((s, b) => s + b.contractAmount, 0)),
     collected: collectedTotal,
+    rentRefunded,
     remaining: round(figures.reduce((s, b) => s + b.remaining, 0)),
     expenses: expenseTotal,
     paidExpenses: paidExpenseTotal,
@@ -696,7 +766,7 @@ const runBuilder = async (req: Request) => {
     const prevFrom = new Date(from.getTime() - length)
     const prev = await computePeriod(supplier, prevFrom, prevTo, carId, scope)
     // F7 / W3 R-7 — the comparison covers the new cash-basis figures too.
-    const metrics = ['contractAmount', 'collected', 'remaining', 'expenses', 'paidExpenses', 'net', 'netAccrued', 'bookingsCount'] as const
+    const metrics = ['contractAmount', 'collected', 'rentRefunded', 'remaining', 'expenses', 'paidExpenses', 'net', 'netAccrued', 'bookingsCount'] as const
     const deltas: Record<string, { current: number, previous: number, delta: number, deltaPct: number | null }> = {}
     for (const metric of metrics) {
       const current = Number(totals[metric] || 0)
@@ -755,6 +825,7 @@ export const builderCsv = async (req: Request, res: Response) => {
       carId: row.carId || '',
       contractAmount: row.contractAmount,
       collected: row.collected,
+      rentRefunded: '',
       remaining: row.remaining,
       expenses: row.expenses,
       paidExpenses: row.paidExpenses,
@@ -774,6 +845,7 @@ export const builderCsv = async (req: Request, res: Response) => {
       carId: result.carId || '',
       contractAmount: result.totals.contractAmount,
       collected: result.totals.collected,
+      rentRefunded: result.totals.rentRefunded,
       remaining: result.totals.remaining,
       expenses: result.totals.expenses,
       paidExpenses: result.totals.paidExpenses,
@@ -885,11 +957,27 @@ const fleetCounts = async (supplier: mongoose.Types.ObjectId | null, now: Date) 
     carFilter.supplier = supplier
     bookingFilter.supplier = supplier
   }
-  const [cars, bookings] = await Promise.all([
+  const [cars, bookings, lateBookings] = await Promise.all([
     Car.find(carFilter).select('_id available operationalStatus').lean(),
     Booking.find(bookingFilter).select('car').lean(),
+    // R10-C01 — late-return leg: an Active booking past `to` keeps
+    // the car on rent even though its window no longer covers
+    // `now`. Same predicate as public search, so the two surfaces
+    // cannot disagree.
+    Booking.find({ ...lateReturnBookingFilter(now), ...(supplier ? { supplier } : {}) }).select('_id car').lean(),
   ])
-  const onRentIds = new Set(bookings.map((b) => String(b.car)))
+  // R10-C01 — the literal "no return inspection" leg: a Return
+  // inspection moves the lifecycle to ReturnReview, so a late
+  // booking carrying one is already excluded by the lifecycle
+  // filter above; this guards the inconsistent-data case.
+  const returnedBookingIds = new Set((await ContractInspection.find({
+    booking: { $in: lateBookings.map((b) => b._id) },
+    type: types.InspectionType.Return,
+  }).select('booking').lean()).map((i) => String(i.booking)))
+  const onRentIds = new Set([
+    ...bookings.map((b) => String(b.car)),
+    ...lateBookings.filter((b) => !returnedBookingIds.has(String(b._id))).map((b) => String(b.car)),
+  ])
   let available = 0
   let onRent = 0
   for (const car of cars) {
@@ -975,7 +1063,8 @@ export const dashboardSummary = async (req: Request, res: Response) => {
     const scope = scopeRaw as ReportScope
     let data: PeriodData
     if (supplier) {
-      data = await computePeriod(supplier, from, to, undefined, scope)
+      // R2-B18 (v2026-12-02.3): the dashboard excludes live pay-later holds.
+      data = await computePeriod(supplier, from, to, undefined, scope, true)
     } else if (req.user?.type === types.UserType.Admin) {
       // All-agency aggregate: the Admin dashboard flattens every
       // agency, so its summary is the sum of every agency's
@@ -983,7 +1072,7 @@ export const dashboardSummary = async (req: Request, res: Response) => {
       // number each agency sees for itself.
       const suppliers = await User.find({ type: types.UserType.Supplier }).select('_id').lean()
       const parts = await Promise.all(suppliers.map((s) => computePeriod(
-        s._id as mongoose.Types.ObjectId, from, to, undefined, scope,
+        s._id as mongoose.Types.ObjectId, from, to, undefined, scope, true, // R2-B18: dashboard excludes live holds
       )))
       data = {
         bookings: parts.flatMap((p) => p.bookings),
@@ -997,6 +1086,7 @@ export const dashboardSummary = async (req: Request, res: Response) => {
           paidExpenses: round(parts.reduce((s, p) => s + p.totals.paidExpenses, 0)),
           net: round(parts.reduce((s, p) => s + p.totals.net, 0)),
           netAccrued: round(parts.reduce((s, p) => s + p.totals.netAccrued, 0)),
+          rentRefunded: round(parts.reduce((s, p) => s + p.totals.rentRefunded, 0)),
           untrackedExpenses: parts.reduce((s, p) => s + p.totals.untrackedExpenses, 0),
           untrackedExpenseAmount: round(parts.reduce((s, p) => s + p.totals.untrackedExpenseAmount, 0)),
           bookingsCount: parts.reduce((s, p) => s + p.totals.bookingsCount, 0),
@@ -1017,6 +1107,7 @@ export const dashboardSummary = async (req: Request, res: Response) => {
       scope,
       contractAmount: data.totals.contractAmount,
       collected: data.totals.collected,
+      rentRefunded: data.totals.rentRefunded,
       remaining: data.totals.remaining,
       contracts: data.totals.bookingsCount,
       fleet,

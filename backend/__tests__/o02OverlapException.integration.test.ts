@@ -15,9 +15,11 @@ import MaintenanceWorkOrder from '../src/models/MaintenanceWorkOrder'
 
 // O-02 (audit 2026-11-24) — the PAR-10 overlap exception: an admin
 // create with a reason must STORE the exception (reason + authoriser +
-// conflicting booking) and confirm must honour it. Without an exception
-// the overlap 409s at confirm; an exception that excepts nothing is not
-// recorded; a maintenance conflict is never excepted.
+// conflicting booking) and confirm must honour it. R9-60 reverses the
+// create-time leg: without an exception the overlap now 409s at create
+// (a plain overlapping draft is refused instead of surfacing at confirm);
+// an exception that excepts nothing is not recorded; a maintenance
+// conflict is never excepted.
 
 const stripeRefundCreate: any = jest.fn()
 const paypalGetOrder: any = jest.fn()
@@ -199,18 +201,28 @@ describe('O-02 — PAR-10 overlap exception', () => {
     expect(confirmed.body.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
   })
 
-  it('a plain overlapping draft stores no exception and confirm 409s', async () => {
+  it('R9-60 - a plain overlapping draft 409s at create; a free plain draft still confirms', async () => {
     const fixture = await makeFixture('plain')
-    await makeReservingBooking(fixture, 10, 13)
+    const existing = await makeReservingBooking(fixture, 10, 13)
+    // R9-60 reverses the O-02 create-time leg: a plain overlapping draft
+    // is refused at create now (the user saw two overlapping reservations
+    // in the table and both looked live) - the conflict no longer surfaces
+    // only at confirm. No exception is stamped: nothing is created.
     const created = await createViaApi(fixture, 12, 15)
-    expect(created.status).toBe(200)
-    const createdId = created.body._id.toString()
-    fixtureBookingIds.push(new mongoose.Types.ObjectId(createdId))
-    const read = await readBooking(createdId)
+    expect(created.status).toBe(409)
+    expect(String(created.text)).toContain('no longer available')
+    expect(await Booking.countDocuments({ car: fixture.car._id })).toBe(1)
+    expect((await Booking.findById(existing._id).lean() as any).overlapException).toBeUndefined()
+    // A plain draft on a free window still creates and confirms.
+    const free = await createViaApi(fixture, 20, 23)
+    expect(free.status).toBe(200)
+    const freeId = free.body._id.toString()
+    fixtureBookingIds.push(new mongoose.Types.ObjectId(freeId))
+    const read = await readBooking(freeId)
     expect(read.status).toBe(200)
     expect(read.body.overlapException?.reason).toBeUndefined()
-    const confirmed = await confirmBooking(createdId)
-    expect(confirmed.status).toBe(409)
+    const confirmed = await confirmBooking(freeId)
+    expect(confirmed.status).toBe(200)
   })
 
   it('an exception that excepts nothing is not recorded', async () => {

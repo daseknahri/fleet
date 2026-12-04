@@ -260,7 +260,7 @@ const Agents = () => {
 
         {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
         {actionError && <Alert severity="error" sx={{ mb: 2 }}>{actionError}</Alert>}
-        {loadError && <Alert severity="error" sx={{ mb: 2 }}>{strings.ERROR}</Alert>}
+        {loadError && <Alert severity="error" sx={{ mb: 2 }} action={<Button size="small" onClick={() => load()} disabled={loading}>{strings.REFRESH}</Button>}>{strings.ERROR}</Alert>}
 
         {loading ? (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, py: 6 }}>
@@ -275,7 +275,10 @@ const Agents = () => {
               <span />
               <span>{strings.ACTIONS}</span>
             </div>
-            {filtered.length === 0 && (
+            {/* R9-28 — the empty state only when the load did not
+                fail: showing "could not be loaded" AND "no agents"
+                together contradicts itself. */}
+            {!loadError && filtered.length === 0 && (
               <Box sx={{ p: 3 }}><Typography>{strings.EMPTY}</Typography></Box>
             )}
             {filtered.map((agent) => (

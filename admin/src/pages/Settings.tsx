@@ -361,7 +361,11 @@ const Settings = () => {
                   <p>{`${strings.RETURN_FUEL_PRICE}: ${returnSettings.fuelPricePerLitre ?? '—'}`}</p>
                   <p>{`${strings.RETURN_WASH_FEE}: ${returnSettings.washFee ?? '—'}`}</p>
                   <p>{`${strings.RETURN_DEFAULT_DEPOSIT}: ${returnSettings.defaultDeposit ?? '—'}`}</p>
-                  {returnSettings.includedKmPerDay == null && returnSettings.extraKmPrice == null && returnSettings.fuelPricePerLitre == null && returnSettings.washFee == null && returnSettings.defaultDeposit == null && (
+                  <p>{`${strings.RETURN_LATE_FEE_PER_HOUR}: ${returnSettings.lateFeePerHour ?? '—'}`}</p>
+                  <p>{`${strings.RETURN_LATE_FEE_PER_DAY}: ${returnSettings.lateFeePerDay ?? '—'}`}</p>
+                  <p>{`${strings.RETURN_ONE_WAY_FEE}: ${returnSettings.oneWayFee ?? '—'}`}</p>
+                  <p>{`${strings.RETURN_NO_SHOW_FEE_AMOUNT}: ${returnSettings.noShowFeeAmount ?? '—'}`}</p>
+                  {returnSettings.includedKmPerDay == null && returnSettings.extraKmPrice == null && returnSettings.fuelPricePerLitre == null && returnSettings.washFee == null && returnSettings.defaultDeposit == null && returnSettings.lateFeePerHour == null && returnSettings.lateFeePerDay == null && returnSettings.oneWayFee == null && returnSettings.noShowFeeAmount == null && (
                     <p>{strings.RETURN_RATES_NOT_SET}</p>
                   )}
                 </div>

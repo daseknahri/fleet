@@ -270,7 +270,7 @@ const UserList = ({
           return (
             <Link href={`/user?u=${row._id}`} className="us-user">
               <span className="us-avatar">{userAvatar}</span>
-              <span>{value}</span>
+              <Tooltip title={value || ''}><span>{value}</span></Tooltip>
             </Link>
           )
         },
@@ -280,6 +280,9 @@ const UserList = ({
         field: 'email',
         headerName: commonStrings.EMAIL,
         flex: 1,
+        renderCell: ({ value }: GridRenderCellParams<bookcarsTypes.User, string>) => (
+          <Tooltip title={value || ''}><span>{value}</span></Tooltip>
+        ),
         valueGetter: (value: string) => value,
       },
       {

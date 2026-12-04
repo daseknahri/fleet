@@ -28,7 +28,7 @@ const env = {
   isMobile: window.innerWidth <= 960,
   isSafari: /^((?!chrome|android).)*safari/i.test(navigator.userAgent),
 
-  WEBSITE_NAME: String(import.meta.env.VITE_BC_WEBSITE_NAME),
+  WEBSITE_NAME: String(import.meta.env.VITE_BC_WEBSITE_NAME || 'Gestion Auto'),
 
   APP_TYPE: bookcarsTypes.AppType.Admin,
   API_HOST: String(import.meta.env.VITE_BC_API_HOST),

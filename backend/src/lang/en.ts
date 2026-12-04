@@ -2,6 +2,8 @@ import * as env from '../config/env.config'
 
 export const en = {
   ERROR: 'Internal Error: ',
+  CHECKOUT_FAILED: 'Checkout failed. Please try again — if the problem persists, contact the agency.',
+  CHECKOUT_PROVIDER_ERROR: 'The payment provider could not be reached. No payment was taken — please try again.',
   DB_ERROR: 'Database Failure: ',
   SMTP_ERROR: 'SMTP Error - Failed to send email: ',
   ACCOUNT_ACTIVATION_SUBJECT: 'Account Activation',
@@ -36,6 +38,7 @@ export const en = {
   BOOKING_CONFIRMED_PART12: ` (${env.TIMEZONE}).`,
   BOOKING_CONFIRMED_PART13: 'Please respect the pick-up and drop-off dates and times.',
   BOOKING_CONFIRMED_PART14: 'You can follow your booking on: ',
+  BOOKING_CONFIRMED_PART15: 'Find your booking anytime with your reference and email: ',
   BOOKING_AMOUNT_RENT_TOTAL: 'Rent total (incl. VAT): ',
   BOOKING_AMOUNT_DEPOSIT: 'Deposit held: ',
   BOOKING_AMOUNT_ALREADY_PAID: 'Already paid: ',

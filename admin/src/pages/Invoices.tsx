@@ -75,6 +75,25 @@ const formatAmountValue = (amount: number | undefined) => (
   new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0)
 )
 
+// B NEW-B02 (W4b) — the tooltip behind the 'Rent held' line: one row
+// per unlinked posted rent payment, with the reason it is not linked.
+const heldRentTitle = (invoice: bookcarsTypes.Invoice): string => {
+  const payments = invoice.heldRentPayments || []
+  if (payments.length === 0) {
+    return ''
+  }
+  return payments.map((payment) => {
+    const reason = payment.reason === 'linkedElsewhere' && payment.linkedInvoice
+      ? strings.HELD_REASON_LINKED_ELSEWHERE.replace('{invoice}', payment.linkedInvoice)
+      : payment.reason === 'aboveThreshold'
+        ? strings.HELD_REASON_ABOVE_THRESHOLD
+        : payment.reason === 'noIssuedInvoice'
+          ? strings.HELD_REASON_NO_ISSUED_INVOICE
+          : strings.HELD_REASON_UNLINKED
+    return `${formatAmount(payment.amount, invoice.currency)} · ${payment.method} · ${payment.date ? new Date(payment.date).toLocaleDateString() : ''} · ${reason}`
+  }).join('\n')
+}
+
 const statusLabel = (status: bookcarsTypes.InvoiceStatus) => (
   status === bookcarsTypes.InvoiceStatus.Issued ? strings.ISSUED
     : status === bookcarsTypes.InvoiceStatus.Voided ? strings.VOIDED : strings.DRAFT
@@ -514,6 +533,15 @@ const Invoices = () => {
               {filtered.map((invoice) => {
                 const approvalState = approvalStateOf(invoice)
                 const blocked = approvalBlocksPayment(invoice)
+                // R9-19 — an orphan Draft (booking deleted) has no
+                // contract to issue against: the backend 409s it, so
+                // the UI must not offer a live ISSUE button either.
+                // R9-27 — a Draft created with a total but no line
+                // breakdown carries subtotal 0: with no breakdown and
+                // no VAT, the HT leg is the total itself (as the
+                // older rows already render).
+                const orphan = !bookingOf(invoice)
+                const displaySubtotal = !invoice.subtotal && !invoice.taxAmount && invoice.total ? invoice.total : invoice.subtotal
                 // GA-PAR-23: wa.me deep link (Issued only, rendered below).
                 // Null when the client has no usable stored phone.
                 const waUrl = invoiceWhatsAppUrl({
@@ -527,21 +555,24 @@ const Invoices = () => {
                 })
                 return (
                   <div key={invoice._id} className="agency-invoices__row agency-invoices__grid">
-                    <span data-label={strings.NUMBER}><strong>{invoice.number || strings.DRAFT_NUMBER}</strong><br /><small>{contractLabel(invoice)}</small>{deliveryLine(invoice) && <><br /><small>{`${strings.DELIVERY}: ${deliveryLine(invoice)}`}</small></>}</span>
+                    <span data-label={strings.NUMBER}><strong>{invoice.number || strings.DRAFT_NUMBER}</strong><br /><small>{orphan ? strings.ORPHAN : contractLabel(invoice)}</small>{deliveryLine(invoice) && <><br /><small>{`${strings.DELIVERY}: ${deliveryLine(invoice)}`}</small></>}</span>
                     <span data-label={strings.CLIENT}>{clientName(invoice)}</span>
                     <span data-label={strings.CAR}>{carLabel(invoice)}</span>
                     <span data-label={strings.STATUS}><Chip size="small" color={statusColor(invoice.status)} label={statusLabel(invoice.status)} /></span>
                     <span data-label={strings.PAYMENT_STATUS}><Chip size="small" color={paymentColor(invoice.paymentStatus)} label={paymentLabel(invoice.paymentStatus)} /></span>
-                    <span data-label={strings.TOTAL}>{formatAmount(invoice.total, invoice.currency)}<br /><small>{`${strings.SUBTOTAL} ${formatAmount(invoice.subtotal, invoice.currency)} · ${strings.TAX} ${formatAmount(invoice.taxAmount, invoice.currency)}`}</small></span>
-                    <span data-label={strings.PAID}>{formatAmount(invoice.paidAmount, invoice.currency)}{invoice.heldRentAmount !== undefined && invoice.heldRentAmount > 0 && invoice.status !== bookcarsTypes.InvoiceStatus.Voided && <><br /><small>{`${strings.RENT_HELD}: ${formatAmount(invoice.heldRentAmount, invoice.currency)}`}</small></>}{invoice.status === bookcarsTypes.InvoiceStatus.Voided && invoice.voidedPaidAmount !== undefined && invoice.voidedPaidAmount > 0 && <><br /><small>{`${strings.VOIDED_PAID}: ${formatAmount(invoice.voidedPaidAmount, invoice.currency)}`}</small></>}</span>
+                    <span data-label={strings.TOTAL}>{formatAmount(invoice.total, invoice.currency)}<br /><small>{`${strings.SUBTOTAL} ${formatAmount(displaySubtotal, invoice.currency)} · ${strings.TAX} ${formatAmount(invoice.taxAmount, invoice.currency)}`}</small></span>
+                    <span data-label={strings.PAID}>{formatAmount(invoice.paidAmount, invoice.currency)}{invoice.heldRentAmount !== undefined && invoice.heldRentAmount > 0 && invoice.status !== bookcarsTypes.InvoiceStatus.Voided && <><br /><small><span title={heldRentTitle(invoice)}>{`${strings.RENT_HELD}: ${formatAmount(invoice.heldRentAmount, invoice.currency)}`}</span></small></>}{invoice.status === bookcarsTypes.InvoiceStatus.Voided && invoice.voidedPaidAmount !== undefined && invoice.voidedPaidAmount > 0 && <><br /><small>{`${strings.VOIDED_PAID}: ${formatAmount(invoice.voidedPaidAmount, invoice.currency)}`}</small></>}</span>
                     <span data-label={strings.APPROVAL}>
                       {approvalState ? <Chip size="small" color={approvalState === bookcarsTypes.ApprovalDecision.Approved ? 'success' : approvalState === bookcarsTypes.ApprovalDecision.Rejected ? 'error' : 'warning'} label={approvalLabel(approvalState)} /> : '—'}
                       {blocked && <><br /><small>{strings.APPROVAL_BLOCKED}</small></>}
                       {invoice.status === bookcarsTypes.InvoiceStatus.Voided && invoice.voidReason && <><br /><small>{`${strings.VOID_REASON_VALUE}: ${invoice.voidReason}`}</small></>}
                     </span>
                     <span className="agency-invoices__actions">
-                      {canManage && invoice.status === bookcarsTypes.InvoiceStatus.Draft && (
+                      {canManage && invoice.status === bookcarsTypes.InvoiceStatus.Draft && !orphan && (
                         <Button size="small" variant="contained" disabled={busy} onClick={() => handleIssue(invoice)}>{strings.ISSUE}</Button>
+                      )}
+                      {canManage && invoice.status === bookcarsTypes.InvoiceStatus.Draft && orphan && (
+                        <span title={strings.ORPHAN_NO_ISSUE}><Button size="small" variant="contained" disabled>{strings.ISSUE}</Button></span>
                       )}
                       {canManage && invoice.status === bookcarsTypes.InvoiceStatus.Issued && (
                         <>

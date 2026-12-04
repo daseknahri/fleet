@@ -2,6 +2,10 @@ const routes = {
   create: '/api/create-booking',
   checkout: '/api/checkout',
   confirmPaymentIntent: '/api/confirm-payment-intent',
+  // R10-C02 — customer pay-balance: a Stripe PaymentIntent against
+  // the booking's outstanding balance, confirmed by the driver.
+  createPayBalanceIntent: '/api/bookings/:id/pay-balance-intent',
+  confirmPayBalance: '/api/bookings/:id/confirm-pay-balance',
   update: '/api/update-booking',
   updateStatus: '/api/update-booking-status',
   delete: '/api/delete-bookings',
@@ -15,6 +19,8 @@ const routes = {
   getBooking: '/api/booking/:id/:language',
   getBookingId: '/api/booking-id/:sessionId',
   guestBookingLookup: '/api/guest-booking-lookup',
+  submitRating: '/api/bookings/:id/rate',
+  getRating: '/api/bookings/:id/rating',
   getBookings: '/api/bookings/:page/:size/:language',
   hasBookings: '/api/has-bookings/:driver',
   cancelBooking: '/api/cancel-booking/:id',
@@ -23,6 +29,16 @@ const routes = {
   cancelBookingStaff: '/api/bookings/:id/cancel',
   getCancelRequests: '/api/cancel-requests/:page/:size/:language',
   decideCancelRequest: '/api/bookings/:id/decide-cancel-request',
+  // R10-C13 — mark a manual refund done (ManageBookings, like the
+  // cancel it follows).
+  markManualRefundDone: '/api/bookings/:id/mark-manual-refund-done',
+  // R10-C16 — customer amend-request flow, mirroring the
+  // cancel-request queue. requestAmend is customer-facing
+  // (verifyToken only, like cancelBooking); the queue and the
+  // decision are ManageBookings work.
+  requestAmend: '/api/bookings/:id/request-amend',
+  getAmendRequests: '/api/amend-requests/:page/:size/:language',
+  decideAmendRequest: '/api/bookings/:id/decide-amend-request',
   // Wave 2.3 — refund plan shown before a staff cancel is confirmed.
   getRefundPlan: '/api/bookings/:id/refund-plan',
   // Wave 2.1 — staff confirmation of a pay-later hold (Owner/Manager

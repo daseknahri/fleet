@@ -108,6 +108,11 @@ const bookingSchema = new Schema<env.Booking>(
       type: Number,
       min: 0,
     },
+    // R10-C11 — flat one-way fee collected at checkout.
+    oneWayFee: {
+      type: Number,
+      min: 0,
+    },
     cancelRequest: {
       type: Boolean,
       default: false,
@@ -122,8 +127,41 @@ const bookingSchema = new Schema<env.Booking>(
       type: Schema.Types.ObjectId,
       ref: 'User',
     },
-    // F4 / W1 #7 — server-stamped no-show record (mark-no-show). No
-    // refund/fee decision is recorded here (ADR-001-gated).
+    // R10-C16 — customer amend request (mirror of cancelRequest):
+    // the requested new dates / locations + reason, server-stamped.
+    amendRequest: {
+      type: Boolean,
+      default: false,
+    },
+    amendRequestAt: {
+      type: Date,
+    },
+    amendRequestBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    amendRequestFrom: {
+      type: Date,
+    },
+    amendRequestTo: {
+      type: Date,
+    },
+    amendRequestPickupLocation: {
+      type: Schema.Types.ObjectId,
+      ref: 'Location',
+    },
+    amendRequestDropOffLocation: {
+      type: Schema.Types.ObjectId,
+      ref: 'Location',
+    },
+    amendRequestReason: {
+      type: String,
+      maxlength: 1000,
+    },
+    // F4 / W1 #7 — server-stamped no-show record (mark-no-show).
+    // R10-C14 — the forfeiture IS recorded: the cancellationRecord
+    // carries forfeitedAmount (deposit paid kept, capped by the
+    // configured noShowFeeAmount when one is set).
     noShowAt: {
       type: Date,
     },
@@ -138,7 +176,7 @@ const bookingSchema = new Schema<env.Booking>(
       reason: { type: String, maxlength: 1000 },
       cancelledBy: { type: Schema.Types.ObjectId, ref: 'User' },
       cancelledAt: { type: Date },
-      refundDecision: { type: String, enum: ['full', 'none', 'manual'] },
+      refundDecision: { type: String, enum: ['full', 'none', 'manual', 'partial'] },
       refundStatus: { type: String, enum: ['none', 'refunded', 'pending'] },
       rentPaid: { type: Number, min: 0 },
       depositPaid: { type: Number, min: 0 },
@@ -149,6 +187,11 @@ const bookingSchema = new Schema<env.Booking>(
       refundedCharge: { type: Number, min: 0 },
       refundProviderReferences: [{ type: String }],
       refundedAt: { type: Date },
+      // R10-C13 — the partial-refund amount + reason.
+      partialRefundAmount: { type: Number, min: 0 },
+      partialRefundReason: { type: String, maxlength: 1000 },
+      // R10-C14 — deposit forfeited on a no-show.
+      forfeitedAmount: { type: Number, min: 0 },
       requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       requestedAt: { type: Date },
     },
@@ -158,7 +201,7 @@ const bookingSchema = new Schema<env.Booking>(
     partialCancelRefund: {
       attemptedAt: { type: Date },
       reason: { type: String, maxlength: 1000 },
-      refundDecision: { type: String, enum: ['full', 'none', 'manual'] },
+      refundDecision: { type: String, enum: ['full', 'none', 'manual', 'partial'] },
       legs: [{
         paymentId: { type: Schema.Types.ObjectId },
         amount: { type: Number, min: 0 },
@@ -183,6 +226,13 @@ const bookingSchema = new Schema<env.Booking>(
       type: String,
       unique: true,
       sparse: true,
+    },
+    // R10-C02 — the open pay-balance PaymentIntent for this booking
+    // (never the checkout intent in paymentIntentId): a second
+    // create reuses the open intent instead of opening another
+    // one, so a double-click cannot double-charge the customer.
+    payBalancePaymentIntentId: {
+      type: String,
     },
     customerId: {
       type: String,
@@ -328,6 +378,7 @@ const bookingSchema = new Schema<env.Booking>(
         enum: Object.values(bookcarsTypes.CheckoutPaymentMode),
       },
       rentalTotal: Number,
+      oneWayFee: Number,
       depositAmount: Number,
       amountDueNow: Number,
       amountDueNowInPaymentCurrency: Number,
@@ -396,7 +447,27 @@ const bookingSchema = new Schema<env.Booking>(
       // are automatically deleted if the payment checkout session expires.
       //
       type: Date,
-      index: { name: BOOKING_EXPIRE_AT_INDEX_NAME, expireAfterSeconds: env.BOOKING_EXPIRE_AT, background: true },
+      index: {
+        name: BOOKING_EXPIRE_AT_INDEX_NAME,
+        expireAfterSeconds: env.BOOKING_EXPIRE_AT,
+        background: true,
+        // R9-40 — the TTL must never hard-delete a stamped,
+        // money-carrying hold: 'held' / 'refund-failed' /
+        // 'provider-error' rows keep their refund trail
+        // (paymentIntentId, reconciliationStatus, holdDetail) until a
+        // human resolves them. A 'refunded' row stays eligible: its
+        // refund already happened and its Draft invoice was voided,
+        // so TTL cleanup is its designed end state. NOTE: the live
+        // index predates this filter — drop + recreate it in prod
+        // (same name) for the filter to take effect; Mongoose will
+        // not rebuild an existing index.
+        // NOTE: $nin / $ne / $not are NOT supported in partial index
+        // filters (MongoDB rejects the index spec). The enum is
+        // exactly four values, so the eligible set is written
+        // positively: missing/null ($in:[null] matches a missing
+        // field) or 'refunded'.
+        partialFilterExpression: { reconciliationStatus: { $in: [null, 'refunded'] } },
+      },
     },
     // R5-05 - why a Void booking is held for manual review (set by the
     // sweeper's defuse branches, cleared when the hold resolves). Lets

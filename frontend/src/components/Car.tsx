@@ -21,12 +21,14 @@ import * as bookcarsHelper from ':bookcars-helper'
 import SafeImage from '@/components/SafeImage'
 import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
+import { buildCheckoutSearch } from '@/utils/checkoutState'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/cars'
 import Badge from '@/components/Badge'
 import Error from '@/components/Error'
 import * as UserService from '@/services/UserService'
 import * as PaymentService from '@/services/PaymentService'
+import * as CarService from '@/services/CarService'
 
 import DoorsIcon from '@/assets/img/car-door.png'
 import DistanceIcon from '@/assets/img/distance-icon.png'
@@ -80,6 +82,10 @@ const Car = ({
   const [conversionFallback, setConversionFallback] = useState(false)
   const [priceError, setPriceError] = useState(false)
   const [retryKey, setRetryKey] = useState(0)
+  // R9-61 - upcoming reserved periods for this car (the list below
+  // the extras). The search dates are picked before the car, so the
+  // card list - not a greyed picker - is the honest surface here.
+  const [reservedPeriods, setReservedPeriods] = useState<bookcarsTypes.CarReservedPeriod[]>([])
 
   const handleRetry = () => {
     // R2-A14 - the option/price fetches live in effects; a retryKey bump
@@ -133,6 +139,24 @@ const Car = ({
 
     fetchDeposit()
   }, [car.deposit, retryKey])
+
+  useEffect(() => {
+    let cancelled = false
+    CarService.getReservedPeriods(car._id)
+      .then((periods) => {
+        if (!cancelled) {
+          setReservedPeriods(periods)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setReservedPeriods([])
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [car._id])
 
   useEffect(() => {
     const init = async () => {
@@ -263,10 +287,11 @@ const Car = ({
             )}
             <div className="car-footer">
               <div className="rating">
-                {car.rating && car.rating >= 1 && (
+                {car.ratingCount && car.ratingCount > 0 && car.rating && car.rating >= 1 && (
                   <>
-                    <span className="value">{car.rating.toFixed(2)}</span>
+                    <span className="value">{car.rating.toFixed(1)}</span>
                     <img alt={strings.RATING} src={RatingIcon} />
+                    <span className="trips">{`(${car.ratingCount} ${strings.REVIEWS})`}</span>
                   </>
                 )}
                 {car.trips >= 10 && <span className="trips">{`(${car.trips} ${strings.TRIPS})`}</span>}
@@ -314,13 +339,19 @@ const Car = ({
             )}
           </div>
 
+          {(car.year || car.licensePlate) && (
+            <div className="car-identity">
+              {[car.year, car.licensePlate].filter(Boolean).join(' · ')}
+            </div>
+          )}
+
           <ul className="car-info-list">
             {car.type !== bookcarsTypes.CarType.Unknown && (
               <li className="car-type">
                 <Tooltip title={helper.getCarTypeTooltip(car.type)} placement="top" enterTouchDelay={0}>
                   <div className="car-info-list-item">
                     <CarTypeIcon />
-                    <span className="car-info-list-text">{helper.getCarTypeShort(car.type)}</span>
+                    <span className="car-info-list-text">{helper.getCarType(car.type)}</span>
                   </div>
                 </Tooltip>
               </li>
@@ -329,7 +360,7 @@ const Car = ({
               <Tooltip title={helper.getGearboxTooltip(car.gearbox)} placement="top" enterTouchDelay={0}>
                 <div className="car-info-list-item">
                   <GearboxIcon />
-                  <span className="car-info-list-text">{helper.getGearboxTypeShort(car.gearbox)}</span>
+                  <span className="car-info-list-text">{helper.getGearboxType(car.gearbox)}</span>
                 </div>
               </Tooltip>
             </li>
@@ -338,7 +369,7 @@ const Car = ({
                 <Tooltip title={helper.getSeatsTooltip(car.seats)} placement="top" enterTouchDelay={0}>
                   <div className="car-info-list-item">
                     <SeatsIcon />
-                    <span className="car-info-list-text">{car.seats}</span>
+                    <span className="car-info-list-text">{`${car.seats} ${strings.SEATS}`}</span>
                   </div>
                 </Tooltip>
               </li>
@@ -348,7 +379,7 @@ const Car = ({
                 <Tooltip title={helper.getDoorsTooltip(car.doors)} placement="top" enterTouchDelay={0}>
                   <div className="car-info-list-item">
                     <img src={DoorsIcon} alt="" className="car-doors" />
-                    <span className="car-info-list-text">{car.doors}</span>
+                    <span className="car-info-list-text">{`${car.doors} ${strings.DOORS}`}</span>
                   </div>
                 </Tooltip>
               </li>
@@ -358,7 +389,7 @@ const Car = ({
                 <Tooltip title={strings.AIRCON_TOOLTIP} placement="top" enterTouchDelay={0}>
                   <div className="car-info-list-item" role="img">
                     <AirconIcon />
-                    <span className="car-info-list-text">{strings.AIRCON}</span>
+                    <span className="car-info-list-text">{strings.AIRCON_SHORT}</span>
                   </div>
                 </Tooltip>
               </li>
@@ -386,6 +417,14 @@ const Car = ({
                 </div>
               </Tooltip>
             </li>
+            {car.cancellation > -1 && (
+              <li className="cancellation-policy">
+                <div className="car-info-list-item">
+                  <CheckIcon className="available" />
+                  <span className="car-info-list-text">{strings.CANCELLATION_POLICY}</span>
+                </div>
+              </li>
+            )}
             {car.cancellation > -1 && (
               <li>
                 <Tooltip title={booking ? '' : car.cancellation > -1 ? strings.CANCELLATION_TOOLTIP : cancellation} placement="left">
@@ -461,6 +500,20 @@ const Car = ({
           {/* </AccordionDetails>
           </Accordion> */}
 
+          {reservedPeriods.length > 0 && (
+            <div className="reserved-periods">
+              <div className="reserved-periods-title">{strings.RESERVED_PERIODS_TITLE}</div>
+              <p className="reserved-periods-help">{strings.RESERVED_PERIODS_HELP}</p>
+              <ul className="reserved-periods-list">
+                {reservedPeriods.slice(0, 5).map((period) => (
+                  <li key={`${period.from}-${period.to}`} className="reserved-periods-item">
+                    {`${new Date(period.from).toLocaleDateString(language)} - ${new Date(period.to).toLocaleDateString(language)}`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {!hidePrice && (
             <div className="action">
               {
@@ -472,7 +525,10 @@ const Car = ({
                       // R2-A03 - tab-scoped backup of the checkout inputs,
                       // so a refresh on /checkout restores the same car/dates.
                       sessionStorage.setItem('bc-checkout-state', JSON.stringify({ carId: car._id, pickupLocationId: pickupLocation, dropOffLocationId: dropOffLocation, from: from.toISOString(), to: to.toISOString() }))
-                      navigate('/checkout', {
+                      // R9-09 - the checkout URL carries the selection too,
+                      // so a refresh (same tab, new tab, reopened tab)
+                      // restores the booking instead of the dead-end page.
+                      navigate(`/checkout${buildCheckoutSearch({ carId: car._id, pickupLocationId: pickupLocation, dropOffLocationId: dropOffLocation, from, to })}`, {
                         state: {
                           carId: car._id,
                           pickupLocationId: pickupLocation,

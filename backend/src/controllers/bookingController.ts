@@ -15,6 +15,7 @@ import Booking from '../models/Booking'
 import User from '../models/User'
 import Token from '../models/Token'
 import Car from '../models/Car'
+import Rating from '../models/Rating'
 import Location from '../models/Location'
 import { isValidLicenseCapabilityFilename } from '../utils/tempFileCapability'
 import Notification from '../models/Notification'
@@ -26,7 +27,7 @@ import * as mailHelper from '../utils/mailHelper'
 import { deliverNotification } from '../utils/reminderNotify'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
-import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, overlaps, reservesCar, saveBookingWithAvailability, saveBookingsWithAvailability, withCarLock } from '../utils/bookingReservationHelper'
+import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, overlaps, reservesCar, saveBookingWithAvailability, saveBookingsWithAvailability, validateBookingWindow, withCarLock } from '../utils/bookingReservationHelper'
 import { casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
@@ -35,12 +36,14 @@ import ContractCharge from '../models/ContractCharge'
 import Quote from '../models/Quote'
 import ContractSnapshot from '../models/ContractSnapshot'
 import ContractInspection from '../models/ContractInspection'
+import * as bookingAmendmentController from './bookingAmendmentController'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
-import { postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
+import { getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
-import { getContractReceivable } from '../utils/contractReceivable'
+import { getContractReceivable, isOverdue } from '../utils/contractReceivable'
 import { postedStatusOr } from '../utils/postedStatus'
 import stripeAPI from '../payment/stripe'
 import { toMinorUnits } from '../utils/paymentAmount'
@@ -255,6 +258,14 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('CREATE_PAST_FROM: The pickup date cannot be in the past.')
       return
     }
+    // R10-C06 — the booking settings are enforced server-side
+    // (they were UI-only before): lead time, minimum duration
+    // and the pickup/drop-off hour window.
+    const windowError = await validateBookingWindow(fromDate, toDate)
+    if (windowError) {
+      res.status(400).send(windowError)
+      return
+    }
 
     // GA-PAR-07: resolve the apporteur snapshot BEFORE persisting. The
     // agent must belong to this agency (a foreign agent id is refused
@@ -316,24 +327,46 @@ export const create = async (req: Request, res: Response) => {
     // (e.g. a blockOnPay=false car), no record is stamped — an exception
     // that excepts nothing would be audit noise.
     let overlapConflictingBookingId: string | undefined
-    // O-02 — an admin draft does not reserve the car (Pending, no
-    // expireAt, Draft lifecycle), so the save below skips the
-    // availability check entirely and a gated exception would never be
-    // stamped. When an exception reason was supplied, run the check
-    // explicitly to discover the conflicting booking; maintenance
-    // conflicts still throw here (never excepted).
+    // O-02 - an admin draft does not reserve the car (Pending, no
+    // expireAt, Draft lifecycle). When an exception reason was supplied,
+    // run the FULL check explicitly first: the save below only runs the
+    // booking-vs-booking leg (R9-60), so only this check discovers a
+    // maintenance conflict (never excepted) for the exception stamp.
     if (overlapGate.reason) {
       await checkBookingAvailability(booking, [booking._id], {
         allowOverlapException: true,
         onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
       })
     }
-    // GH-15 / R3-04 — the reference is allocated inside
+    // R9-60 - the save below used to skip the availability check
+    // entirely for drafts, so two overlapping reservations could be
+    // created for the same car and both showed live in the table.
+    // The booking-vs-booking check now runs on EVERY create (and
+    // also blocks on a live Pending draft, which the shared predicate
+    // otherwise ignores), so a conflicting create 409s here instead
+    // of surfacing later at confirm time. Only the overlap leg runs
+    // at create: the car / downtime / maintenance / document legs
+    // stay at transition time, per the a-note design. The check and
+    // the save run under one per-car lock (the checkout TOCTOU
+    // pattern), so two overlapping creates fired at once serialise:
+    // exactly one wins. A gated exception still bypasses
+    // booking-vs-booking conflicts only and is stamped below when a
+    // conflict was actually found.
+    // GH-15 / R3-04 - the reference is allocated inside
     // saveBookingWithAvailability, after its internal re-check, so a
     // refused create burns no number (a save-time failure still can).
-    await saveBookingWithAvailability(booking, {
-      allowOverlapException: !!overlapGate.reason,
-      onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
+    await withCarLock([carId], async () => {
+      await checkBookingAvailability(booking, [booking._id], {
+        allowOverlapException: !!overlapGate.reason,
+        includePendingBookings: true,
+        bookingConflictsOnly: true,
+        onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
+      })
+      await saveBookingWithAvailability(booking, {
+        skipCarLock: true,
+        allowOverlapException: !!overlapGate.reason,
+        onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
+      })
     })
     if (overlapGate.reason && overlapConflictingBookingId) {
       booking.overlapException = {
@@ -370,11 +403,13 @@ export const create = async (req: Request, res: Response) => {
  * @param {boolean} notificationMessage
  * @returns {void}
  */
-export const notify = async (driver: env.User, bookingId: string, user: env.User, notificationMessage: string) => {
+export const notify = async (driver: env.User, bookingId: string, user: env.User, notificationMessage: string, displayId?: string) => {
   i18n.locale = user.language
 
-  // notification
-  const message = `${driver.fullName} ${notificationMessage} ${bookingId}.`
+  // notification — the stored row keeps the ObjectId (booking link), but
+  // the human-facing message / mail subject shows the reference when the
+  // caller knows it (A NEW, W4b: a raw ObjectId in a subject is unreadable).
+  const message = `${driver.fullName} ${notificationMessage} ${displayId || bookingId}.`
   const notification = new Notification({
     user: user._id,
     message,
@@ -473,11 +508,11 @@ export const confirm = async (user: env.User, supplier: env.User, booking: env.B
   const mailOptions: SendMailOptions = {
     from: env.SMTP_FROM,
     to: user.email,
-    subject: `${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART1')} ${booking._id} ${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART2')}`,
+    subject: `${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART1')} ${booking.reference || booking._id} ${i18n.t('BOOKING_CONFIRMED_SUBJECT_PART2')}`,
     html:
       `<p>
         ${i18n.t('HELLO')}${user.fullName},<br><br>
-        ${!payLater ? `${i18n.t('BOOKING_CONFIRMED_PART1')} ${booking._id} ${i18n.t('BOOKING_CONFIRMED_PART2')}`
+        ${!payLater ? `${i18n.t('BOOKING_CONFIRMED_PART1')} ${booking.reference || booking._id} ${i18n.t('BOOKING_CONFIRMED_PART2')}`
         + '<br><br>' : ''}
         ${i18n.t('BOOKING_CONFIRMED_PART3')}${car.supplier.fullName}${i18n.t('BOOKING_CONFIRMED_PART4')}${pickupLocationName}${i18n.t('BOOKING_CONFIRMED_PART5')}`
       + `${from} ${i18n.t('BOOKING_CONFIRMED_PART6')}`
@@ -494,6 +529,7 @@ export const confirm = async (user: env.User, supplier: env.User, booking: env.B
       + `${i18n.t('BOOKING_CONFIRMED_PART9')}${car.supplier.fullName}${i18n.t('BOOKING_CONFIRMED_PART10')}${dropOffLocationName}${i18n.t('BOOKING_CONFIRMED_PART11')}`
       + `${to} ${i18n.t('BOOKING_CONFIRMED_PART12')}`
       + `<br><br>${i18n.t('BOOKING_CONFIRMED_PART13')}<br><br>${i18n.t('BOOKING_CONFIRMED_PART14')}${env.FRONTEND_HOST}<br><br>
+        ${i18n.t('BOOKING_CONFIRMED_PART15')}<a href="${env.FRONTEND_HOST}/booking-lookup">${env.FRONTEND_HOST}/booking-lookup</a><br><br>
         ${i18n.t('REGARDS')}<br>
         </p>`,
   }
@@ -859,13 +895,13 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
         const strayIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
         if (strayIntent.status === 'succeeded') {
           verifiedPaymentIntentId = strayIntent.id
-          try {
-            await stripeAPI.refunds.create(
-              { payment_intent: strayIntent.id },
-              { idempotencyKey: `refund-${strayIntent.id}-mismatch` },
-            )
-          } catch (refundError) {
-            logger.error('[booking.confirmPaymentIntent] Failed to refund payment for booking not awaiting payment', refundError)
+          // R9-30 — route through refundSucceededIntent: a dashboard
+          // full refund landing between the retrieve and this call
+          // raises charge_already_refunded, which is a successful
+          // refund (money already back), not a 500.
+          const strayRefund = await refundSucceededIntent(stripeAPI, strayIntent.id, `refund-${strayIntent.id}-mismatch`)
+          if (strayRefund !== 'refunded') {
+            logger.error('[booking.confirmPaymentIntent] Failed to refund payment for booking not awaiting payment', new Error(`refund result: ${strayRefund}`))
             res.status(500).send('Booking is not awaiting payment. Payment refund requires support review.')
             return
           }
@@ -888,13 +924,11 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
       // refunded, answered 409.
       if (expiredPaymentIntent.status === 'succeeded') {
         verifiedPaymentIntentId = expiredPaymentIntent.id
-        try {
-          await stripeAPI.refunds.create(
-            { payment_intent: expiredPaymentIntent.id },
-            { idempotencyKey: `expired-booking-${expiredPaymentIntent.id}` },
-          )
-        } catch (refundError) {
-          logger.error('[booking.confirmPaymentIntent] Failed to refund payment for expired booking', refundError)
+        // R9-30 — refundSucceededIntent treats an already-refunded
+        // charge as success (see the not-awaiting-payment branch).
+        const expiredRefund = await refundSucceededIntent(stripeAPI, expiredPaymentIntent.id, `expired-booking-${expiredPaymentIntent.id}`)
+        if (expiredRefund !== 'refunded') {
+          logger.error('[booking.confirmPaymentIntent] Failed to refund payment for expired booking', new Error(`refund result: ${expiredRefund}`))
           res.status(500).send('Booking expired. Payment refund requires support review.')
           return
         }
@@ -927,13 +961,11 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
       try {
         const unlinkedIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
         if (unlinkedIntent.status === 'succeeded') {
-          try {
-            await stripeAPI.refunds.create(
-              { payment_intent: unlinkedIntent.id },
-              { idempotencyKey: `refund-${unlinkedIntent.id}-mismatch` },
-            )
-          } catch (refundError) {
-            logger.error('[booking.confirmPaymentIntent] Failed to refund unlinked payment intent', refundError)
+          // R9-30 — refundSucceededIntent treats an already-refunded
+          // charge as success (see the not-awaiting-payment branch).
+          const unlinkedRefund = await refundSucceededIntent(stripeAPI, unlinkedIntent.id, `refund-${unlinkedIntent.id}-mismatch`)
+          if (unlinkedRefund !== 'refunded') {
+            logger.error('[booking.confirmPaymentIntent] Failed to refund unlinked payment intent', new Error(`refund result: ${unlinkedRefund}`))
             res.status(500).send('Payment intent is not linked to this booking. Payment refund requires support review.')
             return
           }
@@ -956,19 +988,17 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
       // verification mismatch must not keep the money. Refund it first and
       // return a distinct manual-review code.
       if (paymentIntent.status === 'succeeded') {
-        try {
-          await stripeAPI.refunds.create(
-            { payment_intent: paymentIntent.id },
-            { idempotencyKey: `refund-${paymentIntent.id}-mismatch` },
-          )
-          logger.error(`[booking.confirmPaymentIntent] Payment verification failed for booking ${booking._id}: expected ${snapshot.amountDueNowInPaymentCurrency} ${snapshot.paymentCurrency}, got ${paymentIntent.amount_received} ${paymentIntent.currency}; payment refunded`)
-          res.status(409).send('Payment verification failed; the payment was refunded. Support review is required.')
-          return
-        } catch (refundError) {
-          logger.error('[booking.confirmPaymentIntent] Failed to refund payment after verification mismatch', refundError)
+        // R9-30 — refundSucceededIntent treats an already-refunded
+        // charge as success (see the not-awaiting-payment branch).
+        const mismatchRefund = await refundSucceededIntent(stripeAPI, paymentIntent.id, `refund-${paymentIntent.id}-mismatch`)
+        if (mismatchRefund !== 'refunded') {
+          logger.error('[booking.confirmPaymentIntent] Failed to refund payment after verification mismatch', new Error(`refund result: ${mismatchRefund}`))
           res.status(500).send('Payment verification failed. Payment refund requires support review.')
           return
         }
+        logger.error(`[booking.confirmPaymentIntent] Payment verification failed for booking ${booking._id}: expected ${snapshot.amountDueNowInPaymentCurrency} ${snapshot.paymentCurrency}, got ${paymentIntent.amount_received} ${paymentIntent.currency}; payment refunded`)
+        res.status(409).send('Payment verification failed; the payment was refunded. Support review is required.')
+        return
       }
       res.status(400).send('Payment verification failed')
       return
@@ -1071,16 +1101,473 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
         }
         const failedIntent = await stripeAPI.paymentIntents.retrieve(verifiedPaymentIntentId)
         if (failedIntent.status === 'succeeded') {
-          await stripeAPI.refunds.create(
-            { payment_intent: verifiedPaymentIntentId },
-            { idempotencyKey: `refund-${verifiedPaymentIntentId}-mismatch` },
-          )
+          // R9-30 — refundSucceededIntent treats an already-refunded
+          // charge as success (see the not-awaiting-payment branch); a
+          // non-'refunded' result throws into the refundError catch
+          // below, exactly as a throwing create did.
+          const failedRefund = await refundSucceededIntent(stripeAPI, verifiedPaymentIntentId, `refund-${verifiedPaymentIntentId}-mismatch`)
+          if (failedRefund !== 'refunded') {
+            throw new Error(`Payment refund failed after finalisation failure (refund result: ${failedRefund})`)
+          }
           res.status(409).send('Booking finalisation failed; the payment was refunded. Support review is required.')
           return
         }
       } catch (refundError) {
         logger.error('[booking.confirmPaymentIntent] Failed to refund payment after finalisation failure', refundError)
         res.status(500).send('Booking finalisation failed. Payment refund requires support review.')
+        return
+      }
+    }
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C02 — create a Stripe PaymentIntent for the outstanding
+ * balance of a driver-owned booking, so the customer can pay the
+ * balance online instead of at the counter only.
+ *
+ * Discipline (mirrors the checkout / confirmPaymentIntent shape):
+ * - the amount is priced server-side from getContractReceivable
+ *   (rent + approved charges + VAT, minus posted rent), converted
+ *   to the snapshot payment currency at the snapshot FX rate;
+ * - an open intent for the same balance is reused (stored id on
+ *   the booking), so a double-click opens exactly one intent;
+ * - a pay-later hold whose window already passed refuses 410 —
+ *   the hold is dead and the sweeper will void it, so no intent
+ *   is opened against it.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const createPayBalanceIntent = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid booking id')
+      return
+    }
+    const booking = await Booking.findById(id)
+    if (!booking) {
+      res.sendStatus(404)
+      return
+    }
+    // Customer-facing: only the driver may pay their own balance.
+    // Staff record payments through POST /api/rental-payments.
+    if (String(booking.driver) !== req.user?._id) {
+      res.status(403).send('Forbidden: only the booking driver can pay its balance')
+      return
+    }
+    if (booking.deletedAt) {
+      res.sendStatus(404)
+      return
+    }
+    if ([bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled].includes(booking.status)) {
+      res.status(409).send('Booking is not awaiting payment')
+      return
+    }
+    if (booking.expireAt && new Date(booking.expireAt) <= new Date()) {
+      res.status(410).send('Booking hold expired; the payment can no longer be taken online')
+      return
+    }
+    const receivable = await getContractReceivable(booking)
+    if (receivable.outstandingBalance <= 0) {
+      res.status(409).send('No outstanding balance on this booking')
+      return
+    }
+    const snapshot = booking.financialSnapshot
+    const hasRealSnapshot = !!snapshot && typeof snapshot.rentalTotal === 'number'
+    if (!hasRealSnapshot) {
+      res.status(409).send('Booking has no payment snapshot; payment is at the counter only')
+      return
+    }
+    const paymentCurrency = (snapshot.paymentCurrency || snapshot.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+    const fxRate = snapshot.fxRate && snapshot.fxRate > 0
+      ? snapshot.fxRate
+      : (snapshot.amountDueNow > 0 ? snapshot.amountDueNowInPaymentCurrency / snapshot.amountDueNow : 1)
+    const amountInPaymentCurrency = Number((receivable.outstandingBalance * fxRate).toFixed(2))
+    if (amountInPaymentCurrency <= 0) {
+      res.status(409).send('No outstanding balance on this booking')
+      return
+    }
+    const expectedMinor = toMinorUnits(amountInPaymentCurrency, paymentCurrency)
+    // Idempotent re-create: an open intent for the same balance is
+    // returned as-is (its client_secret still completes the same
+    // payment); a succeeded / cancelled / mismatched one is not
+    // reused — a fresh intent is opened below.
+    if (booking.payBalancePaymentIntentId) {
+      try {
+        const existing = await stripeAPI.paymentIntents.retrieve(booking.payBalancePaymentIntentId)
+        const reusable = ['requires_payment_method', 'requires_confirmation', 'requires_action', 'processing'].includes(existing.status)
+          && existing.currency.toUpperCase() === paymentCurrency
+          && existing.amount === expectedMinor
+          && existing.metadata?.bookingId === booking._id.toString()
+        if (reusable && existing.client_secret) {
+          res.json({
+            clientSecret: existing.client_secret,
+            paymentIntentId: existing.id,
+            amount: amountInPaymentCurrency,
+            currency: paymentCurrency,
+          })
+          return
+        }
+      } catch (err) {
+        logger.error('[booking.createPayBalanceIntent] Could not retrieve stored pay-balance intent, opening a new one', err)
+      }
+    }
+    const driver = await User.findById(booking.driver)
+    if (!driver) {
+      res.status(404).send('Driver not found')
+      return
+    }
+    let customerId = booking.customerId
+    if (!customerId) {
+      const customers = await stripeAPI.customers.list({ email: driver.email })
+      const customer = customers.data[0] || await stripeAPI.customers.create({ email: driver.email, name: driver.fullName })
+      customerId = customer.id
+      booking.customerId = customer.id
+      driver.customerId = customer.id
+      await driver.save()
+    }
+    const description = bookcarsHelper.truncateString(`${env.WEBSITE_NAME} - balance for booking ${booking.reference || booking._id.toString()}`, 500)
+    const intent = await stripeAPI.paymentIntents.create({
+      amount: expectedMinor,
+      currency: paymentCurrency.toLowerCase(),
+      receipt_email: driver.email,
+      description,
+      customer: customerId,
+      metadata: { bookingId: booking._id.toString(), kind: 'pay-balance' },
+      automatic_payment_methods: { enabled: true, allow_redirects: 'never' },
+    })
+    booking.payBalancePaymentIntentId = intent.id
+    await booking.save()
+    res.json({
+      clientSecret: intent.client_secret,
+      paymentIntentId: intent.id,
+      amount: amountInPaymentCurrency,
+      currency: paymentCurrency,
+    })
+  } catch (err) {
+    logger.error(`[booking.createPayBalanceIntent] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C02 — confirm a pay-balance PaymentIntent: verify the intent
+ * against the provider (the confirmPaymentIntent discipline — a
+ * succeeded intent that disagrees with the booking is refunded,
+ * never kept), post the money to the ledger as a provider payment,
+ * and refresh the booking payment status (Pending pay-later hold
+ * -> Paid with its hold window cleared, so a hold paid online
+ * before `expireAt` does not expire; Deposit -> PaidInFull).
+ * The posted leg links to the booking invoice (the receipt) via
+ * the ledger, exactly as a staff-posted payment does.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const confirmPayBalance = async (req: Request, res: Response) => {
+  let verifiedPaymentIntentId: string | undefined
+  try {
+    const { id } = req.params
+    const { paymentIntentId } = req.body as { paymentIntentId?: string }
+    if (!mongoose.isValidObjectId(id) || typeof paymentIntentId !== 'string' || !paymentIntentId.startsWith('pi_')) {
+      res.status(400).send('Invalid payment confirmation')
+      return
+    }
+    const booking = await Booking.findById(id)
+    if (!booking) {
+      // Orphan: the money was taken for a booking that is gone —
+      // refund a succeeded intent before answering (same shape as
+      // confirmPaymentIntent).
+      const orphanIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+      if (orphanIntent.status === 'succeeded' && orphanIntent.metadata.bookingId === id) {
+        verifiedPaymentIntentId = orphanIntent.id
+        const orphanRefund = await refundSucceededIntent(stripeAPI, orphanIntent.id, `orphan-pay-balance-${orphanIntent.id}`)
+        if (orphanRefund === 'refunded') {
+          res.status(410).send('Booking expired; the payment was refunded')
+          return
+        }
+        res.status(500).send('Booking expired. Payment refund requires support review.')
+        return
+      }
+      res.sendStatus(404)
+      return
+    }
+    if (String(booking.driver) !== req.user?._id) {
+      res.status(403).send('Forbidden: only the booking driver can pay its balance')
+      return
+    }
+    if (booking.deletedAt) {
+      res.sendStatus(404)
+      return
+    }
+    // Replay-safe: the same intent already posted (a retried
+    // confirm after a dropped response) answers 200 with the
+    // posted leg instead of posting twice.
+    const alreadyPosted = await RentalPayment.findOne({
+      booking: booking._id,
+      providerReference: paymentIntentId,
+      status: bookcarsTypes.RentalPaymentStatus.Posted,
+    }).lean()
+    if (alreadyPosted) {
+      const refresh = await refreshBookingPaymentStatus(booking._id)
+      res.json({ payment: alreadyPosted, statusRefresh: refresh })
+      return
+    }
+    if (booking.expireAt && new Date(booking.expireAt) <= new Date()) {
+      const expiredIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+      if (expiredIntent.status === 'succeeded') {
+        verifiedPaymentIntentId = expiredIntent.id
+        await stripeAPI.refunds.create(
+          { payment_intent: expiredIntent.id },
+          { idempotencyKey: `expired-pay-balance-${expiredIntent.id}` },
+        )
+        res.status(410).send('Booking hold expired; the payment was refunded')
+        return
+      }
+      res.status(410).send('Booking hold expired; the payment can no longer be taken online')
+      return
+    }
+    const snapshot = booking.financialSnapshot
+    const hasRealSnapshot = !!snapshot && typeof snapshot.rentalTotal === 'number'
+    if (!hasRealSnapshot || booking.payBalancePaymentIntentId !== paymentIntentId) {
+      // Unlinked intent: a succeeded one took money that is not
+      // this booking’s pay-balance intent — refund it before
+      // the 409 (confirmPaymentIntent discipline).
+      try {
+        const unlinkedIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+        if (unlinkedIntent.status === 'succeeded') {
+          try {
+            await stripeAPI.refunds.create(
+              { payment_intent: unlinkedIntent.id },
+              { idempotencyKey: `refund-${unlinkedIntent.id}-pay-balance-mismatch` },
+            )
+          } catch (refundError) {
+            logger.error('[booking.confirmPayBalance] Failed to refund unlinked payment intent', refundError)
+            res.status(500).send('Payment intent is not linked to this booking. Payment refund requires support review.')
+            return
+          }
+          res.status(409).send('Payment intent is not linked to this booking; the payment was refunded. Support review is required.')
+          return
+        }
+      } catch (err) {
+        logger.error(`[booking.confirmPayBalance] Could not retrieve unlinked payment intent ${paymentIntentId}`, err)
+      }
+      res.status(409).send('Payment intent is not linked to this booking')
+      return
+    }
+    const receivable = await getContractReceivable(booking)
+    if (receivable.outstandingBalance <= 0) {
+      res.status(409).send('No outstanding balance on this booking')
+      return
+    }
+    const paymentCurrency = (snapshot.paymentCurrency || snapshot.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+    const fxRate = snapshot.fxRate && snapshot.fxRate > 0
+      ? snapshot.fxRate
+      : (snapshot.amountDueNow > 0 ? snapshot.amountDueNowInPaymentCurrency / snapshot.amountDueNow : 1)
+    const amountInPaymentCurrency = Number((receivable.outstandingBalance * fxRate).toFixed(2))
+    const paymentIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (paymentIntent.status !== 'succeeded'
+      || paymentIntent.metadata.bookingId !== booking._id.toString()
+      || paymentIntent.metadata.kind !== 'pay-balance'
+      || paymentIntent.currency.toUpperCase() !== paymentCurrency
+      || paymentIntent.amount_received !== toMinorUnits(amountInPaymentCurrency, paymentCurrency)) {
+      // A succeeded intent that disagrees with the booking is
+      // refunded, never kept (confirmPaymentIntent discipline).
+      if (paymentIntent.status === 'succeeded') {
+        try {
+          await stripeAPI.refunds.create(
+            { payment_intent: paymentIntent.id },
+            { idempotencyKey: `refund-${paymentIntent.id}-pay-balance-mismatch` },
+          )
+          logger.error(`[booking.confirmPayBalance] Payment verification failed for booking ${booking._id}: expected ${amountInPaymentCurrency} ${paymentCurrency}, got ${paymentIntent.amount_received} ${paymentIntent.currency}; payment refunded`)
+          res.status(409).send('Payment verification failed; the payment was refunded. Support review is required.')
+          return
+        } catch (refundError) {
+          logger.error('[booking.confirmPayBalance] Failed to refund payment after verification mismatch', refundError)
+          res.status(500).send('Payment verification failed. Payment refund requires support review.')
+          return
+        }
+      }
+      res.status(400).send('Payment verification failed')
+      return
+    }
+    verifiedPaymentIntentId = paymentIntent.id
+    // R8-01 (D1) — the refund-state gate, shared with the checkout
+    // confirm path: a dashboard refund while the intent was open
+    // must never post into a paid booking.
+    let refundState: ChargeRefundState
+    try {
+      refundState = await getChargeRefundState(stripeAPI, paymentIntent)
+    } catch (err) {
+      logger.error('[booking.confirmPayBalance] Failed to read charge refund state', err)
+      res.status(503).send('Payment provider unavailable; support review is required')
+      return
+    }
+    if (refundState === 'full') {
+      res.status(409).send('Payment was already refunded; the balance was not paid. Support review is required.')
+      return
+    }
+    if (refundState === 'partial') {
+      const remainder = await refundSucceededIntent(stripeAPI, paymentIntent.id)
+      if (remainder === 'refunded') {
+        res.status(409).send('Payment was partially refunded; the remaining balance was refunded. Support review is required.')
+        return
+      }
+      if (remainder === 'failed') {
+        res.status(500).send('Payment was partially refunded. Payment refund requires support review.')
+        return
+      }
+      res.status(409).send('Payment was partially refunded; the remaining balance refund requires support review.')
+      return
+    }
+    // Post the money: the rent leg first (capped by the remaining
+    // rent allowance); a remainder is an approved charge the
+    // customer is settling, posted as Charge when the Charge cap
+    // allows it. A remainder that fits neither cap cannot be
+    // posted honestly — refund the intent instead of keeping money
+    // the ledger cannot record.
+    const baseCurrency = receivable.currency.toUpperCase()
+    const rentRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Rent)).remaining
+    const rentLeg = Math.min(receivable.outstandingBalance, rentRemaining)
+    const chargeLeg = Number((receivable.outstandingBalance - rentLeg).toFixed(2))
+    if (chargeLeg > 0) {
+      const chargeRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge)).remaining
+      if (chargeLeg > chargeRemaining) {
+        const unpostable = await refundSucceededIntent(stripeAPI, paymentIntent.id)
+        if (unpostable === 'refunded') {
+          res.status(409).send('Balance includes charges that must be settled at the counter; the payment was refunded. Support review is required.')
+          return
+        }
+        res.status(500).send('Balance includes charges that must be settled at the counter. Payment refund requires support review.')
+        return
+      }
+    }
+    // Settled legs mirror the checkout finalisation split (R6-25):
+    // a lone leg takes the FULL provider total, so no cent is lost
+    // to rounding; two legs split it with the remainder on Charge.
+    const settledRentAmount = rentLeg > 0
+      ? (chargeLeg > 0 ? Number((rentLeg * fxRate).toFixed(2)) : amountInPaymentCurrency)
+      : 0
+    const settledChargeAmount = chargeLeg > 0
+      ? Number((amountInPaymentCurrency - settledRentAmount).toFixed(2))
+      : 0
+    const posted: unknown[] = []
+    try {
+      if (rentLeg > 0) {
+        posted.push(await postProviderPayment({
+          bookingId: booking._id.toString(),
+          date: new Date(),
+          amount: rentLeg,
+          currency: baseCurrency,
+          provider: 'stripe',
+          providerReference: paymentIntent.id,
+          actorId: booking.driver?.toString(),
+          note: 'Online balance payment',
+          idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-rent`,
+          purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+          settledAmount: settledRentAmount,
+          settledCurrency: paymentCurrency,
+          fxRate,
+          fxSource: snapshot.fxSource,
+          fxAt: snapshot.fxAt,
+        }))
+      }
+      if (chargeLeg > 0) {
+        posted.push(await postProviderPayment({
+          bookingId: booking._id.toString(),
+          date: new Date(),
+          amount: chargeLeg,
+          currency: baseCurrency,
+          provider: 'stripe',
+          providerReference: paymentIntent.id,
+          actorId: booking.driver?.toString(),
+          note: 'Online balance payment (approved charge)',
+          idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-charge`,
+          purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+          settledAmount: settledChargeAmount,
+          settledCurrency: paymentCurrency,
+          fxRate,
+          fxSource: snapshot.fxSource,
+          fxAt: snapshot.fxAt,
+        }))
+      }
+    } catch (postErr) {
+      // The provider took the money but the ledger refused it:
+      // refund first, then answer (never a bare 400 with the
+      // money kept).
+      logger.error('[booking.confirmPayBalance] Ledger refused the online balance payment', postErr)
+      const postRefund = await refundSucceededIntent(stripeAPI, paymentIntent.id)
+      if (postRefund === 'refunded') {
+        res.status(409).send('Payment could not be recorded; the payment was refunded. Support review is required.')
+        return
+      }
+      res.status(500).send('Payment could not be recorded. Payment refund requires support review.')
+      return
+    }
+    // The booking status follows the ledger (Pending -> Paid with
+    // the hold window cleared, Deposit -> PaidInFull). A conflict
+    // here answers 409 with the posted payment flagged for
+    // reversal (R10-A02 (b) precedent) — the money movement is
+    // real and stays on the ledger, the booking stays unconfirmed.
+    const statusRefresh = await refreshBookingPaymentStatus(booking._id)
+    if (statusRefresh.conflict) {
+      res.status(409).json({ payments: posted, statusRefresh, reversalRequired: true })
+      return
+    }
+    res.json({ payments: posted, statusRefresh })
+  } catch (err) {
+    if (err instanceof BookingConflictError) {
+      if (verifiedPaymentIntentId) {
+        try {
+          const conflictRefund = await refundSucceededIntent(stripeAPI, verifiedPaymentIntentId, `booking-conflict-${verifiedPaymentIntentId}`)
+          if (conflictRefund !== 'refunded') {
+            throw new Error('Payment refund failed after booking conflict')
+          }
+        } catch (refundError) {
+          logger.error('[booking.confirmPayBalance] Failed to refund payment after booking conflict', refundError)
+          res.status(500).send('Booking unavailable. Payment refund requires support review.')
+          return
+        }
+      }
+      res.status(409).send(err.message)
+      return
+    }
+    logger.error(`[booking.confirmPayBalance] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
+    // Finalisation can throw after the provider payment succeeded:
+    // if the booking did post despite the throw, report success;
+    // otherwise refund the succeeded intent first.
+    if (verifiedPaymentIntentId) {
+      try {
+        const paidPayment = await RentalPayment.findOne({
+          providerReference: verifiedPaymentIntentId,
+          status: bookcarsTypes.RentalPaymentStatus.Posted,
+        })
+        if (paidPayment) {
+          const refresh = await refreshBookingPaymentStatus(paidPayment.booking)
+          res.json({ payments: [paidPayment], statusRefresh: refresh })
+          return
+        }
+        const failedIntent = await stripeAPI.paymentIntents.retrieve(verifiedPaymentIntentId)
+        if (failedIntent.status === 'succeeded') {
+          await stripeAPI.refunds.create(
+            { payment_intent: verifiedPaymentIntentId },
+            { idempotencyKey: `refund-${verifiedPaymentIntentId}-pay-balance-mismatch` },
+          )
+          res.status(409).send('Booking payment failed; the payment was refunded. Support review is required.')
+          return
+        }
+      } catch (refundError) {
+        logger.error('[booking.confirmPayBalance] Failed to refund payment after finalisation failure', refundError)
+        res.status(500).send('Booking payment failed. Payment refund requires support review.')
         return
       }
     }
@@ -1183,6 +1670,12 @@ export const checkout = async (req: Request, res: Response) => {
     const todayStart = casablancaTodayStart()
     if (fromDate < todayStart) {
       res.status(400).send('CHECKOUT_PAST_FROM: The pickup date cannot be in the past.')
+      return
+    }
+    // R10-C06 — same server-side enforcement as admin create.
+    const checkoutWindowError = await validateBookingWindow(fromDate, toDate)
+    if (checkoutWindowError) {
+      res.status(400).send(checkoutWindowError)
       return
     }
     const carLocationIds = (carObj.locations || []).map((locationId: mongoose.Types.ObjectId | string) => locationId.toString())
@@ -1359,6 +1852,16 @@ export const checkout = async (req: Request, res: Response) => {
       }
     )
     const expectedBasePriceInBaseCurrency = await bookcarsHelper.convertPrice(expectedBasePrice, env.BASE_CURRENCY, env.BASE_CURRENCY)
+    // R10-C11 — flat one-way fee (server-authoritative): a
+    // different drop-off from pickup charges the agency's
+    // configured fee, folded into the rental total so price /
+    // snapshot / amountDueNow agree. No fee when the agency has
+    // not configured one.
+    const returnSettings = await AgencyReturnSettings.findOne({ supplier: supplier._id }).select('oneWayFee').lean()
+    const oneWayFeeAmount = body.booking.pickupLocation.toString() !== body.booking.dropOffLocation.toString()
+      ? Number(returnSettings?.oneWayFee || 0)
+      : 0
+    const rentalTotalInBaseCurrency = Number((expectedBasePriceInBaseCurrency + oneWayFeeAmount).toFixed(2))
 
     const depositAmount = Number((Number(carObj.deposit || 0) * (1 + (supplier.priceChangeRate || 0) / 100)).toFixed(2))
     if (paymentMode === bookcarsTypes.CheckoutPaymentMode.Deposit && depositAmount <= 0) {
@@ -1367,8 +1870,8 @@ export const checkout = async (req: Request, res: Response) => {
     }
     const amountDueNow = paymentMode === bookcarsTypes.CheckoutPaymentMode.PayLater ? 0
       : paymentMode === bookcarsTypes.CheckoutPaymentMode.Deposit ? depositAmount
-        : paymentMode === bookcarsTypes.CheckoutPaymentMode.Full ? Number((expectedBasePriceInBaseCurrency + depositAmount).toFixed(2))
-          : expectedBasePriceInBaseCurrency
+        : paymentMode === bookcarsTypes.CheckoutPaymentMode.Full ? Number((rentalTotalInBaseCurrency + depositAmount).toFixed(2))
+          : rentalTotalInBaseCurrency
     if (paymentMode !== bookcarsTypes.CheckoutPaymentMode.PayLater && amountDueNow <= 0) {
       res.status(400).send('The selected checkout amount must be greater than zero')
       return
@@ -1401,7 +1904,8 @@ export const checkout = async (req: Request, res: Response) => {
       baseCurrency: env.BASE_CURRENCY,
       paymentCurrency,
       mode: paymentMode,
-      rentalTotal: expectedBasePriceInBaseCurrency,
+      rentalTotal: rentalTotalInBaseCurrency,
+      oneWayFee: oneWayFeeAmount,
       depositAmount,
       amountDueNow,
       amountDueNowInPaymentCurrency,
@@ -1452,7 +1956,8 @@ export const checkout = async (req: Request, res: Response) => {
       fullInsurance: !!body.booking.fullInsurance,
       additionalDriver: !!body.booking.additionalDriver,
       _additionalDriver: additionalDriverId,
-      price: expectedBasePriceInBaseCurrency,
+      price: rentalTotalInBaseCurrency,
+      oneWayFee: oneWayFeeAmount,
       isDeposit: paymentMode === bookcarsTypes.CheckoutPaymentMode.Deposit,
       isPayedInFull: paymentMode === bookcarsTypes.CheckoutPaymentMode.Full,
       financialSnapshot,
@@ -1473,7 +1978,11 @@ export const checkout = async (req: Request, res: Response) => {
       // GH-15 / R3-04 — the reference is allocated inside
       // saveBookingWithAvailability, after its internal re-check, so a
       // refused checkout burns no number (a save-time failure still can).
-      await saveBookingWithAvailability(booking, { skipCarLock: true })
+      // A NEW (W4b) — the paid-mode placeholder is a Void row the
+      // provider-error path deletes, so it must not allocate a reference
+      // number yet (finalizePaidCheckoutBooking allocates). Pay-later
+      // bookings are real Pending holds and keep allocating at creation.
+      await saveBookingWithAvailability(booking, { skipCarLock: true, deferReference: !isPayLater })
     })
     bookingSaved = true
 
@@ -1556,6 +2065,11 @@ export const checkout = async (req: Request, res: Response) => {
         await Booking.deleteOne({ _id: booking._id, status: bookcarsTypes.BookingStatus.Void }).catch((deleteError) => {
           logger.error('[booking.checkout] Could not release unpaid temporary booking', deleteError)
         })
+        // A NEW (W4b) — mark the provider failure so the outer catch
+        // answers a named 502 instead of a bare 'Internal Error: '.
+        if (providerError && typeof providerError === 'object') {
+          (providerError as { paymentProviderFailure?: boolean }).paymentProviderFailure = true
+        }
         throw providerError
       }
     }
@@ -1663,8 +2177,17 @@ export const checkout = async (req: Request, res: Response) => {
         }
       }
     }
-    logger.error(`[booking.checkout] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
-    res.status(400).send(i18n.t('ERROR'))
+    // A NEW (W4b) — a non-conflict checkout failure used to surface
+    // the bare 'Internal Error: ' while the real reason went only to the
+    // server log. A provider failure is a 502 (nothing was taken); any
+    // other failure is a named 400. Neither leaks internals.
+    if ((err as { paymentProviderFailure?: boolean })?.paymentProviderFailure) {
+      logger.error(`[booking.checkout] ${i18n.t('CHECKOUT_PROVIDER_ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
+      res.status(502).send(i18n.t('CHECKOUT_PROVIDER_ERROR'))
+      return
+    }
+    logger.error(`[booking.checkout] ${i18n.t('CHECKOUT_FAILED')}`, err instanceof Error ? err.message : 'Unknown error')
+    res.status(400).send(i18n.t('CHECKOUT_FAILED'))
   }
 }
 
@@ -1684,7 +2207,7 @@ const notifyDriver = async (booking: env.Booking) => {
 
   i18n.locale = driver.language
 
-  const message = `${i18n.t('BOOKING_UPDATED_NOTIFICATION_PART1')} ${booking._id} ${i18n.t('BOOKING_UPDATED_NOTIFICATION_PART2')}`
+  const message = `${i18n.t('BOOKING_UPDATED_NOTIFICATION_PART1')} ${booking.reference || booking._id} ${i18n.t('BOOKING_UPDATED_NOTIFICATION_PART2')}`
   const notification = new Notification({
     user: driver._id,
     message,
@@ -2895,6 +3418,127 @@ export const lookupGuestBooking = async (req: Request, res: Response) => {
 }
 
 /**
+ * Recompute a car's rating aggregate from real ratings only (PS-03, D4).
+ * The average is rounded to 2 decimals; a car with no ratings has no
+ * aggregate (rating null, ratingCount 0) and the frontend shows nothing.
+ */
+const recomputeCarRating = async (carId: mongoose.Types.ObjectId | string) => {
+  const rows = await Rating.aggregate<{ count: number, total: number }>([
+    { $match: { car: new mongoose.Types.ObjectId(String(carId)) } },
+    { $group: { _id: null, count: { $sum: 1 }, total: { $sum: '$stars' } } },
+  ])
+  const ratingCount = rows[0]?.count || 0
+  const rating = ratingCount > 0 ? Math.round((rows[0].total / ratingCount) * 100) / 100 : null
+  await Car.updateOne({ _id: carId }, { $set: { rating, ratingCount } })
+  return { rating, ratingCount }
+}
+
+/**
+ * PS-03 (D4) — submit one rating for a completed booking. Identity is
+ * the checkout session token (the same check getBooking uses) OR the
+ * booking reference + driver email (the same check lookupGuestBooking
+ * uses): a wrong reference/email answers 404, never an oracle. Only a
+ * rental whose return date has passed and which was not cancelled or
+ * voided can be rated; a second rating for the same booking is a 409.
+ */
+export const submitRating = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    const { stars, comment, sessionId, reference, email } = (req.body || {}) as {
+      stars?: unknown, comment?: unknown, sessionId?: string, reference?: string, email?: string
+    }
+    if (!Number.isInteger(stars) || (stars as number) < 1 || (stars as number) > 5) {
+      res.status(400).send('Stars must be an integer from 1 to 5')
+      return
+    }
+    if (comment !== undefined && (typeof comment !== 'string' || comment.length > 1000)) {
+      res.status(400).send('Comment must be at most 1000 characters')
+      return
+    }
+    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').lean()
+    if (!booking || booking.deletedAt) {
+      res.status(404).send('Booking not found')
+      return
+    }
+    const sessionOk = !!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)
+    const referenceOk = !!reference && !!email && !!booking.reference
+      && String(reference).trim() === booking.reference
+      && (booking.driver as env.UserInfo)?.email?.toLowerCase() === String(email).trim().toLowerCase()
+    if (!sessionOk && !referenceOk) {
+      res.status(404).send('No booking found for this reference and email')
+      return
+    }
+    if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
+      res.status(409).send('This booking cannot be rated')
+      return
+    }
+    if (new Date(booking.to).getTime() > Date.now()) {
+      res.status(409).send('This booking cannot be rated yet')
+      return
+    }
+    const existing = await Rating.findOne({ booking: booking._id }).lean()
+    if (existing) {
+      res.status(409).send('This booking has already been rated')
+      return
+    }
+    const rating = new Rating({
+      booking: booking._id,
+      car: booking.car,
+      driver: (booking.driver as env.UserInfo)?._id,
+      stars: stars as number,
+      comment: typeof comment === 'string' && comment.trim() ? comment.trim() : undefined,
+    })
+    await rating.save()
+    const aggregate = await recomputeCarRating(booking.car)
+    res.status(201).json({ stars: rating.stars, comment: rating.comment || null, rating: aggregate.rating, ratingCount: aggregate.ratingCount })
+  } catch (err) {
+    // Unique-index race: a second concurrent submit for the same
+    // booking is a 409, not a 500.
+    if ((err as { code?: number })?.code === 11000) {
+      res.status(409).send('This booking has already been rated')
+      return
+    }
+    logger.error('[booking.submitRating]', err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * PS-03 (D4) — read the rating left for a booking, if any. Same
+ * identity checks as submitRating; a booking with no rating answers 404.
+ */
+export const getRating = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    const sessionId = req.query.sessionId as string | undefined
+    const reference = req.query.reference as string | undefined
+    const email = req.query.email as string | undefined
+    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').lean()
+    if (!booking || booking.deletedAt) {
+      res.status(404).send('Booking not found')
+      return
+    }
+    const sessionOk = !!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)
+    const referenceOk = !!reference && !!email && !!booking.reference
+      && String(reference).trim() === booking.reference
+      && (booking.driver as env.UserInfo)?.email?.toLowerCase() === String(email).trim().toLowerCase()
+    if (!sessionOk && !referenceOk) {
+      res.status(404).send('No booking found for this reference and email')
+      return
+    }
+    const rating = await Rating.findOne({ booking: booking._id }).lean()
+    if (!rating) {
+      res.status(404).send('No rating for this booking')
+      return
+    }
+    res.json({ stars: rating.stars, comment: rating.comment || null, createdAt: rating.createdAt })
+  } catch (err) {
+    logger.error('[booking.getRating]', err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
  * Get Bookings.
  *
  * @export
@@ -3353,13 +3997,13 @@ export const cancelBooking = async (req: Request, res: Response) => {
         return
       }
       i18n.locale = supplier.language
-      await notify(booking.driver, booking._id.toString(), supplier, i18n.t('CANCEL_BOOKING_NOTIFICATION'))
+      await notify(booking.driver, booking._id.toString(), supplier, i18n.t('CANCEL_BOOKING_NOTIFICATION'), booking.reference || booking._id.toString())
 
       // Notify admin
       const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
       if (admin) {
         i18n.locale = admin.language
-        await notify(booking.driver, booking._id.toString(), admin, i18n.t('CANCEL_BOOKING_NOTIFICATION'))
+        await notify(booking.driver, booking._id.toString(), admin, i18n.t('CANCEL_BOOKING_NOTIFICATION'), booking.reference || booking._id.toString())
       }
 
       res.sendStatus(200)
@@ -3407,7 +4051,7 @@ const isValidCancelReason = (reason: unknown): reason is string =>
   typeof reason === 'string' && reason.trim().length >= 3 && reason.trim().length <= 1000
 
 const isValidRefundDecision = (decision: unknown): decision is bookcarsTypes.CancelRefundDecision =>
-  decision === 'full' || decision === 'none' || decision === 'manual'
+  decision === 'full' || decision === 'none' || decision === 'manual' || decision === 'partial'
 
 /**
  * Wave 2.3 — the refund plan, computed and shown BEFORE a staff cancel
@@ -3508,6 +4152,7 @@ const executeStaffCancel = async (
   actorId: string,
   reason: string,
   refundDecision: bookcarsTypes.CancelRefundDecision,
+  partial?: { amount: number, reason: string },
 ): Promise<StaffCancelResult> => {
   // Guards — every refusal happens before any money moves.
   if (booking.deletedAt) {
@@ -3539,6 +4184,33 @@ const executeStaffCancel = async (
   const { plan, posted } = await computeRefundPlan(booking)
   const rentPaid = plan.rentPaid
   const depositPaid = plan.depositPaid
+  // R10-C13 — a partial refund reverses whole posted legs
+  // oldest-first (the same order as the `full` loop): the amount
+  // must equal a prefix sum of the posted legs, and the legs it
+  // covers are exactly that prefix. Anything else is refused
+  // with the achievable whole-leg amounts.
+  const partialAmount = refundDecision === 'partial' ? Number(partial?.amount || 0) : 0
+  const partialReason = refundDecision === 'partial' ? (partial?.reason || '') : ''
+  let partialLegs: env.RentalPayment[] = []
+  if (refundDecision === 'partial') {
+    if (!Number.isFinite(partialAmount) || partialAmount <= 0 || partialAmount > plan.totalRefund) {
+      return { ok: false, status: 400, message: `CANCEL_PARTIAL_REFUND_AMOUNT: A partial refund must be greater than 0 and at most the refundable total (${plan.totalRefund} ${plan.currency}).` }
+    }
+    const round2 = (n: number) => Number(n.toFixed(2))
+    let running = 0
+    const prefixSums: number[] = []
+    for (const payment of posted) {
+      running = round2(running + Number(payment.amount || 0))
+      prefixSums.push(running)
+      partialLegs.push(payment)
+      if (running === round2(partialAmount)) {
+        break
+      }
+    }
+    if (running !== round2(partialAmount)) {
+      return { ok: false, status: 400, message: `PARTIAL_REFUND_LEGS: A partial refund reverses whole posted payments, oldest first; ${partialAmount} ${plan.currency} is not a whole-leg total. Achievable amounts: ${prefixSums.join(', ')} ${plan.currency}.` }
+    }
+  }
   const requestedBy = booking.cancelRequestBy
   const requestedAt = booking.cancelRequestAt
 
@@ -3549,9 +4221,14 @@ const executeStaffCancel = async (
   // refuses the same way. The gate applies to `full` and `manual`:
   // both put the posted total at stake (manual refunds it later, in
   // the provider dashboard). `none` keeps everything, so no gate.
-  if (refundDecision !== 'none' && plan.approvalRequired) {
+  // R10-C13 — the gate is measured on the amount actually at
+  // stake: the partial amount for a partial refund, the full
+  // total otherwise.
+  const gateAmount = refundDecision === 'partial' ? partialAmount : plan.totalRefund
+  const gateRequired = refundDecision === 'partial' ? approvalRequiredFor(gateAmount) : plan.approvalRequired
+  if (refundDecision !== 'none' && gateRequired) {
     const gate = await findLatestApproval(booking.supplier, 'booking-cancel', booking._id.toString())
-    const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= plan.totalRefund
+    const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= gateAmount
     if (!approved) {
       // R6-19 — an Approved-but-insufficient approval also opens a
       // top-up request (for the full current refund): the old code
@@ -3566,32 +4243,39 @@ const executeStaffCancel = async (
           supplier: booking.supplier,
           subjectType: 'booking-cancel',
           subject: booking._id.toString(),
-          amount: plan.totalRefund,
+          amount: gateAmount,
           currency: plan.currency,
           requestedBy: new mongoose.Types.ObjectId(actorId),
           reason: insufficient
-            ? `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${plan.totalRefund} ${plan.currency} (${refundDecision}) — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${plan.totalRefund - (gate.amount || 0)} ${plan.currency}`
-            : `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${plan.totalRefund} ${plan.currency} (${refundDecision})`,
+            ? `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${gateAmount} ${plan.currency} (${refundDecision}) — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${gateAmount - (gate.amount || 0)} ${plan.currency}`
+            : `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${gateAmount} ${plan.currency} (${refundDecision})`,
         })
       }
       if (gate?.status === bookcarsTypes.ApprovalDecision.Rejected) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REJECTED: The refund of ${plan.totalRefund} ${plan.currency} was rejected in approvals. It cannot be refunded through this cancel; change the refund decision or ask for a new approval.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REJECTED: The refund of ${gateAmount} ${plan.currency} was rejected in approvals. It cannot be refunded through this cancel; change the refund decision or ask for a new approval.` }
       }
       if (gate?.status === bookcarsTypes.ApprovalDecision.Pending) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_PENDING: A refund of ${plan.totalRefund} ${plan.currency} needs approval by the agency manager/owner first; the approval request is still pending.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_PENDING: A refund of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; the approval request is still pending.` }
       }
       if (insufficient) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: This booking was approved for ${gate.amount || 0} ${plan.currency} but the refund is ${plan.totalRefund} ${plan.currency} — a top-up approval request for ${plan.totalRefund} ${plan.currency} has been opened.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: This booking was approved for ${gate.amount || 0} ${plan.currency} but the refund is ${gateAmount} ${plan.currency} — a top-up approval request for ${gateAmount} ${plan.currency} has been opened.` }
       }
-      return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: A refund of ${plan.totalRefund} ${plan.currency} needs approval by the agency manager/owner first; an approval request has been opened.` }
+      return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: A refund of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; an approval request has been opened.` }
     }
   }
 
   // Wave 2.3 — a cash refund needs an open Cash session to hand the
   // money back through: with none open the whole cancel is refused,
   // so no refund is half-executed.
-  if (refundDecision === 'full'
-    && plan.byMethod.some((split) => split.method === bookcarsTypes.RentalPaymentMethod.Cash && split.amount > 0)
+  // R10-C13 — the cash-session gate covers `full` and `partial`,
+  // and only the legs actually reversed (Charge-purpose credits
+  // never enter a drawer, so they never demand a session).
+  const legsToReverse = refundDecision === 'partial' ? partialLegs : refundDecision === 'full' ? posted : []
+  const cashToRefund = legsToReverse
+    .filter((leg) => leg.purpose !== bookcarsTypes.RentalPaymentPurpose.Charge && leg.method === bookcarsTypes.RentalPaymentMethod.Cash)
+    .reduce((sum, leg) => sum + Number(leg.amount || 0), 0)
+  if ((refundDecision === 'full' || refundDecision === 'partial')
+    && cashToRefund > 0
     && !plan.cashSessionOpen) {
     return { ok: false, status: 409, message: 'CANCEL_NO_CASH_SESSION: This cancellation refunds cash payments, but no cash session is open. Open a cash session first, then cancel.' }
   }
@@ -3661,8 +4345,8 @@ const executeStaffCancel = async (
   // Wave 2.3 — the reversal ids of wire payments, for the pending
   // check below (a wire reversal with no Bank session movement).
   const reversedWireReversalIds: mongoose.Types.ObjectId[] = []
-  if (refundDecision === 'full') {
-    for (const payment of posted) {
+  if (refundDecision === 'full' || refundDecision === 'partial') {
+    for (const payment of legsToReverse) {
       try {
         const reversal = await reverseRentalPayment({
           paymentId: payment._id,
@@ -3748,6 +4432,7 @@ const executeStaffCancel = async (
     cancelledBy: new mongoose.Types.ObjectId(actorId),
     cancelledAt: new Date(),
     refundDecision,
+    ...(refundDecision === 'partial' ? { partialRefundAmount: partialAmount, partialRefundReason: partialReason } : {}),
     refundStatus,
     rentPaid: rentPaidTotal,
     depositPaid: depositPaidTotal,
@@ -3803,7 +4488,7 @@ const executeStaffCancel = async (
 export const cancelBookingStaff = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    const { reason, refundDecision } = req.body as bookcarsTypes.CancelBookingPayload
+    const { reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.CancelBookingPayload
     if (!mongoose.isValidObjectId(id)) {
       res.status(400).send('Invalid booking')
       return
@@ -3813,8 +4498,18 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
       return
     }
     if (!isValidRefundDecision(refundDecision)) {
-      res.status(400).send('CANCEL_REFUND_DECISION: The refund decision is required: full (refund everything collected), none (keep the money collected), or manual (refund later in the provider dashboard). No partial refund is executed here.')
+      res.status(400).send('CANCEL_REFUND_DECISION: The refund decision is required: full (refund everything collected), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
       return
+    }
+    if (refundDecision === 'partial') {
+      if (typeof partialRefundAmount !== 'number' || !Number.isFinite(partialRefundAmount) || partialRefundAmount <= 0) {
+        res.status(400).send('CANCEL_PARTIAL_REFUND_AMOUNT: A partial refund requires an amount greater than 0.')
+        return
+      }
+      if (!isValidCancelReason(partialRefundReason)) {
+        res.status(400).send('CANCEL_PARTIAL_REFUND_REASON: A partial refund requires a reason of 3 to 1000 characters.')
+        return
+      }
     }
     const booking = await Booking.findById(id)
     if (!booking) {
@@ -3826,7 +4521,7 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
       res.status(scope.status).send(scope.message)
       return
     }
-    const result = await executeStaffCancel(booking, scope.sessionUser._id.toString(), reason, refundDecision)
+    const result = await executeStaffCancel(booking, scope.sessionUser._id.toString(), reason, refundDecision, refundDecision === 'partial' ? { amount: partialRefundAmount!, reason: partialRefundReason! } : undefined)
     if (!result.ok) {
       res.status(result.status).send(result.message)
       return
@@ -3835,6 +4530,7 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
       booking: await populateBookingForDetail(booking._id),
       refund: {
         decision: refundDecision,
+        ...(refundDecision === 'partial' ? { partialRefundAmount: booking.cancellationRecord?.partialRefundAmount, partialRefundReason: booking.cancellationRecord?.partialRefundReason } : {}),
         status: result.refundStatus,
         rentPaid: booking.cancellationRecord?.rentPaid,
         depositPaid: booking.cancellationRecord?.depositPaid,
@@ -3944,7 +4640,7 @@ export const getCancelRequests = async (req: Request, res: Response) => {
 export const decideCancelRequest = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    const { decision, reason, refundDecision } = req.body as bookcarsTypes.DecideCancelRequestPayload
+    const { decision, reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.DecideCancelRequestPayload
     if (!mongoose.isValidObjectId(id)) {
       res.status(400).send('Invalid booking')
       return
@@ -3958,8 +4654,18 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       return
     }
     if (decision === 'approve' && !isValidRefundDecision(refundDecision)) {
-      res.status(400).send('CANCEL_REFUND_DECISION: Approving a cancel request requires a refund decision: full (refund everything collected), none (keep the money collected), or manual (refund later in the provider dashboard). No partial refund is executed here.')
+      res.status(400).send('CANCEL_REFUND_DECISION: Approving a cancel request requires a refund decision: full (refund everything collected), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
       return
+    }
+    if (decision === 'approve' && refundDecision === 'partial') {
+      if (typeof partialRefundAmount !== 'number' || !Number.isFinite(partialRefundAmount) || partialRefundAmount <= 0) {
+        res.status(400).send('CANCEL_PARTIAL_REFUND_AMOUNT: A partial refund requires an amount greater than 0.')
+        return
+      }
+      if (!isValidCancelReason(partialRefundReason)) {
+        res.status(400).send('CANCEL_PARTIAL_REFUND_REASON: A partial refund requires a reason of 3 to 1000 characters.')
+        return
+      }
     }
     const booking = await Booking.findById(id)
     if (!booking) {
@@ -3983,7 +4689,7 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       res.json(booking)
       return
     }
-    const result = await executeStaffCancel(booking, scope.sessionUser._id.toString(), reason, refundDecision!)
+    const result = await executeStaffCancel(booking, scope.sessionUser._id.toString(), reason, refundDecision!, refundDecision === 'partial' ? { amount: partialRefundAmount!, reason: partialRefundReason! } : undefined)
     if (!result.ok) {
       res.status(result.status).send(result.message)
       return
@@ -3992,6 +4698,7 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       booking: await populateBookingForDetail(booking._id),
       refund: {
         decision: refundDecision,
+        ...(refundDecision === 'partial' ? { partialRefundAmount: booking.cancellationRecord?.partialRefundAmount, partialRefundReason: booking.cancellationRecord?.partialRefundReason } : {}),
         status: result.refundStatus,
         rentPaid: booking.cancellationRecord?.rentPaid,
         depositPaid: booking.cancellationRecord?.depositPaid,
@@ -4005,6 +4712,373 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[booking.decideCancelRequest] ${i18n.t('ERROR')} ${req.params.id}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C13 — mark a manual refund done: a booking cancelled with
+ * refundDecision 'manual' sits at refundStatus 'pending' until
+ * staff confirm the money went back in the provider dashboard.
+ * This clears the pending status (and records the provider
+ * references, if given). Staff only (ManageBookings, like the
+ * cancel it follows).
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const markManualRefundDone = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    const { refundProviderReferences } = (req.body || {}) as { refundProviderReferences?: unknown }
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid booking')
+      return
+    }
+    const booking = await Booking.findById(id)
+    if (!booking) {
+      res.status(404).send('Booking not found')
+      return
+    }
+    const scope = await authorizeStaffBooking(req, booking, 'mark manual refunds done')
+    if (!scope.ok) {
+      res.status(scope.status).send(scope.message)
+      return
+    }
+    if (booking.cancellationRecord?.refundDecision !== 'manual' || booking.cancellationRecord?.refundStatus !== 'pending') {
+      res.status(409).send('MANUAL_REFUND_NOT_PENDING: This booking has no pending manual refund to mark done.')
+      return
+    }
+    const references = Array.isArray(refundProviderReferences)
+      ? refundProviderReferences.filter((ref): ref is string => typeof ref === 'string' && ref.trim().length > 0)
+      : []
+    booking.cancellationRecord.refundStatus = 'refunded'
+    booking.cancellationRecord.refundedAt = new Date()
+    if (references.length > 0) {
+      booking.cancellationRecord.refundProviderReferences = [...(booking.cancellationRecord.refundProviderReferences || []), ...references]
+    }
+    await booking.save()
+    res.json(await populateBookingForDetail(booking._id))
+  } catch (err) {
+    logger.error(`[booking.markManualRefundDone] ${i18n.t('ERROR')} ${req.params.id}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C16 — customer amend request: a customer files a date /
+ * location change request that staff decide in the amend-request
+ * queue (mirrors cancelBooking: same ownership check, same
+ * lifecycle guards, missing booking answers 204 with no oracle,
+ * an already-filed request stays 204). Approving never happens
+ * here — decideAmendRequest executes the stored request through
+ * the existing amend handler, so re-pricing and availability
+ * still run at decision time.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const requestAmend = async (req: Request, res: Response) => {
+  const { id } = req.params
+  try {
+    const booking = await Booking
+      .findOne({ _id: new mongoose.Types.ObjectId(id) })
+      .populate<{ supplier: env.User }>('supplier')
+      .populate<{ driver: env.User }>('driver')
+    if (booking && !booking.amendRequest) {
+      const sessionUserId = req.user?._id
+      const sessionUser = sessionUserId ? await User.findById(sessionUserId) : null
+      const isOwner = !!sessionUserId && booking.driver._id.toString() === sessionUserId
+      const sessionAgencyId = agencySupplierId(req)
+      const isSupplier = !!sessionUser
+        && [bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)
+        && booking.supplier._id?.toString() === sessionAgencyId
+      const isAdmin = !!sessionUser && sessionUser.type === bookcarsTypes.UserType.Admin
+      if (!isOwner && !isSupplier && !isAdmin) {
+        logger.error(`[booking.requestAmend] Forbidden attempt to request an amendment for booking ${id} by user ${sessionUserId}`)
+        res.status(403).send('Forbidden: You cannot amend this booking')
+        return
+      }
+      if (booking.deletedAt) {
+        res.status(409).send(trashedMessage('booking'))
+        return
+      }
+      if (booking.status === bookcarsTypes.BookingStatus.Void) {
+        res.status(409).send('TEMP_BOOKING: This is a temporary checkout booking; release it through the checkout flow instead of amending it.')
+        return
+      }
+      if (booking.status === bookcarsTypes.BookingStatus.Cancelled) {
+        res.status(409).send(`ALREADY_CANCELLED: Booking ${booking._id.toString()} is already cancelled.`)
+        return
+      }
+      if ([
+        bookcarsTypes.ContractLifecycle.Active,
+        bookcarsTypes.ContractLifecycle.ReturnReview,
+        bookcarsTypes.ContractLifecycle.Completed,
+      ].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle)) {
+        res.status(409).send('AMEND_AFTER_HANDOVER: The car has already been handed over; settle the contract through the return flow instead of amending it.')
+        return
+      }
+      if (booking.expireAt) {
+        res.status(409).send('AMEND_REQUEST_HOLD: This booking is an unfinalised hold; complete or release it first, then amend.')
+        return
+      }
+      if (!booking.amendments) {
+        res.status(409).send('This booking cannot be amended online. Please contact the agency to amend it.')
+        return
+      }
+      const body = req.body as bookcarsTypes.RequestAmendPayload
+      const fromDate = new Date(body.from)
+      const toDate = new Date(body.to)
+      if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime()) || fromDate >= toDate) {
+        res.status(400).send('Invalid rental dates')
+        return
+      }
+      if (fromDate < casablancaTodayStart()) {
+        res.status(400).send('AMEND_REQUEST_PAST_FROM: The requested pickup date cannot be in the past.')
+        return
+      }
+      if (!isValidCancelReason(body.reason)) {
+        res.status(400).send('AMEND_REQUEST_REASON: Requesting an amendment requires a reason of 3 to 1000 characters.')
+        return
+      }
+      const locationId = (value: unknown): mongoose.Types.ObjectId | undefined => {
+        if (typeof value !== 'string' || !mongoose.isValidObjectId(value)) {
+          return undefined
+        }
+        return new mongoose.Types.ObjectId(value)
+      }
+      if ((body.pickupLocation !== undefined && !locationId(body.pickupLocation)) || (body.dropOffLocation !== undefined && !locationId(body.dropOffLocation))) {
+        res.status(400).send('Invalid location')
+        return
+      }
+      booking.amendRequest = true
+      booking.amendRequestAt = new Date()
+      if (sessionUserId && mongoose.isValidObjectId(sessionUserId)) {
+        booking.amendRequestBy = new mongoose.Types.ObjectId(sessionUserId)
+      }
+      booking.amendRequestFrom = fromDate
+      booking.amendRequestTo = toDate
+      booking.amendRequestPickupLocation = locationId(body.pickupLocation)
+      booking.amendRequestDropOffLocation = locationId(body.dropOffLocation)
+      booking.amendRequestReason = body.reason.trim()
+      await booking.save()
+      const supplier = await User.findById(booking.supplier)
+      if (!supplier) {
+        logger.info(`Supplier ${booking.supplier} not found`)
+        res.sendStatus(204)
+        return
+      }
+      i18n.locale = supplier.language
+      await notify(booking.driver, booking._id.toString(), supplier, `Amendment requested for booking ${booking.reference || booking._id.toString()}: ${fromDate.toISOString().slice(0, 10)} to ${toDate.toISOString().slice(0, 10)}.`)
+      const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
+      if (admin) {
+        i18n.locale = admin.language
+        await notify(booking.driver, booking._id.toString(), admin, `Amendment requested for booking ${booking.reference || booking._id.toString()}: ${fromDate.toISOString().slice(0, 10)} to ${toDate.toISOString().slice(0, 10)}.`)
+      }
+      res.sendStatus(200)
+      return
+    }
+    res.sendStatus(204)
+  } catch (err) {
+    logger.error(`[booking.requestAmend] ${i18n.t('ERROR')} ${id}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C16 — the amend-request queue: pending customer amend
+ * requests with the requested dates / locations resolved in the
+ * queue language, so staff can decide each request with the
+ * change in view. Same response shape and agency scoping as the
+ * cancel-request queue.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const getAmendRequests = async (req: Request, res: Response) => {
+  try {
+    const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
+    const page = Number.parseInt(req.params.page, 10)
+    const size = Number.parseInt(req.params.size, 10)
+    const language = req.params.language || 'en'
+    let suppliers = (body.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
+    const sessionUserId = req.user?._id
+    const sessionUser = await User.findById(sessionUserId)
+    if (!sessionUser || sessionUser.type === bookcarsTypes.UserType.User) {
+      logger.error(`[booking.getAmendRequests] Unauthorized attempt by user ${sessionUserId}`)
+      res.status(403).send('Forbidden: You cannot get booking information')
+      return
+    }
+    if ([bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)) {
+      const supplierId = agencySupplierId(req)
+      if (!supplierId) {
+        res.status(403).send('Agency membership is required')
+        return
+      }
+      suppliers = [new mongoose.Types.ObjectId(supplierId)]
+    }
+    const filter: mongoose.QueryFilter<env.Booking> = {
+      supplier: { $in: suppliers },
+      amendRequest: true,
+      ...notTemporaryBookingFilter(),
+      deletedAt: null,
+    }
+    const totalRecords = await Booking.countDocuments(filter)
+    const rows = await Booking.find(filter)
+      .populate<{ supplier: env.UserInfo }>('supplier', '_id fullName avatar')
+      .populate<{ car: env.CarInfo }>('car', '_id name')
+      .populate<{ driver: env.UserInfo }>('driver', '_id fullName avatar')
+      .sort({ amendRequestAt: -1, _id: 1 })
+      .skip((page - 1) * size)
+      .limit(size)
+      .lean()
+    const locationName = async (locationId: mongoose.Types.ObjectId | undefined): Promise<string | undefined> => {
+      if (!locationId) {
+        return undefined
+      }
+      const location = await Location.findById(locationId).populate<{ values: env.LocationValue[] }>('values')
+      return location ? resolveLocationTranslation(location.values, language) : undefined
+    }
+    const resultData: bookcarsTypes.AmendRequestRow[] = []
+    for (const row of rows) {
+      const r = row as unknown as Record<string, unknown>
+      delete r.signingNonce
+      resultData.push({
+        booking: row as unknown as bookcarsTypes.Booking,
+        requestedAt: (r.amendRequestAt as Date | undefined),
+        requestedFrom: (r.amendRequestFrom as Date | undefined),
+        requestedTo: (r.amendRequestTo as Date | undefined),
+        requestedPickupLocation: await locationName(row.amendRequestPickupLocation as mongoose.Types.ObjectId | undefined),
+        requestedDropOffLocation: await locationName(row.amendRequestDropOffLocation as mongoose.Types.ObjectId | undefined),
+        requestedReason: (r.amendRequestReason as string | undefined),
+      })
+    }
+    res.json([{ resultData, pageInfo: [{ totalRecords }] }])
+  } catch (err) {
+    logger.error(`[booking.getAmendRequests] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R10-C16 — decide a customer amend request. Deny clears the
+ * flag with a reason and leaves the booking untouched; approve
+ * executes the stored request through the existing amend
+ * handler (same re-price / availability / history path as a
+ * staff amendment), via a synthetic req/res. On amend failure
+ * the request stays pending; on success the flags are cleared.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const decideAmendRequest = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    const { decision, reason } = req.body as bookcarsTypes.DecideAmendRequestPayload
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid booking')
+      return
+    }
+    if (decision !== 'approve' && decision !== 'deny') {
+      res.status(400).send('Invalid amend-request decision')
+      return
+    }
+    if (!isValidCancelReason(reason)) {
+      res.status(400).send('AMEND_REQUEST_REASON: Deciding an amend request requires a reason of 3 to 1000 characters.')
+      return
+    }
+    const booking = await Booking.findById(id)
+    if (!booking) {
+      res.status(404).send('Booking not found')
+      return
+    }
+    const scope = await authorizeStaffBooking(req, booking, 'decide amend requests')
+    if (!scope.ok) {
+      res.status(scope.status).send(scope.message)
+      return
+    }
+    if (!booking.amendRequest) {
+      res.status(409).send(`NO_AMEND_REQUEST: Booking ${booking._id.toString()} has no pending amend request.`)
+      return
+    }
+    if (decision === 'deny') {
+      booking.amendRequest = false
+      booking.amendRequestAt = undefined
+      booking.amendRequestBy = undefined
+      booking.amendRequestFrom = undefined
+      booking.amendRequestTo = undefined
+      booking.amendRequestPickupLocation = undefined
+      booking.amendRequestDropOffLocation = undefined
+      booking.amendRequestReason = undefined
+      await booking.save()
+      res.json(booking)
+      return
+    }
+    // Approve: the stored request becomes an amend payload. The
+    // amend handler reads req.params.id, req.user, req.agency
+    // and req.body, so the synthetic request carries the
+    // deciding staff member's identity and agency context.
+    const amendBody: Record<string, unknown> = {
+      from: booking.amendRequestFrom,
+      to: booking.amendRequestTo,
+      reason,
+    }
+    if (booking.amendRequestPickupLocation) {
+      amendBody.pickupLocation = booking.amendRequestPickupLocation.toString()
+    }
+    if (booking.amendRequestDropOffLocation) {
+      amendBody.dropOffLocation = booking.amendRequestDropOffLocation.toString()
+    }
+    const amendReq = {
+      params: { id },
+      user: req.user,
+      agency: (req as unknown as Record<string, unknown>).agency,
+      body: amendBody,
+    } as unknown as Request
+    let amendStatus = 200
+    let amendMessage: unknown = null
+    let amendSent = false
+    const amendRes = {
+      status: (code: number) => { amendStatus = code; return amendRes },
+      json: (body: unknown) => { amendMessage = body; amendSent = true; return amendRes },
+      send: (body?: unknown) => { amendMessage = body; amendSent = true; return amendRes },
+      sendStatus: (code: number) => { amendStatus = code; amendSent = true; return amendRes },
+    } as unknown as Response
+    await bookingAmendmentController.amend(amendReq, amendRes)
+    if (!amendSent || amendStatus >= 400) {
+      res.status(amendStatus >= 400 ? amendStatus : 400).send(typeof amendMessage === 'string' && amendMessage ? amendMessage : 'AMEND_FAILED: The requested amendment could not be applied; the request stays pending.')
+      return
+    }
+    // Success: clear the request flags on a fresh read (the
+    // amend handler saved its own copy of the booking).
+    const updated = await Booking.findById(id)
+    if (updated) {
+      updated.amendRequest = false
+      updated.amendRequestAt = undefined
+      updated.amendRequestBy = undefined
+      updated.amendRequestFrom = undefined
+      updated.amendRequestTo = undefined
+      updated.amendRequestPickupLocation = undefined
+      updated.amendRequestDropOffLocation = undefined
+      updated.amendRequestReason = undefined
+      await updated.save()
+    }
+    res.json(amendMessage)
+  } catch (err) {
+    logger.error(`[booking.decideAmendRequest] ${i18n.t('ERROR')} ${req.params.id}`, err)
     res.status(400).send(i18n.t('ERROR'))
   }
 }
@@ -4074,12 +5148,18 @@ export const getRefundPlan = async (req: Request, res: Response) => {
  * and staff-cancel mutations return the same shape.
  */
 export const populateBookingForDetail = async (id: string | mongoose.Types.ObjectId) => Booking.findById(id)
-  .populate<{ supplier: env.UserInfo }>('supplier')
+  // NEW-01 (W7) - supplier populates are whitelisted to the same public
+  // fields getBooking reshapes to: the unselected populate returned the
+  // agency owner's full User doc, bcrypt hash included, to any staff
+  // role with ManageBookings. lean() bypasses the User toJSON strip,
+  // so the select is the operative guard on this path.
+  .populate<{ supplier: env.UserInfo }>('supplier', '_id fullName avatar payLater priceChangeRate')
   .populate<{ car: env.CarInfo }>({
     path: 'car',
     populate: {
       path: 'supplier',
       model: 'User',
+      select: '_id fullName avatar payLater priceChangeRate',
     },
   })
   .populate<{ driver: env.UserInfo }>({
@@ -4422,6 +5502,61 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
  * @param {Response} res
  * @returns {unknown}
  */
+/**
+ * R10-C14 — the shared no-show application: used by markNoShow
+ * (staff) and the auto-no-show pass (C10). A paid no-show
+ * forfeits the deposit already paid (no new charge is needed):
+ * the forfeiture is the configured noShowFeeAmount capped at
+ * the deposit paid, else the full deposit paid. A configured fee
+ * below the deposit leaves the remainder held as a credit on the
+ * cancelled booking (visible in the record as depositPaid −
+ * forfeitedAmount, refundable manually later). Also clears any
+ * pending amend request (C16) and the cancel request, and writes
+ * the cancellationRecord with the forfeiture.
+ */
+export const applyNoShow = async (booking: env.Booking, actorId: string): Promise<void> => {
+  const receivable = await getContractReceivable(booking)
+  const depositPaid = receivable.depositPayments
+  const settings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('noShowFeeAmount').lean()
+  const configuredFee = Number(settings?.noShowFeeAmount || 0)
+  const forfeitedAmount = configuredFee > 0 ? Math.min(configuredFee, depositPaid) : depositPaid
+  booking.status = bookcarsTypes.BookingStatus.Cancelled
+  booking.lifecycle = bookcarsTypes.ContractLifecycle.Cancelled
+  booking.noShowAt = new Date()
+  booking.noShowBy = new mongoose.Types.ObjectId(actorId)
+  booking.onlineSignature = undefined
+  booking.signingNonce = newSigningNonce()
+  booking.cancelRequest = false
+  booking.cancelRequestAt = undefined
+  booking.cancelRequestBy = undefined
+  booking.amendRequest = false
+  booking.amendRequestAt = undefined
+  booking.amendRequestBy = undefined
+  booking.amendRequestFrom = undefined
+  booking.amendRequestTo = undefined
+  booking.amendRequestPickupLocation = undefined
+  booking.amendRequestDropOffLocation = undefined
+  booking.amendRequestReason = undefined
+  booking.cancellationRecord = {
+    reason: 'No-show: the customer did not collect the car.',
+    cancelledBy: new mongoose.Types.ObjectId(actorId),
+    cancelledAt: new Date(),
+    refundDecision: 'none',
+    refundStatus: 'none',
+    rentPaid: receivable.postedPayments,
+    depositPaid,
+    refundedRent: 0,
+    refundedDeposit: 0,
+    refundedCharge: 0,
+    refundProviderReferences: [],
+    forfeitedAmount,
+  }
+  // Cancelled reserves nothing, so the availability save only
+  // frees the dates (and bumps the reservation version for any
+  // concurrent check) — the same shape as executeStaffCancel.
+  await saveBookingWithAvailability(booking)
+}
+
 export const markNoShow = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
@@ -4459,40 +5594,17 @@ export const markNoShow = async (req: Request, res: Response) => {
       res.status(409).send('NO_SHOW_INVALID_STATE: Only a booking that has not been handed over can be marked as a no-show. The car has already been collected or the contract has moved on; settle it through the return flow instead.')
       return
     }
-    // F4-2 / W1 #7 — a paid booking is never no-showed here. Marking
-    // it no-show would cancel it with no refund decision and no
-    // cancellationRecord, bypassing the F3 cancel workflow's
-    // explicit-refund-decision rule for paid cancels: the money would
-    // stay Posted against a Cancelled booking with no audit trail of
-    // its disposition, and any retain decision is ADR-001-gated. Staff
-    // must cancel through POST /api/bookings/:id/cancel instead, where
-    // the decision is recorded. The no-show path therefore covers
-    // exactly the unpaid bookings the gap sketch names. Placed after
-    // the lifecycle check on purpose, so a handed-over paid booking
-    // still answers NO_SHOW_INVALID_STATE.
-    if ([bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull].includes(booking.status)) {
-      res.status(409).send('NO_SHOW_PAID_BOOKING: This booking has money collected; cancel it through the staff cancel workflow with an explicit refund decision instead of marking it as a no-show.')
-      return
-    }
+    // R10-C14 — a paid booking CAN be no-showed now: the deposit
+    // already paid is forfeited and recorded by applyNoShow, so
+    // no new charge and no refund decision are needed. The F4-2
+    // refusal (NO_SHOW_PAID_BOOKING) is replaced by that rule.
+    // Placed after the lifecycle check on purpose, so a
+    // handed-over paid booking still answers NO_SHOW_INVALID_STATE.
     if (Date.now() <= new Date(booking.from).getTime()) {
       res.status(409).send('NO_SHOW_TOO_EARLY: The scheduled pickup time has not passed yet.')
       return
     }
-    booking.status = bookcarsTypes.BookingStatus.Cancelled
-    booking.lifecycle = bookcarsTypes.ContractLifecycle.Cancelled
-    booking.noShowAt = new Date()
-    booking.noShowBy = new mongoose.Types.ObjectId(scope.sessionUser._id.toString())
-    // Wave 2.8 (C14) — a cancelled booking keeps no signature: clear
-    // it and rotate the signing nonce so any outstanding link dies.
-    booking.onlineSignature = undefined
-    booking.signingNonce = newSigningNonce()
-    booking.cancelRequest = false
-    booking.cancelRequestAt = undefined
-    booking.cancelRequestBy = undefined
-    // Cancelled reserves nothing, so the availability save only frees
-    // the dates (and bumps the reservation version for any concurrent
-    // check) — the same shape as executeStaffCancel.
-    await saveBookingWithAvailability(booking)
+    await applyNoShow(booking, scope.sessionUser._id.toString())
     try {
       await notifyDriver(booking)
     } catch (err) {
@@ -4542,35 +5654,57 @@ export const getOverdueBookings = async (req: Request, res: Response) => {
     }
 
     const now = new Date()
+    // R9-36 — the late-RETURN list was Active-only, so it missed the
+    // two money-overdue shapes: Confirmed-unpaid past `to`
+    // (GA-261123-0004) and Completed-with-balance (GA-261201-0003).
+    // Widened to the shared overdue definition (any non-Void /
+    // non-Cancelled row with isOverdue true), exactly as the auto
+    // chase and the receivables list read it. Drafts stay excluded
+    // (R9-16: a draft is a rental that never happened). Car-return
+    // rows keep kind 'car-return' (the old shape: Active past `to`);
+    // money rows carry kind 'money' so the two surfaces stay
+    // distinguishable in the same view. The candidate set is small
+    // (tens of rows), so the overdue filter runs in memory after the
+    // receivable read, then paginates.
     const filter: mongoose.QueryFilter<env.Booking> = {
       supplier: { $in: suppliers },
-      lifecycle: bookcarsTypes.ContractLifecycle.Active,
-      to: { $lt: now },
       status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
+      lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Draft] },
       deletedAt: null,
     }
-    const totalRecords = await Booking.countDocuments(filter)
-    const rows = await Booking.find(filter)
+    const candidates = await Booking.find(filter)
       .populate<{ supplier: env.UserInfo }>('supplier', '_id fullName avatar')
       .populate<{ car: env.CarInfo }>('car', '_id name')
       .populate<{ driver: env.UserInfo }>('driver', '_id fullName avatar')
       .sort({ to: 1, _id: 1 })
-      .skip((page - 1) * size)
-      .limit(size)
       .lean()
 
-    const resultData: bookcarsTypes.OverdueBookingRow[] = []
-    for (const row of rows) {
-      const receivable = await getContractReceivable(row as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
+    const allRows: bookcarsTypes.OverdueBookingRow[] = []
+    for (const row of candidates) {
+      // R9-36 — thread the handler's `now` into the receivable: a
+      // Completed row's dueAt IS `now` (resolveDueAt), so calling
+      // without it resolves dueAt to a hair AFTER `now` and the
+      // isOverdue check below is false by a millisecond race (the
+      // same race R8-32 fixed in autoReminders by threading `now`).
+      const receivable = await getContractReceivable(row as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>, undefined, now)
+      if (!isOverdue(receivable.outstandingBalance, receivable.dueAt, now)) {
+        continue
+      }
       const r = row as unknown as Record<string, unknown>
       delete r.signingNonce
-      resultData.push({
+      const isCarReturn = row.lifecycle === bookcarsTypes.ContractLifecycle.Active && new Date(row.to).getTime() < now.getTime()
+      const overdueSince = isCarReturn ? row.to : (receivable.dueAt ? new Date(receivable.dueAt) : row.to)
+      allRows.push({
         booking: row as unknown as bookcarsTypes.Booking,
         currency: receivable.currency,
-        overdueSince: row.to,
-        overdueHours: bookcarsHelper.hours(row.to, now),
+        overdueSince,
+        overdueHours: bookcarsHelper.hours(overdueSince, now),
+        kind: isCarReturn ? 'car-return' : 'money',
       })
     }
+    allRows.sort((a, b) => new Date(a.overdueSince).getTime() - new Date(b.overdueSince).getTime() || String(a.booking._id).localeCompare(String(b.booking._id)))
+    const totalRecords = allRows.length
+    const resultData = allRows.slice((page - 1) * size, (page - 1) * size + size)
 
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
@@ -4722,6 +5856,13 @@ export const restoreBookings = async (req: Request, res: Response) => {
       res.status(400).send('RESTORE_NOT_FOUND: One or more bookings were not found.')
       return
     }
+    // R10-A03 — the validation + save runs under the per-car
+    // lock: two concurrent restores of overlapping trashed
+    // bookings for one car re-check under the lock, so exactly
+    // one succeeds and the other 409s (the conflict probe in the
+    // loop below runs under the lock now).
+    const carIds = [...new Set(bookings.map((booking) => booking.car.toString()))]
+    await withCarLock(carIds, async () => {
     // Validate everything before mutating anything (H-025).
     for (const booking of bookings) {
       if (isAgencyUser && sessionAgencyId !== booking.supplier?.toString()) {
@@ -4832,6 +5973,7 @@ export const restoreBookings = async (req: Request, res: Response) => {
       await booking.save()
     }
     res.sendStatus(200)
+    })
   } catch (err) {
     logger.error(`[booking.restoreBookings] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
     res.status(400).send(i18n.t('ERROR'))

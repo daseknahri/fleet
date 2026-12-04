@@ -24,7 +24,7 @@ const strings = new LocalizedStrings({
     CANNOT_DELETE_LOCATION: 'This location cannot be deleted because it is related to child locations or cars.',
     EMPTY_LIST: 'No locations.',
     LOCATION: 'location',
-    LOCATIONS: 'locations',
+    LOCATIONS: 'Locations',
   },
   es: {
     NEW_LOCATION: 'Nuevo lugar',

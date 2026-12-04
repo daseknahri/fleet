@@ -14,6 +14,7 @@ export const AgencyPermission = {
   ManageAgencyProfile: 'manageAgencyProfile',
   ReadBookings: 'readBookings',
   ManageBookings: 'manageBookings',
+  RecordInspections: 'recordInspections',
   ReadFleet: 'readFleet',
   ManageFleet: 'manageFleet',
   ReadLocations: 'readLocations',

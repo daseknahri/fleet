@@ -1,9 +1,6 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Link } from '@mui/material'
-import {
-  MailOutline,
-} from '@mui/icons-material'
 import * as bookcarsTypes from ':bookcars-types'
 import { strings } from '@/lang/footer'
 import NewsletterForm from '@/components/NewsletterForm'
@@ -50,10 +47,6 @@ const Footer = () => {
             <li><Link href="/contact" underline="hover" color="inherit" onClick={go('/contact')}>{strings.CONTACT}</Link></li>
             <li><Link href="/faq" underline="hover" color="inherit" onClick={go('/faq')}>{strings.FAQ}</Link></li>
           </ul>
-          <div className="footer-contact">
-            <MailOutline className="icon" />
-            <a href={`mailto:${env.CONTACT_EMAIL}`}>{env.CONTACT_EMAIL}</a>
-          </div>
           {/* B-F-43: social icons removed — they linked to the platforms'
               homepages, not the business's profiles, and no real profile
               URLs exist in the repo or config. */}

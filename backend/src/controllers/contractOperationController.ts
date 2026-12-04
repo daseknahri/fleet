@@ -29,9 +29,10 @@ import { LedgerError, getRecordedPurposeTotal, postRentalPayment, refreshBooking
 import * as helper from '../utils/helper'
 import { inspectionTransition, validateInspectionFields } from '../utils/contractLifecycle'
 import { findBlockingScheduleForHandover, findExpiredDocument } from '../utils/maintenanceSchedule'
-import { reservationStatusOr } from '../utils/bookingReservationHelper'
+import { BookingConflictError, checkBookingAvailability, reservationStatusOr } from '../utils/bookingReservationHelper'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { approvalRequiredFor, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
+import { emailCustomer } from '../utils/autoReminders'
 import { isSelfApproval } from '../utils/approvalPolicy'
 import { trashedMessage } from '../utils/trash'
 import { contractSnapshotQrPayload, generateContractQrPng, renderContractSnapshotPdf } from '../utils/contractSnapshotPdf'
@@ -67,7 +68,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement amendmentHistory onlineSignature deletedAt earlyReturn')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee')
   if (session) {
     query.session(session)
   }
@@ -121,7 +122,13 @@ const earlyReturnWouldReprice = (
   occurredAt: Date,
 ): boolean => {
   const scheduledTo = new Date(booking.to)
-  if (Number.isNaN(scheduledTo.getTime()) || occurredAt.getTime() >= scheduledTo.getTime() || occurredAt.getTime() < new Date(booking.from).getTime()) {
+  // R9-39 (a') — a return before `from` (early handover + immediate
+  // return) is a 1-day early return, not a no-op: the old guard excluded
+  // it from the re-price, so the full scheduled price stood for zero
+  // days used. actualDays is already Math.max(1, ...) below, so the
+  // charge is one day's rate; `to` is clamped to `from` in
+  // applyEarlyReturnAdjustment (never inverted, see R9-21).
+  if (Number.isNaN(scheduledTo.getTime()) || occurredAt.getTime() >= scheduledTo.getTime()) {
     return false
   }
   const snapshot = booking.financialSnapshot
@@ -171,7 +178,10 @@ const applyEarlyReturnAdjustment = (
     }
   }
   booking.price = adjustedRentalTotal
-  booking.to = occurredAt
+  // R9-39 (a') — `to` never moves before `from`: a return before the
+  // rental starts ends the contract at its start (zero-length window,
+  // blocks nothing) instead of the inverted range R9-21 files on.
+  booking.to = occurredAt.getTime() < new Date(booking.from).getTime() ? new Date(booking.from) : occurredAt
   return true
 }
 
@@ -243,8 +253,35 @@ export const rollbackDepositSettlement = async (bookingId: mongoose.Types.Object
     restoredOriginalIds.push(original._id)
   }
   if (reversalIds.length > 0) {
+    // R9-31 — the rollback deletes the compensating movement that
+    // flagReversalShortfall (R8-10) flagged: clear the flag on each
+    // affected session whose computed expected balance is back at or
+    // above zero, or a later close failure would quote a note naming
+    // a reversal that no longer exists. A session whose expected
+    // balance is still negative keeps its flag (another live
+    // reversal still justifies it). Same confirmed-only balance
+    // rule close() uses (opening + confirmed In - confirmed Out).
+    const doomedMovements = await CashMovement.find({ rentalPayment: { $in: reversalIds } }).select('session').lean()
+    const affectedSessionIds = [...new Set(doomedMovements.map((movement) => String(movement.session)).filter(Boolean))]
     await CashMovement.deleteMany({ rentalPayment: { $in: reversalIds } })
     await RentalPayment.deleteMany({ _id: { $in: reversalIds } })
+    for (const sessionId of affectedSessionIds) {
+      const sessionDoc = await CashSession.findById(sessionId).select('_id openingBalance reversalShortfall').lean()
+      if (!sessionDoc || sessionDoc.reversalShortfall === undefined || sessionDoc.reversalShortfall === null) {
+        continue
+      }
+      const balanceRows = await CashMovement.aggregate([
+        { $match: { session: sessionDoc._id, $or: [{ status: 'confirmed' }, { status: { $exists: false } }, { status: null }] } },
+        { $group: { _id: null, total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.CashMovementDirection.In] }, '$amount', { $multiply: ['$amount', -1] }] } } } },
+      ])
+      const expectedNow = Number(sessionDoc.openingBalance || 0) + Number(balanceRows[0]?.total || 0)
+      if (expectedNow >= 0) {
+        await CashSession.updateOne(
+          { _id: sessionDoc._id },
+          { $unset: { reversalShortfall: '', reversalShortfallAt: '', reversalShortfallNote: '' } },
+        )
+      }
+    }
   }
   await ContractCharge.updateMany(
     { booking: bookingId, settledAt: { $gte: attemptStart } },
@@ -351,6 +388,24 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
         // the lot with maintenance overdue, nor with a service falling
         // due inside the rental window.
         if (paymentConfirmed) {
+          // R9-12 — the car's operator-set operational status is the
+          // last gate before the car leaves: a car flipped to
+          // Maintenance/Stopped after confirmation must not hand over,
+          // even when no schedule is overdue and no document expired.
+          const handoverCar = await Car.findById(booking!.car).select('_id operationalStatus lastKnownLocation').session(session)
+          if (handoverCar && (handoverCar.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
+            || handoverCar.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped)) {
+            throw new Error(`CAR_NOT_BOOKABLE: This car is ${handoverCar.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance ? 'in maintenance' : 'stopped'} and cannot be handed over.`)
+          }
+          // R10-C15 — the car's last-known location must match the
+          // pickup location: a car dropped off one-way elsewhere
+          // does not hand over from here until it is repositioned,
+          // unless staff explicitly confirm the different location.
+          if (handoverCar && handoverCar.lastKnownLocation
+            && handoverCar.lastKnownLocation.toString() !== booking!.pickupLocation?.toString()
+            && (req.body as { confirmDifferentLocation?: unknown } | undefined)?.confirmDifferentLocation !== true) {
+            throw new Error('CAR_LOCATION_MISMATCH: This car was last recorded at a different location and cannot be picked up here until it is repositioned. Confirm the different location to hand over anyway.')
+          }
           const blocking = await findBlockingScheduleForHandover(booking!.supplier, booking!.car, new Date(booking!.from), new Date(booking!.to), session)
           if (blocking) {
             throw new Error(`MAINTENANCE_BLOCKS_HANDOVER: Maintenance "${blocking.title}" blocks handover (${blocking.trigger}). Complete the service first.`)
@@ -363,6 +418,15 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
           if (expiredDoc) {
             throw new Error(`EXPIRED_DOCUMENT_BLOCKS_HANDOVER: Expired document "${expiredDoc.label}" (expired ${expiredDoc.date.toISOString().slice(0, 10)}) blocks handover. Renew the document first.`)
           }
+          // R10-A02 - the handover is the last point where the car
+          // physically leaves: re-validate availability against other
+          // reserving bookings (the booking-vs-booking leg checkout
+          // enforces, inside this transaction). The car / maintenance /
+          // document legs are already re-checked above with their own
+          // named gates, so only the overlap leg runs here. A conflict
+          // refuses 409 and the booking stays Draft - a conflicted
+          // draft must never go Active.
+          await checkBookingAvailability(booking!, [booking!._id], { bookingConflictsOnly: true }, session)
         }
       }
       const validated = validateInspectionFields(req.body as bookcarsTypes.CreateContractInspectionPayload, type)
@@ -392,6 +456,11 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
         if (handover && payload.occurredAt.getTime() < new Date(handover.occurredAt).getTime()) {
           throw new Error('INVALID_INSPECTION')
         }
+        // R9-39 (a') — a return before `from` is NOT refused: the
+        // f4/wave2 fixtures (and real early pickups) hand over and
+        // return before `from`, and a 409 there broke them. It
+        // re-prices as a 1-day early return instead (see
+        // earlyReturnWouldReprice / applyEarlyReturnAdjustment).
         // R9-03 — an early return re-prices the contract, and an
         // Issued invoice is a fiscal document that never mutates:
         // refuse the re-price (mirror amend's
@@ -470,6 +539,20 @@ throw new Error('INVALID_CONTRACT_TRANSITION')
           await car.save({ session })
         }
       }
+      // R10-C15 — the inspection stamps the car's last-known
+      // location: the return location on return, the pickup
+      // location on handover. (The odometer block above only
+      // saves when the km advances; the location stamp always
+      // saves, so a same-km return still moves the car.)
+      {
+        const car = await Car.findById(booking!.car).session(session)
+        const locationId = type === bookcarsTypes.InspectionType.Return ? booking!.dropOffLocation : booking!.pickupLocation
+        if (car && locationId && car.lastKnownLocation?.toString() !== locationId.toString()) {
+          car.lastKnownLocation = locationId
+          car.lastKnownLocationAt = new Date()
+          await car.save({ session })
+        }
+      }
       result = { booking: booking!, inspection }
     }
     // R7-21 — withTransaction throws on a standalone mongod (no replica
@@ -521,12 +604,29 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     if (code.startsWith('EXPIRED_DOCUMENT_BLOCKS_HANDOVER')) {
  res.status(409).send(code); return 
 }
+    // R9-12 — a Maintenance/Stopped car at handover: 409, same as the
+    // other handover blocks; the message names the status.
+    if (code.startsWith('CAR_NOT_BOOKABLE')) {
+ res.status(409).send(code); return 
+}
+    // R10-C15 — a car at the wrong location at handover: 409,
+    // same as the other handover blocks; the message names the
+    // mismatch so the UI can offer the confirm override.
+    if (code.startsWith('CAR_LOCATION_MISMATCH')) {
+ res.status(409).send(code); return 
+}
     // R9-03 — early-return re-price refused while an invoice is
     // Issued (mirror amend's AMENDMENT_ISSUED_INVOICE): 409, void +
     // reissue is the remedy.
     if (code.startsWith('EARLY_RETURN_ISSUED_INVOICE')) {
  res.status(409).send(code); return 
 }
+    // R10-A02 - an availability conflict at handover refuses 409
+    // with the conflict named (the BookingConflictError message),
+    // like checkout and admin create.
+    if (err instanceof BookingConflictError) {
+      res.status(409).send(err.message); return
+    }
     logger.error(`[contractOperations.${type}]`, err); res.status(400).send(i18n.t('ERROR'))
   } finally {
  await session.endSession() 
@@ -631,14 +731,14 @@ export const createCharge = async (req: Request, res: Response) => {
     if (booking.deletedAt) {
  res.status(409).send(trashedMessage('booking')); return 
 }
-    // R7-32 (REFUSE) — a Completed contract is closed: no new charge
-    // may be created on it. A late cost goes through a new case, not
-    // the closed booking. (The receivables row still shows any
-    // outstanding balance; the weekly chase never covered Completed
-    // rows, so refusing leaves nothing unchased that was chased.)
-    if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed) {
- res.status(409).send('Cannot create a charge on a completed contract'); return 
-}
+    // R10-C09 — a Completed contract CAN take a charge now: a cost
+    // found after completion (e.g. damage) is charged on the
+    // booking with a second-person decision (decideCharge) and a
+    // reopened receivable (getContractReceivable counts it, the
+    // weekly chase covers Completed-with-balance rows). The R7-32
+    // refusal is replaced by that rule; the lifecycle stays
+    // Completed and the Paid label never downgrades
+    // (ledger.refreshBookingPaymentStatus).
     const type = String(req.body?.type || '')
     const reason = String(req.body?.reason || '').trim()
     const amount = Number(req.body?.amount)
@@ -729,6 +829,36 @@ export const decideCharge = async (req: Request, res: Response) => {
         await refreshBookingPaymentStatus(booking._id)
       } catch (refreshErr) {
         logger.error('[contractOperations.decideCharge] booking payment status could not be refreshed', refreshErr)
+      }
+    }
+    // R10-C03 — an approved charge reaches the driver by email
+    // (amount, reason, booking): the approval used to be silent,
+    // so even B14’s driver never learned the charge existed.
+    // Best-effort: the decision already succeeded. One email per
+    // charge (dedupe key), so a replayed decide cannot double-mail.
+    if (charge.status === bookcarsTypes.ApprovalDecision.Approved) {
+      try {
+        const owner = await User.findById(booking.supplier)
+        const driver = await User.findById(booking.driver)
+        const car = await Car.findById(booking.car).select('name licensePlate').lean()
+        await emailCustomer(booking.supplier.toString(), owner || undefined, driver, {
+          templateKey: 'auto.chargeApproved' as bookcarsTypes.NotificationTemplateKey,
+          kind: 'chargeApproved',
+          subjectType: 'booking',
+          subjectId: String(booking._id),
+          dedupeKey: `charge-approved:${charge._id}`,
+          vars: {
+            reference: booking.reference || String(booking._id),
+            car: car?.licensePlate ? `${car.name} (${car.licensePlate})` : car?.name || '?',
+            driver: driver?.fullName || '?',
+            amount: charge.amount,
+            currency: charge.currency,
+            reason: charge.reason,
+            type: charge.type,
+          },
+        }, `charge-approved:${charge._id}`)
+      } catch (mailErr) {
+        logger.error('[contractOperations.decideCharge] charge-approved email failed', mailErr)
       }
     }
     res.json(charge)
@@ -1098,6 +1228,11 @@ export const settlementPreview = async (req: Request, res: Response) => {
       washFee: settings?.washFee ?? null,
       defaultDeposit: settings?.defaultDeposit ?? null,
       tankCapacityLitres,
+      // R10-C08/C11/C14 — the new return rates (null = not configured).
+      lateFeePerHour: settings?.lateFeePerHour ?? null,
+      lateFeePerDay: settings?.lateFeePerDay ?? null,
+      oneWayFee: settings?.oneWayFee ?? null,
+      noShowFeeAmount: settings?.noShowFeeAmount ?? null,
     }
     const lines: bookcarsTypes.SettlementPreviewLine[] = []
     const unavailable: bookcarsTypes.SettlementPreviewOmission[] = []
@@ -1172,11 +1307,11 @@ export const settlementPreview = async (req: Request, res: Response) => {
       }
     }
 
-    // F4 / W1 #7 — late return, informational only: the return
-    // inspection's occurredAt vs the scheduled `to`. No amount and no
-    // fee: a late fee is an ADR-001-gated charge decision, never an
-    // invented number. Staff who need to charge for the delay create a
-    // manual charge (type Fee) from this figure.
+    // F4 / W1 #7 — late return: the return inspection's occurredAt
+    // vs the scheduled `to`. R10-C08 — the fee IS computed now,
+    // from the configured late rate (per-day preferred, else
+    // per-hour); with no rate set the line is omitted, never an
+    // invented number.
     const lateReturn = returnInsp && returnInsp.occurredAt && new Date(returnInsp.occurredAt).getTime() > new Date(booking!.to).getTime()
       ? {
         returnedAt: new Date(returnInsp.occurredAt),
@@ -1184,6 +1319,51 @@ export const settlementPreview = async (req: Request, res: Response) => {
         lateHours: bookcarsHelper.hours(booking!.to, returnInsp.occurredAt),
       }
       : undefined
+    // R10-C08 — the late fee from the configured rate: per-day
+    // preferred (ceil(lateHours / 24) days), else per-hour
+    // (ceil(lateHours) hours). Neither rate set means an
+    // omission, not a zero.
+    if (lateReturn) {
+      if (rates.lateFeePerDay !== null && rates.lateFeePerDay > 0) {
+        const lateDays = Math.ceil(lateReturn.lateHours / 24)
+        lines.push({
+          kind: bookcarsTypes.ContractChargeType.Fee,
+          amount: roundMoney(lateDays * rates.lateFeePerDay),
+          inputs: { lateHours: lateReturn.lateHours, lateDays, lateFeePerDay: rates.lateFeePerDay },
+        })
+      } else if (rates.lateFeePerHour !== null && rates.lateFeePerHour > 0) {
+        const lateHoursBilled = Math.ceil(lateReturn.lateHours)
+        lines.push({
+          kind: bookcarsTypes.ContractChargeType.Fee,
+          amount: roundMoney(lateHoursBilled * rates.lateFeePerHour),
+          inputs: { lateHours: lateReturn.lateHours, lateHoursBilled, lateFeePerHour: rates.lateFeePerHour },
+        })
+      } else {
+        omit('lateFee', 'missingLateFeeRate')
+      }
+    }
+    // R10-C11 — one-way: the checkout already charged the fee
+    // into the rental total when booking.oneWayFee > 0
+    // (informational only here — never a second chargeable
+    // line); otherwise a different drop-off from pickup with a
+    // configured rate proposes the fee.
+    const pickupLocationId = booking!.pickupLocation?.toString()
+    const dropOffLocationId = booking!.dropOffLocation?.toString()
+    const isOneWay = !!pickupLocationId && !!dropOffLocationId && pickupLocationId !== dropOffLocationId
+    let previewOneWay: { amount: number, alreadyCharged: boolean } | undefined
+    if (Number(booking!.oneWayFee || 0) > 0) {
+      previewOneWay = { amount: roundMoney(Number(booking!.oneWayFee)), alreadyCharged: true }
+    } else if (isOneWay) {
+      if (rates.oneWayFee !== null && rates.oneWayFee > 0) {
+        lines.push({
+          kind: bookcarsTypes.ContractChargeType.Fee,
+          amount: roundMoney(rates.oneWayFee),
+          inputs: { oneWayFee: rates.oneWayFee },
+        })
+      } else {
+        omit('oneWayFee', 'missingOneWayFeeRate')
+      }
+    }
     const preview: bookcarsTypes.SettlementPreview = {
       booking: String(booking!._id),
       currency,
@@ -1192,7 +1372,11 @@ export const settlementPreview = async (req: Request, res: Response) => {
       lines,
       unavailable,
       omissions: unavailable,
+      // R10-C07 — no return-rates document at all: the settlement
+      // screen warns the owner with a path to Settings.
+      returnRatesNotConfigured: !settings,
       ...(lateReturn ? { lateReturn } : {}),
+      ...(previewOneWay ? { oneWayFee: previewOneWay } : {}),
     }
     res.json(preview)
   } catch (err) {
@@ -1637,6 +1821,32 @@ export const complete = async (req: Request, res: Response) => {
       logger.error('[contractOperations.complete] isPayedInFull could not be synced after completion', syncErr)
     }
     const receivable = await getContractReceivable(booking!, completedAt)
+    // R10-C03 — completion emails the driver the final settlement
+    // (contract total, rent paid, outstanding). Best-effort: the
+    // completion already succeeded. One email per booking (dedupe).
+    try {
+      const owner = await User.findById(booking!.supplier)
+      const driver = await User.findById(booking!.driver)
+      const car = await Car.findById(booking!.car).select('name licensePlate').lean()
+      await emailCustomer(booking!.supplier.toString(), owner || undefined, driver, {
+        templateKey: 'auto.settlement' as bookcarsTypes.NotificationTemplateKey,
+        kind: 'settlement',
+        subjectType: 'booking',
+        subjectId: String(booking!._id),
+        dedupeKey: `settlement:${booking!._id}`,
+        vars: {
+          reference: booking!.reference || String(booking!._id),
+          car: car?.licensePlate ? `${car.name} (${car.licensePlate})` : car?.name || '?',
+          driver: driver?.fullName || '?',
+          total: Number((receivable.rentalTotalInclVat + receivable.approvedCharges).toFixed(2)),
+          paid: receivable.postedPayments,
+          outstanding: receivable.outstandingBalance,
+          currency: receivable.currency,
+        },
+      }, `settlement:${booking!._id}`)
+    } catch (mailErr) {
+      logger.error('[contractOperations.complete] settlement email failed', mailErr)
+    }
     res.json({ booking, receivable })
   } catch (err) {
     const message = err instanceof Error ? err.message : ''

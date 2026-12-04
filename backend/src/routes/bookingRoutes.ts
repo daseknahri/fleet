@@ -14,6 +14,10 @@ routes.route(routeNames.create).post(authJwt.verifyToken, agencyAuth.requireAgen
 // auth middleware — checkout identity comes from the body).
 routes.route(routeNames.checkout).post(checkoutRateLimiter, bookingController.checkout)
 routes.route(routeNames.confirmPaymentIntent).post(checkoutRateLimiter, bookingController.confirmPaymentIntent)
+// R10-C02 — customer pay-balance (driver-owned booking, rate-limited
+// like confirmPaymentIntent; the controller enforces ownership).
+routes.route(routeNames.createPayBalanceIntent).post(authJwt.verifyToken, checkoutRateLimiter, bookingController.createPayBalanceIntent)
+routes.route(routeNames.confirmPayBalance).post(authJwt.verifyToken, checkoutRateLimiter, bookingController.confirmPayBalance)
 routes.route(routeNames.update).put(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.update)
 routes.route(routeNames.updateStatus).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.updateStatus)
 routes.route(routeNames.delete).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.deleteBookings)
@@ -27,6 +31,12 @@ routes.route(routeNames.deleteTempBooking).delete(bookingController.deleteTempBo
 routes.route(routeNames.getBooking).get(authJwt.verifyTokenOptional, bookingController.getBooking)
 routes.route(routeNames.getBookingId).get(bookingController.getBookingId)
 routes.route(routeNames.guestBookingLookup).post(checkoutRateLimiter, bookingController.lookupGuestBooking)
+
+// PS-03 (D4) — post-reservation rating: guest endpoint, rate-limited
+// like the checkout surface; identity comes from the body/query
+// (session token or reference + email), never from a sign-in.
+routes.route(routeNames.submitRating).post(checkoutRateLimiter, bookingController.submitRating)
+routes.route(routeNames.getRating).get(bookingController.getRating)
 routes.route(routeNames.getBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), bookingController.getBookings)
 routes.route(routeNames.hasBookings).get(authJwt.verifyToken, bookingController.hasBookings)
 routes.route(routeNames.cancelBooking).post(authJwt.verifyToken, bookingController.cancelBooking)
@@ -35,6 +45,13 @@ routes.route(routeNames.cancelBooking).post(authJwt.verifyToken, bookingControll
 routes.route(routeNames.cancelBookingStaff).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.cancelBookingStaff)
 routes.route(routeNames.getCancelRequests).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.getCancelRequests)
 routes.route(routeNames.decideCancelRequest).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.decideCancelRequest)
+routes.route(routeNames.markManualRefundDone).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.markManualRefundDone)
+// R10-C16 — amend-request queue (ManageBookings, like the
+// cancel-request queue it mirrors); the customer filing route is
+// verifyToken-only, like cancelBooking.
+routes.route(routeNames.requestAmend).post(authJwt.verifyToken, bookingController.requestAmend)
+routes.route(routeNames.getAmendRequests).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.getAmendRequests)
+routes.route(routeNames.decideAmendRequest).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.decideAmendRequest)
 // Wave 2.3 — refund plan (ManageBookings, same capability as the cancel
 // it precedes). Wave 2.1 — confirm a hold (Owner/Manager enforced in
 // the controller) + the confirmed-unpaid watchlist (ReadBookings).

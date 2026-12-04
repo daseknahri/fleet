@@ -1,0 +1,21 @@
+/* Booking lookup — centred form page (same pattern as Activate). */
+div.booking-lookup {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  align-items: center;
+  margin: 40px 0 80px;
+  padding: 0 20px;
+  min-height: 100vh;
+}
+
+div.booking-lookup .form {
+  width: min(450px, 100%);
+  padding: 30px;
+}
+
+div.booking-lookup h1 {
+  text-align: center;
+  color: #232323;
+  margin-top: 0;
+}

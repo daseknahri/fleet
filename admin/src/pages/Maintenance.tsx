@@ -33,6 +33,8 @@ import {
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
 
 import BuildRoundedIcon from '@mui/icons-material/BuildRounded'
+import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded'
+import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded'
 
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 
@@ -1610,9 +1612,9 @@ return
 
           <Card><CardContent><span className="agency-maintenance__summary-icon"><BuildRoundedIcon /></span><small>{strings.TOTAL}</small><strong>{loading ? '—' : formatAmount(total)}</strong></CardContent></Card>
 
-          <Card><CardContent><span className="agency-maintenance__summary-icon agency-maintenance__summary-icon--blue">{strings.TYPE.slice(0, 1)}</span><small>{strings.RECORDS}</small><strong>{loading ? '—' : expenses.length}</strong></CardContent></Card>
+          <Card><CardContent><span className="agency-maintenance__summary-icon agency-maintenance__summary-icon--blue"><ReceiptLongRoundedIcon /></span><small>{strings.RECORDS}</small><strong>{loading ? '—' : expenses.length}</strong></CardContent></Card>
 
-          <Card><CardContent><span className="agency-maintenance__summary-icon">{strings.SCHEDULES.slice(0, 1)}</span><small>{strings.SCHEDULES}</small><strong>{loading ? '—' : schedules.length}</strong></CardContent></Card>
+          <Card><CardContent><span className="agency-maintenance__summary-icon"><CalendarMonthRoundedIcon /></span><small>{strings.SCHEDULES}</small><strong>{loading ? '—' : schedules.length}</strong></CardContent></Card>
 
         </div>
 
@@ -1663,7 +1665,7 @@ return
 
               <span className="agency-maintenance__date">{formatDate(expense.date)}</span>
 
-              <span><span className="agency-maintenance__type">{typeLabel(expense.type)}</span>{expense.category && <span className="agency-maintenance__type">{typeof expense.category === 'string' ? (categories.find((category) => category._id === expense.category)?.name || strings.NO_CATEGORY) : expense.category.name}</span>}</span>
+              <span><span className="agency-maintenance__type">{typeLabel(expense.type)}</span>{expense.category && <span className="agency-maintenance__type"> — {typeof expense.category === 'string' ? (categories.find((category) => category._id === expense.category)?.name || strings.NO_CATEGORY) : expense.category.name}</span>}</span>
 
               <strong className="agency-maintenance__vehicle">{carName(expense)}</strong>
 

@@ -222,7 +222,11 @@ describe('POST /api/create-booking', () => {
     ADDITIONAL_DRIVER_ID = additionalDriver?._id.toString() || ''
 
     // test success (without additional driver)
+    // R9-60 - the second create must use a free window: admin creates
+    // now 409 on an overlap with the first booking's draft.
     payload.booking!.additionalDriver = false
+    payload.booking!.from = new Date(Date.now() + 370 * 24 * 60 * 60 * 1000)
+    payload.booking!.to = new Date(Date.now() + 373 * 24 * 60 * 60 * 1000)
     res = await request(app)
       .post('/api/create-booking')
       .set(env.X_ACCESS_TOKEN, token)

@@ -33,6 +33,7 @@ import {
   QuestionAnswer as FaqIcon,
   PersonOutline as SignUpIcon,
   Cookie as CookiePolicyIcon,
+  Search as FindBookingIcon,
 } from '@mui/icons-material'
 import { toast } from 'react-toastify'
 import { CircleFlag } from 'react-circle-flags'
@@ -375,6 +376,19 @@ const Header = ({
                   <ListItemIcon><HomeIcon /></ListItemIcon>
                   <ListItemText primary={strings.HOME} />
                 </ListItemButton>
+                <ListItemButton
+                  selected={location.pathname === '/booking-lookup'}
+                  aria-current={location.pathname === '/booking-lookup' ? 'page' : undefined}
+                  onClick={() => {
+                    navigate('/booking-lookup')
+                    handleSideMenuClose()
+                  }}
+                >
+                  <ListItemIcon>
+                    <FindBookingIcon />
+                  </ListItemIcon>
+                  <ListItemText primary={strings.FIND_BOOKING} />
+                </ListItemButton>
                 {isSignedIn && (
                   <ListItemButton
                     selected={location.pathname === '/bookings'}
@@ -509,6 +523,11 @@ const Header = ({
 
             {(isMobile || !headerTitle) && <div style={classes.grow} />}
             <div className="header-desktop">
+              {isLoaded && (
+                <Button variant="contained" onClick={() => navigate('/booking-lookup')} disableElevation className="btn">
+                  {strings.FIND_BOOKING}
+                </Button>
+              )}
               {isLoaded && (
                 <Button variant="contained" onClick={handleCurrencyMenuOpen} disableElevation className="btn bold">
                   {PaymentService.getCurrency()}

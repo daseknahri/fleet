@@ -519,7 +519,7 @@ describe('F3 / W1 #3 — one payment path (Wave 1.1: confirmManualPayment delete
   it('a full rent posting on the Payments page flips the booking to Paid by itself', async () => {
     const fixture = await makeFixture('confirm-via-payments-page')
     const response = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
-      booking: fixture.booking._id.toString(), date: new Date(), amount: 1000,
+      booking: fixture.booking._id.toString(), date: new Date(), amount: 1000, idempotencyKey: `w1-confirm-${rand()}`,
       method: bookcarsTypes.RentalPaymentMethod.Cash, purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
     })
     expect(response.status).toBe(201)

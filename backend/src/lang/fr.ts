@@ -2,6 +2,8 @@ import * as env from '../config/env.config'
 
 export const fr = {
   ERROR: 'Erreur interne : ',
+  CHECKOUT_FAILED: 'La réservation a échoué. Veuillez réessayer — si le problème persiste, contactez l’agence.',
+  CHECKOUT_PROVIDER_ERROR: 'Le prestataire de paiement est injoignable. Aucun paiement n’a été effectué — veuillez réessayer.',
   DB_ERROR: 'Échec de la requête dans la base de données : ',
   SMTP_ERROR: "Erreur SMTP - Échec de l'envoi de l'email: ",
   ACCOUNT_ACTIVATION_SUBJECT: 'Activation de votre compte',
@@ -36,6 +38,7 @@ export const fr = {
   BOOKING_CONFIRMED_PART12: ` (${env.TIMEZONE}).`,
   BOOKING_CONFIRMED_PART13: 'Veuillez respecter les dates et les horaires de prise en charge et de restitution du véhicule.',
   BOOKING_CONFIRMED_PART14: 'Vous pouvez suivre votre réservation sur : ',
+  BOOKING_CONFIRMED_PART15: 'Retrouvez votre réservation à tout moment avec votre référence et votre e-mail : ',
   BOOKING_AMOUNT_RENT_TOTAL: 'Total location (TTC) : ',
   BOOKING_AMOUNT_DEPOSIT: 'Caution retenue : ',
   BOOKING_AMOUNT_ALREADY_PAID: 'Déjà payé : ',

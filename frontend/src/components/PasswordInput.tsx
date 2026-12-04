@@ -83,6 +83,8 @@ const PasswordInput: React.FC<CombinedProps> = ({
     >
       <InputLabel
         htmlFor={inputId}
+        required={!!inputProps.required}
+        className={inputProps.required ? 'required' : undefined}
       >
         {label}
       </InputLabel>

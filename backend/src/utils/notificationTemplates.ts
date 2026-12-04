@@ -107,10 +107,22 @@ const extraTemplates: Record<string, Record<TemplateLocale, TemplateFn>> = {
     es: (v) => ({ subject: `Reserva a punto de caducar: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `La reserva «pagar más tarde» caduca el ${v.date}: ${v.car} para ${v.driver}, ${v.amount} ${v.currency} aún pendientes. Confirme la reserva o caducará.` }),
   },
   'auto.paymentDue': {
-    en: (v) => ({ subject: `Payment due before pickup: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Pickup ${v.date}: ${v.car} for ${v.driver}, ${v.amount} ${v.currency} still outstanding. Collect it at pickup (cash or bank transfer).` }),
-    fr: (v) => ({ subject: `Paiement dû avant la prise en charge : ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Prise en charge le ${v.date} : ${v.car} pour ${v.driver}, ${v.amount} ${v.currency} toujours impayés. Encaissez-les à la prise en charge (espèces ou virement).` }),
-    ar: (v) => ({ subject: `دفعة مستحقة قبل الاستلام: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `الاستلام ${v.date}: ${v.car} للسائق ${v.driver}، ${v.amount} ${v.currency} لا تزال غير مسددة. حصّلها عند الاستلام (نقدًا أو بتحويل بنكي).` }),
-    es: (v) => ({ subject: `Pago pendiente antes de la recogida: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Recogida el ${v.date}: ${v.car} para ${v.driver}, ${v.amount} ${v.currency} aún pendientes. Cóbrelos en la recogida (efectivo o transferencia).` }),
+    en: (v) => ({ subject: `Payment due before pickup: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Pickup ${v.date}: ${v.car} for ${v.driver}, ${v.amount} ${v.currency} still outstanding. Payment is at the counter only — pay in cash or by bank transfer at pickup.` }),
+    fr: (v) => ({ subject: `Paiement dû avant la prise en charge : ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Prise en charge le ${v.date} : ${v.car} pour ${v.driver}, ${v.amount} ${v.currency} toujours impayés. Le paiement se fait uniquement au comptoir — payez en espèces ou par virement à la prise en charge.` }),
+    ar: (v) => ({ subject: `دفعة مستحقة قبل الاستلام: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `الاستلام ${v.date}: ${v.car} للسائق ${v.driver}، ${v.amount} ${v.currency} لا تزال غير مسددة. الدفع عند الكاونتر فقط — ادفع نقدًا أو بتحويل بنكي عند الاستلام.` }),
+    es: (v) => ({ subject: `Pago pendiente antes de la recogida: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Recogida el ${v.date}: ${v.car} para ${v.driver}, ${v.amount} ${v.currency} aún pendientes. El pago es solo en el mostrador — pague en efectivo o por transferencia en la recogida.` }),
+  },
+  'auto.chargeApproved': {
+    en: (v) => ({ subject: `Charge approved: ${v.amount} ${v.currency} — booking ${v.reference}`, body: `A ${v.type} charge of ${v.amount} ${v.currency} was approved on booking ${v.reference} (${v.car}, ${v.driver}). Reason: ${v.reason}. The amount is now due on the booking.` }),
+    fr: (v) => ({ subject: `Frais approuvés : ${v.amount} ${v.currency} — réservation ${v.reference}`, body: `Des frais (${v.type}) de ${v.amount} ${v.currency} ont été approuvés sur la réservation ${v.reference} (${v.car}, ${v.driver}). Motif : ${v.reason}. Ce montant est désormais dû sur la réservation.` }),
+    ar: (v) => ({ subject: `تمت الموافقة على رسوم: ${v.amount} ${v.currency} — الحجز ${v.reference}`, body: `تمت الموافقة على رسوم (${v.type}) بقيمة ${v.amount} ${v.currency} على الحجز ${v.reference} (${v.car}، ${v.driver}). السبب: ${v.reason}. هذا المبلغ مستحق الآن على الحجز.` }),
+    es: (v) => ({ subject: `Cargo aprobado: ${v.amount} ${v.currency} — reserva ${v.reference}`, body: `Se aprobó un cargo (${v.type}) de ${v.amount} ${v.currency} en la reserva ${v.reference} (${v.car}, ${v.driver}). Motivo: ${v.reason}. El importe ahora es exigible en la reserva.` }),
+  },
+  'auto.settlement': {
+    en: (v) => ({ subject: `Final settlement: booking ${v.reference} — ${v.outstanding} ${v.currency} outstanding`, body: `Your rental ${v.reference} (${v.car}, ${v.driver}) is complete. Total ${v.total} ${v.currency}, rent paid ${v.paid} ${v.currency}, outstanding ${v.outstanding} ${v.currency}.` }),
+    fr: (v) => ({ subject: `Solde final : réservation ${v.reference} — ${v.outstanding} ${v.currency} restants`, body: `Votre location ${v.reference} (${v.car}, ${v.driver}) est terminée. Total ${v.total} ${v.currency}, loyer payé ${v.paid} ${v.currency}, reste ${v.outstanding} ${v.currency}.` }),
+    ar: (v) => ({ subject: `التسوية النهائية: الحجز ${v.reference} — ${v.outstanding} ${v.currency} مستحقة`, body: `اكتمل إيجارك ${v.reference} (${v.car}، ${v.driver}). المجموع ${v.total} ${v.currency}، الإيجار المدفوع ${v.paid} ${v.currency}، المستحق ${v.outstanding} ${v.currency}.` }),
+    es: (v) => ({ subject: `Liquidación final: reserva ${v.reference} — ${v.outstanding} ${v.currency} pendientes`, body: `Su alquiler ${v.reference} (${v.car}, ${v.driver}) ha terminado. Total ${v.total} ${v.currency}, alquiler pagado ${v.paid} ${v.currency}, pendiente ${v.outstanding} ${v.currency}.` }),
   },
   'auto.missedPickup': {
     en: (v) => ({ subject: `Missed pickup: ${v.car} — ${v.driver}`, body: `Pickup was ${v.date}: ${v.car} for ${v.driver} was not collected (${v.amount} ${v.currency} outstanding). Call the client or mark no-show.` }),
@@ -147,6 +159,39 @@ const extraTemplates: Record<string, Record<TemplateLocale, TemplateFn>> = {
     fr: (v) => ({ subject: `Ordre de travail en retard : ${v.title} — ${v.car}`, body: `L'ordre de travail « ${v.title} » pour ${v.car} était planifié le ${v.date} (il y a ${v.days} jours) et est toujours planifié. Démarrez-le, replanifiez-le ou annulez-le.` }),
     ar: (v) => ({ subject: `أمر عمل متأخر: ${v.title} — ${v.car}`, body: `كان أمر العمل "${v.title}" للسيارة ${v.car} مجدولًا ليوم ${v.date} (منذ ${v.days} أيام) وما زال في حالة "مجدول". ابدأه أو أعد جدولته أو ألغه.` }),
     es: (v) => ({ subject: `Orden de trabajo atrasada: ${v.title} — ${v.car}`, body: `La orden de trabajo «${v.title}» para ${v.car} estaba programada para el ${v.date} (hace ${v.days} días) y sigue programada. Iníciela, reprográmela o cancélela.` }),
+  },
+  // R10-C05 — the customer leg of the pickup / return reminders:
+  // same `when` vars as the staff leg, plus the location name.
+  'auto.pickupCustomer': {
+    en: (v) => ({ subject: `Pickup ${v.when}: ${v.car} — ${v.location}`, body: `Your car is ready ${v.when} (${v.date}): ${v.car}, pickup at ${v.location}.` }),
+    fr: (v) => ({ subject: `Prise en charge ${v.whenFr} : ${v.car} — ${v.location}`, body: `Votre voiture est prête ${v.whenFr} (${v.date}) : ${v.car}, prise en charge à ${v.location}.` }),
+    ar: (v) => ({ subject: `الاستلام ${v.whenAr}: ${v.car} — ${v.location}`, body: `سيارتك جاهزة ${v.whenAr} (${v.date}): ${v.car}، الاستلام في ${v.location}.` }),
+    es: (v) => ({ subject: `Recogida ${v.whenEs}: ${v.car} — ${v.location}`, body: `Su coche está listo ${v.whenEs} (${v.date}): ${v.car}, recogida en ${v.location}.` }),
+  },
+  'auto.returnCustomer': {
+    en: (v) => ({ subject: `Return ${v.when}: ${v.car} — ${v.location}`, body: `Your rental ends ${v.when} (${v.date}): please return ${v.car} at ${v.location}.` }),
+    fr: (v) => ({ subject: `Retour ${v.whenFr} : ${v.car} — ${v.location}`, body: `Votre location se termine ${v.whenFr} (${v.date}) : merci de rendre ${v.car} à ${v.location}.` }),
+    ar: (v) => ({ subject: `الإرجاع ${v.whenAr}: ${v.car} — ${v.location}`, body: `ينتهي إيجارك ${v.whenAr} (${v.date}): يرجى إرجاع ${v.car} في ${v.location}.` }),
+    es: (v) => ({ subject: `Devolución ${v.whenEs}: ${v.car} — ${v.location}`, body: `Su alquiler termina ${v.whenEs} (${v.date}): devuelva ${v.car} en ${v.location}.` }),
+  },
+  // R10-C04 — payment receipt, refund notice, issued-invoice mail.
+  'payment.receipt': {
+    en: (v) => ({ subject: `Payment received: ${v.amount} ${v.currency} — booking ${v.reference}`, body: `We received your payment of ${v.amount} ${v.currency} (${v.method}) for booking ${v.reference} (${v.car}). Thank you.` }),
+    fr: (v) => ({ subject: `Paiement reçu : ${v.amount} ${v.currency} — réservation ${v.reference}`, body: `Nous avons reçu votre paiement de ${v.amount} ${v.currency} (${v.method}) pour la réservation ${v.reference} (${v.car}). Merci.` }),
+    ar: (v) => ({ subject: `تم استلام الدفعة: ${v.amount} ${v.currency} — الحجز ${v.reference}`, body: `استلمنا دفعتك بقيمة ${v.amount} ${v.currency} (${v.method}) للحجز ${v.reference} (${v.car}). شكرًا.` }),
+    es: (v) => ({ subject: `Pago recibido: ${v.amount} ${v.currency} — reserva ${v.reference}`, body: `Hemos recibido su pago de ${v.amount} ${v.currency} (${v.method}) para la reserva ${v.reference} (${v.car}). Gracias.` }),
+  },
+  'payment.refundNotice': {
+    en: (v) => ({ subject: `Refund: ${v.amount} ${v.currency} — booking ${v.reference}`, body: `A refund of ${v.amount} ${v.currency} (${v.method}) was issued for booking ${v.reference} (${v.car}).${v.note ? ` ${v.note}` : ''}` }),
+    fr: (v) => ({ subject: `Remboursement : ${v.amount} ${v.currency} — réservation ${v.reference}`, body: `Un remboursement de ${v.amount} ${v.currency} (${v.method}) a été émis pour la réservation ${v.reference} (${v.car}).${v.note ? ` ${v.note}` : ''}` }),
+    ar: (v) => ({ subject: `استرداد: ${v.amount} ${v.currency} — الحجز ${v.reference}`, body: `تم إصدار استرداد بقيمة ${v.amount} ${v.currency} (${v.method}) للحجز ${v.reference} (${v.car}).${v.note ? ` ${v.note}` : ''}` }),
+    es: (v) => ({ subject: `Reembolso: ${v.amount} ${v.currency} — reserva ${v.reference}`, body: `Se emitió un reembolso de ${v.amount} ${v.currency} (${v.method}) para la reserva ${v.reference} (${v.car}).${v.note ? ` ${v.note}` : ''}` }),
+  },
+  'invoice.issued': {
+    en: (v) => ({ subject: `Invoice ${v.number} — booking ${v.reference}`, body: `Your invoice ${v.number} for booking ${v.reference} (${v.car}) is issued: total ${v.total} ${v.currency}. The PDF is attached.` }),
+    fr: (v) => ({ subject: `Facture ${v.number} — réservation ${v.reference}`, body: `Votre facture ${v.number} pour la réservation ${v.reference} (${v.car}) est émise : total ${v.total} ${v.currency}. Le PDF est joint.` }),
+    ar: (v) => ({ subject: `فاتورة ${v.number} — الحجز ${v.reference}`, body: `تم إصدار فاتورتك ${v.number} للحجز ${v.reference} (${v.car}): المجموع ${v.total} ${v.currency}. ملف PDF مرفق.` }),
+    es: (v) => ({ subject: `Factura ${v.number} — reserva ${v.reference}`, body: `Su factura ${v.number} para la reserva ${v.reference} (${v.car}) está emitida: total ${v.total} ${v.currency}. El PDF va adjunto.` }),
   },
 }
 

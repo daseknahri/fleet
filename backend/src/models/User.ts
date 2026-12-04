@@ -402,6 +402,25 @@ const userSchema = new Schema<env.User>(
   },
 )
 
+// NEW-01 (W7) - the bcrypt hash must never serialise on a User
+// document: the transform deletes `password` from every serialised
+// User, so any populate or res.json(user) that forgets its select
+// cannot leak the hash. lean() queries bypass transforms, so
+// populated lean paths still need their own select (see
+// populateBookingForDetail).
+userSchema.set('toJSON', {
+  transform: (_doc, ret) => {
+    delete (ret as unknown as Record<string, unknown>).password
+    return ret
+  },
+})
+userSchema.set('toObject', {
+  transform: (_doc, ret) => {
+    delete (ret as unknown as Record<string, unknown>).password
+    return ret
+  },
+})
+
 // Add custom indexes
 userSchema.index({ type: 1, expireAt: 1, fullName: 1 })
 // GA-PAR-22: serves both the live lists (`deletedAt: null`) and the

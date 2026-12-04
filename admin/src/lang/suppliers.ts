@@ -15,7 +15,7 @@ const strings = new LocalizedStrings({
   en: {
     NEW_SUPPLIER: 'New supplier',
     SUPPLIER: 'supplier',
-    SUPPLIERS: 'suppliers',
+    SUPPLIERS: 'Suppliers',
   },
   es: {
     NEW_SUPPLIER: 'Nuevo proveedor',

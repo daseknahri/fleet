@@ -1,5 +1,10 @@
 /* Header */
 
+/* R9-56 — offset anchor/scroll-restoration targets below the sticky header. */
+html {
+  scroll-padding-top: 72px;
+}
+
 .header {
   position: sticky !important;
   top: 0;

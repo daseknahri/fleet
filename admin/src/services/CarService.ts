@@ -339,6 +339,21 @@ export const getCar = (id: string): Promise<bookcarsTypes.Car> =>
     .then((res) => res.data)
 
 /**
+ * Get a Car's upcoming reserved periods (bookings that hold the car).
+ *
+ * @param {string} id
+ * @param {string} [excludeBookingId]
+ * @returns {Promise<bookcarsTypes.CarReservedPeriod[]>}
+ */
+export const getReservedPeriods = (id: string, excludeBookingId?: string): Promise<bookcarsTypes.CarReservedPeriod[]> =>
+  axiosInstance
+    .get(
+      `/api/car/${encodeURIComponent(id)}/reserved-periods${excludeBookingId ? `?exclude=${encodeURIComponent(excludeBookingId)}` : ''}`,
+      { withCredentials: true }
+    )
+    .then((res) => res.data.periods)
+
+/**
  * Get Cars.
  *
  * @param {string} keyword

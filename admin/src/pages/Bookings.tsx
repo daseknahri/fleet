@@ -9,6 +9,7 @@ import env from '@/config/env.config'
 import { strings } from '@/lang/bookings'
 import { strings as trashStrings } from '@/lang/trash'
 import { strings as cancelStrings } from '@/lang/cancel-requests'
+import { strings as amendStrings } from '@/lang/amend-requests'
 import * as helper from '@/utils/helper'
 import BookingList from '@/components/BookingList'
 import HelpIcon from '@/components/HelpIcon'
@@ -101,6 +102,11 @@ const Bookings = () => {
                 {canManageBookings && (
                   <Button variant="text" size="small" onClick={() => navigate('/cancel-requests')}>
                     {cancelStrings.TITLE}
+                  </Button>
+                )}
+                {canManageBookings && (
+                  <Button variant="text" size="small" onClick={() => navigate('/amend-requests')}>
+                    {amendStrings.TITLE}
                   </Button>
                 )}
                 {admin

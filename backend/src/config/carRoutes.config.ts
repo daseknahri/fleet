@@ -22,9 +22,14 @@ const routes = {
   uploadCarDocument: '/api/upload-car-document/:id',
   deleteCarDocument: '/api/delete-car-document/:id/:file',
   getCar: '/api/car/:id/:language',
+  // R9-61 - reserved periods for one car (upcoming only), for the date
+  // pickers in the admin create flow and the customer car card.
+  getCarReservedPeriods: '/api/car/:id/reserved-periods',
   getCars: '/api/cars/:page/:size',
   getBookingCars: '/api/booking-cars/:page/:size',
   getFrontendCars: '/api/frontend-cars/:page/:size',
+  // UX-02 / UX-04 — live fleet summary for the homepage claims.
+  getFrontendFleetSummary: '/api/frontend-fleet-summary',
   checkCar: '/api/check-car/:id',
 }
 

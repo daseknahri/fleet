@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
+  Alert,
   FormControl,
   FormControlLabel,
   Switch,
@@ -742,6 +743,7 @@ const UpdateBooking = () => {
           <div className="booking-reference">
             {`${blStrings.REFERENCE} : ${booking.reference || (booking._id || '').slice(-8).toUpperCase()}`}
           </div>
+          <p style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 0' }}>{strings.AFTER_SUBMIT_HELP}</p>
           {booking.overlapException && (
             <div className="overlap-exception-record">
               <span>{strings.OVERLAP_EXCEPTION_RECORDED}</span>
@@ -961,6 +963,15 @@ const UpdateBooking = () => {
                   language={UserService.getLanguage()}
                 />
               </FormControl>
+
+              {/* R9-21 — the form prevents *creating* an inversion (the
+                  From onChange clears To), but a stored inverted shape
+                  (amend/return history) must still warn, not render
+                  silently. */}
+              {from && to && from > to && (
+                <Alert severity="warning" sx={{ mt: 1 }}>{blStrings.INVERTED_DATES}</Alert>
+              )}
+              <FormHelperText>{strings.DATES_HELP}</FormHelperText>
 
               <FormControl fullWidth margin="dense">
                 <StatusList
@@ -1379,9 +1390,11 @@ const UpdateBooking = () => {
                           {strings.SIGNING_COPY}
                         </Button>
                       )}
-                      <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleRevokeSigningLink} disabled={signingBusy}>
-                        {strings.SIGNING_REVOKE}
-                      </Button>
+                      {signingLink && (
+                        <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleRevokeSigningLink} disabled={signingBusy}>
+                          {strings.SIGNING_REVOKE}
+                        </Button>
+                      )}
                     </div>
                   </>
                 )}
@@ -1403,12 +1416,14 @@ const UpdateBooking = () => {
           </div>
           <div className="col-2">
             {
-              days > 0 && (
+              // NEW-25 — price is undefined until the booking loads (Booking.price is optional);
+              // formatPrice(undefined) throws in formatNumber.toFixed and crashed this page once.
+              days > 0 && price !== undefined && (
                 <div className="col-2-header">
                   <div className="price">
                     <span className="price-days">{helper.getDays(days)}</span>
-                    <span className="price-main">{bookcarsHelper.formatPrice(price as number, commonStrings.CURRENCY, language)}</span>
-                    <span className="price-day">{`${csStrings.PRICE_PER_DAY} ${bookcarsHelper.formatPrice((price as number) / days, commonStrings.CURRENCY, language)}`}</span>
+                    <span className="price-main">{bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}</span>
+                    <span className="price-day">{`${csStrings.PRICE_PER_DAY} ${bookcarsHelper.formatPrice(price / days, commonStrings.CURRENCY, language)}`}</span>
                   </div>
                 </div>
               )
@@ -1483,6 +1498,9 @@ const UpdateBooking = () => {
                   <p>{strings.CANCEL_REFUND_PLAN_TOTAL}: {refundPlan.totalRefund} {refundPlan.currency}{refundPlan.byMethod.map((split) => ` · ${split.method} ${split.amount}`).join('')}</p>
                   {refundPlan.approvalRequired && <p>{strings.CANCEL_REFUND_PLAN_APPROVAL}</p>}
                   {!refundPlan.cashSessionOpen && <p>{strings.CANCEL_REFUND_PLAN_NO_CASH}</p>}
+                  {refundPlan && !refundPlan.cashSessionOpen && (
+                    <Button variant="outlined" size="small" onClick={() => navigate('/caisse')} sx={{ mt: 1 }}>{strings.CANCEL_OPEN_CASH_SESSION}</Button>
+                  )}
                   {!refundPlan.bankSessionOpen && <p>{strings.CANCEL_REFUND_PLAN_NO_BANK}</p>}
                 </div>
               )}
@@ -1491,7 +1509,7 @@ const UpdateBooking = () => {
               <Button onClick={() => setOpenCancelDialog(false)} variant="contained" className="btn-secondary">
                 {commonStrings.CANCEL}
               </Button>
-              <Button onClick={handleConfirmCancel} variant="contained" color="error" disabled={cancelBusy || !cancelRefundDecision || cancelReason.trim().length < 3}>
+              <Button onClick={handleConfirmCancel} variant="contained" color="error" disabled={cancelBusy || !cancelRefundDecision || cancelReason.trim().length < 3 || (cancelRefundDecision === 'full' && !!refundPlan && refundPlan.byMethod.some((split) => split.method === bookcarsTypes.RentalPaymentMethod.Cash && split.amount > 0) && !refundPlan.cashSessionOpen)}>
                 {strings.CANCEL_SUBMIT}
               </Button>
             </DialogActions>
@@ -1525,7 +1543,7 @@ const UpdateBooking = () => {
         </div>
       )}
 
-      {loading && <Backdrop text={commonStrings.PLEASE_WAIT} />}
+      {loading && !visible && <Backdrop text={commonStrings.PLEASE_WAIT} />}
       {noMatch && <NoMatch hideHeader />}
       {formError && <Error />}
     </Layout>

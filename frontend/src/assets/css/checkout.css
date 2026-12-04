@@ -163,9 +163,19 @@ div.checkout div.payment-info {
   margin-bottom: 20px;
   border-radius: 5px;
   display: flex;
-  flex-direction: row;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 12px;
   color: #1a1a1a;
+}
+
+/* R9-08 - one row per label/amount pair. A row wraps between the label
+   and its amount, never mid-pair, and the amount never splits mid-figure. */
+div.checkout div.payment-info div.payment-info-row {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
 }
 
 div.checkout div.payment-info div.payment-info-title {
@@ -176,6 +186,7 @@ div.checkout div.payment-info div.payment-info-title {
 div.checkout div.payment-info div.payment-info-price {
   font-size: 18px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 div.checkout .btn-checkout {
@@ -256,5 +267,78 @@ div.checkout .btn-cancel {
 
   div.checkout div.driver-details-form {
     width: 390px;
+  }
+}
+
+/* R9-62 - help text under the booking details. */
+.checkout-help {
+  font-size: 13px;
+  color: #555;
+  margin: 4px 0 8px;
+}
+
+/* PS-04 — cancellation policy line above the Cancellation option. */
+.checkout-options-policy {
+  margin: 8px 0 0;
+  font-weight: 600;
+}
+
+/* PS-02 — empty state when the car offers no option at all. */
+.checkout-options-none {
+  margin: 12px 0 0;
+  color: #666;
+}
+/* PS-14 — sticky mobile checkout bar: total + deposit + BOOK NOW,
+   fixed to the viewport bottom at phone widths only. It sits outside
+   div.checkout (which has a transform, breaking position:fixed) and
+   submits the form via form="checkout-form". */
+.checkout-sticky-bar {
+  display: none;
+}
+
+@media only screen and (width <=768px) {
+  div.checkout {
+    /* Clearance so the fixed bar never covers the summary's BOOK NOW button. */
+    padding-bottom: 96px;
+  }
+
+  .checkout-sticky-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1000;
+    background: #fff;
+    border-top: 1px solid #d9d8d9;
+    box-shadow: 0 -2px 8px rgb(0 0 0 / 12%);
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .checkout-sticky-bar-info {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .checkout-sticky-bar-total {
+    font-size: 17px;
+    font-weight: 700;
+    color: #1a1a1a;
+    white-space: nowrap;
+  }
+
+  .checkout-sticky-bar-deposit {
+    font-size: 13px;
+    color: rgb(0 0 0 / 55%);
+    white-space: nowrap;
+  }
+
+  .checkout-sticky-bar .btn-checkout {
+    margin: 0;
+    flex-shrink: 0;
   }
 }

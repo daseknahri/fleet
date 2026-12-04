@@ -6,6 +6,7 @@ import Car from '../models/Car'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
+import Setting from '../models/Setting'
 import { effectiveNextDueMileage, expiredDocumentOf, findOverdueSchedule } from './maintenanceSchedule'
 import { nextBookingReference } from './bookingReference'
 import * as helper from '../utils/helper'
@@ -78,6 +79,45 @@ export const reservationStatusOrExpr = (now: Date) => ({
 })
 
 /**
+ * R10-C01 — "car blocked until the return inspection lands": an
+ * Active booking whose scheduled return `to` has passed. A Return
+ * inspection moves the lifecycle to ReturnReview, so lifecycle
+ * Active already implies no return inspection has landed; the two
+ * call sites still exclude a booking that somehow carries one, so
+ * the predicate is exactly "Active + past `to` + no Return
+ * inspection". Same Mongo filter as the overdue list
+ * (bookingController.getOverdueBookings) and the same rule as
+ * isBookingOverdue (contractLifecycle) — one definition, used by
+ * public search and the dashboard fleet counts, so the two
+ * surfaces cannot disagree. A late-return car blocks ANY future
+ * range: its [from, to) window is in the past, so the overlap
+ * check alone never sees it.
+ */
+export const lateReturnBookingFilter = (now: Date) => ({
+  lifecycle: bookcarsTypes.ContractLifecycle.Active,
+  to: { $lt: now },
+  status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
+  deletedAt: null,
+})
+
+/**
+ * R10-C01 — $expr-shaped mirror of lateReturnBookingFilter, for
+ * the search aggregation $lookup pipelines (field-path syntax).
+ * Same legs as reservationStatusOrExpr above, including the
+ * $ifNull deletedAt leg (a bare $eq against null does not match a
+ * missing field on this server).
+ */
+export const lateReturnBookingOrExpr = (now: Date) => ({
+  $and: [
+    { $eq: ['$lifecycle', bookcarsTypes.ContractLifecycle.Active] },
+    { $lt: ['$to', now] },
+    { $ne: ['$status', bookcarsTypes.BookingStatus.Void] },
+    { $ne: ['$status', bookcarsTypes.BookingStatus.Cancelled] },
+    { $eq: [{ $ifNull: ['$deletedAt', null] }, null] },
+  ],
+})
+
+/**
  * R6-20 — past-pickup re-entry guard (shared by confirm, reactivate
  * and restore): a booking whose pickup is before the start of the
  * current Casablanca wall day cannot re-enter as a live rental — the
@@ -88,6 +128,38 @@ export const reservationStatusOrExpr = (now: Date) => ({
  */
 export const hasPastPickup = (from: Date | string): boolean =>
   new Date(from).getTime() < casablancaTodayStart().getTime()
+
+/**
+ * R10-C06 — server-side enforcement of the booking-settings window
+ * (the Setting singleton's four values). The frontend already
+ * enforces them client-side; the server never did, so a direct API
+ * call could book a pickup 2h from now with a 24h lead configured.
+ * Returns the refusal message, or null when the window is allowed.
+ * The wall hour is Africa/Casablanca wall time (the agency's
+ * operating day). Unset values fall back to the model defaults
+ * (1h lead, 1h minimum, 0–23 window).
+ */
+export const validateBookingWindow = async (from: Date, to: Date): Promise<string | null> => {
+  const settings = await Setting.findOne({}).lean()
+  const minPickupHours = settings?.minPickupHours ?? 1
+  const minRentalHours = settings?.minRentalHours ?? 1
+  const minHour = settings?.minPickupDropoffHour ?? 0
+  const maxHour = settings?.maxPickupDropoffHour ?? 23
+  const now = new Date()
+  if (from.getTime() - now.getTime() < minPickupHours * 60 * 60 * 1000) {
+    return `BOOKING_TOO_SOON: Pickup must be at least ${minPickupHours} hour(s) from now.`
+  }
+  if (to.getTime() - from.getTime() < minRentalHours * 60 * 60 * 1000) {
+    return `BOOKING_TOO_SHORT: The rental must last at least ${minRentalHours} hour(s).`
+  }
+  const wallHour = (date: Date) => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Casablanca', hour: 'numeric', hourCycle: 'h23' }).format(date))
+  const fromHour = wallHour(from)
+  const toHour = wallHour(to)
+  if (fromHour < minHour || fromHour > maxHour || toHour < minHour || toHour > maxHour) {
+    return `BOOKING_HOUR_OUT_OF_RANGE: Pickup and drop-off must fall between ${minHour}:00 and ${maxHour}:00 (Casablanca time).`
+  }
+  return null
+}
 
 /**
  * GAP-C1/M1 — "not a temporary checkout placeholder". `expireAt` no
@@ -110,6 +182,22 @@ export class BookingConflictError extends Error {
     super('The car is no longer available for the selected rental dates')
     this.name = 'BookingConflictError'
     this.conflictingBookingId = conflictingBookingId
+  }
+}
+
+/**
+ * R10-A04 — the car-version optimistic check missed: another writer
+ * bumped the car's bookingReservationVersion between the read and
+ * the increment. Extends BookingConflictError, so every existing
+ * `instanceof BookingConflictError` catch answers 409 — and
+ * saveBookingsWithAvailability retries the whole executeLogic on
+ * exactly this error (up to 3 attempts).
+ */
+export class CarVersionConflictError extends BookingConflictError {
+  constructor(carId: string) {
+    super()
+    this.name = 'CarVersionConflictError'
+    this.message = `CAR_VERSION_CONFLICT: Car ${carId} changed while the booking was being saved; please retry.`
   }
 }
 
@@ -181,6 +269,37 @@ export interface BookingSaveOptions {
    * under one lock). Setting it without holding the lock re-opens the
    * check-then-save race. */
   skipCarLock?: boolean
+  /**
+   * R9-60 - the create-time check also blocks on a live Pending booking
+   * (an admin draft: Pending, Draft lifecycle, no expireAt). The shared
+   * reservation predicate deliberately excludes drafts (O-02: a draft
+   * does not reserve the car), so confirm/update/amend keep ignoring
+   * them - but a NEW reservation must not be created on top of one:
+   * the user saw two overlapping reservations in the table and both
+   * looked live. Only create() sets this flag.
+   */
+  includePendingBookings?: boolean
+  /**
+   * R9-60 - run only the booking-vs-booking overlap leg (skip the car
+   * / downtime / maintenance / expired-document legs). Used by
+   * create(): a staff draft is deliberately creatable over a downtime
+   * window (the a-note design - the maintenance guard engages at
+   * transition, not at create), but it must not be creatable on top
+   * of another live booking. Only the overlap leg belongs at
+   * creation time.
+   */
+  bookingConflictsOnly?: boolean
+  /**
+   * A NEW (W4b) - do NOT allocate a reference number on this save.
+   * The paid-checkout placeholder is a Void row that gets deleted when
+   * the provider fails, so allocating there burns a customer-visible
+   * number. Only checkout's paid-mode placeholder sets this; the
+   * finalisation save (finalizePaidCheckoutBooking) allocates, and
+   * pay-later bookings (real Pending holds) keep allocating at
+   * creation. A rollback that restores Void AFTER finalisation keeps
+   * its already-allocated reference (rare, by design).
+   */
+  deferReference?: boolean
 }
 
 // R8-14 — exported for restoreBookings' intra-batch overlap check
@@ -285,47 +404,53 @@ export const checkBookingAvailability = async (
   // here broke two previously-passing suites outright (the shared
   // booking.test.ts fixtures model available:false cars) — the pack's
   // own helper-path test only requires Maintenance to refuse.
-  const car = await Car.findById(carId).select('_id operationalStatus deletedAt insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
-  if (!car || car.deletedAt
-    || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
-    || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped) {
-    throw new BookingConflictError()
-  }
-  const downtimeQuery = MaintenanceWorkOrder.findOne({
-    supplier: booking.supplier,
-    car: new mongoose.Types.ObjectId(carId),
-    status: { $in: [bookcarsTypes.WorkOrderStatus.Scheduled, bookcarsTypes.WorkOrderStatus.InProgress] },
-    scheduledStart: { $lt: booking.to },
-    scheduledEnd: { $gt: booking.from },
-  }).select('_id').lean()
-  if (session) {
-    downtimeQuery.session(session)
-  }
-  if (await downtimeQuery) {
-    // GA-PAR-10 / ruling N9: maintenance work-order conflicts are
-    // NEVER bypassed by an overlap exception - no flag overrides this.
-    throw new BookingConflictError()
-  }
-  // F7 / W3 M-4 — an overdue maintenance schedule blocks the
-  // booking outright (same never-bypassed rule as downtime: no
-  // overlap exception applies, whatever the booking dates are).
-  const overdue = await findOverdueSchedule(booking.supplier, carId, session)
-  if (overdue) {
-    throw new OverdueMaintenanceError(overdue.title, overdue.trigger)
-  }
-  // GH-08 — a schedule that becomes due DURING the rental blocks it
-  // too (date or mileage leg), same never-bypassed rule.
-  const dueInWindow = await findDueInWindowSchedule(booking.supplier, carId, new Date(booking.from), new Date(booking.to), session)
-  if (dueInWindow) {
-    throw new DueInWindowMaintenanceError(dueInWindow.title, dueInWindow.trigger)
-  }
-  // R7-27 (BLOCK) — an expired car document blocks the booking
-  // outright (same never-bypassed rule as overdue maintenance: no
-  // overlap exception applies). Checked after the maintenance legs
-  // so an overdue service still reports first.
-  const expiredDoc = expiredDocumentOf(car)
-  if (expiredDoc) {
-    throw new ExpiredDocumentError(expiredDoc.label, expiredDoc.date)
+  // R9-60 - bookingConflictsOnly (create()): only the booking-vs-booking
+  // leg below runs; the car / downtime / maintenance / document legs
+  // stay at transition time (finalize/update/confirm), per the a-note
+  // design - a staff draft is creatable over a downtime window.
+  if (!options.bookingConflictsOnly) {
+    const car = await Car.findById(carId).select('_id operationalStatus deletedAt insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
+    if (!car || car.deletedAt
+      || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
+      || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped) {
+      throw new BookingConflictError()
+    }
+    const downtimeQuery = MaintenanceWorkOrder.findOne({
+      supplier: booking.supplier,
+      car: new mongoose.Types.ObjectId(carId),
+      status: { $in: [bookcarsTypes.WorkOrderStatus.Scheduled, bookcarsTypes.WorkOrderStatus.InProgress] },
+      scheduledStart: { $lt: booking.to },
+      scheduledEnd: { $gt: booking.from },
+    }).select('_id').lean()
+    if (session) {
+      downtimeQuery.session(session)
+    }
+    if (await downtimeQuery) {
+      // GA-PAR-10 / ruling N9: maintenance work-order conflicts are
+      // NEVER bypassed by an overlap exception - no flag overrides this.
+      throw new BookingConflictError()
+    }
+    // F7 / W3 M-4 — an overdue maintenance schedule blocks the
+    // booking outright (same never-bypassed rule as downtime: no
+    // overlap exception applies, whatever the booking dates are).
+    const overdue = await findOverdueSchedule(booking.supplier, carId, session)
+    if (overdue) {
+      throw new OverdueMaintenanceError(overdue.title, overdue.trigger)
+    }
+    // GH-08 — a schedule that becomes due DURING the rental blocks it
+    // too (date or mileage leg), same never-bypassed rule.
+    const dueInWindow = await findDueInWindowSchedule(booking.supplier, carId, new Date(booking.from), new Date(booking.to), session)
+    if (dueInWindow) {
+      throw new DueInWindowMaintenanceError(dueInWindow.title, dueInWindow.trigger)
+    }
+    // R7-27 (BLOCK) — an expired car document blocks the booking
+    // outright (same never-bypassed rule as overdue maintenance: no
+    // overlap exception applies). Checked after the maintenance legs
+    // so an overdue service still reports first.
+    const expiredDoc = expiredDocumentOf(car)
+    if (expiredDoc) {
+      throw new ExpiredDocumentError(expiredDoc.label, expiredDoc.date)
+    }
   }
   const query = Booking.findOne({
     _id: { $nin: bookingIds },
@@ -335,7 +460,11 @@ export const checkBookingAvailability = async (
     // F4 / W1 #4 — strict range: a booking whose pickup is exactly
     // this booking's return (or vice versa) does not overlap.
     from: { $lt: booking.to },
-    to: { $gt: booking.from }, $or: reservationStatusOr(now),
+    to: { $gt: booking.from },
+    // R9-60 - with includePendingBookings, a live Pending booking also
+    // blocks (an admin draft). The shared predicate alone would let a
+    // new draft be created on top of an existing draft.
+    $or: options.includePendingBookings ? [...reservationStatusOr(now), { status: bookcarsTypes.BookingStatus.Pending }] : reservationStatusOr(now),
     // A contract that already ran its course (or was cancelled at the
     // lifecycle level) no longer reserves the car, whatever its payment
     // status still says (GAQ12B1: completed lifecycle + reserved status
@@ -364,9 +493,10 @@ export const saveBookingsWithAvailability = async (bookings: env.Booking[], opti
   if (reservingBookings.length === 0) {
     // R3-04 — same guarded allocation as the reserving branch: the
     // bare save below is the only failure left, so the burn is narrowed
-    // to save-time failures, not eliminated.
+    // to save-time failures, not eliminated. A NEW (W4b): a deferred
+    // save allocates nothing — the caller allocates on finalisation.
     for (const booking of bookings) {
-      if (!booking.reference) {
+      if (!options.deferReference && !booking.reference) {
         booking.reference = await nextBookingReference(booking.supplier)
       }
     }
@@ -403,12 +533,33 @@ export const saveBookingsWithAvailability = async (bookings: env.Booking[], opti
     const carIds = [...new Set(reservingBookings.map((booking) => booking.car.toString()))].sort()
 
     // GAP-M2 — the overlap check always runs: `blockOnPay` no longer
-    // gates it. The version bump below is kept (it stamps the car so
-    // concurrent booking saves serialize on the document), but the flag
-    // is never read here anymore.
+    // gates it. The version bump below is a real optimistic check
+    // (R10-A04): the increment is conditioned on the version read
+    // just before it, so two concurrent saves cannot both pass.
     for (const carId of carIds) {
+      // R10-A04 — read the version, then condition the increment on
+      // it. A null return means another writer bumped the car
+      // between the read and the bump — the caller retries the whole
+      // executeLogic (up to 3 times), so a lost update never
+      // silently passes. Legacy cars carry no version yet: they
+      // match on the $exists leg and the first bump stamps version 1.
+      const readQuery = Car.findById(carId).select('bookingReservationVersion').lean()
+      if (session) {
+        readQuery.session(session)
+      }
+      const readCar = await readQuery
+      if (!readCar) {
+        throw new Error(`Car ${carId} not found`)
+      }
+      const expectedVersion = readCar.bookingReservationVersion ?? 0
       const query = Car.findOneAndUpdate(
-        { _id: new mongoose.Types.ObjectId(carId) },
+        {
+          _id: new mongoose.Types.ObjectId(carId),
+          $or: [
+            { bookingReservationVersion: expectedVersion },
+            { bookingReservationVersion: { $exists: false } },
+          ],
+        },
         { $inc: { bookingReservationVersion: 1 } },
         { new: true, timestamps: false, ...sessionOpt },
       ).select('_id').lean()
@@ -416,7 +567,7 @@ export const saveBookingsWithAvailability = async (bookings: env.Booking[], opti
       const car = await query
 
       if (!car) {
-        throw new Error(`Car ${carId} not found`)
+        throw new CarVersionConflictError(carId)
       }
     }
 
@@ -449,9 +600,10 @@ export const saveBookingsWithAvailability = async (bookings: env.Booking[], opti
     // point can 409/throw except the save's own write, so a refused
     // checkout or create no longer burns a number. Only bookings with
     // no reference allocate — update/amend/status-change callers pass
-    // bookings that already carry one.
+    // bookings that already carry one. A NEW (W4b): a deferred save
+    // allocates nothing (checkout's paid-mode placeholder).
     for (const booking of bookings) {
-      if (!booking.reference) {
+      if (!options.deferReference && !booking.reference) {
         booking.reference = await nextBookingReference(booking.supplier)
       }
     }
@@ -466,19 +618,38 @@ export const saveBookingsWithAvailability = async (bookings: env.Booking[], opti
     return executeLogic(options.session)
   }
 
-  if (supportsTransactions) {
-    return mongoose.connection.transaction(executeLogic)
+  // R10-A04 — the version bump inside executeLogic is a real
+  // optimistic check: a concurrent writer makes the CAS miss, and
+  // the whole executeLogic retries (up to 3 attempts). Safe: the
+  // bump precedes any booking.save, and references are allocated
+  // after the bump and only once (the in-memory booking already
+  // carries one on retry), so a retry burns no reference number.
+  // Only the version conflict retries — every other error
+  // propagates on first failure.
+  const runOnce = async () => {
+    if (supportsTransactions) {
+      return mongoose.connection.transaction(executeLogic)
+    }
+    const carIds = reservingBookings.map((b) => b.car.toString())
+    // Wave 1.5 (S2) — a caller that already holds the lock (withCarLock)
+    // skips re-acquiring it here; the lock is never taken twice.
+    const release = options.skipCarLock ? () => {} : await acquireLocks(carIds)
+    try {
+      return await executeLogic()
+    } finally {
+      release()
+    }
   }
-
-  const carIds = reservingBookings.map((b) => b.car.toString())
-  // Wave 1.5 (S2) — a caller that already holds the lock (withCarLock)
-  // skips re-acquiring it here; the lock is never taken twice.
-  const release = options.skipCarLock ? () => {} : await acquireLocks(carIds)
-  try {
-    return await executeLogic()
-  } finally {
-    release()
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      return await runOnce()
+    } catch (err) {
+      if (!(err instanceof CarVersionConflictError) || attempt === 3) {
+        throw err
+      }
+    }
   }
+  return false
 }
 
 export const saveBookingWithAvailability = async (booking: env.Booking, options?: BookingSaveOptions) =>

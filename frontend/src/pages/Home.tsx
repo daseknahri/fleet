@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Button,
@@ -11,10 +11,11 @@ import {
 } from '@mui/material'
 import {
   RoomService,
-  VisibilityOff,
+  Build,
+  Receipt,
+  LocationOn,
   DirectionsCar,
   Speed,
-  Navigation,
   AttachMoney,
   Public,
   FlashOn,
@@ -29,9 +30,9 @@ import { strings as carsStrings } from '@/lang/cars'
 import { strings } from '@/lang/home'
 import * as UserService from '@/services/UserService'
 import * as SupplierService from '@/services/SupplierService'
+import * as CarService from '@/services/CarService'
 import * as CountryService from '@/services/CountryService'
 import * as LocationService from '@/services/LocationService'
-import * as PaymentService from '@/services/PaymentService'
 import Layout from '@/components/Layout'
 import SupplierCarrousel from '@/components/SupplierCarrousel'
 import TabPanel, { a11yProps } from '@/components/TabPanel'
@@ -61,31 +62,29 @@ const Home = () => {
   const [ranges, setRanges] = useState([bookcarsTypes.CarRange.Mini, bookcarsTypes.CarRange.Midi])
   const [openRangeSearchFormDialog, setOpenRangeSearchFormDialog] = useState(false)
   const [videoLoaded, setVideoLoaded] = useState(false)
-  const [miniPricePhr, setMiniPricePhr] = useState(2.5)
-  const [miniPricePday, setMiniPricePday] = useState(40)
-  const [midiPricePhr, setMidiPricePhr] = useState(3.5)
-  const [midiPricePday, setMidiPricePday] = useState(50)
-  const [maxiPricePhr, setMaxiPricePhr] = useState(4.5)
-  const [maxiPricePday, setMaxiPricePday] = useState(80)
 
-  useEffect(() => {
-    const init = async () => {
-      const _miniPricePhr = await PaymentService.convertPrice(miniPricePhr)
-      setMiniPricePhr(_miniPricePhr)
-      const _miniPricePday = await PaymentService.convertPrice(miniPricePday)
-      setMiniPricePday(_miniPricePday)
-      const _midiPricePhr = await PaymentService.convertPrice(midiPricePhr)
-      setMidiPricePhr(_midiPricePhr)
-      const _midiPricePday = await PaymentService.convertPrice(midiPricePday)
-      setMidiPricePday(_midiPricePday)
-      const _maxiPricePhr = await PaymentService.convertPrice(maxiPricePhr)
-      setMaxiPricePhr(_maxiPricePhr)
-      const _maxiPricePday = await PaymentService.convertPrice(maxiPricePday)
-      setMaxiPricePday(_maxiPricePday)
+  // UX-02 / UX-04 — the live fleet summary behind the homepage's
+  // fleet-size and mileage claims (one source of truth, never a
+  // hardcoded number). Null until the fetch resolves.
+  const [fleetSummary, setFleetSummary] = useState<CarService.FrontendFleetSummary | null>(null)
+
+  // R9-17 — the homepage map centres on the locations themselves
+  // (mean of the Morocco locations, zoom 6 so all markers are in
+  // view), never on the BookCars default / env centre: the deployed
+  // env still points at New York (VITE_BC_MAP_LATITUDE 40.7128), and
+  // .env.docker is a protected file this wave cannot change. Falls
+  // back to Casablanca when no location carries coordinates.
+  // Memoised so the Map's setView effect does not re-centre (and wipe
+  // the user's pan) on every re-render.
+  const mapCentre = useMemo(() => {
+    const points = (locations || []).filter((l) => l.latitude && l.longitude)
+    if (points.length === 0) {
+      return { position: new L.LatLng(33.5731, -7.5898), zoom: 6 }
     }
-
-    init()
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    const lat = points.reduce((sum, l) => sum + Number(l.latitude), 0) / points.length
+    const lng = points.reduce((sum, l) => sum + Number(l.longitude), 0) / points.length
+    return { position: new L.LatLng(lat, lng), zoom: 6 }
+  }, [locations])
 
   const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
     setTabValue(newValue)
@@ -116,6 +115,18 @@ const Home = () => {
     const _locations = await LocationService.getLocationsWithPosition()
     setLocations(_locations)
 
+    // UX-02 / UX-04 — read the fleet claims from the live fleet: the
+    // count flips on its own when the PS-W1 migration retires the
+    // Centre Logan, and the mileage claim flips once every car is
+    // unlimited. A failed fetch leaves the claims in their loading
+    // state ("…") rather than showing a stale hardcoded number.
+    try {
+      const _fleetSummary = await CarService.getFrontendFleetSummary()
+      setFleetSummary(_fleetSummary)
+    } catch {
+      // Fleet claims stay in their loading state; the page still works.
+    }
+
     const observer = new IntersectionObserver(handleIntersection)
     const video = document.getElementById('cover') as HTMLVideoElement
     if (video) {
@@ -124,6 +135,19 @@ const Home = () => {
   }
 
   const language = UserService.getLanguage()
+
+  // UX-02 / UX-04 — derived fleet claims. "{count}" / "{mileage}" are
+  // the tokens in the lang strings; while the summary loads the
+  // placeholder "…" stands in (the admin's loading-placeholder
+  // convention). The mileage box defaults to the limited wording until
+  // the live fleet proves every car unlimited — never claim unlimited
+  // before the data says so.
+  const fleetCount = fleetSummary?.totalCars
+  const fleetText = (template: string) => template.replace('{count}', fleetCount === undefined ? '…' : String(fleetCount))
+  const mileageUnlimited = fleetSummary?.allUnlimitedMileage ?? false
+  const mileageText = fleetSummary?.minMileage === undefined || fleetSummary?.minMileage === null
+    ? '…'
+    : bookcarsHelper.formatNumber(fleetSummary.minMileage, language)
 
   return (
     <Layout onLoad={onLoad} strict={false}>
@@ -162,6 +186,9 @@ const Home = () => {
             <SearchForm />
           </div>
         </div>
+        <div className="home-trust">
+          <span>{fleetText(strings.TRUST_STRIP)}</span>
+        </div>
 
         <div className="why">
 
@@ -171,7 +198,7 @@ const Home = () => {
 
             <div className="why-box">
               <div className="why-icon-wrapper">
-                <RoomService className="why-icon" />
+                <Build className="why-icon" />
               </div>
               <div className="why-text-wrapper">
                 <span className="why-title">{strings.WHY_SERVICE_TITLE}</span>
@@ -181,7 +208,7 @@ const Home = () => {
 
             <div className="why-box">
               <div className="why-icon-wrapper">
-                <VisibilityOff className="why-icon" />
+                <Receipt className="why-icon" />
               </div>
               <div className="why-text-wrapper">
                 <span className="why-title">{strings.WHY_CHARGES_TITLE}</span>
@@ -195,7 +222,7 @@ const Home = () => {
               </div>
               <div className="why-text-wrapper">
                 <span className="why-title">{strings.WHY_FLEET_TITLE}</span>
-                <span className="why-text">{strings.WHY_FLEET}</span>
+                <span className="why-text">{fleetText(strings.WHY_FLEET)}</span>
               </div>
             </div>
 
@@ -204,9 +231,8 @@ const Home = () => {
                 <Speed className="why-icon" />
               </div>
               <div className="why-text-wrapper">
-                <span className="why-title">{strings.WHY_MILEAGE_TITLE}</span>
-                <span className="why-text">{strings.WHY_MILEAGE}</span>
-                <span className="why-text">{strings.WHY_MILEAGE_ASTERISK}</span>
+                <span className="why-title">{mileageUnlimited ? strings.WHY_MILEAGE_TITLE : strings.WHY_MILEAGE_LIMITED_TITLE}</span>
+                <span className="why-text">{mileageUnlimited ? strings.WHY_MILEAGE : strings.WHY_MILEAGE_LIMITED.replace('{mileage}', mileageText)}</span>
               </div>
             </div>
 
@@ -225,13 +251,13 @@ const Home = () => {
               </div>
               <div className="services-text-wrapper">
                 <span className="services-title">{strings.SERVICES_FLEET_TITLE}</span>
-                <span className="services-text">{strings.SERVICES_FLEET}</span>
+                <span className="services-text">{fleetText(strings.SERVICES_FLEET)}</span>
               </div>
             </div>
 
             <div className="services-box">
               <div className="services-icon-wrapper">
-                <Navigation className="services-icon" />
+                <LocationOn className="services-icon" />
               </div>
               <div className="services-text-wrapper">
                 <span className="services-title">{strings.SERVICES_FLEXIBLE_TITLE}</span>
@@ -361,16 +387,6 @@ const Home = () => {
                   label={strings.MINI}
                 /> */}
                 <span>{carsStrings.CAR_RANGE_MINI}</span>
-                <ul>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(miniPricePhr, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_HOUR}</span>
-                  </li>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(miniPricePday, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_DAY}</span>
-                  </li>
-                </ul>
               </div>
               <div className="car-size-action">
                 <Button
@@ -410,16 +426,6 @@ const Home = () => {
                   label={strings.MIDI}
                 /> */}
                 <span>{carsStrings.CAR_RANGE_MIDI}</span>
-                <ul>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(midiPricePhr, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_HOUR}</span>
-                  </li>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(midiPricePday, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_DAY}</span>
-                  </li>
-                </ul>
               </div>
               <div className="car-size-action">
                 <Button
@@ -458,16 +464,6 @@ const Home = () => {
                   label={strings.MAXI}
                 /> */}
                 <span>{carsStrings.CAR_RANGE_MAXI}</span>
-                <ul>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(maxiPricePhr, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_HOUR}</span>
-                  </li>
-                  <li>
-                    <span className="price">{bookcarsHelper.formatPrice(maxiPricePday, commonStrings.CURRENCY, language)}</span>
-                    <span className="unit">{strings.PER_DAY}</span>
-                  </li>
-                </ul>
               </div>
               <div className="car-size-action">
                 <Button
@@ -503,8 +499,8 @@ const Home = () => {
         <div className="home-map">
           <Map
             title={strings.MAP_TITLE}
-            position={new L.LatLng(env.MAP_LATITUDE, env.MAP_LONGITUDE)}
-            initialZoom={env.MAP_ZOOM}
+            position={mapCentre.position}
+            initialZoom={mapCentre.zoom}
             locations={locations}
             onSelelectPickUpLocation={async (locationId) => {
               setPickupLocation(locationId)

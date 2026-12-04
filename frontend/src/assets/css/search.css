@@ -67,3 +67,31 @@ div.search .btn-filters {
     flex: 1 0 auto;
   }
 }
+
+/* PS-13 — sort control above the results. */
+/* UX-03 — the control used to shrink to an unreadable 46x40px "S…"
+   box: the results column centres its children, so the small
+   FormControl collapsed to its narrowest width. The container now
+   spans the results column, the control gets its own minimum width,
+   and dropping size="small" leaves the default (medium) Select at
+   56px tall — above the 44px tap-target bar. */
+.search-sort {
+  display: flex;
+  justify-content: flex-end;
+  align-self: stretch;
+  margin-bottom: 12px;
+}
+
+.search-sort .search-sort-control {
+  /* Specificity (0,2,0) must beat MUI's .MuiFormControl-root min-width: 0
+     (0,1,0): Emotion injects its rules after this file, so a tie loses. */
+  min-width: 250px;
+}
+
+@media only screen and (width <=960px) {
+  .search-sort-control {
+    min-width: 0;
+    width: 100%;
+    max-width: 340px;
+  }
+}

@@ -80,3 +80,33 @@ div.booking div.col-2 div.col-2-header span.price-day {
     justify-content: flex-end;
   }
 }
+
+/* R9-10 - the booking-detail car panel must be fluid: the fixed 800px
+   article pushed the page to 1811px at a 1440px viewport. Scoped to
+   div.booking div.col-2 so the Cars/Supplier lists are untouched. */
+div.booking div.col-2 {
+  min-width: 0;
+}
+
+div.booking div.col-2 section.car-list {
+  width: 100%;
+  max-width: 800px;
+}
+
+div.booking div.col-2 section.car-list article {
+  width: 100%;
+  max-width: 800px;
+  box-sizing: border-box;
+}
+
+div.booking div.col-2 section.car-list article div.car {
+  flex: 0 1 290px;
+  width: auto;
+  min-width: 0;
+}
+
+div.booking div.col-2 section.car-list article div.car-info {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}

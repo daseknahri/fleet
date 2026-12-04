@@ -78,6 +78,12 @@ const CreateBooking = () => {
     || agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
   const [overlapConflict, setOverlapConflict] = useState(false)
   const [overlapReason, setOverlapReason] = useState('')
+  // R9-61 - reserved periods of the chosen car (GET /api/car/:id/
+  // reserved-periods): greyed-out picker days + the list below the
+  // pickers. R9-60 - the submit guard below reads the same list.
+  const [reservedPeriods, setReservedPeriods] = useState<bookcarsTypes.CarReservedPeriod[]>([])
+  const [reservedLoading, setReservedLoading] = useState(false)
+  const [overlapWarning, setOverlapWarning] = useState(false)
 
   const {
     register,
@@ -137,6 +143,38 @@ const CreateBooking = () => {
     }
   }, [supplierId])
 
+  // R9-61 - load the chosen car's reserved periods whenever it
+  // changes (the prefill path sets carObj too, so it is covered).
+  useEffect(() => {
+    let cancelled = false
+    const carId = carObj?._id
+    setOverlapWarning(false)
+    if (!carId) {
+      setReservedPeriods([])
+      return undefined
+    }
+    setReservedLoading(true)
+    CarService.getReservedPeriods(carId)
+      .then((periods) => {
+        if (!cancelled) {
+          setReservedPeriods(periods)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setReservedPeriods([])
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setReservedLoading(false)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [carObj?._id])
+
   const pickupLocation = useWatch({ control, name: 'pickupLocation' })
   const from = useWatch({ control, name: 'from' })
   const to = useWatch({ control, name: 'to' })
@@ -152,11 +190,32 @@ const CreateBooking = () => {
     }
   }, [from])
 
+  // R9-61 - a calendar day is disabled when it overlaps a reserved
+  // period ([from, to): a day starting exactly at `to` is free).
+  const shouldDisableDate = (date: Date) => {
+    const dayStart = new Date(date)
+    dayStart.setHours(0, 0, 0, 0)
+    const dayEnd = new Date(dayStart)
+    dayEnd.setDate(dayEnd.getDate() + 1)
+    return reservedPeriods.some((period) => dayStart < new Date(period.to) && dayEnd > new Date(period.from))
+  }
+
   const onSubmit = async (data: FormFields) => {
     if (!carObj || fromError || toError) {
       helper.error()
       return
     }
+
+    // R9-60 - UI guard: refuse a conflicting submit before the
+    // server does (409). The server check stays the authority (a
+    // stale list / a race can still 409); the exception retry
+    // (overlapConflict) skips the guard by design.
+    if (data.from && data.to && !overlapConflict && reservedPeriods.some((period) => data.from! < new Date(period.to) && data.to! > new Date(period.from))) {
+      setOverlapWarning(true)
+      helper.error()
+      return
+    }
+    setOverlapWarning(false)
 
     const additionalDriverSet = helper.carOptionAvailable(carObj, 'additionalDriver') && data.additionalDriver
 
@@ -312,6 +371,7 @@ const CreateBooking = () => {
       <div className="create-booking">
         <Paper className="booking-form booking-form-wrapper" elevation={10} style={visible ? {} : { display: 'none' }}>
           <h1 className="booking-form-title">{strings.NEW_BOOKING_HEADING}</h1>
+          <p className="form-help">{strings.AFTER_SUBMIT_HELP}</p>
           <form onSubmit={handleSubmit(onSubmit)}>
             {!isSupplier && (
               <FormControl fullWidth margin="dense">
@@ -367,10 +427,15 @@ const CreateBooking = () => {
               <DateTimePicker
                 label={commonStrings.FROM}
                 value={from}
+                // R10-B-01 - past dates are not bookable: today is the
+                // earliest pickable day (same rule as the customer picker).
+                minDate={new Date()}
                 showClear
                 required
+                shouldDisableDate={shouldDisableDate}
                 onChange={(date) => {
                   setValue('from', date || undefined)
+                  setOverlapWarning(false)
 
                   if (date && to && date > to) {
                     setValue('to', undefined)
@@ -394,8 +459,10 @@ const CreateBooking = () => {
                 minDate={minDate}
                 showClear
                 required
+                shouldDisableDate={shouldDisableDate}
                 onChange={(date) => {
                   setValue('to', date || undefined)
+                  setOverlapWarning(false)
                 }}
                 onError={(err: DateTimeValidationError) => {
                   if (err) {
@@ -407,6 +474,27 @@ const CreateBooking = () => {
                 language={UserService.getLanguage()}
               />
             </FormControl>
+
+            <p className="form-help">{strings.DATES_HELP}</p>
+            <p className="form-help">{strings.STATUS_HELP}</p>
+
+            {carObj && (
+              <div className="reserved-periods">
+                <div className="reserved-periods-title">{strings.RESERVED_PERIODS_TITLE}</div>
+                <p className="form-help">{strings.RESERVED_PERIODS_HELP}</p>
+                {!reservedLoading && reservedPeriods.length === 0 ? (
+                  <p className="form-help">{strings.RESERVED_PERIODS_EMPTY}</p>
+                ) : (
+                  <ul className="reserved-periods-list">
+                    {reservedPeriods.map((period) => (
+                      <li key={`${period.from}-${period.to}`}>
+                        {`${new Date(period.from).toLocaleDateString(UserService.getLanguage())} - ${new Date(period.to).toLocaleDateString(UserService.getLanguage())} (${helper.getBookingStatus(period.status)})`}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
 
             <FormControl fullWidth margin="dense">
               <StatusList
@@ -658,6 +746,8 @@ const CreateBooking = () => {
                 </FormControl>
               </div>
             )}
+
+            {overlapWarning && <FormHelperText error>{strings.OVERLAP_WARNING}</FormHelperText>}
 
             <div>
               <div className="buttons">
