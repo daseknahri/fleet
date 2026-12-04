@@ -11,10 +11,11 @@ import {
 } from '@mui/material'
 import {
   RoomService,
-  VisibilityOff,
+  Build,
+  Receipt,
+  LocationOn,
   DirectionsCar,
   Speed,
-  Navigation,
   AttachMoney,
   Public,
   FlashOn,
@@ -166,7 +167,7 @@ const Home = () => {
 
             <div className="why-box">
               <div className="why-icon-wrapper">
-                <RoomService className="why-icon" />
+                <Build className="why-icon" />
               </div>
               <div className="why-text-wrapper">
                 <span className="why-title">{strings.WHY_SERVICE_TITLE}</span>
@@ -176,7 +177,7 @@ const Home = () => {
 
             <div className="why-box">
               <div className="why-icon-wrapper">
-                <VisibilityOff className="why-icon" />
+                <Receipt className="why-icon" />
               </div>
               <div className="why-text-wrapper">
                 <span className="why-title">{strings.WHY_CHARGES_TITLE}</span>
@@ -225,7 +226,7 @@ const Home = () => {
 
             <div className="services-box">
               <div className="services-icon-wrapper">
-                <Navigation className="services-icon" />
+                <LocationOn className="services-icon" />
               </div>
               <div className="services-text-wrapper">
                 <span className="services-title">{strings.SERVICES_FLEXIBLE_TITLE}</span>

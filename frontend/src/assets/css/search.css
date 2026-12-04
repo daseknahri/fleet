@@ -67,3 +67,10 @@ div.search .btn-filters {
     flex: 1 0 auto;
   }
 }
+
+/* PS-13 — sort control above the results. */
+.search-sort {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}

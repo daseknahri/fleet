@@ -351,7 +351,7 @@ const Car = ({
                 <Tooltip title={helper.getCarTypeTooltip(car.type)} placement="top" enterTouchDelay={0}>
                   <div className="car-info-list-item">
                     <CarTypeIcon />
-                    <span className="car-info-list-text">{helper.getCarTypeShort(car.type)}</span>
+                    <span className="car-info-list-text">{helper.getCarType(car.type)}</span>
                   </div>
                 </Tooltip>
               </li>
@@ -360,7 +360,7 @@ const Car = ({
               <Tooltip title={helper.getGearboxTooltip(car.gearbox)} placement="top" enterTouchDelay={0}>
                 <div className="car-info-list-item">
                   <GearboxIcon />
-                  <span className="car-info-list-text">{helper.getGearboxTypeShort(car.gearbox)}</span>
+                  <span className="car-info-list-text">{helper.getGearboxType(car.gearbox)}</span>
                 </div>
               </Tooltip>
             </li>
@@ -369,7 +369,7 @@ const Car = ({
                 <Tooltip title={helper.getSeatsTooltip(car.seats)} placement="top" enterTouchDelay={0}>
                   <div className="car-info-list-item">
                     <SeatsIcon />
-                    <span className="car-info-list-text">{car.seats}</span>
+                    <span className="car-info-list-text">{`${car.seats} ${strings.SEATS}`}</span>
                   </div>
                 </Tooltip>
               </li>
@@ -379,7 +379,7 @@ const Car = ({
                 <Tooltip title={helper.getDoorsTooltip(car.doors)} placement="top" enterTouchDelay={0}>
                   <div className="car-info-list-item">
                     <img src={DoorsIcon} alt="" className="car-doors" />
-                    <span className="car-info-list-text">{car.doors}</span>
+                    <span className="car-info-list-text">{`${car.doors} ${strings.DOORS}`}</span>
                   </div>
                 </Tooltip>
               </li>
@@ -389,7 +389,7 @@ const Car = ({
                 <Tooltip title={strings.AIRCON_TOOLTIP} placement="top" enterTouchDelay={0}>
                   <div className="car-info-list-item" role="img">
                     <AirconIcon />
-                    <span className="car-info-list-text">{strings.AIRCON}</span>
+                    <span className="car-info-list-text">{strings.AIRCON_SHORT}</span>
                   </div>
                 </Tooltip>
               </li>

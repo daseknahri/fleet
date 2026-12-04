@@ -193,6 +193,12 @@ const Checkout = () => {
   const payDeposit = useWatch({ control, name: 'payDeposit' })
   const payInFull = useWatch({ control, name: 'payInFull' })
 
+  // PS-09 / PS-14 — the headline total, shared by the payment summary
+  // and the mobile sticky bar so both always agree. Before submit it is
+  // the local computation; after submit the backend's financial snapshot
+  // (amountDueNow) wins, exactly as the summary did.
+  const totalAmount = payLater ? price : amountDueNow ?? (payDeposit ? depositPrice : payInFull ? price + depositPrice : price)
+
   const validatePhone = (phone: string) => {
     return isMobilePhone(phone)
   }
@@ -531,7 +537,7 @@ const Checkout = () => {
             <div className="checkout">
               <Paper className="checkout-form" elevation={10}>
                 <h1 className="checkout-form-title">{strings.BOOKING_HEADING}</h1>
-                <form onSubmit={handleSubmit(onSubmit, onError)} noValidate>
+                <form id="checkout-form" onSubmit={handleSubmit(onSubmit, onError)} noValidate>
                   <div>
                     {(
                       (pickupLocation.latitude && pickupLocation.longitude)
@@ -861,7 +867,7 @@ const Checkout = () => {
                               language={language}
                             />
                             <FormHelperText error={!!errors.additionalDriverBirthDate}>
-                              {(errors.additionalDriverBirthDate && errors.additionalDriverBirthDate.message) || ''}
+                              {(errors.additionalDriverBirthDate && errors.additionalDriverBirthDate.message) || strings.BIRTH_DATE_HELP}
                             </FormHelperText>
                           </FormControl>
                         </div>
@@ -990,15 +996,37 @@ const Checkout = () => {
                         <div className="payment-info-price">
                           {
                             bookcarsHelper.formatPrice(
-                              payLater ? price : amountDueNow ?? (
-                                payDeposit ? depositPrice : payInFull ? price + depositPrice : price
-                              ),
+                              totalAmount,
                               commonStrings.CURRENCY,
                               language,
                             )
                           }
                         </div>
                       </div>
+                      {payLater && (
+                        <div className="payment-info-row">
+                          <div className="payment-info-title">{strings.DUE_NOW}</div>
+                          <div className="payment-info-price">
+                            {bookcarsHelper.formatPrice(0, commonStrings.CURRENCY, language)}
+                          </div>
+                        </div>
+                      )}
+                      {payDeposit && (
+                        <div className="payment-info-row">
+                          <div className="payment-info-title">{strings.DUE_AT_PICKUP}</div>
+                          <div className="payment-info-price">
+                            {bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}
+                          </div>
+                        </div>
+                      )}
+                      {payInFull && depositPrice > 0 && (
+                        <div className="payment-info-row">
+                          <div className="payment-info-title">{strings.DEPOSIT_INCLUDED}</div>
+                          <div className="payment-info-price">
+                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
+                          </div>
+                        </div>
+                      )}
                       {depositPrice > 0 && !payDeposit && !payInFull && (
                         <div className="payment-info-row">
                           <div className="payment-info-title">{strings.DEPOSIT_DUE_AT_PICKUP}</div>
@@ -1154,6 +1182,32 @@ const Checkout = () => {
                 </form>
               </Paper>
             </div>
+
+            {((env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe && !clientSecret)
+              || (env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.PayPal && !payPalInit)
+              || payLater) && (
+              <div className="checkout-sticky-bar">
+                <div className="checkout-sticky-bar-info">
+                  <span className="checkout-sticky-bar-total">
+                    {`${strings.COST}: ${bookcarsHelper.formatPrice(totalAmount, commonStrings.CURRENCY, language)}`}
+                  </span>
+                  {depositPrice > 0 && (
+                    <span className="checkout-sticky-bar-deposit">
+                      {`${strings.DEPOSIT}: ${bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}`}
+                    </span>
+                  )}
+                </div>
+                <Button
+                  type="submit"
+                  form="checkout-form"
+                  variant="contained"
+                  className="btn-checkout"
+                  disabled={isSubmitting || (payPalLoaded && !payPalInit)}
+                >
+                  {strings.BOOK}
+                </Button>
+              </div>
+            )}
 
             <Footer />
           </>

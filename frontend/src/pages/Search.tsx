@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
-import { Button } from '@mui/material'
+import {
+  Button,
+  FormControl,
+  InputLabel,
+  MenuItem,
+  Select,
+} from '@mui/material'
 import { Tune as FiltersIcon } from '@mui/icons-material'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
@@ -22,6 +28,7 @@ import MileageFilter from '@/components/MileageFilter'
 import FuelPolicyFilter from '@/components/FuelPolicyFilter'
 import DepositFilter from '@/components/DepositFilter'
 import CarList from '@/components/CarList'
+import type { CarSortKey } from '@/components/CarList'
 import CarRatingFilter from '@/components/CarRatingFilter'
 import CarRangeFilter from '@/components/CarRangeFilter'
 import CarMultimediaFilter from '@/components/CarMultimediaFilter'
@@ -37,7 +44,7 @@ import '@/assets/css/search.css'
 
 const Search = () => {
   const location = useLocation()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
 
   // R2-A03 - resolve the search inputs in order: URL query (shareable,
   // refresh-proof) -> router state (normal navigation) -> sessionStorage
@@ -111,6 +118,25 @@ const Search = () => {
   const [openMapDialog, setOpenMapDialog] = useState(false)
   // const [distance, setDistance] = useState('')
   const [showFilters, setShowFilters] = useState(false)
+  // PS-13 — sort choice, read from the URL query so a sorted list is
+  // shareable and survives reload; written back on change.
+  const [sort, setSort] = useState<CarSortKey>(() => {
+    const qSort = searchParams.get('sort')
+    return qSort === 'price-asc' || qSort === 'price-desc' || qSort === 'rating' ? qSort : ''
+  })
+
+  const handleSortChange = (value: CarSortKey) => {
+    setSort(value)
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (value) {
+        next.set('sort', value)
+      } else {
+        next.delete('sort')
+      }
+      return next
+    }, { replace: true })
+  }
   // const [loadingPage, setLoadingPage] = useState(true)
 
   useEffect(() => {
@@ -372,6 +398,23 @@ const Search = () => {
                   <Button variant="outlined" onClick={() => updateSuppliers()}>{commonStrings.RETRY}</Button>
                 </div>
               )}
+              <div className="search-sort">
+                <FormControl size="small">
+                  <InputLabel id="search-sort-label">{strings.SORT_LABEL}</InputLabel>
+                  <Select
+                    labelId="search-sort-label"
+                    id="search-sort"
+                    value={sort}
+                    label={strings.SORT_LABEL}
+                    onChange={(e) => handleSortChange(e.target.value as CarSortKey)}
+                  >
+                    <MenuItem value="">{strings.SORT_DEFAULT}</MenuItem>
+                    <MenuItem value="price-asc">{strings.SORT_PRICE_ASC}</MenuItem>
+                    <MenuItem value="price-desc">{strings.SORT_PRICE_DESC}</MenuItem>
+                    <MenuItem value="rating">{strings.SORT_RATING}</MenuItem>
+                  </Select>
+                </FormControl>
+              </div>
               <CarList
                 carSpecs={carSpecs}
                 suppliers={supplierIds}
@@ -387,6 +430,7 @@ const Search = () => {
                 from={from}
                 to={to}
                 ranges={ranges}
+                sort={sort}
                 multimedia={multimedia}
                 rating={rating}
                 seats={seats}
