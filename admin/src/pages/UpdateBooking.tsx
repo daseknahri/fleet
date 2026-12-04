@@ -167,7 +167,14 @@ const AdditionalDriverForm = ({ control, register, errors, clearErrors, trigger,
 const UpdateBooking = () => {
   const navigate = useNavigate()
   const agencyPermissions = useAgencyPermissions()
-  const accessDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ManageBookings)
+  // R11-N05 (C18) — a Mechanic holds RecordInspections, not
+  // ManageBookings: admit them to the booking detail in a read-only
+  // inspection mode (the ContractOperations section below stays live;
+  // the edit form is disabled and the mutation buttons hidden).
+  const canManageBookings = !!agencyPermissions?.can(AgencyPermission.ManageBookings)
+  const canRecordInspections = !!agencyPermissions?.can(AgencyPermission.RecordInspections)
+  const accessDenied = !!agencyPermissions?.loaded && !canManageBookings && !canRecordInspections
+  const readOnlyInspection = !!agencyPermissions?.loaded && !canManageBookings && canRecordInspections
 
   const [user, setUser] = useState<bookcarsTypes.User>()
   const [loading, setLoading] = useState(false)
@@ -743,6 +750,15 @@ const UpdateBooking = () => {
           <div className="booking-reference">
             {`${blStrings.REFERENCE} : ${booking.reference || (booking._id || '').slice(-8).toUpperCase()}`}
           </div>
+          {/* R11-N15 — the guest email the find-booking lookup keys
+              on, surfaced on the booking detail (getBooking already
+              populates driver.email). */}
+          {typeof booking.driver !== 'string' && booking.driver?.email && (
+            <p style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 0' }}>{`${commonStrings.EMAIL} : ${booking.driver.email}`}</p>
+          )}
+          {readOnlyInspection && (
+            <Alert severity="info" sx={{ mt: 1 }}>{strings.READ_ONLY_NOTICE}</Alert>
+          )}
           <p style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 0' }}>{strings.AFTER_SUBMIT_HELP}</p>
           {booking.overlapException && (
             <div className="overlap-exception-record">
@@ -776,6 +792,10 @@ const UpdateBooking = () => {
           )}
           <div className="col-1">
             <form onSubmit={handleSubmit(onSubmit)}>
+              {/* R11-N05 — read-only inspection mode: the fieldset
+                  disables the edit fields; the ContractOperations
+                  section below the form stays live. */}
+              <fieldset disabled={readOnlyInspection} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
               {!isSupplier && (
                 <FormControl fullWidth margin="dense">
                   <SupplierSelectList
@@ -975,6 +995,7 @@ const UpdateBooking = () => {
 
               <FormControl fullWidth margin="dense">
                 <StatusList
+                  disabled={readOnlyInspection}
                   disablePaymentStatuses
                   // F3 / W1 #18 — a paid/deposit booking cannot be
                   // cancelled by a status change; the cancel action
@@ -995,6 +1016,7 @@ const UpdateBooking = () => {
               <FormControl fullWidth margin="dense">
                 <InputLabel>{strings.AGENT}</InputLabel>
                 <Select
+                  disabled={readOnlyInspection}
                   label={strings.AGENT}
                   value={agentId}
                   onChange={(e) => {
@@ -1035,6 +1057,7 @@ const UpdateBooking = () => {
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{strings.AGENT_MODE}</InputLabel>
                     <Select
+                      disabled={readOnlyInspection}
                       label={strings.AGENT_MODE}
                       value={agentMode}
                       onChange={(e) => setAgentMode(e.target.value as bookcarsTypes.CommissionMode | '')}
@@ -1324,19 +1347,24 @@ const UpdateBooking = () => {
                   </FormControl>
                 </div>
               )}
+              </fieldset>
 
               <div>
                 <div className="buttons">
-                  <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" type="submit" disabled={isSubmitting}>
+                  <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" type="submit" disabled={isSubmitting || readOnlyInspection}>
                     {commonStrings.SAVE}
                   </Button>
-                  <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleDelete}>
-                    {commonStrings.DELETE}
-                  </Button>
-                  <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleOpenAmend}>
-                    {strings.AMEND_BOOKING}
-                  </Button>
-                  {booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
+                  {!readOnlyInspection && (
+                    <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleDelete}>
+                      {commonStrings.DELETE}
+                    </Button>
+                  )}
+                  {!readOnlyInspection && (
+                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleOpenAmend}>
+                      {strings.AMEND_BOOKING}
+                    </Button>
+                  )}
+                  {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
                     && ![bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview, bookcarsTypes.ContractLifecycle.Completed].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle) && (
                     <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleOpenCancel}>
                       {strings.CANCEL_BOOKING}
@@ -1344,14 +1372,14 @@ const UpdateBooking = () => {
                   )}
                   {/* Wave 2.1 — confirm an unconfirmed hold (Draft +
                   Pending/Reserved), Owner/Manager only. */}
-                  {booking && canConfirmReservation && booking.lifecycle === bookcarsTypes.ContractLifecycle.Draft
+                  {!readOnlyInspection && booking && canConfirmReservation && booking.lifecycle === bookcarsTypes.ContractLifecycle.Draft
                     && [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved].includes(booking.status) && (
                     <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" onClick={handleConfirmReservation} disabled={confirmBusy}>
                       {strings.CONFIRM_RESERVATION}
                     </Button>
                   )}
-                  {booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status) && (
-                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleResendConfirmation} disabled={resendBusy}>
+                  {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status) && (
+                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleResendConfirmation}>
                       {strings.RESEND_CONFIRMATION}
                     </Button>
                   )}

@@ -46,6 +46,12 @@ div.bookings {
     max-width: 480px;
     margin: 15px 10px 5px;
   }
+
+  /* R11-N16 — mobile tap targets: the New booking, View trash and
+     request buttons (small buttons, 31px) reach the 44px minimum. */
+  div.bookings div.col-1 .MuiButton-root {
+    min-height: 44px;
+  }
 }
 
 /* Device width is greater than or equal to 960px */

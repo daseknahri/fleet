@@ -356,6 +356,14 @@
     grid-column: 3;
     grid-row: 1 / span 2;
   }
+
+  /* R11-N16 — mobile tap targets: the period pills (small buttons,
+     31px) and the Customise button (37px) both reach the 44px
+     minimum. The primary New booking action is already 44px. */
+  .agency-dashboard__period-buttons .MuiButton-root,
+  .agency-dashboard__heading-actions .MuiButton-root {
+    min-height: 44px;
+  }
 }
 
 /* GA-PAR-09: period bar, attention grid, lists, table, widget customisation */
