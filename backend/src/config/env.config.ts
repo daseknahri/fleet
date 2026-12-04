@@ -977,6 +977,8 @@ export interface Booking extends Document {
     partialRefundAmount?: number
     partialRefundReason?: string
     forfeitedAmount?: number
+    /** R11-N01 — the first day's rent kept under D2 (cancel inside 24h). */
+    keptPerD2?: number
     requestedBy?: Types.ObjectId
     requestedAt?: Date
   }

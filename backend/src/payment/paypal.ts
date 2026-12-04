@@ -108,11 +108,13 @@ export const getOrder = async (orderId: string) => {
   return res.data
 }
 
-export const refundCapture = async (captureId: string, requestId: string) => {
+// R11-N01 — `amount` refunds only that much of the capture (D2
+// partial reversal); omitted refunds the remaining balance, as before.
+export const refundCapture = async (captureId: string, requestId: string, amount?: { value: string, currency_code: string }) => {
   const token = await getToken()
   await axios.post(
     `${PAYPAL_API}/v2/payments/captures/${encodeURIComponent(captureId)}/refund`,
-    {},
+    amount ? { amount } : {},
     {
       headers: {
         'Content-Type': 'application/json',

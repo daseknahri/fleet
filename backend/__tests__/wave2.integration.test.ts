@@ -491,7 +491,9 @@ describe('W2 2.6 â€” journal = close formula, bank linkage, per-agency RIB'
 
 describe('W2 2.3 â€” cancel + refund as one action (core)', () => {
   it('refund plan shows rent/deposit/outstanding/total and the per-method split before confirm', async () => {
-    const fixture = await makeFixture('refund-plan', { status: bookcarsTypes.BookingStatus.Paid })
+    // R11-N01 (D2) — pickup 48h ahead so the free window applies; the
+    // default 24h pickup would keep the first day and shrink the plan.
+    const fixture = await makeFixture('refund-plan', { status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: 2, toOffsetDays: 4 })
     await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 1000, 'stripe', 'pi_w2_plan_rent')
     await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250, bookcarsTypes.RentalPaymentMethod.Cash)
     const res = await request(app).get(`/api/bookings/${fixture.booking._id.toString()}/refund-plan`).set(env.X_ACCESS_TOKEN, adminToken)
@@ -513,7 +515,8 @@ describe('W2 2.3 â€” cancel + refund as one action (core)', () => {
     // 1,000 (kept deposit settling an approved charge): the plan's cash
     // leg is the 3,000 deposit only, not 4,000 — the Charge credit never
     // leaves a drawer, so it must not inflate the cash staff prepare.
-    const fixture = await makeFixture('r836-plan', { status: bookcarsTypes.BookingStatus.Paid, rentalTotal: 5000, depositAmount: 3000 })
+    // R11-N01 (D2) — pickup 48h ahead (free window); see refund-plan.
+    const fixture = await makeFixture('r836-plan', { status: bookcarsTypes.BookingStatus.Paid, rentalTotal: 5000, depositAmount: 3000, fromOffsetDays: 2, toOffsetDays: 4 })
     await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 5000, 'stripe', 'pi_w2_r836_rent')
     await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 3000, bookcarsTypes.RentalPaymentMethod.Cash)
     await ContractCharge.create({
@@ -550,7 +553,10 @@ describe('W2 2.3 â€” cancel + refund as one action (core)', () => {
   })
 
   it('a refund at or above 10,000 MAD needs approval first: 409, then 200 once approved', async () => {
-    const fixture = await makeFixture('refund-gate', { status: bookcarsTypes.BookingStatus.Paid, rentalTotal: 12000, amountDueNow: 12000 })
+    // R11-N01 (D2) — pickup 48h ahead (free window): inside 24h the
+    // first day (6,000) would be kept and the refund would fall below
+    // the 10,000 approval gate, so the gate would never trigger.
+    const fixture = await makeFixture('refund-gate', { status: bookcarsTypes.BookingStatus.Paid, rentalTotal: 12000, amountDueNow: 12000, fromOffsetDays: 2, toOffsetDays: 4 })
     await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 12000, 'stripe', 'pi_w2_gate_rent')
     const refused = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled a big booking', refundDecision: 'full' })
     expect(refused.status).toBe(409)

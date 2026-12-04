@@ -192,6 +192,9 @@ const bookingSchema = new Schema<env.Booking>(
       partialRefundReason: { type: String, maxlength: 1000 },
       // R10-C14 — deposit forfeited on a no-show.
       forfeitedAmount: { type: Number, min: 0 },
+      // R11-N01 — first day's rent kept per D2 (cancel inside 24h of
+      // pickup). 0 when D2 does not apply.
+      keptPerD2: { type: Number, min: 0 },
       requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       requestedAt: { type: Date },
     },

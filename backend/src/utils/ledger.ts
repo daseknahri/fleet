@@ -1221,7 +1221,10 @@ const isAlreadyRefundedError = (err: unknown): boolean => {
   return code === 'charge_already_refunded' || /already (been )?refunded/i.test(message)
 }
 
-const refundProviderPayment = async (original: env.RentalPayment): Promise<string> => {
+// R11-N01 — partial provider refund (D2): `partialAmount` refunds only
+// that much of the charge/capture at the provider; omitted refunds the
+// remaining balance, as before.
+const refundProviderPayment = async (original: env.RentalPayment, partialAmount?: number): Promise<string> => {
   if (!original.providerReference) {
     throw new LedgerError('INVALID_REVERSAL', 'Provider payment has no provider reference; refund it in the provider dashboard first')
   }
@@ -1245,7 +1248,8 @@ const refundProviderPayment = async (original: env.RentalPayment): Promise<strin
           const refunded = Number(charge?.amount_refunded || 0)
           const total = Number(charge?.amount || 0)
           // Full refund only: a partial refund falls through to the
-          // create below, which refunds the remainder.
+          // create below, which refunds the remainder (or the given
+          // partial amount, when one is passed).
           if (charge?.refunded || (total > 0 && refunded >= total)) {
             return `already-refunded:${chargeId}`
           }
@@ -1255,7 +1259,9 @@ const refundProviderPayment = async (original: env.RentalPayment): Promise<strin
       }
       try {
         const refund = await stripeAPI.refunds.create(
-          { payment_intent: original.providerReference },
+          partialAmount !== undefined
+            ? { payment_intent: original.providerReference, amount: toMinorUnits(partialAmount, original.currency || env.BASE_CURRENCY) }
+            : { payment_intent: original.providerReference },
           { idempotencyKey: refundKey },
         )
         return refund.id
@@ -1282,7 +1288,14 @@ const refundProviderPayment = async (original: env.RentalPayment): Promise<strin
       throw new LedgerError('REFUND_FAILED', 'No completed PayPal capture found for this payment; refund it in the PayPal dashboard first')
     }
     try {
-      await paypal.refundCapture(capture.id, refundKey)
+      if (partialAmount !== undefined) {
+        // Partial reversal: the capture is refunded for the partial
+        // amount only; the remainder stays Posted on the leg.
+        await paypal.refundCapture(capture.id, refundKey, { value: partialAmount.toFixed(2), currency_code: original.currency || env.BASE_CURRENCY })
+      } else {
+        // Whole-leg reversal: the 2-arg call is the full-capture refund.
+        await paypal.refundCapture(capture.id, refundKey)
+      }
     } catch (refundErr) {
       if (isAlreadyRefundedError(refundErr)) {
         return `already-refunded:${capture.id}`
@@ -1304,6 +1317,10 @@ export const reverseRentalPayment = async (input: {
   idempotencyKey: string
   date?: Date
   note?: string
+  // R11-N01 — partial reversal (D2): reverse only `amount` of the leg;
+  // the remainder stays Posted on the original leg, so kept rent keeps
+  // counting as collected. Omitted reverses the whole leg, as before.
+  amount?: number
   // Wave 2.4 — run the reversal inside the caller's transaction
   // (deposit settlement in complete()); omitted means the reversal
   // runs in its own transaction, as before.
@@ -1335,6 +1352,14 @@ return existing
       || original.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
       throw new LedgerError('INVALID_REVERSAL', 'Only a posted credit can be reversed')
     }
+    // R11-N01 — partial reversal (D2): the amount must be a positive
+    // part of the leg. The provider refund below refunds only that
+    // much, and the remainder stays Posted on the original leg.
+    const reversalAmount = input.amount === undefined ? Number(original.amount) : Number(input.amount)
+    if (!Number.isFinite(reversalAmount) || reversalAmount <= 0 || reversalAmount > Number(original.amount)) {
+      throw new LedgerError('INVALID_REVERSAL', 'Reversal amount must be greater than 0 and at most the payment amount')
+    }
+    const isPartialReversal = reversalAmount < Number(original.amount)
     // GA-PAR-22: a posted payment on a trashed contract cannot be
     // reversed — reversal is ledger movement against the contract,
     // so restore the booking first (same rule as charge decisions).
@@ -1355,14 +1380,14 @@ return existing
     let refundedAt: Date | undefined
     if (original.source === bookcarsTypes.RentalPaymentSource.Stripe
       || original.source === bookcarsTypes.RentalPaymentSource.PayPal) {
-      refundProviderReference = await refundProviderPayment(original)
+      refundProviderReference = await refundProviderPayment(original, isPartialReversal ? reversalAmount : undefined)
       refundedAt = reversalDate
     }
     const reversal = new RentalPayment({
       supplier: original.supplier,
       booking: original.booking,
       date: reversalDate,
-      amount: original.amount,
+      amount: reversalAmount,
       currency: original.currency,
       method: original.method,
       purpose: original.purpose || bookcarsTypes.RentalPaymentPurpose.Rent,
@@ -1384,7 +1409,11 @@ return existing
       refundedAt,
       // F2 / W4 GAP-10 — the reversal annuls the same provider-settled
       // leg, so the pair stays reconcilable to provider settlement.
-      settledAmount: original.settledAmount,
+      // R11-N01 — a partial reversal settles only its share, prorated
+      // from the original settled amount.
+      settledAmount: isPartialReversal && Number.isFinite(Number(original.settledAmount)) && Number(original.amount) > 0
+        ? Number((Number(original.settledAmount) * reversalAmount / Number(original.amount)).toFixed(2))
+        : original.settledAmount,
       settledCurrency: original.settledCurrency,
       fxRate: original.fxRate,
       fxSource: original.fxSource,
@@ -1393,7 +1422,15 @@ return existing
       note: input.note || `Reversal of ${original._id.toString()}`,
     })
     await reversal.save(input.session ? { session: input.session } : undefined)
-    original.status = bookcarsTypes.RentalPaymentStatus.Reversed
+    if (isPartialReversal) {
+      // R11-N01 — the remainder stays Posted on the original leg, so
+      // the kept rent keeps counting as collected; the audit trail is
+      // the reversal row (reversedFrom) plus this note.
+      original.amount = Number((Number(original.amount) - reversalAmount).toFixed(2))
+      original.note = `${original.note ? `${original.note} ` : ''}Partially reversed ${reversalAmount} ${original.currency} on ${reversalDate.toISOString()} — remainder kept on the booking.`
+    } else {
+      original.status = bookcarsTypes.RentalPaymentStatus.Reversed
+    }
     await original.save(input.session ? { session: input.session } : undefined)
     const linkedInvoicesQuery = Invoice.find({ payments: original._id }).select('_id')
     if (input.session) {

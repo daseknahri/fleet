@@ -106,8 +106,12 @@ const makeFixture = async (label: string, opts: FixtureOpts = {}) => {
   const booking = await Booking.create({
     supplier: supplier._id, car: car._id, driver: driver._id,
     pickupLocation: location._id, dropOffLocation: location._id,
-    from: new Date(Date.now() + (opts.fromOffsetDays ?? 1) * 86400000),
-    to: new Date(Date.now() + (opts.toOffsetDays ?? 3) * 86400000),
+    // R11-N01 (D2) — the default pickup is 48h ahead so the free
+    // window applies: a fixture 24h ahead would land inside the keep
+    // window at cancel time and a 'full' refund would keep the first
+    // day. D2 tests use explicit offsets (see r11w11a).
+    from: new Date(Date.now() + (opts.fromOffsetDays ?? 2) * 86400000),
+    to: new Date(Date.now() + (opts.toOffsetDays ?? 4) * 86400000),
     status: opts.status ?? bookcarsTypes.BookingStatus.Pending,
     lifecycle: opts.lifecycle ?? bookcarsTypes.ContractLifecycle.Draft,
     price: rentalTotal,

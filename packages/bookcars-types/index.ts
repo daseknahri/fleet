@@ -816,6 +816,8 @@ export interface BookingCancellationRecord {
   refundedCharge: number
   /** Provider refund references returned by executed reversals, if any. */
   refundProviderReferences?: string[]
+  /** R11-N01 — the first day's rent kept under D2 (cancel inside 24h). 0 in the free window. */
+  keptPerD2?: number
   /** R10-C13 — the partial-refund amount + reason, when refundDecision is 'partial'. */
   partialRefundAmount?: number
   partialRefundReason?: string
@@ -859,8 +861,19 @@ export interface RefundPlan {
   depositPaid: number
   /** Amount still owed on the contract (shared receivable definition). */
   outstandingBalance: number
-  /** rentPaid + depositPaid: what a 'full' refund returns. */
+  /** R11-N01 (D2) — rentPaid + depositPaid - keptPerD2: what a 'full'
+   *  (full-per-policy) refund returns. */
   totalRefund: number
+  /** R11-N01 — the first day's rent (contract rate: rentalTotal /
+   *  wall days), the amount D2 keeps when the cancel lands inside 24h
+   *  of pickup. 0 when D2 does not apply. */
+  firstDayRent?: number
+  /** R11-N01 — true when the cancel lands inside 24h of pickup, so
+   *  the first day's rent is kept instead of refunded. */
+  d2Applies?: boolean
+  /** R11-N01 — the rent kept per D2 (min(firstDayRent, rentPaid) when
+   *  d2Applies, else 0). Deducted from totalRefund. */
+  keptPerD2?: number
   /** The refund split by payment method (cash / wire / card). */
   byMethod: RefundPlanMethodSplit[]
   /** True when totalRefund reaches the approvals threshold (10,000 MAD). */
