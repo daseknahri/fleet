@@ -170,6 +170,9 @@ const CheckoutStatus = (
                 <span className="status-detail-title">{checkoutStrings.COST}</span>
                 <div className="status-detail-value status-price">{bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}</div>
               </div>
+              <div className="status-detail">
+                <div className="status-detail-value">{strings.CANCELLATION_POLICY}</div>
+              </div>
               {payLater && booking.expireAt && (
                 <div className="status-detail">
                   <span className="status-detail-title">{strings.HOLD_EXPIRES}</span>
@@ -203,6 +206,10 @@ const CheckoutStatus = (
               </p>
             </div>
           )}
+
+          <div className="status-actions">
+            <Button variant="outlined" onClick={() => navigate('/booking-lookup')}>{strings.FIND_BOOKING}</Button>
+          </div>
 
           <div className="side-panel">
             <h1>{strings.STATUS_TITLE}</h1>

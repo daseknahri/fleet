@@ -91,3 +91,27 @@ div.booking-balance {
   border-radius: 4px;
   font-weight: 600;
 }
+
+/* PS-03 (D4) — post-reservation rating prompt. */
+.booking-rating {
+  margin-top: 24px;
+  padding: 16px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+}
+
+.booking-rating-stars {
+  display: flex;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.booking-rating-star {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.booking-rating-error {
+  color: #b3261e;
+}

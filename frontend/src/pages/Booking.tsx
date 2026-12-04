@@ -1,14 +1,15 @@
 import React, { useState } from 'react'
 import {
+  Button,
   CircularProgress,
   FormControl,
   FormControlLabel,
   Switch,
-  Button
+  TextField
 } from '@mui/material'
 import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js'
 import { loadStripe } from '@stripe/stripe-js'
-import { Info as InfoIcon } from '@mui/icons-material'
+import { Info as InfoIcon, Star as StarIcon, StarBorder as StarBorderIcon } from '@mui/icons-material'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
@@ -113,6 +114,12 @@ const Booking = () => {
   const [paying, setPaying] = useState(false)
   const [payError, setPayError] = useState(false)
   const [payDone, setPayDone] = useState(false)
+  // PS-03 (D4) — post-reservation rating.
+  const [rating, setRating] = useState<BookingService.BookingRating | null>(null)
+  const [ratingStars, setRatingStars] = useState(0)
+  const [ratingComment, setRatingComment] = useState('')
+  const [ratingSubmitting, setRatingSubmitting] = useState(false)
+  const [ratingError, setRatingError] = useState(false)
   const edit = false
 
   const handleSupplierChange = (values: bookcarsTypes.Option[]) => {
@@ -310,6 +317,33 @@ const Booking = () => {
   }
 
   // R10-C02 — open the card form for the outstanding balance.
+  /**
+   * PS-03 (D4) — submit the post-reservation rating. Identity is the
+   * guest session token, or the booking reference + the signed-in
+   * driver's email (the same checks the endpoint accepts).
+   */
+  const handleSubmitRating = async () => {
+    if (!booking || ratingStars < 1 || ratingStars > 5) {
+      return
+    }
+    setRatingSubmitting(true)
+    setRatingError(false)
+    try {
+      const result = await BookingService.submitRating(booking._id as string, {
+        stars: ratingStars,
+        comment: ratingComment.trim() || undefined,
+        sessionId: guestSession || undefined,
+        reference: booking.reference,
+        email: UserService.getCurrentUser()?.email,
+      })
+      setRating({ stars: result.stars, comment: result.comment || undefined })
+    } catch {
+      setRatingError(true)
+    } finally {
+      setRatingSubmitting(false)
+    }
+  }
+
   const handlePayBalance = async () => {
     if (!booking) {
       return
@@ -364,6 +398,15 @@ const Booking = () => {
           const _booking = await BookingService.getBooking(id, params.get('session') || undefined)
           if (_booking) {
             setBooking(_booking)
+            // PS-03 (D4) — load any rating already left for this booking.
+            BookingService.getRating(_booking._id as string, {
+              sessionId: params.get('session') || undefined,
+              reference: _booking.reference,
+              email: UserService.getCurrentUser()?.email,
+            }).then((r) => {
+              setRating(r)
+              setRatingStars(r.stars)
+            }).catch(() => {})
             setPrice(await PaymentService.convertPrice(_booking.price!))
             // R2-A06 - invoice summary for the customer; 401/403/204 -> null (no invoice available).
             InvoiceService.getByBooking(_booking._id as string).then(setInvoice).catch(() => setInvoice(null))
@@ -430,6 +473,15 @@ const Booking = () => {
   // token is present; every other guest still hits the strict sign-out,
   // and the server still enforces the session check in getBooking.
   const guestSession = new URLSearchParams(window.location.search).get('session')
+
+  // PS-03 (D4) — the rating prompt is live only after the rental ends,
+  // only for a booking that was not cancelled/voided, and only for the
+  // guest (session token) or the signed-in driver.
+  const rateable = !!booking
+    && new Date(booking.to).getTime() < Date.now()
+    && booking.status !== bookcarsTypes.BookingStatus.Cancelled
+    && booking.status !== bookcarsTypes.BookingStatus.Void
+    && (!!guestSession || UserService.getCurrentUser()?._id === (booking.driver as bookcarsTypes.User)?._id)
 
   return (
     <Layout onLoad={onLoad} strict={!guestSession}>
@@ -684,6 +736,38 @@ const Booking = () => {
               hidePrice
               hideSupplier={env.HIDE_SUPPLIERS}
             />
+            {booking && rateable && (
+              <div className="booking-rating">
+                <h2>{bookingStrings.RATING_TITLE}</h2>
+                {rating ? (
+                  <p>{bookingStrings.RATING_SUBMITTED.replace('{stars}', String(rating.stars))}</p>
+                ) : (
+                  <>
+                    <p>{bookingStrings.RATING_PROMPT}</p>
+                    <div className="booking-rating-stars" role="radiogroup" aria-label={bookingStrings.RATING_TITLE}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Button key={n} onClick={() => setRatingStars(n)} aria-label={`${n} / 5`} className="booking-rating-star">
+                          {n <= ratingStars ? <StarIcon /> : <StarBorderIcon />}
+                        </Button>
+                      ))}
+                    </div>
+                    <TextField
+                      fullWidth
+                      multiline
+                      rows={2}
+                      value={ratingComment}
+                      onChange={(e) => setRatingComment(e.target.value)}
+                      label={bookingStrings.RATING_COMMENT}
+                      margin="dense"
+                    />
+                    {ratingError && <p className="booking-rating-error">{bookingStrings.RATING_ERROR}</p>}
+                    <Button variant="contained" disabled={ratingStars === 0 || ratingSubmitting} onClick={handleSubmitRating}>
+                      {bookingStrings.RATING_SUBMIT}
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -79,6 +79,45 @@ export const lookupGuest = (reference: string, email: string): Promise<{ booking
     .then((res) => res.data)
 
 /**
+ * PS-03 (D4) — a rating left by the guest for a completed booking.
+ */
+export interface BookingRating {
+  stars: number
+  comment?: string
+  createdAt?: string
+}
+
+export interface BookingRatingResult extends BookingRating {
+  rating: number | null
+  ratingCount: number
+}
+
+/**
+ * Get the rating left for a booking, if any.
+ *
+ * @param {string} bookingId
+ * @param {object} params
+ * @returns {Promise<BookingRating>}
+ */
+export const getRating = (bookingId: string, params: { sessionId?: string, reference?: string, email?: string }): Promise<BookingRating> =>
+  axiosInstance
+    .get(`/api/bookings/${encodeURIComponent(bookingId)}/rating`, { params })
+    .then((res) => res.data)
+
+/**
+ * Submit one rating for a completed booking. Identity is the guest
+ * session token, or the booking reference + driver email.
+ *
+ * @param {string} bookingId
+ * @param {object} data
+ * @returns {Promise<BookingRatingResult>}
+ */
+export const submitRating = (bookingId: string, data: { stars: number, comment?: string, sessionId?: string, reference?: string, email?: string }): Promise<BookingRatingResult> =>
+  axiosInstance
+    .post(`/api/bookings/${encodeURIComponent(bookingId)}/rate`, data)
+    .then((res) => res.data)
+
+/**
  * Cancel a Booking.
  *
  * @param {string} id

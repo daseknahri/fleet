@@ -287,10 +287,11 @@ const Car = ({
             )}
             <div className="car-footer">
               <div className="rating">
-                {car.rating && car.rating >= 1 && (
+                {car.ratingCount && car.ratingCount > 0 && car.rating && car.rating >= 1 && (
                   <>
-                    <span className="value">{car.rating.toFixed(2)}</span>
+                    <span className="value">{car.rating.toFixed(1)}</span>
                     <img alt={strings.RATING} src={RatingIcon} />
+                    <span className="trips">{`(${car.ratingCount} ${strings.REVIEWS})`}</span>
                   </>
                 )}
                 {car.trips >= 10 && <span className="trips">{`(${car.trips} ${strings.TRIPS})`}</span>}
@@ -337,6 +338,12 @@ const Car = ({
               </div>
             )}
           </div>
+
+          {(car.year || car.licensePlate) && (
+            <div className="car-identity">
+              {[car.year, car.licensePlate].filter(Boolean).join(' · ')}
+            </div>
+          )}
 
           <ul className="car-info-list">
             {car.type !== bookcarsTypes.CarType.Unknown && (
@@ -410,6 +417,14 @@ const Car = ({
                 </div>
               </Tooltip>
             </li>
+            {car.cancellation > -1 && (
+              <li className="cancellation-policy">
+                <div className="car-info-list-item">
+                  <CheckIcon className="available" />
+                  <span className="car-info-list-text">{strings.CANCELLATION_POLICY}</span>
+                </div>
+              </li>
+            )}
             {car.cancellation > -1 && (
               <li>
                 <Tooltip title={booking ? '' : car.cancellation > -1 ? strings.CANCELLATION_TOOLTIP : cancellation} placement="left">

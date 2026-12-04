@@ -258,6 +258,13 @@ const carSchema = new Schema<env.Car>(
       min: 1,
       max: 5,
     },
+    // PS-03 (D4) — how many real ratings the aggregate is built from.
+    // Stars are shown on cards only when ratingCount > 0.
+    ratingCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     trips: {
       type: Number,
       default: 0,

@@ -392,7 +392,7 @@ describe('B NEW-B02 — the invoice list explains the held rent, payment by paym
     expect(row.heldRentAmount).toBe(150)
     expect(Array.isArray(row.heldRentPayments)).toBe(true)
     expect(row.heldRentPayments.length).toBe(2)
-    const byId = new Map(row.heldRentPayments.map((p: any) => [String(p.id), p]))
+    const byId = new Map<string, any>(row.heldRentPayments.map((p: any) => [String(p.id), p]))
     expect(byId.get(String(unlinked._id))?.reason).toBe('unlinked')
     expect(byId.get(String(unlinked._id))?.amount).toBe(100)
     expect(byId.get(String(elsewhere._id))?.reason).toBe('linkedElsewhere')

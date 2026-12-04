@@ -38,6 +38,7 @@ export const es = {
   BOOKING_CONFIRMED_PART12: ` (${env.TIMEZONE}).`,
   BOOKING_CONFIRMED_PART13: 'Por favor, respete las fechas y horarios de recogida y devolución del vehículo.',
   BOOKING_CONFIRMED_PART14: 'Puede seguir su reserva en: ',
+  BOOKING_CONFIRMED_PART15: 'Busque su reserva en cualquier momento con su referencia y su correo electrónico: ',
   BOOKING_AMOUNT_RENT_TOTAL: 'Total del alquiler (IVA incl.): ',
   BOOKING_AMOUNT_DEPOSIT: 'Depósito retenido: ',
   BOOKING_AMOUNT_ALREADY_PAID: 'Ya pagado: ',

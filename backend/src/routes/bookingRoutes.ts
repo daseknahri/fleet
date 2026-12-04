@@ -31,6 +31,12 @@ routes.route(routeNames.deleteTempBooking).delete(bookingController.deleteTempBo
 routes.route(routeNames.getBooking).get(authJwt.verifyTokenOptional, bookingController.getBooking)
 routes.route(routeNames.getBookingId).get(bookingController.getBookingId)
 routes.route(routeNames.guestBookingLookup).post(checkoutRateLimiter, bookingController.lookupGuestBooking)
+
+// PS-03 (D4) — post-reservation rating: guest endpoint, rate-limited
+// like the checkout surface; identity comes from the body/query
+// (session token or reference + email), never from a sign-in.
+routes.route(routeNames.submitRating).post(checkoutRateLimiter, bookingController.submitRating)
+routes.route(routeNames.getRating).get(bookingController.getRating)
 routes.route(routeNames.getBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), bookingController.getBookings)
 routes.route(routeNames.hasBookings).get(authJwt.verifyToken, bookingController.hasBookings)
 routes.route(routeNames.cancelBooking).post(authJwt.verifyToken, bookingController.cancelBooking)

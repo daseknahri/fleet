@@ -38,6 +38,7 @@ export const fr = {
   BOOKING_CONFIRMED_PART12: ` (${env.TIMEZONE}).`,
   BOOKING_CONFIRMED_PART13: 'Veuillez respecter les dates et les horaires de prise en charge et de restitution du véhicule.',
   BOOKING_CONFIRMED_PART14: 'Vous pouvez suivre votre réservation sur : ',
+  BOOKING_CONFIRMED_PART15: 'Retrouvez votre réservation à tout moment avec votre référence et votre e-mail : ',
   BOOKING_AMOUNT_RENT_TOTAL: 'Total location (TTC) : ',
   BOOKING_AMOUNT_DEPOSIT: 'Caution retenue : ',
   BOOKING_AMOUNT_ALREADY_PAID: 'Déjà payé : ',

@@ -11,6 +11,12 @@ const strings = new LocalizedStrings({
     PAY_BALANCE_PAY: 'Payer {amount}',
     PAY_BALANCE_SUCCESS: 'Solde payé — merci.',
     PAY_BALANCE_FAILED: 'Le paiement en ligne a échoué. Vous pouvez toujours payer au comptoir.',
+    RATING_TITLE: 'Notez votre location',
+    RATING_PROMPT: 'Comment s’est passé votre voyage ? Votre note apparaît sur la page de la voiture — seules les notes réelles des locations terminées sont affichées.',
+    RATING_COMMENT: 'Dites-nous en plus (facultatif)',
+    RATING_SUBMIT: 'Envoyer la note',
+    RATING_SUBMITTED: 'Merci — vous avez noté cette location {stars}/5.',
+    RATING_ERROR: 'Votre note n’a pas pu être enregistrée. Veuillez réessayer.', 
   },
   en: {
     TOTAL: 'Total:',
@@ -21,6 +27,12 @@ const strings = new LocalizedStrings({
     PAY_BALANCE_PAY: 'Pay {amount}',
     PAY_BALANCE_SUCCESS: 'Balance paid — thank you.',
     PAY_BALANCE_FAILED: 'The online payment failed. You can still pay at the counter.',
+    RATING_TITLE: 'Rate your rental',
+    RATING_PROMPT: 'How was your trip? Your rating is shown on the car page — only real ratings from completed rentals appear.',
+    RATING_COMMENT: 'Tell us more (optional)',
+    RATING_SUBMIT: 'Submit rating',
+    RATING_SUBMITTED: 'Thank you — you rated this rental {stars}/5.',
+    RATING_ERROR: 'Your rating could not be saved. Please try again.', 
   },
   ar: {
     TOTAL: 'المجموع:',
@@ -31,6 +43,12 @@ const strings = new LocalizedStrings({
     PAY_BALANCE_PAY: 'ادفع {amount}',
     PAY_BALANCE_SUCCESS: 'تم دفع الرصيد — شكرًا.',
     PAY_BALANCE_FAILED: 'فشل الدفع عبر الإنترنت. لا يزال بإمكانك الدفع عند الكاونتر.',
+    RATING_TITLE: 'قيّم إيجارك',
+    RATING_PROMPT: 'كيف كانت رحلتك؟ يظهر تقييمك على صفحة السيارة — تظهر فقط التقييمات الحقيقية من الإيجارات المكتملة.',
+    RATING_COMMENT: 'أخبرنا المزيد (اختياري)',
+    RATING_SUBMIT: 'إرسال التقييم',
+    RATING_SUBMITTED: 'شكرًا — قيّمت هذا الإيجار بـ {stars}/5.',
+    RATING_ERROR: 'تعذّر حفظ تقييمك. يرجى إعادة المحاولة.', 
   },
   es: {
     TOTAL: 'Total:',
@@ -40,7 +58,13 @@ const strings = new LocalizedStrings({
     PAY_BALANCE: 'Pagar el saldo en línea',
     PAY_BALANCE_PAY: 'Pagar {amount}',
     PAY_BALANCE_SUCCESS: 'Saldo pagado — gracias.',
-    PAY_BALANCE_FAILED: 'El pago en línea falló. Aún puede pagar en el mostrador.'
+    PAY_BALANCE_FAILED: 'El pago en línea falló. Aún puede pagar en el mostrador.',
+    RATING_TITLE: 'Valora tu alquiler',
+    RATING_PROMPT: '¿Cómo fue tu viaje? Tu valoración aparece en la página del coche — solo se muestran valoraciones reales de alquileres completados.',
+    RATING_COMMENT: 'Cuéntenos más (opcional)',
+    RATING_SUBMIT: 'Enviar valoración',
+    RATING_SUBMITTED: 'Gracias — valoraste este alquiler con {stars}/5.',
+    RATING_ERROR: 'No se pudo guardar tu valoración. Inténtalo de nuevo.', 
   },
 })
 
