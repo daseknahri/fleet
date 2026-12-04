@@ -1,0 +1,128 @@
+/**
+ * PS-W1 data migration (PS-01 + PS-06) — decisions D5 + D3.
+ *
+ * (a) PS-01 (D5): retire the CENTRE Logan — the pre-existing record
+ *     "Dacia Logan GA Test", plate GA-TEST-001, id
+ *     6af25966b7e6b4f5b6a897d9. Retire = trash it (deletedAt + reason +
+ *     trashHistory), NEVER hard-delete. The airport TEST-001
+ *     (id 6aff9f53a4fc7502d15e73ae) is KEPT — this script aborts unless
+ *     that car exists, is named "TEST - Dacia Logan" and is not trashed.
+ * (b) PS-06 (D3): set mileage = -1 (unlimited) on every live TEST-fleet
+ *     car (name starting with "TEST - "), so the homepage "Unlimited
+ *     Mileage" claim is true car-for-car.
+ *
+ * Usage (from the repo root):
+ *   node backend/migrations/ps-w1-2026-12-04.mjs [--apply]
+ *   BC_DB_URI must point at the target database.
+ *
+ * Without --apply this is a DRY RUN: it prints exactly what it would
+ * change and exits 0 without writing anything. With --apply it writes,
+ * then re-reads and prints the after-state as verification.
+ *
+ * Live-DB instructions (deploy step): run the dry run against the
+ * production database first, confirm the counts (1 car to retire,
+ * 8 cars to unlimit — TEST-006 is already -1), then run with --apply,
+ * then verify with:
+ *   db.Car.countDocuments({ _id: ObjectId('6af25966b7e6b4f5b6a897d9'), deletedAt: { $ne: null } }) // 1
+ *   db.Car.countDocuments({ name: /^TEST - /, deletedAt: null, mileage: -1 })                 // 9
+ *   db.Car.countDocuments({ name: /^TEST - /, deletedAt: null })                              // 9
+ */
+import { MongoClient, ObjectId } from 'mongodb'
+
+const CENTRE_LOGAN_ID = '6af25966b7e6b4f5b6a897d9'
+const CENTRE_LOGAN_NAME = 'Dacia Logan GA Test'
+const CENTRE_LOGAN_PLATE = 'GA-TEST-001'
+const AIRPORT_LOGAN_ID = '6aff9f53a4fc7502d15e73ae'
+const AIRPORT_LOGAN_NAME = 'TEST - Dacia Logan'
+const RETIRE_REASON = 'PS-01 (D5): retired duplicate Dacia Logan — keep airport TEST-001'
+
+const apply = process.argv.includes('--apply')
+const uri = process.env.BC_DB_URI
+
+if (!uri) {
+  console.error('BC_DB_URI is required (point it at the target database)')
+  process.exit(2)
+}
+
+const fail = (message) => {
+  console.error(`ABORT: ${message}`)
+  process.exit(1)
+}
+
+const client = new MongoClient(uri)
+
+try {
+  await client.connect()
+  const cars = client.db().collection('Car')
+  const now = new Date()
+
+  // (a) Centre Logan — verify identity before touching anything.
+  const centre = await cars.findOne({ _id: new ObjectId(CENTRE_LOGAN_ID) })
+  if (!centre) {
+    fail(`Centre Logan ${CENTRE_LOGAN_ID} not found — refusing to guess`)
+  }
+  if (centre.name !== CENTRE_LOGAN_NAME || centre.licensePlate !== CENTRE_LOGAN_PLATE) {
+    fail(`Centre Logan identity mismatch: name=${centre.name} plate=${centre.licensePlate} — refusing to touch it`)
+  }
+  if (centre.deletedAt) {
+    fail('Centre Logan is already trashed — nothing to retire')
+  }
+
+  // Airport TEST-001 must exist and be live, or the whole run aborts.
+  const airport = await cars.findOne({ _id: new ObjectId(AIRPORT_LOGAN_ID) })
+  if (!airport) {
+    fail(`Airport TEST-001 ${AIRPORT_LOGAN_ID} not found — refusing to retire its twin`)
+  }
+  if (airport.name !== AIRPORT_LOGAN_NAME) {
+    fail(`Airport TEST-001 identity mismatch: name=${airport.name} — refusing`)
+  }
+  if (airport.deletedAt) {
+    fail('Airport TEST-001 is trashed — refusing to retire the Centre Logan')
+  }
+
+  // (b) TEST fleet mileage — live TEST cars that are not unlimited yet.
+  const testCars = await cars
+    .find({ name: /^TEST - /, deletedAt: null })
+    .project({ _id: 1, name: 1, mileage: 1 })
+    .toArray()
+  const toUnlimit = testCars.filter((car) => car.mileage !== -1)
+
+  console.log(`Centre Logan to retire: 1 (${centre.name}, plate ${centre.licensePlate})`)
+  console.log(`Airport TEST-001 kept: ${airport.name} (mileage ${airport.mileage})`)
+  console.log(`TEST fleet live: ${testCars.length}, already unlimited: ${testCars.length - toUnlimit.length}, to set mileage=-1: ${toUnlimit.length}`)
+  for (const car of toUnlimit) {
+    console.log(`  mileage ${car.mileage} -> -1: ${car.name} (${car._id})`)
+  }
+
+  if (!apply) {
+    console.log('DRY RUN — no changes written. Re-run with --apply to apply.')
+    process.exit(0)
+  }
+
+  await cars.updateOne(
+    { _id: centre._id },
+    {
+      $set: { deletedAt: now, deleteReason: RETIRE_REASON },
+      $push: { trashHistory: { at: now, action: 'trashed', reason: RETIRE_REASON } },
+    },
+  )
+  if (toUnlimit.length > 0) {
+    await cars.updateMany(
+      { _id: { $in: toUnlimit.map((car) => car._id) } },
+      { $set: { mileage: -1 } },
+    )
+  }
+
+  // Verification — re-read, never trust the write result alone.
+  const afterCentre = await cars.findOne({ _id: centre._id })
+  const afterUnlimited = await cars.countDocuments({ name: /^TEST - /, deletedAt: null, mileage: -1 })
+  const afterLive = await cars.countDocuments({ name: /^TEST - /, deletedAt: null })
+  console.log(`After: Centre Logan deletedAt=${afterCentre.deletedAt?.toISOString() || null}`)
+  console.log(`After: TEST fleet live=${afterLive}, unlimited=${afterUnlimited}`)
+  if (!afterCentre.deletedAt || afterUnlimited !== afterLive) {
+    fail('verification failed — check the database state')
+  }
+  console.log('OK — migration applied and verified.')
+} finally {
+  await client.close()
+}

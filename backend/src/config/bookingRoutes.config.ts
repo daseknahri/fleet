@@ -19,6 +19,8 @@ const routes = {
   getBooking: '/api/booking/:id/:language',
   getBookingId: '/api/booking-id/:sessionId',
   guestBookingLookup: '/api/guest-booking-lookup',
+  submitRating: '/api/bookings/:id/rate',
+  getRating: '/api/bookings/:id/rating',
   getBookings: '/api/bookings/:page/:size/:language',
   hasBookings: '/api/has-bookings/:driver',
   cancelBooking: '/api/cancel-booking/:id',

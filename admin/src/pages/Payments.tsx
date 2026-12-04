@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Alert, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   IconButton, Menu, MenuItem, TextField, Typography,
 } from '@mui/material'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
@@ -22,6 +22,7 @@ import * as UserService from '@/services/UserService'
 import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 import { strings } from '@/lang/payments'
+import { strings as commonStrings } from '@/lang/common'
 import HelpIcon from '@/components/HelpIcon'
 
 import '@/assets/css/payments.css'
@@ -799,10 +800,10 @@ const Payments = () => {
           </Alert>
         )}
         <div className="agency-payments__summary">
-          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.TOTAL}</small><strong>{loading || postedNetTotal === null ? '—' : formatAmount(postedNetTotal)}</strong></CardContent></Card>
-          <Card><CardContent><span className="agency-payments__summary-icon"><ReceiptLongRoundedIcon /></span><small>{strings.ENTRIES}</small><strong>{loading ? '—' : paymentsTotal}</strong></CardContent></Card>
-          <Card><CardContent><span className="agency-payments__summary-icon agency-payments__summary-icon--warning"><WarningAmberRoundedIcon /></span><small>{strings.OVERDUE}</small><strong>{loading || overdueTotal === null ? '—' : formatAmount(overdueTotal)}</strong></CardContent></Card>
-          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.COLLECTIONS}</small><strong>{loading || !collections ? '—' : `${formatAmount(collections.collected)} / ${formatAmount(collections.contractAmount)}`}</strong>{collections && <small>{strings.COLLECTION_RATE}: {collections.collectionRatePct === null ? '—' : `${collections.collectionRatePct.toFixed(2)}%`}</small>}</CardContent></Card>
+          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.TOTAL}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : postedNetTotal === null ? '—' : formatAmount(postedNetTotal)}</strong></CardContent></Card>
+          <Card><CardContent><span className="agency-payments__summary-icon"><ReceiptLongRoundedIcon /></span><small>{strings.ENTRIES}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : paymentsTotal}</strong></CardContent></Card>
+          <Card><CardContent><span className="agency-payments__summary-icon agency-payments__summary-icon--warning"><WarningAmberRoundedIcon /></span><small>{strings.OVERDUE}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : overdueTotal === null ? '—' : formatAmount(overdueTotal)}</strong></CardContent></Card>
+          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.COLLECTIONS}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : !collections ? '—' : `${formatAmount(collections.collected)} / ${formatAmount(collections.contractAmount)}`}</strong>{collections && <small>{strings.COLLECTION_RATE}: {collections.collectionRatePct === null ? '—' : `${collections.collectionRatePct.toFixed(2)}%`}</small>}</CardContent></Card>
         </div>
         <div className="agency-payments__tabs" role="tablist">
           <Button variant={activeTab === 'receivables' ? 'contained' : 'outlined'} size="small" onClick={() => setActiveTab('receivables')}>{strings.TAB_RECEIVABLES}</Button>
@@ -837,7 +838,7 @@ const Payments = () => {
             </TextField>
           </div>
           <div className="agency-payments__table-head agency-payments__receivables-head"><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.OUTSTANDING}</span><span>{strings.PAID}</span><span>{strings.DEPOSIT}</span><span>{strings.DEPOSIT_HELD}</span><span>{strings.DUE}</span><span>{strings.AGE}</span><span>{strings.LAST_REMINDED}</span><span>{strings.ACTIONS}</span></div>
-          {loading ? <div className="agency-payments__empty">…</div> : visibleReceivableRows.length === 0 ? (
+          {loading ? <div className="agency-payments__empty"><CircularProgress size={20} /> {commonStrings.LOADING}</div> : visibleReceivableRows.length === 0 ? (
             <div className="agency-payments__empty"><WarningAmberRoundedIcon /><p>{strings.NO_OVERDUE}</p></div>
           ) : visibleReceivableRows.map((row) => (
             <div className="agency-payments__row agency-payments__receivables-row" key={row.booking._id}>
@@ -876,7 +877,7 @@ const Payments = () => {
         <section className="agency-payments__panel agency-payments__receivables">
           <div className="agency-payments__panel-title">{strings.REFUNDS_TITLE}</div>
           <div className="agency-payments__table-head agency-payments__receivables-head"><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.AMOUNT}</span><span>{strings.REFUND_METHOD}</span><span>{strings.REFUND_REASON}</span><span>{strings.REFUND_SINCE}</span><span>{strings.ACTIONS}</span></div>
-          {loading ? <div className="agency-payments__empty">…</div> : !pendingRefunds || pendingRefunds.rows.length === 0 ? (
+          {loading ? <div className="agency-payments__empty"><CircularProgress size={20} /> {commonStrings.LOADING}</div> : !pendingRefunds || pendingRefunds.rows.length === 0 ? (
             <div className="agency-payments__empty"><WarningAmberRoundedIcon /><p>{strings.NO_REFUNDS}</p></div>
           ) : pendingRefunds.rows.map((refund) => (
             <div className="agency-payments__row agency-payments__receivables-row" key={refund.booking._id}>
@@ -899,7 +900,7 @@ const Payments = () => {
             <Button variant="outlined" startIcon={<DownloadRoundedIcon />} onClick={handleExportCsv}>{strings.EXPORT_CSV}</Button>
           </div>
           <div className="agency-payments__table-head agency-payments__payments-head"><span>{strings.DATE}</span><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.METHOD}</span><span>{strings.PURPOSE}</span><span>{strings.AMOUNT}</span><span>{strings.STATUS}</span><span>{strings.REFERENCE}</span><span>{strings.ACTIONS}</span></div>
-          {loading ? <div className="agency-payments__empty">…</div> : filtered.length === 0 ? (
+          {loading ? <div className="agency-payments__empty"><CircularProgress size={20} /> {commonStrings.LOADING}</div> : filtered.length === 0 ? (
             <div className="agency-payments__empty"><PaymentsRoundedIcon /><p>{strings.EMPTY}</p></div>
           ) : filtered.map((payment) => {
             const booking = getBooking(payment)

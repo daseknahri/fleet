@@ -154,6 +154,9 @@ const Home = () => {
             <SearchForm />
           </div>
         </div>
+        <div className="home-trust">
+          <span>{strings.TRUST_STRIP}</span>
+        </div>
 
         <div className="why">
 
@@ -198,7 +201,6 @@ const Home = () => {
               <div className="why-text-wrapper">
                 <span className="why-title">{strings.WHY_MILEAGE_TITLE}</span>
                 <span className="why-text">{strings.WHY_MILEAGE}</span>
-                <span className="why-text">{strings.WHY_MILEAGE_ASTERISK}</span>
               </div>
             </div>
 

@@ -267,16 +267,22 @@ const CheckoutOptions = ({
     }
   }
 
+  // PS-02 — an option the car cannot offer (value -1) is hidden, never
+  // shown as a toggle that says "Unavailable".
+  const allOptionsUnavailable = [car.cancellation, car.amendments, car.theftProtection, car.collisionDamageWaiver, car.fullInsurance, car.additionalDriver].every((value) => value === -1)
+
   return (
     <div className="checkout-options-container">
       <div className="checkout-info">
         <BookingIcon />
         <span>{strings.BOOKING_OPTIONS}</span>
       </div>
+      <p className="checkout-options-policy">{strings.CANCELLATION_POLICY}</p>
       <div className="checkout-options">
+        {car.cancellation !== -1 && (
         <FormControl fullWidth margin="dense">
           <FormControlLabel
-            disabled={car.cancellation === -1 || car.cancellation === 0 || !!clientSecret || payPalLoaded}
+            disabled={car.cancellation === 0 || !!clientSecret || payPalLoaded}
             control={<Switch checked={cancellation} onChange={handleCancellationChange} color="primary" />}
             label={(
               <span>
@@ -286,10 +292,12 @@ const CheckoutOptions = ({
             )}
           />
         </FormControl>
+        )}
 
+        {car.amendments !== -1 && (
         <FormControl fullWidth margin="dense">
           <FormControlLabel
-            disabled={car.amendments === -1 || car.amendments === 0 || !!clientSecret || payPalLoaded}
+            disabled={car.amendments === 0 || !!clientSecret || payPalLoaded}
             control={<Switch checked={amendments} onChange={handleAmendmentsChange} color="primary" />}
             label={(
               <span>
@@ -299,10 +307,12 @@ const CheckoutOptions = ({
             )}
           />
         </FormControl>
+        )}
 
+        {car.theftProtection !== -1 && (
         <FormControl fullWidth margin="dense">
           <FormControlLabel
-            disabled={car.theftProtection === -1 || car.theftProtection === 0 || !!clientSecret || payPalLoaded}
+            disabled={car.theftProtection === 0 || !!clientSecret || payPalLoaded}
             control={<Switch checked={theftProtection} onChange={handleTheftProtectionChange} color="primary" />}
             label={(
               <span>
@@ -312,10 +322,12 @@ const CheckoutOptions = ({
             )}
           />
         </FormControl>
+        )}
 
+        {car.collisionDamageWaiver !== -1 && (
         <FormControl fullWidth margin="dense">
           <FormControlLabel
-            disabled={car.collisionDamageWaiver === -1 || car.collisionDamageWaiver === 0 || !!clientSecret || payPalLoaded}
+            disabled={car.collisionDamageWaiver === 0 || !!clientSecret || payPalLoaded}
             control={<Switch checked={collisionDamageWaiver} onChange={handleCollisionDamageWaiverChange} color="primary" />}
             label={(
               <span>
@@ -325,10 +337,12 @@ const CheckoutOptions = ({
             )}
           />
         </FormControl>
+        )}
 
+        {car.fullInsurance !== -1 && (
         <FormControl fullWidth margin="dense">
           <FormControlLabel
-            disabled={car.fullInsurance === -1 || car.fullInsurance === 0 || !!clientSecret || payPalLoaded}
+            disabled={car.fullInsurance === 0 || !!clientSecret || payPalLoaded}
             control={<Switch checked={fullInsurance} onChange={handleFullInsuranceChange} color="primary" />}
             label={(
               <span>
@@ -338,10 +352,12 @@ const CheckoutOptions = ({
             )}
           />
         </FormControl>
+        )}
 
+        {car.additionalDriver !== -1 && (
         <FormControl fullWidth margin="dense">
           <FormControlLabel
-            disabled={car.additionalDriver === -1 || car.additionalDriver === 0 || !!clientSecret || payPalLoaded}
+            disabled={car.additionalDriver === 0 || !!clientSecret || payPalLoaded}
             control={<Switch checked={additionalDriver} onChange={handleAdditionalDriverChange} color="primary" />}
             label={(
               <span>
@@ -351,7 +367,9 @@ const CheckoutOptions = ({
             )}
           />
         </FormControl>
+        )}
       </div>
+      {allOptionsUnavailable && <p className="checkout-options-none">{strings.OPTIONS_NONE_AVAILABLE}</p>}
     </div>
   )
 }

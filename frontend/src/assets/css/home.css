@@ -519,3 +519,11 @@ div.home div.customer-care div.customer-care-img img {
     margin: 0 auto 30px;
   }
 }
+
+/* PS-06 — trust strip under the search form (real fleet facts only). */
+.home-trust {
+  text-align: center;
+  padding: 12px 16px;
+  font-size: 0.95em;
+  color: #555;
+}

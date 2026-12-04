@@ -942,7 +942,16 @@ const Dashboard = () => {
                   </React.Fragment>
                 )
               })}
-              <Typography className="agency-dashboard__metric-detail">{strings.EXPECTED_BALANCE}</Typography>
+              {(() => {
+                const expectedValues = openCashSessions.map((session) => treasuryExpected(session))
+                const allKnown = expectedValues.length > 0 && expectedValues.every((value) => value !== null)
+                const total = allKnown ? round2(expectedValues.reduce((sum, value) => sum + (value || 0), 0)) : null
+                return (
+                  <Typography className="agency-dashboard__metric-detail">
+                    {total !== null ? `${strings.EXPECTED_BALANCE}: ${formatAmount(total)}` : `${strings.EXPECTED_BALANCE}: —`}
+                  </Typography>
+                )
+              })()}
             </>
           )
         ))}
@@ -1036,7 +1045,7 @@ const Dashboard = () => {
     <Card className="agency-dashboard__panel" key="upcoming">
       <CardContent>
         <div className="agency-dashboard__panel-heading">
-          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.UPCOMING_CONTRACTS} (${bookingsBlock.status === 'ready' ? upcomingBookings.length : '—'})`}</Typography>
+          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.UPCOMING_CONTRACTS} (${bookingsBlock.status === 'ready' ? upcomingBookings.length : bookingsBlock.status === 'loading' ? '…' : '—'})`}</Typography>
           <span>{partialChip(bookingsBlock.partial)}{renderCustomControls('attention', 'upcoming')}</span>
         </div>
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
@@ -1052,7 +1061,7 @@ const Dashboard = () => {
     <Card className="agency-dashboard__panel" key="active">
       <CardContent>
         <div className="agency-dashboard__panel-heading">
-          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.ACTIVE_CONTRACTS} (${bookingsBlock.status === 'ready' ? activeBookings.length : '—'})`}</Typography>
+          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.ACTIVE_CONTRACTS} (${bookingsBlock.status === 'ready' ? activeBookings.length : bookingsBlock.status === 'loading' ? '…' : '—'})`}</Typography>
           <span>{partialChip(bookingsBlock.partial)}{renderCustomControls('attention', 'active')}</span>
         </div>
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
@@ -1113,7 +1122,7 @@ const Dashboard = () => {
   )
 
   const paymentChipFor = (booking: Booking) => {
-    if (paymentsBlock.status !== 'ready') return <Chip size="small" label="—" className="agency-dashboard__status agency-dashboard__status--muted" />
+    if (paymentsBlock.status !== 'ready') return <Chip size="small" label={paymentsBlock.status === 'loading' ? '…' : '—'} className="agency-dashboard__status agency-dashboard__status--muted" />
     // C NEW-05 (W4b) — anchor on the stored status, the same source the
     // bookings table shows. The posted-rent math is only the fallback:
     // it cannot see deposit settlements or the Completed lifecycle, so

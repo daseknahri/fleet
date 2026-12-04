@@ -1751,6 +1751,7 @@ export interface Car {
   range: string
   multimedia: CarMultimedia[] | undefined
   rating?: number
+  ratingCount?: number
   trips: number
   co2?: number
   tankCapacityLitres?: number

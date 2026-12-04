@@ -38,6 +38,7 @@ export const en = {
   BOOKING_CONFIRMED_PART12: ` (${env.TIMEZONE}).`,
   BOOKING_CONFIRMED_PART13: 'Please respect the pick-up and drop-off dates and times.',
   BOOKING_CONFIRMED_PART14: 'You can follow your booking on: ',
+  BOOKING_CONFIRMED_PART15: 'Find your booking anytime with your reference and email: ',
   BOOKING_AMOUNT_RENT_TOTAL: 'Rent total (incl. VAT): ',
   BOOKING_AMOUNT_DEPOSIT: 'Deposit held: ',
   BOOKING_AMOUNT_ALREADY_PAID: 'Already paid: ',

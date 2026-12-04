@@ -15,6 +15,7 @@ import Booking from '../models/Booking'
 import User from '../models/User'
 import Token from '../models/Token'
 import Car from '../models/Car'
+import Rating from '../models/Rating'
 import Location from '../models/Location'
 import { isValidLicenseCapabilityFilename } from '../utils/tempFileCapability'
 import Notification from '../models/Notification'
@@ -528,6 +529,7 @@ export const confirm = async (user: env.User, supplier: env.User, booking: env.B
       + `${i18n.t('BOOKING_CONFIRMED_PART9')}${car.supplier.fullName}${i18n.t('BOOKING_CONFIRMED_PART10')}${dropOffLocationName}${i18n.t('BOOKING_CONFIRMED_PART11')}`
       + `${to} ${i18n.t('BOOKING_CONFIRMED_PART12')}`
       + `<br><br>${i18n.t('BOOKING_CONFIRMED_PART13')}<br><br>${i18n.t('BOOKING_CONFIRMED_PART14')}${env.FRONTEND_HOST}<br><br>
+        ${i18n.t('BOOKING_CONFIRMED_PART15')}<a href="${env.FRONTEND_HOST}/booking-lookup">${env.FRONTEND_HOST}/booking-lookup</a><br><br>
         ${i18n.t('REGARDS')}<br>
         </p>`,
   }
@@ -3413,6 +3415,127 @@ export const lookupGuestBooking = async (req: Request, res: Response) => {
     return
   }
   res.json({ bookingId: booking._id, sessionId: booking.sessionId })
+}
+
+/**
+ * Recompute a car's rating aggregate from real ratings only (PS-03, D4).
+ * The average is rounded to 2 decimals; a car with no ratings has no
+ * aggregate (rating null, ratingCount 0) and the frontend shows nothing.
+ */
+const recomputeCarRating = async (carId: mongoose.Types.ObjectId | string) => {
+  const rows = await Rating.aggregate<{ count: number, total: number }>([
+    { $match: { car: new mongoose.Types.ObjectId(String(carId)) } },
+    { $group: { _id: null, count: { $sum: 1 }, total: { $sum: '$stars' } } },
+  ])
+  const ratingCount = rows[0]?.count || 0
+  const rating = ratingCount > 0 ? Math.round((rows[0].total / ratingCount) * 100) / 100 : null
+  await Car.updateOne({ _id: carId }, { $set: { rating, ratingCount } })
+  return { rating, ratingCount }
+}
+
+/**
+ * PS-03 (D4) — submit one rating for a completed booking. Identity is
+ * the checkout session token (the same check getBooking uses) OR the
+ * booking reference + driver email (the same check lookupGuestBooking
+ * uses): a wrong reference/email answers 404, never an oracle. Only a
+ * rental whose return date has passed and which was not cancelled or
+ * voided can be rated; a second rating for the same booking is a 409.
+ */
+export const submitRating = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    const { stars, comment, sessionId, reference, email } = (req.body || {}) as {
+      stars?: unknown, comment?: unknown, sessionId?: string, reference?: string, email?: string
+    }
+    if (!Number.isInteger(stars) || (stars as number) < 1 || (stars as number) > 5) {
+      res.status(400).send('Stars must be an integer from 1 to 5')
+      return
+    }
+    if (comment !== undefined && (typeof comment !== 'string' || comment.length > 1000)) {
+      res.status(400).send('Comment must be at most 1000 characters')
+      return
+    }
+    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').lean()
+    if (!booking || booking.deletedAt) {
+      res.status(404).send('Booking not found')
+      return
+    }
+    const sessionOk = !!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)
+    const referenceOk = !!reference && !!email && !!booking.reference
+      && String(reference).trim() === booking.reference
+      && (booking.driver as env.UserInfo)?.email?.toLowerCase() === String(email).trim().toLowerCase()
+    if (!sessionOk && !referenceOk) {
+      res.status(404).send('No booking found for this reference and email')
+      return
+    }
+    if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
+      res.status(409).send('This booking cannot be rated')
+      return
+    }
+    if (new Date(booking.to).getTime() > Date.now()) {
+      res.status(409).send('This booking cannot be rated yet')
+      return
+    }
+    const existing = await Rating.findOne({ booking: booking._id }).lean()
+    if (existing) {
+      res.status(409).send('This booking has already been rated')
+      return
+    }
+    const rating = new Rating({
+      booking: booking._id,
+      car: booking.car,
+      driver: (booking.driver as env.UserInfo)?._id,
+      stars: stars as number,
+      comment: typeof comment === 'string' && comment.trim() ? comment.trim() : undefined,
+    })
+    await rating.save()
+    const aggregate = await recomputeCarRating(booking.car)
+    res.status(201).json({ stars: rating.stars, comment: rating.comment || null, rating: aggregate.rating, ratingCount: aggregate.ratingCount })
+  } catch (err) {
+    // Unique-index race: a second concurrent submit for the same
+    // booking is a 409, not a 500.
+    if ((err as { code?: number })?.code === 11000) {
+      res.status(409).send('This booking has already been rated')
+      return
+    }
+    logger.error('[booking.submitRating]', err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * PS-03 (D4) — read the rating left for a booking, if any. Same
+ * identity checks as submitRating; a booking with no rating answers 404.
+ */
+export const getRating = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    const sessionId = req.query.sessionId as string | undefined
+    const reference = req.query.reference as string | undefined
+    const email = req.query.email as string | undefined
+    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').lean()
+    if (!booking || booking.deletedAt) {
+      res.status(404).send('Booking not found')
+      return
+    }
+    const sessionOk = !!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)
+    const referenceOk = !!reference && !!email && !!booking.reference
+      && String(reference).trim() === booking.reference
+      && (booking.driver as env.UserInfo)?.email?.toLowerCase() === String(email).trim().toLowerCase()
+    if (!sessionOk && !referenceOk) {
+      res.status(404).send('No booking found for this reference and email')
+      return
+    }
+    const rating = await Rating.findOne({ booking: booking._id }).lean()
+    if (!rating) {
+      res.status(404).send('No rating for this booking')
+      return
+    }
+    res.json({ stars: rating.stars, comment: rating.comment || null, createdAt: rating.createdAt })
+  } catch (err) {
+    logger.error('[booking.getRating]', err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
 }
 
 /**

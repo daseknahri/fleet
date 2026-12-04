@@ -436,3 +436,15 @@ div.car-container article div.action {
   font-size: 13px;
   line-height: 1.6;
 }
+
+/* PS-01 — car identity line (year + plate) under the card name. */
+div.car-container article div.car-info div.car-identity {
+  padding: 0 11px;
+  font-size: 0.95em;
+  color: #666;
+}
+
+/* PS-04 — cancellation policy line in the extras list. */
+div.car-container article ul.extras-list li.cancellation-policy span.car-info-list-text {
+  font-weight: 600;
+}

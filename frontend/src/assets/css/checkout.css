@@ -276,3 +276,15 @@ div.checkout .btn-cancel {
   color: #555;
   margin: 4px 0 8px;
 }
+
+/* PS-04 — cancellation policy line above the Cancellation option. */
+.checkout-options-policy {
+  margin: 8px 0 0;
+  font-weight: 600;
+}
+
+/* PS-02 — empty state when the car offers no option at all. */
+.checkout-options-none {
+  margin: 12px 0 0;
+  color: #666;
+}

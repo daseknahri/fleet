@@ -1690,6 +1690,7 @@ export interface Car extends Omit<Document, 'model'> {
   range: string
   multimedia: string[]
   rating?: number
+  ratingCount?: number
   trips: number
   co2?: number
   tankCapacityLitres?: number
@@ -1714,6 +1715,24 @@ export interface Car extends Omit<Document, 'model'> {
   garage?: CarGarage
   // Scorecard #18: service state (all optional, informational only).
   service?: CarService
+}
+
+/**
+ * Rating (PS-03, D4) — one rating per booking, left by the guest after
+ * the rental ends. The car's aggregate is recomputed from these rows.
+ *
+ * @export
+ * @interface Rating
+ * @typedef {Rating}
+ */
+export interface Rating extends Document {
+  booking: Types.ObjectId
+  car: Types.ObjectId
+  driver?: Types.ObjectId
+  stars: number
+  comment?: string
+  createdAt?: Date
+  updatedAt?: Date
 }
 
 /**
