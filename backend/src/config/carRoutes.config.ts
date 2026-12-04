@@ -28,6 +28,8 @@ const routes = {
   getCars: '/api/cars/:page/:size',
   getBookingCars: '/api/booking-cars/:page/:size',
   getFrontendCars: '/api/frontend-cars/:page/:size',
+  // UX-02 / UX-04 — live fleet summary for the homepage claims.
+  getFrontendFleetSummary: '/api/frontend-fleet-summary',
   checkCar: '/api/check-car/:id',
 }
 

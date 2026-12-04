@@ -30,6 +30,7 @@ import { strings as carsStrings } from '@/lang/cars'
 import { strings } from '@/lang/home'
 import * as UserService from '@/services/UserService'
 import * as SupplierService from '@/services/SupplierService'
+import * as CarService from '@/services/CarService'
 import * as CountryService from '@/services/CountryService'
 import * as LocationService from '@/services/LocationService'
 import Layout from '@/components/Layout'
@@ -61,6 +62,11 @@ const Home = () => {
   const [ranges, setRanges] = useState([bookcarsTypes.CarRange.Mini, bookcarsTypes.CarRange.Midi])
   const [openRangeSearchFormDialog, setOpenRangeSearchFormDialog] = useState(false)
   const [videoLoaded, setVideoLoaded] = useState(false)
+
+  // UX-02 / UX-04 — the live fleet summary behind the homepage's
+  // fleet-size and mileage claims (one source of truth, never a
+  // hardcoded number). Null until the fetch resolves.
+  const [fleetSummary, setFleetSummary] = useState<CarService.FrontendFleetSummary | null>(null)
 
   // R9-17 — the homepage map centres on the locations themselves
   // (mean of the Morocco locations, zoom 6 so all markers are in
@@ -109,6 +115,18 @@ const Home = () => {
     const _locations = await LocationService.getLocationsWithPosition()
     setLocations(_locations)
 
+    // UX-02 / UX-04 — read the fleet claims from the live fleet: the
+    // count flips on its own when the PS-W1 migration retires the
+    // Centre Logan, and the mileage claim flips once every car is
+    // unlimited. A failed fetch leaves the claims in their loading
+    // state ("…") rather than showing a stale hardcoded number.
+    try {
+      const _fleetSummary = await CarService.getFrontendFleetSummary()
+      setFleetSummary(_fleetSummary)
+    } catch {
+      // Fleet claims stay in their loading state; the page still works.
+    }
+
     const observer = new IntersectionObserver(handleIntersection)
     const video = document.getElementById('cover') as HTMLVideoElement
     if (video) {
@@ -117,6 +135,19 @@ const Home = () => {
   }
 
   const language = UserService.getLanguage()
+
+  // UX-02 / UX-04 — derived fleet claims. "{count}" / "{mileage}" are
+  // the tokens in the lang strings; while the summary loads the
+  // placeholder "…" stands in (the admin's loading-placeholder
+  // convention). The mileage box defaults to the limited wording until
+  // the live fleet proves every car unlimited — never claim unlimited
+  // before the data says so.
+  const fleetCount = fleetSummary?.totalCars
+  const fleetText = (template: string) => template.replace('{count}', fleetCount === undefined ? '…' : String(fleetCount))
+  const mileageUnlimited = fleetSummary?.allUnlimitedMileage ?? false
+  const mileageText = fleetSummary?.minMileage === undefined || fleetSummary?.minMileage === null
+    ? '…'
+    : bookcarsHelper.formatNumber(fleetSummary.minMileage, language)
 
   return (
     <Layout onLoad={onLoad} strict={false}>
@@ -156,7 +187,7 @@ const Home = () => {
           </div>
         </div>
         <div className="home-trust">
-          <span>{strings.TRUST_STRIP}</span>
+          <span>{fleetText(strings.TRUST_STRIP)}</span>
         </div>
 
         <div className="why">
@@ -191,7 +222,7 @@ const Home = () => {
               </div>
               <div className="why-text-wrapper">
                 <span className="why-title">{strings.WHY_FLEET_TITLE}</span>
-                <span className="why-text">{strings.WHY_FLEET}</span>
+                <span className="why-text">{fleetText(strings.WHY_FLEET)}</span>
               </div>
             </div>
 
@@ -200,8 +231,8 @@ const Home = () => {
                 <Speed className="why-icon" />
               </div>
               <div className="why-text-wrapper">
-                <span className="why-title">{strings.WHY_MILEAGE_TITLE}</span>
-                <span className="why-text">{strings.WHY_MILEAGE}</span>
+                <span className="why-title">{mileageUnlimited ? strings.WHY_MILEAGE_TITLE : strings.WHY_MILEAGE_LIMITED_TITLE}</span>
+                <span className="why-text">{mileageUnlimited ? strings.WHY_MILEAGE : strings.WHY_MILEAGE_LIMITED.replace('{mileage}', mileageText)}</span>
               </div>
             </div>
 
@@ -220,7 +251,7 @@ const Home = () => {
               </div>
               <div className="services-text-wrapper">
                 <span className="services-title">{strings.SERVICES_FLEET_TITLE}</span>
-                <span className="services-text">{strings.SERVICES_FLEET}</span>
+                <span className="services-text">{fleetText(strings.SERVICES_FLEET)}</span>
               </div>
             </div>
 

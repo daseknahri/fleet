@@ -2,6 +2,27 @@ import * as bookcarsTypes from ':bookcars-types'
 import axiosInstance from './axiosInstance'
 import * as UserService from './UserService'
 
+export interface FrontendFleetSummary {
+  totalCars: number
+  unlimitedCars: number
+  allUnlimitedMileage: boolean
+  minMileage: number | null
+}
+
+/**
+ * Get the live fleet summary for the homepage claims (UX-02 / UX-04):
+ * total bookable cars, how many are unlimited-mileage, and the smallest
+ * limited allowance. Public, no auth — aggregate counts only.
+ *
+ * @returns {Promise<FrontendFleetSummary>}
+ */
+export const getFrontendFleetSummary = (): Promise<FrontendFleetSummary> =>
+  axiosInstance
+    .get(
+      '/api/frontend-fleet-summary',
+    )
+    .then((res) => res.data)
+
 /**
  * Get cars.
  *

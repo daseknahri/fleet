@@ -315,9 +315,14 @@ const BookingList = ({
         // must not render silently: the warning icon names the problem.
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => {
           const inverted = row.from && row.to && new Date(row.from) > new Date(row.to)
+          // UX-05 — value is already the formatted date: valueGetter ran
+          // getDate on the ISO string. Calling getDate(value) again fed
+          // "28-11-2026" back into `new Date`, which is Invalid Date
+          // ("0NaN-0NaN-NaN") — or, when the day is <= 12, silently
+          // parsed as MM-DD-YYYY and swapped day/month. Render value.
           return inverted ? (
-            <span title={strings.INVERTED_DATES}><WarningIcon fontSize="small" color="warning" /> {getDate(value)}</span>
-          ) : getDate(value)
+            <span title={strings.INVERTED_DATES}><WarningIcon fontSize="small" color="warning" /> {value}</span>
+          ) : value
         },
       },
       {

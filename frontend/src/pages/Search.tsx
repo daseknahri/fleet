@@ -399,7 +399,7 @@ const Search = () => {
                 </div>
               )}
               <div className="search-sort">
-                <FormControl size="small">
+                <FormControl className="search-sort-control">
                   <InputLabel id="search-sort-label">{strings.SORT_LABEL}</InputLabel>
                   <Select
                     labelId="search-sort-label"

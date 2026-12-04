@@ -2791,6 +2791,46 @@ export const getBookingCars = async (req: Request, res: Response) => {
 }
 
 /**
+ * Get the live fleet summary for the homepage claims (UX-02 / UX-04).
+ * Public, no auth: only aggregate counts, no per-car data. Same
+ * visibility as the storefront search — bookable cars only (available,
+ * in service, not trashed). fullyBooked is NOT filtered: a car out on
+ * a booking is still part of the fleet. mileage -1 is unlimited
+ * (helper.getMileage); minMileage is the smallest limited allowance,
+ * null when every car is unlimited.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const getFrontendFleetSummary = async (req: Request, res: Response) => {
+  try {
+    const cars = await Car.find({
+      available: true,
+      operationalStatus: { $in: [bookcarsTypes.CarOperationalStatus.InService, null] },
+      deletedAt: null,
+    }).select('mileage').lean()
+
+    const totalCars = cars.length
+    const unlimitedCars = cars.filter((car) => car.mileage === -1).length
+    const limited = cars.map((car) => car.mileage).filter((mileage) => mileage !== undefined && mileage !== null && mileage > -1)
+    const minMileage = limited.length > 0 ? Math.min(...limited) : null
+
+    res.json({
+      totalCars,
+      unlimitedCars,
+      allUnlimitedMileage: totalCars > 0 && unlimitedCars === totalCars,
+      minMileage,
+    })
+  } catch (err) {
+    logger.error(`[car.getFrontendFleetSummary] ${i18n.t('ERROR')} ${req.query.s}`, err)
+    res.status(400).send(i18n.t('ERROR'))
+  }
+}
+
+/**
  * Get Cars available for rental.
  *
  * @export

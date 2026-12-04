@@ -986,17 +986,25 @@ const Checkout = () => {
 
                     {/* R9-08 - one row per label/amount pair; the deposit
                         is a sibling row, never nested inside the price. */}
+                    {/* UX-01 / UX-01b — the first summary row is ALWAYS the
+                        rental price ("Price for N Days" = price, rental
+                        only). It used to show totalAmount behind a label
+                        that flipped with the payment option: pay-in-full
+                        showed price + deposit under the rental label, and
+                        pay-deposit relabelled the row "Deposit" so the
+                        rental price was never labelled. The deposit is a
+                        sibling row of its own (below), never folded into
+                        this one. totalAmount is untouched — the sticky bar
+                        still uses it as the amount due now. */}
                     <div className="payment-info">
                       <div className="payment-info-row">
                         <div className="payment-info-title">
-                          {
-                            payDeposit ? strings.DEPOSIT : `${strings.PRICE_FOR} ${days} ${days > 1 ? strings.DAYS : strings.DAY}`
-                          }
+                          {`${strings.PRICE_FOR} ${days} ${days > 1 ? strings.DAYS : strings.DAY}`}
                         </div>
                         <div className="payment-info-price">
                           {
                             bookcarsHelper.formatPrice(
-                              totalAmount,
+                              price,
                               commonStrings.CURRENCY,
                               language,
                             )
@@ -1008,6 +1016,14 @@ const Checkout = () => {
                           <div className="payment-info-title">{strings.DUE_NOW}</div>
                           <div className="payment-info-price">
                             {bookcarsHelper.formatPrice(0, commonStrings.CURRENCY, language)}
+                          </div>
+                        </div>
+                      )}
+                      {payDeposit && depositPrice > 0 && (
+                        <div className="payment-info-row">
+                          <div className="payment-info-title">{strings.DEPOSIT}</div>
+                          <div className="payment-info-price">
+                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
                           </div>
                         </div>
                       )}
