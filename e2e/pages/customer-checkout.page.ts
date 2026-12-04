@@ -19,7 +19,7 @@ export class CustomerCheckoutPage {
     const responsePromise = this.page.waitForResponse(
       (res) => res.url().includes('/api/checkout') && res.request().method() === 'POST',
     )
-    await this.page.locator('.btn-checkout').click()
+    await this.page.locator('#checkout-form .btn-checkout').click()
     const response = await responsePromise
     const body = (await response.json()) as { bookingId?: string }
     if (!body.bookingId) {
