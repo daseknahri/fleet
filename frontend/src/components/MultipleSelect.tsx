@@ -181,6 +181,14 @@ const MultipleSelect = ({
           const { inputProps } = params
           inputProps.autoComplete = 'off'
 
+          // PS-17 — a single-select input shows one line and clips long
+          // names (e.g. "TEST - Casablanca Mohamm…"). Expose the full
+          // selected value as a hover tooltip. Shared component, so the
+          // admin create form gets the same treatment.
+          if (type === bookcarsTypes.RecordType.Location && !multiple && values.length === 1 && values[0]?.name) {
+            inputProps.title = values[0].name
+          }
+
           if (type === bookcarsTypes.RecordType.User && !multiple && values.length === 1 && values[0]) {
             const option = values[0]
 

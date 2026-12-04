@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import {
   Button,
   Card,
@@ -6,6 +6,7 @@ import {
   Typography
 } from '@mui/material'
 import * as bookcarsTypes from ':bookcars-types'
+import * as bookcarsHelper from ':bookcars-helper'
 import Const from '@/config/const'
 import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
@@ -18,6 +19,8 @@ import Car from '@/components/Car'
 import Progress from '@/components/Progress'
 
 import '@/assets/css/car-list.css'
+
+export type CarSortKey = '' | 'price-asc' | 'price-desc' | 'rating'
 
 interface CarListProps {
   from?: Date
@@ -45,6 +48,7 @@ interface CarListProps {
   rating?: number
   seats?: number
   distance?: string
+  sort?: CarSortKey
   includeAlreadyBookedCars?: boolean
   includeComingSoonCars?: boolean
   onLoad?: bookcarsTypes.DataEvent<bookcarsTypes.Car>
@@ -76,6 +80,7 @@ const CarList = ({
   rating,
   seats,
   distance,
+  sort,
   includeAlreadyBookedCars,
   includeComingSoonCars,
   onLoad,
@@ -226,6 +231,29 @@ const CarList = ({
     }
   }, [reload, suppliers, pickupLocation, carSpecs, _carType, gearbox, mileage, fuelPolicy, deposit, ranges, multimedia, rating, seats]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // PS-13 — client-side sort of the loaded page. The server has no sort
+  // parameter (it orders by supplier); the fleet is 10 cars on one page
+  // (page size 15), so sorting the loaded rows is the whole result.
+  // Price uses the same synchronous computation as the car card
+  // (calculateTotalPrice); currency conversion is a uniform rate, so it
+  // cannot change the order. Unrated cars sort last on rating.
+  const sortedRows = useMemo(() => {
+    if (!sort) {
+      return rows
+    }
+    const sorted = [...rows]
+    if (sort === 'price-asc' || sort === 'price-desc') {
+      sorted.sort((a, b) => {
+        const priceA = from && to ? bookcarsHelper.calculateTotalPrice(a, from, to, a.supplier.priceChangeRate || 0) : 0
+        const priceB = from && to ? bookcarsHelper.calculateTotalPrice(b, from, to, b.supplier.priceChangeRate || 0) : 0
+        return sort === 'price-asc' ? priceA - priceB : priceB - priceA
+      })
+    } else if (sort === 'rating') {
+      sorted.sort((a, b) => (b.rating || 0) - (a.rating || 0))
+    }
+    return sorted
+  }, [rows, sort, from, to])
+
   return (
     <>
       <section className={`${className ? `${className} ` : ''}car-list`}>
@@ -262,7 +290,7 @@ const CarList = ({
                 </div>
               )}
 
-              {rows.map((car) => (
+              {sortedRows.map((car) => (
                 <Car
                   key={car._id}
                   car={car}
