@@ -232,7 +232,8 @@ div.car-container article span.price-main {
 }
 
 div.car-container article span.price-days,
-div.car-container article span.price-day {
+div.car-container article span.price-day,
+div.car-container article span.price-split {
   font-size: 13px;
   color: #6e6e6e;
   display: flex;
@@ -240,6 +241,14 @@ div.car-container article span.price-day {
   flex-wrap: wrap;
   justify-content: flex-end;
   width: max-content;
+}
+
+div.car-container article span.price-split {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  text-align: end;
 }
 
 div.car-container article span.price-day span.price-day-value {
@@ -397,8 +406,13 @@ div.car-container article div.action {
   }
 
   div.car-container article span.price-days,
-  div.car-container article span.price-day {
+  div.car-container article span.price-day,
+  div.car-container article span.price-split {
     justify-content: flex-start;
+  }
+
+  div.car-container article span.price-split {
+    text-align: start;
   }
 
   div.car-container article span.price-main {

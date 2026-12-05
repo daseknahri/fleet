@@ -9,7 +9,7 @@ const strings = new LocalizedStrings({
     ABOUT: 'À propos',
     TOS: "Conditions d'utilisation",
     CONTACT: 'Contact',
-    LANGUAGE: 'Langue',
+    LANGUAGE: 'Langue', LANGUAGE_OF_CURRENT_USER: "Langue de l'utilisateur actuel",
     SETTINGS: 'Paramètres',
     SIGN_OUT: 'Déconnexion',
     SUPPLIERS: 'Fournisseurs',
@@ -24,7 +24,7 @@ const strings = new LocalizedStrings({
     FIND_BOOKING: 'Trouver ma réservation',
   },
   ar: {
-    SIGN_IN: 'تسجيل الدخول', HOME: 'الرئيسية', BOOKINGS: 'الحجوزات', ABOUT: 'من نحن', TOS: 'شروط الاستخدام', CONTACT: 'اتصل بنا', LANGUAGE: 'اللغة', SETTINGS: 'الإعدادات', SIGN_OUT: 'تسجيل الخروج', SUPPLIERS: 'الموردون', LOCATIONS: 'المواقع', PRIVACY_POLICY: 'سياسة الخصوصية', FAQ: 'الأسئلة الشائعة', COOKIE_POLICY: 'سياسة ملفات تعريف الارتباط', NOTIFICATIONS: 'الإشعارات', OPEN_MENU: 'فتح القائمة', ACCOUNT: 'الحساب', SHOW_MORE: 'عرض المزيد',
+    SIGN_IN: 'تسجيل الدخول', HOME: 'الرئيسية', BOOKINGS: 'الحجوزات', ABOUT: 'من نحن', TOS: 'شروط الاستخدام', CONTACT: 'اتصل بنا', LANGUAGE: 'اللغة', LANGUAGE_OF_CURRENT_USER: 'لغة المستخدم الحالي', SETTINGS: 'الإعدادات', SIGN_OUT: 'تسجيل الخروج', SUPPLIERS: 'الموردون', LOCATIONS: 'المواقع', PRIVACY_POLICY: 'سياسة الخصوصية', FAQ: 'الأسئلة الشائعة', COOKIE_POLICY: 'سياسة ملفات تعريف الارتباط', NOTIFICATIONS: 'الإشعارات', OPEN_MENU: 'فتح القائمة', ACCOUNT: 'الحساب', SHOW_MORE: 'عرض المزيد',
     FIND_BOOKING: 'ابحث عن حجزي'
   },
   en: {
@@ -34,7 +34,7 @@ const strings = new LocalizedStrings({
     ABOUT: 'About',
     TOS: 'Terms of Service',
     CONTACT: 'Contact',
-    LANGUAGE: 'Language',
+    LANGUAGE: 'Language', LANGUAGE_OF_CURRENT_USER: 'Language of current user',
     SETTINGS: 'Settings',
     SIGN_OUT: 'Sign out',
     SUPPLIERS: 'Suppliers',
@@ -55,7 +55,7 @@ const strings = new LocalizedStrings({
     ABOUT: 'Acerca de',
     TOS: 'Términos de Servicio',
     CONTACT: 'Contacto',
-    LANGUAGE: 'Idioma',
+    LANGUAGE: 'Idioma', LANGUAGE_OF_CURRENT_USER: 'Idioma del usuario actual',
     SETTINGS: 'Configuración',
     SIGN_OUT: 'Cerrar sesión',
     SUPPLIERS: 'Proveedores',

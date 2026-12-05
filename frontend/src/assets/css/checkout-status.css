@@ -78,8 +78,4 @@ div.checkout-status div.details div.side-panel {
     flex-direction: column;
   }
 
-  div.checkout-status div.details div.mobile-app div.wrapper {
-    flex-direction: column;
-    padding: 60px 10px;
-  }
 }

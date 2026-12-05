@@ -5,25 +5,25 @@ const strings = new LocalizedStrings({
   fr: {
     CAR_SPECS: 'Spécificités du véhicule',
     AIRCON: 'Climatisation',
-    MORE_THAN_FOOR_DOORS: '4+ portes',
+    MORE_THAN_FOUR_DOORS: '4+ portes',
     MORE_THAN_FIVE_SEATS: '5+ sièges',
   },
   ar: {
     CAR_SPECS: 'مواصفات المركبة',
     AIRCON: 'مكيف الهواء',
-    MORE_THAN_FOOR_DOORS: '4 أبواب فأكثر',
+    MORE_THAN_FOUR_DOORS: '4 أبواب فأكثر',
     MORE_THAN_FIVE_SEATS: '5 مقاعد فأكثر',
   },
   en: {
     CAR_SPECS: 'Car specs',
     AIRCON: 'Air Conditioning',
-    MORE_THAN_FOOR_DOORS: '4+ doors',
+    MORE_THAN_FOUR_DOORS: '4+ doors',
     MORE_THAN_FIVE_SEATS: '5+ seats',
   },
   es: {
     CAR_SPECS: 'Especificaciones del coche',
     AIRCON: 'Aire acondicionado',
-    MORE_THAN_FOOR_DOORS: '4+ puertas',
+    MORE_THAN_FOUR_DOORS: '4+ puertas',
     MORE_THAN_FIVE_SEATS: '5+ asientos',
   },
 })

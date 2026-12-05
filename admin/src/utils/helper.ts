@@ -73,33 +73,14 @@ export const getCarType = (type: string) => {
     case bookcarsTypes.CarType.Gasoline:
       return strings.GASOLINE
 
-    default:
-      return ''
-  }
-}
-
-/**
- * Get short car type label.
- *
- * @param {string} type
- * @returns {string}
- */
-export const getCarTypeShort = (type: string) => {
-  switch (type) {
-    case bookcarsTypes.CarType.Diesel:
-      return strings.DIESEL_SHORT
-
-    case bookcarsTypes.CarType.Gasoline:
-      return strings.GASOLINE_SHORT
-
     case bookcarsTypes.CarType.Electric:
-      return strings.ELECTRIC_SHORT
+      return strings.ELECTRIC
 
     case bookcarsTypes.CarType.Hybrid:
-      return strings.HYBRID_SHORT
+      return strings.HYBRID
 
     case bookcarsTypes.CarType.PlugInHybrid:
-      return strings.PLUG_IN_HYBRID_SHORT
+      return strings.PLUG_IN_HYBRID
 
     default:
       return ''
@@ -119,25 +100,6 @@ export const getGearboxType = (type: string) => {
 
     case bookcarsTypes.GearboxType.Automatic:
       return strings.GEARBOX_AUTOMATIC
-
-    default:
-      return ''
-  }
-}
-
-/**
- * Get short gearbox type label.
- *
- * @param {string} type
- * @returns {string}
- */
-export const getGearboxTypeShort = (type: string) => {
-  switch (type) {
-    case bookcarsTypes.GearboxType.Manual:
-      return strings.GEARBOX_MANUAL_SHORT
-
-    case bookcarsTypes.GearboxType.Automatic:
-      return strings.GEARBOX_AUTOMATIC_SHORT
 
     default:
       return ''

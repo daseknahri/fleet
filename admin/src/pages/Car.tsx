@@ -227,7 +227,7 @@ const Car = () => {
                     <Tooltip title={helper.getCarTypeTooltip(car.type)} placement="top">
                       <div className="car-info-list-item">
                         <FuelIcon />
-                        <span className="car-info-list-text">{helper.getCarTypeShort(car.type)}</span>
+                        <span className="car-info-list-text">{helper.getCarType(car.type)}</span>
                       </div>
                     </Tooltip>
                   </li>
@@ -235,7 +235,7 @@ const Car = () => {
                     <Tooltip title={helper.getGearboxTooltip(car.gearbox)} placement="top">
                       <div className="car-info-list-item">
                         <GearboxIcon />
-                        <span className="car-info-list-text">{helper.getGearboxTypeShort(car.gearbox)}</span>
+                        <span className="car-info-list-text">{helper.getGearboxType(car.gearbox)}</span>
                       </div>
                     </Tooltip>
                   </li>
@@ -260,6 +260,7 @@ const Car = () => {
                       <Tooltip title={strings.AIRCON_TOOLTIP} placement="top">
                         <div className="car-info-list-item">
                           <AirconIcon />
+                          <span className="car-info-list-text">{strings.AIRCON}</span>
                         </div>
                       </Tooltip>
                     </li>

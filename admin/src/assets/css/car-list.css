@@ -47,17 +47,7 @@ section.car-list div.car-header div.location span.location-name {
   margin-inline-start: 5px;
 }
 
-section.car-list div.car-header div.distance {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-}
 
-section.car-list div.car-header div.distance img {
-  max-width: 16px;
-  max-height: 16px;
-  margin-inline-end: 5px;
-}
 
 section.car-list {
   padding-top: 10px;

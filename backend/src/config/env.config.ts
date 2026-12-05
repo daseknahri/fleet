@@ -551,6 +551,12 @@ export const HELD_BOOKING_REVIEW_EXPIRE_AT = heldBookingReviewExpireAt
  * @type {number}
  */
 let adminDraftExpireAt = Number.parseInt(__env__('BC_ADMIN_DRAFT_EXPIRE_AT', false, '604800'), 10)
+// UX-51 - NaN passes both clamps below (NaN < x and NaN > x are both
+// false), so a non-numeric BC_ADMIN_DRAFT_EXPIRE_AT would slip through
+// as NaN. Fall back to the 7-day default first.
+if (!Number.isFinite(adminDraftExpireAt)) {
+  adminDraftExpireAt = 604800
+}
 adminDraftExpireAt = adminDraftExpireAt < 86400 ? 86400 : adminDraftExpireAt
 adminDraftExpireAt = adminDraftExpireAt > 2592000 ? 2592000 : adminDraftExpireAt
 export const ADMIN_DRAFT_EXPIRE_AT = adminDraftExpireAt

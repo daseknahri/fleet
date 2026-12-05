@@ -183,13 +183,13 @@ const CarSpecsFilter = ({
           </span>
         </div>
         <div className="filter-element">
-          <input ref={moreThanFourDoorsRef} type="checkbox" className="car-specs-checkbox" onChange={handleCheckMoreThanFourDoorsChange} aria-label={strings.MORE_THAN_FOOR_DOORS} />
+          <input ref={moreThanFourDoorsRef} type="checkbox" className="car-specs-checkbox" onChange={handleCheckMoreThanFourDoorsChange} aria-label={strings.MORE_THAN_FOUR_DOORS} />
           <span
             onClick={handleMoreThanFourDoorsClick}
             role="button"
             tabIndex={0}
           >
-            {strings.MORE_THAN_FOOR_DOORS}
+            {strings.MORE_THAN_FOUR_DOORS}
           </span>
         </div>
         <div className="filter-element">

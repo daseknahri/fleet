@@ -60,39 +60,6 @@ div.footer ul.links li:hover {
   text-decoration: underline;
 }
 
-div.footer div.footer-contact {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  margin: 10px 0;
-}
-
-div.footer div.footer-contact .icon {
-  color: #525252;
-  margin-inline-end: 5px;
-}
-
-div.footer div.footer-contact a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  text-decoration: none;
-  color: #1a1a1a;
-}
-
-div.footer div.footer-contact a:hover {
-  /* opacity: 0.85; */
-  text-decoration: underline;
-}
-
-div.footer div.footer-contact .social-icon {
-  color: #525252;
-  /* margin-right: 12px; */
-}
-
-div.footer div.footer-contact .social-icon:hover{
-  color: #1a1a1a;
-}
 
 div.footer div.newsletter {
   margin-top: 80px;

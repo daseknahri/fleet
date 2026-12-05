@@ -145,6 +145,7 @@ export const open = async (req: Request, res: Response) => {
     // returns, not a generic 400. Any 11000 here is that index (the
     // only write in open()).
     if ((err as { code?: unknown })?.code === 11000) {
+      logger.error('[cash.open] Concurrent double-open lost the pre-check race; the unique partial index (supplier, account, status Open) rejected the second create', err)
       res.status(409).send('An open cash session already exists')
       return
     }
