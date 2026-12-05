@@ -4487,7 +4487,22 @@ const executeStaffCancel = async (
           return { ok: false, status: 502, message: `REFUND_FAILED: The provider refund could not be completed (${err.message}). Nothing was cancelled; retry the cancellation once the provider refund succeeds.` }
         }
         if (err instanceof LedgerError) {
+          // R11-N07 — a non-REFUND_FAILED ledger error mid-loop (e.g.
+          // the refund succeeded but the invoice recompute refused)
+          // still leaves the legs already reversed without an audit
+          // record: record the progress before returning, like the
+          // REFUND_FAILED branch above, so a retry resumes from the
+          // remaining legs and never double-refunds one.
+          if (reversedLegs.length > 0) {
+            await recordPartialCancelRefund(reversedLegs, `Cancel failed after ${reversedLegs.length} refund(s): ${err.message}`)
+          }
           return { ok: false, status: 409, message: err.message }
+        }
+        // R11-N07 — a non-ledger throw (infrastructure failure) must
+        // not lose the audit record of the legs already reversed:
+        // record the progress before rethrowing, for the same reason.
+        if (reversedLegs.length > 0) {
+          await recordPartialCancelRefund(reversedLegs, `Cancel failed after ${reversedLegs.length} refund(s): ${err instanceof Error ? err.message : String(err)}`)
         }
         throw err
       }

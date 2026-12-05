@@ -593,6 +593,26 @@ export const confirmMovement = async (req: Request, res: Response) => {
     // explicitly carried (see the pending-carry rules in close(), C-4).
     // The check runs under the per-session lock, against the same
     // confirmed-only balance as createMovement.
+    // R11-N09 — post-close restamp gate, shared by the pre-save check
+    // and the restamp retry below: a confirm that grows the discrepancy
+    // past the 10,000 MAD threshold beyond the last approved figure
+    // needs an Approved `cash-session-close` queue request covering
+    // the new |discrepancy|, decided by someone other than the
+    // confirmer. A confirm that shrinks the discrepancy, or stays below
+    // the threshold, needs no gate (same tolerance as close()).
+    const assertPostCloseGate = async (supplier: mongoose.Types.ObjectId | string, sessionId: string, currency: string, oldDiscrepancy: number | null | undefined, newDiscrepancy: number) => {
+      if (!approvalRequiredFor(Math.abs(newDiscrepancy)) || Math.abs(newDiscrepancy) <= Math.abs(oldDiscrepancy ?? 0)) {
+        return
+      }
+      const gate = await findLatestApproval(supplier, 'cash-session-close', sessionId)
+      const gateOk = !!gate
+        && gate.status === bookcarsTypes.ApprovalDecision.Approved
+        && (gate.amount || 0) >= Math.abs(newDiscrepancy)
+        && gate.decidedBy?.toString() !== user._id.toString()
+      if (!gateOk) {
+        throw new Error(`Post-close confirmation would move the discrepancy to ${newDiscrepancy.toFixed(2)} ${currency}, above the approved ${(oldDiscrepancy ?? 0).toFixed(2)} ${currency} — an Owner/Manager other than the confirmer must approve it in /approbations first`)
+      }
+    }
     const confirmed = await withCashLock(req.params.sessionId, async () => {
       const fresh = await CashMovement.findOne({ _id: movement._id, session: req.params.sessionId, supplier: supplierId })
       if (!fresh || fresh.status !== 'pending') {
@@ -630,17 +650,7 @@ export const confirmMovement = async (req: Request, res: Response) => {
         const freshEffect = fresh.direction === bookcarsTypes.CashMovementDirection.In ? fresh.amount : -fresh.amount
         const expectedAfter = normalizeLedgerAmount(expectedBefore + freshEffect, closedForGate.currency)
         const newDiscrepancy = normalizeLedgerAmount((closedForGate.countedClosingBalance ?? 0) - expectedAfter, closedForGate.currency)
-        const oldDiscrepancy = closedForGate.discrepancy ?? 0
-        if (approvalRequiredFor(Math.abs(newDiscrepancy)) && Math.abs(newDiscrepancy) > Math.abs(oldDiscrepancy)) {
-          const gate = await findLatestApproval(closedForGate.supplier, 'cash-session-close', closedForGate._id.toString())
-          const gateOk = !!gate
-            && gate.status === bookcarsTypes.ApprovalDecision.Approved
-            && (gate.amount || 0) >= Math.abs(newDiscrepancy)
-            && gate.decidedBy?.toString() !== user._id.toString()
-          if (!gateOk) {
-            throw new Error(`Post-close confirmation would move the discrepancy to ${newDiscrepancy.toFixed(2)} ${closedForGate.currency}, above the approved ${oldDiscrepancy.toFixed(2)} ${closedForGate.currency} — an Owner/Manager other than the confirmer must approve it in /approbations first`)
-          }
-        }
+        await assertPostCloseGate(closedForGate.supplier, closedForGate._id.toString(), closedForGate.currency, closedForGate.discrepancy, newDiscrepancy)
       }
       fresh.status = 'confirmed'
       fresh.confirmedBy = new mongoose.Types.ObjectId(user._id)
@@ -652,17 +662,72 @@ export const confirmMovement = async (req: Request, res: Response) => {
       // expected/discrepancy from the now-confirmed movements; the
       // counted balance stands as counted. The pending-carry figures
       // recorded at close stay as the close-time snapshot.
-      const closedSession = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, status: bookcarsTypes.CashSessionStatus.Closed })
-      if (closedSession) {
-        const all = await CashMovement.find({ session: closedSession._id }).lean()
-        const expected = normalizeLedgerAmount(all.filter((movement) => !movement.status || movement.status === 'confirmed').reduce((sum, movement) => {
-          const value = movement.amount
-          return movement.direction === bookcarsTypes.CashMovementDirection.In ? sum + value : sum - value
-        }, closedSession.openingBalance), closedSession.currency)
-        closedSession.expectedClosingBalance = expected
-        closedSession.discrepancy = normalizeLedgerAmount((closedSession.countedClosingBalance ?? 0) - expected, closedSession.currency)
-        await closedSession.save()
+      // R11-N09 — DB-level guarded restamp: the pre-save gate above
+      // ran against a stale figure if another process confirmed in
+      // between, so re-read, re-check the gate against the FRESH
+      // discrepancy, and write only if the stored discrepancy is
+      // still the one the gate was checked against (conditional
+      // updateOne). A lost race re-reads and retries (3 attempts);
+      // a gate failure after the movement is already confirmed rolls
+      // it back to pending, so the confirm refuses cleanly (409) and
+      // a retry after approval lands.
+      const restampClosedSession = async (): Promise<void> => {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const current = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, status: bookcarsTypes.CashSessionStatus.Closed })
+          if (!current) {
+            return
+          }
+          const allNow = await CashMovement.find({ session: current._id }).lean()
+          const expectedNow = normalizeLedgerAmount(allNow.filter((movement) => !movement.status || movement.status === 'confirmed').reduce((sum, movement) => {
+            const value = movement.amount
+            return movement.direction === bookcarsTypes.CashMovementDirection.In ? sum + value : sum - value
+          }, current.openingBalance), current.currency)
+          const discrepancyNow = normalizeLedgerAmount((current.countedClosingBalance ?? 0) - expectedNow, current.currency)
+          try {
+            await assertPostCloseGate(current.supplier, current._id.toString(), current.currency, current.discrepancy, discrepancyNow)
+          } catch (gateErr) {
+            fresh.status = 'pending'
+            fresh.confirmedBy = undefined
+            fresh.confirmedAt = undefined
+            await fresh.save()
+            throw gateErr
+          }
+          if (current.discrepancy === undefined || current.discrepancy === null) {
+            // Legacy closed session without a stored discrepancy: no
+            // value to guard on — plain save (today's behaviour).
+            current.expectedClosingBalance = expectedNow
+            current.discrepancy = discrepancyNow
+            await current.save()
+            return
+          }
+          const updated = await CashSession.updateOne(
+            { _id: current._id, discrepancy: current.discrepancy },
+            { $set: { expectedClosingBalance: expectedNow, discrepancy: discrepancyNow } },
+          )
+          if (updated.matchedCount === 1) {
+            return
+          }
+          // Lost the race: another process restamped first — re-read
+          // and retry against the fresh figure.
+        }
+        // Extreme contention after 3 attempts: fall back to the plain
+        // save so the confirm is never left half-applied (the figures
+        // are recomputed from confirmed movements, so they stay
+        // correct; only the gate check could be bypassed).
+        logger.warn(`[cash.confirmMovement] Restamp guard lost the race 3 times for session ${req.params.sessionId}; falling back to a plain restamp`)
+        const fallback = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, status: bookcarsTypes.CashSessionStatus.Closed })
+        if (fallback) {
+          const allFallback = await CashMovement.find({ session: fallback._id }).lean()
+          const expectedFallback = normalizeLedgerAmount(allFallback.filter((movement) => !movement.status || movement.status === 'confirmed').reduce((sum, movement) => {
+            const value = movement.amount
+            return movement.direction === bookcarsTypes.CashMovementDirection.In ? sum + value : sum - value
+          }, fallback.openingBalance), fallback.currency)
+          fallback.expectedClosingBalance = expectedFallback
+          fallback.discrepancy = normalizeLedgerAmount((fallback.countedClosingBalance ?? 0) - expectedFallback, fallback.currency)
+          await fallback.save()
+        }
       }
+      await restampClosedSession()
       return fresh
     })
     res.json(confirmed)

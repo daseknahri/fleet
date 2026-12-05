@@ -297,6 +297,9 @@ export const create = async (req: Request, res: Response) => {
   } catch (err) {
     if (err instanceof LedgerError) {
       // GA-PAR-22: a payment against a trashed booking refuses 409.
+      // R11-N11 — DUPLICATE_IDEMPOTENCY_KEY is a MUTATED retry under
+      // a used key; an identical replay returns the existing payment
+      // with 201 from postRentalPayment and never reaches this catch.
       const status = err.code === 'BOOKING_NOT_FOUND' ? 404
         : err.code === 'DUPLICATE_IDEMPOTENCY_KEY' ? 409
           : err.code === 'TRASHED' ? 409

@@ -36,7 +36,10 @@ routes.route(routeNames.guestBookingLookup).post(checkoutRateLimiter, bookingCon
 // like the checkout surface; identity comes from the body/query
 // (session token or reference + email), never from a sign-in.
 routes.route(routeNames.submitRating).post(checkoutRateLimiter, bookingController.submitRating)
-routes.route(routeNames.getRating).get(bookingController.getRating)
+// R11-N13 — getRating had no limiter (submitRating already has
+// checkoutRateLimiter above): a guest could hammer the rating read.
+// Same bucket family as the rating submission.
+routes.route(routeNames.getRating).get(checkoutRateLimiter, bookingController.getRating)
 routes.route(routeNames.getBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), bookingController.getBookings)
 routes.route(routeNames.hasBookings).get(authJwt.verifyToken, bookingController.hasBookings)
 routes.route(routeNames.cancelBooking).post(authJwt.verifyToken, bookingController.cancelBooking)

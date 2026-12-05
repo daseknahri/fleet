@@ -682,6 +682,13 @@ existingQuery.session(session)
 }
     const existing = await existingQuery
     if (existing) {
+      // R11-N11 — an identical replay is the INTENDED idempotent
+      // behaviour, not a duplicate: the same key + the same payload
+      // (booking, currency, amount, purpose, direction, method,
+      // source, calendar day — matched below) returns the original
+      // payment with 201, so a client retry after a dropped response
+      // never double-posts. A MUTATED retry under the same key throws
+      // DUPLICATE_IDEMPOTENCY_KEY below and answers 409.
       const existingPurpose = existing.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
       const existingAmount = normalizeLedgerAmount(existing.amount, existing.currency || currency)
       // R8-23 — mirror R7-23 (cash createMovement) in the replay

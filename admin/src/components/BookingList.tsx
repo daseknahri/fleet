@@ -338,12 +338,24 @@ const BookingList = ({
         flex: 1,
         // Wave 1.6 — split 'Paid': rent paid but deposit still due reads
         // 'Rent paid — deposit due' (depositPaid is attached by getBookings).
-        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, bookcarsTypes.BookingStatus>) => (
-          <div className="booking-status-cell">
-            <BookingStatus value={value!} showIcon completed={row.lifecycle === bookcarsTypes.ContractLifecycle.Completed} depositDue={value === bookcarsTypes.BookingStatus.Paid && !row.depositSettlement && row.lifecycle !== bookcarsTypes.ContractLifecycle.Completed && Number(row.financialSnapshot?.depositAmount || 0) > Number(row.depositPaid || 0)} />
-            {getLifecycleLabel(row.lifecycle) && <span className="lifecycle-label">{getLifecycleLabel(row.lifecycle)}</span>}
-          </div>
-        ),
+        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, bookcarsTypes.BookingStatus>) => {
+          // R11-N17 — the lifecycle label duplicates the status pill
+          // when both name the same state (Cancelled/Cancelled,
+          // Completed/Completed): render it only when its text
+          // differs from the pill's text. The pill label mirrors
+          // BookingStatus: completed wins, then the deposit-due
+          // variant, then the plain status label.
+          const depositDue = value === bookcarsTypes.BookingStatus.Paid && !row.depositSettlement && row.lifecycle !== bookcarsTypes.ContractLifecycle.Completed && Number(row.financialSnapshot?.depositAmount || 0) > Number(row.depositPaid || 0)
+          const completed = row.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+          const statusLabel = completed ? commonStrings.BOOKING_COMPLETED : depositDue ? commonStrings.BOOKING_STATUS_PAID_DEPOSIT_DUE : helper.getBookingStatus(value)
+          const lifecycleLabel = getLifecycleLabel(row.lifecycle)
+          return (
+            <div className="booking-status-cell">
+              <BookingStatus value={value!} showIcon completed={completed} depositDue={depositDue} />
+              {lifecycleLabel && lifecycleLabel !== statusLabel && <span className="lifecycle-label">{lifecycleLabel}</span>}
+            </div>
+          )
+        },
         valueGetter: (value: string) => value,
       },
       {
@@ -639,12 +651,18 @@ const BookingList = ({
               const from = new Date(booking.from)
               const to = new Date(booking.to)
               const days = bookcarsHelper.days(from, to)
+              // R11-N17 — same dedup as the desktop cell above: the
+              // lifecycle label renders only when it says something
+              // the status pill does not (Cancelled/Cancelled).
+              const statusLabel = helper.getBookingStatus(booking.status)
+              const lifecycleLabel = getLifecycleLabel(booking.lifecycle)
+              const showLifecycleLabel = !!lifecycleLabel && lifecycleLabel !== statusLabel
 
               return (
                 <div key={booking._id} className="booking-details">
                   <div className={`bs bs-${booking.status.toLowerCase()}`}>
-                    <span>{helper.getBookingStatus(booking.status)}</span>
-                    {getLifecycleLabel(booking.lifecycle) && <span className="lifecycle-label">{getLifecycleLabel(booking.lifecycle)}</span>}
+                    <span>{statusLabel}</span>
+                    {showLifecycleLabel && <span className="lifecycle-label">{lifecycleLabel}</span>}
                   </div>
                   <div className="booking-detail" style={{ height: bookingDetailHeight }}>
                     <span className="booking-detail-title">{strings.CAR}</span>
