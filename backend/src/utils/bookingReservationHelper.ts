@@ -543,6 +543,18 @@ export const saveBookingsWithAvailability = async (bookings: env.Booking[], opti
       // executeLogic (up to 3 times), so a lost update never
       // silently passes. Legacy cars carry no version yet: they
       // match on the $exists leg and the first bump stamps version 1.
+      // R11-N08 — the $exists leg is the legacy first-bump path
+      // only: the Car schema defaults new cars to 0 and the w11c
+      // migration (backend/migrations/w11c-2026-12-04.mjs) seeds 0 on
+      // every car missing the field, so once the migration has run on
+      // live no car matches it. The leg stays until that is
+      // confirmed on live — dropping it first would make a legacy
+      // first bump fail (deploy precedes the migration). The
+      // follow-up then drops it. Note the leg cannot silently
+      // double-bump even now: the conditional update is atomic, a
+      // second concurrent first bump gets a null return, and the
+      // CarVersionConflictError retry above re-reads the fresh
+      // version (pinned by the r11w11c concurrent first-bump test).
       const readQuery = Car.findById(carId).select('bookingReservationVersion').lean()
       if (session) {
         readQuery.session(session)

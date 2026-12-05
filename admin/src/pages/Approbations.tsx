@@ -39,7 +39,9 @@ const subjectTypeLabel = (subjectType: string) => (subjectType === 'invoice'
   ? strings.TYPE_INVOICE
   : subjectType === 'contract-charge' ? strings.TYPE_CONTRACT_CHARGE
     : subjectType === 'rental-payment' ? strings.TYPE_RENTAL_PAYMENT
-      : subjectType === 'booking' ? strings.TYPE_BOOKING : subjectType)
+      : subjectType === 'booking' ? strings.TYPE_BOOKING
+        : subjectType === 'cash-session-close' ? strings.TYPE_CASH_SESSION_CLOSE
+          : subjectType === 'booking-cancel' ? strings.TYPE_BOOKING_CANCEL : subjectType)
 
 // R9-22 — the stored subject IS the record id; a bare ObjectId must
 // never headline the queue. The backend resolves subjectLabel
@@ -219,6 +221,10 @@ const Approbations = () => {
                 <MenuItem value="">{strings.ALL}</MenuItem>
                 <MenuItem value="invoice">{strings.TYPE_INVOICE}</MenuItem>
                 <MenuItem value="contract-charge">{strings.TYPE_CONTRACT_CHARGE}</MenuItem>
+                <MenuItem value="rental-payment">{strings.TYPE_RENTAL_PAYMENT}</MenuItem>
+                <MenuItem value="booking">{strings.TYPE_BOOKING}</MenuItem>
+                <MenuItem value="cash-session-close">{strings.TYPE_CASH_SESSION_CLOSE}</MenuItem>
+                <MenuItem value="booking-cancel">{strings.TYPE_BOOKING_CANCEL}</MenuItem>
               </Select>
             </FormControl>
             <Button variant="outlined" startIcon={<RefreshRoundedIcon />} onClick={() => load(user || undefined)}>{strings.REFRESH}</Button>

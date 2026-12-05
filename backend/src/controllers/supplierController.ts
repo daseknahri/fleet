@@ -411,6 +411,10 @@ export const getSuppliers = async (req: Request, res: Response) => {
               {
                 $match: {
                   $expr: { $eq: ['$supplier', '$$supplierId'] },
+                  // R11-N18 — a trashed car is not fleet: count
+                  // non-trashed cars only (the retired Centre Logan
+                  // counted 10 here vs the fleet summary's 9).
+                  deletedAt: null,
                 },
               },
             ],
@@ -791,6 +795,10 @@ export const getAdminSuppliers = async (req: Request, res: Response) => {
       $and: [
         { name: { $regex: keyword, $options: options } },
         { fuelPolicy: { $in: fuelPolicy } },
+        // R11-N18 — same omission as getSuppliers above: a trashed
+        // car must not surface through the admin supplier search
+        // either (R7-16 did the same for the storefront search).
+        { deletedAt: null },
       ],
     }
 

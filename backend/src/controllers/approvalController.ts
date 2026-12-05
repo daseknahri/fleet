@@ -10,6 +10,7 @@ import ContractCharge from '../models/ContractCharge'
 import Booking from '../models/Booking'
 import Invoice from '../models/Invoice'
 import RentalPayment from '../models/RentalPayment'
+import CashSession from '../models/CashSession'
 import { APPROVAL_SUBJECT_TYPES, isSelfApproval } from '../utils/approvalPolicy'
 import { refreshBookingPaymentStatus } from '../utils/ledger'
 
@@ -63,18 +64,23 @@ const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unkn
     .filter((row) => row.subjectType === 'rental-payment' && mongoose.isValidObjectId(row.subject))
     .map((row) => String(row.subject))
   const bookingIds = rows
-    .filter((row) => row.subjectType === 'booking' && mongoose.isValidObjectId(row.subject))
+    .filter((row) => (row.subjectType === 'booking' || row.subjectType === 'booking-cancel') && mongoose.isValidObjectId(row.subject))
     .map((row) => String(row.subject))
-  const [invoices, charges, payments, subjectBookings] = await Promise.all([
+  const sessionIds = rows
+    .filter((row) => row.subjectType === 'cash-session-close' && mongoose.isValidObjectId(row.subject))
+    .map((row) => String(row.subject))
+  const [invoices, charges, payments, subjectBookings, sessions] = await Promise.all([
     invoiceIds.length ? Invoice.find({ _id: { $in: invoiceIds } }).select('_id number booking').lean() : Promise.resolve([] as { _id: unknown, number?: unknown, booking?: unknown }[]),
     chargeIds.length ? ContractCharge.find({ _id: { $in: chargeIds } }).select('_id booking').lean() : Promise.resolve([] as { _id: unknown, booking?: unknown }[]),
     paymentIds.length ? RentalPayment.find({ _id: { $in: paymentIds } }).select('_id booking').lean() : Promise.resolve([] as { _id: unknown, booking?: unknown }[]),
     bookingIds.length ? Booking.find({ _id: { $in: bookingIds } }).select('_id reference').lean() : Promise.resolve([] as { _id: unknown, reference?: unknown }[]),
+    sessionIds.length ? CashSession.find({ _id: { $in: sessionIds } }).select('_id account openedAt').lean() : Promise.resolve([] as { _id: unknown, account?: string, openedAt?: Date }[]),
   ])
   const invoiceById = new Map(invoices.map((invoice) => [String(invoice._id), invoice]))
   const chargeById = new Map(charges.map((charge) => [String(charge._id), charge]))
   const paymentById = new Map(payments.map((payment) => [String(payment._id), payment]))
   const bookingRefById = new Map(subjectBookings.map((booking) => [String(booking._id), booking.reference ? String(booking.reference) : '']))
+  const sessionById = new Map(sessions.map((session) => [String(session._id), session]))
   // Booking references for the bookings behind invoices, charges and
   // payments (one query for all three — the label names the contract,
   // not the inner record).
@@ -118,6 +124,25 @@ const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unkn
     if (row.subjectType === 'booking' && mongoose.isValidObjectId(row.subject)) {
       const ref = bookingRefById.get(String(row.subject))
       return { ...row, subjectUrl: `/update-booking?b=${row.subject}`, ...(ref ? { subjectLabel: ref } : {}) }
+    }
+    // R11-N06 — a booking-cancel approval points at the cancelled
+    // booking (same route as a plain booking row); the label names
+    // the action so the row does not read as a plain booking.
+    if (row.subjectType === 'booking-cancel' && mongoose.isValidObjectId(row.subject)) {
+      const ref = bookingRefById.get(String(row.subject))
+      return { ...row, subjectUrl: `/update-booking?b=${row.subject}`, subjectLabel: ref ? `Cancellation — ${ref}` : 'Booking cancellation' }
+    }
+    // R11-N06 — a cash-session-close approval points at the cash
+    // journal (no per-session page exists); the label is the session
+    // account + opened date, since CashSession has no human number.
+    if (row.subjectType === 'cash-session-close' && mongoose.isValidObjectId(row.subject)) {
+      const session = sessionById.get(String(row.subject))
+      if (session) {
+        const opened = session.openedAt ? new Date(session.openedAt).toISOString().slice(0, 10) : ''
+        const account = session.account ? String(session.account) : ''
+        const accountLabel = account ? `${account.charAt(0).toUpperCase()}${account.slice(1)} ` : ''
+        return { ...row, subjectUrl: '/caisse', subjectLabel: `Cash session close — ${accountLabel}${opened}`.trim() }
+      }
     }
     return row
   })
