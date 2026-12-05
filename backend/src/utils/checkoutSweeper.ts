@@ -720,11 +720,13 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
       updatedAt: { $lte: cutoff },
       paymentIntentId: { $in: [null, ''] },
       paypalOrderId: { $in: [null, ''] },
-      // No reconciliation stamp: $nin over the known stamps matches
-      // null/missing, without the '' literal the union type rejects.
-      // ('not-paid' is a reconcile outcome, never a stored stamp.)
-      // Any unknown future stamp also stays out of the trash.
-      reconciliationStatus: { $nin: ['held', 'refund-failed', 'provider-error', 'refunded'] },
+      // No reconciliation stamp: only null/missing is trashed. The
+      // old $nin over the known stamps also matched any stamp a future
+      // enum value would add, so a future stamped draft would have been
+      // trashed. ('not-paid' is a reconcile outcome, never a stored
+      // stamp; '' cannot be stored - the enum validator rejects it -
+      // so $in: [null] covers every unstamped draft.)
+      reconciliationStatus: { $in: [null] },
     }).select('_id supplier reference').lean()
     for (const draft of staleDrafts) {
       try {
@@ -740,7 +742,7 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
         if (!doc || doc.deletedAt || doc.status !== bookcarsTypes.BookingStatus.Pending || doc.lifecycle !== bookcarsTypes.ContractLifecycle.Draft) {
           continue
         }
-        applyTrash(doc, doc.supplier, 'Abandoned admin draft: untouched for 7 days (auto-trash)')
+        applyTrash(doc, doc.supplier, `Abandoned admin draft: untouched for ${env.ADMIN_DRAFT_EXPIRE_AT / 86400} days (auto-trash)`)
         await doc.save()
         summary.abandonedDraftsTrashed += 1
         logger.info(`[checkoutSweeper] Abandoned admin draft ${draft._id} trashed (untouched for ${env.ADMIN_DRAFT_EXPIRE_AT / 86400} days)`)

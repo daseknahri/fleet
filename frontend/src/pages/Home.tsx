@@ -10,7 +10,7 @@ import {
   Tabs
 } from '@mui/material'
 import {
-  RoomService,
+  HeadsetMic,
   Build,
   Receipt,
   LocationOn,
@@ -297,7 +297,7 @@ const Home = () => {
 
             <div className="services-box">
               <div className="services-icon-wrapper">
-                <RoomService className="services-icon" />
+                <HeadsetMic className="services-icon" />
               </div>
               <div className="services-text-wrapper">
                 <span className="services-title">{strings.SERVICES_SUPPORT_TITLE}</span>

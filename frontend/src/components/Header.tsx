@@ -285,7 +285,7 @@ const Header = ({
         <p>{strings.SETTINGS}</p>
       </MenuItem>
       {/* <MenuItem onClick={handleLangMenuOpen}>
-        <IconButton aria-label="language of current user" aria-controls="primary-search-account-menu" aria-haspopup="true" color="inherit">
+        <IconButton aria-label={strings.LANGUAGE_OF_CURRENT_USER} aria-controls="primary-search-account-menu" aria-haspopup="true" color="inherit">
           <LanguageIcon />
         </IconButton>
         <p>{strings.LANGUAGE}</p>

@@ -244,11 +244,19 @@ export const checkCheckoutSession = async (req: Request, res: Response) => {
           res.sendStatus(200)
           return
         }
-        await stripeAPI.refunds.create(
-          { payment_intent: stripePaymentIntentId },
-          { idempotencyKey: `booking-unavailable-${stripePaymentIntentId}` },
-        )
-        res.status(409).send('Booking unavailable; the payment was refunded')
+        const refundOutcome = await refundSucceededIntent(stripeAPI, stripePaymentIntentId, `booking-unavailable-${stripePaymentIntentId}`)
+        if (refundOutcome === 'refunded') {
+          res.status(409).send('Booking unavailable; the payment was refunded')
+          return
+        }
+        if (refundOutcome === 'failed') {
+          logger.error('[stripe.checkCheckoutSession] Failed to refund payment for unavailable booking', stripePaymentIntentId)
+          res.status(500).send('Booking unavailable. Payment refund requires support review.')
+          return
+        }
+        // 'not-paid': the intent never succeeded, so no money was taken
+        // and there is nothing to refund.
+        res.status(409).send('Booking unavailable')
         return
       }
 

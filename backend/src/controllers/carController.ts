@@ -2895,12 +2895,18 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       }
     }
 
+    // UX-52 - missing dates are a named 400, not a bare 400: the old
+    // throws here fell into the catch below, which answers every error
+    // with the generic i18n ERROR. Checked AFTER the filter checks so
+    // a request with a bad filter reports the filter (C NEW-07), and
+    // a request with valid filters but no dates reports the dates.
     if (!from) {
-      throw new Error('from date is required')
+      res.status(400).send('Pickup date is required')
+      return
     }
-
     if (!to) {
-      throw new Error('to date is required')
+      res.status(400).send('Return date is required')
+      return
     }
 
     if (new Date(from) >= new Date(to)) {

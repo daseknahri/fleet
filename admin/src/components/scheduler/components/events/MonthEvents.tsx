@@ -7,7 +7,7 @@ import {
   differenceInCalendarWeeks,
   format,
 } from 'date-fns'
-import { Typography } from '@mui/material'
+import { Tooltip, Typography } from '@mui/material'
 import { ProcessedEvent } from '../../types'
 import EventItem from './EventItem'
 import {
@@ -79,20 +79,31 @@ const MonthEvents = ({
       const topSpace = Math.min(position, LIMIT) * MULTI_DAY_EVENT_HEIGHT + MONTH_NUMBER_HEIGHT
 
       if (position >= LIMIT) {
+        const hidden = events.slice(i)
         elements.push(
-          <Typography
+          <Tooltip
             key={i}
-            width="100%"
-            className="rs__multi_day rs__hover__op"
-            style={{ top: topSpace, fontSize: 11 }}
-            onClick={(e) => {
-              e.stopPropagation()
-              // onViewMore(event.start)
-              onViewMore(today)
-            }}
+            title={(
+              <>
+                {hidden.map((hiddenEvent) => (
+                  <div key={hiddenEvent.event_id}>{hiddenEvent.reference || hiddenEvent.title}</div>
+                ))}
+              </>
+            )}
           >
-            {`${Math.abs(events.length - i)} ${translations.moreEvents}`}
-          </Typography>
+            <Typography
+              width="100%"
+              className="rs__multi_day rs__hover__op"
+              style={{ top: topSpace, fontSize: 11 }}
+              onClick={(e) => {
+                e.stopPropagation()
+                // onViewMore(event.start)
+                onViewMore(today)
+              }}
+            >
+              {`${hidden.length} ${translations.moreEvents}`}
+            </Typography>
+          </Tooltip>
         )
         break
       }

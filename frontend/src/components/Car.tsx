@@ -325,6 +325,11 @@ const Car = ({
                   <span>{`${strings.PRICE_PER_DAY} `}</span>
                   <span className="price-day-value">{bookcarsHelper.formatPrice(totalPrice / days, commonStrings.CURRENCY, language)}</span>
                 </span>
+                {car.deposit > 0 && (
+                  <span className="price-split">
+                    {`${strings.PAY_NOW} ${bookcarsHelper.formatPrice(totalPrice, commonStrings.CURRENCY, language)} · ${strings.DUE_AT_PICKUP} ${bookcarsHelper.formatPrice(deposit, commonStrings.CURRENCY, language)}`}
+                  </span>
+                )}
                 {
                   car.comingSoon ? (
                     <span className="coming-soon">{strings.COMING_SOON}</span>

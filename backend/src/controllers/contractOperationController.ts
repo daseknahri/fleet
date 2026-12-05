@@ -25,7 +25,7 @@ import { getContractReceivable, syncBookingPaidInFull } from '../utils/contractR
 import { recomputeInvoicePayment } from '../utils/invoicePayment'
 import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/invoiceCreation'
 import { postedStatusOr } from '../utils/postedStatus'
-import { LedgerError, getRecordedPurposeTotal, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions } from '../utils/ledger'
+import { LedgerError, getRecordedPurposeTotal, normalizeLedgerAmount, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions } from '../utils/ledger'
 import * as helper from '../utils/helper'
 import { inspectionTransition, validateInspectionFields } from '../utils/contractLifecycle'
 import { findBlockingScheduleForHandover, findExpiredDocument } from '../utils/maintenanceSchedule'
@@ -266,7 +266,7 @@ export const rollbackDepositSettlement = async (bookingId: mongoose.Types.Object
     await CashMovement.deleteMany({ rentalPayment: { $in: reversalIds } })
     await RentalPayment.deleteMany({ _id: { $in: reversalIds } })
     for (const sessionId of affectedSessionIds) {
-      const sessionDoc = await CashSession.findById(sessionId).select('_id openingBalance reversalShortfall').lean()
+      const sessionDoc = await CashSession.findById(sessionId).select('_id openingBalance reversalShortfall currency').lean()
       if (!sessionDoc || sessionDoc.reversalShortfall === undefined || sessionDoc.reversalShortfall === null) {
         continue
       }
@@ -274,7 +274,7 @@ export const rollbackDepositSettlement = async (bookingId: mongoose.Types.Object
         { $match: { session: sessionDoc._id, $or: [{ status: 'confirmed' }, { status: { $exists: false } }, { status: null }] } },
         { $group: { _id: null, total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.CashMovementDirection.In] }, '$amount', { $multiply: ['$amount', -1] }] } } } },
       ])
-      const expectedNow = Number(sessionDoc.openingBalance || 0) + Number(balanceRows[0]?.total || 0)
+      const expectedNow = normalizeLedgerAmount(Number(sessionDoc.openingBalance || 0) + Number(balanceRows[0]?.total || 0), sessionDoc.currency || env.BASE_CURRENCY)
       if (expectedNow >= 0) {
         await CashSession.updateOne(
           { _id: sessionDoc._id },

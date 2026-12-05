@@ -555,7 +555,7 @@ const Invoices = () => {
                 })
                 return (
                   <div key={invoice._id} className="agency-invoices__row agency-invoices__grid">
-                    <span data-label={strings.NUMBER}><strong>{invoice.number || strings.DRAFT_NUMBER}</strong><br /><small>{orphan ? strings.ORPHAN : contractLabel(invoice)}</small>{deliveryLine(invoice) && <><br /><small>{`${strings.DELIVERY}: ${deliveryLine(invoice)}`}</small></>}</span>
+                    <span data-label={strings.NUMBER}><strong>{invoice.number || `${strings.DRAFT_NUMBER} #${String(invoice._id).slice(-6)}`}</strong><br /><small>{orphan ? strings.ORPHAN : contractLabel(invoice)}</small>{deliveryLine(invoice) && <><br /><small>{`${strings.DELIVERY}: ${deliveryLine(invoice)}`}</small></>}</span>
                     <span data-label={strings.CLIENT}>{clientName(invoice)}</span>
                     <span data-label={strings.CAR}>{carLabel(invoice)}</span>
                     <span data-label={strings.STATUS}><Chip size="small" color={statusColor(invoice.status)} label={statusLabel(invoice.status)} /></span>

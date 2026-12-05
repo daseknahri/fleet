@@ -471,7 +471,19 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
       status: 'sent',
       dedupeKey: { $regex: '^overdue:' },
     })
-    const repeatCount = priorOverdueEvents.length + 1
+    // Legacy rows carry no dedupeKey (written before keys existed):
+    // count each once, the same fallback mergeReminderRows in
+    // rentalPaymentController.ts uses (row:<_id>), or the chase count
+    // and the receivables count disagree.
+    const legacyOverdueEvents = await NotificationDelivery.countDocuments({
+      supplier: supplierId,
+      subjectType: 'booking',
+      subjectId: String(booking._id),
+      templateKey: 'auto.overdue',
+      status: 'sent',
+      dedupeKey: { $in: [null, ''] },
+    })
+    const repeatCount = priorOverdueEvents.length + legacyOverdueEvents + 1
     overdueAmount += receivable.outstandingBalance
     // R10-C03 — the overdue chase reaches the customer too: the
     // staff fan-out above plus one email to the driver, same
