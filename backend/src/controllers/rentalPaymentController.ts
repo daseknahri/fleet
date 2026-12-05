@@ -674,7 +674,7 @@ export const overdue = async (req: Request, res: Response) => {
       // can surface it on the live-bookings row (a paid-but-
       // unconfirmed Pending hold triages from this queue, not the
       // Void loop).
-      .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail')
+      .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail closeWithBalance')
       .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
       .sort({ to: 1 })
       .lean()
@@ -730,7 +730,16 @@ export const overdue = async (req: Request, res: Response) => {
       booking: (typeof bookings)[number],
       reminders: { lastRemindedAt?: Date, reminderCount: number },
     ): Promise<ReceivableRow> => {
-      const receivable = await getContractReceivable(booking as unknown as Parameters<typeof getContractReceivable>[0])
+      // R11-N04 — a Completed row ages from its completion date, not
+      // from `now` (same shape as getOverdueBookings): the
+      // closeWithBalance.recordedAt when the contract was closed
+      // with a balance, else the rental end. Without it daysOverdue
+      // reads 0 for a balance closed days ago.
+      const closeWithBalance = (booking as unknown as { closeWithBalance?: { recordedAt?: Date | string } }).closeWithBalance
+      const completionAt = booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+        ? (closeWithBalance?.recordedAt ? new Date(closeWithBalance.recordedAt) : new Date(booking.to))
+        : undefined
+      const receivable = await getContractReceivable(booking as unknown as Parameters<typeof getContractReceivable>[0], completionAt)
       const depositDue = Math.max(0, round2(receivable.refundableDeposit - receivable.depositPayments))
       const depositHeld = round2(receivable.depositPayments)
       const dueAt = receivable.dueAt ? new Date(receivable.dueAt) : undefined

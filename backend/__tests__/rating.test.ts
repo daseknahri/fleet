@@ -29,7 +29,10 @@ let CANCELLED_BOOKING_ID: string
 
 const DAY = 24 * 60 * 60 * 1000
 
-const makeBooking = (from: Date, to: Date, status: bookcarsTypes.BookingStatus, reference: string, sessionId: string) =>
+// R11-N02 — the "completed booking" fixtures carry lifecycle
+// Completed: submitRating gates on the contract lifecycle now,
+// not just on the return date.
+const makeBooking = (from: Date, to: Date, status: bookcarsTypes.BookingStatus, reference: string, sessionId: string, lifecycle?: bookcarsTypes.ContractLifecycle) =>
   new Booking({
     supplier: SUPPLIER_ID,
     car: CAR_ID,
@@ -39,6 +42,7 @@ const makeBooking = (from: Date, to: Date, status: bookcarsTypes.BookingStatus, 
     from,
     to,
     status,
+    lifecycle,
     price: 100,
     reference,
     sessionId,
@@ -106,11 +110,11 @@ beforeAll(async () => {
   CAR_ID = car._id.toString()
 
   const now = Date.now()
-  const past = makeBooking(new Date(now - 10 * DAY), new Date(now - 5 * DAY), bookcarsTypes.BookingStatus.Paid, 'GA-RATE-0001', 'sess-rate-0001')
+  const past = makeBooking(new Date(now - 10 * DAY), new Date(now - 5 * DAY), bookcarsTypes.BookingStatus.Paid, 'GA-RATE-0001', 'sess-rate-0001', bookcarsTypes.ContractLifecycle.Completed)
   await past.save()
   PAST_BOOKING_ID = past._id.toString()
 
-  const past2 = makeBooking(new Date(now - 10 * DAY), new Date(now - 5 * DAY), bookcarsTypes.BookingStatus.Paid, 'GA-RATE-0002', 'sess-rate-0002')
+  const past2 = makeBooking(new Date(now - 10 * DAY), new Date(now - 5 * DAY), bookcarsTypes.BookingStatus.Paid, 'GA-RATE-0002', 'sess-rate-0002', bookcarsTypes.ContractLifecycle.Completed)
   await past2.save()
   PAST2_BOOKING_ID = past2._id.toString()
 

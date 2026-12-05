@@ -1326,11 +1326,21 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
       const expiredIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
       if (expiredIntent.status === 'succeeded') {
         verifiedPaymentIntentId = expiredIntent.id
-        await stripeAPI.refunds.create(
-          { payment_intent: expiredIntent.id },
-          { idempotencyKey: `expired-pay-balance-${expiredIntent.id}` },
-        )
-        res.status(410).send('Booking hold expired; the payment was refunded')
+        // R11-N03 — route through refundSucceededIntent (same key
+        // family as the sibling refunds): a raw refunds.create here
+        // threw on an already-refunded charge and the outer catch
+        // retried it under a different key, then answered a
+        // misleading 500 for money already returned.
+        const expiredRefund = await refundSucceededIntent(stripeAPI, expiredIntent.id, `expired-pay-balance-${expiredIntent.id}`)
+        if (expiredRefund === 'refunded') {
+          res.status(410).send('Booking hold expired; the payment was refunded')
+          return
+        }
+        if (expiredRefund === 'failed') {
+          res.status(500).send('Booking hold expired. Payment refund requires support review.')
+          return
+        }
+        res.status(410).send('Booking hold expired; the payment can no longer be taken online')
         return
       }
       res.status(410).send('Booking hold expired; the payment can no longer be taken online')
@@ -1383,19 +1393,17 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
       // A succeeded intent that disagrees with the booking is
       // refunded, never kept (confirmPaymentIntent discipline).
       if (paymentIntent.status === 'succeeded') {
-        try {
-          await stripeAPI.refunds.create(
-            { payment_intent: paymentIntent.id },
-            { idempotencyKey: `refund-${paymentIntent.id}-pay-balance-mismatch` },
-          )
+        // R11-N03 — same helper as the expired branch: an
+        // already-refunded charge answers 'refunded', never a 500.
+        const mismatchRefund = await refundSucceededIntent(stripeAPI, paymentIntent.id, `refund-${paymentIntent.id}-pay-balance-mismatch`)
+        if (mismatchRefund === 'refunded') {
           logger.error(`[booking.confirmPayBalance] Payment verification failed for booking ${booking._id}: expected ${amountInPaymentCurrency} ${paymentCurrency}, got ${paymentIntent.amount_received} ${paymentIntent.currency}; payment refunded`)
           res.status(409).send('Payment verification failed; the payment was refunded. Support review is required.')
           return
-        } catch (refundError) {
-          logger.error('[booking.confirmPayBalance] Failed to refund payment after verification mismatch', refundError)
-          res.status(500).send('Payment verification failed. Payment refund requires support review.')
-          return
         }
+        logger.error('[booking.confirmPayBalance] Failed to refund payment after verification mismatch')
+        res.status(500).send('Payment verification failed. Payment refund requires support review.')
+        return
       }
       res.status(400).send('Payment verification failed')
       return
@@ -1558,11 +1566,17 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
         }
         const failedIntent = await stripeAPI.paymentIntents.retrieve(verifiedPaymentIntentId)
         if (failedIntent.status === 'succeeded') {
-          await stripeAPI.refunds.create(
-            { payment_intent: verifiedPaymentIntentId },
-            { idempotencyKey: `refund-${verifiedPaymentIntentId}-pay-balance-mismatch` },
-          )
-          res.status(409).send('Booking payment failed; the payment was refunded. Support review is required.')
+          // R11-N03 — route through refundSucceededIntent: an
+          // already-refunded charge is 'refunded' (409, money already
+          // back), not a 500. The helper re-retrieves the intent, so
+          // a 'not-paid' here means it stopped being payable between
+          // the two reads — the 500 below still applies.
+          const failedRefund = await refundSucceededIntent(stripeAPI, verifiedPaymentIntentId, `refund-${verifiedPaymentIntentId}-pay-balance-mismatch`)
+          if (failedRefund === 'refunded') {
+            res.status(409).send('Booking payment failed; the payment was refunded. Support review is required.')
+            return
+          }
+          res.status(500).send('Booking payment failed. Payment refund requires support review.')
           return
         }
       } catch (refundError) {
@@ -3438,8 +3452,10 @@ const recomputeCarRating = async (carId: mongoose.Types.ObjectId | string) => {
  * the checkout session token (the same check getBooking uses) OR the
  * booking reference + driver email (the same check lookupGuestBooking
  * uses): a wrong reference/email answers 404, never an oracle. Only a
- * rental whose return date has passed and which was not cancelled or
- * voided can be rated; a second rating for the same booking is a 409.
+ * completed rental can be rated — lifecycle Completed, or Active /
+ * ReturnReview with a handover inspection on file — and whose return
+ * date has passed; cancelled or voided bookings cannot be rated; a
+ * second rating for the same booking is a 409.
  */
 export const submitRating = async (req: Request, res: Response) => {
   try {
@@ -3471,6 +3487,19 @@ export const submitRating = async (req: Request, res: Response) => {
     if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
       res.status(409).send('This booking cannot be rated')
       return
+    }
+    // R11-N02 — a rating is a completed-rental verdict, not a date
+    // check: require lifecycle Completed, or Active / ReturnReview
+    // with a handover inspection on file (the car was actually
+    // handed over). A Confirmed booking whose return date passed
+    // without completion is not rateable.
+    if (booking.lifecycle !== bookcarsTypes.ContractLifecycle.Completed) {
+      const rateableInProgress = [bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle)
+        && await ContractInspection.exists({ booking: booking._id, type: bookcarsTypes.InspectionType.Handover })
+      if (!rateableInProgress) {
+        res.status(409).send('This booking cannot be rated yet')
+        return
+      }
     }
     if (new Date(booking.to).getTime() > Date.now()) {
       res.status(409).send('This booking cannot be rated yet')
@@ -5751,7 +5780,15 @@ export const getOverdueBookings = async (req: Request, res: Response) => {
       // without it resolves dueAt to a hair AFTER `now` and the
       // isOverdue check below is false by a millisecond race (the
       // same race R8-32 fixed in autoReminders by threading `now`).
-      const receivable = await getContractReceivable(row as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>, undefined, now)
+      // R11-N04 — a Completed row ages from its completion date, not
+      // from `now`: closeWithBalance.recordedAt when the contract was
+      // closed with a balance, else the rental end (the autoReminders
+      // R9-32 shape). Without it a Completed-with-balance row reads
+      // overdueSince = now, 0h/0d old forever.
+      const completionAt = row.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+        ? (row.closeWithBalance?.recordedAt ? new Date(row.closeWithBalance.recordedAt) : new Date(row.to))
+        : undefined
+      const receivable = await getContractReceivable(row as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>, completionAt, now)
       if (!isOverdue(receivable.outstandingBalance, receivable.dueAt, now)) {
         continue
       }

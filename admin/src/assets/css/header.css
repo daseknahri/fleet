@@ -133,6 +133,26 @@ html {
     min-height: 56px !important;
   }
 
+  /* R11-N16 — mobile tap targets: the header icon buttons (menu,
+     notifications, account, search, more) are 40px; raise them to
+     the 44px minimum on touch widths. */
+  .header .toolbar .MuiIconButton-root,
+  .side-menu .MuiIconButton-root {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* R11-N16 — the mobile search row is the admin autocomplete:
+     its small input (31px) and clear button (28px) both grow to 44px. */
+  .header-mobile-search .global-search-input .MuiInputBase-root {
+    min-height: 44px;
+  }
+
+  .header-mobile-search .global-search-input .MuiIconButton-root {
+    width: 44px;
+    height: 44px;
+  }
+
   .header-mobile-search {
     display: block;
     padding: 0 16px 12px;

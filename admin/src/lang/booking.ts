@@ -5,6 +5,7 @@ const strings = new LocalizedStrings({
   fr: {
     TOTAL: 'Total :',
     UPDATE_BOOKING_HEADING: 'Modifier la réservation',
+    READ_ONLY_NOTICE: 'Vous pouvez enregistrer les inspections de cette réservation. Les détails de la réservation sont en lecture seule.',
     AGENT: 'Apporteur',
     AGENT_NONE: 'Aucun apporteur',
     AGENT_MODE: 'Mode de commission (dérogation)',
@@ -56,6 +57,7 @@ const strings = new LocalizedStrings({
   en: {
     TOTAL: 'Total:',
     UPDATE_BOOKING_HEADING: 'Update booking',
+    READ_ONLY_NOTICE: 'You can record inspections on this booking. Booking details are read-only.',
     AGENT: 'Referrer (agent)',
     AGENT_NONE: 'No agent',
     AGENT_MODE: 'Commission mode (override)',
@@ -107,6 +109,7 @@ const strings = new LocalizedStrings({
   ar: {
     TOTAL: 'المجموع:',
     UPDATE_BOOKING_HEADING: 'تعديل الحجز',
+    READ_ONLY_NOTICE: 'يمكنك تسجيل عمليات فحص هذا الحجز. تفاصيل الحجز للقراءة فقط.',
     AGENT: 'الوسيط',
     AGENT_NONE: 'بدون وسيط',
     AGENT_MODE: 'طريقة العمولة (تجاوز)',
@@ -158,6 +161,7 @@ const strings = new LocalizedStrings({
   es: {
     TOTAL: 'Total:',
     UPDATE_BOOKING_HEADING: 'Actualizar reserva',
+    READ_ONLY_NOTICE: 'Puedes registrar inspecciones en esta reserva. Los detalles de la reserva son de solo lectura.',
     AGENT: 'Intermediario',
     AGENT_NONE: 'Sin intermediario',
     AGENT_MODE: 'Modo de comisión (anulación)',
