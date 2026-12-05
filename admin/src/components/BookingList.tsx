@@ -297,6 +297,7 @@ const BookingList = ({
         field: 'driver',
         headerName: strings.DRIVER,
         flex: 1,
+        minWidth: 140,
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => <Link href={`/user?u=${(row.driver as bookcarsTypes.User)._id}`}>{value}</Link>,
         valueGetter: (value: bookcarsTypes.User) => value?.fullName,
       },
@@ -304,12 +305,14 @@ const BookingList = ({
         field: 'from',
         headerName: commonStrings.FROM,
         flex: 1,
+        minWidth: 110,
         valueGetter: (value: string) => getDate(value),
       },
       {
         field: 'to',
         headerName: commonStrings.TO,
         flex: 1,
+        minWidth: 110,
         valueGetter: (value: string) => getDate(value),
         // R9-21 — a stored From-after-To shape (amend/return history)
         // must not render silently: the warning icon names the problem.
@@ -329,6 +332,7 @@ const BookingList = ({
         field: 'price',
         headerName: strings.PRICE,
         flex: 1,
+        minWidth: 110,
         renderCell: ({ value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => <span className="bp">{value}</span>,
         valueGetter: (value: number) => bookcarsHelper.formatPrice(value, commonStrings.CURRENCY, _language),
       },
@@ -336,6 +340,7 @@ const BookingList = ({
         field: 'status',
         headerName: strings.STATUS,
         flex: 1,
+        minWidth: 160,
         // Wave 1.6 — split 'Paid': rent paid but deposit still due reads
         // 'Rent paid — deposit due' (depositPaid is attached by getBookings).
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, bookcarsTypes.BookingStatus>) => (

@@ -72,6 +72,9 @@ const Approbations = () => {
   const [suppliers, setSuppliers] = useState<bookcarsTypes.User[]>([])
   const [supplierNames, setSupplierNames] = useState<Record<string, string>>({})
   const [userNames, setUserNames] = useState<Record<string, string>>({})
+  // UX-18 — email per user id, resolved only for duplicated display names
+  // (two people both called "admin"): the email is the distinguishing identity.
+  const [userEmails, setUserEmails] = useState<Record<string, string>>({})
   const [agencyFilter, setAgencyFilter] = useState('')
   const agencyFilterLabelId = useId()
   // F8 / W5 A6 — status/type filters + client-side pagination (page size
@@ -147,6 +150,26 @@ const Approbations = () => {
         }
       }))
       setUserNames(names)
+      // UX-18 — resolve the email for ids whose display name is shared
+      // with another person, so the two are distinguishable in the queue.
+      const nameCounts: Record<string, number> = {}
+      Object.values(names).forEach((n) => { nameCounts[n] = (nameCounts[n] || 0) + 1 })
+      const duplicatedNames = new Set(Object.entries(nameCounts).filter(([, c]) => c > 1).map(([n]) => n))
+      const dupIds = new Set<string>()
+      list.forEach((approval) => {
+        if (approval.requestedBy && duplicatedNames.has(names[approval.requestedBy])) dupIds.add(approval.requestedBy)
+        if (approval.decidedBy && duplicatedNames.has(names[approval.decidedBy])) dupIds.add(approval.decidedBy)
+      })
+      const emails: Record<string, string> = {}
+      await Promise.all(Array.from(dupIds).map(async (id) => {
+        try {
+          const resolved = await UserService.getUser(id)
+          if (resolved?.email) emails[id] = resolved.email
+        } catch {
+          // Email resolution is cosmetic; the backend record stays authoritative.
+        }
+      }))
+      setUserEmails(emails)
     } catch (err) {
       setError(helper.getErrorMessage(err, strings.ERROR))
     } finally {
@@ -158,7 +181,15 @@ const Approbations = () => {
     if (!id) {
       return '—'
     }
-    return userNames[id] || supplierNames[id] || id.slice(-8).toUpperCase()
+    const name = userNames[id] || supplierNames[id]
+    if (!name) {
+      return id.slice(-8).toUpperCase()
+    }
+    // UX-18 — a duplicated display name renders with its email.
+    if (userEmails[id]) {
+      return `${name} (${userEmails[id]})`
+    }
+    return name
   }
 
   const agencyName = (id: string) => supplierNames[id] || id.slice(-8).toUpperCase()

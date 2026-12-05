@@ -1509,7 +1509,11 @@ const UpdateBooking = () => {
               <Button onClick={() => setOpenCancelDialog(false)} variant="contained" className="btn-secondary">
                 {commonStrings.CANCEL}
               </Button>
-              <Button onClick={handleConfirmCancel} variant="contained" color="error" disabled={cancelBusy || !cancelRefundDecision || cancelReason.trim().length < 3 || (cancelRefundDecision === 'full' && !!refundPlan && refundPlan.byMethod.some((split) => split.method === bookcarsTypes.RentalPaymentMethod.Cash && split.amount > 0) && !refundPlan.cashSessionOpen)}>
+              {/* UX-22 — the cash-session guard covers 'partial' too: the
+                  server gate (CANCEL_NO_CASH_SESSION) reverses the partial
+                  legs the same way. The dialog offers no 'partial' option
+                  today, so this is a latent guard for the day one exists. */}
+              <Button onClick={handleConfirmCancel} variant="contained" color="error" disabled={cancelBusy || !cancelRefundDecision || cancelReason.trim().length < 3 || ((cancelRefundDecision === 'full' || cancelRefundDecision === 'partial') && !!refundPlan && refundPlan.byMethod.some((split) => split.method === bookcarsTypes.RentalPaymentMethod.Cash && split.amount > 0) && !refundPlan.cashSessionOpen)}>
                 {strings.CANCEL_SUBMIT}
               </Button>
             </DialogActions>

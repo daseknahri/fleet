@@ -319,6 +319,9 @@ const Reports = () => {
             <Box sx={{ width: '100%' }}>
               <Typography>{strings.CONTRACTS}: {value('contracts')} · {strings.INVOICES}: {value('invoiceCount')} · {strings.PAID_EXPENSES}: {money(value('paidExpenses'))} · {strings.NET_ACCRUED}: {money(value('accruedMargin'))} · {report.timezone} · v{report.metricDictionaryVersion}</Typography>
             </Box>
+            <Box sx={{ width: '100%' }}>
+              <Typography color="text.secondary">{strings.REVENUE_NOTE}</Typography>
+            </Box>
           </Box>
         )}
 
@@ -326,6 +329,7 @@ const Reports = () => {
         <Box sx={{ mt: 4 }}>
           <Typography component="h2" variant="h6">{strings.BUILDER_TITLE}</Typography>
           <Typography>{strings.BUILDER_SUBTITLE}</Typography>
+          <Typography color="text.secondary">{strings.UNIVERSE_NOTE}</Typography>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 2, alignItems: 'center' }}>
             <FormControl size="small" sx={{ minWidth: 160 }}>
               <InputLabel id={presetLabelId}>{strings.BUILDER_TITLE}</InputLabel>

@@ -54,6 +54,9 @@ const Cars = () => {
   const [fuelPolicy, setFuelPolicy] = useState(bookcarsHelper.getAllFuelPolicies())
   const [deposit, setDeposit] = useState(-1)
   const [language, setLanguage] = useState(env.DEFAULT_LANGUAGE)
+  // UX-20 — the filter panel is 13 filters tall: on a phone it pushes the
+  // list far down. Collapsed by default on narrow screens, open on desktop.
+  const [showFilters, setShowFilters] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 960 : true))
 
   const [ranges, setRanges] = useState(bookcarsHelper.getAllRanges())
   const [multimedia, setMultimedia] = useState<bookcarsTypes.CarMultimedia[]>([])
@@ -210,7 +213,11 @@ const Cars = () => {
 
               {rowCount > 0 && <InfoBox value={`${bookcarsHelper.formatNumber(rowCount, language)} ${rowCount > 1 ? commonStrings.CARS : commonStrings.CAR}`} className="car-count" />}
 
-              {admin && (
+              <Button variant="outlined" size="small" onClick={() => setShowFilters((v) => !v)} className="filter-toggle" sx={{ alignSelf: 'flex-start', mb: 1 }}>
+                {showFilters ? strings.HIDE_FILTERS : strings.SHOW_FILTERS}
+              </Button>
+
+              {showFilters && admin && (
                 loadingSuppliers ? (
                   <div className="filter-progress-wrapper">
                     <CircularProgress className="filter-progress" size="1.3rem" />
@@ -219,7 +226,7 @@ const Cars = () => {
                   : <SupplierFilter suppliers={allSuppliers} onChange={handleSupplierFilterChange} className="filter" />
               )}
 
-              {rowCount > -1 && (
+              {showFilters && rowCount > -1 && (
                 <>
                   <CarRatingFilter className="filter" onChange={handleRatingFilterChange} />
                   <CarRangeFilter className="filter" onChange={handleRangeFilterChange} />

@@ -44,3 +44,17 @@
   .agency-payments__summary { grid-template-columns:1fr; }
   .agency-payments__toolbar,.agency-payments__form-grid { grid-template-columns:1fr; flex-direction:column; }
 }
+
+/* UX-16 — money columns right-align (headers + rows) so amounts line up.
+   Receivables (11 cols): 4 outstanding, 5 paid, 6 deposit, 7 deposit held.
+   Payments (10 cols): 7 amount. */
+.agency-payments__receivables-head > :nth-child(4),
+.agency-payments__receivables-head > :nth-child(5),
+.agency-payments__receivables-head > :nth-child(6),
+.agency-payments__receivables-head > :nth-child(7),
+.agency-payments__receivables-row > :nth-child(4),
+.agency-payments__receivables-row > :nth-child(5),
+.agency-payments__receivables-row > :nth-child(6),
+.agency-payments__receivables-row > :nth-child(7),
+.agency-payments__payments-head > :nth-child(7),
+.agency-payments__payments-row > :nth-child(7) { text-align: right; }

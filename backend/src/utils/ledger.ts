@@ -690,6 +690,9 @@ existingQuery.session(session)
       // purpose. A mutated retry under the same key is a conflicting
       // write (409), not a replay of a row that is not what was
       // asked for. Defaults match the insert below (Credit / Manual).
+      // UX-30 — reference, note and providerReference are part of the
+      // identity too: a retry that changes the reference is a different
+      // payment, not a replay.
       // The date is compared by CALENDAR DAY, not by millisecond:
       // the established replay test (cancelRefundWorkflow, M4) and
       // any real client re-mint `new Date()` on the retry, so an
@@ -710,6 +713,9 @@ existingQuery.session(session)
         || existingDirection !== replayDirection
         || existing.method !== input.method
         || existingSource !== replaySource
+        || (existing.reference || '') !== (input.reference || '')
+        || (existing.note || '') !== (input.note || '')
+        || (existing.providerReference || '') !== (input.providerReference || '')
         || !sameDay(new Date(existing.date), new Date(input.date))) {
         throw new LedgerError('DUPLICATE_IDEMPOTENCY_KEY', 'Idempotency key is already used for another payment')
       }

@@ -1,4 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react'
+import { Button } from '@mui/material'
 import { strings as commonStrings } from '@/lang/common'
 
 interface Props {
@@ -27,7 +28,15 @@ class ErrorBoundary extends Component<Props, State> {
 
   public render() {
     if (this.state.hasError) {
-      return this.props.fallback || <h2>{commonStrings.GENERIC_ERROR}</h2>
+      return this.props.fallback || (
+        <div style={{ padding: 24, textAlign: 'center' }}>
+          <h2>{commonStrings.GENERIC_ERROR}</h2>
+          <p>
+            <Button variant="contained" onClick={() => window.location.reload()} sx={{ marginInlineEnd: 1 }}>{commonStrings.RETRY}</Button>
+            <Button variant="text" href="/">{commonStrings.GO_TO_HOME}</Button>
+          </p>
+        </div>
+      )
     }
 
     return this.props.children

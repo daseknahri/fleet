@@ -49,3 +49,9 @@ section.car-list div.title div.car-count {
     max-width: 800px;
   }
 }
+
+section.car-list div.title div.search-summary {
+  color: #717171;
+  font-size: 14px;
+  margin-top: 2px;
+}

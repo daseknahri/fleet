@@ -9,9 +9,10 @@ interface ErrorProps {
   message: string
   style?: React.CSSProperties
   homeLink?: boolean
+  onRetry?: () => void
 }
 
-const Error = ({ message, style, homeLink }: ErrorProps) => {
+const Error = ({ message, style, homeLink, onRetry }: ErrorProps) => {
   const navigate = useNavigate()
 
   return (
@@ -19,9 +20,14 @@ const Error = ({ message, style, homeLink }: ErrorProps) => {
       <div className="error">
         <span className="message">{message}</span>
       </div>
-      {homeLink && (
+      {(onRetry || homeLink) && (
         <p>
-          <Button variant="text" onClick={() => navigate('/')} className="btn-lnk">{commonStrings.GO_TO_HOME}</Button>
+          {onRetry && (
+            <Button variant="contained" onClick={onRetry} className="btn-primary" sx={{ marginInlineEnd: 1 }}>{commonStrings.RETRY}</Button>
+          )}
+          {homeLink && (
+            <Button variant="text" onClick={() => navigate('/')} className="btn-lnk">{commonStrings.GO_TO_HOME}</Button>
+          )}
         </p>
       )}
     </div>
