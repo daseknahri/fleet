@@ -425,7 +425,7 @@ const Search = () => {
                 deposit={deposit}
                 pickupLocation={pickupLocation._id}
                 dropOffLocation={dropOffLocation._id}
-                // pickupLocationName={pickupLocation.name}
+                pickupLocationName={pickupLocation.name}
                 loading={loading}
                 from={from}
                 to={to}
@@ -452,7 +452,7 @@ const Search = () => {
 
         {noMatch && <NoMatch hideHeader variant="lost-search" />}
 
-        {error && <Error message={commonStrings.GENERIC_ERROR} />}
+        {error && <Error message={commonStrings.GENERIC_ERROR} onRetry={() => window.location.reload()} homeLink />}
       </Layout>
 
       {loading && !noMatch && <Progress />}

@@ -516,6 +516,14 @@ const Dashboard = () => {
     [overdueBlock.data],
   )
 
+  // UX-21 — outstanding balance by booking, from the shared overdue
+  // receivables (the same source the attention panel uses). The payment
+  // chip derives from this, never from lifecycle alone.
+  const overdueOutstandingByBooking = useMemo(
+    () => new Map((overdueRows || []).map((row) => [row.booking._id || '', row.outstandingBalance || 0])),
+    [overdueRows],
+  )
+
   const liveBookings = useMemo(() => bookingsBlock.data.filter((b) => !isExcluded(b)), [bookingsBlock.data])
 
   const periodBookings = useMemo(() => {
@@ -1123,6 +1131,16 @@ const Dashboard = () => {
 
   const paymentChipFor = (booking: Booking) => {
     if (paymentsBlock.status !== 'ready') return <Chip size="small" label={paymentsBlock.status === 'loading' ? '…' : '—'} className="agency-dashboard__status agency-dashboard__status--muted" />
+    // UX-21 — the chip derives from payment state, not lifecycle: a
+    // Completed contract can still owe money. When the shared overdue
+    // receivables carry an outstanding balance for this booking, the
+    // chip can never say "Paid in full".
+    const overdueOutstanding = overdueOutstandingByBooking.get(booking._id || '')
+    if (overdueOutstanding !== undefined && overdueOutstanding > 0) {
+      const posted = postedRentByBooking.get(booking._id || '') || 0
+      if (posted > 0.005) return <Chip size="small" color="warning" label={strings.PARTIALLY_PAID} />
+      return <Chip size="small" color="error" label={strings.UNPAID} />
+    }
     // C NEW-05 (W4b) — anchor on the stored status, the same source the
     // bookings table shows. The posted-rent math is only the fallback:
     // it cannot see deposit settlements or the Completed lifecycle, so

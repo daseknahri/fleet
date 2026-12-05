@@ -421,13 +421,18 @@ const CarList = ({
         <section className={`${className ? `${className} ` : ''}car-list`}>
           {/* Fleet statuses (scorecard #15): per-status counts over the
               same filtered set as the list — display only, never
-              hard-coded; zero until the first fetch resolves. */}
-          <div className="fleet-status-counts">
-            <span>{`${strings.AVAILABLE}: ${fleetStatusCounts.available}`}</span>
-            <span>{`${strings.FLEET_STATUS_RENTED}: ${fleetStatusCounts.rented}`}</span>
-            <span>{`${strings.FLEET_STATUS_MAINTENANCE}: ${fleetStatusCounts.maintenance}`}</span>
-            <span>{`${strings.FLEET_STATUS_STOPPED}: ${fleetStatusCounts.stopped}`}</span>
-          </div>
+              hard-coded; zero until the first fetch resolves.
+              UX-14 — when the list is fed by the `cars` prop (single-car
+              panel in UpdateBooking, Supplier page) no fetch runs, so the
+              counts would sit at 0/0/0/0: hide the strip there. */}
+          {!cars && (
+            <div className="fleet-status-counts">
+              <span>{`${strings.AVAILABLE}: ${fleetStatusCounts.available}`}</span>
+              <span>{`${strings.FLEET_STATUS_RENTED}: ${fleetStatusCounts.rented}`}</span>
+              <span>{`${strings.FLEET_STATUS_MAINTENANCE}: ${fleetStatusCounts.maintenance}`}</span>
+              <span>{`${strings.FLEET_STATUS_STOPPED}: ${fleetStatusCounts.stopped}`}</span>
+            </div>
+          )}
           {rows.length === 0
             ? !init
             && !loading

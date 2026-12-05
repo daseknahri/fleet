@@ -417,14 +417,15 @@ const Car = ({
                 </div>
               </Tooltip>
             </li>
-            {car.cancellation > -1 && (
-              <li className="cancellation-policy">
-                <div className="car-info-list-item">
-                  <CheckIcon className="available" />
-                  <span className="car-info-list-text">{strings.CANCELLATION_POLICY}</span>
-                </div>
-              </li>
-            )}
+            {/* UX-07 — the D2 cancellation rule is fleet-wide (free until
+                24h before pickup): show it on every card, not only when
+                the per-car cancellation field is set. */}
+            <li className="cancellation-policy">
+              <div className="car-info-list-item">
+                <CheckIcon className="available" />
+                <span className="car-info-list-text">{strings.CANCELLATION_POLICY}</span>
+              </div>
+            </li>
             {car.cancellation > -1 && (
               <li>
                 <Tooltip title={booking ? '' : car.cancellation > -1 ? strings.CANCELLATION_TOOLTIP : cancellation} placement="left">

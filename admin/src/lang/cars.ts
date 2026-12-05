@@ -80,6 +80,8 @@ const strings = new LocalizedStrings({
     LESS_THAN_VALUE_2: `Moins de ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_2}${!isUS ? (` ${env.CURRENCY}`) : ''}`,
     LESS_THAN_VALUE_3: `Moins de ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_3}${!isUS ? (` ${env.CURRENCY}`) : ''}`,
     AVAILABILITY: 'Disponibilité',
+    SHOW_FILTERS: 'Afficher les filtres',
+    HIDE_FILTERS: 'Masquer les filtres',
     // Fleet statuses (scorecard #15)
     FLEET_STATUS: 'Statut de la flotte',
     FLEET_STATUS_IN_SERVICE: 'En service',
@@ -128,6 +130,8 @@ const strings = new LocalizedStrings({
     CAR_AVAILABLE: 'مدرجة في نتائج البحث', CAR_AVAILABLE_TOOLTIP: 'هذه المركبة مدرجة في نتائج البحث.', CAR_UNAVAILABLE: 'غير مدرجة في نتائج البحث', CAR_UNAVAILABLE_TOOLTIP: 'هذه المركبة غير مدرجة في نتائج البحث.', VIEW_CAR: 'عرض المركبة', EMPTY_LIST: 'لا توجد مركبات.', CANNOT_DELETE_CAR: 'لا يمكن حذف هذه المركبة لأنها مرتبطة بحجوزات.', GEARBOX: 'ناقل الحركة', ENGINE: 'المحرك', DEPOSIT: 'التأمين',
     LESS_THAN_VALUE_1: `أقل من ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_1}${!isUS ? (` ${env.CURRENCY}`) : ''}`, LESS_THAN_VALUE_2: `أقل من ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_2}${!isUS ? (` ${env.CURRENCY}`) : ''}`, LESS_THAN_VALUE_3: `أقل من ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_3}${!isUS ? (` ${env.CURRENCY}`) : ''}`,
     AVAILABILITY: 'التوفر',
+    SHOW_FILTERS: 'عرض عوامل التصفية',
+    HIDE_FILTERS: 'إخفاء عوامل التصفية',
     // Fleet statuses (scorecard #15)
     FLEET_STATUS: 'حالة الأسطول', FLEET_STATUS_IN_SERVICE: 'في الخدمة', FLEET_STATUS_MAINTENANCE: 'في الصيانة', FLEET_STATUS_STOPPED: 'متوقفة', FLEET_STATUS_RENTED: 'مؤجرة', FLEET_STATUS_ALL: 'كل الحالات',
     GARAGE_AT_GARAGE: 'في الكراج',
@@ -215,6 +219,8 @@ const strings = new LocalizedStrings({
     LESS_THAN_VALUE_2: `Less than ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_2}${!isUS ? (` ${env.CURRENCY}`) : ''}`,
     LESS_THAN_VALUE_3: `Less than ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_3}${!isUS ? (` ${env.CURRENCY}`) : ''}`,
     AVAILABILITY: 'Availability',
+    SHOW_FILTERS: 'Show filters',
+    HIDE_FILTERS: 'Hide filters',
     // Fleet statuses (scorecard #15)
     FLEET_STATUS: 'Fleet status',
     FLEET_STATUS_IN_SERVICE: 'In service',
@@ -319,6 +325,8 @@ const strings = new LocalizedStrings({
     LESS_THAN_VALUE_2: `Menos de ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_2}${!isUS ? (` ${env.CURRENCY}`) : ''}`,
     LESS_THAN_VALUE_3: `Menos de ${isUS ? env.CURRENCY : ''}${env.DEPOSIT_FILTER_VALUE_3}${!isUS ? (` ${env.CURRENCY}`) : ''}`,
     AVAILABILITY: 'Disponibilidad',
+    SHOW_FILTERS: 'Mostrar filtros',
+    HIDE_FILTERS: 'Ocultar filtros',
     // Fleet statuses (scorecard #15)
     FLEET_STATUS: 'Estado de la flota',
     FLEET_STATUS_IN_SERVICE: 'En servicio',

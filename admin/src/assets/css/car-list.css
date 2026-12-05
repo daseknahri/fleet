@@ -70,7 +70,8 @@ section.car-list article {
   color: #333;
   font-size: 12px;
   margin-bottom: 10px;
-  width: 800px;
+  width: 100%;
+  max-width: 800px;
   display: flex;
   flex-direction: row;
   padding: 15px;
@@ -233,6 +234,8 @@ section.car-list div.fleet-status-counts {
   justify-content: center;
   margin-bottom: 10px;
   font-weight: 500;
+  width: 100%;
+  max-width: 800px;
 }
 
 section.car-list article div.car-info .accordion {

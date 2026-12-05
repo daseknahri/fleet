@@ -830,12 +830,12 @@ export const finalizePaidCheckoutBooking = async (
     try {
       i18n.locale = supplier.language
       const message = i18n.t('BOOKING_PAID_NOTIFICATION')
-      await notify(user, booking._id.toString(), supplier, message)
+      await notify(user, booking._id.toString(), supplier, message, booking.reference || booking._id.toString())
 
       const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
       if (admin) {
         i18n.locale = admin.language
-        await notify(user, booking._id.toString(), admin, i18n.t('BOOKING_PAID_NOTIFICATION'))
+        await notify(user, booking._id.toString(), admin, i18n.t('BOOKING_PAID_NOTIFICATION'), booking.reference || booking._id.toString())
       }
     } catch (err) {
       logger.error(`[booking.finalizePaidCheckoutBooking] Post-payment notification failed for paid booking ${booking._id}; booking stays paid`, err)
@@ -2111,14 +2111,14 @@ export const checkout = async (req: Request, res: Response) => {
       try {
         i18n.locale = supplier.language
         let message = i18n.t('BOOKING_PAY_LATER_NOTIFICATION')
-        await notify(user, booking._id.toString(), supplier, message)
+        await notify(user, booking._id.toString(), supplier, message, booking.reference || booking._id.toString())
 
         // Notify admin
         const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
         if (admin) {
           i18n.locale = admin.language
           message = i18n.t('BOOKING_PAY_LATER_NOTIFICATION')
-          await notify(user, booking._id.toString(), admin, message)
+          await notify(user, booking._id.toString(), admin, message, booking.reference || booking._id.toString())
         }
       } catch (err) {
         logger.error(`[booking.checkout] Pay-later notification failed for booking ${booking._id}`, err)
@@ -4985,11 +4985,11 @@ export const requestAmend = async (req: Request, res: Response) => {
         return
       }
       i18n.locale = supplier.language
-      await notify(booking.driver, booking._id.toString(), supplier, `Amendment requested for booking ${booking.reference || booking._id.toString()}: ${fromDate.toISOString().slice(0, 10)} to ${toDate.toISOString().slice(0, 10)}.`)
+      await notify(booking.driver, booking._id.toString(), supplier, `Amendment requested for booking: ${fromDate.toISOString().slice(0, 10)} to ${toDate.toISOString().slice(0, 10)}.`, booking.reference || booking._id.toString())
       const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
       if (admin) {
         i18n.locale = admin.language
-        await notify(booking.driver, booking._id.toString(), admin, `Amendment requested for booking ${booking.reference || booking._id.toString()}: ${fromDate.toISOString().slice(0, 10)} to ${toDate.toISOString().slice(0, 10)}.`)
+        await notify(booking.driver, booking._id.toString(), admin, `Amendment requested for booking: ${fromDate.toISOString().slice(0, 10)} to ${toDate.toISOString().slice(0, 10)}.`, booking.reference || booking._id.toString())
       }
       res.sendStatus(200)
       return

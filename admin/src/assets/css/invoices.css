@@ -25,3 +25,9 @@
 }
 .agency-invoices__tabs { margin-bottom: 16px; }
 .agency-invoices__grid--quotes { grid-template-columns: 1.1fr 1.2fr 1.2fr .8fr 1.3fr 1.7fr; }
+
+/* UX-16 — money columns right-align (headers + rows) so amounts line up.
+   Invoices (9 cols): 6 total, 7 paid. Quotes (6 cols): 5 total. */
+.agency-invoices__grid:not(.agency-invoices__grid--quotes) > :nth-child(6),
+.agency-invoices__grid:not(.agency-invoices__grid--quotes) > :nth-child(7),
+.agency-invoices__grid--quotes > :nth-child(5) { text-align: right; }

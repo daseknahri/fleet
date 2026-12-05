@@ -258,6 +258,11 @@ const MultipleSelect = ({
                 label={label}
                 variant={variant || 'outlined'}
                 required={required}
+                // UX-06 — the PS-17 title is hover-only: on touch there is
+                // no hover, so a long location name is never fully visible.
+                // Show the full name under the field when it is long
+                // enough to clip in the single-line input.
+                helperText={(values[0]?.name?.length || 0) > 28 ? values[0]?.name : undefined}
                 slotProps={{
                   input: {
                     ...params.InputProps,

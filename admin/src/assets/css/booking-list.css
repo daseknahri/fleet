@@ -199,6 +199,7 @@ div.bs-list div.bs-buttons a,
 div.bs-list div.bs-buttons button {
   width: 100%;
   margin-bottom: 5px;
+  min-height: 44px;
 }
 
 /* R9-29 — the card's DELETE is a quiet text action, not a second
@@ -207,6 +208,9 @@ div.bs-list div.bs-buttons button.btn-delete-quiet {
   width: auto;
   justify-self: start;
   margin-bottom: 0;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px 12px;
 }
 
 /* R9-21 — the From-after-To warning on a mobile card. */

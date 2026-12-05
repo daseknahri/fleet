@@ -287,6 +287,11 @@ const CarList = ({
                   <div className="car-count">
                     {`(${totalRecords} ${totalRecords === 1 ? strings.TITLE_CAR_AVAILABLE : strings.TITLE_CARS_AVAILABLE})`}
                   </div>
+                  {pickupLocationName && from && to && (
+                    <div className="search-summary">
+                      {`${pickupLocationName} · ${new Date(from).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} – ${new Date(to).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`}
+                    </div>
+                  )}
                 </div>
               )}
 
