@@ -1051,6 +1051,12 @@ const Checkout = () => {
                           </div>
                         </div>
                       )}
+                      {/* R12-NEW-04 — the D2 rule was on car cards only
+                          (UX-07); a customer landing directly on checkout
+                          never saw the cancellation terms. */}
+                      <div className="payment-info-row">
+                        <div className="payment-info-title">{strings.CANCELLATION_POLICY}</div>
+                      </div>
                     </div>
 
                     {(!car.supplier.payLater || !payLater) && (

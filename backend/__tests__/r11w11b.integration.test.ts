@@ -365,6 +365,33 @@ describe('R11-N03 — confirmPayBalance refunds go through refundSucceededIntent
     expect(response.text).toContain('the payment was refunded')
     expect(stripeRefundCreate).toHaveBeenCalledTimes(1)
   })
+
+  it('unlinked intent, refund succeeds: 409 "the payment was refunded", one refund under the mismatch key', async () => {
+    const intentId = 'pi_r12f_unlinked1'
+    const fixture = await makeFixture('n01-unlinked-ok', { payBalancePaymentIntentId: 'pi_r12f_other_intent' })
+    stripePaymentIntentsRetrieve.mockResolvedValue({ id: intentId, status: 'succeeded' })
+    const driverToken = await authHelper.encryptJWT({ id: fixture.driver._id.toString() })
+    const response = await confirmPayBalanceAsDriver(fixture.booking._id.toString(), driverToken, intentId)
+    expect(response.status).toBe(409)
+    expect(response.text).toContain('the payment was refunded')
+    expect(stripeRefundCreate).toHaveBeenCalledTimes(1)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: intentId },
+      { idempotencyKey: `refund-${intentId}-pay-balance-mismatch` },
+    )
+  })
+
+  it('unlinked intent, charge already refunded: still 409 "the payment was refunded", never a 500', async () => {
+    const intentId = 'pi_r12f_unlinked2'
+    const fixture = await makeFixture('n01-unlinked-refunded', { payBalancePaymentIntentId: 'pi_r12f_other_intent' })
+    stripePaymentIntentsRetrieve.mockResolvedValue({ id: intentId, status: 'succeeded' })
+    stripeRefundCreate.mockRejectedValueOnce(alreadyRefundedError())
+    const driverToken = await authHelper.encryptJWT({ id: fixture.driver._id.toString() })
+    const response = await confirmPayBalanceAsDriver(fixture.booking._id.toString(), driverToken, intentId)
+    expect(response.status).toBe(409)
+    expect(response.text).toContain('the payment was refunded')
+    expect(stripeRefundCreate).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('R11-N04 — Completed-with-balance rows age from their completion date', () => {
