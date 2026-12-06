@@ -358,6 +358,30 @@ describe('F3 / W1 #1 — staff cancel of paid/deposit bookings', () => {
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Paid)
   })
 
+  it('R12-NEW-03 cancels a booking with an Approved, unsettled charge: the charge is voided, not left Approved forever', async () => {
+    const fixture = await makeFixture('cancel-approved-charge', { status: bookcarsTypes.BookingStatus.Paid })
+    const charge = await ContractCharge.create({
+      supplier: fixture.supplier._id, booking: fixture.booking._id,
+      type: bookcarsTypes.ContractChargeType.Damage, reason: 'Scratch', amount: 100, currency: 'MAD',
+      status: bookcarsTypes.ApprovalDecision.Approved,
+    })
+    // A pending queue record for the charge, so the void is mirrored.
+    await Approval.create({
+      supplier: fixture.supplier._id, subjectType: 'contract-charge', subject: charge._id.toString(),
+      amount: 100, currency: 'MAD', status: bookcarsTypes.ApprovalDecision.Pending, requestedBy: adminId,
+    })
+    const response = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled', refundDecision: 'none' })
+    expect(response.status).toBe(200)
+    const storedCharge = await ContractCharge.findById(charge._id).lean()
+    expect(storedCharge?.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
+    expect(storedCharge?.decisionNote).toContain('Voided by staff cancellation')
+    expect(storedCharge?.decidedBy?.toString()).toBe(adminId)
+    const mirrored = await Approval.findOne({ supplier: fixture.supplier._id, subjectType: 'contract-charge', subject: charge._id.toString() }).lean()
+    expect(mirrored?.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+  })
+
   it('refuses the whole cancel (502) when the provider refund fails: booking stays Paid, money untouched', async () => {
     const fixture = await makeFixture('cancel-refund-fail', { status: bookcarsTypes.BookingStatus.Paid })
     await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 1000, 'stripe', 'pi_f3_refund_fail')

@@ -477,7 +477,16 @@ const Booking = () => {
   // PS-03 (D4) — the rating prompt is live only after the rental ends,
   // only for a booking that was not cancelled/voided, and only for the
   // guest (session token) or the signed-in driver.
+  // R12-NEW-02 — mirror the backend gate (R11-N02): a Confirmed booking
+  // whose return date passed without completion is not rateable (submit
+  // would 409). Active/ReturnReview imply the handover happened.
+  const rateableLifecycle = !booking
+    || !booking.lifecycle
+    || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+    || booking.lifecycle === bookcarsTypes.ContractLifecycle.Active
+    || booking.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview
   const rateable = !!booking
+    && rateableLifecycle
     && new Date(booking.to).getTime() < Date.now()
     && booking.status !== bookcarsTypes.BookingStatus.Cancelled
     && booking.status !== bookcarsTypes.BookingStatus.Void

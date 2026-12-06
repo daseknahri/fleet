@@ -40,7 +40,7 @@ import * as bookingAmendmentController from './bookingAmendmentController'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
 import { getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
-import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
+import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
 import { getContractReceivable, isOverdue } from '../utils/contractReceivable'
@@ -1355,18 +1355,21 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
       try {
         const unlinkedIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
         if (unlinkedIntent.status === 'succeeded') {
-          try {
-            await stripeAPI.refunds.create(
-              { payment_intent: unlinkedIntent.id },
-              { idempotencyKey: `refund-${unlinkedIntent.id}-pay-balance-mismatch` },
-            )
-          } catch (refundError) {
-            logger.error('[booking.confirmPayBalance] Failed to refund unlinked payment intent', refundError)
+          // R12-NEW-01 — route through refundSucceededIntent (same key
+          // family as the sibling refunds): an already-refunded charge
+          // answers 'refunded', never a misleading 500.
+          const unlinkedRefund = await refundSucceededIntent(stripeAPI, unlinkedIntent.id, `refund-${unlinkedIntent.id}-pay-balance-mismatch`)
+          if (unlinkedRefund === 'refunded') {
+            res.status(409).send('Payment intent is not linked to this booking; the payment was refunded. Support review is required.')
+            return
+          }
+          if (unlinkedRefund === 'failed') {
+            logger.error('[booking.confirmPayBalance] Failed to refund unlinked payment intent', new Error(`refund result: ${unlinkedRefund}`))
             res.status(500).send('Payment intent is not linked to this booking. Payment refund requires support review.')
             return
           }
-          res.status(409).send('Payment intent is not linked to this booking; the payment was refunded. Support review is required.')
-          return
+          // 'not-paid' — the intent stopped being succeeded between the
+          // retrieve and the refund; fall through to the plain 409 below.
         }
       } catch (err) {
         logger.error(`[booking.confirmPayBalance] Could not retrieve unlinked payment intent ${paymentIntentId}`, err)
@@ -4138,13 +4141,18 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
   }).sort({ date: 1, _id: 1 }).lean()
   // R11-N01 (D2) — the user-decided cancellation policy (4 Dec): free
   // until 24h before pickup; inside 24h the first day's rent is kept.
-  // The first day is the contract rate (rentalTotal / wall days — the
+  // The first day is the contract rate (rentalTotalInclVat / wall days — the
   // same basis amendments use), capped at the rent actually collected.
   const round2 = (n: number) => Number(n.toFixed(2))
   const now = new Date()
   const from = booking.from ? new Date(booking.from) : undefined
   const days = helper.daysOrZero(booking.from, booking.to)
-  const firstDayRent = days > 0 ? round2(receivable.rentalTotal / days) : 0
+  // R12-NEW-05 (D2) — the kept day is the TTC first day: rentPaid is
+  // what the customer actually paid (TTC when VAT is on), so keeping
+  // the HT first day would hand back the VAT on a day the agency keeps.
+  // rentalTotalInclVat equals rentalTotal when VAT is off, so the pilot
+  // agency (VAT off) sees no change.
+  const firstDayRent = days > 0 ? round2(receivable.rentalTotalInclVat / days) : 0
   const d2Applies = !!from && !Number.isNaN(from.getTime()) && now.getTime() > from.getTime() - 24 * 60 * 60 * 1000
   const keptPerD2 = d2Applies ? Math.min(firstDayRent, rentPaid) : 0
   // The legs a 'full' (full-per-policy) refund reverses. The
@@ -4254,6 +4262,41 @@ const executeStaffCancel = async (
   const pendingCharge = await ContractCharge.findOne({ booking: booking._id, status: bookcarsTypes.ApprovalDecision.Pending }).select('_id').lean()
   if (pendingCharge) {
     return { ok: false, status: 409, message: 'CANCEL_PENDING_CHARGES: This booking has pending contract charges. Decide them first, then cancel.' }
+  }
+
+  // R12-NEW-03 — an Approved charge on a cancellable booking is
+  // necessarily unsettled (settlement only runs from `complete`, which
+  // needs lifecycle ReturnReview, and cancel is refused for
+  // Active/ReturnReview/Completed). It can never be settled after the
+  // cancel (decideCharge refuses Cancelled contracts), so void it with
+  // the cancel instead of leaving it Approved forever. Blocking the
+  // cancel instead would deadlock: decideCharge only matches Pending
+  // charges, so an Approved charge could never be cleared. The void is
+  // auditable (decidedBy/decidedAt/decisionNote) and mirrored to the
+  // approvals queue like any other charge decision.
+  const approvedCharges = await ContractCharge.find({ booking: booking._id, status: bookcarsTypes.ApprovalDecision.Approved }).select('_id').lean()
+  for (const approvedCharge of approvedCharges) {
+    await ContractCharge.updateOne(
+      { _id: approvedCharge._id },
+      {
+        status: bookcarsTypes.ApprovalDecision.Rejected,
+        decidedBy: new mongoose.Types.ObjectId(actorId),
+        decidedAt: new Date(),
+        decisionNote: `Voided by staff cancellation of booking ${booking.reference || booking._id.toString()} — charge never settled.`,
+      },
+    )
+    try {
+      await mirrorApprovalDecision({
+        supplier: booking.supplier,
+        subjectType: 'contract-charge',
+        subject: approvedCharge._id.toString(),
+        status: bookcarsTypes.ApprovalDecision.Rejected,
+        decidedBy: actorId,
+        reason: `Voided by staff cancellation of booking ${booking.reference || booking._id.toString()}.`,
+      })
+    } catch (mirrorErr) {
+      logger.error('[booking.executeStaffCancel] approval mirror failed for voided charge', mirrorErr)
+    }
   }
 
   // Amounts at stake, from the same receivable the contract pages use

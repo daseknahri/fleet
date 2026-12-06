@@ -361,3 +361,45 @@ describe('R11-N10 — cancelled bookings owe nothing', () => {
     expect(stored?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
   })
 })
+
+describe('R12-NEW-05 — D2 kept day is TTC', () => {
+  const vatOnFixture = async (label: string) => {
+    const from = new Date(Date.now() + 7 * 3600 * 1000)
+    const to = new Date(from.getTime() + 3 * 86400000)
+    const fixture = await makeFixture(label, { fromDate: from, toDate: to })
+    await User.updateOne({ _id: fixture.supplier._id }, { vatEnabled: true, vatRate: 20 })
+    await postCash(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 900)
+    return fixture
+  }
+
+  it('VAT-on 20%: the kept day is the TTC first day (360 of 900), not the HT day (300)', async () => {
+    const fixture = await vatOnFixture('n05-vat-on')
+    const plan = await refundPlanAsAdmin(fixture.booking._id.toString())
+    expect(plan.status).toBe(200)
+    expect(plan.body.firstDayRent).toBe(360)
+    expect(plan.body.keptPerD2).toBe(360)
+    expect(plan.body.totalRefund).toBe(540)
+    const response = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled inside 24h', refundDecision: 'full' })
+    expect(response.status).toBe(200)
+    expect(response.body.refund.refundedRent).toBe(540)
+    expect(response.body.refund.keptPerD2).toBe(360)
+    const stored = await Booking.findById(fixture.booking._id).lean()
+    expect(stored?.cancellationRecord?.keptPerD2).toBe(360)
+  })
+
+  it('VAT-off control: the kept day is unchanged (300 of 900)', async () => {
+    const from = new Date(Date.now() + 7 * 3600 * 1000)
+    const to = new Date(from.getTime() + 3 * 86400000)
+    const fixture = await makeFixture('n05-vat-off', { fromDate: from, toDate: to })
+    await postCash(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 900)
+    const plan = await refundPlanAsAdmin(fixture.booking._id.toString())
+    expect(plan.status).toBe(200)
+    expect(plan.body.firstDayRent).toBe(300)
+    expect(plan.body.keptPerD2).toBe(300)
+    expect(plan.body.totalRefund).toBe(600)
+    const response = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled inside 24h', refundDecision: 'full' })
+    expect(response.status).toBe(200)
+    expect(response.body.refund.refundedRent).toBe(600)
+    expect(response.body.refund.keptPerD2).toBe(300)
+  })
+})
