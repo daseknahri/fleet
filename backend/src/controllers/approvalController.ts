@@ -167,7 +167,7 @@ export const list = async (req: Request, res: Response) => {
     const rows = await Approval.find(query).sort({ createdAt: -1 }).lean()
     res.json(await withSubjectUrls(await withNames(rows)))
   } catch (err) {
-    logger.error('[approval.list]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[approval.list]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 export const create = async (req: Request, res: Response) => {
@@ -216,7 +216,7 @@ export const create = async (req: Request, res: Response) => {
     await notifyApprovalCreated(approval)
     res.status(201).json((await withSubjectUrls(await withNames([approval.toObject()])))[0])
   } catch (err) {
- logger.error('[approval.create]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[approval.create]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 export const decide = async (req: Request, res: Response) => {
@@ -373,6 +373,6 @@ export const decide = async (req: Request, res: Response) => {
     }
     res.json((await withSubjectUrls(await withNames([approval.toObject()])))[0])
   } catch (err) {
- logger.error('[approval.decide]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[approval.decide]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }

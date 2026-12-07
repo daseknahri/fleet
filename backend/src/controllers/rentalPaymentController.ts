@@ -89,7 +89,7 @@ export const list = async (req: Request, res: Response) => {
     res.json(pagedResponse(payments, total, parsed.pagination))
   } catch (err) {
     logger.error(`[rentalPayment.list] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -126,7 +126,7 @@ export const purposeRemaining = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[rentalPayment.purposeRemaining] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -356,7 +356,7 @@ export const create = async (req: Request, res: Response) => {
       }
     }
     logger.error(`[rentalPayment.create] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -445,7 +445,7 @@ export const confirm = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[rentalPayment.confirm] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -592,7 +592,7 @@ export const reverse = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[rentalPayment.reverse] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1097,7 +1097,7 @@ export const overdue = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[rentalPayment.overdue] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1247,7 +1247,7 @@ export const pendingRefunds = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[rentalPayment.pendingRefunds] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1326,7 +1326,7 @@ export const linkCashSession = async (req: Request, res: Response) => {
       }
     }
     logger.error(`[rentalPayment.linkCashSession] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1398,7 +1398,7 @@ export const linkBankSession = async (req: Request, res: Response) => {
       }
     }
     logger.error(`[rentalPayment.linkBankSession] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1498,7 +1498,7 @@ export const update = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[rentalPayment.update] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1556,7 +1556,7 @@ export const remove = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[rentalPayment.remove] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1694,7 +1694,7 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[rentalPayment.collectionsSummary] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1756,6 +1756,6 @@ export const exportPaymentsCsv = async (req: Request, res: Response) => {
     res.type('text/csv').set('Content-Disposition', 'attachment; filename="gestion-auto-payments.csv"').send([header, ...lines].join('\r\n') + '\r\n')
   } catch (err) {
     logger.error(`[rentalPayment.exportPaymentsCsv] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

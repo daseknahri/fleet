@@ -86,7 +86,7 @@ describe('POST /api/validate-country', () => {
       .post('/api/validate-country')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (no payload)
     res = await request(app)
@@ -173,7 +173,7 @@ describe('PUT /api/update-country/:id', () => {
     res = await request(app)
       .put(`/api/update-country/${COUNTRY_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -201,7 +201,7 @@ describe('GET /api/country/:id/:language', () => {
     res = await request(app)
       .get(`/api/country/${COUNTRY_ID}/zh`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -223,7 +223,7 @@ describe('GET /api/countries/:page/:size/:language', () => {
     res = await request(app)
       .get(`/api/countries/unknown/${testHelper.SIZE}/${language}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -297,7 +297,7 @@ describe('GET /api/countries-with-locations/:language/:imageRequired/:minLocatio
     await databaseHelper.close()
     res = await request(app)
       .get(`/api/countries-with-locations/${language}/false/1`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     const connRes = await databaseHelper.connect(env.DB_URI, false, false)
     expect(connRes).toBeTruthy()
   })
@@ -325,7 +325,7 @@ describe('GET /api/country-id/:name/:language', () => {
     res = await request(app)
       .get('/api/country-id/unknown/english')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })

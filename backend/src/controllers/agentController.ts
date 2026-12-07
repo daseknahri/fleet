@@ -120,7 +120,7 @@ export const list = async (req: Request, res: Response) => {
     }))
     res.json(enriched)
   } catch (err) {
-    logger.error('[agent.list]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.list]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -131,7 +131,7 @@ export const kpis = async (req: Request, res: Response) => {
       : agencySupplierId(req)
     res.json(await getAgentKpis(supplierId))
   } catch (err) {
-    logger.error('[agent.kpis]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.kpis]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -147,7 +147,7 @@ export const getOne = async (req: Request, res: Response) => {
       .lean()
     res.json({ ...agent, due: figures.due, rentalBrought: figures.rentalBrought, settlements })
   } catch (err) {
-    logger.error('[agent.getOne]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.getOne]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -172,7 +172,7 @@ export const create = async (req: Request, res: Response) => {
     const figures = await getAgentFigures(agent.supplier, agent._id)
     res.status(201).json({ ...agent.toObject(), due: figures.due, rentalBrought: figures.rentalBrought })
   } catch (err) {
-    logger.error('[agent.create]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.create]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -195,7 +195,7 @@ export const update = async (req: Request, res: Response) => {
     const figures = await getAgentFigures(agent.supplier, agent._id)
     res.json({ ...agent.toObject(), due: figures.due, rentalBrought: figures.rentalBrought })
   } catch (err) {
-    logger.error('[agent.update]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.update]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -206,7 +206,7 @@ export const remove = async (req: Request, res: Response) => {
     if (!deleted.deletedCount) { res.sendStatus(404); return }
     res.sendStatus(200)
   } catch (err) {
-    logger.error('[agent.remove]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.remove]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -241,6 +241,6 @@ export const settle = async (req: Request, res: Response) => {
     await settlement.populate({ path: 'confirmedBy', select: 'fullName email' })
     res.status(201).json({ settlement, due: roundMoney(figures.due - amount) })
   } catch (err) {
-    logger.error('[agent.settle]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.settle]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }

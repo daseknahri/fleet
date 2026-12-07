@@ -1,5 +1,5 @@
 import { Request } from 'express'
-import axios from 'axios'
+import { http } from './httpClient'
 import * as env from '../config/env.config'
 import * as logger from './logger'
 
@@ -38,7 +38,7 @@ export const getCountryCode = async (ip: string): Promise<string> => {
     ipinfoURI = `https://ipinfo.io/${ip}/json?token=${env.IPINFO_API_KEY}`
   }
   try {
-    const response = await axios.get(ipinfoURI)
+    const response = await http.get(ipinfoURI)
     return (response.data.country as string || DEFAULT_COUNTRY).toUpperCase()
   } catch (error) {
     logger.error('Error fetching country code:', error)

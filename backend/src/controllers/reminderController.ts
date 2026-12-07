@@ -187,7 +187,7 @@ export const list = async (req: Request, res: Response) => {
     const reminders = await populateReminder(Reminder.find(scope(req)).sort({ nextDueAt: 1, createdAt: -1 })).lean()
     res.json(reminders)
   } catch (err) {
-    logger.error('[reminder.list]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[reminder.list]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -198,7 +198,7 @@ export const getOne = async (req: Request, res: Response) => {
     if (!reminder) { res.sendStatus(404); return }
     res.json(reminder)
   } catch (err) {
-    logger.error('[reminder.getOne]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[reminder.getOne]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -210,7 +210,7 @@ export const firings = async (req: Request, res: Response) => {
     const rows = await ReminderFiring.find({ reminder: req.params.id }).sort({ firedAt: -1 }).lean()
     res.json(rows)
   } catch (err) {
-    logger.error('[reminder.firings]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[reminder.firings]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -242,7 +242,7 @@ export const create = async (req: Request, res: Response) => {
     const populated = await populateReminder(Reminder.findById(reminder._id)).lean()
     res.status(201).json(populated)
   } catch (err) {
-    logger.error('[reminder.create]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[reminder.create]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -290,7 +290,7 @@ export const update = async (req: Request, res: Response) => {
     const populated = await populateReminder(Reminder.findById(reminder._id)).lean()
     res.json(populated)
   } catch (err) {
-    logger.error('[reminder.update]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[reminder.update]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -302,6 +302,6 @@ export const remove = async (req: Request, res: Response) => {
     await ReminderFiring.deleteMany({ reminder: req.params.id })
     res.sendStatus(200)
   } catch (err) {
-    logger.error('[reminder.remove]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[reminder.remove]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }

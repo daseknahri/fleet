@@ -195,7 +195,7 @@ export const list = async (req: Request, res: Response) => {
       .populate('actor', 'fullName').populate('acknowledgedBy', 'fullName')
     res.json(rows)
   } catch (err) {
- logger.error('[contractOperations.list]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.list]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -641,7 +641,7 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     if (err instanceof BookingConflictError) {
       res.status(409).send(err.message); return
     }
-    logger.error(`[contractOperations.${type}]`, err); res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[contractOperations.${type}]`, err); res.status(500).send(i18n.t('ERROR'))
   } finally {
  await session.endSession() 
 }
@@ -729,7 +729,7 @@ export const listCharges = async (req: Request, res: Response) => {
 }
     res.json(await ContractCharge.find({ booking: booking._id, supplier: booking.supplier }).sort({ createdAt: -1 }).populate('requestedBy decidedBy', 'fullName'))
   } catch (err) {
- logger.error('[contractOperations.listCharges]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.listCharges]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -787,7 +787,7 @@ export const createCharge = async (req: Request, res: Response) => {
     }
     res.status(201).json(charge)
   } catch (err) {
- logger.error('[contractOperations.createCharge]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.createCharge]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -879,7 +879,7 @@ export const decideCharge = async (req: Request, res: Response) => {
     }
     res.json(charge)
   } catch (err) {
- logger.error('[contractOperations.decideCharge]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.decideCharge]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -950,7 +950,7 @@ const raiseDispute = async (
     await inspection.save()
     res.status(201).json(inspection)
   } catch (err) {
- logger.error(`[contractOperations.dispute-${kind}]`, err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error(`[contractOperations.dispute-${kind}]`, err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -1007,7 +1007,7 @@ const resolveDispute = async (
     await inspection.save()
     res.json(inspection)
   } catch (err) {
- logger.error(`[contractOperations.resolve-dispute-${kind}]`, err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error(`[contractOperations.resolve-dispute-${kind}]`, err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -1161,7 +1161,7 @@ export const createSnapshot = async (req: Request, res: Response) => {
 }
     res.status(201).json(snapshot)
   } catch (err) {
- logger.error('[contractOperations.createSnapshot]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.createSnapshot]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -1177,7 +1177,7 @@ export const getSnapshotFile = async (req: Request, res: Response) => {
 }
     res.type('application/pdf').set('Cache-Control', 'private, no-store').sendFile(path.resolve(env.CDN_CONTRACTS, `snapshot_${booking._id}_${filename}`))
   } catch (err) {
- logger.error('[contractOperations.getSnapshotFile]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.getSnapshotFile]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -1193,7 +1193,7 @@ export const listSnapshots = async (req: Request, res: Response) => {
       .lean()
     res.json(snapshots)
   } catch (err) {
- logger.error('[contractOperations.listSnapshots]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.listSnapshots]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -1408,7 +1408,7 @@ export const settlementPreview = async (req: Request, res: Response) => {
     }
     res.json(preview)
   } catch (err) {
-    logger.error('[contractOperations.settlementPreview]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[contractOperations.settlementPreview]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2016,7 +2016,7 @@ export const complete = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
- logger.error('[contractOperations.complete]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.complete]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 

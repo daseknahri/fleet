@@ -113,7 +113,7 @@ export const list = async (req: Request, res: Response) => {
     const presented = rows.map(present)
     res.json(validStatus ? presented.filter((row) => row.status === validStatus) : presented)
   } catch (err) {
- logger.error('[maintenanceSchedule.list]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.list]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -160,7 +160,7 @@ export const create = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color' }])
     res.status(201).json(present(row))
   } catch (err) {
- logger.error('[maintenanceSchedule.create]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.create]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -209,7 +209,7 @@ export const update = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color' }])
     res.json(present(row))
   } catch (err) {
- logger.error('[maintenanceSchedule.update]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.update]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -339,7 +339,7 @@ export const completeService = async (req: Request, res: Response) => {
 }
     res.json({ schedule: present(result.schedule), nextSchedule: result.nextSchedule ? present(result.nextSchedule) : null })
   } catch (err) {
- logger.error('[maintenanceSchedule.completeService]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.completeService]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -374,6 +374,6 @@ export const remove = async (req: Request, res: Response) => {
     await MaintenanceSchedule.deleteOne({ _id: row._id })
     res.sendStatus(200)
   } catch (err) {
- logger.error('[maintenanceSchedule.remove]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.remove]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }

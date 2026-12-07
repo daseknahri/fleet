@@ -75,7 +75,7 @@ export const list = async (req: Request, res: Response) => {
       return { ...obj, expenseTotal: total ? Number(total.total.toFixed(2)) : 0, expenseCount: total ? total.count : 0, stale, daysStale: stale ? workOrderStaleDays(row.scheduledStart) : 0 }
     }))
   } catch (err) {
- logger.error(`[workOrder.list] ${i18n.t('ERROR')}`, err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error(`[workOrder.list] ${i18n.t('ERROR')}`, err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -95,7 +95,7 @@ export const create = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }])
     res.status(201).json(row)
   } catch (err) {
- logger.error(`[workOrder.create] ${i18n.t('ERROR')}`, err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error(`[workOrder.create] ${i18n.t('ERROR')}`, err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -117,7 +117,7 @@ export const update = async (req: Request, res: Response) => {
     row.completedAt = payload.status === bookcarsTypes.WorkOrderStatus.Completed ? (row.completedAt || new Date()) : undefined
     await row.save(); await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }]); res.json(row)
   } catch (err) {
- logger.error(`[workOrder.update] ${i18n.t('ERROR')}`, err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error(`[workOrder.update] ${i18n.t('ERROR')}`, err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -161,7 +161,7 @@ export const remove = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[workOrder.remove] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 

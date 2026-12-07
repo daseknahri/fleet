@@ -179,7 +179,7 @@ export const globalSearch = async (req: Request, res: Response) => {
 
     res.json(result)
   } catch (err) {
-    logger.error(`[globalSearch] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[globalSearch] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

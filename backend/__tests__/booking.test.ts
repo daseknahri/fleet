@@ -1555,7 +1555,7 @@ describe('GET /api/booking-id/:sessionId', () => {
     await databaseHelper.close()
     res = await request(app)
       .get(`/api/booking-id/${nanoid()}`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     const connRes = await databaseHelper.connect(env.DB_URI, false, false)
     expect(connRes).toBeTruthy()
   })

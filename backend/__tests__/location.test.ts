@@ -122,7 +122,7 @@ describe('POST /api/validate-location', () => {
       .post('/api/validate-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (no payload)
     res = await request(app)
@@ -151,7 +151,7 @@ describe('POST /api/create-location', () => {
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test success (no image)
     payload.image = undefined
@@ -336,7 +336,7 @@ describe('PUT /api/update-location/:id', () => {
     res = await request(app)
       .put(`/api/update-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -361,7 +361,7 @@ describe('GET /api/location-id/:name/:language', () => {
     // test failure (wrong language)
     res = await request(app)
       .get('/api/location-id/unknown/english')
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -385,7 +385,7 @@ describe('POST /api/create-location-image', () => {
     res = await request(app)
       .post('/api/create-location-image')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -583,7 +583,7 @@ describe('GET /api/location/:id/:language', () => {
     // test failure (language not found)
     res = await request(app)
       .get(`/api/location/${LOCATION_ID}/zh`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -600,7 +600,7 @@ describe('GET /api/locations/:page/:size/:language', () => {
     // test failure (wrong page number)
     res = await request(app)
       .get(`/api/locations/unknown/${testHelper.SIZE}/${language}`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -623,7 +623,7 @@ describe('GET /api/locations-with-position/:language', () => {
     // test failure (wrong language)
     res = await request(app)
       .get('/api/locations-with-position/english')
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 

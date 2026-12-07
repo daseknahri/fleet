@@ -1,5 +1,5 @@
 import { Request } from 'express'
-import axios from 'axios'
+import { http } from './httpClient'
 import * as jose from 'jose'
 import bcrypt from 'bcrypt'
 import { OAuth2Client } from 'google-auth-library'
@@ -209,7 +209,7 @@ export async function verifyFacebookToken(token: string, email: string): Promise
   // Use the Graph API (Standard Opaque Token)
   const appToken = `${env.FACEBOOK_APP_ID}|${env.FACEBOOK_APP_SECRET}`
 
-  const debugRes = await axios.get('https://graph.facebook.com/debug_token', {
+  const debugRes = await http.get('https://graph.facebook.com/debug_token', {
     params: {
       input_token: token,
       access_token: appToken
@@ -220,7 +220,7 @@ export async function verifyFacebookToken(token: string, email: string): Promise
     return false
   }
 
-  const userRes = await axios.get('https://graph.facebook.com/me', {
+  const userRes = await http.get('https://graph.facebook.com/me', {
     params: { fields: 'email', access_token: token }
   })
 

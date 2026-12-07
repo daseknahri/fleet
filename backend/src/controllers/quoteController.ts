@@ -187,7 +187,7 @@ export const list = async (req: Request, res: Response) => {
   try {
     res.json(await Quote.find(scope(req)).sort({ createdAt: -1 }).populate(populate))
   } catch (err) {
-    logger.error('[quote.list]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[quote.list]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -198,7 +198,7 @@ export const getOne = async (req: Request, res: Response) => {
     if (!quote) { res.sendStatus(404); return }
     res.json(quote)
   } catch (err) {
-    logger.error('[quote.getOne]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[quote.getOne]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -244,7 +244,7 @@ export const create = async (req: Request, res: Response) => {
     await quote.populate(populate)
     res.status(201).json(quote)
   } catch (err) {
-    logger.error('[quote.create]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[quote.create]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -288,7 +288,7 @@ export const update = async (req: Request, res: Response) => {
     await quote.populate(populate)
     res.json(quote)
   } catch (err) {
-    logger.error('[quote.update]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[quote.update]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -315,7 +315,7 @@ export const transition = async (req: Request, res: Response) => {
     await quote.populate(populate)
     res.json(quote)
   } catch (err) {
-    logger.error('[quote.transition]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[quote.transition]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -371,7 +371,7 @@ export const convert = async (req: Request, res: Response) => {
     await quote.populate(populate)
     res.status(201).json({ quote, invoice })
   } catch (err) {
-    logger.error('[quote.convert]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[quote.convert]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -424,6 +424,6 @@ export const getQuotePdf = async (req: Request, res: Response) => {
       .set('Content-Disposition', `attachment; filename="quote-${quote.number || quote._id}.pdf"`)
       .send(buffer)
   } catch (err) {
-    logger.error('[quote.getQuotePdf]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[quote.getQuotePdf]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }

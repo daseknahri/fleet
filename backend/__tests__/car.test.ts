@@ -245,7 +245,7 @@ describe('POST /api/create-car', () => {
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (image not found)
     payload.image = 'unknown.jpg'
@@ -253,7 +253,7 @@ describe('POST /api/create-car', () => {
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -451,7 +451,7 @@ describe('PUT /api/update-car', () => {
       .put('/api/update-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (no payload)
     // Wave 2.11 fix — the agency gate refuses an admin call with no
@@ -534,7 +534,7 @@ describe('POST /api/create-car-image', () => {
     res = await request(app)
       .post('/api/create-car-image')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -619,7 +619,7 @@ describe('POST /api/delete-temp-car-image/:image', () => {
     res = await request(app)
       .post('/api/delete-temp-car-image/unknown.jpg')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -646,7 +646,7 @@ describe('GET /api/car/:id/:language', () => {
     // test failure (wrong car id)
     res = await request(app)
       .get(`/api/car/0/${testHelper.LANGUAGE}`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -953,7 +953,7 @@ describe('POST /api/booking-cars/:page/:size', () => {
       .post(`/api/booking-cars/unknown/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -1066,7 +1066,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
     res = await request(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     payload.from = new Date(2027, 0, 1)
 
     // test failure (to missing)
@@ -1074,13 +1074,13 @@ describe('POST /api/frontend-cars/:page/:size', () => {
     res = await request(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     payload.to = new Date(2027, 1, 1)
 
     // test failure (no payload)
     res = await request(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test success (mileage)
     payload.mileage = [bookcarsTypes.Mileage.Unlimited]
@@ -1193,7 +1193,9 @@ describe('GET /api/validate-license-plate/:licensePlate', () => {
       .get(`/api/validate-license-plate/${`LP-${nanoid()}`}`)
       .set(env.X_ACCESS_TOKEN, token)
 
-    expect(res.statusCode).toBe(400)
+    // R13-ROB-06 — a DB failure is a server error now (500), not a
+    // client error; the body is still the generic i18n.t('ERROR').
+    expect(res.statusCode).toBe(500)
     // Catches send the generic i18n.t('ERROR') ('Internal Error: ') —
     // never DB_ERROR or the thrown message — so assert that string.
     expect(res.text).toContain('Internal Error')
@@ -1236,7 +1238,9 @@ describe('GET /api/validate-license-plate/:id/:licensePlate', () => {
       .get(`/api/validate-license-plate/${CAR1_ID}/${`LP-${nanoid()}`}`)
       .set(env.X_ACCESS_TOKEN, token)
 
-    expect(res.statusCode).toBe(400)
+    // R13-ROB-06 — a DB failure is a server error now (500), not a
+    // client error; the body is still the generic i18n.t('ERROR').
+    expect(res.statusCode).toBe(500)
     // Catches send the generic i18n.t('ERROR') ('Internal Error: ') —
     // never DB_ERROR or the thrown message — so assert that string.
     expect(res.text).toContain('Internal Error')

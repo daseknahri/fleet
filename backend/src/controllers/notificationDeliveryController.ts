@@ -64,7 +64,7 @@ export const list = async (req: Request, res: Response) => {
     res.json(rows)
   } catch (err) {
     logger.error('[notificationDelivery.list]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -129,6 +129,6 @@ export const retry = async (req: Request, res: Response) => {
     res.json(updated)
   } catch (err) {
     logger.error('[notificationDelivery.retry]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

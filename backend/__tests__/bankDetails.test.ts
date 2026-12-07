@@ -103,7 +103,9 @@ describe('POST /api/upsert-bank-details', () => {
       .post('/api/upsert-bank-details')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    // R13-ROB-06 — a DB failure is a server error now (500), not a
+    // client error.
+    expect(res.statusCode).toBe(500)
     expect(res.text).toContain('DB failure')
     jest.restoreAllMocks()
   })
@@ -131,7 +133,9 @@ describe('GET /api/bank-details', () => {
     res = await request(app)
       .get('/api/bank-details')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    // R13-ROB-06 — a DB failure is a server error now (500), not a
+    // client error.
+    expect(res.statusCode).toBe(500)
     expect(res.text).toContain('DB failure')
     jest.restoreAllMocks()
   })

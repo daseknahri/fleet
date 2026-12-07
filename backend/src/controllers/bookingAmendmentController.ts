@@ -688,7 +688,7 @@ export const amend = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.amend] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 

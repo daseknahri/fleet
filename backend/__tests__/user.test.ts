@@ -143,12 +143,12 @@ describe('POST /api/sign-up', () => {
     res = await request(app)
       .post('/api/sign-up')
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (no payload)
     res = await request(app)
       .post('/api/sign-up')
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (smtp failed) - R13-ROB-01: the user is kept and the
     // response is 503 (not a 200 claiming success for a deleted account).
@@ -413,7 +413,7 @@ describe('POST /api/create-user', () => {
     res = await request(app)
       .post('/api/create-user')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test success (with avatar)
     payload.avatar = AVATAR1
@@ -610,7 +610,7 @@ describe('GET /api/check-token/:type/:userId/:email/:token', () => {
     // test failure (wrong user id)
     res = await request(app)
       .get(`/api/check-token/${bookcarsTypes.AppType.Frontend}/0/${USER1_EMAIL}/${token}`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -656,7 +656,7 @@ describe('POST /api/activate', () => {
     res = await request(app)
       .post('/api/activate')
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (no payload)
     res = await request(app)
@@ -701,7 +701,7 @@ describe('GET /api/confirm-email/:email/:token', () => {
     // test failure (wrong user id)
     res = await request(app)
       .get(`/api/confirm-email/unknown/${nanoid()}`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -829,7 +829,7 @@ describe('POST /api/resend-link', () => {
       .post('/api/resend-link')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -862,7 +862,7 @@ describe('DELETE /api/delete-tokens/:userId', () => {
     // test failure (wrong user id)
     res = await request(app)
       .delete('/api/delete-tokens/0')
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -1012,25 +1012,26 @@ describe('POST /api/social-sign-in/:type', () => {
     let res = await request(app)
       .post('/api/social-sign-in')
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (facebook)
     payload.socialSignInType = bookcarsTypes.SocialSignInType.Facebook
     res = await request(app)
       .post('/api/social-sign-in')
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (apple)
     payload.socialSignInType = bookcarsTypes.SocialSignInType.Apple
     res = await request(app)
       .post('/api/social-sign-in')
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await jest.isolateModulesAsync(async () => {
       jest.unstable_mockModule('axios', () => ({
         default: {
+          create: jest.fn(() => ({ get: jest.fn(), post: jest.fn() })),
           get: jest.fn(() => Promise.resolve({ data: { success: true } })),
         },
       }))
@@ -1082,14 +1083,14 @@ describe('POST /api/social-sign-in/:type', () => {
     res = await request(app)
       .post('/api/social-sign-in')
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (email not valid)
     payload.email = 'not-valid-email'
     res = await request(app)
       .post('/api/social-sign-in')
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     payload.email = USER1_EMAIL
 
     // test failure (no socialSignInType)
@@ -1097,7 +1098,7 @@ describe('POST /api/social-sign-in/:type', () => {
     res = await request(app)
       .post('/api/social-sign-in')
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     payload.socialSignInType = bookcarsTypes.SocialSignInType.Google
 
     // test failure (no accessToken)
@@ -1105,7 +1106,7 @@ describe('POST /api/social-sign-in/:type', () => {
     res = await request(app)
       .post('/api/social-sign-in')
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     payload.accessToken = testHelper.GetRandromObjectIdAsString()
 
     // test failure (no payload)
@@ -1117,6 +1118,7 @@ describe('POST /api/social-sign-in/:type', () => {
     await jest.isolateModulesAsync(async () => {
       jest.unstable_mockModule('axios', () => ({
         default: {
+          create: jest.fn(() => ({ get: jest.fn(), post: jest.fn() })),
           get: jest.fn(() => Promise.resolve({ data: { success: true } })),
         },
       }))
@@ -1194,7 +1196,7 @@ describe('POST /api/create-push-token/:userId/:token', () => {
     res = await request(app)
       .post(`/api/create-push-token/0/${pushToken}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -1221,7 +1223,7 @@ describe('GET /api/push-token/:userId', () => {
     res = await request(app)
       .get('/api/push-token/0')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -1245,7 +1247,7 @@ describe('POST /api/delete-push-token/:userId', () => {
     res = await request(app)
       .post('/api/delete-push-token/0')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -1472,7 +1474,7 @@ describe('POST /api/update-language', () => {
       .post('/api/update-language')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -1499,7 +1501,7 @@ describe('GET /api/user/:id', () => {
     res = await request(app)
       .get('/api/user/0')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -1525,7 +1527,7 @@ describe('POST /api/create-avatar', () => {
     res = await request(app)
       .post('/api/create-avatar')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -1669,7 +1671,7 @@ describe('POST /api/delete-temp-avatar/:avatar', () => {
     res = await request(app)
       .post('/api/delete-temp-avatar/unknown.jpg')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -1749,7 +1751,7 @@ describe('POST /api/change-password', () => {
       .post('/api/change-password')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -1937,7 +1939,7 @@ describe('POST /api/users/:page/:size', () => {
       .post(`/api/users/unknown/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -1985,7 +1987,7 @@ describe('POST /api/create-license', () => {
     // test failure (file not sent)
     res = await request(app)
       .post('/api/create-license')
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (filename not valid)
     const invalidContract = path.join(env.CDN_TEMP_LICENSES, `${nanoid()}`)
@@ -1993,7 +1995,7 @@ describe('POST /api/create-license', () => {
     res = await request(app)
       .post('/api/create-license')
       .attach('file', invalidContract)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     await asyncFs.unlink(invalidContract)
   })
 })
@@ -2457,6 +2459,7 @@ describe('POST /api/verify-recaptcha/:token/:ip', () => {
     const mockSiteVerify = (data: unknown) => {
       jest.unstable_mockModule('axios', () => ({
         default: {
+          create: jest.fn(() => ({ get: jest.fn(), post: jest.fn() })),
           post: jest.fn(() => Promise.resolve({ data })),
         },
       }))
@@ -2465,6 +2468,7 @@ describe('POST /api/verify-recaptcha/:token/:ip', () => {
     const mockSiteVerifyError = () => {
       jest.unstable_mockModule('axios', () => ({
         default: {
+          create: jest.fn(() => ({ get: jest.fn(), post: jest.fn() })),
           post: jest.fn(() => Promise.reject(new Error('mock error'))),
         },
       }))
@@ -2536,6 +2540,7 @@ describe('POST /api/send-email', () => {
     const mockSiteVerify = (data: unknown) => {
       jest.unstable_mockModule('axios', () => ({
         default: {
+          create: jest.fn(() => ({ get: jest.fn(), post: jest.fn() })),
           post: jest.fn(() => Promise.resolve({ data })),
         },
       }))
@@ -2568,7 +2573,7 @@ describe('POST /api/send-email', () => {
     let res = await request(app)
       .post('/api/send-email')
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (Not allowed by CORS)
     res = await request(app)
@@ -2602,6 +2607,7 @@ describe('POST /api/send-email', () => {
       const mockSiteVerify = (data: unknown) => {
         jest.unstable_mockModule('axios', () => ({
           default: {
+            create: jest.fn(() => ({ get: jest.fn(), post: jest.fn() })),
             post: jest.fn(() => Promise.resolve({ data })),
           },
         }))
@@ -2610,6 +2616,7 @@ describe('POST /api/send-email', () => {
       const mockSiteVerifyError = () => {
         jest.unstable_mockModule('axios', () => ({
           default: {
+            create: jest.fn(() => ({ get: jest.fn(), post: jest.fn() })),
             post: jest.fn(() => Promise.reject(new Error('mock error'))),
           },
         }))
@@ -2675,6 +2682,7 @@ describe('POST /api/send-email', () => {
     }))
     jest.unstable_mockModule('axios', () => ({
       default: {
+        create: jest.fn(() => ({ get: jest.fn(), post: jest.fn() })),
         post: jest.fn(() => Promise.resolve({ data: { success: true, action: 'submit', score: 0.9 } })),
       },
     }))

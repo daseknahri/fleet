@@ -132,8 +132,8 @@ export const upsert = async (req: Request, res: Response) => {
 
     res.json(bankDetails)
   } catch (err) {
-    logger.error(`[bankDetails.upsert] ${i18n.t('ERROR')} ${JSON.stringify(body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[bankDetails.upsert] ${i18n.t('ERROR')}`, { body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -156,6 +156,6 @@ export const get = async (req: Request, res: Response) => {
     res.json(bankDetails)
   } catch (err) {
     logger.error(`[bankDetails.get] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

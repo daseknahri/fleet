@@ -1,4 +1,4 @@
-import axios from 'axios'
+import { providerHttp } from '../utils/httpClient'
 import * as env from '../config/env.config'
 import { formatProviderAmount } from '../utils/paymentAmount'
 
@@ -7,7 +7,7 @@ const PAYPAL_API = env.PAYPAL_SANDBOX
   : 'https://api-m.paypal.com' // PayPal production host (for production) https://developer.paypal.com/api/rest/production/
 
 export const getToken = async () => {
-  const res = await axios.post(
+  const res = await providerHttp.post(
     `${PAYPAL_API}/v1/oauth2/token`,
     { grant_type: 'client_credentials' },
     {
@@ -34,7 +34,7 @@ export const createOrder = async (
 ) => {
   const price = formatProviderAmount(amount, currency)
   const token = await getToken()
-  const res = await axios.post(
+  const res = await providerHttp.post(
     `${PAYPAL_API}/v2/checkout/orders`,
     {
       intent: 'CAPTURE',
@@ -95,7 +95,7 @@ export const createOrder = async (
 
 export const getOrder = async (orderId: string) => {
   const token = await getToken()
-  const res = await axios.get(
+  const res = await providerHttp.get(
     `${PAYPAL_API}/v2/checkout/orders/${orderId}`,
     {
       headers: {
@@ -112,7 +112,7 @@ export const getOrder = async (orderId: string) => {
 // partial reversal); omitted refunds the remaining balance, as before.
 export const refundCapture = async (captureId: string, requestId: string, amount?: { value: string, currency_code: string }) => {
   const token = await getToken()
-  await axios.post(
+  await providerHttp.post(
     `${PAYPAL_API}/v2/payments/captures/${encodeURIComponent(captureId)}/refund`,
     amount ? { amount } : {},
     {

@@ -1,3 +1,4 @@
+import './monitoring/instrument' // R13-ROB-05 — must precede every other import; instrument.ts itself imports dotenv/config first. Defence in depth alongside the `--import` preload in backend/Dockerfile:13.
 import 'dotenv/config'
 import process from 'node:process'
 import fs from 'node:fs/promises'

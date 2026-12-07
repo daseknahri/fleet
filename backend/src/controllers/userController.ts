@@ -210,7 +210,7 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
       return
     }
     logger.error(`[user.signup] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
     return
   }
 
@@ -693,7 +693,7 @@ export const create = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.create] ${i18n.t('ERROR')} ${JSON.stringify(body)}`, err)
+    logger.error(`[user.create] ${i18n.t('ERROR')}`, { body, err })
     // F5b (W2-16): a duplicate email is a 409 naming the problem, not
     // the generic 400. The self-sign-up path keeps its silent 200
     // (anti-enumeration) and is untouched.
@@ -701,7 +701,7 @@ export const create = async (req: Request, res: Response) => {
       res.status(409).send('Email already registered')
       return
     }
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -753,7 +753,7 @@ export const checkToken = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[user.checkToken] ${i18n.t('ERROR')} ${JSON.stringify(req.params)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -800,7 +800,7 @@ export const deleteTokens = async (req: Request, res: Response) => {
     res.sendStatus(400)
   } catch (err) {
     logger.error(`[user.deleteTokens] ${i18n.t('ERROR')} ${userId}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -919,7 +919,7 @@ export const activate = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[user.activate] ${i18n.t('ERROR')} ${userId}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1112,7 +1112,7 @@ export const signin = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[user.signin] ${i18n.t('ERROR')} ${emailFromBody}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1236,7 +1236,7 @@ export const socialSignin = async (req: Request, res: Response) => {
       .send(loggedUser)
   } catch (err) {
     logger.error(`[user.socialSignin] ${i18n.t('ERROR')} ${emailFromBody}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1321,7 +1321,7 @@ export const getPushToken = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[user.pushToken] ${i18n.t('ERROR')} ${userId}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1368,7 +1368,7 @@ export const createPushToken = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[user.createPushToken] ${i18n.t('ERROR')} ${userId}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1399,7 +1399,7 @@ export const deletePushToken = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[user.deletePushToken] ${i18n.t('ERROR')} ${userId}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1490,7 +1490,7 @@ export const confirmEmail = async (req: Request, res: Response) => {
     res.status(200).send(getStatusMessage(user.language, i18n.t('ACCOUNT_ACTIVATION_SUCCESS')))
   } catch (err) {
     logger.error(`[user.confirmEmail] ${i18n.t('ERROR')} ${JSON.stringify(req.params)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1563,7 +1563,7 @@ export const resendLink = async (req: Request, res: Response) => {
       .send(getStatusMessage(user.language, i18n.t('ACCOUNT_ACTIVATION_EMAIL_SENT_PART_1') + user.email + i18n.t('ACCOUNT_ACTIVATION_EMAIL_SENT_PART_2')))
   } catch (err) {
     logger.error(`[user.resendLink] ${i18n.t('ERROR')} ${email}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1753,8 +1753,8 @@ export const update = async (req: Request, res: Response) => {
     await user.save()
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.update] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[user.update] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1836,8 +1836,8 @@ export const updateEmailNotifications = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.updateEmailNotifications] ${i18n.t('ERROR')} ${JSON.stringify(body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[user.updateEmailNotifications] ${i18n.t('ERROR')}`, { body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1897,8 +1897,8 @@ export const updateLanguage = async (req: Request, res: Response) => {
     await user.save()
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.updateLanguage] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[user.updateLanguage] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2041,7 +2041,7 @@ export const getUser = async (req: Request, res: Response) => {
     res.json(user)
   } catch (err) {
     logger.error(`[user.getUser] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2079,7 +2079,7 @@ export const createAvatar = async (req: Request, res: Response) => {
     res.json(filename)
   } catch (err) {
     logger.error(`[user.createAvatar] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2158,7 +2158,7 @@ export const updateAvatar = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[user.updateAvatar] ${i18n.t('ERROR')} ${userId}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2213,7 +2213,7 @@ export const deleteAvatar = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[user.deleteAvatar] ${i18n.t('ERROR')} ${userId}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2261,7 +2261,7 @@ export const deleteTempAvatar = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[user.deleteTempAvatar] ${i18n.t('ERROR')} ${avatar}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2358,7 +2358,7 @@ export const changePassword = async (req: Request, res: Response) => {
     return await _changePassword()
   } catch (err) {
     logger.error(`[user.changePassword] ${i18n.t('ERROR')} ${_id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2420,7 +2420,7 @@ export const checkPassword = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[user.checkPassword] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2629,7 +2629,7 @@ export const getUsers = async (req: Request, res: Response) => {
     res.json(users)
   } catch (err) {
     logger.error(`[user.getUsers] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2855,8 +2855,8 @@ export const deleteUsers = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.delete] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[user.delete] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2978,7 +2978,7 @@ export const sendEmail = async (req: Request, res: Response) => {
     const loggedBody = { ...req.body }
     delete loggedBody.recaptchaToken
     logger.error(`[user.sendEmail] ${JSON.stringify(loggedBody)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3019,7 +3019,7 @@ export const hasPassword = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[user.hasPassword] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3059,7 +3059,7 @@ export const createLicense = async (req: Request, res: Response) => {
     res.json(filename)
   } catch (err) {
     logger.error(`[user.createLicense] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3142,7 +3142,7 @@ export const updateLicense = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[user.updateLicense] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3199,7 +3199,7 @@ export const deleteLicense = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[user.deleteLicense] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3244,7 +3244,7 @@ export const deleteTempLicense = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[user.deleteTempLicense] ${i18n.t('ERROR')} ${file}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3343,7 +3343,7 @@ export const uploadClientDocument = async (req: Request, res: Response) => {
     res.json(document)
   } catch (err) {
     logger.error(`[user.uploadClientDocument] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3392,7 +3392,7 @@ export const deleteClientDocument = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[user.deleteClientDocument] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3452,7 +3452,7 @@ export const verifyClientDocument = async (req: Request, res: Response) => {
     res.json(target)
   } catch (err) {
     logger.error(`[user.verifyClientDocument] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3509,7 +3509,7 @@ export const getClientBalance = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[user.getClientBalance] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3587,8 +3587,8 @@ export const trashUsers = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.trashUsers] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[user.trashUsers] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3657,8 +3657,8 @@ export const restoreUsers = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.restoreUsers] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[user.restoreUsers] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3765,7 +3765,7 @@ export const getTrashedUsers = async (req: Request, res: Response) => {
     res.json(users)
   } catch (err) {
     logger.error(`[user.getTrashedUsers] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3819,6 +3819,6 @@ export const getUserTrashWarning = async (req: Request, res: Response) => {
     res.json(warning)
   } catch (err) {
     logger.error(`[user.getUserTrashWarning] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

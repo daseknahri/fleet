@@ -41,7 +41,7 @@ export const getSettings = async (req: Request, res: Response) => {
     res.json(settings)
   } catch (err) {
     logger.error(`[setting.getSettings] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -66,7 +66,7 @@ export const getConnections = async (req: Request, res: Response) => {
     } satisfies bookcarsTypes.SettingsConnections)
   } catch (err) {
     logger.error(`[setting.getConnections] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -134,6 +134,6 @@ export const updateSettings = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[setting.updateSettings] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

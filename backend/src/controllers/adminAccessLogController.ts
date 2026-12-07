@@ -60,6 +60,6 @@ export const list = async (req: Request, res: Response) => {
     res.json(pagedResponse(rows, total, parsed.pagination))
   } catch (err) {
     logger.error(`[adminAccessLog.list] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

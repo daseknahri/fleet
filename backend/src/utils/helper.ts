@@ -235,14 +235,64 @@ export const formatPayPalPrice = (price: number) => (Math.floor(price * 100) / 1
 export const delay = (ms: number) => new Promise((res) => setTimeout(res, ms))
 
 /**
- * Safe stringify object.
+ * R13-ROB-04 — keys whose values must never reach a log line or a
+ * Sentry event. Matched case-insensitively against the key name;
+ * `email`/`phone`/`address` are PII, the rest are credentials or
+ * payment identifiers (IBAN, SWIFT/BIC, card data). Add a key here
+ * — never at a call site — when a new sensitive field appears.
+ */
+const REDACTED_VALUE = '[REDACTED]'
+const SENSITIVE_KEY = /password|token|secret|iban|swift|bic|accountNumber|cardNumber|cvv|email|phone|address/i
+const MAX_REDACT_DEPTH = 5
+const MAX_STRINGIFIED_LENGTH = 10000
+
+/**
+ * Deep-redacts a value for logging: any object key matching
+ * SENSITIVE_KEY (case-insensitive) becomes '[REDACTED]', nested
+ * objects and arrays included. Depth is capped at 5 (deeper values
+ * become '[DEPTH LIMIT]') so a circular or giant body cannot blow
+ * up the log line — the cap also bounds circular structures.
  *
- * @param {*} obj 
- * @returns {string} 
+ * @param {*} value
+ * @param {number} depth
+ * @returns {*}
+ */
+export const redactForLog = (value: any, depth = 0): any => {
+  if (depth > MAX_REDACT_DEPTH) {
+    return '[DEPTH LIMIT]'
+  }
+  if (value instanceof Date) {
+    return value
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactForLog(item, depth + 1))
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = SENSITIVE_KEY.test(key) ? REDACTED_VALUE : redactForLog(val, depth + 1)
+    }
+    return out
+  }
+  return value
+}
+
+/**
+ * Safe stringify object — redacted (R13-ROB-04). The redacted form
+ * is what is stringified, so error logs and Sentry extras can never
+ * carry an IBAN, SWIFT, email, phone, password, token or secret.
+ * Truncated at 10,000 chars so a giant body cannot blow up the log
+ * line. Circular input falls back to the existing marker string.
+ *
+ * @param {*} obj
+ * @returns {string}
  */
 export const safeStringify = (obj: any) => {
   try {
-    return JSON.stringify(obj)
+    const str = JSON.stringify(redactForLog(obj))
+    return str.length > MAX_STRINGIFIED_LENGTH
+      ? `${str.slice(0, MAX_STRINGIFIED_LENGTH)}…[TRUNCATED]`
+      : str
   } catch {
     return '[Unserializable object]'
   }

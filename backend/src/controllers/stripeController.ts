@@ -589,7 +589,7 @@ export const checkCheckoutSession = async (req: Request, res: Response) => {
         return
       }
     }
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
