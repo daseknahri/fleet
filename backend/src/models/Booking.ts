@@ -489,6 +489,17 @@ const bookingSchema = new Schema<env.Booking>(
     // re-issued.
     reconciliationStatus: { type: String, enum: ['held', 'refund-failed', 'provider-error', 'refunded'] },
     holdDetail: { type: String },
+    // R13-PAY-03 — Stripe dispute state for this booking. Set by the
+    // webhook on charge.dispute.created ('open'), cleared when the
+    // dispute is won, and 'lost' once the ledger leg is reversed.
+    // While 'open', handover refuses 409 DISPUTE_OPEN and
+    // refreshBookingPaymentStatus treats the booking as unpaid (the
+    // money is clawed back at Stripe even though the ledger leg is
+    // still Posted until the dispute closes). No index; legacy rows
+    // read as unset (no dispute).
+    disputeStatus: { type: String, enum: ['open', 'won', 'lost'] },
+    disputeReason: { type: String },
+    disputeAt: { type: Date },
   },
   {
     timestamps: true,

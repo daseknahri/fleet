@@ -3238,3 +3238,180 @@ describe('R8-41 — expired pay-later hold exit voids its Draft invoice and stam
     expect(guestAfter?.expireAt).not.toBeNull()
   })
 })
+
+describe('R13-PAY-03 — Stripe disputes and refunds reach the booking', () => {
+  // A PaidInFull booking whose rent + deposit legs were paid through
+  // Stripe (providerReference = the PaymentIntent id, as the checkout
+  // / pay-balance legs store it).
+  const makePaidFixture = async (label: string) => {
+    const fixture = await makeFixture(label, bookcarsTypes.CheckoutPaymentMode.Full,
+      { rentalTotal: 1250, depositAmount: 250, amountDueNow: 1500 })
+    await Booking.updateOne({ _id: fixture.booking._id }, { status: bookcarsTypes.BookingStatus.Deposit })
+    const rent = await ledger.postRentalPayment({
+      bookingId: fixture.booking._id.toString(), date: new Date(), amount: 1250, currency: 'MAD',
+      method: bookcarsTypes.RentalPaymentMethod.Card,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+      source: bookcarsTypes.RentalPaymentSource.Stripe,
+      providerReference: `pi_r13pay03_${label}_rent`,
+    })
+    const deposit = await ledger.postRentalPayment({
+      bookingId: fixture.booking._id.toString(), date: new Date(), amount: 250, currency: 'MAD',
+      method: bookcarsTypes.RentalPaymentMethod.Card,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+      source: bookcarsTypes.RentalPaymentSource.Stripe,
+      providerReference: `pi_r13pay03_${label}_dep`,
+    })
+    await Booking.updateOne(
+      { _id: fixture.booking._id },
+      { status: bookcarsTypes.BookingStatus.PaidInFull, lifecycle: bookcarsTypes.ContractLifecycle.Confirmed },
+    )
+    return { ...fixture, rent, deposit }
+  }
+
+  const mockCharge = (chargeId: string, intentId: string, amountMinor: number, amountRefundedMinor = 0, refunded = false) => {
+    stripeChargeRetrieve.mockResolvedValue({
+      id: chargeId, payment_intent: intentId, amount: amountMinor,
+      amount_refunded: amountRefundedMinor, refunded, currency: 'mad',
+    })
+    stripeIntentRetrieve.mockResolvedValue({
+      id: intentId, latest_charge: chargeId,
+      metadata: { bookingId: '' },
+      currency: 'MAD', amount: amountMinor,
+    })
+  }
+
+  const disputeEvent = (disputeId: string, chargeId: string, status: string, amountMinor: number) => ({
+    id: disputeId, charge: chargeId, amount: amountMinor, currency: 'mad',
+    reason: 'fraudulent', status,
+  })
+
+  it('charge.dispute.created flags the booking, reopens the payment status and notifies staff', async () => {
+    const fixture = await makePaidFixture('dispute-created')
+    const intentId = 'pi_r13pay03_dispute-created_rent'
+    mockCharge('ch_r13pay03_created', intentId, 150000)
+    stripeIntentRetrieve.mockResolvedValue({
+      id: intentId, latest_charge: 'ch_r13pay03_created',
+      metadata: { bookingId: fixture.booking._id.toString() },
+      currency: 'MAD', amount: 150000,
+    })
+
+    const res = await postWebhookEvent('charge.dispute.created', disputeEvent('dp_r13pay03_created', 'ch_r13pay03_created', 'needs_response', 150000))
+    expect(res.status).toBe(200)
+
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.disputeStatus).toBe('open')
+    expect(booking?.disputeReason).toBe('fraudulent')
+    expect(booking?.disputeAt).toBeTruthy()
+    // The payment status reopens: PaidInFull -> Deposit, unpaid flag.
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Deposit)
+    expect(booking?.isPayedInFull).toBe(false)
+    // Staff are notified in-app + by email.
+    const notes = await Notification.find({ booking: fixture.booking._id }).lean()
+    expect(notes).toHaveLength(1)
+    expect(notes[0].message).toContain('chargeback')
+    expect(notes[0].message).toContain('was opened')
+    expect(mailSendMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('charge.dispute.closed lost reverses the ledger leg once; a redelivery is a no-op', async () => {
+    const fixture = await makePaidFixture('dispute-lost')
+    const intentId = 'pi_r13pay03_dispute-lost_rent'
+    mockCharge('ch_r13pay03_lost', intentId, 150000)
+    stripeIntentRetrieve.mockResolvedValue({
+      id: intentId, latest_charge: 'ch_r13pay03_lost',
+      metadata: { bookingId: fixture.booking._id.toString() },
+      currency: 'MAD', amount: 150000,
+    })
+    await postWebhookEvent('charge.dispute.created', disputeEvent('dp_r13pay03_lost', 'ch_r13pay03_lost', 'needs_response', 150000))
+
+    const closed = await postWebhookEvent('charge.dispute.closed', disputeEvent('dp_r13pay03_lost', 'ch_r13pay03_lost', 'lost', 150000))
+    expect(closed.status).toBe(200)
+
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.disputeStatus).toBe('lost')
+    const rentLegs = await RentalPayment.find({ booking: fixture.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Rent }).lean()
+    const original = rentLegs.find((row) => String(row._id) === String(fixture.rent._id))
+    expect(original?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
+    const reversals = rentLegs.filter((row) => row.reversedFrom?.toString() === String(fixture.rent._id))
+    expect(reversals).toHaveLength(1)
+    expect(reversals[0].idempotencyKey).toBe('dispute/refund:ch_r13pay03_lost')
+    expect(reversals[0].refundProviderReference).toBe('dispute:dp_r13pay03_lost')
+    // No provider refund was attempted: the money was already clawed
+    // back by the dispute.
+    expect(stripeRefundCreate).not.toHaveBeenCalled()
+
+    // Redelivery: still exactly one reversal.
+    const redelivered = await postWebhookEvent('charge.dispute.closed', disputeEvent('dp_r13pay03_lost', 'ch_r13pay03_lost', 'lost', 150000))
+    expect(redelivered.status).toBe(200)
+    const afterRedelivery = await RentalPayment.find({ booking: fixture.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Rent }).lean()
+    expect(afterRedelivery.filter((row) => row.reversedFrom?.toString() === String(fixture.rent._id))).toHaveLength(1)
+  })
+
+  it('charge.dispute.closed won clears the flag and refreshes back to Paid', async () => {
+    const fixture = await makePaidFixture('dispute-won')
+    const intentId = 'pi_r13pay03_dispute-won_rent'
+    mockCharge('ch_r13pay03_won', intentId, 150000)
+    stripeIntentRetrieve.mockResolvedValue({
+      id: intentId, latest_charge: 'ch_r13pay03_won',
+      metadata: { bookingId: fixture.booking._id.toString() },
+      currency: 'MAD', amount: 150000,
+    })
+    await postWebhookEvent('charge.dispute.created', disputeEvent('dp_r13pay03_won', 'ch_r13pay03_won', 'needs_response', 150000))
+    expect((await Booking.findById(fixture.booking._id).lean())?.status).toBe(bookcarsTypes.BookingStatus.Deposit)
+
+    const closed = await postWebhookEvent('charge.dispute.closed', disputeEvent('dp_r13pay03_won', 'ch_r13pay03_won', 'won', 150000))
+    expect(closed.status).toBe(200)
+
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.disputeStatus).toBe('won')
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.PaidInFull)
+    expect(booking?.isPayedInFull).toBe(true)
+    const rentLegs = await RentalPayment.find({ booking: fixture.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Rent }).lean()
+    expect(rentLegs.find((row) => String(row._id) === String(fixture.rent._id))?.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+  })
+
+  it('charge.refunded reverses a still-Posted leg without a second provider refund; a redelivery is a no-op', async () => {
+    const fixture = await makePaidFixture('charge-refunded')
+    const intentId = 'pi_r13pay03_charge-refunded_rent'
+    mockCharge('ch_r13pay03_refunded', intentId, 125000, 125000, true)
+    stripeIntentRetrieve.mockResolvedValue({
+      id: intentId, latest_charge: 'ch_r13pay03_refunded',
+      metadata: { bookingId: fixture.booking._id.toString() },
+      currency: 'MAD', amount: 125000,
+    })
+
+    const res = await postWebhookEvent('charge.refunded', {
+      id: 'ch_r13pay03_refunded', payment_intent: intentId, amount: 125000,
+      amount_refunded: 125000, refunded: true, currency: 'mad',
+    })
+    expect(res.status).toBe(200)
+
+    const rentLegs = await RentalPayment.find({ booking: fixture.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Rent }).lean()
+    expect(rentLegs.find((row) => String(row._id) === String(fixture.rent._id))?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
+    const reversals = rentLegs.filter((row) => row.reversedFrom?.toString() === String(fixture.rent._id))
+    expect(reversals).toHaveLength(1)
+    expect(reversals[0].idempotencyKey).toBe('charge-refund:ch_r13pay03_refunded')
+    // The refund already happened at Stripe: no second refund call.
+    expect(stripeRefundCreate).not.toHaveBeenCalled()
+
+    const redelivered = await postWebhookEvent('charge.refunded', {
+      id: 'ch_r13pay03_refunded', payment_intent: intentId, amount: 125000,
+      amount_refunded: 125000, refunded: true, currency: 'mad',
+    })
+    expect(redelivered.status).toBe(200)
+    const afterRedelivery = await RentalPayment.find({ booking: fixture.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Rent }).lean()
+    expect(afterRedelivery.filter((row) => row.reversedFrom?.toString() === String(fixture.rent._id))).toHaveLength(1)
+  })
+
+  it('a dispute on a non-GA charge acks 200 and touches nothing', async () => {
+    mockCharge('ch_r13pay03_orphan', 'pi_r13pay03_orphan', 10000)
+    stripeIntentRetrieve.mockResolvedValue({
+      id: 'pi_r13pay03_orphan', latest_charge: 'ch_r13pay03_orphan',
+      metadata: {},
+      currency: 'MAD', amount: 10000,
+    })
+    const res = await postWebhookEvent('charge.dispute.created', disputeEvent('dp_r13pay03_orphan', 'ch_r13pay03_orphan', 'needs_response', 10000))
+    expect(res.status).toBe(200)
+    expect(mailSendMock).not.toHaveBeenCalled()
+  })
+})

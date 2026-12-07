@@ -29,6 +29,23 @@ export const normalizeLedgerAmount = (amount: number, currency: string) => {
   return toMinorUnits(amount, currency) / (10 ** exponent)
 }
 
+// R3-12 (moved here from rentalPaymentController, R13-DATA-02) — true
+// when err is a duplicate-key error from the idempotencyKey unique
+// index (a concurrent post whose save collided after the winner's
+// row landed). Mirrors carController's isDuplicatePlateError. The
+// predicate is shared by the ledger's own E11000 rescues and by the
+// rental-payment controller's create catch.
+export const isDuplicateKeyError = (err: unknown): boolean => {
+  if (typeof err !== 'object' || err === null || !('code' in err)) {
+    return false
+  }
+  const { code, keyPattern } = err as { code?: number, keyPattern?: Record<string, unknown> }
+  if (code !== 11000) {
+    return false
+  }
+  return !keyPattern || 'idempotencyKey' in keyPattern
+}
+
 export const remainingLedgerBalance = (contractTotal: number, recordedTotal: number, currency: string) => {
   const exponent = currencyExponent(currency)
   return (toMinorUnits(contractTotal, currency) - toMinorUnits(recordedTotal, currency)) / (10 ** exponent)
@@ -646,6 +663,70 @@ const linkReversalBankMovement = async (
   return movement
 }
 
+// R11-N11 / R8-23 / R13-DATA-02 — the replay identity check, shared
+// by the findOne branch and the E11000 rescue in postWithinSession:
+// the same key + the same payload (booking, currency, amount,
+// purpose, direction, method, source, calendar day — matched below)
+// is a replay of the original row; anything else under the same key
+// is a conflicting write (409 DUPLICATE_IDEMPOTENCY_KEY). Defaults
+// match the insert below (Credit / Manual). The date is compared by
+// CALENDAR DAY, not by millisecond: the established replay test
+// (cancelRefundWorkflow, M4) and any real client re-mint `new Date()`
+// on the retry, so an exact timestamp would 409 a legitimate replay;
+// a payment's date is a business day, and a replay dated a different
+// day is a different payment. R7-23 on the cash side keeps its exact
+// comparison — its replay tests send a fixed date.
+export const isReplayOf = (
+  existing: env.RentalPayment,
+  input: PostRentalPaymentInput,
+  bookingId: mongoose.Types.ObjectId,
+  currency: string,
+  amount: number,
+  purpose: bookcarsTypes.RentalPaymentPurpose,
+): boolean => {
+  const existingPurpose = existing.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
+  const existingAmount = normalizeLedgerAmount(existing.amount, existing.currency || currency)
+  const existingDirection = existing.direction || bookcarsTypes.RentalPaymentDirection.Credit
+  const existingSource = existing.source || bookcarsTypes.RentalPaymentSource.Manual
+  const replayDirection = input.direction || bookcarsTypes.RentalPaymentDirection.Credit
+  const replaySource = input.source || bookcarsTypes.RentalPaymentSource.Manual
+  const sameDay = (a: Date, b: Date) => a.getUTCFullYear() === b.getUTCFullYear()
+    && a.getUTCMonth() === b.getUTCMonth() && a.getUTCDate() === b.getUTCDate()
+  return existing.booking.toString() === bookingId.toString()
+    && existing.currency === currency
+    && existingAmount === amount
+    && existingPurpose === purpose
+    && existingDirection === replayDirection
+    && existing.method === input.method
+    && existingSource === replaySource
+    && sameDay(new Date(existing.date), new Date(input.date))
+}
+
+// F6 / W3 C-7 — a replayed posting also repairs its drawer link: a
+// cash payment posted while no session was open links now that one
+// is. Best-effort, as below. (Wave 2.6: same repair for a
+// bank-transfer payment into the open Bank session.)
+// GA5 - a replayed posting also repairs its invoice link.
+// R7-04 — inside the transaction: pass the session so the recompute
+// reads the uncommitted payment instead of 0.
+const repairReplayLinks = async (existing: env.RentalPayment, session?: mongoose.ClientSession): Promise<void> => {
+  try {
+    await linkLedgerCashPayment(existing, session)
+  } catch (err) {
+    logger.error(`[ledger.postWithinSession] Cash payment ${existing._id.toString()} replayed but could not be linked to a cash session`, err)
+  }
+  try {
+    await linkLedgerBankPayment(existing, session)
+  } catch (err) {
+    logger.error(`[ledger.postWithinSession] Bank payment ${existing._id.toString()} replayed but could not be linked to a bank session`, err)
+  }
+  try {
+    await linkPostedRentPaymentToInvoice(existing, session)
+  } catch (err) {
+    logger.error(`[ledger.postWithinSession] Rent payment ${existing._id.toString()} replayed but could not be linked to the invoice`, err)
+  }
+}
+
 const postWithinSession = async (input: PostRentalPaymentInput, session?: mongoose.ClientSession) => {
   const bookingId = new mongoose.Types.ObjectId(input.bookingId)
   const bookingQuery = Booking.findOne({ _id: bookingId, ...(input.supplierId ? { supplier: input.supplierId } : {}) })
@@ -687,63 +768,14 @@ existingQuery.session(session)
       // R11-N11 — an identical replay is the INTENDED idempotent
       // behaviour, not a duplicate: the same key + the same payload
       // (booking, currency, amount, purpose, direction, method,
-      // source, calendar day — matched below) returns the original
-      // payment with 201, so a client retry after a dropped response
-      // never double-posts. A MUTATED retry under the same key throws
-      // DUPLICATE_IDEMPOTENCY_KEY below and answers 409.
-      const existingPurpose = existing.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
-      const existingAmount = normalizeLedgerAmount(existing.amount, existing.currency || currency)
-      // R8-23 — mirror R7-23 (cash createMovement) in the replay
-      // branch: direction, method, source and date are part of the
-      // posted row's identity, not just booking/currency/amount/
-      // purpose. A mutated retry under the same key is a conflicting
-      // write (409), not a replay of a row that is not what was
-      // asked for. Defaults match the insert below (Credit / Manual).
-      // The date is compared by CALENDAR DAY, not by millisecond:
-      // the established replay test (cancelRefundWorkflow, M4) and
-      // any real client re-mint `new Date()` on the retry, so an
-      // exact timestamp would 409 a legitimate replay; a payment's
-      // date is a business day, and a replay dated a different day
-      // is a different payment. R7-23 on the cash side keeps its
-      // exact comparison — its replay tests send a fixed date.
-      const existingDirection = existing.direction || bookcarsTypes.RentalPaymentDirection.Credit
-      const existingSource = existing.source || bookcarsTypes.RentalPaymentSource.Manual
-      const replayDirection = input.direction || bookcarsTypes.RentalPaymentDirection.Credit
-      const replaySource = input.source || bookcarsTypes.RentalPaymentSource.Manual
-      const sameDay = (a: Date, b: Date) => a.getUTCFullYear() === b.getUTCFullYear()
-        && a.getUTCMonth() === b.getUTCMonth() && a.getUTCDate() === b.getUTCDate()
-      if (existing.booking.toString() !== bookingId.toString()
-        || existing.currency !== currency
-        || existingAmount !== amount
-        || existingPurpose !== purpose
-        || existingDirection !== replayDirection
-        || existing.method !== input.method
-        || existingSource !== replaySource
-        || !sameDay(new Date(existing.date), new Date(input.date))) {
+      // source, calendar day — matched in isReplayOf) returns the
+      // original payment with 201, so a client retry after a dropped
+      // response never double-posts. A MUTATED retry under the same
+      // key throws DUPLICATE_IDEMPOTENCY_KEY below and answers 409.
+      if (!isReplayOf(existing, input, bookingId, currency, amount, purpose)) {
         throw new LedgerError('DUPLICATE_IDEMPOTENCY_KEY', 'Idempotency key is already used for another payment')
       }
-      // F6 / W3 C-7 — a replayed posting also repairs its drawer link:
-      // a cash payment posted while no session was open links now that
-      // one is. Best-effort, as above. (Wave 2.6: same repair for a
-      // bank-transfer payment into the open Bank session.)
-      try {
-        await linkLedgerCashPayment(existing, session)
-      } catch (err) {
-        logger.error(`[ledger.postWithinSession] Cash payment ${existing._id.toString()} replayed but could not be linked to a cash session`, err)
-      }
-      try {
-        await linkLedgerBankPayment(existing, session)
-      } catch (err) {
-        logger.error(`[ledger.postWithinSession] Bank payment ${existing._id.toString()} replayed but could not be linked to a bank session`, err)
-      }
-      // GA5 - a replayed posting also repairs its invoice link.
-      // R7-04 — inside the transaction: pass the session so the
-      // recompute reads the uncommitted payment instead of 0.
-      try {
-        await linkPostedRentPaymentToInvoice(existing, session)
-      } catch (err) {
-        logger.error(`[ledger.postWithinSession] Rent payment ${existing._id.toString()} replayed but could not be linked to the invoice`, err)
-      }
+      await repairReplayLinks(existing, session)
       return existing
     }
   }
@@ -801,7 +833,30 @@ existingQuery.session(session)
     reference: input.reference,
     note: input.note,
   })
-  await payment.save(session ? { session } : undefined)
+  try {
+    await payment.save(session ? { session } : undefined)
+  } catch (err) {
+    // R13-DATA-02 — the concurrent-miss race: two posts with the same
+    // key can both miss the findOne above (withBookingLock is
+    // process-local and per-booking, so a cross-process — or
+    // cross-booking — pair races past it), and the loser hits the
+    // unique sparse index at save. Re-read (committed state, no
+    // session — the winner's row is in another transaction) and apply
+    // the SAME replay check: identical → return the winner's row
+    // (201 path); mutated → DUPLICATE_IDEMPOTENCY_KEY (409). Any
+    // other 11000, or no row found yet, rethrows.
+    if (isDuplicateKeyError(err) && input.idempotencyKey) {
+      const raced = await RentalPayment.findOne({ idempotencyKey: input.idempotencyKey })
+      if (raced) {
+        if (isReplayOf(raced, input, bookingId, currency, amount, purpose)) {
+          await repairReplayLinks(raced, session)
+          return raced
+        }
+        throw new LedgerError('DUPLICATE_IDEMPOTENCY_KEY', 'Idempotency key is already used for another payment')
+      }
+    }
+    throw err
+  }
   // F6 / W3 C-7 — a posted cash payment enters the drawer as a linked
   // movement. Best-effort by design: the ledger posting already
   // succeeded, and a linkage failure (no open session, currency
@@ -1097,8 +1152,15 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
   // rent due). It NEVER falls back to Pending: a Pending booking reserves
   // the car only while its hold window is open, and a confirmed booking
   // carries no expireAt — Pending would silently free the car.
+  // R13-PAY-03 — an open Stripe dispute is money owed again too: the
+  // chargeback claws the money back at Stripe while the ledger leg is
+  // still Posted (the leg reverses only if the dispute is lost), so
+  // the receivable still reads 0. The dispute flag is the downgrade
+  // trigger here, and it also blocks the upgrade leg below — a
+  // booking with an open dispute must never read Paid/PaidInFull.
+  const disputeOpen = booking.disputeStatus === 'open'
   const downgrade = [bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull].includes(booking.status)
-    && receivable.outstandingBalance > 0
+    && (receivable.outstandingBalance > 0 || disputeOpen)
     // R10-C09 — a Completed booking never downgrades: a post-completion
     // charge reopens the receivable (getContractReceivable counts it,
     // the chase covers it) but the contract's Paid label stands. The
@@ -1111,11 +1173,13 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
   // downgrade leg, an outstanding balance is the trigger, not a refusal.
   const moneyPosted = receivable.postedPayments + receivable.depositPayments > 0
   const totalDue = receivable.rentalTotal + receivable.approvedCharges
-  if (!target || (!downgrade && (receivable.outstandingBalance > 0 || (!moneyPosted && totalDue > 0)))) {
+  if (!target || (!downgrade && (receivable.outstandingBalance > 0 || disputeOpen || (!moneyPosted && totalDue > 0)))) {
     // GH-17 — the stored flag follows the ledger even when the status
     // does not move: a booking that gains an outstanding balance must
-    // read unpaid, and a fully-paid one must read paid.
-    const paidInFull = receivable.outstandingBalance <= 0
+    // read unpaid, and a fully-paid one must read paid. An open
+    // dispute reads unpaid too (R13-PAY-03 — the money is clawed
+    // back at Stripe even though the ledger leg still stands).
+    const paidInFull = receivable.outstandingBalance <= 0 && !disputeOpen
     if (booking.isPayedInFull !== paidInFull) {
       booking.isPayedInFull = paidInFull
       await booking.save()
@@ -1138,7 +1202,8 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
   // saveBookingWithAvailability below persists status + flag together.
   // A conflict there throws before saving, so a refused flip leaves the
   // stored flag untouched (the ledger did not change either).
-  booking.isPayedInFull = receivable.outstandingBalance <= 0
+  // R13-PAY-03 — an open dispute reads unpaid (see the downgrade leg).
+  booking.isPayedInFull = receivable.outstandingBalance <= 0 && !disputeOpen
   booking.status = target
   // GAP-C1/M1 — confirming a hold clears its hold window: a Paid /
   // PaidInFull booking must never carry `expireAt` (the TTL would
@@ -1334,6 +1399,14 @@ export const reverseRentalPayment = async (input: {
   // (deposit settlement in complete()); omitted means the reversal
   // runs in its own transaction, as before.
   session?: mongoose.ClientSession
+  // R13-PAY-03 — a lost Stripe dispute claws the money back at the
+  // provider already: there is nothing left to refund, and a refund
+  // attempt on a disputed charge fails at Stripe. The reversal still
+  // annuls the ledger leg; providerRefundReference records the
+  // dispute that took the money (pass it explicitly — the reversal
+  // has no other provider reference for a clawback).
+  skipProviderRefund?: boolean
+  providerRefundReference?: string
 }) => {
   const initial = await RentalPayment.findById(input.paymentId).select('booking')
   if (!initial) {
@@ -1385,9 +1458,16 @@ return existing
     // the provider first. Without this the books net to zero while the
     // provider still holds the customer's money. A failed provider refund
     // refuses the reversal (REFUND_FAILED) — nothing is written.
+    // R13-PAY-03 — a lost dispute is the exception: the provider already
+    // took the money (chargeback), so there is nothing to refund and a
+    // refund attempt on a disputed charge fails at Stripe. The leg still
+    // annuls; the reference names the dispute that took the money.
     let refundProviderReference: string | undefined
     let refundedAt: Date | undefined
-    if (original.source === bookcarsTypes.RentalPaymentSource.Stripe
+    if (input.skipProviderRefund) {
+      refundProviderReference = input.providerRefundReference
+      refundedAt = reversalDate
+    } else if (original.source === bookcarsTypes.RentalPaymentSource.Stripe
       || original.source === bookcarsTypes.RentalPaymentSource.PayPal) {
       refundProviderReference = await refundProviderPayment(original, isPartialReversal ? reversalAmount : undefined)
       refundedAt = reversalDate
@@ -1430,7 +1510,25 @@ return existing
       settledAt: reversalDate,
       note: input.note || `Reversal of ${original._id.toString()}`,
     })
-    await reversal.save(input.session ? { session: input.session } : undefined)
+    try {
+      await reversal.save(input.session ? { session: input.session } : undefined)
+    } catch (err) {
+      // R13-DATA-02 — the concurrent-miss race, same as
+      // postWithinSession: two reversals with the same key can both
+      // miss the findOne above, and the loser hits the unique sparse
+      // index at save. Re-read by key (committed state, no session —
+      // the winner's row is in another transaction): a reversal for
+      // the same payment (same reversedFrom, Debit) is the winner —
+      // return it. Any other 11000 rethrows.
+      if (isDuplicateKeyError(err)) {
+        const raced = await RentalPayment.findOne({ idempotencyKey: input.idempotencyKey })
+        if (raced && raced.reversedFrom?.toString() === input.paymentId.toString()
+          && raced.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
+          return raced
+        }
+      }
+      throw err
+    }
     if (isPartialReversal) {
       // R11-N01 — the remainder stays Posted on the original leg, so
       // the kept rent keeps counting as collected; the audit trail is

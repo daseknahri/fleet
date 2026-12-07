@@ -1123,6 +1123,39 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
 }
 
 /**
+ * R13-DATA-03 — retrieve the stored pay-balance intent and reuse it
+ * when it is still open for the same balance (same amount/currency,
+ * same booking in its metadata, client_secret present). Returns the
+ * clientSecret + paymentIntentId, or null when no stored intent is
+ * reusable. Shared by the first-read path and the lost-race path in
+ * createPayBalanceIntent, so the reuse logic exists once.
+ */
+const reuseStoredPayBalanceIntent = async (
+  payBalancePaymentIntentId: string | undefined | null,
+  bookingId: mongoose.Types.ObjectId | string,
+  paymentCurrency: string,
+  expectedMinor: number,
+): Promise<{ clientSecret: string, paymentIntentId: string } | null> => {
+  if (!payBalancePaymentIntentId) {
+    return null
+  }
+  try {
+    const existing = await stripeAPI.paymentIntents.retrieve(payBalancePaymentIntentId)
+    const reusable = ['requires_payment_method', 'requires_confirmation', 'requires_action', 'processing'].includes(existing.status)
+      && existing.currency.toUpperCase() === paymentCurrency
+      && existing.amount === expectedMinor
+      && existing.metadata?.bookingId === bookingId.toString()
+    if (reusable && existing.client_secret) {
+      return { clientSecret: existing.client_secret, paymentIntentId: existing.id }
+    }
+    return null
+  } catch (err) {
+    logger.error('[booking.createPayBalanceIntent] Could not retrieve stored pay-balance intent, opening a new one', err)
+    return null
+  }
+}
+
+/**
  * R10-C02 — create a Stripe PaymentIntent for the outstanding
  * balance of a driver-owned booking, so the customer can pay the
  * balance online instead of at the counter only.
@@ -1198,26 +1231,21 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
     // returned as-is (its client_secret still completes the same
     // payment); a succeeded / cancelled / mismatched one is not
     // reused — a fresh intent is opened below.
-    if (booking.payBalancePaymentIntentId) {
-      try {
-        const existing = await stripeAPI.paymentIntents.retrieve(booking.payBalancePaymentIntentId)
-        const reusable = ['requires_payment_method', 'requires_confirmation', 'requires_action', 'processing'].includes(existing.status)
-          && existing.currency.toUpperCase() === paymentCurrency
-          && existing.amount === expectedMinor
-          && existing.metadata?.bookingId === booking._id.toString()
-        if (reusable && existing.client_secret) {
-          res.json({
-            clientSecret: existing.client_secret,
-            paymentIntentId: existing.id,
-            amount: amountInPaymentCurrency,
-            currency: paymentCurrency,
-          })
-          return
-        }
-      } catch (err) {
-        logger.error('[booking.createPayBalanceIntent] Could not retrieve stored pay-balance intent, opening a new one', err)
-      }
+    const reused = await reuseStoredPayBalanceIntent(booking.payBalancePaymentIntentId, booking._id, paymentCurrency, expectedMinor)
+    if (reused) {
+      res.json({
+        clientSecret: reused.clientSecret,
+        paymentIntentId: reused.paymentIntentId,
+        amount: amountInPaymentCurrency,
+        currency: paymentCurrency,
+      })
+      return
     }
+    // R13-DATA-03 — the customer id is resolved below and stored on
+    // the booking together with the intent id by the atomic claim;
+    // remember the pre-existing value so the claim only writes it
+    // when it actually changed.
+    const customerIdBefore = booking.customerId
     const driver = await User.findById(booking.driver)
     if (!driver) {
       res.status(404).send('Driver not found')
@@ -1242,8 +1270,53 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
       metadata: { bookingId: booking._id.toString(), kind: 'pay-balance' },
       automatic_payment_methods: { enabled: true, allow_redirects: 'never' },
     })
-    booking.payBalancePaymentIntentId = intent.id
-    await booking.save()
+    // R13-DATA-03 — claim the field atomically instead of
+    // booking.save(): two concurrent creates both see no stored
+    // intent and both open one; the last write used to win and the
+    // first intent stayed open and payable. The conditional update
+    // lets exactly one caller store its intent; the loser re-reads
+    // and reuses the winner's intent (same helper as the first-read
+    // path) and never returns its own. withBookingLock alone is
+    // process-local and does not close the cross-process race. No
+    // unique index on the field (a unique index on a nullable String
+    // would need a partial filter and a migration — out of scope for
+    // this P2).
+    const claimSet: Record<string, unknown> = { payBalancePaymentIntentId: intent.id }
+    if (booking.customerId && booking.customerId !== customerIdBefore) {
+      claimSet.customerId = booking.customerId
+    }
+    const claimed = await Booking.findOneAndUpdate(
+      { _id: booking._id, $or: [{ payBalancePaymentIntentId: null }, { payBalancePaymentIntentId: { $exists: false } }] },
+      { $set: claimSet },
+      { new: true },
+    )
+    if (!claimed) {
+      // Lost the race: another caller stored its intent first. Re-read
+      // and reuse the winner's intent (same helper as the first-read
+      // path); never return the loser's intent.
+      const fresh = await Booking.findById(booking._id).select('payBalancePaymentIntentId').lean()
+      const winnerReused = fresh?.payBalancePaymentIntentId
+        ? await reuseStoredPayBalanceIntent(fresh.payBalancePaymentIntentId, booking._id, paymentCurrency, expectedMinor)
+        : null
+      if (winnerReused) {
+        res.json({
+          clientSecret: winnerReused.clientSecret,
+          paymentIntentId: winnerReused.paymentIntentId,
+          amount: amountInPaymentCurrency,
+          currency: paymentCurrency,
+        })
+        return
+      }
+      // Winner's intent unretrievable (Stripe error): the loser's
+      // intent must not be returned (it would be a second payable
+      // intent), so refuse 503 and let the client retry — the retry
+      // re-enters through the first-read reuse path and returns the
+      // winner's intent. (Deviation from the spec's "fall through to
+      // the existing create path once", which would return the loser's
+      // intent and break the one-intent invariant; see the wave record.)
+      res.status(503).send('Pay-balance intent could not be confirmed; please retry')
+      return
+    }
     res.json({
       clientSecret: intent.client_secret,
       paymentIntentId: intent.id,

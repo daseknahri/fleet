@@ -52,6 +52,14 @@ const getStatusMessage = (lang: string, msg: string) => (
 const isDuplicateEmailError = (err: unknown) =>
   typeof err === 'object' && err !== null && 'code' in err && err.code === 11000
 
+// R13-SEC-03 — per-account sign-in throttling: 5 failed password
+// attempts lock the account for 15 minutes. Chosen defaults, not a
+// user decision. The counter lives in Mongo (see the User model), so
+// it holds even when the IP limiter fails open, and it keys on the
+// account, so spraying from many IPs still caps at 5 guesses.
+const SIGNIN_MAX_FAILED_ATTEMPTS = 5
+const SIGNIN_LOCKOUT_MS = 15 * 60 * 1000
+
 /**
  * F5b (W2-07): agency-scoped duplicate check for the identity numbers
  * that are unique per person (CIN / passport). Phone is deliberately
@@ -953,7 +961,30 @@ export const signin = async (req: Request, res: Response) => {
       res.sendStatus(204)
       return
     }
+    // R13-SEC-03 — per-account lockout, checked after the user is
+    // loaded and before the password is verified: a locked account
+    // answers the same generic 204 as any other failure, so nothing
+    // about the account leaks (no oracle: locked vs wrong password
+    // vs unknown user are indistinguishable). socialSignin is
+    // token-based (Facebook/Google), there is no password to spray,
+    // so this applies to password sign-in only. The IP bucket stays
+    // as-is (defence in depth).
+    if (user.signInLockedUntil && new Date(user.signInLockedUntil).getTime() > Date.now()) {
+      res.sendStatus(204)
+      return
+    }
     const passwordMatch = await bcrypt.compare(password, user.password)
+
+    if (passwordMatch) {
+      // A correct password clears the throttle: the counter resets
+      // to 0 and any lock clears. Best-effort — a counter write
+      // failure must not fail a legitimate sign-in.
+      try {
+        await User.updateOne({ _id: user._id }, { $set: { failedSignInAttempts: 0 }, $unset: { signInLockedUntil: '' } })
+      } catch (counterErr) {
+        logger.error('[user.signin] Failed to reset sign-in throttle', counterErr)
+      }
+    }
 
     // Owner decision F-SEC-7 (GA-P10-DECISIONS-01): self-signup accounts
     // must verify their email before signing in; admin-created accounts
@@ -1055,6 +1086,27 @@ export const signin = async (req: Request, res: Response) => {
         .status(200)
         .send(loggedUser)
       return
+    }
+
+    // R13-SEC-03 — a wrong password counts against the ACCOUNT (not
+    // the IP): at 5 failures the account locks for 15 min. Only this
+    // path increments — the early 204 above (no user, no password,
+    // wrong app type) never touches the counter. A targeted
+    // updateOne, not a load-then-save of the whole user. Best-effort:
+    // a counter write failure must not change the 204 answer.
+    try {
+      const attempts = (user.failedSignInAttempts || 0) + 1
+      const throttleUpdate: { failedSignInAttempts: number, signInLockedUntil?: Date } = { failedSignInAttempts: attempts }
+      if (attempts >= SIGNIN_MAX_FAILED_ATTEMPTS) {
+        throttleUpdate.signInLockedUntil = new Date(Date.now() + SIGNIN_LOCKOUT_MS)
+      }
+      await User.updateOne({ _id: user._id }, { $set: throttleUpdate })
+      if (attempts >= SIGNIN_MAX_FAILED_ATTEMPTS) {
+        // Id only, never the email (ROB-04 — no PII in logs).
+        logger.warn('[user.signin] Account locked after repeated failed sign-in attempts', user._id.toString())
+      }
+    } catch (counterErr) {
+      logger.error('[user.signin] Failed to record failed sign-in attempt', counterErr)
     }
 
     res.sendStatus(204)
@@ -2321,10 +2373,9 @@ export const changePassword = async (req: Request, res: Response) => {
  */
 export const checkPassword = async (req: Request, res: Response) => {
   const { id } = req.params
-  // H-005: on the POST variant the password travels in the JSON body, never
-  // in the URL. The legacy GET variant (deprecated) still reads it from the
-  // path, so both variants share identical authorization/status semantics.
-  const password = (req.body as { password?: unknown } | undefined)?.password ?? req.params.password
+  // H-005: the password travels in the JSON body only, never in the
+  // URL. The legacy GET variant was removed 2026-12-07 (R13-SEC-02).
+  const password = (req.body as { password?: unknown } | undefined)?.password
 
   try {
     if (!helper.isValidObjectId(id)) {

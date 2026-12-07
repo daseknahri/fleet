@@ -79,6 +79,18 @@ const userSchema = new Schema<env.User>(
       type: Boolean,
       default: false,
     },
+    // R13-SEC-03 — per-account sign-in throttling: consecutive failed
+    // password attempts, and the lockout deadline once the threshold is
+    // reached (5 failures / 15 min). Stored in Mongo, not Redis, so the
+    // counter holds even when the IP limiter fails open. Legacy rows
+    // read as 0 / unset (never locked).
+    failedSignInAttempts: {
+      type: Number,
+      default: 0,
+    },
+    signInLockedUntil: {
+      type: Date,
+    },
     active: {
       type: Boolean,
       default: false,

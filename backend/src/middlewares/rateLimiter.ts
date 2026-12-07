@@ -109,4 +109,12 @@ export const checkoutRateLimiter = createRateLimiter('checkout')
 export const signGetRateLimiter = createRateLimiter('sign-get', 30, 30000)
 export const signPostRateLimiter = createRateLimiter('sign-post', 10, 90000)
 
+// R13-SEC-04 — the anonymous license upload endpoint (createLicense)
+// gets its own bucket: burst 5, then 1 token per 60 s per IP.
+// Chosen defaults for an anonymous 10 MB upload: a legitimate
+// checkout uploads one file, abuse cannot fill the disk. The
+// capability filename already expires (tempFileCapability), but no
+// sweep existed — see sweepExpiredTempLicenses in checkoutSweeper.
+export const licenseRateLimiter = createRateLimiter('license', 5, 60000)
+
 export default rateLimiter

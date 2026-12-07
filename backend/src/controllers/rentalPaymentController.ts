@@ -10,7 +10,7 @@ import CashMovement from '../models/CashMovement'
 import ContractCharge from '../models/ContractCharge'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
-import { getPendingWireRefundAmount, LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
+import { getPendingWireRefundAmount, LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, isDuplicateKeyError, isReplayOf, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { postedStatusOr } from '../utils/postedStatus'
 import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
@@ -131,6 +131,10 @@ export const purposeRemaining = async (req: Request, res: Response) => {
 }
 
 export const create = async (req: Request, res: Response) => {
+  // R13-DATA-02 — the post input, hoisted so the catch below can compare
+  // a duplicate-key collision against the winner's row (consts declared
+  // inside try are out of scope in catch).
+  let replayInput: Parameters<typeof postRentalPayment>[0] | undefined
   try {
     const user = req.user
     const payload = req.body as bookcarsTypes.CreateRentalPaymentPayload
@@ -218,7 +222,10 @@ export const create = async (req: Request, res: Response) => {
     // so the gate reads it as MAD.
     const approvalGatedRefund = direction === bookcarsTypes.RentalPaymentDirection.Debit && approvalRequiredFor(cumulativeRefundAfter, APPROVAL_CURRENCY)
     const pendingEntry = approvalGatedRefund
-    const payment = await postRentalPayment({
+    // R13-DATA-02 — the post input is kept (not inlined) so the catch
+    // below can compare a duplicate-key collision against the winner's
+    // row; consts declared inside try are out of scope in catch.
+    replayInput = {
       bookingId: payload.booking,
       supplierId: user.type === bookcarsTypes.UserType.Admin ? undefined : supplierId,
       date,
@@ -238,7 +245,8 @@ export const create = async (req: Request, res: Response) => {
       // The debit reason is the audit trail: it leads the note when both
       // are given, and is the note when no separate note is given.
       note: reason ? (note ? `${reason} — ${note}` : reason) : note,
-    })
+    }
+    const payment = await postRentalPayment(replayInput)
     // Approvals policy: the gated refund opens its queue request now,
     // so the refund waits in /approbations instead of posting silently.
     // A producer failure must not lose the ledger entry, so it is
@@ -326,6 +334,26 @@ export const create = async (req: Request, res: Response) => {
             : 400
       res.status(status).send(err.message)
       return
+    }
+    // R13-DATA-02 — a duplicate-key error that escaped postRentalPayment
+    // (a concurrent post whose save collided after the winner's row
+    // landed, on a path the ledger rescue could not re-read): re-read
+    // by key and answer like the link-endpoint rescue — 201 with the
+    // winner when the payload matches, 409 on a mutated retry.
+    // Otherwise the client gets a raw 400 and cannot tell replay from
+    // conflict.
+    if (isDuplicateKeyError(err) && replayInput?.idempotencyKey) {
+      const raced = await RentalPayment.findOne({ idempotencyKey: replayInput.idempotencyKey })
+      if (raced) {
+        const bookingId = new mongoose.Types.ObjectId(replayInput.bookingId)
+        if (isReplayOf(raced, replayInput, bookingId, replayInput.currency || env.BASE_CURRENCY, Number(replayInput.amount), replayInput.purpose || bookcarsTypes.RentalPaymentPurpose.Rent)) {
+          await raced.populate(populatedPaths)
+          res.status(201).json(raced)
+          return
+        }
+        res.status(409).send('Idempotency key is already used for another payment')
+        return
+      }
     }
     logger.error(`[rentalPayment.create] ${i18n.t('ERROR')}`, err)
     res.status(400).send(i18n.t('ERROR'))
@@ -1223,19 +1251,10 @@ export const pendingRefunds = async (req: Request, res: Response) => {
   }
 }
 
-// R3-12 — true when err is a duplicate-key error from the idempotencyKey
-// unique index (a concurrent double-link whose save collided after the
-// winner's movement landed). Mirrors carController's isDuplicatePlateError.
-const isDuplicateKeyError = (err: unknown): boolean => {
-  if (typeof err !== 'object' || err === null || !('code' in err)) {
-    return false
-  }
-  const { code, keyPattern } = err as { code?: number, keyPattern?: Record<string, unknown> }
-  if (code !== 11000) {
-    return false
-  }
-  return !keyPattern || 'idempotencyKey' in keyPattern
-}
+// R13-DATA-02 — isDuplicateKeyError moved to utils/ledger.ts (exported):
+// the create catch below and the ledger's own E11000 rescues share it.
+// The local const used to live here, defined AFTER create — referencing
+// it from create's catch would TDZ-error.
 
 // F6 / W3 C-7 — manually link a posted cash payment into a chosen open
 // cash session: the repair path for payments posted while no session

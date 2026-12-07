@@ -189,6 +189,66 @@ describe('GH-29 held rent on invoices', () => {
   })
 })
 
+describe('R13-PAY-02 — recordPayment refuses an Approved-but-insufficient gate', () => {
+  test('invoice total 15,000 + Approved gate for 1 MAD → 409 + a pending top-up request for 15,000', async () => {
+    const booking = await makeBooking(15000)
+    const payment = await postRent(booking._id, 15000)
+    const invoice = await makeDraftInvoice(booking._id, 15000)
+
+    const issued = await request(app)
+      .post(`/api/invoices/${invoice._id.toString()}/issue`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({})
+    expect(issued.status).toBe(200)
+
+    // The issue produced a pending approval for the full total; shrink
+    // it to a 1 MAD approval (the legacy-invoice shape: approved for
+    // less than the total) and mark it Approved.
+    const approval = await Approval.findOne({ subject: invoice._id.toString() })
+    expect(approval).toBeTruthy()
+    await Approval.updateOne({ _id: approval!._id }, { status: bookcarsTypes.ApprovalDecision.Approved, amount: 1 })
+
+    const refused = await request(app)
+      .post(`/api/invoices/${invoice._id.toString()}/payments`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ payment: payment._id.toString() })
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('insufficient')
+
+    // A top-up request for the full total is now pending.
+    const topUp = await Approval.findOne({ subject: invoice._id.toString(), status: bookcarsTypes.ApprovalDecision.Pending })
+    expect(topUp).toBeTruthy()
+    expect(topUp?.amount).toBe(15000)
+
+    // Nothing was linked.
+    const refreshed = await Invoice.findById(invoice._id).lean()
+    expect((refreshed?.payments || [])).toHaveLength(0)
+  })
+
+  test('Approved gate for the full total still links (existing behaviour preserved)', async () => {
+    const booking = await makeBooking(15000)
+    const payment = await postRent(booking._id, 15000)
+    const invoice = await makeDraftInvoice(booking._id, 15000)
+
+    const issued = await request(app)
+      .post(`/api/invoices/${invoice._id.toString()}/issue`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({})
+    expect(issued.status).toBe(200)
+
+    const approval = await Approval.findOne({ subject: invoice._id.toString() })
+    expect(approval).toBeTruthy()
+    await Approval.updateOne({ _id: approval!._id }, { status: bookcarsTypes.ApprovalDecision.Approved })
+
+    const linked = await request(app)
+      .post(`/api/invoices/${invoice._id.toString()}/payments`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ payment: payment._id.toString() })
+    expect(linked.status).toBe(200)
+    expect(linked.body.paidAmount).toBe(15000)
+  })
+})
+
 describe('R8-30 — heldRentFor nets unlinked rent debits in', () => {
   // The held figure filtered debits out entirely, so an unlinked rent
   // refund left the held rent overstated by exactly the refund. The

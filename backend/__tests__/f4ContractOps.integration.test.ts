@@ -1283,3 +1283,24 @@ describe('R13-PAY-01 — a partial card deposit completes via a provider partial
     expect(legs[0].status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
   })
 })
+
+describe('R13-PAY-03 — an open Stripe dispute blocks handover', () => {
+  it('handover with disputeStatus open refuses 409 DISPUTE_OPEN; clearing the flag restores handover', async () => {
+    const fixture = await makeFixture('r13pay03-dispute-handover', { rentalTotal: 1000, depositAmount: 250 })
+    await payInFull(fixture)
+    await Booking.updateOne(
+      { _id: fixture.booking._id },
+      { $set: { disputeStatus: 'open', disputeReason: 'fraudulent', disputeAt: new Date() } },
+    )
+
+    const refused = await ops(fixture).handover()
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('DISPUTE_OPEN')
+
+    await Booking.updateOne(
+      { _id: fixture.booking._id },
+      { $unset: { disputeStatus: '', disputeReason: '', disputeAt: '' } },
+    )
+    expect((await ops(fixture).handover()).status).toBe(201)
+  })
+})

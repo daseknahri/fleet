@@ -496,6 +496,23 @@ export const recordPayment = async (req: Request, res: Response) => {
     if (approvalRequiredFor(invoice.total, invoice.currency, recordBooking?.financialSnapshot?.fxRate) && !gate) {
  res.status(409).send('Invoice approval is required before recording a payment'); return 
 }
+    // R13-PAY-02 — mirror confirm()/reverse() (R7-05): an Approved gate
+    // for less than the invoice total does not unlock the invoice.
+    // Open a top-up request for the full total (produceApprovalRequest
+    // is idempotent over pending requests) and refuse 409.
+    if (gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) < invoice.total) {
+      await produceApprovalRequest({
+        supplier: invoice.supplier,
+        subjectType: 'invoice',
+        subject: invoice._id.toString(),
+        amount: invoice.total,
+        currency: invoice.currency,
+        requestedBy: req.user?._id,
+        reason: `Record payment on invoice ${invoice.number || invoice._id.toString()}: total ${invoice.total} ${invoice.currency} — top-up: approved for ${gate.amount || 0} ${invoice.currency}, shortfall ${invoice.total - (gate.amount || 0)} ${invoice.currency}`,
+      })
+      res.status(409).send(`Invoice approval is insufficient: approved for ${gate.amount || 0} ${invoice.currency}, invoice total ${invoice.total} ${invoice.currency}. A top-up request has been opened in /approbations`)
+      return
+    }
     const paymentId = req.body?.payment
     if (!mongoose.isValidObjectId(paymentId)) {
  res.status(400).send('Invalid payment'); return 

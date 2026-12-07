@@ -13,6 +13,7 @@ import User from '../models/User'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { createInAppNotification, deliverNotification, resolveReminderRecipients } from './reminderNotify'
+import { sweepExpiredTempLicenses } from './tempLicenseSweep'
 import { getContractReceivable } from './contractReceivable'
 import { voidDraftInvoicesForBooking } from './invoiceCreation'
 import { postedStatusOr } from './postedStatus'
@@ -87,6 +88,8 @@ export interface CheckoutSweepSummary {
   providerErrors: number
   /** R9-41 — abandoned admin drafts trashed (untouched 7+ days, money-less) this pass. */
   abandonedDraftsTrashed: number
+  /** R13-SEC-04 — expired temp-license files deleted this pass. */
+  tempLicensesSwept: number
 }
 
 /**
@@ -510,6 +513,7 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
     held: 0,
     providerErrors: 0,
     abandonedDraftsTrashed: 0,
+    tempLicensesSwept: 0,
   }
   try {
     const bookings = await Booking.find({
@@ -762,7 +766,16 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
       heldAlreadyLogged.delete(key)
     }
   }
-  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.errors > 0) {
+  // R13-SEC-04 — sweep expired temp-license uploads on the same
+  // 15-minute tick. The sweep is best-effort and never fails the
+  // pass: it logs its own errors and returns 0 on failure.
+  try {
+    summary.tempLicensesSwept = await sweepExpiredTempLicenses()
+  } catch (err) {
+    logger.error('[checkoutSweeper] temp-license sweep failed', err)
+    summary.errors += 1
+  }
+  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.tempLicensesSwept > 0 || summary.errors > 0) {
     logger.info(`[checkoutSweeper] sweep finished: ${JSON.stringify(summary)}`)
   }
   return summary

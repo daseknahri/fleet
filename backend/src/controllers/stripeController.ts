@@ -6,9 +6,13 @@ import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 import * as bookcarsTypes from ':bookcars-types'
 import Booking from '../models/Booking'
+import RentalPayment from '../models/RentalPayment'
 import * as bookingController from './bookingController'
 import { BookingConflictError } from '../utils/bookingReservationHelper'
-import { toMinorUnits } from '../utils/paymentAmount'
+import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
+import { LedgerError, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
+import { createInAppNotification, resolveReminderRecipients } from '../utils/reminderNotify'
+import * as mailHelper from '../utils/mailHelper'
 import { reconcileStripeIntent, reconcileStripeSession } from '../utils/checkoutReconciliation'
 import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededIntent } from '../utils/providerRefundState'
 import type { ChargeRefundState } from '../utils/providerRefundState'
@@ -34,6 +38,284 @@ const respondMismatch = (res: Response, outcome: 'refunded' | 'not-paid' | 'fail
     return true
   }
   return false
+}
+
+// ---------------------------------------------------------------------------
+// R13-PAY-03 — Stripe chargebacks / disputes / refunds.
+//
+// Before this fix the webhook handled only checkout.session.completed
+// and payment_intent.succeeded: a customer chargeback clawed the money
+// back at Stripe while the booking stayed Paid/PaidInFull, the
+// receivable stayed 0, the car could hand over, and no staff alert
+// fired. The three branches below close that gap:
+//   charge.dispute.created → flag the booking, reopen the payment
+//     status via refreshBookingPaymentStatus (dispute-aware downgrade),
+//     block handover (DISPUTE_OPEN), notify staff.
+//   charge.dispute.closed   → lost: reverse the ledger leg (once,
+//     idempotent on dispute/refund:<charge-id>); won: clear the flag
+//     and refresh back to Paid. Notify staff either way.
+//   charge.refunded         → provider-side refund notice: reverse the
+//     leg if it is still Posted (the provider refund already happened,
+//     so reverseRentalPayment's already-refunded short-circuit means
+//     no second refund); already-reversed legs ack idempotently.
+// A dispute/refund on a non-GA charge logs and acks 200 — it must
+// never 500-loop Stripe's retries. A handler failure (DB / provider
+// unavailable) throws, and the webhook's outer catch answers 500 so
+// Stripe redelivers; every branch is idempotent under redelivery.
+// ---------------------------------------------------------------------------
+
+const disputeAmountMajor = (amountMinor: number, currency: string): number =>
+  amountMinor / 10 ** currencyExponent(currency)
+
+// Resolve the booking behind a Stripe charge: the charge's
+// PaymentIntent carries the booking in its metadata (the same link
+// reconcileStripeIntent uses). Returns null when the charge belongs
+// to no GA booking.
+const findBookingForCharge = async (charge: Stripe.Charge): Promise<{ booking: env.Booking, paymentIntentId?: string } | null> => {
+  const stripeAPI = (await import('../payment/stripe.js')).default
+  const paymentIntentId = typeof charge.payment_intent === 'string'
+    ? charge.payment_intent
+    : charge.payment_intent?.id
+  if (paymentIntentId) {
+    try {
+      const intent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+      const bookingId = intent.metadata?.bookingId
+      if (bookingId && mongoose.isValidObjectId(bookingId)) {
+        const booking = await Booking.findById(bookingId)
+        if (booking) {
+          return { booking, paymentIntentId }
+        }
+      }
+      const byIntent = await Booking.findOne({ $or: [{ paymentIntentId }, { payBalancePaymentIntentId: paymentIntentId }] })
+      if (byIntent) {
+        return { booking: byIntent, paymentIntentId }
+      }
+    } catch (err) {
+      logger.error(`[stripe.webhook] Could not retrieve intent ${paymentIntentId} for charge ${charge.id}`, err)
+    }
+  }
+  return null
+}
+
+// Notify the agency's Owner/Manager staff about a dispute event:
+// in-app notification + email per recipient (resolveReminderRecipients
+// is the same resolution the reminder fanout uses). Best-effort per
+// recipient — a notification failure never fails the webhook.
+const notifyDisputeStaff = async (booking: env.Booking, subject: string, body: string): Promise<void> => {
+  try {
+    const recipients = await resolveReminderRecipients(booking.supplier.toString())
+    for (const recipient of recipients) {
+      try {
+        await createInAppNotification(recipient._id, `${subject} — ${body}`, {
+          subjectType: 'booking',
+          subjectId: booking._id.toString(),
+          booking: booking._id,
+        })
+      } catch (err) {
+        logger.error('[stripe.webhook] Dispute staff notification failed', err)
+      }
+      if (recipient.email) {
+        try {
+          await mailHelper.sendMail({
+            from: env.SMTP_FROM,
+            to: recipient.email,
+            subject,
+            html: `<p>${body}</p>`,
+          })
+        } catch (err) {
+          logger.error('[stripe.webhook] Dispute staff email failed', err)
+        }
+      }
+    }
+  } catch (err) {
+    logger.error('[stripe.webhook] Could not resolve dispute staff recipients', err)
+  }
+}
+
+// The Posted provider leg behind a charge: the checkout / pay-balance
+// legs store the PaymentIntent id as providerReference.
+const findPostedProviderLeg = async (bookingId: mongoose.Types.ObjectId | string, paymentIntentId: string) =>
+  RentalPayment.findOne({
+    booking: bookingId,
+    providerReference: paymentIntentId,
+    status: bookcarsTypes.RentalPaymentStatus.Posted,
+    direction: bookcarsTypes.RentalPaymentDirection.Credit,
+  }).sort({ createdAt: -1 })
+
+// The share of the leg a clawback/refund covers: the disputed or
+// refunded minor amount over the gross charge (both in the charge
+// currency), applied to the leg amount (booking currency). A full
+// clawback reverses the whole leg; a partial one reverses its share.
+const clawbackLegAmount = (legAmount: number, clawedMinor: number, chargeMinor: number): number => {
+  if (!Number.isFinite(legAmount) || legAmount <= 0 || !Number.isFinite(clawedMinor) || clawedMinor <= 0) {
+    return legAmount
+  }
+  if (!Number.isFinite(chargeMinor) || chargeMinor <= 0) {
+    return legAmount
+  }
+  return Number(Math.min(legAmount, (legAmount * clawedMinor) / chargeMinor).toFixed(2))
+}
+
+const handleDisputeCreated = async (dispute: Stripe.Dispute): Promise<void> => {
+  const stripeAPI = (await import('../payment/stripe.js')).default
+  const chargeId = typeof dispute.charge === 'string' ? dispute.charge : dispute.charge?.id
+  if (!chargeId) {
+    logger.info(`[stripe.webhook] Dispute ${dispute.id} carries no charge; ignoring`)
+    return
+  }
+  const charge = await stripeAPI.charges.retrieve(chargeId)
+  const resolved = await findBookingForCharge(charge)
+  if (!resolved) {
+    logger.info(`[stripe.webhook] Dispute ${dispute.id} on charge ${chargeId} has no GA booking; ignoring`)
+    return
+  }
+  const { booking } = resolved
+  if (booking.disputeStatus === 'open') {
+    // Idempotent redelivery: already flagged.
+    logger.info(`[stripe.webhook] Dispute ${dispute.id} already flagged on booking ${booking._id}`)
+    return
+  }
+  booking.disputeStatus = 'open'
+  booking.disputeReason = dispute.reason || undefined
+  booking.disputeAt = new Date()
+  await booking.save()
+  // Reopen the payment status via the ledger refresh (the
+  // dispute-aware downgrade moves Paid/PaidInFull to Deposit and
+  // clears isPayedInFull), rather than hand-setting a status string.
+  // A refresh failure rolls the flag back and throws, so Stripe
+  // redelivers instead of leaving a flagged booking with a stale
+  // Paid status.
+  try {
+    await refreshBookingPaymentStatus(booking._id)
+  } catch (err) {
+    booking.disputeStatus = undefined
+    booking.disputeReason = undefined
+    booking.disputeAt = undefined
+    await booking.save()
+    throw err
+  }
+  const amount = disputeAmountMajor(dispute.amount, dispute.currency)
+  logger.info(`[stripe.webhook] Dispute ${dispute.id} opened on booking ${booking._id} (${amount} ${dispute.currency.toUpperCase()})`)
+  await notifyDisputeStaff(
+    booking,
+    `Stripe dispute opened — booking ${booking.reference || booking._id}`,
+    `A chargeback of ${amount} ${dispute.currency.toUpperCase()} was opened on booking ${booking.reference || booking._id}${dispute.reason ? ` (${dispute.reason})` : ''}. Handover is blocked until the dispute is resolved.`,
+  )
+}
+
+const handleDisputeClosed = async (dispute: Stripe.Dispute): Promise<void> => {
+  const stripeAPI = (await import('../payment/stripe.js')).default
+  const chargeId = typeof dispute.charge === 'string' ? dispute.charge : dispute.charge?.id
+  if (!chargeId) {
+    logger.info(`[stripe.webhook] Dispute ${dispute.id} carries no charge; ignoring`)
+    return
+  }
+  const charge = await stripeAPI.charges.retrieve(chargeId)
+  const resolved = await findBookingForCharge(charge)
+  if (!resolved) {
+    logger.info(`[stripe.webhook] Dispute ${dispute.id} on charge ${chargeId} has no GA booking; ignoring`)
+    return
+  }
+  const { booking, paymentIntentId } = resolved
+  if (dispute.status === 'lost') {
+    // The dispute took the money at Stripe already: reverse the
+    // ledger leg WITHOUT a provider refund (skipProviderRefund — a
+    // refund attempt on a disputed charge fails at Stripe, and the
+    // money is already back with the cardholder). The reversal is
+    // idempotent on dispute/refund:<charge-id>: a redelivery replays
+    // the same reversal instead of reversing twice.
+    if (paymentIntentId) {
+      const leg = await findPostedProviderLeg(booking._id, paymentIntentId)
+      if (leg) {
+        const amount = clawbackLegAmount(Number(leg.amount), dispute.amount, Number(charge.amount || 0))
+        try {
+          await reverseRentalPayment({
+            paymentId: leg._id,
+            idempotencyKey: `dispute/refund:${chargeId}`,
+            amount,
+            skipProviderRefund: true,
+            providerRefundReference: `dispute:${dispute.id}`,
+            note: `Stripe dispute ${dispute.id} lost — chargeback of ${disputeAmountMajor(dispute.amount, dispute.currency)} ${dispute.currency.toUpperCase()}`,
+          })
+        } catch (err) {
+          if (err instanceof LedgerError && (err.code === 'DUPLICATE_IDEMPOTENCY_KEY' || err.code === 'INVALID_REVERSAL')) {
+            // Redelivery (reversal already posted under this key) or
+            // a concurrent reversal: the leg is already annulled.
+            logger.info(`[stripe.webhook] Dispute ${dispute.id} reversal already recorded for booking ${booking._id}`)
+          } else {
+            throw err
+          }
+        }
+      } else {
+        logger.info(`[stripe.webhook] Dispute ${dispute.id} lost on booking ${booking._id}: no Posted provider leg to reverse`)
+      }
+    }
+    booking.disputeStatus = 'lost'
+    await booking.save()
+    await refreshBookingPaymentStatus(booking._id)
+    logger.info(`[stripe.webhook] Dispute ${dispute.id} lost on booking ${booking._id}; ledger leg reversed`)
+    await notifyDisputeStaff(
+      booking,
+      `Stripe dispute lost — booking ${booking.reference || booking._id}`,
+      `The dispute on booking ${booking.reference || booking._id} was lost. The chargeback of ${disputeAmountMajor(dispute.amount, dispute.currency)} ${dispute.currency.toUpperCase()} was reversed on the ledger; the booking balance is open again.`,
+    )
+  } else if (dispute.status === 'won') {
+    booking.disputeStatus = 'won'
+    await booking.save()
+    // The money stays: refresh back to Paid/PaidInFull.
+    await refreshBookingPaymentStatus(booking._id)
+    logger.info(`[stripe.webhook] Dispute ${dispute.id} won on booking ${booking._id}`)
+    await notifyDisputeStaff(
+      booking,
+      `Stripe dispute won — booking ${booking.reference || booking._id}`,
+      `The dispute on booking ${booking.reference || booking._id} was won. The payment stands and the booking is payable again.`,
+    )
+  } else {
+    // warning_closed / needs_response / under_review: the created
+    // branch already flagged the booking; nothing changes until the
+    // dispute closes won/lost.
+    logger.info(`[stripe.webhook] Dispute ${dispute.id} closed with status ${dispute.status} on booking ${booking._id}; no action`)
+  }
+}
+
+const handleChargeRefunded = async (charge: Stripe.Charge): Promise<void> => {
+  const resolved = await findBookingForCharge(charge)
+  if (!resolved) {
+    logger.info(`[stripe.webhook] Refund on charge ${charge.id} has no GA booking; ignoring`)
+    return
+  }
+  const { booking, paymentIntentId } = resolved
+  const refundedMajor = disputeAmountMajor(Number(charge.amount_refunded || 0), charge.currency)
+  if (!paymentIntentId || refundedMajor <= 0) {
+    return
+  }
+  const leg = await findPostedProviderLeg(booking._id, paymentIntentId)
+  if (!leg) {
+    // Already reversed (or never a provider leg) — idempotent ack.
+    logger.info(`[stripe.webhook] Refund on charge ${charge.id} for booking ${booking._id}: no Posted provider leg; nothing to reverse`)
+    return
+  }
+  // The refund already happened at Stripe: reverseRentalPayment's
+  // provider leg detects the full/partial refund and does not refund
+  // twice (already-refunded short-circuit). Idempotent on
+  // charge-refund:<charge-id>.
+  const amount = clawbackLegAmount(Number(leg.amount), Number(charge.amount_refunded || 0), Number(charge.amount || 0))
+  try {
+    await reverseRentalPayment({
+      paymentId: leg._id,
+      idempotencyKey: `charge-refund:${charge.id}`,
+      amount,
+      note: `Stripe refund on charge ${charge.id} (${refundedMajor} ${charge.currency.toUpperCase()})`,
+    })
+  } catch (err) {
+    if (err instanceof LedgerError && (err.code === 'DUPLICATE_IDEMPOTENCY_KEY' || err.code === 'INVALID_REVERSAL')) {
+      logger.info(`[stripe.webhook] Refund on charge ${charge.id} already reversed for booking ${booking._id}`)
+    } else {
+      throw err
+    }
+  }
+  await refreshBookingPaymentStatus(booking._id)
+  logger.info(`[stripe.webhook] Refund on charge ${charge.id} reversed on booking ${booking._id}`)
 }
 
 /**
@@ -395,6 +677,24 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
         res.status(500).send('Payment refund requires support review; Stripe will retry')
         return
       }
+    } else if (event.type === 'charge.dispute.created') {
+      // R13-PAY-03 — a chargeback claws the money back at Stripe;
+      // flag the booking, reopen the receivable, block handover.
+      const dispute = event.data.object as Stripe.Dispute
+      await handleDisputeCreated(dispute)
+      logger.info(`[stripe.webhook] charge.dispute.created ${dispute.id} handled`)
+    } else if (event.type === 'charge.dispute.closed') {
+      // R13-PAY-03 — lost: reverse the ledger leg once; won: clear
+      // the flag and refresh back to Paid. Staff are notified either way.
+      const dispute = event.data.object as Stripe.Dispute
+      await handleDisputeClosed(dispute)
+      logger.info(`[stripe.webhook] charge.dispute.closed ${dispute.id} (${dispute.status}) handled`)
+    } else if (event.type === 'charge.refunded') {
+      // R13-PAY-03 — a provider-side refund notice: reverse the leg
+      // if it is still Posted; already-reversed legs ack idempotently.
+      const charge = event.data.object as Stripe.Charge
+      await handleChargeRefunded(charge)
+      logger.info(`[stripe.webhook] charge.refunded ${charge.id} handled`)
     } else {
       logger.info(`[stripe.webhook] Ignoring event ${event.type}`)
     }

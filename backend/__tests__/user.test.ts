@@ -928,6 +928,79 @@ describe('POST /api/sign-in/:type', () => {
   })
 })
 
+describe('R13-SEC-03 — per-account sign-in throttling / lockout', () => {
+  const LOCKOUT_EMAIL = `${testHelper.getName('lockout')}@test.bookcars.ma`
+  const LOCKOUT_PASSWORD = 'Un1tTest5'
+  let lockoutUserId = ''
+
+  beforeAll(async () => {
+    const passwordHash = await authHelper.hashPassword(LOCKOUT_PASSWORD)
+    const user = await User.create({
+      fullName: 'lockout-user',
+      email: LOCKOUT_EMAIL,
+      language: testHelper.LANGUAGE,
+      password: passwordHash,
+      type: bookcarsTypes.UserType.User,
+      active: true,
+      verified: true,
+    })
+    lockoutUserId = user._id.toString()
+  })
+
+  afterAll(async () => {
+    await User.deleteOne({ _id: lockoutUserId })
+  })
+
+  const signIn = (email: string, password: string) =>
+    request(app)
+      .post(`/api/sign-in/${bookcarsTypes.AppType.Frontend}`)
+      .send({ email, password } as bookcarsTypes.SignInPayload)
+
+  const throttleOf = async (id: string) => {
+    const row = await User.findById(id).select('failedSignInAttempts signInLockedUntil').lean()
+    return { attempts: row?.failedSignInAttempts || 0, lockedUntil: row?.signInLockedUntil }
+  }
+
+  it('locks the account after 5 wrong passwords and refuses even the correct one until expiry', async () => {
+    for (let i = 1; i <= 5; i++) {
+      const res = await signIn(LOCKOUT_EMAIL, 'wrong-password')
+      expect(res.statusCode).toBe(204)
+      const { attempts } = await throttleOf(lockoutUserId)
+      expect(attempts).toBe(i)
+    }
+    const { lockedUntil } = await throttleOf(lockoutUserId)
+    expect(lockedUntil).toBeTruthy()
+    expect(new Date(lockedUntil as Date).getTime()).toBeGreaterThan(Date.now())
+
+    // 6th attempt, correct password: still 204 while locked.
+    const locked = await signIn(LOCKOUT_EMAIL, LOCKOUT_PASSWORD)
+    expect(locked.statusCode).toBe(204)
+
+    // After expiry the correct password works again.
+    await User.updateOne({ _id: lockoutUserId }, { $set: { signInLockedUntil: new Date(Date.now() - 1000) } })
+    const ok = await signIn(LOCKOUT_EMAIL, LOCKOUT_PASSWORD)
+    expect(ok.statusCode).toBe(200)
+
+    // A successful sign-in resets the counter to 0.
+    const { attempts, lockedUntil: cleared } = await throttleOf(lockoutUserId)
+    expect(attempts).toBe(0)
+    expect(cleared).toBeFalsy()
+  })
+
+  it('a successful sign-in resets the counter, and a wrong password for one account never affects another', async () => {
+    // One wrong password, then a correct one: counter back to 0.
+    expect((await signIn(LOCKOUT_EMAIL, 'wrong-password')).statusCode).toBe(204)
+    expect((await throttleOf(lockoutUserId)).attempts).toBe(1)
+    expect((await signIn(LOCKOUT_EMAIL, LOCKOUT_PASSWORD)).statusCode).toBe(200)
+    expect((await throttleOf(lockoutUserId)).attempts).toBe(0)
+
+    // A wrong password for USER1 does not touch the lockout account.
+    expect((await signIn(USER1_EMAIL, 'wrong-password')).statusCode).toBe(204)
+    expect((await throttleOf(lockoutUserId)).attempts).toBe(0)
+    expect((await throttleOf(USER1_ID)).attempts).toBeGreaterThanOrEqual(1)
+  })
+})
+
 describe('POST /api/social-sign-in/:type', () => {
   it('should sign in', async () => {
     // test failure (google)
@@ -1780,40 +1853,56 @@ seededAdminDescribe('R13-INF-02 — seeded admin gets a random one-time password
   })
 })
 
-describe('GET /api/check-password/:id/:password', () => {
+describe('POST /api/check-password/:id', () => {
   it('should check password', async () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success (good password)
     let res = await request(app)
-      .get(`/api/check-password/${USER1_ID}/${encodeURIComponent(USER1_PASSWORD)}`)
+      .post(`/api/check-password/${USER1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
+      .send({ password: USER1_PASSWORD })
     expect(res.statusCode).toBe(200)
 
     // test success (wrong password)
     res = await request(app)
-      .get(`/api/check-password/${USER1_ID}/wrong-password`)
+      .post(`/api/check-password/${USER1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
+      .send({ password: 'wrong-password' })
     expect(res.statusCode).toBe(204)
 
     // test success (user's password undefined)
     res = await request(app)
-      .get(`/api/check-password/${USER2_ID}/some-password`)
+      .post(`/api/check-password/${USER2_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
+      .send({ password: 'some-password' })
     expect(res.statusCode).toBe(204)
 
     // test success (user not found)
     res = await request(app)
-      .get(`/api/check-password/${testHelper.GetRandromObjectIdAsString()}/some-password`)
+      .post(`/api/check-password/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
+      .send({ password: 'some-password' })
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong user id)
     res = await request(app)
-      .get('/api/check-password/0/some-password')
+      .post('/api/check-password/0')
       .set(env.X_ACCESS_TOKEN, token)
+      .send({ password: 'some-password' })
     expect(res.statusCode).toBe(400)
 
+    await testHelper.signout(token)
+  })
+
+  it('should not serve the removed GET variant (R13-SEC-02)', async () => {
+    const token = await testHelper.signinAsAdmin()
+    // The GET route (password in the URL path) was removed: no route
+    // matches, so Express answers 404.
+    const res = await request(app)
+      .get(`/api/check-password/${USER1_ID}/${encodeURIComponent(USER1_PASSWORD)}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(404)
     await testHelper.signout(token)
   })
 })

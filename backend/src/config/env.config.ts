@@ -819,6 +819,10 @@ export interface User extends Document {
   // seeded admin (setup.ts); signin refuses the account while it is
   // set and changePassword clears it. Legacy rows read as false.
   mustChangePassword?: boolean
+  // R13-SEC-03 — per-account sign-in throttling (see the model):
+  // consecutive failed password attempts + lockout deadline.
+  failedSignInAttempts?: number
+  signInLockedUntil?: Date
   active?: boolean
   language: string
   enableEmailNotifications?: boolean
@@ -1138,6 +1142,11 @@ export interface Booking extends Document {
    * when the hold resolves. */
   reconciliationStatus?: 'held' | 'refund-failed' | 'provider-error' | 'refunded'
   holdDetail?: string
+  /** R13-PAY-03 — Stripe dispute state (see the model): 'open' while a
+   * charge dispute is undecided, 'won'/'lost' once it closes. */
+  disputeStatus?: 'open' | 'won' | 'lost'
+  disputeReason?: string
+  disputeAt?: Date
   isDeposit: boolean
   isPayedInFull?: boolean
   /** GH-38c(ii) - ledger-derived balance, attached by getBooking after the ownership check. */

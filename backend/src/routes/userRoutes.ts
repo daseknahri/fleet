@@ -4,7 +4,7 @@ import routeNames from '../config/userRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import * as userController from '../controllers/userController'
-import rateLimiter, { mailRateLimiter } from '../middlewares/rateLimiter'
+import rateLimiter, { licenseRateLimiter, mailRateLimiter } from '../middlewares/rateLimiter'
 const routes = express.Router()
 
 routes.route(routeNames.signup).post(rateLimiter, userController.signup)
@@ -34,9 +34,9 @@ routes.route(routeNames.updateAvatar).post([authJwt.verifyToken, multer({ storag
 routes.route(routeNames.deleteAvatar).post(authJwt.verifyToken, userController.deleteAvatar)
 routes.route(routeNames.deleteTempAvatar).post(authJwt.verifyToken, userController.deleteTempAvatar)
 routes.route(routeNames.changePassword).post(authJwt.verifyToken, rateLimiter, userController.changePassword)
-// H-005: the GET variant (password in the URL path) is DEPRECATED — kept only
-// for unauditable legacy clients; all in-repo callers use the POST variant.
-routes.route(routeNames.checkPassword).get(authJwt.verifyToken, userController.checkPassword)
+// H-005: the GET variant (password in the URL path) was REMOVED
+// 2026-12-07 (R13-SEC-02) — a password must never travel in a URL.
+// All in-repo callers use the POST variant below.
 routes.route(routeNames.checkPasswordPost).post(authJwt.verifyToken, userController.checkPassword)
 routes.route(routeNames.getUsers).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadClients, { allowPlatformAdminAll: true }), userController.getUsers)
 routes.route(routeNames.delete).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.deleteUsers)
@@ -55,7 +55,7 @@ routes.route(routeNames.deleteClientDocument).post(authJwt.verifyToken, agencyAu
 // ManageClients gate as upload/delete (see verifyClientDocument).
 routes.route(routeNames.verifyClientDocument).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.verifyClientDocument)
 routes.route(routeNames.getClientBalance).get(authJwt.verifyToken, userController.getClientBalance)
-routes.route(routeNames.createLicense).post([multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], userController.createLicense)
+routes.route(routeNames.createLicense).post([licenseRateLimiter, multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], userController.createLicense)
 routes.route(routeNames.updateLicense).post([authJwt.verifyToken, multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], userController.updateLicense)
 routes.route(routeNames.deleteLicense).post(authJwt.verifyToken, userController.deleteLicense)
 routes.route(routeNames.deleteTempLicense).post(userController.deleteTempLicense)

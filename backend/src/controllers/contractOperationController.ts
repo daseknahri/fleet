@@ -68,7 +68,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt')
   if (session) {
     query.session(session)
   }
@@ -335,6 +335,15 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
       // zero-deposit booking (refundableDeposit 0) passes trivially.
       let paymentConfirmed = false
       if (type === bookcarsTypes.InspectionType.Handover) {
+        // R13-PAY-03 — an open Stripe dispute blocks handover: the
+        // customer charged the payment back, so the car must not leave
+        // until the dispute closes (won) or the leg is reversed
+        // (lost). Precedence: the dispute is reported before the
+        // balance/deposit gates — it is the money that was already
+        // taken, not money still owed.
+        if (booking!.disputeStatus === 'open') {
+          throw new Error(`DISPUTE_OPEN: A Stripe dispute is open on this booking${booking!.disputeReason ? ` (${booking!.disputeReason})` : ''}. Handover is blocked until the dispute is resolved.`)
+        }
         const receivable = await getContractReceivable(booking!)
         const currency = receivable.currency
         const depositCollected = toMinorUnits(receivable.depositPayments, currency) >= toMinorUnits(receivable.refundableDeposit, currency)
@@ -594,6 +603,11 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     // Wave 2 remainder — 2.2: deposit not collected, or maintenance
     // blocking the handover; the message names the blocker for the UI.
     if (code.startsWith('DEPOSIT_NOT_COLLECTED')) {
+ res.status(409).send(code); return 
+}
+    // R13-PAY-03 — an open Stripe dispute blocks handover: 409, same
+    // as the other handover blocks; the message names the dispute.
+    if (code.startsWith('DISPUTE_OPEN')) {
  res.status(409).send(code); return 
 }
     if (code.startsWith('MAINTENANCE_BLOCKS_HANDOVER')) {
