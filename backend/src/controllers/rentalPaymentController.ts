@@ -10,7 +10,7 @@ import CashMovement from '../models/CashMovement'
 import ContractCharge from '../models/ContractCharge'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
-import { LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
+import { getPendingWireRefundAmount, LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { postedStatusOr } from '../utils/postedStatus'
 import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
@@ -1118,7 +1118,7 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       const record = (booking as unknown as { cancellationRecord?: {
         reason?: string, cancelledAt?: Date, refundDecision?: bookcarsTypes.CancelRefundDecision,
         rentPaid?: number, depositPaid?: number, refundedRent?: number, refundedDeposit?: number,
-        refundedCharge?: number,
+        refundedCharge?: number, pendingRefundAmount?: number,
       } }).cancellationRecord
       if (!record) {
         continue
@@ -1132,7 +1132,17 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       // inside refundedRent, after R7-25 it was counted nowhere and
       // the row overstated the amount owed by exactly the credit.
       const refundedCharge = Number(record.refundedCharge || 0)
-      const amount = round2(Math.max(0, rentPaid + depositPaid - refundedRent - refundedDeposit - refundedCharge))
+      // R13-LIFE-02 — a no-show record carries pendingRefundAmount
+      // (the deposit remainder still owed): the generic figure would
+      // count the kept first day + the forfeited deposit as owed, so
+      // when the figure is present it replaces the generic math, plus
+      // any wire rent still to send (a wire reversal with no bank
+      // movement). Records without the figure keep the generic math.
+      const pendingRefundAmount = Number(record.pendingRefundAmount)
+      const wirePendingAmount = Number.isFinite(pendingRefundAmount) ? await getPendingWireRefundAmount(booking._id) : 0
+      const amount = Number.isFinite(pendingRefundAmount)
+        ? round2(Math.max(0, pendingRefundAmount + wirePendingAmount))
+        : round2(Math.max(0, rentPaid + depositPaid - refundedRent - refundedDeposit - refundedCharge))
       if (amount <= 0) {
         continue
       }
@@ -1162,8 +1172,15 @@ export const pendingRefunds = async (req: Request, res: Response) => {
         .sort((a, b) => b.amount - a.amount)
       // Wire-pending, exactly as executeStaffCancel flags it: a
       // `full`-decision wire reversal with no bank movement.
+      // R13-LIFE-02 — a no-show record's wire rent still to send is
+      // the reversal-debit figure (real reversals carry status
+      // Reversed, which the Posted-only query below would miss), so
+      // when the record carries pendingRefundAmount the flag comes
+      // from that figure instead.
       let wireRefundPending = false
-      if (record.refundDecision === 'full') {
+      if (Number.isFinite(pendingRefundAmount)) {
+        wireRefundPending = wirePendingAmount > 0
+      } else if (record.refundDecision === 'full') {
         const reversals = await RentalPayment.find({
           booking: booking._id,
           $or: postedStatusOr,

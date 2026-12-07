@@ -1186,7 +1186,10 @@ export const listSnapshots = async (req: Request, res: Response) => {
 /**
  * GA-PAR-06 settlement preview: computes PROPOSED charge lines from the
  * handover + return inspections, the agency's AgencyReturnSettings rates
- * and the car's tank capacity. Persists nothing. Amounts are rounded to
+ * and the car's tank capacity. R13-LIFE-01 (D3): the extra-km allowance
+ * comes from the car's own mileage (-1 = unlimited, a number = the daily
+ * allowance, winning over the agency rate in both directions); the agency
+ * rate is only the fallback for a car with no per-car value. Persists nothing. Amounts are rounded to
  * the booking currency's minor unit (the house round2 convention used by
  * charges/invoices). rentalDays is the booking's priced day count:
  * helper.days(from, to) — the same ceil((to-from)/24h) count the price
@@ -1220,7 +1223,7 @@ export const settlementPreview = async (req: Request, res: Response) => {
       ContractInspection.findOne({ booking: booking!._id, supplier: booking!.supplier, type: bookcarsTypes.InspectionType.Handover }).sort({ occurredAt: -1, createdAt: -1 }),
       ContractInspection.findOne({ booking: booking!._id, supplier: booking!.supplier, type: bookcarsTypes.InspectionType.Return }).sort({ occurredAt: -1, createdAt: -1 }),
       AgencyReturnSettings.findOne({ supplier: booking!.supplier }),
-      Car.findById(booking!.car).select('tankCapacityLitres'),
+      Car.findById(booking!.car).select('tankCapacityLitres mileage'),
     ])
     const tankCapacityLitres = typeof car?.tankCapacityLitres === 'number' ? car.tankCapacityLitres : null
     const rates = {
@@ -1239,6 +1242,15 @@ export const settlementPreview = async (req: Request, res: Response) => {
     const lines: bookcarsTypes.SettlementPreviewLine[] = []
     const unavailable: bookcarsTypes.SettlementPreviewOmission[] = []
     const omit = (kind: string, reason: string) => unavailable.push({ kind, reason })
+    // R13-LIFE-01 (D3) — the car's own mileage governs the extra-km
+    // allowance: -1 is unlimited (what the storefront advertises), a
+    // per-car number is a daily allowance that wins over the agency
+    // rate in both directions; only a car with no per-car value falls
+    // back to the agency's includedKmPerDay. `rates` below keeps
+    // reporting the agency's configured rate; the allowance actually
+    // applied is in the extra-km line's inputs.
+    const carMileage = typeof car?.mileage === 'number' ? car.mileage : null
+    const effectiveIncludedKmPerDay = carMileage === -1 ? null : carMileage ?? rates.includedKmPerDay
 
     // extra km
     if (!handover || !returnInsp) {
@@ -1246,7 +1258,7 @@ export const settlementPreview = async (req: Request, res: Response) => {
       omit('fuel', !handover ? 'missingHandoverInspection' : 'missingReturnInspection')
       omit('wash', !returnInsp ? 'missingReturnInspection' : 'missingReturnInspection')
     } else {
-      if (rates.includedKmPerDay === null) {
+      if (effectiveIncludedKmPerDay === null) {
         omit('extraKm', 'unlimitedIncludedKm')
       } else if (rates.extraKmPrice === null) {
         omit('extraKm', 'missingExtraKmPrice')
@@ -1254,7 +1266,7 @@ export const settlementPreview = async (req: Request, res: Response) => {
         omit('extraKm', 'missingOdometer')
       } else {
         const drivenKm = returnInsp.odometer - handover.odometer
-        const allowanceKm = rates.includedKmPerDay * rentalDays
+        const allowanceKm = effectiveIncludedKmPerDay * rentalDays
         const excessKm = drivenKm - allowanceKm
         if (drivenKm < 0) {
           omit('extraKm', 'invalidOdometer')
@@ -1264,7 +1276,7 @@ export const settlementPreview = async (req: Request, res: Response) => {
           lines.push({
             kind: bookcarsTypes.ContractChargeType.ExtraKm,
             amount: roundMoney(excessKm * rates.extraKmPrice),
-            inputs: { handoverOdometer: handover.odometer, returnOdometer: returnInsp.odometer, drivenKm, includedKmPerDay: rates.includedKmPerDay, rentalDays, allowanceKm, excessKm, extraKmPrice: rates.extraKmPrice },
+            inputs: { handoverOdometer: handover.odometer, returnOdometer: returnInsp.odometer, drivenKm, includedKmPerDay: effectiveIncludedKmPerDay, rentalDays, allowanceKm, excessKm, extraKmPrice: rates.extraKmPrice, ...(typeof carMileage === 'number' ? { carMileage } : {}) },
           })
         }
       }

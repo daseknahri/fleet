@@ -158,8 +158,11 @@ describe('GH-08 — schedule due inside the rental window', () => {
 
   it('blocks checkout when the projected odometer reaches the next due mileage (mileage leg)', async () => {
     const fixture = await makeFixture('mileage-leg')
-    // 2 rental days x 100 km/day from 10,000 km = 10,200 km projected;
-    // the schedule is due at 10,150 km, inside the rental.
+    // R13-LIFE-01 — the projection reads the car's own mileage now:
+    // the fixture car is -1 (unlimited), so pin it to 100 km/day for
+    // this leg. 2 rental days x 100 km/day from 10,000 km = 10,200 km
+    // projected; the schedule is due at 10,150 km, inside the rental.
+    await Car.updateOne({ _id: fixture.car._id }, { $set: { mileage: 100 } })
     await setIncludedKmPerDay(fixture, 100)
     await makeSchedule(fixture, 'mileage-leg', { nextDueMileage: 10150 })
     const found = await findDueInWindowSchedule(
@@ -173,9 +176,12 @@ describe('GH-08 — schedule due inside the rental window', () => {
 
   it('R7-19: blocks handover when the mileage is crossed mid-rental even though the due date is after the return', async () => {
     const fixture = await makeFixture('r719-handover-mileage')
-    // 2 rental days x 100 km/day from 10,000 km = 10,200 km projected;
-    // the schedule is due at 10,150 km — but its due DATE is after the
-    // return, so the overdue + date-window legs both miss it.
+    // R13-LIFE-01 — the fixture car is -1 (unlimited), so pin it to
+    // 100 km/day: 2 rental days x 100 km/day from 10,000 km = 10,200
+    // km projected; the schedule is due at 10,150 km — but its due
+    // DATE is after the return, so the overdue + date-window legs
+    // both miss it.
+    await Car.updateOne({ _id: fixture.car._id }, { $set: { mileage: 100 } })
     await setIncludedKmPerDay(fixture, 100)
     await makeSchedule(fixture, 'r719-handover-mileage', {
       nextDueDate: new Date(fixture.now + 5 * DAY),
@@ -209,6 +215,41 @@ describe('GH-08 — schedule due inside the rental window', () => {
     )
     expect(found).toBeNull()
     await expect(checkBookingAvailability(fixture.booking, [fixture.booking._id])).resolves.toBeUndefined()
+  })
+
+  it('R13-LIFE-01: an unlimited car skips the mileage leg even with an agency rate', async () => {
+    const fixture = await makeFixture('life01-unlimited-projection')
+    // The fixture car is -1 (unlimited). The agency rate is 200
+    // km/day, which the old code would have projected (2 days x 200
+    // = 10,400 km, past the 10,150 km due mileage) — the per-car
+    // value governs now, so nothing blocks.
+    await setIncludedKmPerDay(fixture, 200)
+    await makeSchedule(fixture, 'life01-unlimited-projection', { nextDueMileage: 10150 })
+    const found = await findDueInWindowSchedule(
+      fixture.supplier._id, fixture.car._id, new Date(fixture.booking.from), new Date(fixture.booking.to),
+    )
+    expect(found).toBeNull()
+    await expect(checkBookingAvailability(fixture.booking, [fixture.booking._id])).resolves.toBeUndefined()
+    const blocking = await findBlockingScheduleForHandover(
+      fixture.supplier._id, fixture.car._id, new Date(fixture.booking.from), new Date(fixture.booking.to),
+    )
+    expect(blocking).toBeNull()
+  })
+
+  it('R13-LIFE-01: a limited car uses its own allowance when the agency rate is null', async () => {
+    const fixture = await makeFixture('life01-limited-null-projection')
+    // No AgencyReturnSettings row at all: the old code skipped the
+    // leg for lack of a rate. The car's own 100 km/day projects
+    // 10,200 km over the 2 days, past the 10,150 km due mileage.
+    await Car.updateOne({ _id: fixture.car._id }, { $set: { mileage: 100 } })
+    await makeSchedule(fixture, 'life01-limited-null-projection', { nextDueMileage: 10150 })
+    const found = await findDueInWindowSchedule(
+      fixture.supplier._id, fixture.car._id, new Date(fixture.booking.from), new Date(fixture.booking.to),
+    )
+    expect(found).not.toBeNull()
+    expect(found!.trigger).toContain('projected odometer 10200 km reaches next due 10150 km')
+    await expect(checkBookingAvailability(fixture.booking, [fixture.booking._id]))
+      .rejects.toThrow(DueInWindowMaintenanceError)
   })
 
   it('still throws OverdueMaintenanceError for a schedule that is already overdue now (control)', async () => {

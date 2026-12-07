@@ -253,7 +253,7 @@ export const findBlockingScheduleForHandover = async (
     query.session(dbSession)
   }
   const schedules = await query
-  const carQuery = Car.findById(carId).select('odometerKm').lean()
+  const carQuery = Car.findById(carId).select('odometerKm mileage').lean()
   if (dbSession) {
     carQuery.session(dbSession)
   }
@@ -268,18 +268,23 @@ export const findBlockingScheduleForHandover = async (
   // a schedule whose due DATE is after `to` is fetched by neither the
   // overdue leg nor the date-window leg above, but its mileage can
   // still be crossed mid-rental. Project the odometer over the window
-  // (odometer + includedKmPerDay × rentalDays) and block when it
+  // (odometer + effective km/day × rentalDays) and block when it
   // reaches any non-completed schedule's effective next-due mileage.
   // (The early `return null` on an empty date-window fetch is gone:
   // the mileage leg must run even when no schedule falls due by date
   // inside the window.)
+  // R13-LIFE-01 (D3) — the effective km/day is the car's own mileage
+  // (-1 = unlimited, so the leg is skipped like a null agency rate; a
+  // per-car number wins over the agency rate); only a car with no
+  // per-car value falls back to the agency rate.
   const settingsQuery = AgencyReturnSettings.findOne({ supplier }).select('includedKmPerDay').lean()
   if (dbSession) {
     settingsQuery.session(dbSession)
   }
   const settings = await settingsQuery
   const rentalDays = Math.max(1, helper.days(from, to))
-  const includedKmPerDay = typeof settings?.includedKmPerDay === 'number' ? settings.includedKmPerDay : null
+  const carMileage = typeof car?.mileage === 'number' ? car.mileage : null
+  const includedKmPerDay = carMileage === -1 ? null : carMileage ?? (typeof settings?.includedKmPerDay === 'number' ? settings.includedKmPerDay : null)
   const odometerKm = typeof car?.odometerKm === 'number' ? car.odometerKm : null
   const projectedOdometerKm = includedKmPerDay !== null && odometerKm !== null
     ? odometerKm + includedKmPerDay * rentalDays

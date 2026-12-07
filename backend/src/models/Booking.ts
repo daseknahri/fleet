@@ -192,6 +192,12 @@ const bookingSchema = new Schema<env.Booking>(
       partialRefundReason: { type: String, maxlength: 1000 },
       // R10-C14 — deposit forfeited on a no-show.
       forfeitedAmount: { type: Number, min: 0 },
+      // R13-LIFE-02 — the deposit remainder owed back when a configured
+      // no-show fee is below the deposit paid (depositPaid −
+      // forfeitedAmount). 0 when the full deposit is forfeited. The
+      // pending-refunds list + chase read this figure (plus any wire
+      // rent still to send); it is cleared by mark-manual-refund-done.
+      pendingRefundAmount: { type: Number, min: 0 },
       // R11-N01 — first day's rent kept per D2 (cancel inside 24h of
       // pickup). 0 when D2 does not apply.
       keptPerD2: { type: Number, min: 0 },

@@ -10,6 +10,8 @@ import * as databaseHelper from '../src/utils/databaseHelper'
 import * as authHelper from '../src/utils/authHelper'
 import Booking from '../src/models/Booking'
 import RentalPayment from '../src/models/RentalPayment'
+import CashSession from '../src/models/CashSession'
+import AgencyReturnSettings from '../src/models/AgencyReturnSettings'
 import ContractCharge from '../src/models/ContractCharge'
 import ContractInspection from '../src/models/ContractInspection'
 import ContractSnapshot from '../src/models/ContractSnapshot'
@@ -65,6 +67,8 @@ const fixtureInspectionIds: mongoose.Types.ObjectId[] = []
 const fixtureChargeIds: mongoose.Types.ObjectId[] = []
 const fixtureSnapshotIds: mongoose.Types.ObjectId[] = []
 const fixtureSnapshotFiles: string[] = []
+const fixtureCashSessionIds: mongoose.Types.ObjectId[] = []
+const fixtureSettingsIds: mongoose.Types.ObjectId[] = []
 
 
 type FixtureOpts = {
@@ -195,6 +199,54 @@ const ops = (fixture: any) => {
   }
 }
 
+// R13-LIFE-02 — a no-show that refunds cash rent needs an open Cash
+// session (the cancel path's CANCEL_NO_CASH_SESSION gate, mirrored).
+// Opened BEFORE the payments post, so the In movements link and the
+// reversal Out keeps the drawer in balance.
+const openCashSession = async (fixture: any) => {
+  const session = await CashSession.create({
+    supplier: fixture.supplier._id, account: bookcarsTypes.CashAccountType.Cash, currency: 'MAD',
+    openedAt: new Date(), openedBy: new mongoose.Types.ObjectId(adminId), openingBalance: 0,
+    status: bookcarsTypes.CashSessionStatus.Open,
+  } as any)
+  fixtureCashSessionIds.push(session._id)
+  return session
+}
+
+// R13-LIFE-02 — rent + deposit by card (Stripe, mocked refund), so a
+// no-show rent refund needs no cash session at all.
+const payCardInFull = async (fixture: any) => {
+  const rentalTotal = fixture.booking.financialSnapshot?.rentalTotal ?? 1000
+  const depositAmount = fixture.booking.financialSnapshot?.depositAmount ?? 250
+  await postRentalPayment({
+    bookingId: fixture.booking._id.toString(), date: new Date(), amount: rentalTotal,
+    currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Card,
+    purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+    source: bookcarsTypes.RentalPaymentSource.Stripe, providerReference: `pi_r13life_${rand()}`,
+    actorId: adminId,
+  })
+  await postRentalPayment({
+    bookingId: fixture.booking._id.toString(), date: new Date(), amount: depositAmount,
+    currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Card,
+    purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+    source: bookcarsTypes.RentalPaymentSource.Stripe, providerReference: `pi_r13life_dep_${rand()}`,
+    actorId: adminId,
+  })
+}
+
+// R13-LIFE-02 — rent by wire (no provider refund, no bank session):
+// a no-show reverses it in the ledger but the bank drawer never sees
+// the money leave, so the refund stays wire-pending.
+const payWireRent = async (fixture: any) => {
+  const rentalTotal = fixture.booking.financialSnapshot?.rentalTotal ?? 1000
+  await postRentalPayment({
+    bookingId: fixture.booking._id.toString(), date: new Date(), amount: rentalTotal,
+    currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
+    purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+    source: bookcarsTypes.RentalPaymentSource.Manual, actorId: adminId,
+  })
+}
+
 // Wave 2 remainder — 2.2: handover is balance-based now, so a fixture
 // that hands over must carry real money (status Paid alone no longer
 // opens the gate). Rent + deposit at the fixture's snapshot amounts,
@@ -253,6 +305,8 @@ afterEach(async () => {
   await ContractInspection.deleteMany({ _id: { $in: fixtureInspectionIds } })
   await RentalPayment.deleteMany({ booking: { $in: fixtureBookingIds } })
   await Notification.deleteMany({ booking: { $in: fixtureBookingIds } })
+  await CashSession.deleteMany({ _id: { $in: fixtureCashSessionIds } })
+  await AgencyReturnSettings.deleteMany({ _id: { $in: fixtureSettingsIds } })
   await Booking.deleteMany({ _id: { $in: fixtureBookingIds } })
   await Car.deleteMany({ _id: { $in: fixtureCarIds } })
   await Location.deleteMany({ _id: { $in: fixtureLocationIds } })
@@ -266,6 +320,8 @@ afterEach(async () => {
   fixtureLocationIds.length = 0
   fixtureLocationValueIds.length = 0
   fixtureUserIds.length = 0
+  fixtureCashSessionIds.length = 0
+  fixtureSettingsIds.length = 0
   jest.resetAllMocks()
   mailSendMock.mockResolvedValue({})
   stripeRefundCreate.mockResolvedValue({ id: 're_f4ops_test' })
@@ -508,11 +564,15 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     // R10-C14 - the old NO_SHOW_PAID_BOOKING refusal is gone: a paid
     // no-show succeeds and forfeits the deposit already held (no new
     // charge - the money is already in hand), recorded as a forfeiture.
+    // R13-LIFE-02 - the rent is refunded per D2: 3 days at 1000 MAD
+    // keeps the first day (333.33) and returns 666.67; the deposit
+    // stays forfeited. The cash rent refund needs the open session.
     const paid = await makeFixture('no-show-paid', {
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
       fromOffsetDays: -1, toOffsetDays: 2,
     })
+    await openCashSession(paid)
     await payInFull(paid)
     const marked = await request(app).post(`/api/bookings/${paid.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -521,14 +581,20 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     expect(stored!.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
     expect(stored!.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Cancelled)
     expect(stored!.noShowAt).toBeTruthy()
-    expect(stored!.cancellationRecord?.refundDecision).toBe('none')
+    expect(stored!.cancellationRecord?.refundDecision).toBe('full')
+    expect(stored!.cancellationRecord?.refundStatus).toBe('refunded')
     expect(stored!.cancellationRecord?.forfeitedAmount).toBe(250)
+    expect(stored!.cancellationRecord?.refundedDeposit).toBe(0)
+    expect(stored!.cancellationRecord?.keptPerD2).toBeCloseTo(333.33, 2)
+    expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
+    expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
     // Legacy shape: Draft lifecycle with money already collected.
     const legacy = await makeFixture('no-show-paid-legacy', {
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.Draft,
       fromOffsetDays: -1, toOffsetDays: 2,
     })
+    await openCashSession(legacy)
     await payInFull(legacy)
     const markedLegacy = await request(app).post(`/api/bookings/${legacy.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -536,6 +602,255 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     const storedLegacy = await Booking.findById(legacy.booking._id).lean()
     expect(storedLegacy!.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
     expect(storedLegacy!.cancellationRecord?.forfeitedAmount).toBe(250)
+    expect(storedLegacy!.cancellationRecord?.refundDecision).toBe('full')
+    expect(storedLegacy!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
+  })
+})
+
+// R13-LIFE-01 — agency return rates for a fixture supplier.
+const setRates = async (fixture: any, rates: Record<string, unknown>) => {
+  const settings = await AgencyReturnSettings.create({ supplier: fixture.supplier._id, ...rates } as any)
+  fixtureSettingsIds.push(settings._id)
+  return settings
+}
+
+describe('R13-LIFE-02 — a no-show forfeits the deposit and refunds rent per D2', () => {
+  const markNoShow = (bookingId: string) =>
+    request(app).post(`/api/bookings/${bookingId}/mark-no-show`).set(env.X_ACCESS_TOKEN, adminToken)
+
+  it('a card-paid no-show refunds rent per D2 and needs no cash session', async () => {
+    // 3 days at 1000 MAD: the first day (333.33) is kept, 666.67 goes
+    // back; the 250 deposit stays forfeited. Card money needs no
+    // drawer, so no cash session is required.
+    const paid = await makeFixture('life02-card', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    await payCardInFull(paid)
+    const marked = await markNoShow(paid.booking._id.toString())
+    expect(marked.status).toBe(200)
+    const stored = await Booking.findById(paid.booking._id).lean()
+    expect(stored!.cancellationRecord?.refundDecision).toBe('full')
+    expect(stored!.cancellationRecord?.refundStatus).toBe('refunded')
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(250)
+    expect(stored!.cancellationRecord?.refundedDeposit).toBe(0)
+    expect(stored!.cancellationRecord?.keptPerD2).toBeCloseTo(333.33, 2)
+    expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
+    expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
+    expect(stored!.cancellationRecord?.refundProviderReferences).toContain('re_f4ops_test')
+    // The rent leg keeps the first day Posted; the refunded part is
+    // a Reversed debit; the deposit leg stays Posted in full.
+    const legs = await RentalPayment.find({ booking: paid.booking._id }).sort({ createdAt: 1 }).lean()
+    const rentLeg = legs.find((l) => l.purpose === bookcarsTypes.RentalPaymentPurpose.Rent && l.direction === bookcarsTypes.RentalPaymentDirection.Credit)
+    expect(Number(rentLeg?.amount)).toBeCloseTo(333.33, 2)
+    expect(rentLeg?.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+    const reversal = legs.find((l) => l.direction === bookcarsTypes.RentalPaymentDirection.Debit)
+    expect(Number(reversal?.amount)).toBeCloseTo(666.67, 2)
+    expect(reversal?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
+    const depositLeg = legs.find((l) => l.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit)
+    expect(Number(depositLeg?.amount)).toBe(250)
+    expect(depositLeg?.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+  })
+
+  it('a cash rent refund with no open cash session is refused before any money moves', async () => {
+    const paid = await makeFixture('life02-nocash', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    await payInFull(paid)
+    const refused = await markNoShow(paid.booking._id.toString())
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('NO_SHOW_NO_CASH_SESSION')
+    // Nothing was cancelled and no leg was reversed: the retry after
+    // opening a session still sees the full rent to refund.
+    const stored = await Booking.findById(paid.booking._id).lean()
+    expect(stored!.status).toBe(bookcarsTypes.BookingStatus.Paid)
+    expect(stored!.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
+    // No cancellation was recorded: the record carries no decision,
+    // status, forfeiture or refund. (Mongoose persists the schema's
+    // empty `refundProviderReferences: []` on every saved booking, so
+    // the subdocument itself is never undefined — the decision fields
+    // are the signal, not the subdocument's presence.)
+    expect(stored!.cancellationRecord?.refundDecision).toBeUndefined()
+    expect(stored!.cancellationRecord?.refundStatus).toBeUndefined()
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBeUndefined()
+    expect(stored!.cancellationRecord?.refundedRent).toBeUndefined()
+    const legs = await RentalPayment.find({ booking: paid.booking._id }).lean()
+    expect(legs).toHaveLength(2)
+    expect(legs.every((l) => l.status === bookcarsTypes.RentalPaymentStatus.Posted)).toBe(true)
+  })
+
+  it('a configured fee below the deposit records the remainder as owed, and the queue shows only the remainder', async () => {
+    const paid = await makeFixture('life02-remainder', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    await setRates(paid, { noShowFeeAmount: 100 })
+    await payCardInFull(paid)
+    const marked = await markNoShow(paid.booking._id.toString())
+    expect(marked.status).toBe(200)
+    const stored = await Booking.findById(paid.booking._id).lean()
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(100)
+    // 250 deposit − 100 fee = 150 still owed: the record sits at
+    // pending until staff return it (it is not a phantom credit).
+    expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(150)
+    expect(stored!.cancellationRecord?.refundStatus).toBe('pending')
+    expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
+    const rows = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    expect(rows.status).toBe(200)
+    const row = (rows.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())
+    expect(row).toBeDefined()
+    // 150 — not the generic 583.33 (kept first day + forfeited
+    // deposit would both read as owed).
+    expect(row.amount).toBe(150)
+    expect(row.wireRefundPending).toBe(false)
+    // Marking the manual refund done moves the remainder into the
+    // refunded deposit and clears the pending figure.
+    const done = await request(app).post(`/api/bookings/${paid.booking._id.toString()}/mark-manual-refund-done`)
+      .set(env.X_ACCESS_TOKEN, adminToken).send()
+    expect(done.status).toBe(200)
+    const cleared = await Booking.findById(paid.booking._id).lean()
+    expect(cleared!.cancellationRecord?.refundStatus).toBe('refunded')
+    expect(cleared!.cancellationRecord?.refundedDeposit).toBe(150)
+    expect(cleared!.cancellationRecord?.pendingRefundAmount).toBe(0)
+    expect(cleared!.cancellationRecord?.refundedAt).toBeTruthy()
+    const rowsAfter = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    expect((rowsAfter.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())).toBeUndefined()
+  })
+
+  it('a wire rent refund with no bank session stays wire-pending', async () => {
+    const paid = await makeFixture('life02-wire', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    await payWireRent(paid)
+    await postRentalPayment({
+      bookingId: paid.booking._id.toString(), date: new Date(), amount: 250,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+      source: bookcarsTypes.RentalPaymentSource.Manual, actorId: adminId,
+    })
+    const marked = await markNoShow(paid.booking._id.toString())
+    expect(marked.status).toBe(200)
+    const stored = await Booking.findById(paid.booking._id).lean()
+    expect(stored!.cancellationRecord?.refundStatus).toBe('pending')
+    expect(stored!.cancellationRecord?.refundDecision).toBe('full')
+    expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
+    expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
+    const rows = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    expect(rows.status).toBe(200)
+    const row = (rows.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())
+    expect(row).toBeDefined()
+    // The wire rent still to send — the deposit is forfeited, so the
+    // remainder contributes 0.
+    expect(row.amount).toBeCloseTo(666.67, 2)
+    expect(row.wireRefundPending).toBe(true)
+  })
+})
+
+describe('R13-LIFE-01 — the car mileage governs the settlement preview', () => {
+  // Handover at odometer 100, return at 100 + drivenKm, then the
+  // preview. The rental is 3 scheduled days that END now (from -3d,
+  // to today): the return lands on `to`, so it is NOT an early return
+  // and the preview prices the full 3 days. (A return mid-window
+  // re-prices to actualDays and shrinks the km allowance — the
+  // early-return rule, not the mileage rule under test — and a return
+  // dated after `to` + 5 min is refused as a future inspection.)
+  const driveFixture = async (fixture: any, drivenKm: number) => {
+    const api = ops(fixture)
+    await payInFull(fixture)
+    const handed = await api.handover()
+    expect(handed.status).toBe(201)
+    fixtureInspectionIds.push(handed.body.inspection._id)
+    const returned = await api.return({
+      occurredAt: new Date().toISOString(),
+      odometer: 100 + drivenKm,
+      fuelLevel: 70,
+      damageNote: 'R13-LIFE-01 preview',
+      photoFiles: ['return.jpg'],
+    })
+    expect(returned.status).toBe(201)
+    fixtureInspectionIds.push(returned.body.inspection._id)
+    return api
+  }
+  const previewWithDrivenKm = async (fixture: any, drivenKm: number) => {
+    const api = await driveFixture(fixture, drivenKm)
+    return api.preview()
+  }
+  const extraKmLine = (preview: any) =>
+    (preview.body.lines as any[]).find((l) => l.kind === bookcarsTypes.ContractChargeType.ExtraKm)
+  const extraKmOmission = (preview: any) =>
+    (preview.body.unavailable as any[]).find((o) => o.kind === 'extraKm')
+
+  it('a -1 car is unlimited even with a 200 km/day agency rate', async () => {
+    const fixture = await makeFixture('life01-unlimited', {
+      status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -3, toOffsetDays: 0,
+    })
+    await setRates(fixture, { includedKmPerDay: 200, extraKmPrice: 2 })
+    const preview = await previewWithDrivenKm(fixture, 900)
+    expect(preview.status).toBe(200)
+    expect(extraKmLine(preview)).toBeUndefined()
+    expect(extraKmOmission(preview)).toEqual({ kind: 'extraKm', reason: 'unlimitedIncludedKm' })
+  })
+
+  it('a limited car is limited when the agency rate is null', async () => {
+    const fixture = await makeFixture('life01-limited-null', {
+      status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -3, toOffsetDays: 0,
+    })
+    await Car.updateOne({ _id: fixture.car._id }, { $set: { mileage: 100 } })
+    await setRates(fixture, { extraKmPrice: 2 })
+    const preview = await previewWithDrivenKm(fixture, 900)
+    expect(preview.status).toBe(200)
+    // 900 driven − 3 days × 100 km/day = 600 excess × 2 MAD.
+    const line = extraKmLine(preview)
+    expect(line).toBeDefined()
+    expect(line.amount).toBe(1200)
+    expect(line.inputs.includedKmPerDay).toBe(100)
+    expect(line.inputs.carMileage).toBe(100)
+    expect(line.inputs.allowanceKm).toBe(300)
+  })
+
+  it('a limited car wins over the agency rate', async () => {
+    const fixture = await makeFixture('life01-limited-wins', {
+      status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -3, toOffsetDays: 0,
+    })
+    await Car.updateOne({ _id: fixture.car._id }, { $set: { mileage: 100 } })
+    await setRates(fixture, { includedKmPerDay: 200, extraKmPrice: 2 })
+    const preview = await previewWithDrivenKm(fixture, 900)
+    expect(preview.status).toBe(200)
+    // The agency would allow 600 km (excess 300 → 600 MAD); the car's
+    // 100 km/day allows 300 km (excess 600 → 1200 MAD).
+    const line = extraKmLine(preview)
+    expect(line).toBeDefined()
+    expect(line.amount).toBe(1200)
+    expect(line.inputs.includedKmPerDay).toBe(100)
+    expect(line.inputs.carMileage).toBe(100)
+  })
+
+  it('a car with no per-car mileage falls back to the agency rate', async () => {
+    const fixture = await makeFixture('life01-legacy', {
+      status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -3, toOffsetDays: 0,
+    })
+    await setRates(fixture, { includedKmPerDay: 200, extraKmPrice: 2 })
+    const api = await driveFixture(fixture, 900)
+    // Unset AFTER handover + return: `mileage` is required in the Car
+    // schema, so a car without it fails validation on the next save —
+    // and both inspections save the car (odometer + location stamps).
+    // The preview reads the car fresh, so it still sees the legacy
+    // no-mileage row and falls back to the agency rate.
+    await Car.updateOne({ _id: fixture.car._id }, { $unset: { mileage: '' } })
+    const preview = await api.preview()
+    expect(preview.status).toBe(200)
+    // 900 driven − 3 days × 200 km/day = 300 excess × 2 MAD.
+    const line = extraKmLine(preview)
+    expect(line).toBeDefined()
+    expect(line.amount).toBe(600)
+    expect(line.inputs.includedKmPerDay).toBe(200)
+    expect(line.inputs.carMileage).toBeUndefined()
   })
 })
 

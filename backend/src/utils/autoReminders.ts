@@ -8,6 +8,7 @@ import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
 import { getContractReceivable, isOverdue } from './contractReceivable'
+import { getPendingWireRefundAmount } from './ledger'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { resolveScheduleDue } from './maintenanceSchedule'
@@ -682,8 +683,17 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
       if (!staleBooking) {
         continue
       }
-      const { applyNoShow } = await import('../controllers/bookingController')
+      // R13-LIFE-02 (common to all options) — the auto path notifies
+      // like markNoShow: the driver is told the booking was
+      // no-showed. Best-effort (a failing mailer never fails the
+      // marking, F1 / W4 GAP-06 lesson).
+      const { applyNoShow, notifyDriver } = await import('../controllers/bookingController')
       await applyNoShow(staleBooking, supplierId)
+      try {
+        await notifyDriver(staleBooking)
+      } catch (notifyErr) {
+        logger.error(`[autoReminders] driver notification failed for auto-no-show booking ${stale._id}`, notifyErr)
+      }
       counts.autoNoShow += 1
     } catch (err) {
       logger.error(`[autoReminders] auto-no-show failed for booking ${stale._id}`, err)
@@ -909,8 +919,16 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     // R9-13 — the chase amount must agree with the pending-refunds
     // row (rentalPaymentController.ts): a reversed Charge credit is
     // money already back, so it comes off the amount chased.
-    const amount = Math.max(0, Number(record.rentPaid || 0) + Number(record.depositPaid || 0)
-      - Number(record.refundedRent || 0) - Number(record.refundedDeposit || 0) - Number(record.refundedCharge || 0))
+    // R13-LIFE-02 — a no-show record carries pendingRefundAmount
+    // (the deposit remainder still owed): the generic figure would
+    // count the kept first day + the forfeited deposit as owed. When
+    // present, the chased amount is the remainder plus any wire rent
+    // still to send — the same figure as the pending-refunds row.
+    const pendingRefundAmount = Number(record.pendingRefundAmount)
+    const amount = Number.isFinite(pendingRefundAmount)
+      ? Math.max(0, pendingRefundAmount + (await getPendingWireRefundAmount(booking._id)))
+      : Math.max(0, Number(record.rentPaid || 0) + Number(record.depositPaid || 0)
+        - Number(record.refundedRent || 0) - Number(record.refundedDeposit || 0) - Number(record.refundedCharge || 0))
     if (amount <= 0) {
       continue
     }

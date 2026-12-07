@@ -39,7 +39,7 @@ import ContractInspection from '../models/ContractInspection'
 import * as bookingAmendmentController from './bookingAmendmentController'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
-import { getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
+import { getPendingWireRefundAmount, getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
@@ -2215,7 +2215,7 @@ export const checkout = async (req: Request, res: Response) => {
  * @param {env.Booking} booking
  * @returns {void}
  */
-const notifyDriver = async (booking: env.Booking) => {
+export const notifyDriver = async (booking: env.Booking) => {
   const driver = await User.findById(booking.driver)
   if (!driver) {
     logger.info(`Driver ${booking.driver} not found`)
@@ -4881,9 +4881,14 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
  * R10-C13 — mark a manual refund done: a booking cancelled with
  * refundDecision 'manual' sits at refundStatus 'pending' until
  * staff confirm the money went back in the provider dashboard.
- * This clears the pending status (and records the provider
- * references, if given). Staff only (ManageBookings, like the
- * cancel it follows).
+ * R13-LIFE-02 — the same endpoint clears a no-show deposit
+ * remainder: a no-show record whose pendingRefundAmount is still
+ * owed sits at refundStatus 'pending' too, and marking it done
+ * moves the remainder into refundedDeposit and clears the pending
+ * figure. (A wire rent refund still to send keeps the record
+ * pending — the money has not all left yet.) This clears the pending
+ * status (and records the provider references, if given). Staff only
+ * (ManageBookings, like the cancel it follows).
  *
  * @export
  * @async
@@ -4909,17 +4914,36 @@ export const markManualRefundDone = async (req: Request, res: Response) => {
       res.status(scope.status).send(scope.message)
       return
     }
-    if (booking.cancellationRecord?.refundDecision !== 'manual' || booking.cancellationRecord?.refundStatus !== 'pending') {
+    // R13-LIFE-02 — a no-show remainder is a pending manual refund
+    // too, even though its refundDecision is 'full' (the rent part
+    // was refunded per D2) or 'manual' (remainder only).
+    const record = booking.cancellationRecord
+    const pendingRemainder = Number(record?.pendingRefundAmount || 0)
+    if (!record || record.refundStatus !== 'pending'
+      || (record.refundDecision !== 'manual' && pendingRemainder <= 0)) {
       res.status(409).send('MANUAL_REFUND_NOT_PENDING: This booking has no pending manual refund to mark done.')
       return
     }
+    const isNoShowRemainder = pendingRemainder > 0
     const references = Array.isArray(refundProviderReferences)
       ? refundProviderReferences.filter((ref): ref is string => typeof ref === 'string' && ref.trim().length > 0)
       : []
-    booking.cancellationRecord.refundStatus = 'refunded'
-    booking.cancellationRecord.refundedAt = new Date()
+    record.refundStatus = 'refunded'
+    if (isNoShowRemainder) {
+      // The remainder the no-show owed back is now paid: it joins
+      // the refunded deposit (it IS deposit money) and the pending
+      // figure clears.
+      record.refundedDeposit = Number(((record.refundedDeposit || 0) + pendingRemainder).toFixed(2))
+      record.pendingRefundAmount = 0
+      if ((await getPendingWireRefundAmount(booking._id)) > 0) {
+        record.refundStatus = 'pending'
+      }
+    }
+    if (record.refundStatus === 'refunded') {
+      record.refundedAt = new Date()
+    }
     if (references.length > 0) {
-      booking.cancellationRecord.refundProviderReferences = [...(booking.cancellationRecord.refundProviderReferences || []), ...references]
+      record.refundProviderReferences = [...(record.refundProviderReferences || []), ...references]
     }
     await booking.save()
     res.json(await populateBookingForDetail(booking._id))
@@ -5665,22 +5689,93 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
  */
 /**
  * R10-C14 — the shared no-show application: used by markNoShow
- * (staff) and the auto-no-show pass (C10). A paid no-show
- * forfeits the deposit already paid (no new charge is needed):
- * the forfeiture is the configured noShowFeeAmount capped at
- * the deposit paid, else the full deposit paid. A configured fee
- * below the deposit leaves the remainder held as a credit on the
- * cancelled booking (visible in the record as depositPaid −
- * forfeitedAmount, refundable manually later). Also clears any
- * pending amend request (C16) and the cancel request, and writes
- * the cancellationRecord with the forfeiture.
+ * (staff) and the auto-no-show pass (C10). R13-LIFE-02 (user decision
+ * 7 Dec, research pick option 1 + option 3's bookkeeping fix): a
+ * no-show is a late cancellation, so the deposit already paid is
+ * forfeited and the rent is refunded per D2 — the first day's rent is
+ * kept (a no-show is by definition inside the 24 h window) and the
+ * rest goes back through the cancel path's reversal legs. The
+ * forfeiture is the configured noShowFeeAmount capped at the deposit
+ * paid, else the full deposit paid. When a configured fee is below
+ * the deposit, the remainder is recorded as owed
+ * (pendingRefundAmount) and the record sits at refundStatus
+ * 'pending' until staff return it — it is never promised as a credit
+ * the code does not record. Also clears any pending amend request
+ * (C16) and the cancel request, and writes the cancellationRecord
+ * with the forfeiture and the refund. Refunds run BEFORE the status
+ * flip, so a failed provider refund (or a cash refund with no open
+ * cash session) cancels nothing: the booking stays live and the
+ * error names the legs already refunded, exactly like the staff
+ * cancel. The deposit leg is never reversed.
  */
 export const applyNoShow = async (booking: env.Booking, actorId: string): Promise<void> => {
-  const receivable = await getContractReceivable(booking)
-  const depositPaid = receivable.depositPayments
+  // R13-LIFE-02 — the D2 plan, computed exactly as the staff cancel
+  // computes it (computeRefundPlan): firstDayRent from the TTC rental
+  // total / wall days, keptPerD2 capped at the rent collected.
+  const { plan, fullReversalLegs } = await computeRefundPlan(booking)
+  const rentPaid = plan.rentPaid
+  const depositPaid = plan.depositPaid
   const settings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('noShowFeeAmount').lean()
   const configuredFee = Number(settings?.noShowFeeAmount || 0)
   const forfeitedAmount = configuredFee > 0 ? Math.min(configuredFee, depositPaid) : depositPaid
+  // The deposit leg stays forfeited (no reversal) and Charge credits
+  // stay put: only the rent legs go back, oldest-first up to
+  // rentPaid − keptPerD2, the straddling rent leg partially.
+  const rentLegs = fullReversalLegs.filter(({ payment }) => (payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Rent)
+  // R13-LIFE-02 — a cash rent refund needs an open Cash session to
+  // hand the money back through, like the staff cancel: refuse
+  // BEFORE any money moves, so the auto pass leaves the booking for
+  // staff instead of refunding cash with no drawer record.
+  const cashToRefund = rentLegs
+    .filter(({ payment }) => payment.method === bookcarsTypes.RentalPaymentMethod.Cash)
+    .reduce((sum, { amount }) => sum + amount, 0)
+  if (cashToRefund > 0 && !plan.cashSessionOpen) {
+    throw new Error(`NO_SHOW_NO_CASH_SESSION: This no-show refunds ${cashToRefund} ${plan.currency} in cash, but no cash session is open. Open a cash session first, then mark the no-show.`)
+  }
+  let refundedRent = 0
+  const refundProviderReferences: string[] = []
+  const reversedWireReversalIds: mongoose.Types.ObjectId[] = []
+  for (const { payment, amount: reversalAmount } of rentLegs) {
+    try {
+      const reversal = await reverseRentalPayment({
+        paymentId: payment._id,
+        actorId,
+        idempotencyKey: `noshow-refund-${booking._id.toString()}-${payment._id.toString()}`,
+        note: `No-show rent refund of booking ${booking.reference || booking._id.toString()} (D2: first day's rent kept)`,
+        ...(reversalAmount < Number(payment.amount || 0) ? { amount: reversalAmount } : {}),
+      })
+      refundedRent = Number((refundedRent + reversalAmount).toFixed(2))
+      if (payment.method === bookcarsTypes.RentalPaymentMethod.BankTransfer) {
+        reversedWireReversalIds.push(reversal._id)
+      }
+      if (reversal.refundProviderReference) {
+        refundProviderReferences.push(reversal.refundProviderReference)
+      }
+    } catch (err) {
+      if (err instanceof LedgerError && err.code === 'REFUND_FAILED') {
+        throw new Error(`REFUND_FAILED: The provider refund could not be completed (${err.message}). ${refundedRent > 0 ? `${refundedRent} ${plan.currency} of rent was already refunded and is recorded on the payments; ` : ''}Nothing was cancelled; retry the no-show once the provider refund succeeds.`)
+      }
+      throw err
+    }
+  }
+  // A wire refund whose reversal posted without a Bank session
+  // movement: the ledger reversal stands, but the bank drawer never
+  // saw the money leave, so the refund stays pending for follow-up.
+  let wireRefundPending = false
+  for (const reversalId of reversedWireReversalIds) {
+    const hasMovement = await CashMovement.exists({ rentalPayment: reversalId })
+    if (!hasMovement) {
+      wireRefundPending = true
+      break
+    }
+  }
+  // R13-LIFE-02 (option 3) — the remainder below a configured fee is
+  // money owed back, recorded on the record so the pending-refunds
+  // list + chase can see it.
+  const round2 = (n: number) => Number(n.toFixed(2))
+  const pendingRefundAmount = round2(Math.max(0, depositPaid - forfeitedAmount))
+  const refundDecision: bookcarsTypes.CancelRefundDecision = refundedRent > 0 ? 'full' : pendingRefundAmount > 0 ? 'manual' : 'none'
+  const refundStatus: bookcarsTypes.CancelRefundStatus = wireRefundPending || pendingRefundAmount > 0 ? 'pending' : refundedRent > 0 ? 'refunded' : 'none'
   booking.status = bookcarsTypes.BookingStatus.Cancelled
   booking.lifecycle = bookcarsTypes.ContractLifecycle.Cancelled
   booking.noShowAt = new Date()
@@ -5702,15 +5797,21 @@ export const applyNoShow = async (booking: env.Booking, actorId: string): Promis
     reason: 'No-show: the customer did not collect the car.',
     cancelledBy: new mongoose.Types.ObjectId(actorId),
     cancelledAt: new Date(),
-    refundDecision: 'none',
-    refundStatus: 'none',
-    rentPaid: receivable.postedPayments,
+    refundDecision,
+    refundStatus,
+    rentPaid,
     depositPaid,
-    refundedRent: 0,
+    refundedRent,
     refundedDeposit: 0,
     refundedCharge: 0,
-    refundProviderReferences: [],
+    refundProviderReferences,
+    // R11-N01 — first day's rent kept per D2 (0 when D2 does not apply).
+    keptPerD2: plan.keptPerD2,
     forfeitedAmount,
+    // R13-LIFE-02 — the deposit remainder owed back (0 when the full
+    // deposit is forfeited).
+    pendingRefundAmount,
+    ...(refundStatus === 'refunded' ? { refundedAt: new Date() } : {}),
   }
   // Cancelled reserves nothing, so the availability save only
   // frees the dates (and bumps the reservation version for any
@@ -5773,6 +5874,17 @@ export const markNoShow = async (req: Request, res: Response) => {
     }
     res.json(booking)
   } catch (err) {
+    // R13-LIFE-02 — applyNoShow refuses before any money moves when
+    // the rent refund needs a cash session (409, like the staff
+    // cancel) or a provider refund fails (502): neither is a bare 400.
+    if (err instanceof Error && err.message.startsWith('NO_SHOW_NO_CASH_SESSION')) {
+      res.status(409).send(err.message)
+      return
+    }
+    if (err instanceof Error && err.message.startsWith('REFUND_FAILED')) {
+      res.status(502).send(err.message)
+      return
+    }
     logger.error(`[booking.markNoShow] ${i18n.t('ERROR')} ${req.params.id}`, err)
     res.status(400).send(i18n.t('ERROR'))
   }

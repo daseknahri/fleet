@@ -1479,3 +1479,27 @@ await recomputeInvoicePayment(invoice._id, input.session)
   }
   return posted
 }
+
+// R13-LIFE-02 — the wire rent still to send for a no-show: wire
+// reversal debits with no bank movement (no open Bank session at
+// reversal time, so the drawer never saw the money leave). A reversal
+// debit carries reversedFrom; a manual Posted wire debit is not a
+// reversal and is not counted. The pending-refunds row + chase use
+// this for records that carry pendingRefundAmount, so the amount they
+// show is the deposit remainder still owed PLUS the wire rent still
+// to send — never the kept first day or the forfeited deposit.
+export const getPendingWireRefundAmount = async (bookingId: mongoose.Types.ObjectId | string): Promise<number> => {
+  const reversals = await RentalPayment.find({
+    booking: new mongoose.Types.ObjectId(bookingId),
+    direction: bookcarsTypes.RentalPaymentDirection.Debit,
+    method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
+    reversedFrom: { $exists: true, $ne: null },
+  }).select('_id amount').lean()
+  let pending = 0
+  for (const reversal of reversals) {
+    if (!(await CashMovement.exists({ rentalPayment: reversal._id }))) {
+      pending = Number((pending + Number(reversal.amount || 0)).toFixed(2))
+    }
+  }
+  return pending
+}

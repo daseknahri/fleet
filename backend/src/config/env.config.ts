@@ -1089,6 +1089,10 @@ export interface Booking extends Document {
     partialRefundAmount?: number
     partialRefundReason?: string
     forfeitedAmount?: number
+    /** R13-LIFE-02 — the deposit remainder owed back on a no-show
+     * (depositPaid − forfeitedAmount); 0 when the full deposit is
+     * forfeited. Read by the pending-refunds list + chase. */
+    pendingRefundAmount?: number
     /** R11-N01 — the first day's rent kept under D2 (cancel inside 24h). */
     keptPerD2?: number
     requestedBy?: Types.ObjectId
