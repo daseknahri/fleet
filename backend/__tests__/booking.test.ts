@@ -1441,6 +1441,99 @@ describe('GET /api/booking/:id/:language', () => {
   })
 })
 
+// R13-CX-02 — getBooking attaches the receipt split: rent already
+// paid (postedPayments) and the refundable deposit, from the same
+// ledger receivable that already feeds outstandingBalance.
+describe('R13-CX-02 — getBooking attaches postedPayments + refundableDeposit', () => {
+  it('should attach the paid / refundable figures to the booking', async () => {
+    const adminToken = await testHelper.signinAsAdmin()
+
+    // A fresh booking on its own window (far from every other
+    // fixture in this file) so no overlap check can refuse it.
+    const payload: bookcarsTypes.UpsertBookingPayload = {
+      booking: {
+        supplier: SUPPLIER_ID,
+        car: CAR1_ID,
+        driver: DRIVER1_ID,
+        pickupLocation: LOCATION_ID,
+        dropOffLocation: LOCATION_ID,
+        from: new Date(Date.now() + 400 * 24 * 60 * 60 * 1000),
+        to: new Date(Date.now() + 403 * 24 * 60 * 60 * 1000),
+        status: bookcarsTypes.BookingStatus.Pending,
+        cancellation: true,
+        amendments: true,
+        theftProtection: false,
+        collisionDamageWaiver: false,
+        fullInsurance: false,
+        price: 312,
+        additionalDriver: false,
+      },
+    }
+    let res = await request(app)
+      .post('/api/create-booking')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send(payload)
+    expect(res.statusCode).toBe(200)
+    const bookingId = res.body._id as string
+
+    // Unpaid: nothing posted, nothing refundable without a snapshot.
+    res = await request(app)
+      .get(`/api/booking/${bookingId}/${testHelper.LANGUAGE}`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.postedPayments).toBe(0)
+    expect(res.body.refundableDeposit).toBe(0)
+    expect(res.body.outstandingBalance).toBe(312)
+
+    // Pay the rent in full + the deposit, as posted ledger legs
+    // (the same shape postRentalPayment writes), and give the booking
+    // the checkout snapshot the deposit figure comes from.
+    await Booking.findByIdAndUpdate(bookingId, {
+      financialSnapshot: {
+        version: 1,
+        baseCurrency: env.BASE_CURRENCY,
+        paymentCurrency: env.BASE_CURRENCY,
+        mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        rentalTotal: 312,
+        depositAmount: 950,
+        amountDueNow: 312,
+        amountDueNowInPaymentCurrency: 312,
+        quotedAt: new Date(),
+      },
+    })
+    const rentPayment = await new RentalPayment({
+      supplier: SUPPLIER_ID, booking: bookingId, date: new Date(), amount: 312,
+      currency: env.BASE_CURRENCY, method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent, direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source: bookcarsTypes.RentalPaymentSource.Manual, status: bookcarsTypes.RentalPaymentStatus.Posted,
+      idempotencyKey: `r13-cx-02-rent-${bookingId}`,
+    }).save()
+    const depositPayment = await new RentalPayment({
+      supplier: SUPPLIER_ID, booking: bookingId, date: new Date(), amount: 950,
+      currency: env.BASE_CURRENCY, method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Deposit, direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source: bookcarsTypes.RentalPaymentSource.Manual, status: bookcarsTypes.RentalPaymentStatus.Posted,
+      idempotencyKey: `r13-cx-02-deposit-${bookingId}`,
+    }).save()
+
+    // Paid in full: rent posted, deposit held, nothing outstanding.
+    // The receipt composes Paid = postedPayments + depositHeld.
+    res = await request(app)
+      .get(`/api/booking/${bookingId}/${testHelper.LANGUAGE}`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.postedPayments).toBe(312)
+    expect(res.body.refundableDeposit).toBe(950)
+    expect(res.body.depositHeld).toBe(950)
+    expect(res.body.outstandingBalance).toBe(0)
+    expect(res.body.postedPayments + res.body.depositHeld).toBe(1262)
+
+    await RentalPayment.deleteMany({ _id: { $in: [rentPayment._id, depositPayment._id] } })
+    await Booking.deleteOne({ _id: bookingId })
+    await testHelper.signout(adminToken)
+  })
+})
+
 describe('GET /api/booking-id/:sessionId', () => {
   it('should get a booking id from session id', async () => {
     // test success

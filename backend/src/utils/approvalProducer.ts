@@ -15,7 +15,7 @@ import Approval from '../models/Approval'
  * through the same approvalRequiredFor / produceApprovalRequest.
  */
 
-export { APPROVAL_THRESHOLD_MAD as APPROVAL_THRESHOLD, approvalRequiredFor } from './approvalPolicy'
+export { APPROVAL_THRESHOLD_MAD as APPROVAL_THRESHOLD, APPROVAL_CURRENCY, approvalRequiredFor, toMad } from './approvalPolicy'
 
 export interface ProduceApprovalInput {
   supplier: mongoose.Types.ObjectId | string

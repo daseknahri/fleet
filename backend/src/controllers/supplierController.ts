@@ -24,6 +24,15 @@ import Location from '../models/Location'
 import { normalizeFiscalFields, applyFiscalFields } from '../utils/fiscal'
 import { normalizeContractTerms } from '../utils/contractTerms'
 import AgencyMembership from '../models/AgencyMembership'
+import RentalPayment from '../models/RentalPayment'
+import Invoice from '../models/Invoice'
+import ContractCharge from '../models/ContractCharge'
+import Quote from '../models/Quote'
+import ContractSnapshot from '../models/ContractSnapshot'
+import ContractInspection from '../models/ContractInspection'
+import AgentSettlement from '../models/AgentSettlement'
+import CashSession from '../models/CashSession'
+import { supportsTransactions } from '../utils/ledger'
 
 /**
  * Validate Supplier by fullname.
@@ -180,6 +189,43 @@ export const update = async (req: Request, res: Response) => {
 }
 
 /**
+ * R13-DATA-01 — purge-blocker pre-checks at supplier scope, mirroring
+ * the booking-purge guard set (bookingController.ts:3126-3147) keyed by
+ * supplier instead of booking. Returns the first blocker found, or
+ * null when the supplier has no linked rows and may be deleted.
+ * Exported for reuse by userController.deleteUsers (bulk path).
+ *
+ * @param {string} supplierId
+ * @returns {Promise<{ type: string, label: string } | null>}
+ */
+export const findSupplierPurgeBlocker = async (supplierId: string): Promise<{ type: string, label: string } | null> => {
+  const [booking, payment, invoice, charge, quote, snapshot, inspection, settlement, openSession] = await Promise.all([
+    Booking.findOne({ supplier: supplierId }).select('_id').lean(),
+    RentalPayment.findOne({ supplier: supplierId }).select('_id').lean(),
+    Invoice.findOne({ supplier: supplierId }).select('_id').lean(),
+    ContractCharge.findOne({ supplier: supplierId }).select('_id').lean(),
+    Quote.findOne({ supplier: supplierId }).select('_id').lean(),
+    ContractSnapshot.findOne({ supplier: supplierId }).select('_id').lean(),
+    ContractInspection.findOne({ supplier: supplierId }).select('_id').lean(),
+    AgentSettlement.findOne({ supplier: supplierId }).select('_id').lean(),
+    CashSession.findOne({ supplier: supplierId, status: bookcarsTypes.CashSessionStatus.Open }).select('_id').lean(),
+  ])
+  const blockers: Array<[unknown, string, string]> = [
+    [booking, 'BOOKING', 'bookings'],
+    [payment, 'RENTAL_PAYMENT', 'rental payments'],
+    [invoice, 'INVOICE', 'invoices'],
+    [charge, 'CONTRACT_CHARGE', 'contract charges'],
+    [quote, 'QUOTE', 'quotes'],
+    [snapshot, 'CONTRACT_SNAPSHOT', 'contract snapshots'],
+    [inspection, 'CONTRACT_INSPECTION', 'contract inspections'],
+    [settlement, 'AGENT_SETTLEMENT', 'agent settlements'],
+    [openSession, 'CASH_SESSION', 'open cash sessions'],
+  ]
+  const found = blockers.find(([row]) => !!row)
+  return found ? { type: found[1], label: found[2] } : null
+}
+
+/**
  * Delete Supplier by ID.
  *
  * @export
@@ -204,42 +250,41 @@ export const deleteSupplier = async (req: Request, res: Response) => {
 
     const supplier = await User.findById(id)
     if (supplier) {
-      await User.deleteOne({ _id: id })
-
-      if (supplier.avatar) {
-        const avatar = path.join(env.CDN_USERS, supplier.avatar)
-        if (await helper.pathExists(avatar)) {
-          await asyncFs.unlink(avatar)
-        }
+      // R13-DATA-01 — purge-blocker pre-checks at supplier scope (same
+      // guard set as the booking purge, bookingController.ts:3126-3147).
+      // Any linked booking, money row or open cash session blocks the
+      // delete with 409 naming the blocker. Money rows are NEVER
+      // deleted by the cascade — the booking/client purge precedent is
+      // block-don't-delete, and deleting RentalPayment/Invoice rows
+      // would destroy the audit trail.
+      const blocker = await findSupplierPurgeBlocker(id)
+      if (blocker) {
+        res.status(409).send(`PURGE_BLOCKED_${blocker.type}: Supplier ${id} has ${blocker.label} and cannot be deleted.`)
+        return
       }
 
+      // Collect every owned file first; they are unlinked AFTER the
+      // database transaction commits (files are not transactional).
+      const filesToDelete: string[] = []
+      if (supplier.avatar) {
+        filesToDelete.push(path.join(env.CDN_USERS, supplier.avatar))
+      }
       if (supplier.contracts && supplier.contracts.length > 0) {
         for (const contract of supplier.contracts) {
           if (contract.file) {
-            const file = path.join(env.CDN_CONTRACTS, contract.file)
-            if (await helper.pathExists(file)) {
-              await asyncFs.unlink(file)
-            }
+            filesToDelete.push(path.join(env.CDN_CONTRACTS, contract.file))
           }
         }
       }
-
       if (supplier.stampFile) {
-        const stamp = path.join(env.CDN_CONTRACTS, supplier.stampFile)
-        if (await helper.pathExists(stamp)) {
-          await asyncFs.unlink(stamp)
+        filesToDelete.push(path.join(env.CDN_CONTRACTS, supplier.stampFile))
+      }
+      const cars = await Car.find({ supplier: id })
+      for (const car of cars) {
+        if (car.image) {
+          filesToDelete.push(path.join(env.CDN_CARS, car.image))
         }
       }
-
-      await NotificationCounter.deleteMany({ user: id })
-      await Notification.deleteMany({ user: id })
-      // H-024 (hardening Wave 4): the cascade predates agency memberships and
-      // left them behind - a deleted agency's staff kept an active membership
-      // (and therefore a live agency context in verifyToken) pointing at a
-      // supplier that no longer exists. Remove the agency's memberships with
-      // the rest of its data. The staff user accounts themselves are global
-      // and stay; with no active membership they fail closed at verifyToken.
-      await AgencyMembership.deleteMany({ supplier: id })
       const additionalDrivers = (
         await Booking
           .find(
@@ -248,20 +293,54 @@ export const deleteSupplier = async (req: Request, res: Response) => {
           .select('_additionalDriver -_id')
           .lean()
       ).map((b) => b._additionalDriver)
-      await AdditionalDriver.deleteMany({ _id: { $in: additionalDrivers } })
-      await Booking.deleteMany({ supplier: id })
-      const cars = await Car.find({ supplier: id })
-      await Car.deleteMany({ supplier: id })
-      for (const car of cars) {
-        if (car.dateBasedPrices?.length > 0) {
-          await DateBasedPrice.deleteMany({ _id: { $in: car.dateBasedPrices } })
-        }
 
-        if (car.image) {
-          const image = path.join(env.CDN_CARS, car.image)
-          if (await helper.pathExists(image)) {
-            await asyncFs.unlink(image)
+      // R13-DATA-01 — the whole cascade runs in one transaction (the
+      // supportsTransactions() pattern from
+      // contractOperationController.ts) so a mid-cascade failure cannot
+      // half-delete an agency. Without transaction support the deletes
+      // run in the same order, unbatched, as before.
+      const deleteDbRows = async (dbSession?: mongoose.ClientSession) => {
+        const opts = dbSession ? { session: dbSession } : {}
+        await User.deleteOne({ _id: id }, opts)
+        await NotificationCounter.deleteMany({ user: id }, opts)
+        await Notification.deleteMany({ user: id }, opts)
+        // H-024 (hardening Wave 4): the cascade predates agency memberships and
+        // left them behind - a deleted agency's staff kept an active membership
+        // (and therefore a live agency context in verifyToken) pointing at a
+        // supplier that no longer exists. Remove the agency's memberships with
+        // the rest of its data. The staff user accounts themselves are global
+        // and stay; with no active membership they fail closed at verifyToken.
+        await AgencyMembership.deleteMany({ supplier: id }, opts)
+        await AdditionalDriver.deleteMany({ _id: { $in: additionalDrivers } }, opts)
+        await Booking.deleteMany({ supplier: id }, opts)
+        await Car.deleteMany({ supplier: id }, opts)
+        for (const car of cars) {
+          if (car.dateBasedPrices?.length > 0) {
+            await DateBasedPrice.deleteMany({ _id: { $in: car.dateBasedPrices } }, opts)
           }
+        }
+      }
+
+      const dbSession = await mongoose.startSession()
+      try {
+        if (supportsTransactions()) {
+          await dbSession.withTransaction(() => deleteDbRows(dbSession))
+        } else {
+          await deleteDbRows()
+        }
+      } finally {
+        await dbSession.endSession()
+      }
+
+      // Best-effort file cleanup after the commit: a failed unlink must
+      // not 400 a delete that already committed.
+      for (const file of filesToDelete) {
+        try {
+          if (await helper.pathExists(file)) {
+            await asyncFs.unlink(file)
+          }
+        } catch (unlinkErr) {
+          logger.warn(`[supplier.delete] Failed to delete file for supplier ${id}`, unlinkErr)
         }
       }
     } else {

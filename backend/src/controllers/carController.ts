@@ -2695,9 +2695,23 @@ export const getCars = async (req: Request, res: Response) => {
     //   { collation: { locale: env.DEFAULT_LANGUAGE, strength: 2 } },
     // )
 
+    // R13-CX-01 — the card prices the one-way fee from the list row,
+    // so getCars attaches the agency's flat fee per car the same way
+    // getCar does (R10-C11); the card only adds it when the search's
+    // drop-off differs from pickup. One query for the whole page,
+    // not one per car. (Aggregate rows are untyped, so the supplier
+    // ids are cast; the lean() rows are cast too — mongoose's
+    // inferred lean union exposes no properties.)
+    const supplierIds: mongoose.Types.ObjectId[] = [...new Set<mongoose.Types.ObjectId>(data[0].resultData.map((car) => car.supplier._id as mongoose.Types.ObjectId))]
+    const settingsRows = (await AgencyReturnSettings.find({ supplier: { $in: supplierIds } }).lean()) as unknown as { supplier: mongoose.Types.ObjectId; oneWayFee: number }[]
+    const oneWayFeeBySupplier = new Map(
+      settingsRows.map((settings): [string, number] => [settings.supplier.toString(), Number(settings.oneWayFee || 0)]),
+    )
+
     for (const car of data[0].resultData) {
       const { _id, fullName, avatar } = car.supplier
       car.supplier = { _id, fullName, avatar }
+      car.oneWayFee = oneWayFeeBySupplier.get(car.supplier._id?.toString()) || 0
       // GA-PAR-22: lists carry the trash scalars but never the history (§3).
       delete (car as Record<string, unknown>).trashHistory
       // Fleet statuses (scorecard #15): derived display status of the
@@ -3286,6 +3300,24 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       ],
       { collation: { locale: env.DEFAULT_LANGUAGE, strength: 2 } },
     )
+
+    // R13-CX-01 — the search card prices the one-way fee from the list
+    // row, so getFrontendCars attaches the agency's flat fee per car the
+    // same way getCar/getCars do (R10-C11). The CX-01 fix landed on
+    // getCars first, but the customer search calls THIS endpoint
+    // (/api/frontend-cars), so the card never saw the fee: checkout
+    // (getCar) showed it, the card did not — caught by the visual gate.
+    // One query for the whole page, not one per car. (Aggregate rows are
+    // untyped, so the supplier ids are cast — same shape as the getCars
+    // block above.)
+    const supplierIds: mongoose.Types.ObjectId[] = [...new Set<mongoose.Types.ObjectId>(data[0].resultData.map((car) => car.supplier._id as mongoose.Types.ObjectId))]
+    const settingsRows = (await AgencyReturnSettings.find({ supplier: { $in: supplierIds } }).lean()) as unknown as { supplier: mongoose.Types.ObjectId; oneWayFee: number }[]
+    const oneWayFeeBySupplier = new Map(
+      settingsRows.map((settings): [string, number] => [settings.supplier.toString(), Number(settings.oneWayFee || 0)]),
+    )
+    for (const car of data[0].resultData) {
+      car.oneWayFee = oneWayFeeBySupplier.get(car.supplier._id?.toString()) || 0
+    }
 
     res.json(data)
   } catch (err) {

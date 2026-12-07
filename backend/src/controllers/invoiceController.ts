@@ -11,7 +11,7 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { linkPostedRentPaymentToInvoice, recomputeInvoicePayment } from '../utils/invoicePayment'
-import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
+import { APPROVAL_CURRENCY, approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { renderInvoicePdf } from '../utils/invoicePdf'
 import { emailDriver } from '../utils/driverEmail'
 import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceCreation'
@@ -43,6 +43,19 @@ const heldRentFor = async (invoice: env.Invoice): Promise<number> => {
 // explain itself instead of showing an unexplained figure. The amount
 // is signed (a debit nets against the held rent, same rule as
 // heldRentFor) so the rows sum to heldRentAmount.
+// R13-ADM-01 — the threshold is MAD: convert the invoice total at the
+// booking snapshot's stored rate (invoices carry no rate of their own).
+// A MAD invoice needs no lookup; a non-MAD invoice with no usable rate
+// fails closed inside approvalRequiredFor.
+const invoiceTotalNeedsApproval = async (invoice: env.Invoice): Promise<boolean> => {
+  const currency = String(invoice.currency || '').toUpperCase()
+  if (currency === APPROVAL_CURRENCY) {
+    return approvalRequiredFor(invoice.total, currency)
+  }
+  const booking = await Booking.findById(invoice.booking).select('financialSnapshot.fxRate').lean()
+  return approvalRequiredFor(invoice.total, currency, booking?.financialSnapshot?.fxRate)
+}
+
 const heldRentDetailsFor = async (invoice: env.Invoice): Promise<bookcarsTypes.HeldRentPayment[]> => {
   const linkedIds = new Set((invoice.payments || []).map((item) => item.toString()))
   const held = await RentalPayment.find({
@@ -67,7 +80,7 @@ const heldRentDetailsFor = async (invoice: env.Invoice): Promise<bookcarsTypes.H
     || invoice.status === bookcarsTypes.InvoiceStatus.Issued
   // The auto-link guard (invoicePayment.ts) refuses when the invoice
   // total needs approval — that is the above-threshold reason.
-  const thresholdBlocked = approvalRequiredFor(invoice.total)
+  const thresholdBlocked = await invoiceTotalNeedsApproval(invoice)
   return rows.map((payment) => {
     const linkedInvoice = linkedElsewhere.get(payment._id.toString())
     const reason: bookcarsTypes.HeldRentReason = linkedInvoice
@@ -184,7 +197,7 @@ export const issue = async (req: Request, res: Response) => {
     // issued — restore the booking first. (Void stays allowed: it is
     // fiscal close-out, not contract advancement — except for a Void
     // booking that never carried a payment, R8-41 below.)
-    const invoiceBooking = await Booking.findById(invoice.booking).select('_id deletedAt status paymentIntentId paypalOrderId').lean()
+    const invoiceBooking = await Booking.findById(invoice.booking).select('_id deletedAt status paymentIntentId paypalOrderId financialSnapshot.fxRate').lean()
     if (invoiceBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
 }
@@ -227,7 +240,9 @@ export const issue = async (req: Request, res: Response) => {
     // is marked Issued: an above-threshold invoice must never exist
     // without its gate record. A producer failure fails the issue, so
     // the invoice stays Draft (the counter is not consumed either).
-    if (approvalRequiredFor(invoice.total)) {
+    // R13-ADM-01 — the total converts at the booking snapshot's stored
+    // rate (invoices carry no rate of their own); no rate fails closed.
+    if (approvalRequiredFor(invoice.total, invoice.currency, invoiceBooking?.financialSnapshot?.fxRate)) {
       try {
         await produceApprovalRequest({
           supplier: invoice.supplier,
@@ -458,7 +473,7 @@ export const recordPayment = async (req: Request, res: Response) => {
 }
     // GA-PAR-22: no payment may be recorded against an invoice of a
     // trashed booking — restore the booking first.
-    const recordBooking = await Booking.findById(invoice.booking).select('_id deletedAt').lean()
+    const recordBooking = await Booking.findById(invoice.booking).select('_id deletedAt financialSnapshot.fxRate').lean()
     if (recordBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
 }
@@ -476,7 +491,9 @@ export const recordPayment = async (req: Request, res: Response) => {
     // above the threshold with NO gate record at all, the payment is
     // refused. A legacy invoice issued before the producer existed has
     // no request; one must be created for it first.
-    if (approvalRequiredFor(invoice.total) && !gate) {
+    // R13-ADM-01 — the total converts at the booking snapshot's stored
+    // rate (invoices carry no rate of their own); no rate fails closed.
+    if (approvalRequiredFor(invoice.total, invoice.currency, recordBooking?.financialSnapshot?.fxRate) && !gate) {
  res.status(409).send('Invoice approval is required before recording a payment'); return 
 }
     const paymentId = req.body?.payment

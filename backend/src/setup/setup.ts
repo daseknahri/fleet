@@ -1,6 +1,7 @@
 import 'dotenv/config'
 import fs from 'node:fs'
 import asyncFs from 'node:fs/promises'
+import crypto from 'node:crypto'
 import path from 'node:path'
 import url from 'node:url'
 import * as bookcarsTypes from ':bookcars-types'
@@ -65,7 +66,11 @@ try {
   const adminUser = await User.findOne({ email: env.ADMIN_EMAIL })
 
   if (!adminUser) {
-    const password = 'B00kC4r5'
+    // R13-INF-02 — the seeded admin gets a random one-time password,
+    // never a public default. It is logged once here and the account
+    // is flagged mustChangePassword, so sign-in refuses it until the
+    // password has been changed (userController.signin).
+    const password = crypto.randomBytes(16).toString('hex')
     const passwordHash = await authHelper.hashPassword(password)
 
     const newAdmin = new User({
@@ -77,8 +82,9 @@ try {
       active: true,
       verified: true,
     })
+    newAdmin.set('mustChangePassword', true)
     await newAdmin.save()
-    logger.info('Admin user created successfully')
+    logger.info(`Admin user created successfully - one-time password: ${password} (change it at first sign-in)`)
   } else {
     logger.info('Admin user already exists')
   }

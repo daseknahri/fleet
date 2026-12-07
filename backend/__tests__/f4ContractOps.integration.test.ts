@@ -877,3 +877,94 @@ describe('R8-31 — the settlement heldAmount defaults to the posted deposit net
     expect(booking.depositSettlement.returnedAmount).toBe(0)
   })
 })
+
+describe('R13-PAY-01 — a partial card deposit completes via a provider partial refund', () => {
+  // 1,500 MAD card deposit + approved 800 MAD charge: kept 800,
+  // returned 700. Pre-fix complete() threw DEPOSIT_SETTLEMENT_PARTIAL_CARD
+  // (409) because the 700 leg is partial on the single card deposit; now
+  // it reverses through the provider (R11-N01 partial semantics): the
+  // original leg shrinks to 800 and stays Posted, the reversal row
+  // carries reversedFrom + prorated settledAmount.
+  const payCardDeposit = async (fixture: any, depositAmount: number) => {
+    const rentalTotal = fixture.booking.financialSnapshot?.rentalTotal ?? 1000
+    await postRentalPayment({
+      bookingId: fixture.booking._id.toString(), date: new Date(), amount: rentalTotal,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+      source: bookcarsTypes.RentalPaymentSource.Manual, actorId: adminId,
+    })
+    await postRentalPayment({
+      bookingId: fixture.booking._id.toString(), date: new Date(), amount: depositAmount,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Card,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+      source: bookcarsTypes.RentalPaymentSource.Stripe, actorId: adminId,
+      providerReference: 'pi_r13pay01_test',
+      settledAmount: depositAmount, settledCurrency: 'MAD', fxRate: 1,
+    })
+  }
+
+  it('1,500 MAD card deposit + approved 800 MAD charge → complete succeeds; kept 800, returned 700 via provider partial refund', async () => {
+    const fixture = await makeFixture('r13pay01a', { rentalTotal: 1000, depositAmount: 1500, fromOffsetDays: -2, toOffsetDays: 0 })
+    await payCardDeposit(fixture, 1500)
+    const api = ops(fixture)
+    expect((await api.handover()).status).toBe(201)
+    expect((await api.return()).status).toBe(201)
+    const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 800, currency: 'MAD', reason: 'R13-PAY-01 kept charge' })
+    expect(charge.status).toBe(201)
+    fixtureChargeIds.push(charge.body._id)
+    const decided = await api.decideChargeAsAdmin(charge.body._id, { decision: 'approved', note: 'R13-PAY-01 approve kept charge' })
+    expect(decided.status).toBe(200)
+    const snap = await api.snapshot()
+    expect(snap.status).toBe(201)
+    const completed = await api.completeWith({ depositSettlement: { heldAmount: 1500, keptAmount: 800, returnedAmount: 700 } })
+    expect(completed.status).toBe(200)
+    const booking = await Booking.findById(fixture.booking._id).lean() as any
+    expect(booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
+    expect(booking.depositSettlement.keptAmount).toBe(800)
+    expect(booking.depositSettlement.returnedAmount).toBe(700)
+    // Provider partial refund: Stripe refunds.create called once for
+    // the 700 MAD partial (70,000 minor units) against the intent.
+    expect(stripeRefundCreate).toHaveBeenCalledTimes(1)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r13pay01_test', amount: 70000 },
+      { idempotencyKey: expect.stringContaining('refund-reversal-') },
+    )
+    // Original leg shrank 1,500 -> 800 and stays Posted; the reversal
+    // row carries the link + prorated settled amount.
+    const legs = await RentalPayment.find({ booking: fixture.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit }).sort({ createdAt: 1 }).lean()
+    const original = legs.find((row) => row.source === bookcarsTypes.RentalPaymentSource.Stripe)
+    expect(original).toBeTruthy()
+    expect(original!.amount).toBe(800)
+    expect(original!.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+    const reversal = legs.find((row) => row.reversedFrom?.toString() === original!._id.toString())
+    expect(reversal).toBeTruthy()
+    expect(reversal!.amount).toBe(700)
+    expect(reversal!.direction).toBe(bookcarsTypes.RentalPaymentDirection.Debit)
+    expect(reversal!.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
+    expect(reversal!.settledAmount).toBe(700)
+    expect(reversal!.refundProviderReference).toBe('re_f4ops_test')
+  })
+
+  it('a provider refusal still answers 409 and completes nothing', async () => {
+    const fixture = await makeFixture('r13pay01b', { rentalTotal: 1000, depositAmount: 1500, fromOffsetDays: -2, toOffsetDays: 0 })
+    await payCardDeposit(fixture, 1500)
+    const api = ops(fixture)
+    expect((await api.handover()).status).toBe(201)
+    expect((await api.return()).status).toBe(201)
+    const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 800, currency: 'MAD', reason: 'R13-PAY-01 kept charge refusal' })
+    expect(charge.status).toBe(201)
+    fixtureChargeIds.push(charge.body._id)
+    expect((await api.decideChargeAsAdmin(charge.body._id, { decision: 'approved', note: 'R13-PAY-01 approve' })).status).toBe(200)
+    expect((await api.snapshot()).status).toBe(201)
+    stripeRefundCreate.mockRejectedValueOnce(new Error('provider down'))
+    const refused = await api.completeWith({ depositSettlement: { heldAmount: 1500, keptAmount: 800, returnedAmount: 700 } })
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('Provider refund failed')
+    const booking = await Booking.findById(fixture.booking._id).lean() as any
+    expect(booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.ReturnReview)
+    const legs = await RentalPayment.find({ booking: fixture.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit }).lean()
+    expect(legs).toHaveLength(1)
+    expect(legs[0].amount).toBe(1500)
+    expect(legs[0].status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+  })
+})

@@ -18,6 +18,7 @@ import RentalPayment from '../src/models/RentalPayment'
 import CashSession from '../src/models/CashSession'
 import CashMovement from '../src/models/CashMovement'
 import AgencyMembership from '../src/models/AgencyMembership'
+import { getCumulativeRefundTotal } from '../src/utils/ledger'
 
 // GA-P1-APPROVALS-PRODUCER-02 — end-to-end proof of the approvals producer
 // wiring decided in GA-P10-DECISIONS-01 (2026-11-05, decision pack section
@@ -826,5 +827,103 @@ describe('R8-38 — a manual approval request needs a positive amount', () => {
     const created = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ ...base, amount: 100 })
     expect(created.status).toBe(201)
+  })
+})
+
+describe('R13-ADM-01 — the approval threshold is currency-aware', () => {
+  // Same fund-via-API shape as the R8-06 block: a 20,000 MAD rent credit
+  // funds the booking, so manual debits pass the ledger's recorded-total
+  // check and only the approval gate is under test.
+  const fundBooking = async (label: string, rent: number) => {
+    const booking = await makeBooking(20000, label)
+    const funded = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: rent, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `r13adm-fund-${label}-${suffix}` })
+    expect(funded.status).toBe(201)
+    ids.payments.push(funded.body._id)
+    return booking
+  }
+
+  it('a €9,500 manual refund with no rate is refused 400 and records nothing', async () => {
+    // The fix refuses foreign-currency manual payments in create(),
+    // before the gate — so a foreign amount can never be compared raw
+    // against the MAD threshold. (Pre-fix the same 400 came from
+    // postRentalPayment's INVALID_CURRENCY, after the gate had already
+    // read the raw figure; the contract — refused, nothing recorded,
+    // no queue request — is unchanged.)
+    const booking = await fundBooking('r13adm-a', 20000)
+    const res = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 9500, currency: 'EUR', direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: 'R13-ADM-01 EUR refund', idempotencyKey: `r13adm-a-${suffix}` })
+    expect(res.status).toBe(400)
+    expect(await RentalPayment.countDocuments({ booking: booking._id, direction: bookcarsTypes.RentalPaymentDirection.Debit })).toBe(0)
+  })
+
+  it('mixed-currency cumulative refunds convert per leg: €5,000 + 5,000 MAD does not trip the gate', async () => {
+    const booking = await fundBooking('r13adm-b', 20000)
+    // Legacy EUR debit leg, inserted directly (postRentalPayment only
+    // accepts base-currency rows): €5,000 at 10.8 EUR/MAD is ~463 MAD,
+    // not 5,000 MAD.
+    const eurLeg = await RentalPayment.create({
+      supplier: supplierA._id, booking: booking._id, date: new Date(),
+      amount: 5000, currency: 'EUR', fxRate: 10.8,
+      method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+      direction: bookcarsTypes.RentalPaymentDirection.Debit,
+      source: bookcarsTypes.RentalPaymentSource.Adjustment,
+      status: bookcarsTypes.RentalPaymentStatus.Posted,
+      idempotencyKey: `r13adm-b-eur-${suffix}`,
+      actor: supplierA._id, note: 'R13-ADM-01 legacy EUR leg',
+    })
+    ids.payments.push(eurLeg._id)
+    expect(await getCumulativeRefundTotal(booking._id)).toBeCloseTo(462.96, 2)
+    // A 5,000 MAD debit: the raw sum would read 10,000 and gate it; the
+    // converted total is ~5,463, so it posts immediately.
+    const mad = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 5000, direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: 'R13-ADM-01 MAD leg', idempotencyKey: `r13adm-b-mad-${suffix}` })
+    expect(mad.status).toBe(201)
+    ids.payments.push(mad.body._id)
+    expect(mad.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+    expect(await getCumulativeRefundTotal(booking._id)).toBeCloseTo(5462.96, 2)
+    // A further 4,000 MAD debit stays below the threshold too.
+    const more = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 4000, direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: 'R13-ADM-01 MAD leg 2', idempotencyKey: `r13adm-b-mad2-${suffix}` })
+    expect(more.status).toBe(201)
+    expect(more.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+  })
+
+  it('reversing a €9,500 credit with no rate needs approval (fail closed), not a raw comparison', async () => {
+    // Pre-fix the gate read 9,500 raw (< 10,000) and the reversal went
+    // straight through; now the unconvertible leg fails closed and a
+    // MAD-denominated queue request is opened instead.
+    const booking = await fundBooking('r13adm-c', 20000)
+    const eurCredit = await RentalPayment.create({
+      supplier: supplierA._id, booking: booking._id, date: new Date(),
+      amount: 9500, currency: 'EUR',
+      method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+      direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source: bookcarsTypes.RentalPaymentSource.Manual,
+      status: bookcarsTypes.RentalPaymentStatus.Posted,
+      idempotencyKey: `r13adm-c-eur-${suffix}`,
+      actor: supplierA._id, note: 'R13-ADM-01 EUR credit, no rate',
+    })
+    ids.payments.push(eurCredit._id)
+    const res = await request(app).post(`/api/rental-payments/${eurCredit._id.toString()}/reverse`).set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ idempotencyKey: `r13adm-c-rev-${suffix}`, note: 'R13-ADM-01 reverse EUR' })
+    expect(res.status).toBe(409)
+    expect(String(res.text)).toContain('approval request')
+    const stored = await Approval.findOne({ subject: eurCredit._id.toString(), subjectType: 'rental-payment' }).lean()
+    expect(stored).toBeTruthy()
+    expect(stored!.currency).toBe('MAD')
+    // Unconvertible by design: the request carries +Infinity, so the
+    // gate can never read it as below the threshold.
+    expect(stored!.amount).toBe(Number.POSITIVE_INFINITY)
+    expect(await RentalPayment.countDocuments({ reversedFrom: eurCredit._id })).toBe(0)
+  })
+
+  it('a EUR contract charge still 400s (base-currency rule preserved)', async () => {
+    const booking = await makeBooking(1000, 'r13adm-d')
+    const res = await request(app).post(`/api/contract-operations/${booking._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ type: bookcarsTypes.ContractChargeType.Fee, reason: 'R13-ADM-01 EUR charge', amount: 100, currency: 'EUR' })
+    expect(res.status).toBe(400)
   })
 })

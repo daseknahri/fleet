@@ -754,7 +754,9 @@ export const createCharge = async (req: Request, res: Response) => {
     // at or above the threshold also opens a queue request in /approbations.
     // The charge's own decision workflow stays the domain record; decisions
     // are mirrored both ways so the two never diverge.
-    if (approvalRequiredFor(amount)) {
+    // R13-ADM-01 — currency is the booking base here (400 above), so the
+    // gate reads MAD.
+    if (approvalRequiredFor(amount, currency)) {
       try {
         await produceApprovalRequest({
           supplier: booking.supplier,
@@ -1486,9 +1488,9 @@ const postDepositSettlement = async (
     throw new Error(`DEPOSIT_SETTLEMENT_RETURN_SHORTFALL: The returned amount (${returnedAmount} ${currency}) exceeds the posted deposits that can be returned.`)
   }
   const partialLeg = legs.find((leg) => !leg.whole)
-  if (partialLeg && (partialLeg.payment.source === bookcarsTypes.RentalPaymentSource.Stripe || partialLeg.payment.source === bookcarsTypes.RentalPaymentSource.PayPal)) {
-    throw new Error('DEPOSIT_SETTLEMENT_PARTIAL_CARD: Part of a card deposit cannot be returned here — a provider refund covers the whole payment. Return the full payment or settle the remainder another way.')
-  }
+  // R13-PAY-01 — a partial card leg no longer bricks completion: it
+  // reverses through the provider in the posting loop below (the
+  // DEPOSIT_SETTLEMENT_PARTIAL_CARD throw stood here).
   // A cash return needs an open Cash session to hand the money back
   // through, a wire return an open Bank session (design §5.3 refusal
   // case — the same rule as the cancel refund).
@@ -1514,9 +1516,11 @@ const postDepositSettlement = async (
   const now = new Date()
   const bookingId = booking._id.toString()
   // Whole reversals first (the provider refund, where one applies, is
-  // part of the reversal), then the partial remainder debit: the debit
-  // validates against the recorded deposit total, which the reversals
-  // have just lowered — posting in this order always fits.
+  // part of the reversal), then the partial remainder: a provider
+  // reversal for a card leg (R13-PAY-01), the manual debit for a
+  // cash/wire leg. The debit validates against the recorded deposit
+  // total, which the reversals have just lowered — posting in this
+  // order always fits.
   for (const leg of legs) {
     if (leg.whole) {
       const reversal = await reverseRentalPayment({
@@ -1531,23 +1535,44 @@ const postDepositSettlement = async (
     }
   }
   if (partialLeg) {
-    const debit = await postRentalPayment({
-      bookingId: booking._id,
-      supplierId: booking.supplier,
-      date: now,
-      amount: partialLeg.amount,
-      currency,
-      method: partialLeg.payment.method,
-      purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
-      direction: bookcarsTypes.RentalPaymentDirection.Debit,
-      source: bookcarsTypes.RentalPaymentSource.Manual,
-      status: bookcarsTypes.RentalPaymentStatus.Posted,
-      idempotencyKey: `deposit-settlement-return-partial-${bookingId}-${partialLeg.payment._id.toString()}`,
-      actorId: actor,
-      note: `deposit-return-partial:${partialLeg.payment._id.toString()}`,
-      session,
-    })
-    returnedPaymentIds.push(debit._id.toString())
+    // R13-PAY-01 — a partial card leg reverses through the provider
+    // (ledger R11-N01 semantics: the original leg's amount shrinks by
+    // the refunded part, the remainder stays Posted, the reversal row
+    // carries reversedFrom + prorated settledAmount). The cancel flow
+    // already does exactly this for the D2 straddle
+    // (bookingController.ts:4438-4450). A provider refusal throws
+    // LedgerError REFUND_FAILED, which complete() maps to 409.
+    if (partialLeg.payment.source === bookcarsTypes.RentalPaymentSource.Stripe
+      || partialLeg.payment.source === bookcarsTypes.RentalPaymentSource.PayPal) {
+      const reversal = await reverseRentalPayment({
+        paymentId: partialLeg.payment._id,
+        actorId: actor,
+        amount: partialLeg.amount,
+        idempotencyKey: `deposit-settlement-return-partial-${bookingId}-${partialLeg.payment._id.toString()}`,
+        date: now,
+        note: `deposit-return-partial:${partialLeg.payment._id.toString()}`,
+        session,
+      })
+      returnedPaymentIds.push(reversal._id.toString())
+    } else {
+      const debit = await postRentalPayment({
+        bookingId: booking._id,
+        supplierId: booking.supplier,
+        date: now,
+        amount: partialLeg.amount,
+        currency,
+        method: partialLeg.payment.method,
+        purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+        direction: bookcarsTypes.RentalPaymentDirection.Debit,
+        source: bookcarsTypes.RentalPaymentSource.Manual,
+        status: bookcarsTypes.RentalPaymentStatus.Posted,
+        idempotencyKey: `deposit-settlement-return-partial-${bookingId}-${partialLeg.payment._id.toString()}`,
+        actorId: actor,
+        note: `deposit-return-partial:${partialLeg.payment._id.toString()}`,
+        session,
+      })
+      returnedPaymentIds.push(debit._id.toString())
+    }
   }
   // Kept leg: one Charge credit per approved unsettled charge, in the
   // method of the first posted deposit (the drawer the money sits in).

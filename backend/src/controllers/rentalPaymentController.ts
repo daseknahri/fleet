@@ -14,7 +14,7 @@ import { LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurpose
 import { getContractReceivable } from '../utils/contractReceivable'
 import { postedStatusOr } from '../utils/postedStatus'
 import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
-import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
+import { APPROVAL_CURRENCY, approvalRequiredFor, findLatestApproval, produceApprovalRequest, toMad } from '../utils/approvalProducer'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { resolveVatRatePercent, vatAmountMinor } from '../utils/fiscal'
@@ -177,6 +177,23 @@ export const create = async (req: Request, res: Response) => {
       }
     }
 
+    // R13-ADM-01 — a manual payment posts only in the booking's base
+    // currency (the charge rule, and postRentalPayment's own
+    // INVALID_CURRENCY below): a foreign-currency amount must never
+    // reach the approval gate, where it would be compared raw against
+    // the 10,000 MAD threshold. An absent currency defaults to base,
+    // as postRentalPayment does; a missing booking is left for
+    // postRentalPayment to refuse (BOOKING_NOT_FOUND).
+    const createBooking = await Booking.findById(payload.booking).select('financialSnapshot').lean()
+    const createBaseCurrency = String(createBooking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+    const payloadCurrency = typeof payload.currency === 'string' && payload.currency.trim()
+      ? payload.currency.trim().toUpperCase()
+      : createBaseCurrency
+    if (payloadCurrency !== createBaseCurrency) {
+      res.status(400).send(`Manual payments post in the booking currency (${createBaseCurrency})`)
+      return
+    }
+
     const supplierId = agencySupplierId(req)
     // Approvals policy (owner-approved defaults 2026-11-17): a manual
     // refund (a debit) at or above 10,000 MAD needs approval first, so
@@ -196,14 +213,17 @@ export const create = async (req: Request, res: Response) => {
       ? await getCumulativeRefundTotal(payload.booking)
       : 0
     const cumulativeRefundAfter = cumulativeRefundBefore + (direction === bookcarsTypes.RentalPaymentDirection.Debit ? amount : 0)
-    const approvalGatedRefund = direction === bookcarsTypes.RentalPaymentDirection.Debit && approvalRequiredFor(cumulativeRefundAfter)
+    // R13-ADM-01 — cumulativeRefundAfter is MAD (getCumulativeRefundTotal
+    // converts per leg; this entry is base currency, and base is MAD),
+    // so the gate reads it as MAD.
+    const approvalGatedRefund = direction === bookcarsTypes.RentalPaymentDirection.Debit && approvalRequiredFor(cumulativeRefundAfter, APPROVAL_CURRENCY)
     const pendingEntry = approvalGatedRefund
     const payment = await postRentalPayment({
       bookingId: payload.booking,
       supplierId: user.type === bookcarsTypes.UserType.Admin ? undefined : supplierId,
       date,
       amount,
-      currency: payload.currency,
+      currency: payloadCurrency,
       method: payload.method,
       status: pendingEntry ? bookcarsTypes.RentalPaymentStatus.Pending : undefined,
       purpose: payload.purpose || bookcarsTypes.RentalPaymentPurpose.Rent,
@@ -329,7 +349,7 @@ export const confirm = async (req: Request, res: Response) => {
       res.status(403).send('Counter agents cannot confirm payment entries')
       return
     }
-    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction amount currency supplier booking')
+    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction amount currency fxRate supplier booking')
     if (!payment) {
       res.sendStatus(404)
       return
@@ -350,6 +370,9 @@ export const confirm = async (req: Request, res: Response) => {
     const cumulativeRefund = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit
       ? await getCumulativeRefundTotal(payment.booking)
       : 0
+    // R13-ADM-01 — cumulativeRefund is already MAD (getCumulativeRefundTotal
+    // converts per leg), so no currency conversion here: passing the
+    // payment's currency would convert the MAD total a second time.
     if (payment.direction === bookcarsTypes.RentalPaymentDirection.Debit && approvalRequiredFor(cumulativeRefund)) {
       const gate = await findLatestApproval(payment.supplier, 'rental-payment', payment._id.toString())
       if (!gate) {
@@ -366,17 +389,23 @@ export const confirm = async (req: Request, res: Response) => {
       // (update() used to allow it). An Approved-but-insufficient
       // gate refuses like R6-19's staff-cancel top-up: open a top-up
       // request for the full current amount and refuse 409.
-      if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) < cumulativeRefund) {
+      // R13-ADM-01 — the gate amount is recorded in the payment's
+      // currency (see create()); compare it in MAD like the cumulative
+      // figure, at the payment's stored rate. A legacy non-MAD gate
+      // with no rate cannot be converted, so it never counts as
+      // sufficient (fail closed).
+      const gateAmountMad = toMad(gate.amount || 0, gate.currency ?? payment.currency, payment.fxRate)
+      if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (!Number.isFinite(gateAmountMad) || gateAmountMad < cumulativeRefund)) {
         await produceApprovalRequest({
           supplier: payment.supplier,
           subjectType: 'rental-payment',
           subject: payment._id.toString(),
           amount: cumulativeRefund,
-          currency: payment.currency,
+          currency: APPROVAL_CURRENCY,
           requestedBy: user._id,
-          reason: `Manual refund ${payment.amount} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${payment.currency}, shortfall ${cumulativeRefund - (gate.amount || 0)} ${payment.currency} against cumulative refunds of ${cumulativeRefund} ${payment.currency}`,
+          reason: `Manual refund ${payment.amount} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${gate.currency || payment.currency} (${Number.isFinite(gateAmountMad) ? `${gateAmountMad} MAD` : 'unconvertible, no rate'}), shortfall ${Number.isFinite(gateAmountMad) ? `${cumulativeRefund - gateAmountMad} MAD` : `${cumulativeRefund} MAD`} against cumulative refunds of ${cumulativeRefund} MAD`,
         })
-        res.status(409).send(`Refund approval is insufficient: approved for ${gate.amount || 0} ${payment.currency} but the cumulative refund is ${cumulativeRefund} ${payment.currency} — a top-up approval request has been opened.`); return
+        res.status(409).send(`Refund approval is insufficient: approved for ${gate.amount || 0} ${gate.currency || payment.currency} but the cumulative refund is ${cumulativeRefund} MAD — a top-up approval request has been opened.`); return
       }
     }
     const confirmed = await confirmRentalPayment({ paymentId: payment._id, actorId: user._id })
@@ -404,7 +433,7 @@ export const reverse = async (req: Request, res: Response) => {
     }
 
     const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) })
-      .select('_id status direction purpose amount currency supplier booking')
+      .select('_id status direction purpose amount currency fxRate supplier booking')
     if (!payment) {
       res.sendStatus(404)
       return
@@ -429,7 +458,11 @@ export const reverse = async (req: Request, res: Response) => {
         res.status(403).send('Counter agents cannot reverse credit entries')
         return
       }
-      const cumulativeRefund = await getCumulativeRefundTotal(payment.booking) + Number(payment.amount || 0)
+      // R13-ADM-01 — the cumulative figure is MAD: the stored total
+      // converts per leg, and this leg converts at its own stored
+      // rate. A non-MAD leg with no rate converts to +Infinity, so
+      // the gate below requires approval (fail closed).
+      const cumulativeRefund = await getCumulativeRefundTotal(payment.booking) + toMad(Number(payment.amount || 0), payment.currency, payment.fxRate)
       if (approvalRequiredFor(cumulativeRefund)) {
         const gate = await findLatestApproval(payment.supplier, 'rental-payment', payment._id.toString())
         if (!gate) {
@@ -441,9 +474,9 @@ export const reverse = async (req: Request, res: Response) => {
             subjectType: 'rental-payment',
             subject: payment._id.toString(),
             amount: cumulativeRefund,
-            currency: payment.currency,
+            currency: APPROVAL_CURRENCY,
             requestedBy: user._id,
-            reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} ${payment.purpose || ''} credit on booking ${payment.booking} (cumulative refunds ${cumulativeRefund} ${payment.currency})${note ? `: ${note}` : ''}`,
+            reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} ${payment.purpose || ''} credit on booking ${payment.booking} (cumulative refunds ${cumulativeRefund} MAD)${note ? `: ${note}` : ''}`,
           })
           res.status(409).send('This reversal needs an approval request first — a request has been opened in /approbations')
           return
@@ -460,17 +493,23 @@ export const reverse = async (req: Request, res: Response) => {
         // refuses and opens a top-up request for the full cumulative
         // figure — an approval for a smaller amount cannot be
         // stretched over this reversal.
-        if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) < cumulativeRefund) {
+        // R13-ADM-01 — the gate amount is recorded in the payment's
+        // currency (see create()); compare it in MAD like the
+        // cumulative figure, at the payment's stored rate. A legacy
+        // non-MAD gate with no rate cannot be converted, so it never
+        // counts as sufficient (fail closed).
+        const gateAmountMad = toMad(gate.amount || 0, gate.currency ?? payment.currency, payment.fxRate)
+        if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (!Number.isFinite(gateAmountMad) || gateAmountMad < cumulativeRefund)) {
           await produceApprovalRequest({
             supplier: payment.supplier,
             subjectType: 'rental-payment',
             subject: payment._id.toString(),
             amount: cumulativeRefund,
-            currency: payment.currency,
+            currency: APPROVAL_CURRENCY,
             requestedBy: user._id,
-            reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${payment.currency}, shortfall ${cumulativeRefund - (gate.amount || 0)} ${payment.currency} against cumulative refunds of ${cumulativeRefund} ${payment.currency}`,
+            reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${gate.currency || payment.currency} (${Number.isFinite(gateAmountMad) ? `${gateAmountMad} MAD` : 'unconvertible, no rate'}), shortfall ${Number.isFinite(gateAmountMad) ? `${cumulativeRefund - gateAmountMad} MAD` : `${cumulativeRefund} MAD`} against cumulative refunds of ${cumulativeRefund} MAD`,
           })
-          res.status(409).send(`Reversal approval is insufficient: approved for ${gate.amount || 0} ${payment.currency} but the cumulative refund is ${cumulativeRefund} ${payment.currency} — a top-up approval request has been opened.`)
+          res.status(409).send(`Reversal approval is insufficient: approved for ${gate.amount || 0} ${gate.currency || payment.currency} but the cumulative refund is ${cumulativeRefund} MAD — a top-up approval request has been opened.`)
           return
         }
       }

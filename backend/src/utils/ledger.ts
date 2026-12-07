@@ -7,6 +7,7 @@ import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
 import Car from '../models/Car'
 import { currencyExponent, toMinorUnits } from './paymentAmount'
+import { toMad } from './approvalPolicy'
 import Invoice from '../models/Invoice'
 import ContractCharge from '../models/ContractCharge'
 import { linkPostedRentPaymentToInvoice, recomputeInvoicePayment } from './invoicePayment'
@@ -114,20 +115,21 @@ aggregate.session(session)
 // The approvals threshold is read cumulatively (coordinator decision D2):
 // a debit that takes this figure to the threshold is approval-gated, so
 // a large refund cannot be structured into sub-threshold entries.
+// R13-ADM-01 — the figure is MAD: each leg converts at its own stored
+// rate (toMad), so a €5,000 leg and a 5,000 MAD leg never sum to a fake
+// "10,000". A non-MAD leg with no usable rate fails closed (the total
+// is +Infinity, so every gate reading it requires approval).
 export const getCumulativeRefundTotal = async (bookingId: mongoose.Types.ObjectId | string, session?: mongoose.ClientSession) => {
-  const aggregate = RentalPayment.aggregate([
-    { $match: {
-      booking: new mongoose.Types.ObjectId(bookingId),
-      direction: bookcarsTypes.RentalPaymentDirection.Debit,
-      status: { $in: [bookcarsTypes.RentalPaymentStatus.Posted, bookcarsTypes.RentalPaymentStatus.Pending] },
-    } },
-    { $group: { _id: null, total: { $sum: '$amount' } } },
-  ])
+  const legsQuery = RentalPayment.find({
+    booking: new mongoose.Types.ObjectId(bookingId),
+    direction: bookcarsTypes.RentalPaymentDirection.Debit,
+    status: { $in: [bookcarsTypes.RentalPaymentStatus.Posted, bookcarsTypes.RentalPaymentStatus.Pending] },
+  }).select('amount currency fxRate')
   if (session) {
-    aggregate.session(session)
+    legsQuery.session(session)
   }
-  const rows = await aggregate
-  return Number(rows[0]?.total || 0)
+  const legs = await legsQuery.lean()
+  return legs.reduce((sum, leg) => sum + toMad(Number(leg.amount || 0), leg.currency, leg.fxRate), 0)
 }
 
 const snapshotAmounts = (booking: { financialSnapshot?: { rentalTotal?: number, depositAmount?: number } | null }) => {

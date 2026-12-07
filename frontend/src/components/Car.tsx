@@ -24,6 +24,7 @@ import * as helper from '@/utils/helper'
 import { buildCheckoutSearch } from '@/utils/checkoutState'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/cars'
+import { strings as checkoutStrings } from '@/lang/checkout'
 import Badge from '@/components/Badge'
 import Error from '@/components/Error'
 import * as UserService from '@/services/UserService'
@@ -71,6 +72,10 @@ const Car = ({
   const [language, setLanguage] = useState('')
   const [days, setDays] = useState(0)
   const [totalPrice, setTotalPrice] = useState(0)
+  // R13-CX-01 — the converted one-way fee for this card (0 for a
+  // same-location search); kept separate from totalPrice so the
+  // per-day figure stays rent-only, like checkout.
+  const [oneWayFee, setOneWayFee] = useState(0)
   const [deposit, setDeposit] = useState(0)
   const [cancellation, setCancellation] = useState('')
   const [amendments, setAmendments] = useState('')
@@ -86,6 +91,11 @@ const Car = ({
   // the extras). The search dates are picked before the car, so the
   // card list - not a greyed picker - is the honest surface here.
   const [reservedPeriods, setReservedPeriods] = useState<bookcarsTypes.CarReservedPeriod[]>([])
+
+  // R13-CX-01 — the fee applies only when the search's drop-off
+  // differs from pickup. Both ids must be present: a card rendered
+  // without locations (no search context) never adds the fee.
+  const isOneWay = !!pickupLocation && !!dropOffLocation && pickupLocation !== dropOffLocation
 
   const handleRetry = () => {
     // R2-A14 - the option/price fetches live in effects; a retryKey bump
@@ -105,11 +115,17 @@ const Car = ({
       if (from && to) {
         try {
           const _totalPrice = await PaymentService.convertPrice(bookcarsHelper.calculateTotalPrice(car, from as Date, to as Date, car.supplier.priceChangeRate || 0))
-          setTotalPrice(_totalPrice)
+          // R13-CX-01 — the agency fee, converted like the rent, added
+          // only for a one-way search; 0 otherwise.
+          const _oneWayFee = isOneWay && car.oneWayFee ? await PaymentService.convertPrice(car.oneWayFee) : 0
+          setOneWayFee(_oneWayFee)
+          setTotalPrice(_totalPrice + _oneWayFee)
         } catch {
           // R2-A14 - FX down: show the base-currency price with a notice
           // instead of a skeleton forever. The raw total is in BASE_CURRENCY.
-          setTotalPrice(bookcarsHelper.calculateTotalPrice(car, from as Date, to as Date, car.supplier.priceChangeRate || 0))
+          const _oneWayFee = isOneWay ? (car.oneWayFee || 0) : 0
+          setOneWayFee(_oneWayFee)
+          setTotalPrice(bookcarsHelper.calculateTotalPrice(car, from as Date, to as Date, car.supplier.priceChangeRate || 0) + _oneWayFee)
           setConversionFallback(true)
         }
         setDays(bookcarsHelper.days(from, to))
@@ -117,7 +133,7 @@ const Car = ({
     }
 
     fetchPrice()
-  }, [from, to, retryKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [from, to, pickupLocation, dropOffLocation, retryKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const fetchDeposit = async () => {
@@ -186,12 +202,24 @@ const Car = ({
 
       if (!hidePrice) {
         let _totalPrice = await PaymentService.convertPrice(bookcarsHelper.calculateTotalPrice(car, from as Date, to as Date, car.supplier.priceChangeRate || 0))
-        setTotalPrice(_totalPrice)
+        // R13-CX-01 — same one-way fee as fetchPrice above; the
+        // conversion falls back to the raw base-currency fee so a
+        // transient FX failure cannot blank the card price here.
+        let _oneWayFee = 0
+        if (isOneWay && car.oneWayFee) {
+          try {
+            _oneWayFee = await PaymentService.convertPrice(car.oneWayFee)
+          } catch {
+            _oneWayFee = car.oneWayFee
+          }
+        }
+        setOneWayFee(_oneWayFee)
+        setTotalPrice(_totalPrice + _oneWayFee)
       }
     }
 
     init()
-  }, [hidePrice, retryKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hidePrice, pickupLocation, dropOffLocation, retryKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const getExtraIcon = (option: string, extra: number) => {
     let available = false
@@ -323,8 +351,11 @@ const Car = ({
                 <span className="price-main">{bookcarsHelper.formatPrice(totalPrice, commonStrings.CURRENCY, language)}</span>
                 <span className="price-day">
                   <span>{`${strings.PRICE_PER_DAY} `}</span>
-                  <span className="price-day-value">{bookcarsHelper.formatPrice(totalPrice / days, commonStrings.CURRENCY, language)}</span>
+                  <span className="price-day-value">{bookcarsHelper.formatPrice((totalPrice - oneWayFee) / days, commonStrings.CURRENCY, language)}</span>
                 </span>
+                {isOneWay && oneWayFee > 0 && (
+                  <span className="price-day">{`${checkoutStrings.ONE_WAY_FEE}: ${bookcarsHelper.formatPrice(oneWayFee, commonStrings.CURRENCY, language)}`}</span>
+                )}
                 {
                   car.comingSoon ? (
                     <span className="coming-soon">{strings.COMING_SOON}</span>

@@ -12,6 +12,7 @@ import * as env from '../src/config/env.config'
 import * as testHelper from './testHelper'
 import * as helper from '../src/utils/helper'
 import Car from '../src/models/Car'
+import AgencyReturnSettings from '../src/models/AgencyReturnSettings'
 import Booking from '../src/models/Booking'
 import DateBasedPrice from '../src/models/DateBasedPrice'
 import User from '../src/models/User'
@@ -818,6 +819,116 @@ describe('POST /api/cars/:page/:size', () => {
     expect(res.body[0].resultData.length).toBe(0)
 
     await testHelper.signout(token)
+  })
+})
+
+// R13-CX-01 — the list endpoint must attach the agency's flat one-way
+// fee per car (same value getCar attaches), so the search card can
+// price it. A supplier with no return settings reads as 0.
+describe('R13-CX-01 — getCars attaches oneWayFee per car', () => {
+  it('should attach oneWayFee from the agency return settings', async () => {
+    const token = await testHelper.signinAsAdmin()
+
+    // Remember the pre-existing settings so the suite is left as found
+    // (the seed writes km/fuel/wash on the same document).
+    const previousSettings = await AgencyReturnSettings.findOne({ supplier: SUPPLIER1_ID }).lean()
+    await AgencyReturnSettings.findOneAndUpdate(
+      { supplier: SUPPLIER1_ID },
+      { supplier: SUPPLIER1_ID, oneWayFee: 150 },
+      { upsert: true, new: true },
+    )
+
+    const payload: bookcarsTypes.GetCarsPayload = {
+      suppliers: [SUPPLIER1_ID],
+    }
+    let res = await request(app)
+      .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .set(env.X_ACCESS_TOKEN, token)
+      .send(payload)
+    expect(res.statusCode).toBe(200)
+    expect(res.body[0].resultData.length).toBeGreaterThan(0)
+    for (const car of res.body[0].resultData) {
+      expect(car.oneWayFee).toBe(150)
+    }
+
+    // supplier with no fee configured -> 0, never undefined
+    payload.suppliers = [SUPPLIER2_ID]
+    res = await request(app)
+      .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .set(env.X_ACCESS_TOKEN, token)
+      .send(payload)
+    expect(res.statusCode).toBe(200)
+    expect(res.body[0].resultData.length).toBeGreaterThan(0)
+    for (const car of res.body[0].resultData) {
+      expect(car.oneWayFee).toBe(0)
+    }
+
+    if (previousSettings) {
+      await AgencyReturnSettings.findOneAndUpdate(
+        { supplier: SUPPLIER1_ID },
+        { oneWayFee: previousSettings.oneWayFee },
+      )
+    } else {
+      await AgencyReturnSettings.deleteOne({ supplier: SUPPLIER1_ID })
+    }
+    await testHelper.signout(token)
+  })
+})
+
+// R13-CX-01 — same attach on the endpoint the customer search actually
+// calls (/api/frontend-cars -> getFrontendCars). The first CX-01 fix
+// landed on getCars (admin list) only, so the search card never saw the
+// fee while checkout (getCar) did — caught by the visual gate. Uses the
+// SUPPLIER2_ID + LOCATION2_ID pairing the frontend-cars test below
+// proves returns cars; the no-fee leg re-queries the same pairing with
+// the fee cleared instead of assuming a second pairing.
+describe('R13-CX-01 — getFrontendCars attaches oneWayFee per car', () => {
+  it('should attach oneWayFee from the agency return settings', async () => {
+    // Remember the pre-existing settings so the suite is left as found.
+    const previousSettings = await AgencyReturnSettings.findOne({ supplier: SUPPLIER2_ID }).lean()
+    await AgencyReturnSettings.findOneAndUpdate(
+      { supplier: SUPPLIER2_ID },
+      { supplier: SUPPLIER2_ID, oneWayFee: 150 },
+      { upsert: true, new: true },
+    )
+
+    const payload: bookcarsTypes.GetCarsPayload = {
+      suppliers: [SUPPLIER2_ID],
+      pickupLocation: LOCATION2_ID,
+      from: new Date(2027, 0, 1),
+      to: new Date(2027, 1, 1),
+    }
+    let res = await request(app)
+      .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .send(payload)
+    expect(res.statusCode).toBe(200)
+    expect(res.body[0].resultData.length).toBeGreaterThan(0)
+    for (const car of res.body[0].resultData) {
+      expect(car.oneWayFee).toBe(150)
+    }
+
+    // supplier with no fee configured -> 0, never undefined
+    await AgencyReturnSettings.findOneAndUpdate(
+      { supplier: SUPPLIER2_ID },
+      { oneWayFee: 0 },
+    )
+    res = await request(app)
+      .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .send(payload)
+    expect(res.statusCode).toBe(200)
+    expect(res.body[0].resultData.length).toBeGreaterThan(0)
+    for (const car of res.body[0].resultData) {
+      expect(car.oneWayFee).toBe(0)
+    }
+
+    if (previousSettings) {
+      await AgencyReturnSettings.findOneAndUpdate(
+        { supplier: SUPPLIER2_ID },
+        { oneWayFee: previousSettings.oneWayFee },
+      )
+    } else {
+      await AgencyReturnSettings.deleteOne({ supplier: SUPPLIER2_ID })
+    }
   })
 })
 

@@ -1,5 +1,8 @@
 # Gestion Auto — PRODUCTION compose (Coolify, VPS srv684658)
-# FINAL serialized stage: full stack (mongo, redis, bc-backend, mailpit, bc-admin, bc-frontend).
+# FINAL serialized stage: full stack (mongo, redis, bc-backend, bc-admin, bc-frontend).
+# R13-INF-01 (Wave A): the mailpit service + the BC_SMTP_* mailpit lines are
+# removed here, but prod mail is STILL mailpit until the env_file line below
+# can go (see the note there) and real SMTP creds land in Coolify env.
 # Deployed one image at a time after the 2026-11-09 parallel-build incident - keep it that way on this host.
 # Derived from the shipped docker-compose.yml (Phase 1 plan §5 deltas):
 #  - NO host port bindings anywhere (3002/4002/8080 are taken on the VPS);
@@ -43,6 +46,19 @@ services:
     build:
       context: .
       dockerfile: ./backend/Dockerfile
+    # R13-INF-01 — env_file KEPT: these prod-required vars come ONLY from
+    # backend/.env.docker (not from environment: below, not from Coolify
+    # env as verified): BC_SMTP_FROM, BC_CDN_USERS, BC_CDN_TEMP_USERS,
+    # BC_CDN_CARS, BC_CDN_TEMP_CARS, BC_CDN_LOCATIONS,
+    # BC_CDN_TEMP_LOCATIONS, BC_CDN_CONTRACTS, BC_CDN_TEMP_CONTRACTS,
+    # BC_CDN_LICENSES, BC_CDN_TEMP_LICENSES, BC_CDN_MAINTENANCE,
+    # BC_CDN_TEMP_MAINTENANCE, and BC_ADMIN_EMAIL (required since Wave A).
+    # BC_CONTACT_EMAIL (required since Wave A) is in NEITHER file yet —
+    # it must be set in Coolify env before the next deploy or boot fails.
+    # The baked image .env (Dockerfile COPYs .env.docker) still carries
+    # mailpit SMTP values: dropping env_file alone would not kill mailpit
+    # either — move the vars above to Coolify env + set real SMTP creds
+    # there first, then drop this line. DEPLOY STAYS BLOCKED on the user.
     env_file: ./backend/.env.docker
     environment:
       NODE_ENV: production
@@ -53,10 +69,6 @@ services:
       BC_JWT_SECRET: ${SERVICE_BASE64_64_JWT}
       BC_COOKIE_SECRET: ${SERVICE_BASE64_64_COOKIE}
       BC_AUTH_COOKIE_DOMAIN: ibnbatoutaweb.com
-      BC_SMTP_HOST: mailpit
-      BC_SMTP_PORT: "1025"
-      BC_SMTP_USER: mailpit
-      BC_SMTP_PASS: mailpit
     restart: always
     depends_on:
       mongo:
@@ -66,15 +78,6 @@ services:
     volumes:
       - cdn:/var/www/cdn/bookcars
       - backend_logs:/bookcars/backend/logs
-
-  mailpit:
-    image: axllent/mailpit:latest
-    restart: always
-    volumes:
-      - mailpit_data:/data
-    environment:
-      MP_MAX_MESSAGES: 5000
-      MP_DATA_FILE: /data/mailpit.db
 
   bc-admin:
     build:
@@ -100,4 +103,3 @@ volumes:
   mongodb_config:
   backend_logs:
   redis_data:
-  mailpit_data:

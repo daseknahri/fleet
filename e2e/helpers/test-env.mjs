@@ -106,6 +106,10 @@ export function testEnv(mongoUri) {
     BC_ADMIN_HOST: 'http://localhost:3101',
     BC_FRONTEND_HOST: 'http://localhost:3102',
     BC_ADMIN_EMAIL: 'admin@bookcars.ma',
+    // R13-SEC-01: BC_CONTACT_EMAIL is required at backend import time.
+    // Test-only inbox, same value as the jest runner (info@fleetrent.local);
+    // the real prod inbox still has to be set in Coolify env before deploy.
+    BC_CONTACT_EMAIL: 'info@fleetrent.local',
     BC_REMINDERS_SCHEDULER: 'off',
     BC_CHECKOUT_SWEEPER: 'off',
     ...cdn,

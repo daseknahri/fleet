@@ -484,7 +484,11 @@ const Checkout = () => {
 
       const priceChangeRate = _car.supplier.priceChangeRate || 0
       const _price = await PaymentService.convertPrice(bookcarsHelper.calculateTotalPrice(_car, _from, _to, priceChangeRate))
-      const _oneWayFee = _car.oneWayFee ? await PaymentService.convertPrice(_car.oneWayFee) : 0
+      // R13-CX-01 — the fee applies only when drop-off differs from
+      // pickup (the comparison already exists at :474); a
+      // same-location guest previously saw an inflated total plus a
+      // spurious fee row.
+      const _oneWayFee = (dropOffLocationId !== pickupLocationId && _car.oneWayFee) ? await PaymentService.convertPrice(_car.oneWayFee) : 0
       let _depositPrice = _car.deposit > 0 ? await PaymentService.convertPrice(_car.deposit) : 0
       _depositPrice += _depositPrice * (priceChangeRate / 100)
 

@@ -166,4 +166,17 @@ describe('GH-38b — confirmation email amount block', () => {
     expect(html).toMatch(/Please pay cash or by wire transfer at pickup/)
     expect(html).not.toMatch(/Nothing due at pickup/)
   })
+  // R13-ROB-01 - a mail failure is visible (confirm() returns false)
+  // instead of throwing or silently claiming the mail went out.
+  it('mailer down: confirm() returns false, no mail is claimed sent', async () => {
+    const booking = await makeBooking('mailer-down', { price: 300, deposit: 50, mode: bookcarsTypes.CheckoutPaymentMode.Deposit })
+    mailSendMock.mockRejectedValue(new Error('smtp down'))
+    try {
+      const fresh = await Booking.findById(booking._id)
+      expect(await confirmFn(driver, supplier, fresh, false)).toBe(false)
+    } finally {
+      mailSendMock.mockResolvedValue({ messageId: 'gh38b-test-message-id' })
+    }
+    expect(mailSendMock).toHaveBeenCalledTimes(1)
+  })
 })

@@ -601,7 +601,11 @@ export const confirmMovement = async (req: Request, res: Response) => {
     // confirmer. A confirm that shrinks the discrepancy, or stays below
     // the threshold, needs no gate (same tolerance as close()).
     const assertPostCloseGate = async (supplier: mongoose.Types.ObjectId | string, sessionId: string, currency: string, oldDiscrepancy: number | null | undefined, newDiscrepancy: number) => {
-      if (!approvalRequiredFor(Math.abs(newDiscrepancy)) || Math.abs(newDiscrepancy) <= Math.abs(oldDiscrepancy ?? 0)) {
+      // R13-ADM-01 — the discrepancy is in the session currency
+      // (assertPostCloseGate's currency argument); cash sessions carry
+      // no rate, so a non-MAD discrepancy fails closed (requires
+      // approval) inside approvalRequiredFor.
+      if (!approvalRequiredFor(Math.abs(newDiscrepancy), currency) || Math.abs(newDiscrepancy) <= Math.abs(oldDiscrepancy ?? 0)) {
         return
       }
       const gate = await findLatestApproval(supplier, 'cash-session-close', sessionId)
@@ -824,7 +828,10 @@ export const close = async (req: Request, res: Response) => {
         throw new Error(`Closing discrepancy of ${discrepancy.toFixed(2)} ${session.currency} requires approval with a reason`)
       }
       let discrepancyGate: Awaited<ReturnType<typeof findLatestApproval>> | null = null
-      if (discrepancy !== 0 && approvalRequiredFor(Math.abs(discrepancy))) {
+      // R13-ADM-01 — the discrepancy is in the session currency; cash
+      // sessions carry no rate, so a non-MAD discrepancy fails closed
+      // (requires approval) inside approvalRequiredFor.
+      if (discrepancy !== 0 && approvalRequiredFor(Math.abs(discrepancy), session.currency)) {
         const absDiscrepancy = Math.abs(discrepancy)
         discrepancyGate = await findLatestApproval(session.supplier, 'cash-session-close', session._id.toString())
         if (!discrepancyGate) {

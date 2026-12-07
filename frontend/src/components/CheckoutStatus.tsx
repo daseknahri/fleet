@@ -42,6 +42,11 @@ const CheckoutStatus = (
   const [booking, setBooking] = useState<bookcarsTypes.Booking>()
   const [invoice, setInvoice] = useState<InvoiceService.CustomerInvoiceSummary | null>()
   const [price, setPrice] = useState(0)
+  // R13-CX-02 — converted receipt-split figures (base currency on
+  // the wire, same conversion as the COST row).
+  const [paid, setPaid] = useState(0)
+  const [outstanding, setOutstanding] = useState(0)
+  const [depositDue, setDepositDue] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const { sessionId: sessionIdFromUrl } = useParams<{ sessionId: string }>()
@@ -62,6 +67,15 @@ const CheckoutStatus = (
         const _booking = await BookingService.getBooking(bookingId, sessionId)
         setBooking(_booking)
         setPrice(await PaymentService.convertPrice(_booking.price!))
+        // R13-CX-02 — receipt split, converted like the COST row:
+        // paid = rent paid + deposit held; outstanding = ledger
+        // balance; deposit due = refundable deposit still to collect.
+        const _postedPayments = Number((_booking as unknown as Record<string, unknown>).postedPayments || 0)
+        const _depositHeld = Number(_booking.depositHeld || 0)
+        const _refundableDeposit = Number((_booking as unknown as Record<string, unknown>).refundableDeposit || 0)
+        setPaid(await PaymentService.convertPrice(_postedPayments + _depositHeld))
+        setOutstanding(await PaymentService.convertPrice(Number(_booking.outstandingBalance || 0)))
+        setDepositDue(await PaymentService.convertPrice(Math.max(0, _refundableDeposit - _depositHeld)))
         // R2-A06 - invoice summary, only for a signed-in customer (a guest
         // has no session; the invoice becomes available after activation
         // via the Booking page). 401/403/204 -> null, render nothing.
@@ -122,6 +136,14 @@ const CheckoutStatus = (
   const days = (booking && bookcarsHelper.days(new Date(booking.from), new Date(booking.to))) || 0
   const success = status === 'success'
 
+  // R13-CX-02 — base-currency gates for the receipt rows (the
+  // displayed figures are the converted states above).
+  const postedPayments = Number((booking as unknown as Record<string, unknown>)?.postedPayments || 0)
+  const refundableDeposit = Number((booking as unknown as Record<string, unknown>)?.refundableDeposit || 0)
+  const depositHeld = Number(booking?.depositHeld || 0)
+  const paidBase = postedPayments + depositHeld
+  const depositDueBase = Math.max(0, refundableDeposit - depositHeld)
+
   return booking && (
     <div className={`checkout-status ${className || ''}`}>
       <Toast
@@ -169,6 +191,31 @@ const CheckoutStatus = (
               <div className="status-detail">
                 <span className="status-detail-title">{checkoutStrings.COST}</span>
                 <div className="status-detail-value status-price">{bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}</div>
+              </div>
+              {paidBase > 0 && (
+                <div className="status-detail">
+                  <span className="status-detail-title">{strings.ALREADY_PAID}</span>
+                  <div className="status-detail-value status-price">{bookcarsHelper.formatPrice(paid, commonStrings.CURRENCY, language)}</div>
+                </div>
+              )}
+              {depositDueBase > 0 && (
+                <div className="status-detail">
+                  <span className="status-detail-title">{strings.DEPOSIT_DUE_AT_PICKUP}</span>
+                  <div className="status-detail-value status-price">{bookcarsHelper.formatPrice(depositDue, commonStrings.CURRENCY, language)}</div>
+                </div>
+              )}
+              {typeof booking.outstandingBalance === 'number' && (
+                <div className="status-detail">
+                  <span className="status-detail-title">{strings.DUE_AT_PICKUP}</span>
+                  <div className="status-detail-value status-price">
+                    {booking.outstandingBalance > 0
+                      ? bookcarsHelper.formatPrice(outstanding, commonStrings.CURRENCY, language)
+                      : strings.NOTHING_DUE}
+                  </div>
+                </div>
+              )}
+              <div className="status-detail">
+                <div className="status-detail-value">{strings.PICKUP_INSTRUCTIONS}</div>
               </div>
               <div className="status-detail">
                 <div className="status-detail-value">{strings.CANCELLATION_POLICY}</div>

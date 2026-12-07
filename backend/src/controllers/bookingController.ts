@@ -2566,7 +2566,9 @@ export const update = async (req: Request, res: Response) => {
         const baselinePrice = Number(booking.originalPrice ?? booking.price) || 0
         const newPrice = Number(price)
         const cumulativeReduction = baselinePrice - newPrice
-        if (Number.isFinite(cumulativeReduction) && approvalRequiredFor(cumulativeReduction)) {
+        // R13-ADM-01 — booking prices are base currency (MAD); pass
+        // it through so the threshold compares like-for-like.
+        if (Number.isFinite(cumulativeReduction) && approvalRequiredFor(cumulativeReduction, 'MAD')) {
           const gate = await findLatestApproval(booking.supplier, 'booking', booking._id.toString())
           if (!gate || gate.status !== bookcarsTypes.ApprovalDecision.Approved || (gate.amount || 0) < cumulativeReduction) {
             res.status(409).send('Cumulative price reduction of ' + cumulativeReduction + ' MAD (from the original price of ' + baselinePrice + ' MAD) needs approval by the agency manager/owner first'); return
@@ -3329,6 +3331,13 @@ export const getBooking = async (req: Request, res: Response) => {
       booking.depositHeld = receivable.depositPayments
       booking.balanceDueAt = receivable.dueAt
       booking.balanceOverdue = receivable.overdue
+      // R13-CX-02 — the receipt's "already paid" row (rent paid +
+      // deposit held) and the refundable-deposit figure it compares
+      // against. Cast: env.Booking declares only the fields the
+      // receipt had before (outstandingBalance / depositHeld); the
+      // lean object serialises as-is, same as getCar's oneWayFee.
+      ;(booking as unknown as Record<string, unknown>).postedPayments = receivable.postedPayments
+      ;(booking as unknown as Record<string, unknown>).refundableDeposit = receivable.refundableDeposit
 
       const { language } = req.params
 

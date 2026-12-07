@@ -74,14 +74,29 @@ export const CI = helper.StringToBoolean(__env__('BC_CI', false, 'false'))
  *
  * @type {number}
  */
-export const BATCH_SIZE = Number.parseInt(__env__('BC_BATCH_SIZE', false, '1000'), 10)
+let batchSize = Number.parseInt(__env__('BC_BATCH_SIZE', false, '1000'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(batchSize)) {
+  batchSize = 1000
+}
+batchSize = batchSize < 1 ? 1 : batchSize
+export const BATCH_SIZE = batchSize
 
 /**
  * Server Port. Default is 4002.
  *
  * @type {number}
  */
-export const PORT = Number.parseInt(__env__('BC_PORT', false, '4002'), 10)
+let port = Number.parseInt(__env__('BC_PORT', false, '4002'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(port)) {
+  port = 4002
+}
+port = port < 1 ? 1 : port
+port = port > 65535 ? 65535 : port
+export const PORT = port
 
 /**
  * Indicate whether HTTPS is enabled or not.
@@ -151,14 +166,28 @@ export const REDIS_URL = __env__('BC_REDIS_URL', false, 'redis://127.0.0.1:6379'
  *
  * @type {number}
  */
-export const RATE_LIMIT_CAPACITY = Number.parseInt(__env__('BC_RATE_LIMIT_CAPACITY', false, '10'), 10)
+let rateLimitCapacity = Number.parseInt(__env__('BC_RATE_LIMIT_CAPACITY', false, '10'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(rateLimitCapacity)) {
+  rateLimitCapacity = 10
+}
+rateLimitCapacity = rateLimitCapacity < 1 ? 1 : rateLimitCapacity
+export const RATE_LIMIT_CAPACITY = rateLimitCapacity
 
 /**
  * Rate Limiter Refill Rate in milliseconds per token. Default is 2000ms.
  *
  * @type {number}
  */
-export const RATE_LIMIT_REFILL_RATE_MS = Number.parseInt(__env__('BC_RATE_LIMIT_REFILL_RATE_MS', false, '2000'), 10)
+let rateLimitRefillRateMs = Number.parseInt(__env__('BC_RATE_LIMIT_REFILL_RATE_MS', false, '2000'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(rateLimitRefillRateMs)) {
+  rateLimitRefillRateMs = 2000
+}
+rateLimitRefillRateMs = rateLimitRefillRateMs < 1 ? 1 : rateLimitRefillRateMs
+export const RATE_LIMIT_REFILL_RATE_MS = rateLimitRefillRateMs
 
 /**
  * Cookie secret. It should at least be 32 characters long, but the longer the better.
@@ -221,14 +250,28 @@ export const JWT_SECRET = __env__('BC_JWT_SECRET', true)
  *
  * @type {number}
  */
-export const JWT_EXPIRE_AT = Number.parseInt(__env__('BC_JWT_EXPIRE_AT', false, '86400'), 10)
+let jwtExpireAt = Number.parseInt(__env__('BC_JWT_EXPIRE_AT', false, '86400'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(jwtExpireAt)) {
+  jwtExpireAt = 86400
+}
+jwtExpireAt = jwtExpireAt < 60 ? 60 : jwtExpireAt
+export const JWT_EXPIRE_AT = jwtExpireAt
 
 /**
  * Validation Token expiration in seconds. Default is 86400 seconds (1 day).
  *
  * @type {number}
  */
-export const TOKEN_EXPIRE_AT = Number.parseInt(__env__('BC_TOKEN_EXPIRE_AT', false, '86400'), 10)
+let tokenExpireAt = Number.parseInt(__env__('BC_TOKEN_EXPIRE_AT', false, '86400'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(tokenExpireAt)) {
+  tokenExpireAt = 86400
+}
+tokenExpireAt = tokenExpireAt < 60 ? 60 : tokenExpireAt
+export const TOKEN_EXPIRE_AT = tokenExpireAt
 
 /**
  * SMTP host.
@@ -242,7 +285,13 @@ export const SMTP_HOST = __env__('BC_SMTP_HOST', true)
  *
  * @type {number}
  */
-export const SMTP_PORT = Number.parseInt(__env__('BC_SMTP_PORT', true), 10)
+const smtpPort = Number.parseInt(__env__('BC_SMTP_PORT', true), 10)
+// R13-ROB-02 — required var with no default: fail boot loudly on a
+// non-numeric value instead of feeding NaN to the mail transporter.
+if (!Number.isFinite(smtpPort)) {
+  throw new Error('BC_SMTP_PORT must be a valid number')
+}
+export const SMTP_PORT = smtpPort
 
 /**
  * SMTP username.
@@ -428,7 +477,15 @@ export const DEFAULT_LANGUAGE = __env__('BC_DEFAULT_LANGUAGE', false, 'fr')
  *
  * @type {number}
  */
-export const MINIMUM_AGE = Number.parseInt(__env__('BC_MINIMUM_AGE', false, '21'), 10)
+let minimumAge = Number.parseInt(__env__('BC_MINIMUM_AGE', false, '21'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(minimumAge)) {
+  minimumAge = 21
+}
+minimumAge = minimumAge < 18 ? 18 : minimumAge
+minimumAge = minimumAge > 99 ? 99 : minimumAge
+export const MINIMUM_AGE = minimumAge
 
 /**
  * Expo push access token.
@@ -445,6 +502,12 @@ export const EXPO_ACCESS_TOKEN = __env__('BC_EXPO_ACCESS_TOKEN', false)
 export const STRIPE_SECRET_KEY = __env__('BC_STRIPE_SECRET_KEY', false, 'STRIPE_SECRET_KEY')
 
 let stripeSessionExpireAt = Number.parseInt(__env__('BC_STRIPE_SESSION_EXPIRE_AT', false, '3600'), 10)
+// R13-ROB-02 — NaN passes both clamps below (NaN < x and NaN > x are both
+// false), so a non-numeric BC_STRIPE_SESSION_EXPIRE_AT would slip through
+// as NaN. Fall back to the 1-hour default first.
+if (!Number.isFinite(stripeSessionExpireAt)) {
+  stripeSessionExpireAt = 3600
+}
 stripeSessionExpireAt = stripeSessionExpireAt < 1800 ? 1800 : stripeSessionExpireAt
 stripeSessionExpireAt = stripeSessionExpireAt <= 82800 ? stripeSessionExpireAt : 82800
 
@@ -514,6 +577,11 @@ export const BOOKING_EXPIRE_AT = STRIPE_SESSION_EXPIRE_AT + (10 * 60)
  * @type {number}
  */
 let payLaterHoldExpireAt = Number.parseInt(__env__('BC_PAY_LATER_HOLD_EXPIRE_AT', false, '172800'), 10)
+// R13-ROB-02 — NaN passes both clamps below, so fall back to the 48-hour
+// default first.
+if (!Number.isFinite(payLaterHoldExpireAt)) {
+  payLaterHoldExpireAt = 172800
+}
 payLaterHoldExpireAt = payLaterHoldExpireAt < 3600 ? 3600 : payLaterHoldExpireAt
 payLaterHoldExpireAt = payLaterHoldExpireAt > 604800 ? 604800 : payLaterHoldExpireAt
 export const PAY_LATER_HOLD_EXPIRE_AT = payLaterHoldExpireAt
@@ -533,6 +601,11 @@ export const PAY_LATER_HOLD_EXPIRE_AT = payLaterHoldExpireAt
  * @type {number}
  */
 let heldBookingReviewExpireAt = Number.parseInt(__env__('BC_HELD_BOOKING_REVIEW_EXPIRE_AT', false, '604800'), 10)
+// R13-ROB-02 — NaN passes both clamps below, so fall back to the 7-day
+// default first.
+if (!Number.isFinite(heldBookingReviewExpireAt)) {
+  heldBookingReviewExpireAt = 604800
+}
 heldBookingReviewExpireAt = heldBookingReviewExpireAt < 86400 ? 86400 : heldBookingReviewExpireAt
 heldBookingReviewExpireAt = heldBookingReviewExpireAt > 2592000 ? 2592000 : heldBookingReviewExpireAt
 export const HELD_BOOKING_REVIEW_EXPIRE_AT = heldBookingReviewExpireAt
@@ -551,6 +624,12 @@ export const HELD_BOOKING_REVIEW_EXPIRE_AT = heldBookingReviewExpireAt
  * @type {number}
  */
 let adminDraftExpireAt = Number.parseInt(__env__('BC_ADMIN_DRAFT_EXPIRE_AT', false, '604800'), 10)
+// R13-ROB-02 — the guard the spec assumed was here was absent in this
+// tree: NaN passes both clamps below, so fall back to the 7-day default
+// first, like the other expire-ats.
+if (!Number.isFinite(adminDraftExpireAt)) {
+  adminDraftExpireAt = 604800
+}
 adminDraftExpireAt = adminDraftExpireAt < 86400 ? 86400 : adminDraftExpireAt
 adminDraftExpireAt = adminDraftExpireAt > 2592000 ? 2592000 : adminDraftExpireAt
 export const ADMIN_DRAFT_EXPIRE_AT = adminDraftExpireAt
@@ -565,11 +644,23 @@ export const ADMIN_DRAFT_EXPIRE_AT = adminDraftExpireAt
 export const USER_EXPIRE_AT = BOOKING_EXPIRE_AT
 
 /**
- * Admin email.
+ * Contact email (site inbox).
+ * The single allowlisted recipient for the public send-email route
+ * (R13-SEC-01) — the backend ignores any caller-supplied `to`.
+ * Required: boot fails loudly when unset.
  *
  * @type {string}
  */
-export const ADMIN_EMAIL = __env__('BC_ADMIN_EMAIL', false)
+export const CONTACT_EMAIL = __env__('BC_CONTACT_EMAIL', true)
+
+/**
+ * Admin email.
+ * Required (R13-INF-02): boot fails loudly when unset instead of
+ * creating an empty-email admin at setup.
+ *
+ * @type {string}
+ */
+export const ADMIN_EMAIL = __env__('BC_ADMIN_EMAIL', true)
 
 /**
  * Google reCAPTCHA v3 secret key.
@@ -592,7 +683,16 @@ export const RECAPTCHA_REQUIRED = process.env.NODE_ENV === 'production'
 *
 * @type {number}
 */
-export const RECAPTCHA_MIN_SCORE = Number.parseFloat(__env__('BC_RECAPTCHA_MIN_SCORE', false, '0.5'))
+let recaptchaMinScore = Number.parseFloat(__env__('BC_RECAPTCHA_MIN_SCORE', false, '0.5'))
+// R13-ROB-02 — a non-numeric score parses to NaN and `score >= NaN` is
+// always false, so every reCAPTCHA-gated action would fail. Fall back to
+// the default before clamping.
+if (!Number.isFinite(recaptchaMinScore)) {
+  recaptchaMinScore = 0.5
+}
+recaptchaMinScore = recaptchaMinScore < 0 ? 0 : recaptchaMinScore
+recaptchaMinScore = recaptchaMinScore > 1 ? 1 : recaptchaMinScore
+export const RECAPTCHA_MIN_SCORE = recaptchaMinScore
 
 /**
  * Timezone for cenverting dates from UTC to local time.
@@ -644,7 +744,15 @@ export const SENTRY_DSN_BACKEND = __env__('BC_SENTRY_DSN_BACKEND', ENABLE_SENTRY
  * 
  * @type {number}
  */
-export const SENTRY_TRACES_SAMPLE_RATE = Number.parseFloat(__env__('BC_SENTRY_TRACES_SAMPLE_RATE', false, '1.0'))
+let sentryTracesSampleRate = Number.parseFloat(__env__('BC_SENTRY_TRACES_SAMPLE_RATE', false, '1.0'))
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(sentryTracesSampleRate)) {
+  sentryTracesSampleRate = 1.0
+}
+sentryTracesSampleRate = sentryTracesSampleRate < 0 ? 0 : sentryTracesSampleRate
+sentryTracesSampleRate = sentryTracesSampleRate > 1 ? 1 : sentryTracesSampleRate
+export const SENTRY_TRACES_SAMPLE_RATE = sentryTracesSampleRate
 
 /**
  * Apple Web client ID.
@@ -707,6 +815,10 @@ export interface User extends Document {
   verifiedAt?: Date
   signupOrigin?: 'self' | 'admin'
   tokenVersion?: number
+  // R13-INF-02 — forced password change on first login. Set for the
+  // seeded admin (setup.ts); signin refuses the account while it is
+  // set and changePassword clears it. Legacy rows read as false.
+  mustChangePassword?: boolean
   active?: boolean
   language: string
   enableEmailNotifications?: boolean

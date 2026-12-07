@@ -4,6 +4,9 @@ import request from 'supertest'
 import url from 'url'
 import path from 'path'
 import asyncFs from 'node:fs/promises'
+import fs from 'node:fs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { nanoid } from 'nanoid'
 import bcrypt from 'bcrypt'
 import * as bookcarsTypes from ':bookcars-types'
@@ -147,7 +150,9 @@ describe('POST /api/sign-up', () => {
       .post('/api/sign-up')
     expect(res.statusCode).toBe(400)
 
-    // test failure (smtp failed)
+    // test failure (smtp failed) - R13-ROB-01: the user is kept and the
+    // response is 503 (not a 200 claiming success for a deleted account).
+    // The confirmation mail can be resent via /api/resend.
     payload.email = testHelper.GetRandomEmail()
     // Mock mailHelper to simulate an error
     jest.unstable_mockModule('../src/utils/mailHelper.js', () => ({
@@ -166,56 +171,22 @@ describe('POST /api/sign-up', () => {
       res = await request(newApp)
         .post('/api/sign-up')
         .send(payload)
-      expect(res.statusCode).toBe(200)
-      expect(res.text).toBe('OK')
+      expect(res.statusCode).toBe(503)
+      expect(res.text).not.toBe('OK')
       user = await User.findOne({ email: payload.email })
-      expect(user).toBeFalsy()
+      expect(user).not.toBeNull()
+      expect(user?.verified).toBe(false)
+      token = await Token.findOne({ user: user?._id })
+      expect(token).not.toBeNull()
+      expect(token?.token.length).toBeGreaterThan(0)
+      await token?.deleteOne()
+      await user?.deleteOne()
       await dbh.close()
     })
 
-    jest.unstable_mockModule('../src/utils/mailHelper.js', () => ({
-      sendMail: jest.fn(() => Promise.reject(new Error('SMTP failed'))),
-    }))
-
-    jest.resetModules()
-
-    await jest.isolateModulesAsync(async () => {
-      const env = await import('../src/config/env.config.js')
-      const User = (await import('../src/models/User.js')).default
-      const newApp = (await import('../src/app.js')).default
-      const dbh = await import('../src/utils/databaseHelper.js')
-
-      await dbh.close()
-      await dbh.connect(env.DB_URI, false, false)
-
-      // Create a mock user model with failing deleteOne
-      const email = testHelper.GetRandomEmail()
-
-      // Mock deleteOne to fail
-      const deleteOneMock = jest
-        .spyOn(User.prototype, 'deleteOne')
-        .mockImplementation(() => Promise.reject(new Error('deleteOne failed')))
-
-      const payload = {
-        fullName: 'user',
-        email,
-        language: testHelper.LANGUAGE,
-        password: USER1_PASSWORD,
-        birthDate: new Date(1992, 5, 25),
-        phone: '09090909',
-      }
-
-      res = await request(newApp)
-        .post('/api/sign-up')
-        .send(payload)
-      expect(res.statusCode).toBe(200)
-      expect(deleteOneMock).toHaveBeenCalled()
-      deleteOneMock.mockRestore()
-      await User.deleteOne({ email })
-      const deletedUser = await User.findOne({ email })
-      expect(deletedUser).toBeNull()
-      await dbh.close()
-    })
+    // R13-ROB-01: the deleteOne-failure case above is gone with the
+    // delete itself - signup no longer deletes the user on mail failure,
+    // so there is no delete path left to fail.
   })
 })
 
@@ -770,6 +741,39 @@ describe('POST /api/resend/:type/:email/:reset', () => {
       const malformed = await request(newApp)
         .post(`/api/resend/${bookcarsTypes.AppType.Frontend}/unknown/${reset}`)
       expect(malformed.statusCode).toBe(400)
+
+      await dbh.close()
+    })
+  })
+
+  it('returns 503 for a known user when the mailer is down, 200 for an unknown user (R13-ROB-01)', async () => {
+    jest.unstable_mockModule('../src/utils/mailHelper.js', () => ({
+      sendMail: jest.fn(async () => {
+        throw new Error('smtp down')
+      }),
+    }))
+
+    jest.resetModules()
+    await jest.isolateModulesAsync(async () => {
+      const env = await import('../src/config/env.config.js')
+      const newApp = (await import('../src/app.js')).default
+      const User = (await import('../src/models/User.js')).default
+      const dbh = await import('../src/utils/databaseHelper.js')
+
+      await dbh.close()
+      await dbh.connect(env.DB_URI, false, false)
+
+      const reset = false
+      const known = await request(newApp)
+        .post(`/api/resend/${bookcarsTypes.AppType.Frontend}/${USER1_EMAIL}/${reset}`)
+      expect(known.statusCode).toBe(503)
+
+      const unknown = await request(newApp)
+        .post(`/api/resend/${bookcarsTypes.AppType.Frontend}/${testHelper.GetRandomEmail()}/${reset}`)
+      expect(unknown.statusCode).toBe(200)
+
+      // The known user is kept (not deleted) and can retry the resend.
+      expect(await User.findOne({ email: USER1_EMAIL })).not.toBeNull()
 
       await dbh.close()
     })
@@ -1678,6 +1682,104 @@ describe('POST /api/change-password', () => {
   })
 })
 
+describe('R13-INF-02 — forced password change on first login', () => {
+  it('blocks sign-in for a flagged account until the password is changed, then lets it sign in', async () => {
+    const adminToken = await testHelper.signinAsAdmin()
+    const supplierName = testHelper.getSupplierName()
+    const supplierId = await testHelper.createSupplier(`${supplierName}@test.bookcars.ma`, supplierName)
+    // mustChangePassword lives on the schema, not on the env.User
+    // interface (env.config.ts is another worker's file) — cast the
+    // update, as r7-31 does for its create payloads.
+    await User.updateOne({ _id: supplierId }, { $set: { mustChangePassword: true } } as any)
+
+    // Correct password, flagged account: sign-in is refused with a
+    // machine-readable code and no token is issued.
+    let res = await request(app)
+      .post(`/api/sign-in/${bookcarsTypes.AppType.Admin}`)
+      .send({ email: `${supplierName}@test.bookcars.ma`, password: testHelper.PASSWORD })
+    expect(res.statusCode).toBe(403)
+    expect(res.text).toContain('MUST_CHANGE_PASSWORD')
+    expect(res.headers['set-cookie']).toBeUndefined()
+
+    // A wrong password still answers the same 204 as any other
+    // failure, so the flag does not leak.
+    res = await request(app)
+      .post(`/api/sign-in/${bookcarsTypes.AppType.Admin}`)
+      .send({ email: `${supplierName}@test.bookcars.ma`, password: 'WrongPass123' })
+    expect(res.statusCode).toBe(204)
+
+    // An admin changes the password; the flag clears with it.
+    res = await request(app)
+      .post('/api/change-password')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ _id: supplierId, newPassword: 'NewPass123' })
+    expect(res.statusCode).toBe(200)
+    const updated = await User.findById(supplierId).lean()
+    expect((updated as unknown as { mustChangePassword?: boolean }).mustChangePassword).toBeFalsy()
+
+    // Sign-in with the new password now succeeds.
+    res = await request(app)
+      .post(`/api/sign-in/${bookcarsTypes.AppType.Admin}`)
+      .send({ email: `${supplierName}@test.bookcars.ma`, password: 'NewPass123' })
+    expect(res.statusCode).toBe(200)
+
+    await testHelper.deleteUser(supplierId)
+    await testHelper.signout(adminToken)
+  })
+
+  it('leaves the existing live admin unaffected', async () => {
+    const token = await testHelper.signinAsAdmin()
+    const admin = await User.findOne({ email: testHelper.ADMIN_EMAIL }).lean()
+    expect(admin).toBeTruthy()
+    expect((admin as unknown as { mustChangePassword?: boolean }).mustChangePassword).toBeFalsy()
+    await testHelper.signout(token)
+  })
+})
+
+// R13-INF-02 — the seeded admin. setup.ts calls process.exit, so it
+// cannot run in-process: the compiled script is spawned as a child
+// process against the test database with a fresh BC_ADMIN_EMAIL, so
+// the globalSetup admin is untouched. Only runs when the backend has
+// been built (the repo's `npm test` builds first); skipped otherwise.
+const SETUP_JS = path.join(__dirname, '../dist/src/setup/setup.js')
+const execFileAsync = promisify(execFile)
+const seededAdminDescribe = fs.existsSync(SETUP_JS) ? describe : describe.skip
+
+seededAdminDescribe('R13-INF-02 — seeded admin gets a random one-time password', () => {
+  it('seeds a missing admin with a random password and mustChangePassword set', async () => {
+    const seedEmail = `${testHelper.getName('seeded-admin')}@test.bookcars.ma`
+    const { stdout, stderr } = await execFileAsync(process.execPath, [SETUP_JS], {
+      cwd: path.join(__dirname, '..'),
+      env: { ...process.env, BC_ADMIN_EMAIL: seedEmail },
+      timeout: 60000,
+    })
+    const output = `${stdout}\n${stderr}`
+    // The one-time password is logged once at creation.
+    const match = output.match(/one-time password:\s*(\S+)/i)
+    expect(match).not.toBeNull()
+    const oneTimePassword = (match as RegExpMatchArray)[1]
+
+    const seeded = await User.findOne({ email: seedEmail }).lean()
+    expect(seeded).not.toBeNull()
+    expect((seeded as unknown as { mustChangePassword?: boolean }).mustChangePassword).toBe(true)
+    // The password is random: it matches neither the old public
+    // default nor the test password, and it matches the logged value.
+    expect(await bcrypt.compare('B00kC4r5', seeded!.password as string)).toBe(false)
+    expect(await bcrypt.compare(testHelper.PASSWORD, seeded!.password as string)).toBe(false)
+    expect(await bcrypt.compare(oneTimePassword, seeded!.password as string)).toBe(true)
+
+    // Sign-in with the one-time password is refused until the
+    // password is changed.
+    const res = await request(app)
+      .post(`/api/sign-in/${bookcarsTypes.AppType.Admin}`)
+      .send({ email: seedEmail, password: oneTimePassword })
+    expect(res.statusCode).toBe(403)
+    expect(res.text).toContain('MUST_CHANGE_PASSWORD')
+
+    await User.deleteOne({ _id: seeded!._id })
+  })
+})
+
 describe('GET /api/check-password/:id/:password', () => {
   it('should check password', async () => {
     const token = await testHelper.signinAsAdmin()
@@ -2139,6 +2241,20 @@ describe('POST /api/delete-users', () => {
     })
     await booking.save()
     payload = [supplierId]
+    // R13-DATA-01 — the supplier still has a booking, so the whole
+    // batch is refused with 409 and nothing is deleted.
+    res = await request(app)
+      .post('/api/delete-users')
+      .set(env.X_ACCESS_TOKEN, token)
+      .send(payload)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('PURGE_BLOCKED_BOOKING')
+    expect(await User.findById(supplierId)).not.toBeNull()
+    expect(await Booking.findById(booking._id)).not.toBeNull()
+    // Once the booking (and its additional driver, which the cascade
+    // finds through the booking) is gone, the delete succeeds.
+    await Booking.deleteOne({ _id: booking._id })
+    await AdditionalDriver.deleteOne({ _id: additionalDriver._id })
     res = await request(app)
       .post('/api/delete-users')
       .set(env.X_ACCESS_TOKEN, token)
@@ -2160,6 +2276,85 @@ describe('POST /api/delete-users', () => {
       .post('/api/delete-users')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
+
+    await testHelper.signout(token)
+  })
+
+  it('blocks the whole batch when a supplier has bookings (R13-DATA-01)', async () => {
+    const token = await testHelper.signinAsAdmin()
+    const supplierName = testHelper.getSupplierName()
+    const supplierId = await testHelper.createSupplier(`${supplierName}@test.bookcars.ma`, supplierName)
+    const locationId = await testHelper.createLocation('Location 1 EN', 'Location 1 FR')
+    const userId = await testHelper.createUser({ email: testHelper.GetRandomEmail(), fullName: 'bulk-guard-user' })
+    const car = new Car({
+      name: 'BMW X1',
+      supplier: supplierId,
+      minimumAge: 21,
+      locations: [locationId],
+      dailyPrice: 78,
+      deposit: 950,
+      available: false,
+      type: bookcarsTypes.CarType.Diesel,
+      gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true,
+      image: undefined,
+      seats: 5,
+      doors: 4,
+      fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: -1,
+      cancellation: 0,
+      amendments: 0,
+      theftProtection: 9,
+      collisionDamageWaiver: 12,
+      fullInsurance: 20,
+      additionalDriver: 20,
+      range: bookcarsTypes.CarRange.Midi,
+    })
+    await car.save()
+    const booking = new Booking({
+      supplier: supplierId,
+      car: car._id,
+      driver: userId,
+      pickupLocation: locationId,
+      dropOffLocation: locationId,
+      from: new Date(2024, 2, 1),
+      to: new Date(1990, 2, 4),
+      status: bookcarsTypes.BookingStatus.Pending,
+      cancellation: true,
+      amendments: true,
+      theftProtection: false,
+      collisionDamageWaiver: false,
+      fullInsurance: false,
+      price: 312,
+    })
+    await booking.save()
+
+    // The blocked supplier blocks the whole batch: nothing is deleted.
+    let res = await request(app)
+      .post('/api/delete-users')
+      .set(env.X_ACCESS_TOKEN, token)
+      .send([supplierId, userId])
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('PURGE_BLOCKED_BOOKING')
+    expect(await User.findById(supplierId)).not.toBeNull()
+    expect(await User.findById(userId)).not.toBeNull()
+    expect(await Booking.findById(booking._id)).not.toBeNull()
+
+    // Once the booking is gone the batch deletes. The driver is a
+    // plain client, so FIX22 (F1) requires it trashed before the
+    // bulk purge can delete it — trash it first, then the batch
+    // deletes both the supplier and the driver.
+    await Booking.deleteOne({ _id: booking._id })
+    await User.updateOne({ _id: userId }, { deletedAt: new Date() })
+    res = await request(app)
+      .post('/api/delete-users')
+      .set(env.X_ACCESS_TOKEN, token)
+      .send([supplierId, userId])
+    expect(res.statusCode).toBe(200)
+    expect(await User.findById(supplierId)).toBeNull()
+    expect(await User.findById(userId)).toBeNull()
+    expect(await Car.findById(car._id)).toBeNull()
+    await testHelper.deleteLocation(locationId)
 
     await testHelper.signout(token)
   })
@@ -2226,6 +2421,13 @@ describe('POST /api/verify-recaptcha/:token/:ip', () => {
 
 describe('POST /api/send-email', () => {
   it('should send an email', async () => {
+    // R13-SEC-01 follow-up: the ROB-01 resend test registers a
+    // rejecting mailHelper mock that leaks to later tests in this
+    // file — register a resolving mock here so the success cases
+    // use a working mailer regardless of test order.
+    jest.unstable_mockModule('../src/utils/mailHelper.js', () => ({
+      sendMail: jest.fn(async () => ({ messageId: 'send-email-test-message-id' })),
+    }))
     // test success (contact form)
     const payload: bookcarsTypes.SendEmailPayload = {
       from: 'no-reply@bookcars.ma',
@@ -2301,6 +2503,13 @@ describe('POST /api/send-email', () => {
         isContactForm: true,
       }
 
+      // R13-SEC-01 follow-up: same leaked rejecting mailHelper mock
+      // as in 'should send an email' — register a resolving mock
+      // here so the success case uses a working mailer.
+      jest.unstable_mockModule('../src/utils/mailHelper.js', () => ({
+        sendMail: jest.fn(async () => ({ messageId: 'send-email-test-message-id' })),
+      }))
+
       const mockSiteVerify = (data: unknown) => {
         jest.unstable_mockModule('axios', () => ({
           default: {
@@ -2353,5 +2562,93 @@ describe('POST /api/send-email', () => {
         process.env.BC_RECAPTCHA_SECRET = prevSecret
       }
     }
+  })
+
+  it('should ignore body.to and always mail the site inbox (R13-SEC-01)', async () => {
+    // The open endpoint used to take `to` verbatim from the body, which
+    // made it a mail relay. The recipient is now server-side only. All
+    // four posts run in one isolated app import so the mocked sendMail
+    // is a single mock instance across the cases.
+    // The mocked module is evaluated once per distinct import
+    // specifier in this Jest ESM setup (userController imports
+    // '../utils/mailHelper', other files './mailHelper', the test
+    // '../src/utils/mailHelper.js'), so a single captured mock fn
+    // never sees the app's calls. Instead every mock instance
+    // records its recipient in one shared array — that is the
+    // assertion surface, and it is exact: two sends, both to the
+    // site inbox, never to the attacker address.
+    const sentTos: (string | undefined)[] = []
+    jest.unstable_mockModule('../src/utils/mailHelper.js', () => ({
+      sendMail: jest.fn(async (opts: any) => {
+        sentTos.push(opts && opts.to)
+        return { messageId: 'sec01-test-message-id' }
+      }),
+    }))
+    jest.unstable_mockModule('axios', () => ({
+      default: {
+        post: jest.fn(() => Promise.resolve({ data: { success: true, action: 'submit', score: 0.9 } })),
+      },
+    }))
+    jest.resetModules()
+
+    // The test fails loudly if the allowlisted recipient is missing
+    // instead of passing vacuously against an undefined `to`.
+    expect(env.CONTACT_EMAIL).toBeTruthy()
+
+    const results: number[] = []
+    await jest.isolateModulesAsync(async () => {
+      const newApp = (await import('../src/app.js')).default
+      const post = async (body: bookcarsTypes.SendEmailPayload) => {
+        const res = await request(newApp)
+          .post('/api/send-email')
+          .set('Origin', env.FRONTEND_HOST)
+          .send(body)
+        return res.statusCode
+      }
+
+      // Attacker-chosen recipient (contact form): mail still goes to the site inbox.
+      results.push(await post({
+        from: 'visitor@example.com',
+        to: 'attacker@example.com',
+        subject: 'test',
+        message: 'test message',
+        isContactForm: true,
+        recaptchaToken: 'valid-token',
+      }))
+
+      // Attacker-chosen recipient (newsletter form): same allowlist.
+      results.push(await post({
+        from: 'subscriber@example.com',
+        to: 'attacker@example.com',
+        subject: 'newsletter',
+        message: '',
+        isContactForm: false,
+        recaptchaToken: 'valid-token',
+      }))
+
+      // Invalid sender is rejected, not mailed.
+      results.push(await post({
+        from: 'not-an-email',
+        to: 'attacker@example.com',
+        subject: 'test',
+        message: 'test message',
+        isContactForm: true,
+        recaptchaToken: 'valid-token',
+      }))
+
+      // Over-long subject is rejected, not mailed.
+      results.push(await post({
+        from: 'visitor@example.com',
+        to: 'attacker@example.com',
+        subject: 'x'.repeat(201),
+        message: 'test message',
+        isContactForm: true,
+        recaptchaToken: 'valid-token',
+      }))
+    })
+
+    expect(results).toEqual([200, 200, 400, 400])
+    expect(sentTos).toEqual([env.CONTACT_EMAIL, env.CONTACT_EMAIL])
+    expect(sentTos).not.toContain('attacker@example.com')
   })
 })

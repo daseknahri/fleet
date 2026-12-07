@@ -35,6 +35,8 @@ import { normalizeClientIdentityFields, applyClientIdentityFields, consentAtForT
 import { getClientBalances } from '../utils/contractReceivable'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
+import { findSupplierPurgeBlocker } from './supplierController'
+import { supportsTransactions } from '../utils/ledger'
 
 /**
  * Get status message as HTML.
@@ -253,17 +255,13 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
       return
     }
 
-    try {
-      //
-      // Delete user in case of smtp failure
-      //
-      await Token.deleteMany({ user: user._id.toString() })
-      await user.deleteOne()
-    } catch (deleteErr) {
-      logger.error(`[user.signup] ${i18n.t('ERROR')}`, deleteErr)
-    }
+    // R13-ROB-01 - the user and confirmation token are kept when the
+    // activation mail fails: deleting the just-created account while
+    // answering 200 told the caller signup succeeded and left no way to
+    // retry. The account stays unverified; the caller gets 503 and can
+    // resend the confirmation mail via /api/resend.
     logger.error(`[user.signup] ${i18n.t('SMTP_ERROR')}`, err)
-    res.sendStatus(200)
+    res.status(503).send(i18n.t('SMTP_ERROR'))
   }
 }
 
@@ -858,7 +856,12 @@ export const resend = async (req: Request, res: Response) => {
       }
     }
   } catch (err) {
+    // R13-ROB-01 - a mail failure for a known user is visible (503)
+    // instead of a silent 200. Unknown users never reach sendMail, so
+    // they still get 200 (enumeration resistance).
     logger.error('[user.resend] Failed to process account email request', err)
+    res.sendStatus(503)
+    return
   }
 
   res.sendStatus(200)
@@ -959,6 +962,17 @@ export const signin = async (req: Request, res: Response) => {
     // every other sign-in failure, so nothing about the account leaks.
     if (passwordMatch && user.verified === false && (user as { signupOrigin?: string }).signupOrigin === 'self') {
       res.sendStatus(204)
+      return
+    }
+
+    // R13-INF-02 — an account flagged mustChangePassword (today: the
+    // seeded admin, setup.ts) cannot sign in until the password has
+    // been changed. Checked only after the password matched, so a
+    // wrong password still answers the same 204 as any other failure
+    // and nothing about the flag leaks. No token is issued here; the
+    // flag is cleared by changePassword.
+    if (passwordMatch && (user as { mustChangePassword?: boolean }).mustChangePassword) {
+      res.status(403).send('MUST_CHANGE_PASSWORD: You must change your password before signing in.')
       return
     }
 
@@ -2271,6 +2285,9 @@ export const changePassword = async (req: Request, res: Response) => {
       user.password = passwordHash
       // H-007: a password change revokes every session issued so far.
       user.tokenVersion = (user.tokenVersion ?? 0) + 1
+      // R13-INF-02 — a successful password change clears the forced-
+      // change flag, so the account can sign in again.
+      user.set('mustChangePassword', false)
       await user.save()
       res.sendStatus(200)
     }
@@ -2645,6 +2662,17 @@ export const deleteUsers = async (req: Request, res: Response) => {
           return
         }
       }
+      if (target.type === bookcarsTypes.UserType.Supplier) {
+        // R13-DATA-01 — the same guard as deleteSupplier: any linked
+        // booking, money row or open cash session blocks the delete.
+        // Runs here, before any delete, so a blocked bulk request
+        // changes nothing.
+        const blocker = await findSupplierPurgeBlocker(id.toString())
+        if (blocker) {
+          res.status(409).send(`PURGE_BLOCKED_${blocker.type}: Supplier ${id} has ${blocker.label} and cannot be deleted.`)
+          return
+        }
+      }
     }
 
     // Wave 2.11 fix — the admin reached these users through a bulk
@@ -2671,40 +2699,22 @@ export const deleteUsers = async (req: Request, res: Response) => {
           }
         }
 
-        await User.deleteOne({ _id: id })
-
-        // Owner decision F-SEC-5 (GA-P10-DECISIONS-01): agency memberships
-        // cascade with the user - both the rows where they are a staff
-        // member and, for an agency owner, the rows of their agency.
-        await AgencyMembership.deleteMany({ $or: [{ user: id }, { supplier: id }] })
-
-        if (user.avatar) {
-          const avatar = path.join(env.CDN_USERS, user.avatar)
-          if (await helper.pathExists(avatar)) {
-            await asyncFs.unlink(avatar)
-          }
-        }
-
-        if (user.contracts && user.contracts.length > 0) {
-          for (const contract of user.contracts) {
-            if (contract.file) {
-              const file = path.join(env.CDN_CONTRACTS, contract.file)
-              if (await helper.pathExists(file)) {
-                await asyncFs.unlink(file)
-              }
-            }
-          }
-        }
-
-        if (user.license) {
-          const file = path.join(env.CDN_LICENSES, user.license)
-          if (await helper.pathExists(file)) {
-            await asyncFs.unlink(file)
-          }
-        }
-
-        if (user.type === bookcarsTypes.UserType.Supplier) {
-          const additionalDrivers = (
+        // R13-DATA-01 — the per-user delete runs in one transaction
+        // (the supportsTransactions() pattern from
+        // contractOperationController.ts) so a mid-cascade failure
+        // cannot half-delete an agency. The purge-blocker guard for
+        // supplier targets already ran in the pre-validation loop
+        // above, before any delete. Owned files are collected first
+        // and unlinked AFTER the commit, best-effort: files are not
+        // transactional, and a failed unlink must not 400 a delete
+        // that already committed. Money rows are never deleted here —
+        // the guard blocks the delete instead (block-don't-delete,
+        // same as the booking and client purge precedents).
+        const supplierCars = user.type === bookcarsTypes.UserType.Supplier
+          ? await Car.find({ supplier: id })
+          : []
+        const supplierAdditionalDrivers = user.type === bookcarsTypes.UserType.Supplier
+          ? (
             await Booking
               .find(
                 { supplier: id, _additionalDriver: { $ne: null } },
@@ -2712,19 +2722,65 @@ export const deleteUsers = async (req: Request, res: Response) => {
               .select('_additionalDriver -_id')
               .lean()
           ).map((b) => b._additionalDriver)
-          await AdditionalDriver.deleteMany({ _id: { $in: additionalDrivers } })
-          await Booking.deleteMany({ supplier: id })
-          const cars = await Car.find({ supplier: id })
-          await Car.deleteMany({ supplier: id })
-          for (const car of cars) {
-            if (car.image) {
-              const image = path.join(env.CDN_CARS, car.image)
-              if (await helper.pathExists(image)) {
-                await asyncFs.unlink(image)
-              }
+          : []
+        const filesToDelete: string[] = []
+        if (user.avatar) {
+          filesToDelete.push(path.join(env.CDN_USERS, user.avatar))
+        }
+        if (user.contracts && user.contracts.length > 0) {
+          for (const contract of user.contracts) {
+            if (contract.file) {
+              filesToDelete.push(path.join(env.CDN_CONTRACTS, contract.file))
             }
           }
-        } else if (user.type === bookcarsTypes.UserType.User) {
+        }
+        if (user.license) {
+          filesToDelete.push(path.join(env.CDN_LICENSES, user.license))
+        }
+        for (const car of supplierCars) {
+          if (car.image) {
+            filesToDelete.push(path.join(env.CDN_CARS, car.image))
+          }
+        }
+
+        const deleteUserDbRows = async (dbSession?: mongoose.ClientSession) => {
+          const opts = dbSession ? { session: dbSession } : {}
+          await User.deleteOne({ _id: id }, opts)
+
+          // Owner decision F-SEC-5 (GA-P10-DECISIONS-01): agency memberships
+          // cascade with the user - both the rows where they are a staff
+          // member and, for an agency owner, the rows of their agency.
+          await AgencyMembership.deleteMany({ $or: [{ user: id }, { supplier: id }] }, opts)
+
+          if (user.type === bookcarsTypes.UserType.Supplier) {
+            await AdditionalDriver.deleteMany({ _id: { $in: supplierAdditionalDrivers } }, opts)
+            await Booking.deleteMany({ supplier: id }, opts)
+            await Car.deleteMany({ supplier: id }, opts)
+          }
+          await NotificationCounter.deleteMany({ user: id }, opts)
+          await Notification.deleteMany({ user: id }, opts)
+        }
+
+        const dbSession = await mongoose.startSession()
+        try {
+          if (supportsTransactions()) {
+            await dbSession.withTransaction(() => deleteUserDbRows(dbSession))
+          } else {
+            await deleteUserDbRows()
+          }
+        } finally {
+          await dbSession.endSession()
+        }
+        for (const file of filesToDelete) {
+          try {
+            if (await helper.pathExists(file)) {
+              await asyncFs.unlink(file)
+            }
+          } catch (unlinkErr) {
+            logger.warn(`[user.delete] Failed to delete file for user ${id}`, unlinkErr)
+          }
+        }
+        if (user.type === bookcarsTypes.UserType.User) {
           // GA-PAR-22 FIX22 (F1): the blind Booking.deleteMany
           // cascade is GONE in both shapes — the booking guard above
           // proves the client has no bookings before any delete runs
@@ -2732,8 +2788,6 @@ export const deleteUsers = async (req: Request, res: Response) => {
           // exactly one `Purged client` line per purged client id.
           logger.info(`[user.delete] Purged client ${id} by user ${sessionUserId} (reason: ${purgeMode ? (reason as string).trim() : 'legacy delete'})`)
         }
-        await NotificationCounter.deleteMany({ user: id })
-        await Notification.deleteMany({ user: id })
       } else {
         logger.error('User not found:', id)
       }
@@ -2806,7 +2860,23 @@ export const sendEmail = async (req: Request, res: Response) => {
     }
 
     const { body }: { body: bookcarsTypes.SendEmailPayload } = req
-    const { from, to, subject, message, isContactForm, recaptchaToken } = body
+    // R13-SEC-01 - the recipient is server-side only. The contact and
+    // newsletter forms send to: env.CONTACT_EMAIL, but the backend used
+    // to take `to` verbatim from the request body, turning this open
+    // endpoint into a mail relay. body.to is ignored entirely.
+    const { from, subject, message, isContactForm, recaptchaToken } = body
+
+    // R13-SEC-01 - `from` is echoed into the mail body, so it must be a
+    // well-formed address; subject/message are unbounded into the HTML
+    // body, so cap them.
+    if (!helper.isValidEmail(from)) {
+      res.status(400).json({ message: 'A valid sender email address is required.' })
+      return
+    }
+    if ((subject && subject.length > 200) || (message && message.length > 10000)) {
+      res.status(400).json({ message: 'Subject or message is too long.' })
+      return
+    }
 
     if (env.RECAPTCHA_REQUIRED) {
       if (!recaptchaToken) {
@@ -2837,7 +2907,7 @@ export const sendEmail = async (req: Request, res: Response) => {
 
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
-      to,
+      to: env.CONTACT_EMAIL,
       subject: isContactForm ? i18n.t('CONTACT_SUBJECT') : subject,
       html:
         `<p>

@@ -12,6 +12,11 @@ const strings = new LocalizedStrings({
     STATUS_MESSAGE: "Vérifiez votre boîte mail et suivez les étapes décrites dans l'e-mail de confirmation de réservation pour réserver votre voiture.",
     SESSION_ID_MISMATCH: 'ID de session non correspondant. Veuillez réessayer.', SESSION_EXPIRED: 'Votre session de paiement a expiré avant la fin du paiement. Vous n’avez pas été débité — veuillez lancer une nouvelle recherche.', BOOKING_RELEASED: 'Cette réservation a été libérée (la session de paiement s’est terminée sans paiement). Veuillez lancer une nouvelle recherche.', SEARCH_AGAIN: 'Lancer une nouvelle recherche', REFERENCE: 'Référence de réservation', ACTIVATE_ACCOUNT_NOTICE: 'Cette réservation a créé un compte pour vous. Vérifiez vos e-mails pour l’activer — vous pourrez ensuite vous connecter et gérer cette réservation. Si l’e-mail n’est pas arrivé, renvoyez-le ci-dessous.', RESEND_ACTIVATION: 'Renvoyer l’e-mail d’activation', FIND_BOOKING: 'Retrouver votre réservation par référence', INVOICE_VIEW: 'Voir / télécharger la facture (PDF)', INVOICE_PENDING: 'Votre facture sera disponible ici une fois émise.', HOLD_EXPIRES: 'Confirmer et payer avant le',
     CANCELLATION_POLICY: 'Annulation gratuite jusqu’à 24 h avant la prise en charge',
+    ALREADY_PAID: 'Déjà payé',
+    DEPOSIT_DUE_AT_PICKUP: 'Acompte dû à la prise en charge',
+    DUE_AT_PICKUP: 'Montant dû à la prise en charge',
+    NOTHING_DUE: 'Rien à payer',
+    PICKUP_INSTRUCTIONS: "Veuillez apporter avec vous votre pièce d'identité, votre permis de conduire et le chèque de garantie.",
   },
   en: {
     CONGRATULATIONS: 'Congratulations!',
@@ -22,6 +27,11 @@ const strings = new LocalizedStrings({
     STATUS_MESSAGE: 'Check your mailbox and follow the steps described in the booking confirmation email to book your car.',
     SESSION_ID_MISMATCH: 'Session ID mismatch. Please try again.', SESSION_EXPIRED: 'Your payment session expired before the payment finished. You have not been charged — please start a new search.', BOOKING_RELEASED: 'This booking was released (the payment session ended without a payment). Please start a new search.', SEARCH_AGAIN: 'Start a new search', REFERENCE: 'Booking reference', ACTIVATE_ACCOUNT_NOTICE: 'This booking created an account for you. Check your email to activate it — then you can sign in and manage this booking. If the email did not arrive, resend it below.', RESEND_ACTIVATION: 'Resend activation email', FIND_BOOKING: 'Find your booking by reference', INVOICE_VIEW: 'View / download invoice (PDF)', INVOICE_PENDING: 'Your invoice will be available here once it is issued.', HOLD_EXPIRES: 'Confirm and pay before',
     CANCELLATION_POLICY: 'Free cancellation until 24h before pickup',
+    ALREADY_PAID: 'Already paid',
+    DEPOSIT_DUE_AT_PICKUP: 'Deposit due at pickup',
+    DUE_AT_PICKUP: 'Due at pickup',
+    NOTHING_DUE: 'Nothing due',
+    PICKUP_INSTRUCTIONS: "Please bring your ID, driver's license and warranty check with you.",
   },
   ar: {
     CONGRATULATIONS: 'تهانينا!',
@@ -33,6 +43,11 @@ const strings = new LocalizedStrings({
     SESSION_ID_MISMATCH: 'معرف الجلسة غير متطابق. يرجى المحاولة مرة أخرى.', SESSION_EXPIRED: 'انتهت صلاحية جلسة الدفع قبل إتمام الدفع. لم يتم خصم أي مبلغ منك — يرجى بدء بحث جديد.', BOOKING_RELEASED: 'تم تحرير هذا الحجز (انتهت جلسة الدفع دون دفع). يرجى بدء بحث جديد.', SEARCH_AGAIN: 'بدء بحث جديد',
      REFERENCE: 'مرجع الحجز', ACTIVATE_ACCOUNT_NOTICE: 'أنشأ هذا الحجز حسابًا لك. تحقق من بريدك الإلكتروني لتفعيله — بعدها يمكنك تسجيل الدخول وإدارة هذا الحجز. إذا لم يصلك البريد، أعد إرساله أدناه.', RESEND_ACTIVATION: 'إعادة إرسال بريد التفعيل', FIND_BOOKING: 'ابحث عن حجزك بالمرجع', INVOICE_VIEW: 'عرض / تنزيل الفاتورة (PDF)', INVOICE_PENDING: 'ستكون فاتورتك متاحة هنا بمجرد إصدارها.', HOLD_EXPIRES: 'أكّد وادفع قبل',
     CANCELLATION_POLICY: 'إلغاء مجاني حتى 24 ساعة قبل الاستلام',
+    ALREADY_PAID: 'المدفوع',
+    DEPOSIT_DUE_AT_PICKUP: 'التأمين المستحق عند الاستلام',
+    DUE_AT_PICKUP: 'المبلغ المستحق عند الاستلام',
+    NOTHING_DUE: 'لا شيء مستحق',
+    PICKUP_INSTRUCTIONS: 'يرجى إحضار بطاقة هويتك ورخصة القيادة وشيك الضمان معك.',
   },
   es: {
     CONGRATULATIONS: '¡Felicitaciones!',
@@ -43,6 +58,11 @@ const strings = new LocalizedStrings({
     STATUS_MESSAGE: 'Revise su buzón de correo y siga los pasos descritos en el correo electrónico de confirmación de reserva para reservar su vehículo.',
     SESSION_ID_MISMATCH: 'ID de sesión no coincide. Por favor, inténtelo de nuevo.', SESSION_EXPIRED: 'Su sesión de pago caducó antes de terminar el pago. No se le ha cobrado nada; inicie una nueva búsqueda.', BOOKING_RELEASED: 'Esta reserva se liberó (la sesión de pago terminó sin pago). Inicie una nueva búsqueda.', SEARCH_AGAIN: 'Iniciar una nueva búsqueda', REFERENCE: 'Referencia de reserva', ACTIVATE_ACCOUNT_NOTICE: 'Esta reserva creó una cuenta para usted. Revise su correo para activarla; después podrá iniciar sesión y gestionar esta reserva. Si no llegó el correo, reenvíelo abajo.', RESEND_ACTIVATION: 'Reenviar el correo de activación', FIND_BOOKING: 'Buscar su reserva por referencia', INVOICE_VIEW: 'Ver / descargar la factura (PDF)', INVOICE_PENDING: 'Su factura estará disponible aquí una vez emitida.', HOLD_EXPIRES: 'Confirme y pague antes del',
     CANCELLATION_POLICY: 'Cancelación gratuita hasta 24 h antes de la recogida',
+    ALREADY_PAID: 'Ya pagado',
+    DEPOSIT_DUE_AT_PICKUP: 'Depósito a pagar al recoger',
+    DUE_AT_PICKUP: 'Importe a pagar al recoger',
+    NOTHING_DUE: 'Nada pendiente',
+    PICKUP_INSTRUCTIONS: 'Por favor, traiga su identificación, licencia de conducir y el cheque de garantía.',
   },
 })
 
