@@ -201,6 +201,12 @@ const bookingSchema = new Schema<env.Booking>(
       // R11-N01 — first day's rent kept per D2 (cancel inside 24h of
       // pickup). 0 when D2 does not apply.
       keptPerD2: { type: Number, min: 0 },
+      // R13-LIFE-04 — charges voided by the shared terminal-cancel
+      // cleanup (staff cancel / status flip / no-show).
+      voidedChargeIds: [{ type: Schema.Types.ObjectId, ref: 'ContractCharge' }],
+      // R13-LIFE-05 — amount actually refunded by a manual refund, as
+      // validated against the cancel plan by markManualRefundDone.
+      refundedAmount: { type: Number, min: 0 },
       requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       requestedAt: { type: Date },
     },
@@ -265,6 +271,22 @@ const bookingSchema = new Schema<env.Booking>(
     // confirmed it and when (expireAt is cleared at the same time).
     confirmedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     confirmedAt: { type: Date },
+    // R13-LIFE-08 — payment deadline for a confirmed pay-later hold
+    // (user decision 7 Dec 2026: default 7 days before pickup,
+    // immediate when pickup is within 7 days; at the deadline the
+    // hold moves to a staff queue — no auto-release, no auto-no-show).
+    // Reversible defaults; change them in confirmReservation.
+    paymentDueBy: { type: Date },
+    // R13-LIFE-07 — explicit deposit disposition recorded at
+    // complete() when no deposit settlement is supplied: the deposit
+    // was returned outside the system, or waived with a reason.
+    depositDisposition: {
+      kind: { type: String, enum: ['returned-outside-system', 'waived'] },
+      reason: { type: String, trim: true, maxlength: 1000 },
+      amount: { type: Number, min: 0 },
+      recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      recordedAt: { type: Date },
+    },
     depositSettlement: {
       heldAmount: { type: Number, min: 0 },
       keptAmount: { type: Number, min: 0 },
@@ -286,6 +308,9 @@ const bookingSchema = new Schema<env.Booking>(
       reason: { type: String, trim: true, maxlength: 1000 },
       recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       recordedAt: { type: Date },
+      // R13-LIFE-06 — the approvals-queue record that authorised
+      // closing a balance at/above the threshold, when one was required.
+      approvalId: { type: Schema.Types.ObjectId, ref: 'Approval' },
     },
     // GA-PAR-10: recorded overlap exception. Only the reason is ever
     // client-supplied (create/update payloads, Owner/Manager only — the
@@ -328,6 +353,9 @@ const bookingSchema = new Schema<env.Booking>(
         dropOffLocationAfter: { type: String },
         carBefore: { type: String },
         carAfter: { type: String },
+        // R13-LIFE-09 — contract-driver change recorded by an amendment.
+        driverBefore: { type: String },
+        driverAfter: { type: String },
         optionsBefore: {
           cancellation: { type: Boolean },
           amendments: { type: Boolean },

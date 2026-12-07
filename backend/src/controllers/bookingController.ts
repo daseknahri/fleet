@@ -115,7 +115,7 @@ export const resolveOverlapExceptionGate = async (
  * null when the driver is bookable. A missing driver is not a refusal
  * here — the caller answers its own not-found 400.
  */
-const clientBookableRefusal = (driver: {
+export const clientBookableRefusal = (driver: {
   clientStatus?: bookcarsTypes.ClientStatus | string | null,
   blacklisted?: boolean | null,
   deletedAt?: Date | string | null,
@@ -2601,6 +2601,13 @@ export const update = async (req: Request, res: Response) => {
       // dates, car and locations are history once the car is out (or
       // the contract is done). Route through a contract amendment
       // instead, like snapshot bookings do.
+      // R13-LIFE-09 — the contract party is a rental term too:
+      // the driver (and the supplier) join the dates/car/locations
+      // lock, so neither can be swapped after handover outside the
+      // amendment workflow. The supplier leg is belt-and-braces (a
+      // supplier change is already refused 400 above); the driver
+      // leg is the live one (a submitted driver is only present
+      // when the edit form sends one).
       const lifecycleTermsChanged = [
         bookcarsTypes.ContractLifecycle.Active,
         bookcarsTypes.ContractLifecycle.ReturnReview,
@@ -2610,9 +2617,11 @@ export const update = async (req: Request, res: Response) => {
           || toDate.getTime() !== booking.to.getTime()
           || submittedCarId !== booking.car.toString()
           || submittedPickupLocationId !== booking.pickupLocation.toString()
-          || submittedDropOffLocationId !== booking.dropOffLocation.toString())
+          || submittedDropOffLocationId !== booking.dropOffLocation.toString()
+          || (submittedDriverId !== '' && submittedDriverId !== booking.driver.toString())
+          || (submittedSupplierId !== '' && submittedSupplierId !== booking.supplier.toString()))
       if (lifecycleTermsChanged) {
-        res.status(409).send('Rental terms are locked once the contract is active; use a contract amendment workflow')
+        res.status(409).send('Rental terms (including driver and supplier) are locked once the contract is active; use a contract amendment workflow')
         return
       }
 
@@ -2762,12 +2771,78 @@ export const update = async (req: Request, res: Response) => {
       // cancellations). Reactivating a cancelled booking returns the
       // lifecycle to Draft.
       if (status === bookcarsTypes.BookingStatus.Cancelled && previousStatus !== bookcarsTypes.BookingStatus.Cancelled) {
-        booking.lifecycle = bookcarsTypes.ContractLifecycle.Cancelled
-        // Wave 2.8 (C14) — a cancelled booking keeps no signature:
-        // clear it and rotate the signing nonce so any outstanding
-        // signing link dies.
-        booking.onlineSignature = undefined
-        booking.signingNonce = newSigningNonce()
+        // R13-LIFE-03 — a status flip to Cancelled routes through the
+        // staff-cancel workflow (executeStaffCancel): a Pending charge
+        // refuses, an Approved charge is voided, the D2/approval gates
+        // apply, and a cancellationRecord is written — the flip can no
+        // longer strand a charge or cancel with no trace. The
+        // assignments above already ran on the in-memory doc, so the
+        // cancel saves them too (driver/car/dates as submitted).
+        // A Void booking is a temp checkout row with no cancel
+        // workflow: it keeps the old inline flip so the edit form can
+        // still release it (with a minimal cancellation record).
+        if (previousStatus === bookcarsTypes.BookingStatus.Void) {
+          booking.lifecycle = bookcarsTypes.ContractLifecycle.Cancelled
+          booking.onlineSignature = undefined
+          booking.signingNonce = newSigningNonce()
+          booking.cancellationRecord = {
+            reason: 'Cancelled via booking edit (temporary checkout booking).',
+            cancelledBy: new mongoose.Types.ObjectId(sessionUser._id.toString()),
+            cancelledAt: new Date(),
+            refundDecision: 'none',
+            refundStatus: 'none',
+            rentPaid: 0,
+            depositPaid: 0,
+            refundedRent: 0,
+            refundedDeposit: 0,
+            refundedCharge: 0,
+          }
+        } else {
+          // executeStaffCancel refuses an already-Cancelled doc, so
+          // the live previous status goes back on the in-memory doc
+          // before the call; the cancel sets Cancelled itself and
+          // saves (status, lifecycle, record, availability, driver
+          // notification).
+          booking.status = previousStatus
+          const flipReasonRaw = typeof body.reason === 'string' ? body.reason.trim() : ''
+          if (flipReasonRaw.length > 0 && (flipReasonRaw.length < 3 || flipReasonRaw.length > 1000)) {
+            res.status(400).send('CANCEL_REASON: Cancelling a booking requires a reason of 3 to 1000 characters.')
+            return
+          }
+          const flipReason = flipReasonRaw || 'Cancelled via booking edit.'
+          const flipDecision = isValidRefundDecision((body as { refundDecision?: unknown }).refundDecision)
+            ? (body as { refundDecision: bookcarsTypes.CancelRefundDecision }).refundDecision
+            : 'none'
+          if (flipDecision === 'partial') {
+            const flipPartialReason = typeof (body as { partialRefundReason?: unknown }).partialRefundReason === 'string'
+              ? String((body as { partialRefundReason: string }).partialRefundReason).trim()
+              : ''
+            if (flipPartialReason.length < 3 || flipPartialReason.length > 1000) {
+              res.status(400).send('CANCEL_PARTIAL_REFUND_REASON: A partial refund requires a reason of 3 to 1000 characters.')
+              return
+            }
+          }
+          const flipResult = await executeStaffCancel(
+            booking,
+            sessionUser._id.toString(),
+            flipReason,
+            flipDecision,
+            flipDecision === 'partial'
+              ? { amount: Number((body as { partialRefundAmount?: unknown }).partialRefundAmount || 0), reason: String((body as { partialRefundReason: string }).partialRefundReason).trim() }
+              : undefined,
+          )
+          if (!flipResult.ok) {
+            res.status(flipResult.status).send(flipResult.message)
+            return
+          }
+          // The cancel is saved. The rest of this edit (options /
+          // price / agent) does not apply to a cancelled booking, so
+          // answer here instead of falling through to the normal save
+          // — which would re-notify the driver and refresh a
+          // cancelled booking's payment status.
+          res.json(await populateBookingForDetail(booking._id))
+          return
+        }
       } else if (previousStatus === bookcarsTypes.BookingStatus.Cancelled && liveTargetStatuses.includes(status as bookcarsTypes.BookingStatus) && booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled) {
         // R7-13 — mirror the R6-20 updateStatus guard: reactivating a
         // Cancelled booking with a past pickup would resurrect a stale
@@ -3022,6 +3097,39 @@ export const updateStatus = async (req: Request, res: Response) => {
       return
     }
 
+    // R13-LIFE-03 — a bulk flip to Cancelled runs the staff-cancel
+    // guards (guardTerminalCancel) for every target BEFORE the
+    // mutation loop: one blocked booking refuses the whole batch
+    // (same shape as the reactivation refusals below), nothing is
+    // cancelled. Void bookings are temp checkout rows with no cancel
+    // workflow and are exempt; already-Cancelled rows keep their
+    // record. The plans are kept for the cancellation records the
+    // mutation loop writes.
+    let bulkCancelPlans: Map<string, bookcarsTypes.RefundPlan> | undefined
+    let bulkCancelReason = 'Cancelled via bulk status change.'
+    if (status === bookcarsTypes.BookingStatus.Cancelled) {
+      const bulkReasonRaw = typeof body.reason === 'string' ? body.reason.trim() : ''
+      if (bulkReasonRaw.length > 0 && (bulkReasonRaw.length < 3 || bulkReasonRaw.length > 1000)) {
+        res.status(400).send('CANCEL_REASON: Cancelling a booking requires a reason of 3 to 1000 characters.')
+        return
+      }
+      if (bulkReasonRaw) {
+        bulkCancelReason = bulkReasonRaw
+      }
+      bulkCancelPlans = new Map()
+      for (const booking of bookings) {
+        if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
+          continue
+        }
+        const guard = await guardTerminalCancel(booking, sessionUser._id.toString(), 'none')
+        if (!guard.ok) {
+          res.status(guard.status).send(guard.message)
+          return
+        }
+        bulkCancelPlans.set(booking._id.toString(), guard.plan)
+      }
+    }
+
     if (paymentStatuses.has(status) || bookings.some((booking) => paymentStatuses.has(booking.status) && booking.status !== status)) {
       res.status(400).send('Payment statuses can only be changed through a verified payment workflow')
       return
@@ -3087,6 +3195,31 @@ export const updateStatus = async (req: Request, res: Response) => {
         // signing link dies.
         booking.onlineSignature = undefined
         booking.signingNonce = newSigningNonce()
+        if (previousStatuses[index] !== bookcarsTypes.BookingStatus.Cancelled) {
+          // R13-LIFE-03 — the flip writes the same cancellation
+          // record the staff-cancel workflow writes (the guards ran
+          // in the pre-validation pass above, so this cannot refuse).
+          // Approved charges are voided here, like the workflow
+          // voids them; a Void booking keeps the bare flip.
+          const bulkPlan = bulkCancelPlans?.get(booking._id.toString())
+          const bulkVoided = previousStatuses[index] === bookcarsTypes.BookingStatus.Void
+            ? []
+            : await voidUnsettledChargesForTerminalCancel(booking, sessionUser._id.toString(), { voidPending: false, context: 'status flip' })
+          booking.cancellationRecord = {
+            reason: bulkCancelReason,
+            cancelledBy: new mongoose.Types.ObjectId(sessionUser._id.toString()),
+            cancelledAt: new Date(),
+            refundDecision: 'none',
+            refundStatus: 'none',
+            rentPaid: bulkPlan?.rentPaid ?? 0,
+            depositPaid: bulkPlan?.depositPaid ?? 0,
+            refundedRent: 0,
+            refundedDeposit: 0,
+            refundedCharge: 0,
+            keptPerD2: bulkPlan?.keptPerD2 ?? 0,
+            ...(bulkVoided.length > 0 ? { voidedChargeIds: bulkVoided } : {}),
+          }
+        }
       } else if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled) {
         // Wave 2.8 (C13) — reactivation clears the cancellation record
         // and re-enters as a Pending hold with a fresh 48h window. Only
@@ -4317,13 +4450,82 @@ const authorizeStaffBooking = async (
   return { ok: true, sessionUser }
 }
 
-const executeStaffCancel = async (
+type TerminalCancelGuard =
+  | { ok: true, plan: bookcarsTypes.RefundPlan, posted: env.RentalPayment[], fullReversalLegs: FullReversalLeg[], partialLegs: env.RentalPayment[], partialAmount: number, partialReason: string }
+  | { ok: false, status: number, message: string }
+
+/**
+ * R13-LIFE-04 — one shared charge-cleanup for the three terminal
+ * paths (staff cancel, status flip, no-show): an Approved charge on a
+ * booking that is about to be cancelled can never be settled after
+ * the cancel (decideCharge refuses Cancelled contracts), so it is
+ * voided (Rejected + auditable note + approvals-queue mirror) — the
+ * R12-NEW-03 void path executeStaffCancel already used. A Pending
+ * charge has no money behind it yet: the no-show voids it too (a
+ * no-show must still be recordable), while the staff cancel refuses
+ * first (CANCEL_PENDING_CHARGES) and the flip path inherits that
+ * refusal — so `voidPending` is true only for the no-show. Returns
+ * the voided charge ids for the cancellationRecord.
+ *
+ * Function declaration (hoisted): update()/updateStatus() call the
+ * guard textually above this definition.
+ */
+async function voidUnsettledChargesForTerminalCancel(
   booking: env.Booking,
   actorId: string,
-  reason: string,
+  opts?: { voidPending?: boolean, context?: string },
+): Promise<mongoose.Types.ObjectId[]> {
+  const context = opts?.context || 'staff cancellation'
+  const statuses = opts?.voidPending
+    ? [bookcarsTypes.ApprovalDecision.Pending, bookcarsTypes.ApprovalDecision.Approved]
+    : [bookcarsTypes.ApprovalDecision.Approved]
+  const charges = await ContractCharge.find({ booking: booking._id, status: { $in: statuses } }).select('_id').lean()
+  const voided: mongoose.Types.ObjectId[] = []
+  for (const charge of charges) {
+    await ContractCharge.updateOne(
+      { _id: charge._id },
+      {
+        status: bookcarsTypes.ApprovalDecision.Rejected,
+        decidedBy: new mongoose.Types.ObjectId(actorId),
+        decidedAt: new Date(),
+        decisionNote: `Voided by ${context} of booking ${booking.reference || booking._id.toString()} — charge never settled.`,
+      },
+    )
+    try {
+      await mirrorApprovalDecision({
+        supplier: booking.supplier,
+        subjectType: 'contract-charge',
+        subject: charge._id.toString(),
+        status: bookcarsTypes.ApprovalDecision.Rejected,
+        decidedBy: actorId,
+        reason: `Voided by ${context} of booking ${booking.reference || booking._id.toString()}.`,
+      })
+    } catch (mirrorErr) {
+      logger.error('[booking.voidUnsettledChargesForTerminalCancel] approval mirror failed for voided charge', mirrorErr)
+    }
+    voided.push(charge._id)
+  }
+  return voided
+}
+
+/**
+ * R13-LIFE-03/05 — the pre-mutation guards of the staff-cancel
+ * workflow, shared by executeStaffCancel (single cancel), update()
+ * (status flip) and updateStatus() (bulk flip pre-validation): state
+ * guards, the Pending-charge refusal, the refund plan, the partial
+ * leg selection, and the approvals gate — including the LIFE-05
+ * `none` rule (a `none` that keeps rent above keptPerD2 needs
+ * approval, like `full`/`partial`). Every refusal happens before
+ * any money moves; the only side effect is the idempotent top-up
+ * approval request the gate opens on refusal. Function declaration
+ * (hoisted) for the same reason as the void helper above.
+ */
+async function guardTerminalCancel(
+  booking: env.Booking,
+  actorId: string,
   refundDecision: bookcarsTypes.CancelRefundDecision,
   partial?: { amount: number, reason: string },
-): Promise<StaffCancelResult> => {
+): Promise<TerminalCancelGuard> {
   // Guards — every refusal happens before any money moves.
   if (booking.deletedAt) {
     return { ok: false, status: 409, message: trashedMessage('booking') }
@@ -4344,41 +4546,6 @@ const executeStaffCancel = async (
   const pendingCharge = await ContractCharge.findOne({ booking: booking._id, status: bookcarsTypes.ApprovalDecision.Pending }).select('_id').lean()
   if (pendingCharge) {
     return { ok: false, status: 409, message: 'CANCEL_PENDING_CHARGES: This booking has pending contract charges. Decide them first, then cancel.' }
-  }
-
-  // R12-NEW-03 — an Approved charge on a cancellable booking is
-  // necessarily unsettled (settlement only runs from `complete`, which
-  // needs lifecycle ReturnReview, and cancel is refused for
-  // Active/ReturnReview/Completed). It can never be settled after the
-  // cancel (decideCharge refuses Cancelled contracts), so void it with
-  // the cancel instead of leaving it Approved forever. Blocking the
-  // cancel instead would deadlock: decideCharge only matches Pending
-  // charges, so an Approved charge could never be cleared. The void is
-  // auditable (decidedBy/decidedAt/decisionNote) and mirrored to the
-  // approvals queue like any other charge decision.
-  const approvedCharges = await ContractCharge.find({ booking: booking._id, status: bookcarsTypes.ApprovalDecision.Approved }).select('_id').lean()
-  for (const approvedCharge of approvedCharges) {
-    await ContractCharge.updateOne(
-      { _id: approvedCharge._id },
-      {
-        status: bookcarsTypes.ApprovalDecision.Rejected,
-        decidedBy: new mongoose.Types.ObjectId(actorId),
-        decidedAt: new Date(),
-        decisionNote: `Voided by staff cancellation of booking ${booking.reference || booking._id.toString()} — charge never settled.`,
-      },
-    )
-    try {
-      await mirrorApprovalDecision({
-        supplier: booking.supplier,
-        subjectType: 'contract-charge',
-        subject: approvedCharge._id.toString(),
-        status: bookcarsTypes.ApprovalDecision.Rejected,
-        decidedBy: actorId,
-        reason: `Voided by staff cancellation of booking ${booking.reference || booking._id.toString()}.`,
-      })
-    } catch (mirrorErr) {
-      logger.error('[booking.executeStaffCancel] approval mirror failed for voided charge', mirrorErr)
-    }
   }
 
   // Amounts at stake, from the same receivable the contract pages use
@@ -4416,8 +4583,6 @@ const executeStaffCancel = async (
       return { ok: false, status: 400, message: `PARTIAL_REFUND_LEGS: A partial refund reverses whole posted payments, oldest first; ${partialAmount} ${plan.currency} is not a whole-leg total. Achievable amounts: ${prefixSums.join(', ')} ${plan.currency}.` }
     }
   }
-  const requestedBy = booking.cancelRequestBy
-  const requestedAt = booking.cancelRequestAt
 
   // Wave 2.3 — approvals gate: a refund at or above the threshold
   // (10,000 MAD) goes through approvals first. No approved gate means
@@ -4425,13 +4590,29 @@ const executeStaffCancel = async (
   // refused 409 — the booking is untouched. A pending or rejected gate
   // refuses the same way. The gate applies to `full` and `manual`:
   // both put the posted total at stake (manual refunds it later, in
-  // the provider dashboard). `none` keeps everything, so no gate.
+  // the provider dashboard).
+  // R13-LIFE-05 — `none` keeps everything collected, so it used to
+  // skip the gate entirely: a cancel outside the 24 h window kept
+  // the full prepayment in one click. D2 binds `none` now: the
+  // amount kept beyond the D2 allowance is rentPaid − keptPerD2
+  // (inside 24 h that is the rent above the first day; outside it
+  // is all the rent — the deposit leg is untouched by this rule).
+  // When that amount reaches the threshold it needs approval, on the
+  // same gate shape as `full`/`partial` (top-up request + 409).
   // R10-C13 — the gate is measured on the amount actually at
   // stake: the partial amount for a partial refund, the full
   // total otherwise.
-  const gateAmount = refundDecision === 'partial' ? partialAmount : plan.totalRefund
-  const gateRequired = refundDecision === 'partial' ? approvalRequiredFor(gateAmount) : plan.approvalRequired
-  if (refundDecision !== 'none' && gateRequired) {
+  const gateAmount = refundDecision === 'partial'
+    ? partialAmount
+    : refundDecision === 'none'
+      ? Math.max(0, Number((rentPaid - (plan.keptPerD2 || 0)).toFixed(2)))
+      : plan.totalRefund
+  const gateRequired = refundDecision === 'partial'
+    ? approvalRequiredFor(gateAmount)
+    : refundDecision === 'none'
+      ? gateAmount > 0 && approvalRequiredFor(gateAmount, plan.currency)
+      : plan.approvalRequired
+  if (gateRequired) {
     const gate = await findLatestApproval(booking.supplier, 'booking-cancel', booking._id.toString())
     const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= gateAmount
     if (!approved) {
@@ -4452,22 +4633,58 @@ const executeStaffCancel = async (
           currency: plan.currency,
           requestedBy: new mongoose.Types.ObjectId(actorId),
           reason: insufficient
-            ? `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${gateAmount} ${plan.currency} (${refundDecision}) — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${gateAmount - (gate.amount || 0)} ${plan.currency}`
-            : `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${gateAmount} ${plan.currency} (${refundDecision})`,
+            ? `Staff cancel of booking ${booking.reference || booking._id.toString()}: ${refundDecision === 'none' ? `keep ${gateAmount} ${plan.currency} beyond the D2 allowance (${refundDecision})` : `refund ${gateAmount} ${plan.currency} (${refundDecision})`} — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${gateAmount - (gate.amount || 0)} ${plan.currency}`
+            : `Staff cancel of booking ${booking.reference || booking._id.toString()}: ${refundDecision === 'none' ? `keep ${gateAmount} ${plan.currency} beyond the D2 allowance (${refundDecision})` : `refund ${gateAmount} ${plan.currency} (${refundDecision})`}`,
         })
       }
       if (gate?.status === bookcarsTypes.ApprovalDecision.Rejected) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REJECTED: The refund of ${gateAmount} ${plan.currency} was rejected in approvals. It cannot be refunded through this cancel; change the refund decision or ask for a new approval.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REJECTED: The ${refundDecision === 'none' ? 'kept amount' : 'refund'} of ${gateAmount} ${plan.currency} was rejected in approvals. It cannot be ${refundDecision === 'none' ? 'kept through this cancel' : 'refunded through this cancel'}; change the refund decision or ask for a new approval.` }
       }
       if (gate?.status === bookcarsTypes.ApprovalDecision.Pending) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_PENDING: A refund of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; the approval request is still pending.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_PENDING: A ${refundDecision === 'none' ? 'kept amount' : 'refund'} of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; the approval request is still pending.` }
       }
       if (insufficient) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: This booking was approved for ${gate.amount || 0} ${plan.currency} but the refund is ${gateAmount} ${plan.currency} — a top-up approval request for ${gateAmount} ${plan.currency} has been opened.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: This booking was approved for ${gate.amount || 0} ${plan.currency} but the ${refundDecision === 'none' ? 'kept amount' : 'refund'} is ${gateAmount} ${plan.currency} — a top-up approval request for ${gateAmount} ${plan.currency} has been opened.` }
       }
-      return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: A refund of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; an approval request has been opened.` }
+      return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: A ${refundDecision === 'none' ? 'kept amount' : 'refund'} of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; an approval request has been opened.` }
     }
   }
+  return { ok: true, plan, posted, fullReversalLegs, partialLegs, partialAmount, partialReason }
+}
+
+const executeStaffCancel = async (
+  booking: env.Booking,
+  actorId: string,
+  reason: string,
+  refundDecision: bookcarsTypes.CancelRefundDecision,
+  partial?: { amount: number, reason: string },
+): Promise<StaffCancelResult> => {
+  // R13-LIFE-03/05 — every pre-mutation refusal lives in the shared
+  // guard (state, Pending charges, refund plan, partial legs,
+  // approvals gate incl. the `none` rule). It runs before any money
+  // moves and before any charge is voided.
+  const guard = await guardTerminalCancel(booking, actorId, refundDecision, partial)
+  if (!guard.ok) {
+    return guard
+  }
+  const { plan, fullReversalLegs, partialLegs, partialAmount, partialReason } = guard
+  const rentPaid = plan.rentPaid
+  const depositPaid = plan.depositPaid
+
+  // R12-NEW-03 — an Approved charge on a cancellable booking is
+  // necessarily unsettled (settlement only runs from `complete`, which
+  // needs lifecycle ReturnReview, and cancel is refused for
+  // Active/ReturnReview/Completed). It can never be settled after the
+  // cancel (decideCharge refuses Cancelled contracts), so void it with
+  // the cancel instead of leaving it Approved forever. Blocking the
+  // cancel instead would deadlock: decideCharge only matches Pending
+  // charges, so an Approved charge could never be cleared. The void is
+  // auditable (decidedBy/decidedAt/decisionNote) and mirrored to the
+  // approvals queue like any other charge decision.
+  const voidedChargeIds = await voidUnsettledChargesForTerminalCancel(booking, actorId, { voidPending: false, context: 'staff cancellation' })
+
+  const requestedBy = booking.cancelRequestBy
+  const requestedAt = booking.cancelRequestAt
 
   // Wave 2.3 — a cash refund needs an open Cash session to hand the
   // money back through: with none open the whole cancel is refused,
@@ -4671,6 +4888,9 @@ const executeStaffCancel = async (
     refundedCharge,
     // R11-N01 — first day's rent kept per D2 (0 when D2 does not apply).
     keptPerD2: plan.keptPerD2,
+    // R13-LIFE-04 — charges the shared terminal-cancel cleanup
+    // voided with this cancel.
+    ...(voidedChargeIds.length > 0 ? { voidedChargeIds } : {}),
     refundProviderReferences,
     ...(refundStatus === 'refunded' ? { refundedAt: new Date() } : {}),
     ...(requestedBy ? { requestedBy } : {}),
@@ -4972,7 +5192,7 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
 export const markManualRefundDone = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    const { refundProviderReferences } = (req.body || {}) as { refundProviderReferences?: unknown }
+    const { refundProviderReferences, refundedAmount } = (req.body || {}) as { refundProviderReferences?: unknown, refundedAmount?: unknown }
     if (!mongoose.isValidObjectId(id)) {
       res.status(400).send('Invalid booking')
       return
@@ -4997,11 +5217,36 @@ export const markManualRefundDone = async (req: Request, res: Response) => {
       res.status(409).send('MANUAL_REFUND_NOT_PENDING: This booking has no pending manual refund to mark done.')
       return
     }
+    // R13-LIFE-05 — the amount actually refunded must be validated
+    // against the plan before the refund is marked done: a dashboard
+    // refund could otherwise return the kept first day (or nothing
+    // at all) and still be marked done. The expected figure is the
+    // money still owed back — the no-show remainder plus any wire
+    // rent still to send — or, for a pure manual refund (nothing
+    // reversed yet), the plan total (rent + deposit − keptPerD2);
+    // a partial manual is validated against its partial amount.
+    if (typeof refundedAmount !== 'number' || !Number.isFinite(refundedAmount) || refundedAmount < 0) {
+      res.status(400).send('MANUAL_REFUND_AMOUNT: Marking a manual refund done requires the refunded amount (refundedAmount, a number).')
+      return
+    }
+    const round2 = (n: number) => Number(n.toFixed(2))
     const isNoShowRemainder = pendingRemainder > 0
+    const pendingWire = await getPendingWireRefundAmount(booking._id)
+    const owedBack = round2(pendingRemainder + pendingWire)
+    const expectedAmount = record.refundDecision === 'partial'
+      ? round2(Number(record.partialRefundAmount || 0))
+      : owedBack > 0
+        ? owedBack
+        : round2((record.rentPaid || 0) + (record.depositPaid || 0) - (record.keptPerD2 || 0))
+    if (round2(refundedAmount) !== expectedAmount) {
+      res.status(409).send(`MANUAL_REFUND_AMOUNT_MISMATCH: The refunded amount (${refundedAmount}) does not match the amount this cancellation owes back (${expectedAmount}). Record the refund for the plan amount, not a different figure.`)
+      return
+    }
     const references = Array.isArray(refundProviderReferences)
       ? refundProviderReferences.filter((ref): ref is string => typeof ref === 'string' && ref.trim().length > 0)
       : []
     record.refundStatus = 'refunded'
+    record.refundedAmount = round2(refundedAmount)
     if (isNoShowRemainder) {
       // The remainder the no-show owed back is now paid: it joins
       // the refunded deposit (it IS deposit money) and the pending
@@ -5011,6 +5256,14 @@ export const markManualRefundDone = async (req: Request, res: Response) => {
       if ((await getPendingWireRefundAmount(booking._id)) > 0) {
         record.refundStatus = 'pending'
       }
+    } else if (record.refundDecision === 'manual' && owedBack <= 0) {
+      // A pure manual refund reverses nothing in the ledger: the
+      // split follows the plan (refundable rent, then the deposit).
+      // (When money was still owed back — wire / remainder — the
+      // split was already recorded by the reversal, so it is left
+      // alone here.)
+      record.refundedRent = Number(((record.refundedRent || 0) + Math.max(0, round2((record.rentPaid || 0) - (record.keptPerD2 || 0)))).toFixed(2))
+      record.refundedDeposit = Number(((record.refundedDeposit || 0) + (record.depositPaid || 0)).toFixed(2))
     }
     if (record.refundStatus === 'refunded') {
       record.refundedAt = new Date()
@@ -5500,8 +5753,10 @@ export const confirmReservation = async (req: Request, res: Response) => {
     }
     // Owner/Manager only: CounterAgent and Accountant may not confirm
     // a hold — the confirm is a commercial commitment (the car is
-    // blocked indefinitely from here on). The platform Admin acts as
-    // Owner through the middleware; agency Suppliers resolve as Owner.
+    // blocked until the payment deadline — 7 days before pickup by
+    // default — and a staff decision after it; R13-LIFE-08). The
+    // platform Admin acts as Owner through the middleware; agency
+    // Suppliers resolve as Owner.
     const role = req.agency?.role
       || (scope.sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
     if (role !== bookcarsTypes.AgencyRole.Owner && role !== bookcarsTypes.AgencyRole.Manager) {
@@ -5553,6 +5808,37 @@ export const confirmReservation = async (req: Request, res: Response) => {
     booking.expireAt = null
     booking.confirmedBy = new mongoose.Types.ObjectId(scope.sessionUser._id.toString())
     booking.confirmedAt = new Date()
+    // R13-LIFE-08 — payment deadline (user decision 7 Dec 2026):
+    // default 7 days before pickup (immediate — now — when pickup
+    // is within 7 days); an explicit paymentDueBy (ISO date) or
+    // paymentDueInDays (number) in the body overrides it. The
+    // deadline is a staff-queue trigger, never an auto-release: at
+    // the deadline the hold surfaces on the confirmed-unpaid list +
+    // reminder, and a human decides (no auto-no-show either).
+    // REVERSIBLE DEFAULTS — change the 7 below (and the matching
+    // comment on the Booking model) to change the default with one
+    // word; change the queue consequence in autoReminders.
+    const PAYMENT_DUE_DAYS_BEFORE_PICKUP = 7
+    const rawDueBy = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueBy
+    const rawDueInDays = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueInDays
+    if (typeof rawDueBy === 'string' && rawDueBy.trim()) {
+      const parsedDueBy = new Date(rawDueBy.trim())
+      if (Number.isNaN(parsedDueBy.getTime()) || parsedDueBy.getTime() <= Date.now()) {
+        res.status(400).send('Invalid paymentDueBy: expected a future ISO date')
+        return
+      }
+      booking.paymentDueBy = parsedDueBy
+    } else if (typeof rawDueInDays === 'number') {
+      if (!Number.isFinite(rawDueInDays) || rawDueInDays < 0) {
+        res.status(400).send('Invalid paymentDueInDays: expected a number of days >= 0')
+        return
+      }
+      booking.paymentDueBy = new Date(Date.now() + rawDueInDays * 24 * 60 * 60 * 1000)
+    } else {
+      const pickupAt = new Date(booking.from).getTime()
+      const defaultDueAt = pickupAt - PAYMENT_DUE_DAYS_BEFORE_PICKUP * 24 * 60 * 60 * 1000
+      booking.paymentDueBy = new Date(Math.max(Date.now(), defaultDueAt))
+    }
     // R7-20 — clear the hold stamp on re-confirm (same pair ledger.ts
     // clears when a refresh confirms a hold): a stale stamp would
     // block the next legitimate refund.
@@ -5714,9 +6000,16 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
       // Legacy rows get a 48h confirm-or-cancel deadline from their
       // creation (their createdAt is long past, so the deadline reads
       // as "now" for old rows — the watchlist surfaces them first).
+      // R13-LIFE-08 — the payment deadline is the confirm-or-chase
+      // deadline for a confirmed hold (legacy rows keep their 48 h
+      // figure): at the deadline the hold stays on this watchlist
+      // for a human to decide (staff queue — no auto-release, no
+      // auto-no-show). It is also exposed as paymentDueBy on the row
+      // so the watchlist can render/sort it directly.
+      const paymentDueBy = row.paymentDueBy ? new Date(row.paymentDueBy) : undefined
       const confirmBy = legacyReserved
         ? new Date(new Date((row as { createdAt?: Date }).createdAt || Date.now()).getTime() + env.PAY_LATER_HOLD_EXPIRE_AT * 1000)
-        : undefined
+        : paymentDueBy
       resultData.push({
         booking: row as unknown as bookcarsTypes.Booking,
         outstandingBalance: receivable.outstandingBalance,
@@ -5727,6 +6020,7 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
         legacyReserved,
         paidButUnconfirmed,
         confirmBy,
+        paymentDueBy,
       })
     }
 
@@ -5849,6 +6143,14 @@ export const applyNoShow = async (booking: env.Booking, actorId: string): Promis
   const pendingRefundAmount = round2(Math.max(0, depositPaid - forfeitedAmount))
   const refundDecision: bookcarsTypes.CancelRefundDecision = refundedRent > 0 ? 'full' : pendingRefundAmount > 0 ? 'manual' : 'none'
   const refundStatus: bookcarsTypes.CancelRefundStatus = wireRefundPending || pendingRefundAmount > 0 ? 'pending' : refundedRent > 0 ? 'refunded' : 'none'
+  // R13-LIFE-04 — void the unsettled charges with the shared
+  // terminal-cancel cleanup, AFTER the refund loop succeeded: a
+  // no-show must still be recordable, and a Pending charge has no
+  // money behind it yet — so both Pending and Approved unsettled
+  // charges are voided, not refused (unlike the staff cancel, which
+  // refuses on Pending first). Voiding after the loop means a failed
+  // refund leaves the booking — and its charges — untouched.
+  const voidedChargeIds = await voidUnsettledChargesForTerminalCancel(booking, actorId, { voidPending: true, context: 'no-show' })
   booking.status = bookcarsTypes.BookingStatus.Cancelled
   booking.lifecycle = bookcarsTypes.ContractLifecycle.Cancelled
   booking.noShowAt = new Date()
@@ -5880,6 +6182,9 @@ export const applyNoShow = async (booking: env.Booking, actorId: string): Promis
     refundProviderReferences,
     // R11-N01 — first day's rent kept per D2 (0 when D2 does not apply).
     keptPerD2: plan.keptPerD2,
+    // R13-LIFE-04 — charges the shared terminal-cancel cleanup
+    // voided with this no-show (Pending + Approved, both unsettled).
+    ...(voidedChargeIds.length > 0 ? { voidedChargeIds } : {}),
     forfeitedAmount,
     // R13-LIFE-02 — the deposit remainder owed back (0 when the full
     // deposit is forfeited).

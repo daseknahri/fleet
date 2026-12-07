@@ -833,7 +833,9 @@ describe('W2 2.8 â€” contract guards', () => {
     const snapshot = await api.snapshot()
     expect(snapshot.status).toBe(201)
     fixtureSnapshotFiles.push(snapshot.body.pdfFile)
-    const res = await api.complete()
+    // R13-LIFE-07 — the deposit was collected: complete with an
+    // explicit disposition (no settlement in this test).
+    const res = await api.complete({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
     expect(res.status).toBe(200)
   })
 
@@ -1205,10 +1207,13 @@ describe('W2 remainder — 2.2 balance-based handover + completion gates (M5/C2/
     const snapshot = await api.snapshot()
     expect(snapshot.status).toBe(201)
     fixtureSnapshotFiles.push(snapshot.body.pdfFile)
-    const refused = await api.complete()
+    // R13-LIFE-07 — the deposit was collected: a disposition is
+    // supplied so the close reaches the balance gate (the test's
+    // intent), instead of stopping at the deposit check.
+    const refused = await api.complete({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
     expect(refused.status).toBe(409)
     expect(String(refused.text)).toContain('BALANCE_OUTSTANDING')
-    const closed = await api.complete({ closeWithBalanceReason: 'Customer will wire the balance tomorrow; manager approved the close.' })
+    const closed = await api.complete({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, closeWithBalanceReason: 'Customer will wire the balance tomorrow; manager approved the close.' })
     expect(closed.status).toBe(200)
     expect(closed.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
     expect(closed.body.booking.closeWithBalance?.reason).toContain('wire the balance')

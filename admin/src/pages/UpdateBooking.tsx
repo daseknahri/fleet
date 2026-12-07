@@ -756,6 +756,13 @@ const UpdateBooking = () => {
           {typeof booking.driver !== 'string' && booking.driver?.email && (
             <p style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 0' }}>{`${commonStrings.EMAIL} : ${booking.driver.email}`}</p>
           )}
+          {/* R13-LIFE-08 — the payment deadline (7 days before pickup
+              by default, immediate if pickup is within 7 days): shown
+              on the booking detail so staff see the staff-queue
+              deadline at a glance. */}
+          {booking.paymentDueBy && (
+            <p style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 0' }}>{`${strings.PAYMENT_DUE_BY} : ${new Date(booking.paymentDueBy).toLocaleString()}`}</p>
+          )}
           {readOnlyInspection && (
             <Alert severity="info" sx={{ mt: 1 }}>{strings.READ_ONLY_NOTICE}</Alert>
           )}

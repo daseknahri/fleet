@@ -681,6 +681,16 @@ export interface Booking {
   // time, so the hold reserves the car indefinitely.
   confirmedBy?: string | User
   confirmedAt?: Date
+  /** R13-LIFE-08 — payment deadline for a confirmed pay-later hold
+   * (user decision 7 Dec 2026: default 7 days before pickup,
+   * immediate when pickup is within 7 days; at the deadline the hold
+   * moves to a staff queue — no auto-release, no auto-no-show).
+   * Reversible defaults; change them in confirmReservation. */
+  paymentDueBy?: Date
+  /** R13-LIFE-07 — explicit deposit disposition recorded at complete()
+   * when no deposit settlement is supplied (returned outside the
+   * system, or waived with a reason). */
+  depositDisposition?: DepositDisposition
   /** F4 / W1 #7 — computed read-model flag (lifecycle Active + past
    * `to`); never stored, set by getBooking / list endpoints. */
   overdue?: boolean
@@ -823,6 +833,12 @@ export interface BookingCancellationRecord {
   partialRefundReason?: string
   /** R10-C14 — deposit forfeited on a no-show: min(configured no-show fee, deposit paid). */
   forfeitedAmount?: number
+  /** R13-LIFE-04 — charges voided by the shared terminal-cancel
+   * cleanup (staff cancel / status flip / no-show). */
+  voidedChargeIds?: string[]
+  /** R13-LIFE-05 — amount actually refunded by a manual refund, as
+   * validated against the cancel plan by markManualRefundDone. */
+  refundedAmount?: number
   refundedAt?: Date
   /** Who filed the customer cancel request this cancellation answers, if any. */
   requestedBy?: string
@@ -900,6 +916,10 @@ export interface ConfirmedUnpaidRow {
   paidButUnconfirmed?: boolean
   /** Confirm-or-cancel deadline for a legacy Reserved row. */
   confirmBy?: Date
+  /** R13-LIFE-08 — the payment deadline set at confirmation
+   * (7 days before pickup by default); confirmBy mirrors it for
+   * confirmed rows so the watchlist can sort/surface it. */
+  paymentDueBy?: Date
 }
 
 /** F3 / W1 #1 — staff cancel payload (POST /api/bookings/:id/cancel). */
@@ -1036,6 +1056,9 @@ export interface BookingAmendmentCorrection {
   dropOffLocationAfter?: string
   carBefore?: string
   carAfter?: string
+  /** R13-LIFE-09 — contract-driver change recorded by an amendment. */
+  driverBefore?: string
+  driverAfter?: string
   optionsBefore?: CarOptions
   optionsAfter?: CarOptions
   // R6-35 — the deposit kept on a vehicle change despite a
@@ -1108,6 +1131,11 @@ export interface AmendBookingPayload {
   pickupLocation?: string
   dropOffLocation?: string
   car?: string
+  /** R13-LIFE-09 — contract-driver change. The amendment workflow is
+   * the only route for a driver change once the contract is active
+   * (update() locks it); validated as a bookable client, recorded in
+   * the amendment history correction. */
+  driver?: string
   cancellation?: boolean
   amendments?: boolean
   theftProtection?: boolean
@@ -1141,6 +1169,24 @@ export interface OverlapException {
  */
 export interface CloseWithBalance {
   reason: string
+  recordedBy?: string | User
+  recordedAt?: Date
+  /** R13-LIFE-06 — the approvals-queue record that authorised closing
+   * a balance at/above the threshold, when one was required. */
+  approvalId?: string
+}
+
+/** R13-LIFE-07 — explicit deposit disposition at complete(): the
+ * deposit was collected and no settlement is supplied, so the
+ * operator records what happened to it instead of leaving it
+ * unaccounted. `returned-outside-system` = money moved in the
+ * provider dashboard / cash, outside the ledger; `waived` = the
+ * agency keeps the posted deposit, with a recorded reason. */
+export interface DepositDisposition {
+  kind: 'returned-outside-system' | 'waived'
+  reason: string
+  /** Server-computed posted deposit total the disposition covers. */
+  amount?: number
   recordedBy?: string | User
   recordedAt?: Date
 }
@@ -1254,6 +1300,13 @@ export interface UpsertBookingPayload {
   // Wave 2.8 (C13) — reason required when reactivating a Cancelled
   // booking (3-1000 chars).
   reason?: string
+  // R13-LIFE-03 — when update() flips a booking to Cancelled it routes
+  // through the staff-cancel workflow; the refund decision (default
+  // 'none') and the partial inputs ride here when the edit form sends
+  // them.
+  refundDecision?: CancelRefundDecision
+  partialRefundAmount?: number
+  partialRefundReason?: string
 }
 
 export interface LocationName {

@@ -107,8 +107,8 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
   // unpaid approved charge unless a reason is recorded).
   // R8-08 fixture fix — a Charge credit now needs a deposit held: post
   // the 150 deposit first (snapshot-less cap is the car's deposit,
-  // 300, so 150 posts). No settlement body is supplied, so complete()
-  // below is unaffected.
+  // 300, so 150 posts). R13-LIFE-07 — the collected deposit completes
+  // below with an explicit disposition (no settlement supplied).
   await postRentalPayment({
     bookingId: booking._id.toString(), date: new Date(), amount: 150,
     currency: 'MAD', method: types.RentalPaymentMethod.Cash,
@@ -125,7 +125,7 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
   // so completion demands a fresh one (Wave 2.8 C5).
   const snapshot2 = await request(app).post(`${base}/snapshots`).set(env.X_ACCESS_TOKEN, token)
   expect(snapshot2.status).toBe(201); ids.snapshots.push(snapshot2.body._id); expect(snapshot2.body.version).toBe(2)
-  const completed = await request(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, token)
+  const completed = await request(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, token).send({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
   expect(completed.status).toBe(200); expect(completed.body.booking.lifecycle).toBe(types.ContractLifecycle.Completed)
 })
 

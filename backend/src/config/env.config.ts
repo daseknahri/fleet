@@ -1093,6 +1093,12 @@ export interface Booking extends Document {
     partialRefundAmount?: number
     partialRefundReason?: string
     forfeitedAmount?: number
+    /** R13-LIFE-03/04 — the unsettled charges voided by the terminal
+     * cancel / no-show (see the model). */
+    voidedChargeIds?: Types.ObjectId[]
+    /** R13-LIFE-05 — the amount staff actually refunded, as validated
+     * against the plan by markManualRefundDone. */
+    refundedAmount?: number
     /** R13-LIFE-02 — the deposit remainder owed back on a no-show
      * (depositPaid − forfeitedAmount); 0 when the full deposit is
      * forfeited. Read by the pending-refunds list + chase. */
@@ -1123,6 +1129,12 @@ export interface Booking extends Document {
   // time, so the hold reserves the car indefinitely.
   confirmedBy?: Types.ObjectId
   confirmedAt?: Date
+  /** R13-LIFE-08 — payment deadline for a confirmed hold: default 7
+   * days before pickup (immediate — now — when pickup is within 7
+   * days); an explicit paymentDueBy / paymentDueInDays at confirm
+   * time overrides it. Staff-queue trigger only: no auto-release,
+   * no auto-no-show at the deadline. */
+  paymentDueBy?: Date
   price: number
   /** R10-C11 — flat one-way fee collected at checkout (0 when same-location). */
   oneWayFee?: number
@@ -1170,6 +1182,17 @@ export interface Booking extends Document {
     returnedPaymentIds?: Types.ObjectId[]
     keptPaymentIds?: Types.ObjectId[]
   }
+  /** R13-LIFE-07 — explicit deposit disposition recorded when a
+   * collected deposit completes without a settlement: returned
+   * outside the system, or waived (agency keeps the posted deposit).
+   * The amount is always the posted deposit total. */
+  depositDisposition?: {
+    kind: 'returned-outside-system' | 'waived'
+    reason: string
+    amount?: number
+    recordedBy?: Types.ObjectId
+    recordedAt?: Date
+  }
   // Wave 2 remainder — 2.2: closing a contract with a balance still
   // outstanding (reason operator-supplied, 1–1000 chars; the balance
   // stays owed).
@@ -1177,6 +1200,8 @@ export interface Booking extends Document {
     reason: string
     recordedBy?: Types.ObjectId
     recordedAt?: Date
+    /** R13-LIFE-06 — the approval that authorised closing with this balance. */
+    approvalId?: Types.ObjectId
   }
   /** GA-PAR-07: apporteur commission snapshot captured at booking time. */
   agent?: {
@@ -1207,6 +1232,9 @@ export interface Booking extends Document {
       dropOffLocationAfter?: string
       carBefore?: string
       carAfter?: string
+      /** R13-LIFE-09 — the contract-driver change this amendment recorded. */
+      driverBefore?: string
+      driverAfter?: string
       optionsBefore?: { cancellation: boolean, amendments: boolean, theftProtection: boolean, collisionDamageWaiver: boolean, fullInsurance: boolean, additionalDriver: boolean }
       optionsAfter?: { cancellation: boolean, amendments: boolean, theftProtection: boolean, collisionDamageWaiver: boolean, fullInsurance: boolean, additionalDriver: boolean }
     }

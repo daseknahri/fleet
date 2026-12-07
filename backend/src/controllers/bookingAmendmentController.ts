@@ -18,7 +18,7 @@ import { refreshBookingPaymentStatus } from '../utils/ledger'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/invoiceCreation'
-import { populateBookingForDetail, resolveOverlapExceptionGate } from './bookingController'
+import { clientBookableRefusal, populateBookingForDetail, resolveOverlapExceptionGate } from './bookingController'
 import { trashedMessage } from '../utils/trash'
 
 /**
@@ -146,6 +146,28 @@ export const amend = async (req: Request, res: Response) => {
     const newPickupLocationId = idInput(body.pickupLocation) || booking.pickupLocation.toString()
     const newDropOffLocationId = idInput(body.dropOffLocation) || booking.dropOffLocation.toString()
     const newCarId = idInput(body.car) || booking.car.toString()
+    // R13-LIFE-09 — contract-driver change. The amendment workflow is
+    // the ONLY route for a driver change once the contract is active
+    // (update() locks it): the new driver must be a real, bookable
+    // client, and the change is recorded in the history correction.
+    const newDriverId = idInput(body.driver) || booking.driver.toString()
+    const driverChanged = newDriverId !== booking.driver.toString()
+    if (driverChanged) {
+      if (!mongoose.isValidObjectId(newDriverId)) {
+        res.status(400).send('AMENDMENT_DRIVER: The replacement driver is invalid.')
+        return
+      }
+      const newDriver = await User.findOne({ _id: newDriverId, type: bookcarsTypes.UserType.User }).select('_id clientStatus blacklisted deletedAt').lean()
+      if (!newDriver) {
+        res.status(400).send('Booking customer not found')
+        return
+      }
+      const driverRefusal = clientBookableRefusal(newDriver)
+      if (driverRefusal) {
+        res.status(403).send(driverRefusal)
+        return
+      }
+    }
     const OPTION_KEYS = ['cancellation', 'amendments', 'theftProtection', 'collisionDamageWaiver', 'fullInsurance', 'additionalDriver'] as const
     type OptionKey = typeof OPTION_KEYS[number]
     const oldOptions: Record<OptionKey, boolean> = {
@@ -208,7 +230,7 @@ export const amend = async (req: Request, res: Response) => {
     // stored row, so they count as a change even when the flag does not move.
     const driverDetailsChanged = driverDetailsProvided && newOptions.additionalDriver === true
     const correctionsChanged = locationsChanged || carChanged || optionsChanged || driverDetailsChanged
-    if (!datesChanged && !correctionsChanged) {
+    if (!datesChanged && !correctionsChanged && !driverChanged) {
       res.status(400).send('AMENDMENT_NO_CHANGE: The amendment does not change the rental dates or any contract term.')
       return
     }
@@ -273,6 +295,10 @@ export const amend = async (req: Request, res: Response) => {
     // add-ons are contract terms that are settled at handover. Date-only
     // amendments keep their existing rule (allowed on Active); a
     // correction on an Active/ReturnReview contract is refused.
+    // R13-LIFE-09 — a DRIVER change is exempt from that refusal: the
+    // amendment workflow is the sanctioned route for a post-handover
+    // driver change (reason + history row), since update() locks it.
+    // Completed contracts stay refused by the terminal guard above.
     if (correctionsChanged) {
       const correctionLifecycle = booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft
       if (correctionLifecycle === bookcarsTypes.ContractLifecycle.Active
@@ -449,6 +475,8 @@ export const amend = async (req: Request, res: Response) => {
       dropOffLocationAfter?: string
       carBefore?: string
       carAfter?: string
+      driverBefore?: string
+      driverAfter?: string
       optionsBefore?: Record<OptionKey, boolean>
       optionsAfter?: Record<OptionKey, boolean>
       // R6-35 — the deposit kept on a vehicle change despite a
@@ -464,6 +492,10 @@ export const amend = async (req: Request, res: Response) => {
     if (carChanged) {
       correctionRecord.carBefore = booking.car.toString()
       correctionRecord.carAfter = newCarId
+    }
+    if (driverChanged) {
+      correctionRecord.driverBefore = booking.driver.toString()
+      correctionRecord.driverAfter = newDriverId
     }
     // R6-35 — surface the kept deposit when a vehicle change keeps
     // it despite a different new-car deposit (the admin history
@@ -489,7 +521,7 @@ export const amend = async (req: Request, res: Response) => {
       priceDelta,
       basisDailyRate,
       basisDays: originalDays,
-      ...(correctionsChanged ? { correction: correctionRecord } : {}),
+      ...(correctionsChanged || driverChanged ? { correction: correctionRecord } : {}),
     }
 
     booking.from = newFrom
@@ -509,6 +541,9 @@ export const amend = async (req: Request, res: Response) => {
     }
     if (carChanged) {
       booking.car = new mongoose.Types.ObjectId(newCarId)
+    }
+    if (driverChanged) {
+      booking.driver = new mongoose.Types.ObjectId(newDriverId)
     }
     if (optionsChanged) {
       booking.cancellation = newOptions.cancellation

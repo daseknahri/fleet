@@ -31,7 +31,7 @@ import { inspectionTransition, validateInspectionFields } from '../utils/contrac
 import { findBlockingScheduleForHandover, findExpiredDocument } from '../utils/maintenanceSchedule'
 import { BookingConflictError, checkBookingAvailability, reservationStatusOr } from '../utils/bookingReservationHelper'
 import { contentMatchesExtension } from '../utils/fileContent'
-import { approvalRequiredFor, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
+import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import { emailCustomer } from '../utils/autoReminders'
 import { isSelfApproval } from '../utils/approvalPolicy'
 import { trashedMessage } from '../utils/trash'
@@ -68,7 +68,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition closeWithBalance amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt')
   if (session) {
     query.session(session)
   }
@@ -1776,6 +1776,39 @@ export const complete = async (req: Request, res: Response) => {
         note: note || undefined,
       }
     }
+    // R13-LIFE-07 — explicit deposit disposition: when the deposit
+    // was collected and no settlement is supplied, the operator may
+    // still complete — but only by recording what happened to the
+    // deposit: returned outside the system (money moved in the
+    // provider dashboard / cash, outside the ledger) or waived (the
+    // agency keeps the posted deposit, with a recorded reason). The
+    // disposition is recorded next to the settlement, never silently
+    // defaulted. It cannot ride with a settlement (one terminal
+    // record or the other), and it does not satisfy the
+    // never-collected case below (nothing was collected to dispose).
+    const rawDisposition = (req.body as Record<string, unknown> | undefined)?.depositDisposition
+    let dispositionInput: { kind: 'returned-outside-system' | 'waived', reason: string, amount?: number } | undefined
+    if (rawDisposition !== undefined && rawDisposition !== null) {
+      if (typeof rawDisposition !== 'object' || Array.isArray(rawDisposition)) {
+        res.status(400).send('Invalid deposit disposition')
+        return
+      }
+      const dd = rawDisposition as Record<string, unknown>
+      const kind = dd.kind
+      const dispositionReason = typeof dd.reason === 'string' ? dd.reason.trim() : ''
+      const dispositionAmount = dd.amount === undefined || dd.amount === null ? undefined : Number(dd.amount)
+      if ((kind !== 'returned-outside-system' && kind !== 'waived')
+        || dispositionReason.length < 3 || dispositionReason.length > 1000
+        || (dispositionAmount !== undefined && (!Number.isFinite(dispositionAmount) || dispositionAmount < 0))) {
+        res.status(400).send('Invalid deposit disposition: kind must be returned-outside-system or waived, with a reason of 3 to 1000 characters')
+        return
+      }
+      if (settlementInput) {
+        res.status(400).send('DEPOSIT_DISPOSITION_CONFLICT: A deposit settlement was supplied; a disposition is only for completing without a settlement.')
+        return
+      }
+      dispositionInput = { kind: kind as 'returned-outside-system' | 'waived', reason: dispositionReason, amount: dispositionAmount }
+    }
     // Wave 2 remainder — 2.2 (C3): the balance gate at completion.
     // No Q14 exception here — rent is due at return. The kept leg of
     // a deposit settlement settles approved unsettled charges, so it
@@ -1793,6 +1826,24 @@ export const complete = async (req: Request, res: Response) => {
       res.status(409).send(`DEPOSIT_NOT_COLLECTED: Deposit was never collected and no deposit settlement was supplied. Deposit due: ${receivableBefore.refundableDeposit} ${currency}; collected: ${receivableBefore.depositPayments} ${currency}.`)
       return
     }
+    // R13-LIFE-07 — a collected deposit with no settlement and no
+    // disposition blocks completion: the deposit would otherwise
+    // complete with no return/keep record anywhere. The disposition
+    // covers the posted deposit total (a supplied amount must equal
+    // it, the same kept+returned=held arithmetic the settlement
+    // enforces — a waived deposit keeps the whole posted total).
+    if (depositCollected && !settlementInput && !dispositionInput) {
+      res.status(409).send(`DEPOSIT_SETTLEMENT_REQUIRED: The deposit was collected (${receivableBefore.depositPayments} ${currency}) and no deposit settlement was supplied. Settle the deposit, or record an explicit disposition (depositDisposition: returned-outside-system or waived, with a reason of 3 to 1000 characters).`)
+      return
+    }
+    if (dispositionInput) {
+      const postedDepositTotal = Number(receivableBefore.depositPayments.toFixed(2))
+      if (dispositionInput.amount !== undefined && Number(dispositionInput.amount.toFixed(2)) !== postedDepositTotal) {
+        res.status(409).send(`DEPOSIT_DISPOSITION_AMOUNT_MISMATCH: The disposition amount (${dispositionInput.amount} ${currency}) does not match the posted deposit total (${postedDepositTotal} ${currency}). A disposition covers the whole posted deposit.`)
+        return
+      }
+      dispositionInput.amount = postedDepositTotal
+    }
     const keptMinor = settlementInput ? toMinorUnits(settlementInput.keptAmount, currency) : 0
     const effectiveOutstandingMinor = Math.max(0, toMinorUnits(receivableBefore.outstandingBalance, currency) - keptMinor)
     if (effectiveOutstandingMinor > 0) {
@@ -1803,10 +1854,55 @@ export const complete = async (req: Request, res: Response) => {
         res.status(409).send(`BALANCE_OUTSTANDING: Outstanding balance: ${effectiveOutstandingMinor / (10 ** currencyExponent(currency))} ${currency}. Record the payment first, or close with a reason (closeWithBalanceReason, 1–1000 chars).`)
         return
       }
+      // R13-LIFE-06 — closing a balance at/above the approvals
+      // threshold needs the same second person as refunding it: any
+      // 1–1000-char reason used to close any balance at any amount.
+      // Mirror of the cancel gate (booking-cancel): an Approved gate
+      // for less than the balance opens a top-up request and refuses
+      // 409; below the threshold the existing reason behaviour is
+      // unchanged. The gate id is recorded on closeWithBalance.
+      const outstandingMajor = effectiveOutstandingMinor / (10 ** currencyExponent(currency))
+      let closeBalanceApprovalId: mongoose.Types.ObjectId | undefined
+      if (approvalRequiredFor(outstandingMajor, currency)) {
+        const gate = await findLatestApproval(booking!.supplier, 'contract-close-balance', booking!._id.toString())
+        const gateApproved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= outstandingMajor
+        if (!gateApproved) {
+          const insufficient = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved
+          if (!gate || gate.status === bookcarsTypes.ApprovalDecision.Rejected || insufficient) {
+            await produceApprovalRequest({
+              supplier: booking!.supplier,
+              subjectType: 'contract-close-balance',
+              subject: booking!._id.toString(),
+              amount: outstandingMajor,
+              currency,
+              requestedBy: req.user?._id,
+              reason: insufficient
+                ? `Close contract ${booking!.reference || booking!._id.toString()} with outstanding balance ${outstandingMajor} ${currency} (reason: ${reason}) — top-up: approved for ${gate.amount || 0} ${currency}, shortfall ${outstandingMajor - (gate.amount || 0)} ${currency}`
+                : `Close contract ${booking!.reference || booking!._id.toString()} with outstanding balance ${outstandingMajor} ${currency} (reason: ${reason})`,
+            })
+          }
+          if (gate?.status === bookcarsTypes.ApprovalDecision.Rejected) {
+            res.status(409).send(`CLOSE_BALANCE_APPROVAL_REJECTED: Closing with an outstanding balance of ${outstandingMajor} ${currency} was rejected in approvals. Record the payment first, or ask for a new approval.`)
+            return
+          }
+          if (gate?.status === bookcarsTypes.ApprovalDecision.Pending) {
+            res.status(409).send(`CLOSE_BALANCE_APPROVAL_PENDING: Closing with an outstanding balance of ${outstandingMajor} ${currency} needs approval by the agency manager/owner first; the approval request is still pending.`)
+            return
+          }
+          if (insufficient) {
+            res.status(409).send(`CLOSE_BALANCE_APPROVAL_REQUIRED: This contract was approved for closing with ${gate.amount || 0} ${currency} outstanding, but the balance is ${outstandingMajor} ${currency} — a top-up approval request for ${outstandingMajor} ${currency} has been opened.`)
+            return
+          }
+          res.status(409).send(`CLOSE_BALANCE_APPROVAL_REQUIRED: Closing with an outstanding balance of ${outstandingMajor} ${currency} needs approval by the agency manager/owner first; an approval request has been opened.`)
+          return
+        }
+        closeBalanceApprovalId = gate._id
+      }
       booking!.closeWithBalance = {
         reason,
         recordedBy: req.user?._id && mongoose.isValidObjectId(req.user._id) ? new mongoose.Types.ObjectId(req.user._id) : undefined,
         recordedAt: new Date(),
+        ...(closeBalanceApprovalId ? { approvalId: closeBalanceApprovalId } : {}),
       }
     }
     const completedAt = new Date()
@@ -1815,6 +1911,13 @@ export const complete = async (req: Request, res: Response) => {
     if (settlementInput) {
       booking!.depositSettlement = {
         ...settlementInput,
+        recordedBy: actor,
+        recordedAt: new Date(),
+      }
+    }
+    if (dispositionInput) {
+      booking!.depositDisposition = {
+        ...dispositionInput,
         recordedBy: actor,
         recordedAt: new Date(),
       }

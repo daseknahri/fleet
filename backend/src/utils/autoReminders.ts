@@ -541,6 +541,14 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     // a booking confirmed at 23:30Z reads 1 day old at 00:30Z the
     // next wall day, not 0 (same R6-18 idiom as daysOverdue above).
     const days = Math.max(0, Math.floor((new Date(`${wallDay(now)}T00:00:00Z`).getTime() - new Date(`${wallDay(confirmedAt)}T00:00:00Z`).getTime()) / 86400000))
+    // R13-LIFE-08 — the payment deadline rides in the nag when set,
+    // and a passed deadline is flagged: the hold is now in the
+    // staff queue (no auto-release, no auto-no-show) — it stays on
+    // the confirmed-unpaid list until a human decides, and this
+    // daily nag is the queue's voice.
+    const paymentDueBy = (booking as { paymentDueBy?: Date | string | null }).paymentDueBy
+      ? new Date((booking as { paymentDueBy: Date | string }).paymentDueBy)
+      : undefined
     counts.confirmedUnpaid += await fanoutEvent(supplierId, recipients, owner, {
       templateKey: 'auto.confirmedUnpaid',
       kind: 'confirmedUnpaid',
@@ -554,6 +562,8 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         currency: receivable.currency,
         days,
         date: dateKey(booking.from),
+        paymentDue: paymentDueBy ? dateKey(paymentDueBy) : undefined,
+        pastDue: paymentDueBy && paymentDueBy.getTime() <= now.getTime() ? 1 : undefined,
       },
     })
   }
@@ -624,6 +634,45 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
       },
     }
     counts.paymentDue += await fanoutEvent(supplierId, recipients, owner, event) + (await emailCustomer(supplierId, owner, booking.driver, event, `payment-due-customer:${booking._id}:${dateKey(booking.from)}`) ? 1 : 0)
+  }
+
+  // R13-LIFE-08 — payment-deadline escalation (notify only): a
+  // confirmed hold whose payment deadline falls within the next 48 h
+  // gets the payment-due nag with the deadline named, so staff chase
+  // it before the deadline. A passed deadline is NOT escalated here
+  // (the confirmed-unpaid nag above already flags it daily, and the
+  // hold stays on the confirmed-unpaid list — the staff queue — for
+  // a human to decide; no auto-release, no auto-no-show). One notice
+  // per deadline date (the dedupe key carries the deadline date, so
+  // the wider window cannot double-fire).
+  const deadlineApproaching = await Booking.find({
+    ...LIVE_BOOKING_FILTER,
+    supplier: supplierId,
+    lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+    status: bookcarsTypes.BookingStatus.Pending,
+    paymentDueBy: { $gt: now, $lte: new Date(now.getTime() + 48 * 60 * 60 * 1000) },
+  }).populate('car', 'name licensePlate').populate('driver', 'fullName email language enableEmailNotifications').lean()
+  for (const booking of deadlineApproaching) {
+    const receivable = await getContractReceivable(booking as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
+    if (receivable.outstandingBalance <= 0) {
+      continue
+    }
+    const deadlineEvent: AutoEvent = {
+      templateKey: 'auto.paymentDue' as bookcarsTypes.NotificationTemplateKey,
+      kind: 'paymentDue',
+      subjectType: 'booking',
+      subjectId: String(booking._id),
+      dedupeKey: `payment-due:${booking._id}:${dateKey(booking.paymentDueBy as Date)}`,
+      vars: {
+        date: dateKey(booking.from),
+        deadline: dateKey(booking.paymentDueBy as Date),
+        car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
+        driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
+        amount: receivable.outstandingBalance,
+        currency: receivable.currency,
+      },
+    }
+    counts.paymentDue += await fanoutEvent(supplierId, recipients, owner, deadlineEvent) + (await emailCustomer(supplierId, owner, booking.driver, deadlineEvent, `payment-due-customer:${booking._id}:${dateKey(booking.paymentDueBy as Date)}`) ? 1 : 0)
   }
 
   // -- Missed pickup (GH-03 / GH-14 / Wave 3.2): the pickup day

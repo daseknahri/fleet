@@ -131,6 +131,12 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   // backend's closeWithBalanceReason; F-04 shows it on the completed
   // banner). Empty means "no reason".
   const [closeWithBalanceReason, setCloseWithBalanceReason] = useState('')
+  // R13-LIFE-07 — explicit deposit disposition: 'none' by default
+  // (no disposition is sent); the operator chooses returned-outside-
+  // system or waived with a reason when completing without a
+  // settlement. A disposition never rides with a settlement.
+  const [depositDisposition, setDepositDisposition] = useState({ kind: '', reason: '' })
+  const dispositionLabelId = useId()
 
   useEffect(() => {
     if (depositAmount !== undefined && depositAmount !== null) {
@@ -391,7 +397,19 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
         method: deposit.method || undefined,
         note: deposit.note || undefined,
       } : undefined
-      await ContractOperationService.complete(bookingId, supplierId, settlement, closeReason || undefined)
+      // R13-LIFE-07 — a disposition is only valid without a
+      // settlement, with a reason of 3 to 1000 characters.
+      const dispositionKind = depositDisposition.kind.trim()
+      if (dispositionKind && settlement) {
+        setError(strings.DEPOSIT_DISPOSITION_CONFLICT)
+        return
+      }
+      if (dispositionKind && (depositDisposition.reason.trim().length < 3 || depositDisposition.reason.trim().length > 1000)) {
+        setError(strings.DEPOSIT_DISPOSITION_REASON_INVALID)
+        return
+      }
+      const disposition = dispositionKind ? { kind: dispositionKind, reason: depositDisposition.reason.trim() } : undefined
+      await ContractOperationService.complete(bookingId, supplierId, settlement, closeReason || undefined, disposition)
       setCloseWithBalanceReason('')
       onCompleted()
     } catch (err) {
@@ -594,6 +612,10 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
               <TextField label={strings.DEPOSIT_RETURNED} type="number" value={deposit.held !== '' ? Number(deposit.held) - Number(deposit.kept || 0) : ''} InputProps={{ readOnly: true }} />
               <TextField label={strings.DEPOSIT_METHOD} value={deposit.method} onChange={(e) => setDeposit({ ...deposit, method: e.target.value })} />
               <TextField label={strings.DEPOSIT_NOTE} value={deposit.note} onChange={(e) => setDeposit({ ...deposit, note: e.target.value })} />
+            </div>
+            <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', marginTop: 8 }}>
+              <FormControl><InputLabel id={dispositionLabelId}>{strings.DEPOSIT_DISPOSITION}</InputLabel><Select label={strings.DEPOSIT_DISPOSITION} labelId={dispositionLabelId} value={depositDisposition.kind} onChange={(e) => setDepositDisposition({ ...depositDisposition, kind: e.target.value })}><MenuItem value="">{strings.DEPOSIT_DISPOSITION_NONE}</MenuItem><MenuItem value="returned-outside-system">{strings.DEPOSIT_DISPOSITION_RETURNED}</MenuItem><MenuItem value="waived">{strings.DEPOSIT_DISPOSITION_WAIVED}</MenuItem></Select></FormControl>
+              <TextField label={strings.DEPOSIT_DISPOSITION_REASON} value={depositDisposition.reason} onChange={(e) => setDepositDisposition({ ...depositDisposition, reason: e.target.value })} helperText={strings.DEPOSIT_DISPOSITION_REASON_HINT} disabled={!depositDisposition.kind} />
             </div>
             <Divider sx={{ my: 1 }} />
             <div style={{ marginTop: 8 }}>

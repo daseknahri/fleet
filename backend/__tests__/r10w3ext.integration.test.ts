@@ -973,7 +973,7 @@ describe('R10-C13 — staff cancel with a partial refund, and marking a manual r
     expect(cancelled.status).toBe(200)
     expect((await Booking.findById(f.booking._id).lean())?.cancellationRecord?.refundStatus).toBe('pending')
     const done = await request(app).post(`/api/bookings/${f.booking._id.toString()}/mark-manual-refund-done`)
-      .set(env.X_ACCESS_TOKEN, admin2Token).send()
+      .set(env.X_ACCESS_TOKEN, admin2Token).send({ refundedAmount: 1000 })
     expect(done.status).toBe(200)
     const stored = await Booking.findById(f.booking._id).lean()
     expect(stored?.cancellationRecord?.refundStatus).toBe('refunded')
