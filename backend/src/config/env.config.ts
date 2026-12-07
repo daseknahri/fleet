@@ -1419,6 +1419,9 @@ export interface Approval extends Document {
   decidedBy?: Types.ObjectId
   decidedAt?: Date
   reason?: string
+  // R13-ADM-03 — the decider's note; `reason` keeps the requester's
+  // justification forever.
+  decisionReason?: string
 }
 /** Invoice document. */
 export interface ContractSnapshot extends Document {

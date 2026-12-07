@@ -1,6 +1,10 @@
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import Approval from '../models/Approval'
+import * as env from '../config/env.config'
+import * as logger from './logger'
+import * as mailHelper from './mailHelper'
+import { createInAppNotification, resolveReminderRecipients } from './reminderNotify'
 
 /**
  * Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02).
@@ -28,6 +32,57 @@ export interface ProduceApprovalInput {
 }
 
 /**
+ * R13-ADM-04 — notify the supplier's Owner/Manager staff that an approval
+ * request was created. In-app via createInAppNotification + email via
+ * mailHelper.sendMail, recipients via resolveReminderRecipients (the same
+ * resolution the reminder fanout uses; Group A PAY-03 used the same shape
+ * for dispute staff notifications). Best-effort: a notify failure must
+ * never fail the producer. Called only on CREATE — an idempotent return
+ * of an existing pending request notifies nobody, or the deciders would
+ * be spammed on every retry.
+ */
+export const notifyApprovalCreated = async (approval: {
+  _id: mongoose.Types.ObjectId | string
+  supplier: mongoose.Types.ObjectId | string
+  subjectType: string
+  amount?: number | null
+  currency?: string | null
+  reason?: string | null
+}): Promise<void> => {
+  try {
+    const amount = approval.amount ?? 0
+    const currency = approval.currency || env.BASE_CURRENCY
+    const subject = `Approval requested: ${approval.subjectType} ${amount} ${currency}`
+    const body = `A ${approval.subjectType} approval request for ${amount} ${currency} is waiting in /approbations${approval.reason ? ` — request reason: ${approval.reason}` : ''}.`
+    const recipients = await resolveReminderRecipients(approval.supplier.toString())
+    for (const recipient of recipients) {
+      try {
+        await createInAppNotification(recipient._id, `${subject} — ${body}`, {
+          subjectType: 'approval',
+          subjectId: approval._id.toString(),
+        })
+      } catch (err) {
+        logger.error('[approvalProducer] Approval request notification failed', err)
+      }
+      if (recipient.email) {
+        try {
+          await mailHelper.sendMail({
+            from: env.SMTP_FROM,
+            to: recipient.email,
+            subject,
+            html: `<p>${body}</p><p><a href="${env.ADMIN_HOST}/approbations">Open /approbations</a></p>`,
+          })
+        } catch (err) {
+          logger.error('[approvalProducer] Approval request email failed', err)
+        }
+      }
+    }
+  } catch (err) {
+    logger.error('[approvalProducer] Could not resolve approval request recipients', err)
+  }
+}
+
+/**
  * Idempotent producer: returns the existing pending request for the same
  * supplier + subject + subjectType instead of creating a duplicate (the
  * manual create endpoint keeps its 409 contract; producers never fail a
@@ -45,7 +100,7 @@ export const produceApprovalRequest = async (input: ProduceApprovalInput) => {
     return existing
   }
   try {
-    return await Approval.create({
+    const created = await Approval.create({
       supplier: input.supplier,
       subject: input.subject,
       subjectType: input.subjectType,
@@ -55,6 +110,9 @@ export const produceApprovalRequest = async (input: ProduceApprovalInput) => {
       requestedBy: input.requestedBy,
       reason: input.reason,
     })
+    // R13-ADM-04 — notify only on CREATE (see notifyApprovalCreated).
+    await notifyApprovalCreated(created)
+    return created
   } catch (err) {
     // Unique partial index on pending supplier+subject+subjectType: a
     // concurrent producer won the race; return its record.
@@ -102,7 +160,9 @@ export const mirrorApprovalDecision = async (input: {
     ? new mongoose.Types.ObjectId(input.decidedBy)
     : undefined
   approval.decidedAt = new Date()
-  approval.reason = input.reason
+  // R13-ADM-03 — the decision note goes to decisionReason; `reason`
+  // keeps the requester's justification forever.
+  approval.decisionReason = (input.reason || '').trim() || undefined
   await approval.save()
   return approval
 }

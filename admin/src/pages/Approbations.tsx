@@ -262,6 +262,7 @@ const Approbations = () => {
                     </Typography>
                   )}
                   {approval.reason && <Typography variant="body2">{`${strings.REASON}: ${scrubIds(approval.reason)}`}</Typography>}
+                  {approval.decisionReason && <Typography variant="body2">{`${strings.DECISION_REASON}: ${scrubIds(approval.decisionReason)}`}</Typography>}
                   {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && (
                     <Box sx={{ display: 'flex', gap: 1, mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
                       <TextField

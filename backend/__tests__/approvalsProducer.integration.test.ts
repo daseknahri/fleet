@@ -18,6 +18,9 @@ import RentalPayment from '../src/models/RentalPayment'
 import CashSession from '../src/models/CashSession'
 import CashMovement from '../src/models/CashMovement'
 import AgencyMembership from '../src/models/AgencyMembership'
+import Notification from '../src/models/Notification'
+import AdminAccessLog from '../src/models/AdminAccessLog'
+import { produceApprovalRequest } from '../src/utils/approvalProducer'
 import { getCumulativeRefundTotal } from '../src/utils/ledger'
 
 // GA-P1-APPROVALS-PRODUCER-02 — end-to-end proof of the approvals producer
@@ -53,8 +56,10 @@ const ids = {
 
 let supplierA: any
 let supplierB: any
+let adminUser: any
 let tokenA = ''
 let tokenB = ''
+let adminToken = ''
 let managerToken = ''
 let accountantToken = ''
 let counterToken = ''
@@ -146,11 +151,13 @@ beforeAll(async () => {
   await databaseHelper.connect(env.DB_URI, false, false)
   supplierA = await makeUser('agency-a', bookcarsTypes.UserType.Supplier)
   supplierB = await makeUser('agency-b', bookcarsTypes.UserType.Supplier)
+  adminUser = await makeUser('platform-admin', bookcarsTypes.UserType.Admin)
   const manager = await makeStaff('manager', bookcarsTypes.AgencyRole.Manager)
   const accountant = await makeStaff('accountant', bookcarsTypes.AgencyRole.Accountant)
   const counter = await makeStaff('counter', bookcarsTypes.AgencyRole.CounterAgent)
   tokenA = await authHelper.encryptJWT({ id: supplierA._id.toString() })
   tokenB = await authHelper.encryptJWT({ id: supplierB._id.toString() })
+  adminToken = await authHelper.encryptJWT({ id: adminUser._id.toString() })
   managerToken = await authHelper.encryptJWT({ id: manager._id.toString() })
   accountantToken = await authHelper.encryptJWT({ id: accountant._id.toString() })
   counterToken = await authHelper.encryptJWT({ id: counter._id.toString() })
@@ -925,5 +932,108 @@ describe('R13-ADM-01 — the approval threshold is currency-aware', () => {
     const res = await request(app).post(`/api/contract-operations/${booking._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ type: bookcarsTypes.ContractChargeType.Fee, reason: 'R13-ADM-01 EUR charge', amount: 100, currency: 'EUR' })
     expect(res.status).toBe(400)
+  })
+})
+
+describe('R13-ADM-02/03/04 — approval decisions: audit, reason split, notifications', () => {
+  const createManual = async (reason: string) => {
+    const res = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ supplier: supplierA._id.toString(), subject: bookingBig._id.toString(), subjectType: 'booking', amount: 15000, currency: 'MAD', reason })
+    expect(res.status).toBe(201)
+    return res.body as any
+  }
+
+  it('ADM-03: queue decide keeps the request reason and records the decision reason; an empty decide leaves decisionReason undefined', async () => {
+    const created = await createManual('R13 ADM-03 request reason')
+    const decided = await request(app).post(`/api/approvals/${created._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+      .send({ decision: 'approved', reason: 'R13 ADM-03 decision note' })
+    expect(decided.status).toBe(200)
+    const stored = await Approval.findById(created._id).lean()
+    expect(stored?.reason).toBe('R13 ADM-03 request reason')
+    expect(stored?.decisionReason).toBe('R13 ADM-03 decision note')
+
+    const created2 = await createManual('R13 ADM-03 second request')
+    const decided2 = await request(app).post(`/api/approvals/${created2._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+      .send({ decision: 'rejected' })
+    expect(decided2.status).toBe(200)
+    const stored2 = await Approval.findById(created2._id).lean()
+    expect(stored2?.reason).toBe('R13 ADM-03 second request')
+    expect(stored2?.decisionReason).toBeUndefined()
+  })
+
+  it('ADM-03 (mirror): deciding a charge in the domain workflow keeps the request reason and records the decision reason', async () => {
+    const charge = await request(app).post(`/api/contract-operations/${bookingBig._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ type: bookcarsTypes.ContractChargeType.Fee, reason: 'R13 ADM-03 mirror request', amount: 11000, currency: 'MAD' })
+    expect(charge.status).toBe(201)
+    ids.charges.push(charge.body._id)
+    const decided = await request(app).post(`/api/contract-operations/${bookingBig._id}/charges/${charge.body._id}/decide`)
+      .set(env.X_ACCESS_TOKEN, managerToken).send({ decision: 'approved', note: 'R13 ADM-03 mirror decision' })
+    expect(decided.status).toBe(200)
+    const stored = await Approval.findOne({ subject: charge.body._id, subjectType: 'contract-charge' }).lean()
+    expect(stored?.reason).toContain('R13 ADM-03 mirror request')
+    expect(stored?.decisionReason).toBe('R13 ADM-03 mirror decision')
+    const storedCharge = await ContractCharge.findById(charge.body._id).lean()
+    expect(storedCharge?.decisionNote).toBe('R13 ADM-03 mirror decision')
+  })
+
+  it('ADM-02: a platform-admin decide leaves an AdminAccessLog row; a manager decide leaves none', async () => {
+    const beforeCount = await AdminAccessLog.countDocuments({ action: 'approval:decide' })
+    const created = await createManual('R13 ADM-02 manager-decided request')
+    const decided = await request(app).post(`/api/approvals/${created._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+      .send({ decision: 'approved', reason: 'R13 ADM-02 manager decision' })
+    expect(decided.status).toBe(200)
+    expect(await AdminAccessLog.countDocuments({ action: 'approval:decide' })).toBe(beforeCount)
+
+    const created2 = await createManual('R13 ADM-02 admin-decided request')
+    const decided2 = await request(app).post(`/api/approvals/${created2._id}/decide`).set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ decision: 'rejected', reason: 'R13 ADM-02 admin decision' })
+    expect(decided2.status).toBe(200)
+    const row = await AdminAccessLog.findOne({ actor: adminUser._id, action: 'approval:decide', agency: supplierA._id }).lean()
+    expect(row).toBeTruthy()
+    expect(row?.method).toBe('POST')
+  })
+
+  it('ADM-04: produce notifies Owner/Manager once; decide notifies the requester; idempotent re-produce notifies nobody again', async () => {
+    const subject = new mongoose.Types.ObjectId().toString()
+    const created = await produceApprovalRequest({
+      supplier: supplierA._id,
+      subjectType: 'booking',
+      subject,
+      amount: 12000,
+      currency: 'MAD',
+      requestedBy: supplierA._id,
+      reason: 'R13 ADM-04 produce',
+    })
+    const createdNotes = await Notification.find({ subjectType: 'approval', subjectId: created._id.toString() }).lean()
+    // Owner (supplierA) + the 3 active staff (manager, accountant, counter)
+    expect(createdNotes.length).toBe(4)
+    expect(createdNotes.map((n) => n.user.toString())).toContain(supplierA._id.toString())
+    expect(createdNotes[0].message).toContain('Approval requested')
+    expect(createdNotes[0].message).toContain('12000 MAD')
+
+    const again = await produceApprovalRequest({
+      supplier: supplierA._id,
+      subjectType: 'booking',
+      subject,
+      amount: 12000,
+      currency: 'MAD',
+      requestedBy: supplierA._id,
+      reason: 'R13 ADM-04 produce',
+    })
+    expect(again._id.toString()).toBe(created._id.toString())
+    const afterReproduce = await Notification.find({ subjectType: 'approval', subjectId: created._id.toString() }).lean()
+    expect(afterReproduce.length).toBe(4)
+
+    // Decide as a non-requester: the requester (supplierA) is notified
+    // of the decision; the deciders are not notified again.
+    const decided = await request(app).post(`/api/approvals/${created._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+      .send({ decision: 'approved', reason: 'R13 ADM-04 decision note' })
+    expect(decided.status).toBe(200)
+    const requesterNotes = await Notification.find({ user: supplierA._id, subjectType: 'approval', subjectId: created._id.toString() }).lean()
+    expect(requesterNotes.length).toBe(2)
+    expect(requesterNotes[1].message).toContain('approved')
+    expect(requesterNotes[1].message).toContain('R13 ADM-04 decision note')
+    const totalNotes = await Notification.find({ subjectType: 'approval', subjectId: created._id.toString() }).lean()
+    expect(totalNotes.length).toBe(5)
   })
 })

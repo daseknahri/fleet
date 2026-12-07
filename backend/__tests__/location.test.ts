@@ -1105,3 +1105,61 @@ describe('F5b (W2-20) coordinate range validation', () => {
     await testHelper.signout(token)
   })
 })
+
+//
+// R13-DATA-05 — deleteLocation refuses a location a live car references
+// (409 LOCATION_IN_USE with the count); a location referenced only by
+// trashed cars deletes.
+//
+describe('R13-DATA-05 delete-location usage guard', () => {
+  it('should refuse a location referenced by a live car, then delete it once the car is trashed', async () => {
+    const token = await testHelper.signinAsAdmin()
+    const supplierName = testHelper.getSupplierName()
+    const supplierId = await testHelper.createSupplier(`${supplierName}@test.bookcars.ma`, supplierName)
+    const locationId = await testHelper.createLocation('r13-data05-loc-en', 'r13-data05-loc-fr')
+    const car = new Car({
+      name: 'R13 DATA-05 car',
+      supplier: supplierId,
+      minimumAge: 21,
+      locations: [locationId],
+      dailyPrice: 78,
+      deposit: 950,
+      available: true,
+      type: bookcarsTypes.CarType.Diesel,
+      gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true,
+      seats: 5,
+      doors: 4,
+      fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: -1,
+      cancellation: 0,
+      amendments: 0,
+      theftProtection: 0,
+      collisionDamageWaiver: 0,
+      fullInsurance: 0,
+      additionalDriver: 0,
+      range: bookcarsTypes.CarRange.Midi,
+    })
+    await car.save()
+
+    // live car references the location -> 409, nothing deleted
+    let res = await request(app)
+      .delete(`/api/delete-location/${locationId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('LOCATION_IN_USE')
+    expect(await Location.findById(locationId)).not.toBeNull()
+
+    // trashed car does not block -> 200
+    await Car.updateOne({ _id: car._id }, { $set: { deletedAt: new Date() } })
+    res = await request(app)
+      .delete(`/api/delete-location/${locationId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(200)
+    expect(await Location.findById(locationId)).toBeNull()
+
+    await Car.deleteOne({ _id: car._id })
+    await testHelper.deleteSupplier(supplierId)
+    await testHelper.signout(token)
+  })
+})

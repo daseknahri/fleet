@@ -360,3 +360,42 @@ describe('DELETE /api/delete-country/:id', () => {
     await testHelper.signout(token)
   })
 })
+
+//
+// R13-DATA-05 — deleteCountry refuses a country with locations
+// (409 COUNTRY_IN_USE with the count); a country with none deletes.
+//
+describe('R13-DATA-05 delete-country usage guard', () => {
+  it('should refuse a country with locations, then delete it once they are gone', async () => {
+    const token = await testHelper.signinAsAdmin()
+    const valueEn = new LocationValue({ language: 'en', value: 'R13 DATA-05 country en' })
+    await valueEn.save()
+    const valueFr = new LocationValue({ language: 'fr', value: 'R13 DATA-05 country fr' })
+    await valueFr.save()
+    const country = new Country({ values: [valueEn._id, valueFr._id] })
+    await country.save()
+    const locValue = new LocationValue({ language: 'en', value: 'R13 DATA-05 location' })
+    await locValue.save()
+    const location = new Location({ country: country._id, values: [locValue._id] })
+    await location.save()
+
+    // a location references the country -> 409, nothing deleted
+    let res = await request(app)
+      .delete(`/api/delete-country/${country._id}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('COUNTRY_IN_USE')
+    expect(await Country.findById(country._id)).not.toBeNull()
+
+    // no locations left -> 200
+    await location.deleteOne()
+    await locValue.deleteOne()
+    res = await request(app)
+      .delete(`/api/delete-country/${country._id}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(200)
+    expect(await Country.findById(country._id)).toBeNull()
+
+    await testHelper.signout(token)
+  })
+})

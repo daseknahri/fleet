@@ -235,6 +235,15 @@ export const deleteCountry = async (req: Request, res: Response) => {
     }
     // end of security check
 
+    // R13-DATA-05 — a country that still has locations cannot be deleted:
+    // Location.country is a required ref, so the locations would dangle.
+    // Locations have no deletedAt, so any location blocks. No soft-delete
+    // on Country (Wave C scope — see deleteLocation).
+    const locationCount = await Location.countDocuments({ country: id })
+    if (locationCount > 0) {
+      res.status(409).send(`COUNTRY_IN_USE: ${locationCount} location(s) reference this country`)
+      return
+    }
 
     await Country.deleteOne({ _id: id })
     await LocationValue.deleteMany({ _id: { $in: country.values } })

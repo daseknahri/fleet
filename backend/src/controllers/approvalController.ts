@@ -4,8 +4,9 @@ import * as bookcarsTypes from ':bookcars-types'
 import Approval from '../models/Approval'
 import User from '../models/User'
 import * as logger from '../utils/logger'
+import * as env from '../config/env.config'
 import i18n from '../lang/i18n'
-import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import ContractCharge from '../models/ContractCharge'
 import Booking from '../models/Booking'
 import Invoice from '../models/Invoice'
@@ -13,6 +14,9 @@ import RentalPayment from '../models/RentalPayment'
 import CashSession from '../models/CashSession'
 import { APPROVAL_SUBJECT_TYPES, isSelfApproval } from '../utils/approvalPolicy'
 import { refreshBookingPaymentStatus } from '../utils/ledger'
+import { notifyApprovalCreated } from '../utils/approvalProducer'
+import { createInAppNotification } from '../utils/reminderNotify'
+import * as mailHelper from '../utils/mailHelper'
 
 const scope = (req: Request) => req.user?.type === bookcarsTypes.UserType.Admin ? {} : { supplier: agencySupplierId(req) || '000000000000000000000000' }
 
@@ -205,6 +209,11 @@ export const create = async (req: Request, res: Response) => {
  res.status(409).send('A pending approval already exists for this subject'); return 
 }
     const approval = await Approval.create({ supplier: supplierId, subject, subjectType, amount, currency: req.body?.currency || undefined, status: bookcarsTypes.ApprovalDecision.Pending, requestedBy: user._id, reason })
+    // R13-ADM-04 — the manual endpoint creates directly (it does NOT
+    // route through produceApprovalRequest, despite the Wave B spec §19
+    // premise), so it notifies via the same shared helper the producer
+    // uses — one creation, one notification, whichever path created it.
+    await notifyApprovalCreated(approval)
     res.status(201).json((await withSubjectUrls(await withNames([approval.toObject()])))[0])
   } catch (err) {
  logger.error('[approval.create]', err); res.status(400).send(i18n.t('ERROR')) 
@@ -244,8 +253,52 @@ export const decide = async (req: Request, res: Response) => {
 }
     }
     approval.status = decision === 'approved' ? bookcarsTypes.ApprovalDecision.Approved : bookcarsTypes.ApprovalDecision.Rejected
-    approval.decidedBy = new mongoose.Types.ObjectId(user._id); approval.decidedAt = new Date(); approval.reason = String(reason || '').trim()
+    approval.decidedBy = new mongoose.Types.ObjectId(user._id); approval.decidedAt = new Date(); approval.decisionReason = String(reason || '').trim() || undefined
     await approval.save()
+    // R13-ADM-02 — the middleware defers logging to this controller
+    // (the route :id is an ObjectId); a money-affecting decision by the
+    // platform admin must leave an AdminAccessLog row like every other
+    // admin cross-agency action. Best-effort: a logging failure must
+    // not fail the decide (the decision is already recorded).
+    if (req.user?.type === bookcarsTypes.UserType.Admin) {
+      try {
+        await logAdminResourceAccess(req, approval.supplier?.toString(), 'approval:decide')
+      } catch (logErr) {
+        logger.error('[approval.decide] admin access log failed', logErr)
+      }
+    }
+    // R13-ADM-04 — notify the requester of the decision (in-app + email,
+    // best-effort like the create fanout). The requester is never the
+    // decider (self-approval is refused above), so this is always
+    // somebody else.
+    if (approval.requestedBy) {
+      try {
+        const amount = approval.amount ?? 0
+        const currency = approval.currency || env.BASE_CURRENCY
+        const decisionLabel = approval.status === bookcarsTypes.ApprovalDecision.Approved ? 'approved' : 'rejected'
+        const subject = `Approval ${decisionLabel}: ${approval.subjectType} ${amount} ${currency}`
+        const body = `Your ${approval.subjectType} approval request for ${amount} ${currency} was ${decisionLabel}${approval.decisionReason ? ` — decider's note: ${approval.decisionReason}` : ''}.`
+        await createInAppNotification(new mongoose.Types.ObjectId(approval.requestedBy), `${subject} — ${body}`, {
+          subjectType: 'approval',
+          subjectId: approval._id.toString(),
+        })
+        const requester = await User.findById(approval.requestedBy).select('email').lean()
+        if (requester?.email) {
+          try {
+            await mailHelper.sendMail({
+              from: env.SMTP_FROM,
+              to: requester.email,
+              subject,
+              html: `<p>${body}</p><p><a href="${env.ADMIN_HOST}/approbations">Open /approbations</a></p>`,
+            })
+          } catch (mailErr) {
+            logger.error('[approval.decide] Requester email failed', mailErr)
+          }
+        }
+      } catch (notifyErr) {
+        logger.error('[approval.decide] Requester notification failed', notifyErr)
+      }
+    }
     // M12 (Wave 1.4) — a rejected invoice approval auto-voids the
     // invoice: an Issued invoice whose approval was rejected must not
     // sit looking payable while every payment attempt 409s. The void
@@ -265,7 +318,7 @@ export const decide = async (req: Request, res: Response) => {
           invoice.status = bookcarsTypes.InvoiceStatus.Voided
           invoice.voidedAt = new Date()
           invoice.voidedBy = approval.decidedBy
-          invoice.voidReason = `Approval rejected${approval.reason ? `: ${approval.reason}` : ''}`.slice(0, 1000)
+          invoice.voidReason = `Approval rejected${approval.decisionReason ? `: ${approval.decisionReason}` : ''}`.slice(0, 1000)
           await invoice.save()
         }
       } catch (voidErr) {
@@ -297,7 +350,7 @@ export const decide = async (req: Request, res: Response) => {
     if (approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {
       const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier, status: bookcarsTypes.ApprovalDecision.Pending })
       if (charge) {
-        charge.status = approval.status; charge.decidedBy = approval.decidedBy; charge.decidedAt = approval.decidedAt; charge.decisionNote = approval.reason || undefined
+        charge.status = approval.status; charge.decidedBy = approval.decidedBy; charge.decidedAt = approval.decidedAt; charge.decisionNote = approval.decisionReason || undefined
         await charge.save()
       }
     }

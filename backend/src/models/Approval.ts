@@ -12,6 +12,10 @@ const schema = new Schema({
   decidedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   decidedAt: Date,
   reason: { type: String, maxlength: 1000, trim: true },
+  // R13-ADM-03 — the decider's note. decide() used to overwrite `reason`
+  // (the requester's justification) with the decision note; both are
+  // kept now: `reason` is the request, `decisionReason` the decision.
+  decisionReason: { type: String, maxlength: 1000, trim: true },
 }, { timestamps: true, strict: true, collection: 'Approval' })
 
 schema.index({ supplier: 1, subjectType: 1, status: 1 })

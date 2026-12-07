@@ -550,6 +550,18 @@ export const deleteLocation = async (req: Request, res: Response) => {
     }
     // end of security check
 
+    // R13-DATA-05 — a location a live car still references cannot be
+    // deleted: the car would silently lose its pickup location (restoreCar
+    // 409s LOCATION_MISSING only for trashed cars). Trashed cars do not
+    // block (same deletedAt: null predicate as the fleet summary). There
+    // is no soft-delete on Location/Country — that is a model + index +
+    // query-predicate change across the app (Wave C scope); the 409 guard
+    // is the fix.
+    const liveCarCount = await Car.countDocuments({ locations: id, deletedAt: null })
+    if (liveCarCount > 0) {
+      res.status(409).send(`LOCATION_IN_USE: ${liveCarCount} live car(s) reference this location`)
+      return
+    }
 
     await LocationValue.deleteMany({ _id: { $in: location.values } })
     await Location.deleteOne({ _id: id })
