@@ -14,6 +14,10 @@
 services:
   mongo:
     image: mongo:7.0.12
+    # R13-INF-05 — 2g / 1.0 CPU (largest single service; WiredTiger
+    # already capped at 0.25 GB inside it).
+    mem_limit: 2g
+    cpus: 1.0
     command:
       - bash
       - -lc
@@ -33,6 +37,9 @@ services:
 
   redis:
     image: redis:7-alpine
+    # R13-INF-05 — 256m / 0.5 CPU.
+    mem_limit: 256m
+    cpus: 0.5
     restart: always
     volumes:
       - redis_data:/data
@@ -69,6 +76,18 @@ services:
       BC_JWT_SECRET: ${SERVICE_BASE64_64_JWT}
       BC_COOKIE_SECRET: ${SERVICE_BASE64_64_COOKIE}
       BC_AUTH_COOKIE_DOMAIN: ibnbatoutaweb.com
+    # R13-INF-05 — 1g / 1.0 CPU.
+    mem_limit: 1g
+    cpus: 1.0
+    # R13-INF-06 — /health probe (backend listens on 4002 by default;
+    # node:lts-alpine ships busybox wget). Frontends wait on this
+    # before starting (depends_on condition below).
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:4002/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     restart: always
     depends_on:
       mongo:
@@ -83,17 +102,39 @@ services:
     build:
       context: .
       dockerfile: ./admin/Dockerfile
+    # R13-INF-05 — 512m / 0.5 CPU.
+    mem_limit: 512m
+    cpus: 0.5
+    # R13-INF-06 — nginx on 3001 (admin/nginx.conf); busybox wget.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3001/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     restart: always
     depends_on:
-      - bc-backend
+      bc-backend:
+        condition: service_healthy
 
   bc-frontend:
     build:
       context: .
       dockerfile: ./frontend/Dockerfile
+    # R13-INF-05 — 512m / 0.5 CPU.
+    mem_limit: 512m
+    cpus: 0.5
+    # R13-INF-06 — nginx on 80 (frontend/nginx.conf); busybox wget.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     restart: always
     depends_on:
-      - bc-backend
+      bc-backend:
+        condition: service_healthy
     volumes:
       - cdn:/var/www/cdn/bookcars
 

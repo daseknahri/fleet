@@ -99,6 +99,10 @@ const Checkout = () => {
   const [success, setSuccess] = useState(false)
   const [loadingPage, setLoadingPage] = useState(true)
   const [loadError, setLoadError] = useState(false)
+  // R13-CX-04 — FX fallback flag (mirrors Car.tsx R2-A14): when the
+  // currency conversion fails, prices render in the base currency
+  // with a notice instead of the bare load error.
+  const [conversionFallback, setConversionFallback] = useState(false)
   const [recaptchaError, setRecaptchaError] = useState(false)
   const adRequired = true
   const [adManuallyChecked, setAdManuallyChecked] = useState(false)
@@ -413,7 +417,17 @@ const Checkout = () => {
     }
   }
 
-  const onLoad = async (_user?: bookcarsTypes.User) => {
+  // R13-CX-04 — Retry for a failed load: clears the error and
+  // re-runs the same load the Layout effect ran.
+  const handleRetryLoad = () => {
+    setLoadError(false)
+    setConversionFallback(false)
+    setLoadingPage(true)
+    void loadCheckout(user)
+  }
+
+  const loadCheckout = async (_user?: bookcarsTypes.User) => {
+    setConversionFallback(false)
     setUser(_user)
     setAuthenticated(_user !== undefined)
     setLanguage(UserService.getLanguage())
@@ -483,13 +497,27 @@ const Checkout = () => {
       }
 
       const priceChangeRate = _car.supplier.priceChangeRate || 0
-      const _price = await PaymentService.convertPrice(bookcarsHelper.calculateTotalPrice(_car, _from, _to, priceChangeRate))
-      // R13-CX-01 — the fee applies only when drop-off differs from
-      // pickup (the comparison already exists at :474); a
-      // same-location guest previously saw an inflated total plus a
-      // spurious fee row.
-      const _oneWayFee = (dropOffLocationId !== pickupLocationId && _car.oneWayFee) ? await PaymentService.convertPrice(_car.oneWayFee) : 0
-      let _depositPrice = _car.deposit > 0 ? await PaymentService.convertPrice(_car.deposit) : 0
+      // R13-CX-04 — FX fallback, mirroring Car.tsx R2-A14: a failed
+      // conversion falls back to raw base-currency amounts with a
+      // notice, instead of the bare load error. Only car/location
+      // fetch failures still reach the error branch below.
+      let _price: number
+      let _oneWayFee = 0
+      let _depositPrice = 0
+      try {
+        _price = await PaymentService.convertPrice(bookcarsHelper.calculateTotalPrice(_car, _from, _to, priceChangeRate))
+        // R13-CX-01 — the fee applies only when drop-off differs from
+        // pickup (the comparison already exists at :474); a
+        // same-location guest previously saw an inflated total plus a
+        // spurious fee row.
+        _oneWayFee = (dropOffLocationId !== pickupLocationId && _car.oneWayFee) ? await PaymentService.convertPrice(_car.oneWayFee) : 0
+        _depositPrice = _car.deposit > 0 ? await PaymentService.convertPrice(_car.deposit) : 0
+      } catch {
+        _price = bookcarsHelper.calculateTotalPrice(_car, _from, _to, priceChangeRate)
+        _oneWayFee = (dropOffLocationId !== pickupLocationId && _car.oneWayFee) ? _car.oneWayFee : 0
+        _depositPrice = _car.deposit > 0 ? _car.deposit : 0
+        setConversionFallback(true)
+      }
       _depositPrice += _depositPrice * (priceChangeRate / 100)
 
       const included = (val: number) => val === 0
@@ -535,7 +563,7 @@ const Checkout = () => {
 
   return (
     <>
-      <Layout onLoad={onLoad} strict={false}>
+      <Layout onLoad={loadCheckout} strict={false}>
         {!user?.blacklisted && visible && car && from && to && pickupLocation && dropOffLocation && (
           <>
             <div className="checkout">
@@ -1015,14 +1043,16 @@ const Checkout = () => {
                           }
                         </div>
                       </div>
-                      {payLater && (
-                        <div className="payment-info-row">
-                          <div className="payment-info-title">{strings.DUE_NOW}</div>
-                          <div className="payment-info-price">
-                            {bookcarsHelper.formatPrice(0, commonStrings.CURRENCY, language)}
-                          </div>
+                      {/* R13-CX-03 — one explicit "Total due now" row in every
+                          payment mode, using the already-computed
+                          totalAmount (payLater still shows 0). The
+                          payLater-only DUE_NOW-0 row is subsumed. */}
+                      <div className="payment-info-row">
+                        <div className="payment-info-title">{strings.DUE_NOW}</div>
+                        <div className="payment-info-price">
+                          {bookcarsHelper.formatPrice(payLater ? 0 : totalAmount, commonStrings.CURRENCY, language)}
                         </div>
-                      )}
+                      </div>
                       {payDeposit && depositPrice > 0 && (
                         <div className="payment-info-row">
                           <div className="payment-info-title">{strings.DEPOSIT}</div>
@@ -1061,6 +1091,9 @@ const Checkout = () => {
                       <div className="payment-info-row">
                         <div className="payment-info-title">{strings.CANCELLATION_POLICY}</div>
                       </div>
+                      {conversionFallback && (
+                        <div className="price-conversion-fallback">{csStrings.PRICES_IN_BASE_CURRENCY}</div>
+                      )}
                     </div>
 
                     {(!car.supplier.payLater || !payLater) && (
@@ -1243,7 +1276,7 @@ const Checkout = () => {
 
         {noMatch && <NoMatch hideHeader variant="lost-search" />}
 
-        {loadError && <Error message={commonStrings.GENERIC_ERROR} />}
+        {loadError && <Error message={commonStrings.GENERIC_ERROR} onRetry={handleRetryLoad} homeLink />}
 
         {success && bookingId && (
           <CheckoutStatus

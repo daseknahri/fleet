@@ -288,6 +288,28 @@
   margin-bottom: 3px;
 }
 
+/* R13-FE-01 — extend the R11-N16 44px bar to the workspace, contract
+   operations, payments and approvals surfaces (B-A-32 covered only
+   list/datagrid contexts). Money actions must not sit at ~31px. */
+.booking .MuiButton-root,
+.contract-operations .MuiButton-root,
+.agency-payments .MuiButton-root,
+.approbations .MuiButton-root {
+  min-height: 44px;
+}
+
+/* R13-FE-03 — WCAG 2.4.7: one visible focus ring for every interactive
+   element. :focus-visible only, so mouse users see nothing. No single
+   accent token exists in this sheet, so the standard #005fcc. The
+   element list (not a bare :focus-visible) is deliberate: MUI's
+   ButtonBase sets outline: 0 on .MuiButtonBase-root, which ties a bare
+   :focus-visible on specificity and wins on injection order, so a
+   keyboard-focused MUI button showed no ring. */
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid #005fcc;
+  outline-offset: 2px;
+}
+
 /* B-A-32: action controls in list/card/grid contexts get a 40px minimum
    touch target — MUI size="small" buttons render at ~30px, and the old
    pages never adopted the 44px bar the modern pages use. */

@@ -31,6 +31,7 @@ import { strings as commonStrings } from '@/lang/common'
 import { strings as blStrings } from '@/lang/booking-list'
 import { strings as bfStrings } from '@/lang/booking-filter'
 import { strings as csStrings } from '@/lang/cars'
+import coStrings from '@/lang/contract-operations'
 import { strings } from '@/lang/booking'
 import { strings as trashStrings } from '@/lang/trash'
 import { visuallyHidden } from '@mui/utils'
@@ -742,6 +743,31 @@ const UpdateBooking = () => {
     )
   }
 
+  // R13-FE-05 — the one next action for the current lifecycle,
+  // mirroring ContractOperations (Draft → Confirm, Confirmed →
+  // Handover, Active → Return, ReturnReview → Complete). Draft's
+  // Confirm calls the stack's own handler; Handover/Return/Complete
+  // live inside ContractOperations with their own form state
+  // (odometer/fuel/photos), so the strip jumps to that card instead
+  // of duplicating their handlers.
+  const nextAction: 'confirm' | 'handover' | 'return' | 'complete' | null = booking?.lifecycle === bookcarsTypes.ContractLifecycle.Draft
+    ? 'confirm'
+    : booking?.lifecycle === bookcarsTypes.ContractLifecycle.Confirmed
+      ? 'handover'
+      : booking?.lifecycle === bookcarsTypes.ContractLifecycle.Active
+        ? 'return'
+        : booking?.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview
+          ? 'complete'
+          : null
+  const nextActionLabel = nextAction === 'confirm' ? strings.CONFIRM_RESERVATION
+    : nextAction === 'handover' ? coStrings.HANDOVER
+    : nextAction === 'return' ? coStrings.RETURN
+    : nextAction === 'complete' ? coStrings.COMPLETE
+    : ''
+  const scrollToContractOperations = () => {
+    document.getElementById('contract-operations')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   return (
     <Layout onLoad={onLoad} strict>
       {visible && booking && (
@@ -763,6 +789,28 @@ const UpdateBooking = () => {
           {booking.paymentDueBy && (
             <p style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 0' }}>{`${strings.PAYMENT_DUE_BY} : ${new Date(booking.paymentDueBy).toLocaleString()}`}</p>
           )}
+          {/* R13-FE-05 — state strip above the edit form: lifecycle +
+              payment status + the one next action for the current
+              lifecycle, so staff reach it without scrolling past the
+              form. */}
+          <div className="booking-state-strip" data-testid="booking-state-strip">
+            <span className="booking-state-strip__chip">{booking.lifecycle}</span>
+            <span className="booking-state-strip__chip">{booking.status}</span>
+            {nextAction && (
+              <>
+                <span className="booking-state-strip__next">{strings.NEXT_ACTION}</span>
+                {nextAction === 'confirm' ? (
+                  <Button variant="contained" className="btn-primary" size="small" onClick={handleConfirmReservation} disabled={confirmBusy || readOnlyInspection || !canConfirmReservation || ![bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved].includes(booking.status)}>
+                    {strings.CONFIRM_RESERVATION}
+                  </Button>
+                ) : (
+                  <Button variant="contained" className="btn-primary" size="small" onClick={scrollToContractOperations}>
+                    {nextActionLabel}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
           {readOnlyInspection && (
             <Alert severity="info" sx={{ mt: 1 }}>{strings.READ_ONLY_NOTICE}</Alert>
           )}
@@ -799,6 +847,46 @@ const UpdateBooking = () => {
           )}
           <div className="col-1">
             <form onSubmit={handleSubmit(onSubmit)}>
+              {/* R13-FE-05 — the full action stack moved above the form fields (was below the fieldset): staff reach SAVE / DELETE / CONFIRM without scrolling past the form. The SAVE submit button stays inside the form, so submit wiring is unchanged. */}
+              <div>
+                <div className="buttons">
+                  <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" type="submit" disabled={isSubmitting || readOnlyInspection}>
+                    {commonStrings.SAVE}
+                  </Button>
+                  {!readOnlyInspection && (
+                    <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleDelete}>
+                      {commonStrings.DELETE}
+                    </Button>
+                  )}
+                  {!readOnlyInspection && (
+                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleOpenAmend}>
+                      {strings.AMEND_BOOKING}
+                    </Button>
+                  )}
+                  {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
+                    && ![bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview, bookcarsTypes.ContractLifecycle.Completed].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle) && (
+                    <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleOpenCancel}>
+                      {strings.CANCEL_BOOKING}
+                    </Button>
+                  )}
+                  {/* Wave 2.1 — confirm an unconfirmed hold (Draft +
+                  Pending/Reserved), Owner/Manager only. */}
+                  {!readOnlyInspection && booking && canConfirmReservation && booking.lifecycle === bookcarsTypes.ContractLifecycle.Draft
+                    && [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved].includes(booking.status) && (
+                    <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" onClick={handleConfirmReservation} disabled={confirmBusy}>
+                      {strings.CONFIRM_RESERVATION}
+                    </Button>
+                  )}
+                  {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status) && (
+                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleResendConfirmation}>
+                      {strings.RESEND_CONFIRMATION}
+                    </Button>
+                  )}
+                  <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/')}>
+                    {commonStrings.CANCEL}
+                  </Button>
+                </div>
+              </div>
               {/* R11-N05 — read-only inspection mode: the fieldset
                   disables the edit fields; the ContractOperations
                   section below the form stays live. */}
@@ -1356,45 +1444,6 @@ const UpdateBooking = () => {
               )}
               </fieldset>
 
-              <div>
-                <div className="buttons">
-                  <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" type="submit" disabled={isSubmitting || readOnlyInspection}>
-                    {commonStrings.SAVE}
-                  </Button>
-                  {!readOnlyInspection && (
-                    <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleDelete}>
-                      {commonStrings.DELETE}
-                    </Button>
-                  )}
-                  {!readOnlyInspection && (
-                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleOpenAmend}>
-                      {strings.AMEND_BOOKING}
-                    </Button>
-                  )}
-                  {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
-                    && ![bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview, bookcarsTypes.ContractLifecycle.Completed].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle) && (
-                    <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleOpenCancel}>
-                      {strings.CANCEL_BOOKING}
-                    </Button>
-                  )}
-                  {/* Wave 2.1 — confirm an unconfirmed hold (Draft +
-                  Pending/Reserved), Owner/Manager only. */}
-                  {!readOnlyInspection && booking && canConfirmReservation && booking.lifecycle === bookcarsTypes.ContractLifecycle.Draft
-                    && [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved].includes(booking.status) && (
-                    <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" onClick={handleConfirmReservation} disabled={confirmBusy}>
-                      {strings.CONFIRM_RESERVATION}
-                    </Button>
-                  )}
-                  {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status) && (
-                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleResendConfirmation}>
-                      {strings.RESEND_CONFIRMATION}
-                    </Button>
-                  )}
-                  <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/')}>
-                    {commonStrings.CANCEL}
-                  </Button>
-                </div>
-              </div>
             </form>
           </div>
           {agencyPermissions?.can(AgencyPermission.ManageBookings) && (
@@ -1447,7 +1496,8 @@ const UpdateBooking = () => {
               from: booking.from,
               to: booking.to,
               agencyName: typeof booking.supplier !== 'string' ? booking.supplier?.fullName || '' : '',
-            }} onCompleted={() => setBooking({ ...booking, lifecycle: bookcarsTypes.ContractLifecycle.Completed })} />
+            }} onCompleted={() => setBooking({ ...booking, lifecycle: bookcarsTypes.ContractLifecycle.Completed })}
+            onLifecycleChange={(l) => setBooking((b) => (b ? { ...b, lifecycle: l } : b))} />
           </div>
           <div className="col-2">
             {

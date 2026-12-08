@@ -30,6 +30,11 @@ interface Props {
     agencyName: string
   }
   onCompleted: () => void
+  /** R13-FE-05 - notify the parent when an inspection moves the
+   * lifecycle (handover -> active, return -> returnReview), so the
+   * booking-state strip above the form stays current without a
+   * reload. Complete still uses onCompleted. */
+  onLifecycleChange?: (lifecycle: bookcarsTypes.ContractLifecycle) => void
 }
 
 const PHOTO_SLOTS: bookcarsTypes.InspectionPhotoSlot[] = [
@@ -103,7 +108,7 @@ const inspectionTypeLabel = (type: bookcarsTypes.InspectionType) => (
   type === bookcarsTypes.InspectionType.Return ? strings.RETURN : strings.HANDOVER
 )
 
-const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, amendmentHistory, earlyReturn, whatsApp, onCompleted }: Props) => {
+const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, amendmentHistory, earlyReturn, whatsApp, onCompleted, onLifecycleChange }: Props) => {
   const [inspections, setInspections] = useState<bookcarsTypes.ContractInspection[]>([])
   const [charges, setCharges] = useState<bookcarsTypes.ContractCharge[]>([])
   const [loading, setLoading] = useState(true)
@@ -269,6 +274,9 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       }
       const result = await ContractOperationService.createInspection(bookingId, type, payload, supplierId)
       setCurrentLifecycle(result.booking.lifecycle)
+      if (result.booking.lifecycle) {
+        onLifecycleChange?.(result.booking.lifecycle)
+      }
       setForm({ odometer: '', fuelLevel: '', condition: '', damageNote: '' })
       setPhotoFiles([])
       setSlotPhotos({})
@@ -439,7 +447,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   }) : null
 
   return (
-    <Card className="contract-operations" data-testid="contract-operations">
+    <Card id="contract-operations" className="contract-operations" data-testid="contract-operations">
       <CardContent>
         <Typography variant="h6" component="h2">{strings.TITLE}</Typography>
         {error && <Alert severity="error">{error}</Alert>}

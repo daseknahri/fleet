@@ -15,8 +15,11 @@ const settings = {
   infinite: true,
   speed: 3 * 1000,
   slidesToShow: env.isMobile ? 2 : 6,
-  autoplay: true,
-  autoplaySpeed: 3 * 1000,
+  // R13-FE-02 — autoplay off (WCAG 2.2.2 Pause, Stop, Hide): the logo
+  // strip was in near-constant motion with no pause, stop, hide or
+  // swipe control. Static, swipeable row instead; no pause/play
+  // control built in this wave.
+  autoplay: false,
   centerMode: true,
   arrows: false,
   dots: false,

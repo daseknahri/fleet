@@ -20,7 +20,11 @@ const envFile = path.join(__dirname, '.test-env.json')
 
 function killPid(pid: number, label: string): void {
   try {
-    execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' })
+    // R13 visual gate: /T kills the whole tree. Without it only the npm/cmd
+    // parent dies and the vite/backend node child survives holding its
+    // port, so the NEXT run's setup gets EADDRINUSE and its tests run
+    // against the stale servers (and the stale in-memory DB).
+    execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'ignore' })
     console.log(`[e2e teardown] stopped ${label} pid ${pid}`)
   } catch {
     // Already gone — fine.

@@ -342,3 +342,14 @@ div.checkout .btn-cancel {
     flex-shrink: 0;
   }
 }
+
+/* R13-CX-04 — base-currency fallback notice (same class + string as the
+   car card's R2-A14 notice). */
+div.checkout div.price-conversion-fallback {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background-color: #fff8e1;
+  color: #7a5c00;
+  font-size: 13px;
+}

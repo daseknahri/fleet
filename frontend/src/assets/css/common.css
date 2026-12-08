@@ -21,6 +21,18 @@
   margin-inline-start: 0 !important;
 }
 
+/* R13-FE-03 — WCAG 2.4.7: one visible focus ring for every interactive
+   element. :focus-visible only, so mouse users see nothing. No single
+   accent token exists in this sheet, so the standard #005fcc. The
+   element list (not a bare :focus-visible) is deliberate: MUI's
+   ButtonBase sets outline: 0 on .MuiButtonBase-root, which ties a bare
+   :focus-visible on specificity and wins on injection order, so a
+   keyboard-focused MUI button showed no ring. */
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid #005fcc;
+  outline-offset: 2px;
+}
+
 .btn-primary {
   background-color: #232323 !important;
   color: #fff !important;

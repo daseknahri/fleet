@@ -110,3 +110,32 @@ div.booking div.col-2 section.car-list article div.car-info {
   width: auto;
   min-width: 0;
 }
+
+/* R13-FE-05 — state strip above the edit form: lifecycle + payment
+   status chips and the one next action for the current lifecycle. */
+div.booking .booking-state-strip {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid #e7eceb;
+  border-radius: 8px;
+  background: #f8fbf9;
+}
+
+div.booking .booking-state-strip__chip {
+  font-weight: 700;
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #e7eceb;
+  color: #344140;
+  white-space: nowrap;
+}
+
+div.booking .booking-state-strip__next {
+  font-size: 13px;
+  color: #687676;
+}

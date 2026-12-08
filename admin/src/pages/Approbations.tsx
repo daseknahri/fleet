@@ -190,7 +190,7 @@ const Approbations = () => {
 
   return (
     <Layout strict onLoad={load}>
-      <div className="agency-dashboard">
+      <div className="agency-dashboard approbations">
         <Box className="agency-dashboard__heading">
           <div>
             <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}</Typography>

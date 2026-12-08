@@ -531,4 +531,54 @@
   .agency-dashboard__attention-row {
     grid-template-columns: minmax(100px, 1fr) minmax(90px, auto) auto;
   }
+
+  /* R13-FE-04 — "Latest contracts" at <=900px renders each row as a
+     card (same idea as the booking-list mobile cards): line 1 Contract
+     + Client + Car, line 2 Dates, line 3 Amount + Payment chip — all
+     visible with no horizontal scroll. Desktop table untouched. */
+  .agency-dashboard__table-wrap {
+    overflow-x: visible;
+  }
+
+  .agency-dashboard__table thead {
+    display: none;
+  }
+
+  .agency-dashboard__table,
+  .agency-dashboard__table tbody,
+  .agency-dashboard__table tr,
+  .agency-dashboard__table td {
+    display: block;
+    width: 100%;
+  }
+
+  .agency-dashboard__table tbody tr {
+    border: 1px solid #e7eceb;
+    border-radius: 8px;
+    margin-bottom: 10px;
+    padding: 6px 12px;
+    background: #fff;
+  }
+
+  .agency-dashboard__table tbody tr:hover td {
+    background: transparent;
+  }
+
+  .agency-dashboard__table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 0;
+    padding: 5px 0;
+    white-space: normal;
+  }
+
+  .agency-dashboard__table td::before {
+    content: attr(data-label);
+    font-weight: 700;
+    color: #687676;
+    font-size: 11px;
+    white-space: nowrap;
+  }
 }

@@ -1187,12 +1187,12 @@ const Dashboard = () => {
                 <tbody>
                   {latestBookings.map((booking) => (
                     <tr key={booking._id} onClick={() => navigate(`/update-booking?b=${booking._id}`)}>
-                      <td><strong>{bookingLabel(booking)}</strong></td>
-                      <td>{getCustomerName(booking)}</td>
-                      <td>{getCarName(booking)}</td>
-                      <td>{formatRange(booking.from, booking.to)}</td>
-                      <td>{formatAmount(rentalTotalOf(booking))}</td>
-                      <td>{paymentChipFor(booking)}</td>
+                      <td data-label={strings.TABLE_CONTRACT}><strong>{bookingLabel(booking)}</strong></td>
+                      <td data-label={strings.TABLE_CLIENT}>{getCustomerName(booking)}</td>
+                      <td data-label={strings.TABLE_CAR}>{getCarName(booking)}</td>
+                      <td data-label={strings.TABLE_DATES}>{formatRange(booking.from, booking.to)}</td>
+                      <td data-label={strings.TABLE_AMOUNT}>{formatAmount(rentalTotalOf(booking))}</td>
+                      <td data-label={strings.TABLE_PAYMENT}>{paymentChipFor(booking)}</td>
                     </tr>
                   ))}
                 </tbody>

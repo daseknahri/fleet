@@ -5,9 +5,21 @@ import * as PaymentService from '@/services/PaymentService'
 
 const currency = PaymentService.getCurrencySymbol()
 
-const depositFilterValue1 = await PaymentService.convertPrice(env.DEPOSIT_FILTER_VALUE_1)
-const depositFilterValue2 = await PaymentService.convertPrice(env.DEPOSIT_FILTER_VALUE_2)
-const depositFilterValue3 = await PaymentService.convertPrice(env.DEPOSIT_FILTER_VALUE_3)
+// R13-CX-04 - these are top-level awaits in a module every customer page
+// imports: a rejected conversion (FX down + non-base currency) used to
+// fail module evaluation and blank the whole page before any fallback
+// could render. Fall back to the raw base-currency values instead,
+// mirroring the R2-A14/CX-04 price fallback.
+const toDepositFilterValue = async (value: number): Promise<number> => {
+  try {
+    return await PaymentService.convertPrice(value)
+  } catch {
+    return value
+  }
+}
+const depositFilterValue1 = await toDepositFilterValue(env.DEPOSIT_FILTER_VALUE_1)
+const depositFilterValue2 = await toDepositFilterValue(env.DEPOSIT_FILTER_VALUE_2)
+const depositFilterValue3 = await toDepositFilterValue(env.DEPOSIT_FILTER_VALUE_3)
 
 const strings = new LocalizedStrings({
   fr: {

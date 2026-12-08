@@ -60,6 +60,7 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
         BC_ADMIN_HOST: 'https://admin.test.local',
         BC_FRONTEND_HOST: 'https://test.local',
         BC_CONTACT_EMAIL: 'contact@test.local',
+        BC_COOKIE_SECRET: 'test-cookie-secret-r13',
         BC_ADMIN_EMAIL: 'admin@test.local',
     }
 
@@ -153,6 +154,20 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
     it('CONTACT_EMAIL is required and exported (SEC-01 constant)', async () => {
         const loaded = await loadOrThrow({})
         expect(loaded.CONTACT_EMAIL).toBe('contact@test.local')
+    })
+
+    // R13-COOKIE — the cookie secret is required like JWT_SECRET:
+    // boot fails loudly without it, and a set value is what signs cookies.
+    it('boot fails loudly when BC_COOKIE_SECRET is unset (COOKIE)', async () => {
+        const { loaded, failure } = await loadEnvConfigWith({ BC_COOKIE_SECRET: undefined })
+        expect(loaded).toBeUndefined()
+        expect(failure).toBeInstanceOf(Error)
+        expect((failure as Error).message).toMatch(/BC_COOKIE_SECRET/)
+    })
+
+    it('COOKIE_SECRET is exported from BC_COOKIE_SECRET when set (COOKIE)', async () => {
+        const loaded = await loadOrThrow({})
+        expect(loaded.COOKIE_SECRET).toBe('test-cookie-secret-r13')
     })
 
     it('boot fails loudly when BC_CONTACT_EMAIL is unset', async () => {

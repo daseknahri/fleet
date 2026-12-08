@@ -33,7 +33,9 @@ export class AdminBookingDetailPage {
 
   /** "Confirmer la réservation" — Owner/Manager, lifecycle draft, status pending/reserved. */
   async confirmReservation(): Promise<void> {
-    await this.page.getByRole('button', { name: 'Confirmer la réservation' }).click()
+    // R13-FE-05: the booking-state strip duplicates this action above
+    // the form, so scope to the form (the stack button), not the strip.
+    await this.page.locator('form').getByRole('button', { name: 'Confirmer la réservation' }).click()
     await this.page.getByText('Réservation confirmée').waitFor()
   }
 
@@ -67,8 +69,11 @@ export class AdminBookingDetailPage {
   async addCharge(typeLabel: string, amount: string, reason: string): Promise<void> {
     await this.ops.getByLabel('Type').first().click()
     await this.page.getByRole('option', { name: typeLabel, exact: false }).first().click()
-    await this.ops.getByLabel('Montant').fill(amount)
-    await this.ops.getByLabel('Motif').fill(reason)
+    // R13-FE-05: getByLabel('Montant') also matches the charges help-icon
+    // button (its aria-label mentions 'montant'); scope to the input.
+    await this.ops.getByRole('spinbutton', { name: 'Montant' }).fill(amount)
+    // Same help-icon collision for 'Motif' (aria-label mentions 'motif').
+    await this.ops.getByRole('textbox', { name: 'Motif', exact: true }).fill(reason)
     await this.ops.getByRole('button', { name: 'Ajouter des frais' }).click()
   }
 

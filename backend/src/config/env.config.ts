@@ -191,10 +191,12 @@ export const RATE_LIMIT_REFILL_RATE_MS = rateLimitRefillRateMs
 
 /**
  * Cookie secret. It should at least be 32 characters long, but the longer the better.
+ * R13-COOKIE — required, no default: a dropped var used to boot fine
+ * and sign auth cookies with the public literal 'bookcars'.
  *
  * @type {string}
  */
-export const COOKIE_SECRET = __env__('BC_COOKIE_SECRET', false, 'bookcars')
+export const COOKIE_SECRET = __env__('BC_COOKIE_SECRET', true)
 
 /**
  * Authentication cookie domain.
