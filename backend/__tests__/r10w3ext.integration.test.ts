@@ -263,7 +263,7 @@ const settle = async (fixture: any) => {
   const base = `/api/contract-operations/${fixture.booking._id.toString()}`
   const header = { [env.X_ACCESS_TOKEN]: fixture.supplierToken }
   const handed = await request(app).post(`${base}/handover`).set(header)
-    .send({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    .send({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'], latePickupConfirmed: true }) // R13 final gate: LIFE-10 escape hatch — settle fixtures hand over "now" with to today/past; their intent is return/late-fee/location, not handover timing
   expect(handed.status).toBe(201)
   fixtureInspectionIds.push(handed.body.inspection._id)
   const returned = await request(app).post(`${base}/return`).set(header)
