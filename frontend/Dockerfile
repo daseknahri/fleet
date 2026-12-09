@@ -1,14 +1,20 @@
 # syntax=docker/dockerfile:1
 
-FROM node:lts-alpine AS build
+# R13-INF-10: base pinned to the exact image lts-alpine resolved to on
+# 2026-12-09 (digest-verified against Docker Hub: node 26.15.0).
+FROM node:26.15.0-alpine AS build
 WORKDIR /bookcars/frontend
 COPY ./frontend ./
 COPY ./frontend/.env.docker .env
 COPY ./packages /bookcars/packages
-RUN npm install --force
+# R13-INF-10: npm ci (exact lockfile reproduction) instead of
+# npm install --force; npm ci --dry-run passes on this lockfile.
+RUN npm ci
 RUN npm run build
 
-FROM nginx:stable-alpine
+# R13-INF-10: base pinned to the exact image stable-alpine resolved to
+# on 2026-12-09 (digest-verified against Docker Hub: nginx 1.30.8).
+FROM nginx:1.30.8-alpine
 WORKDIR /usr/share/nginx/html
 RUN rm -rf -- *
 COPY --from=build /bookcars/frontend/build .

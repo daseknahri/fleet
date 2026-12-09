@@ -1,6 +1,14 @@
+# Gestion Auto - DEVELOPMENT compose (laptop only).
+# R13-INF-12: every host port below is bound to 127.0.0.1 (loopback
+# only) - the data services here carry default credentials (mongo
+# admin/admin, redis no auth, mongo-express admin/admin) and must never
+# listen on all interfaces, per the repo loopback rule (AGENTS.md).
 services:
   mongo:
     image: mongo:7.0.12 # Update mongo version if necessary
+    # R13-INF-07: same zombie source as prod (piped-grep healthcheck,
+    # mongod as PID 1 with no init) - tini reaps children here too.
+    init: true
     command:
       - bash
       - -lc
@@ -10,21 +18,25 @@ services:
       MONGO_INITDB_ROOT_USERNAME: admin
       MONGO_INITDB_ROOT_PASSWORD: admin
     ports:
-      - 27018:27017
+      - 127.0.0.1:27018:27017
     volumes:
       - mongodb_data:/data/db
       - mongodb_config:/data/configdb
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet --username admin --password admin --authenticationDatabase admin --eval \"try { rs.status().ok } catch (error) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}).ok }\" | grep -q 1"]
+      # R13-INF-07: no piped grep (see docker-compose.prod.yml) - the eval
+      # carries the pass/fail itself via quit(1) unless ok === 1.
+      test: ["CMD-SHELL", "mongosh --quiet --username admin --password admin --authenticationDatabase admin --eval \"let ok = 0; try { ok = rs.status().ok } catch (error) { ok = rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}).ok } if (ok !== 1) quit(1)\""]
       interval: 5s
       timeout: 5s
       retries: 30
 
   mongo-express:
-    image: mongo-express:latest
+    # R13-INF-10: pinned to the exact image latest resolved to on
+    # 2026-12-09 (digest-verified against Docker Hub: 1.0.2).
+    image: mongo-express:1.0.2
     restart: always
     ports:
-      - 8084:8081
+      - 127.0.0.1:8084:8081
     environment:
       ME_CONFIG_MONGODB_URL: mongodb://admin:admin@mongo:27017/
       ME_CONFIG_BASICAUTH_USERNAME: admin
@@ -34,10 +46,12 @@ services:
         condition: service_healthy
 
   redis:
-    image: redis:7-alpine
+    # R13-INF-10: pinned to the exact image 7-alpine resolved to on
+    # 2026-12-09 (digest-verified against Docker Hub: redis 7.4.12).
+    image: redis:7.4.12-alpine
     restart: always
     ports:
-      - 6379:6379
+      - 127.0.0.1:6379:6379
     volumes:
       - redis_data:/data
     healthcheck:
@@ -53,7 +67,7 @@ services:
     env_file: ./backend/.env.docker
     restart: always
     ports:
-      - 4002:4002
+      - 127.0.0.1:4002:4002
     depends_on:
       mongo:
         condition: service_healthy
@@ -74,7 +88,7 @@ services:
     depends_on:
       - bc-dev-backend
     ports:
-      - 3001:3001
+      - 127.0.0.1:3001:3001
     volumes:
       - ./admin:/bookcars/admin
       - /bookcars/admin/node_modules
@@ -91,8 +105,8 @@ services:
     depends_on:
       - bc-dev-backend
     ports:
-      - 8080:8080
-      - 8443:443
+      - 127.0.0.1:8080:8080
+      - 127.0.0.1:8443:443
     volumes:
       - ./frontend:/bookcars/frontend
       - /bookcars/frontend/node_modules

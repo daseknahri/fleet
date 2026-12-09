@@ -44,9 +44,13 @@ const getVersion = async (): Promise<string> => {
 
 /**
  * Deployment commit SHA, supplied by the deploy environment as
- * BC_GIT_COMMIT. 'unknown' when unset — the endpoint never invents one.
- * Set BC_GIT_COMMIT in the Coolify environment so /health reports the
- * deployed commit (used to prove a deploy actually swapped containers).
+ * BC_GIT_COMMIT (runtime, wins) or baked into the image at build time
+ * from the GIT_COMMIT build arg (R13-INF-08 fallback). 'unknown' when
+ * neither is set — the endpoint never invents one. Set GIT_COMMIT in
+ * the Coolify environment (available at build time) to the deploy
+ * commit before Redeploy; BC_GIT_COMMIT in Coolify env still overrides
+ * the baked value at runtime. Used to prove a deploy actually swapped
+ * containers.
  */
 const getCommit = (): string => {
   const commit = (process.env.BC_GIT_COMMIT || '').trim()

@@ -66,6 +66,21 @@ jobs:
       - name: Build frontend
         run: npm --prefix frontend run build
 
+  env-docker-guard:
+    # R13-INF-11 — the git-tracked .env.docker files are baked into the
+    # images (all three Dockerfiles COPY .env.docker to .env), so they
+    # must hold placeholders only. Fails the build if a secret-bearing
+    # key carries a real value. See scripts/check-env-docker-placeholders.sh.
+    name: .env.docker placeholders only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check .env.docker files hold placeholders only
+        run: bash scripts/check-env-docker-placeholders.sh
+
   p0:
     name: P0 (8 suites, MongoDB rs0 + Redis)
     runs-on: ubuntu-latest

@@ -14,6 +14,11 @@
 services:
   mongo:
     image: mongo:7.0.12
+    # R13-INF-07: tini reaps orphaned children - mongod is PID 1 with no
+    # init, and the old piped-grep healthcheck left zombies behind
+    # (deploy-34 section 8: 4,174 zombies, growing ~26/hour). The
+    # healthcheck below no longer spawns a child process either.
+    init: true
     # R13-INF-05 — 2g / 1.0 CPU (largest single service; WiredTiger
     # already capped at 0.25 GB inside it).
     mem_limit: 2g
@@ -30,13 +35,20 @@ services:
       - mongodb_data:/data/db
       - mongodb_config:/data/configdb
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet --username admin --password ${SERVICE_PASSWORD_MONGO} --authenticationDatabase admin --eval \"try { rs.status().ok } catch (error) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}).ok }\" | grep -q 1"]
+      # R13-INF-07: no piped grep - the old " | grep -q 1" spawned a child
+      # process per probe that mongod (PID 1, no init) never reaped. The
+      # eval now carries the pass/fail itself (quit(1) unless ok === 1),
+      # keeping the exact old semantics: rs.status().ok, self-initiating
+      # the replica set when it is not up yet.
+      test: ["CMD-SHELL", "mongosh --quiet --username admin --password ${SERVICE_PASSWORD_MONGO} --authenticationDatabase admin --eval \"let ok = 0; try { ok = rs.status().ok } catch (error) { ok = rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}).ok } if (ok !== 1) quit(1)\""]
       interval: 30s
       timeout: 5s
       retries: 30
 
   redis:
-    image: redis:7-alpine
+    # R13-INF-10: pinned to the exact image 7-alpine resolved to on
+    # 2026-12-09 (digest-verified against Docker Hub: redis 7.4.12).
+    image: redis:7.4.12-alpine
     # R13-INF-05 — 256m / 0.5 CPU.
     mem_limit: 256m
     cpus: 0.5
@@ -53,6 +65,14 @@ services:
     build:
       context: .
       dockerfile: ./backend/Dockerfile
+      args:
+        # R13-INF-08: bake the deploy commit into the image so /health
+        # reports it even if BC_GIT_COMMIT is not set in Coolify env.
+        # Set GIT_COMMIT in Coolify env (available at build time) to
+        # the deploy commit before Redeploy; a runtime BC_GIT_COMMIT
+        # still wins over the baked value, and with neither set /health
+        # reports 'unknown', as before.
+        GIT_COMMIT: ${GIT_COMMIT:-}
     # R13-INF-01 — env_file KEPT: these prod-required vars come ONLY from
     # backend/.env.docker (not from environment: below, not from Coolify
     # env as verified): BC_SMTP_FROM, BC_CDN_USERS, BC_CDN_TEMP_USERS,
@@ -80,7 +100,7 @@ services:
     mem_limit: 1g
     cpus: 1.0
     # R13-INF-06 — /health probe (backend listens on 4002 by default;
-    # node:lts-alpine ships busybox wget). Frontends wait on this
+    # node:26.15.0-alpine ships busybox wget). Frontends wait on this
     # before starting (depends_on condition below).
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:4002/health || exit 1"]
