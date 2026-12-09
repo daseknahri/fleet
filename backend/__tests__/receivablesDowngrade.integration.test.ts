@@ -123,6 +123,22 @@ const postRent = async (booking: any, amount: number) =>
     actorId: adminId,
   })
 
+// R13-PAY-04 — the Deposit downgrade leg is earned only by a fully-paid
+// deposit, so the Deposit-expectation tests post it; the deposit-unpaid
+// path gets its own test below.
+const postDeposit = async (booking: any, amount: number) =>
+  postRentalPayment({
+    bookingId: booking._id.toString(),
+    date: new Date(),
+    amount,
+    currency: 'MAD',
+    method: bookcarsTypes.RentalPaymentMethod.Card,
+    purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+    source: bookcarsTypes.RentalPaymentSource.Stripe,
+    providerReference: `pi_w16_dep_${rand()}`,
+    actorId: adminId,
+  })
+
 const statusOf = async (bookingId: mongoose.Types.ObjectId) =>
   (await Booking.findById(bookingId).lean())?.status
 
@@ -179,6 +195,7 @@ afterEach(async () => {
 describe('Wave 1.6 — refreshBookingPaymentStatus downgrade', () => {
   it('a Paid booking with rent still owed downgrades to Deposit', async () => {
     const fixture = await makeFixture('downgrade-owes')
+    await postDeposit(fixture.booking, 250)
     const refresh = await refreshBookingPaymentStatus(fixture.booking._id)
     expect(refresh.updated).toBe(true)
     expect(refresh.status).toBe(bookcarsTypes.BookingStatus.Deposit)
@@ -199,6 +216,7 @@ describe('Wave 1.6 — refreshBookingPaymentStatus downgrade', () => {
   it('an approved charge on a fully-paid booking downgrades it to Deposit', async () => {
     const fixture = await makeFixture('downgrade-charge')
     await postRent(fixture.booking, 1000)
+    await postDeposit(fixture.booking, 250)
     await ContractCharge.create({
       supplier: fixture.supplier._id,
       booking: fixture.booking._id,
@@ -215,6 +233,32 @@ describe('Wave 1.6 — refreshBookingPaymentStatus downgrade', () => {
     expect(refresh.status).toBe(bookcarsTypes.BookingStatus.Deposit)
     expect(refresh.outstandingBalance).toBe(150)
     expect(await statusOf(fixture.booking._id)).toBe(bookcarsTypes.BookingStatus.Deposit)
+  })
+
+  it('a rent-paid booking with an unpaid deposit falls back to Pending, not Deposit (R13-PAY-04)', async () => {
+    const fixture = await makeFixture('downgrade-no-deposit')
+    await postRent(fixture.booking, 1000)
+    await ContractCharge.create({
+      supplier: fixture.supplier._id,
+      booking: fixture.booking._id,
+      type: bookcarsTypes.ContractChargeType.Fee,
+      reason: 'Late return fee',
+      amount: 150,
+      currency: 'MAD',
+      status: bookcarsTypes.ApprovalDecision.Approved,
+      requestedBy: adminId,
+      decidedBy: adminId,
+    })
+    const refresh = await refreshBookingPaymentStatus(fixture.booking._id)
+    expect(refresh.updated).toBe(true)
+    expect(refresh.status).toBe(bookcarsTypes.BookingStatus.Pending)
+    expect(refresh.outstandingBalance).toBe(150)
+    const row = await Booking.findById(fixture.booking._id).lean()
+    expect(row?.status).toBe(bookcarsTypes.BookingStatus.Pending)
+    // Pending-with-hold semantics: the confirmed lifecycle and the
+    // cleared hold window stay, so the car is not freed.
+    expect(row?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
+    expect(row?.expireAt).toBeFalsy()
   })
 
   it('a Pending charge does not downgrade a fully-paid booking', async () => {
@@ -239,6 +283,7 @@ describe('Wave 1.6 — refreshBookingPaymentStatus downgrade', () => {
   it('decideCharge approving a charge downgrades the booking via HTTP', async () => {
     const fixture = await makeFixture('downgrade-http')
     await postRent(fixture.booking, 1000)
+    await postDeposit(fixture.booking, 250)
     // Contract operations scope by supplier: the supplier token carries
     // it; an admin caller must pass ?supplier=. The charge is created
     // by the supplier and decided by a different admin (four-eyes: the

@@ -1051,8 +1051,9 @@ export const postProviderPayment = (input: Omit<PostRentalPaymentInput, 'method'
  * `Pending`/`Reserved` with nothing outstanding becomes `Paid`;
  * `Deposit` with nothing outstanding becomes `PaidInFull`. The reverse
  * also holds (Wave 1.6): a `Paid`/`PaidInFull` booking with an
- * outstanding balance again falls back to `Deposit`, so the label can
- * never claim 'paid' while money is owed. A booking
+ * outstanding balance again falls back to `Deposit` when the deposit is
+ * paid in full, else to `Pending` (R13-PAY-04 — rent paid, deposit due),
+ * so the label can never claim 'paid' while money is owed. A booking
  * whose dates are now taken by another (reserving) booking cannot be
  * confirmed into a reserving status: the conflict is reported
  * (`conflict: true`) and the status is left untouched — the payment stays
@@ -1149,9 +1150,18 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
   // Downgrade leg (Wave 1.6) — the status must move DOWN when money
   // becomes owed again: a Paid/PaidInFull booking that gains an approved
   // charge, or a price increase, falls back to Deposit (deposit paid,
-  // rent due). It NEVER falls back to Pending: a Pending booking reserves
-  // the car only while its hold window is open, and a confirmed booking
-  // carries no expireAt — Pending would silently free the car.
+  // rent due).
+  // R13-PAY-04 — the Deposit landing is earned, not assumed: it is used
+  // only when the deposit is actually paid in full (depositPayments >=
+  // refundableDeposit). A rent-paid / deposit-unpaid booking that gains
+  // an outstanding balance falls back to Pending instead — "rent paid,
+  // deposit due" — with hold semantics: the lifecycle stays Confirmed
+  // and expireAt stays cleared (see the flip below), so the car is NOT
+  // freed; the checkout sweeper only voids Pending bookings whose
+  // expireAt has passed or that are still Draft holds, neither of which
+  // applies here. The upgrade leg restores Paid once the balance (and
+  // the deposit) clears. Deposit-free bookings (refundableDeposit 0)
+  // keep the old behaviour: 0 >= 0.
   // R13-PAY-03 — an open Stripe dispute is money owed again too: the
   // chargeback claws the money back at Stripe while the ledger leg is
   // still Posted (the leg reverses only if the dispute is lost), so
@@ -1166,7 +1176,10 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
     // the chase covers it) but the contract's Paid label stands. The
     // GH-17 flag sync below still runs, so isPayedInFull follows the ledger.
     && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Completed
-  const target = downgrade ? bookcarsTypes.BookingStatus.Deposit : upgradeTarget
+  const depositFullyPaid = receivable.depositPayments >= receivable.refundableDeposit
+  const target = downgrade
+    ? (depositFullyPaid ? bookcarsTypes.BookingStatus.Deposit : bookcarsTypes.BookingStatus.Pending)
+    : upgradeTarget
   // Nothing outstanding, and either real money was posted or the contract
   // total is zero (a genuinely free booking confirms with no payment).
   // The outstanding check applies to the upgrade leg only: for the

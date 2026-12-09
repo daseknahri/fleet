@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from 'express'
 import redis from '../config/redis'
 import * as env from '../config/env.config'
+import * as logger from '../utils/logger'
 
 const TOKEN_BUCKET_LUA = `
   local key = KEYS[1]
@@ -38,10 +39,18 @@ const TOKEN_BUCKET_LUA = `
 
 const isTest = env.CI
 
+// R13-SEC-06 — a Redis failure used to fail OPEN for every bucket at once
+// (the catch below just called next()), so a Redis outage silently
+// disabled all limiters. Buckets now declare whether they fail closed:
+// auth + checkout fail CLOSED (503) — an outage must never hand out
+// unlimited sign-in / checkout attempts. Low-risk buckets (mail,
+// license, signing) still fail open, but the failure is logged so it
+// alerts instead of passing silently.
 const createRateLimiter = (
   scope: string,
   capacity: number = env.RATE_LIMIT_CAPACITY,
   refillRateMs: number = env.RATE_LIMIT_REFILL_RATE_MS,
+  options?: { failClosed?: boolean },
 ) => async (req: Request, res: Response, next: NextFunction) => {
   if (isTest && !req.headers['x-test-rate-limit']) {
     return next()
@@ -74,14 +83,21 @@ const createRateLimiter = (
     return res.status(429).json({
       message: 'Too many requests, please try again later.',
     })
-  } catch {
+  } catch (err) {
+    logger.error(`[rateLimiter:${scope}] Redis failure`, err)
+    if (options?.failClosed) {
+      return res.status(503).json({
+        message: 'Service temporarily unavailable, please try again later.',
+      })
+    }
     return next()
   }
 }
 
 // Default scope guards the authentication endpoints; its Redis key layout
-// (ratelimit:auth:<ip>) and behaviour are unchanged.
-export const rateLimiter = createRateLimiter('auth')
+// (ratelimit:auth:<ip>) and behaviour are unchanged, except a Redis
+// failure now fails CLOSED (R13-SEC-06).
+export const rateLimiter = createRateLimiter('auth', undefined, undefined, { failClosed: true })
 
 // Separate bucket for the public contact-form mail endpoint, so mail abuse
 // cannot drain the sign-in bucket of the same IP (and vice versa).
@@ -96,7 +112,8 @@ export const mailRateLimiter = createRateLimiter('mail')
 // one token per 2 s) — the same budget upstream applied to checkout.
 // Anonymous-capable by design: the limiter keys on IP only, no auth
 // middleware is added (checkout identity comes from the body).
-export const checkoutRateLimiter = createRateLimiter('checkout')
+// R13-SEC-06: like auth, a Redis failure fails CLOSED here.
+export const checkoutRateLimiter = createRateLimiter('checkout', undefined, undefined, { failClosed: true })
 
 // GA-PAR-12: the public online-signing surface is unauthenticated by
 // design (the capability token is the credential), so it gets its OWN
@@ -108,6 +125,12 @@ export const checkoutRateLimiter = createRateLimiter('checkout')
 // burst 10, then one token per 90 s (a sustained 10 per 15 min per IP).
 export const signGetRateLimiter = createRateLimiter('sign-get', 30, 30000)
 export const signPostRateLimiter = createRateLimiter('sign-post', 10, 90000)
+
+// R13-SEC-09 — the unauthenticated country-code lookup gets its own
+// bucket (burst 30, then 1 token per 30 s per IP), so a trivial loop
+// cannot burn the paid ipinfo quota. The per-IP cache in ipinfoHelper
+// means a legitimate client hits ipinfo at most once per TTL anyway.
+export const ipinfoRateLimiter = createRateLimiter('ipinfo', 30, 30000)
 
 // R13-SEC-04 — the anonymous license upload endpoint (createLicense)
 // gets its own bucket: burst 5, then 1 token per 60 s per IP.

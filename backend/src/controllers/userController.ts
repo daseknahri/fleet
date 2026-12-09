@@ -718,39 +718,47 @@ export const checkToken = async (req: Request, res: Response) => {
   const { userId, email } = req.params
 
   try {
+    // R13-SEC-11 — the old shape was an existence oracle: 200 vs 204
+    // revealed whether an inactive, unverified user with a pending token
+    // existed for a given userId+email, without presenting the token.
+    // Now the answer is uniform (204) unless the caller presents the
+    // token itself: the presented token is looked up first, and only a
+    // matching token for an inactive user of the right type earns a 200.
+    // Every caller (Activate / ResetPassword, frontend + admin) presents
+    // the token from the link, so the legit flow is unchanged.
+    const token = await Token.findOne({
+      user: new mongoose.Types.ObjectId(userId),
+      token: req.params.token,
+    })
+
+    if (!token) {
+      res.sendStatus(204)
+      return
+    }
+
     const user = await User.findOne({
       _id: new mongoose.Types.ObjectId(userId),
       email,
     })
 
-    if (user) {
-      const type = req.params.type.toLowerCase() as bookcarsTypes.AppType
-
-      if (
-        ![bookcarsTypes.AppType.Frontend, bookcarsTypes.AppType.Admin].includes(type)
-        || (type === bookcarsTypes.AppType.Admin && user.type === bookcarsTypes.UserType.User)
-        || (type === bookcarsTypes.AppType.Frontend && user.type !== bookcarsTypes.UserType.User)
-        || user.active
-      ) {
-        res.sendStatus(204)
-        return
-      }
-
-      const token = await Token.findOne({
-        user: new mongoose.Types.ObjectId(userId),
-        token: req.params.token,
-      })
-
-      if (token) {
-        res.sendStatus(200)
-        return
-      }
-
+    if (!user) {
       res.sendStatus(204)
       return
     }
 
-    res.sendStatus(204)
+    const type = req.params.type.toLowerCase() as bookcarsTypes.AppType
+
+    if (
+      ![bookcarsTypes.AppType.Frontend, bookcarsTypes.AppType.Admin].includes(type)
+      || (type === bookcarsTypes.AppType.Admin && user.type === bookcarsTypes.UserType.User)
+      || (type === bookcarsTypes.AppType.Frontend && user.type !== bookcarsTypes.UserType.User)
+      || user.active
+    ) {
+      res.sendStatus(204)
+      return
+    }
+
+    res.sendStatus(200)
   } catch (err) {
     logger.error(`[user.checkToken] ${i18n.t('ERROR')} ${JSON.stringify(req.params)}`, err)
     res.status(500).send(i18n.t('ERROR'))
@@ -1034,12 +1042,11 @@ export const signin = async (req: Request, res: Response) => {
 
       if (stayConnected) {
         //
-        // Cookies can no longer set an expiration date more than 400 days in the future.
-        // The limit MUST NOT be greater than 400 days in duration.
-        // The RECOMMENDED limit is 400 days in duration, but the user agent MAY adjust the
-        // limit to be less.
+        // R13-SEC-07 — the stay-connected cookie used to run 400 days
+        // (the browser cap) while the JWT itself never expired. The
+        // cookie now matches the capped 30-day JWT expiry.
         //
-        cookieOptions.maxAge = 400 * 24 * 60 * 60 * 1000
+        cookieOptions.maxAge = authHelper.STAY_CONNECTED_JWT_EXPIRE_SECONDS * 1000
       } else {
         //
         // Cookie maxAge option is set in milliseconds.
@@ -1184,12 +1191,11 @@ export const socialSignin = async (req: Request, res: Response) => {
 
     if (stayConnected) {
       //
-      // Cookies can no longer set an expiration date more than 400 days in the future.
-      // The limit MUST NOT be greater than 400 days in duration.
-      // The RECOMMENDED limit is 400 days in duration, but the user agent MAY adjust the
-      // limit to be less.
+      // R13-SEC-07 — the stay-connected cookie used to run 400 days
+      // (the browser cap) while the JWT itself never expired. The
+      // cookie now matches the capped 30-day JWT expiry.
       //
-      cookieOptions.maxAge = 400 * 24 * 60 * 60 * 1000
+      cookieOptions.maxAge = authHelper.STAY_CONNECTED_JWT_EXPIRE_SECONDS * 1000
     } else {
       //
       // Cookie maxAge option is set in milliseconds.
@@ -1272,7 +1278,7 @@ export const signout = async (req: Request, res: Response) => {
       if (sessionData?.sid && helper.isValidObjectId(sessionData.id)) {
         const expireAt = sessionData.exp
           ? new Date(sessionData.exp * 1000)
-          : new Date(Date.now() + 400 * 24 * 60 * 60 * 1000) // stay-connected tokens carry no exp; the cookie cap is 400 days
+          : new Date(Date.now() + authHelper.STAY_CONNECTED_JWT_EXPIRE_SECONDS * 1000) // R13-SEC-07: stay-connected tokens now expire (30 days); the fallback matches that cap, not the old 400-day cookie cap
         await RevokedSession.updateOne(
           { sid: sessionData.sid },
           { $setOnInsert: { sid: sessionData.sid, user: sessionData.id, expireAt } },

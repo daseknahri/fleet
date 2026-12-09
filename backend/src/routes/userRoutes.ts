@@ -14,7 +14,10 @@ routes.route(routeNames.create).post(authJwt.verifyToken, agencyAuth.requireAgen
 routes.route(routeNames.checkToken).get(userController.checkToken)
 routes.route(routeNames.deleteTokens).delete(userController.deleteTokens)
 routes.route(routeNames.resend).post(rateLimiter, userController.resend)
-routes.route(routeNames.activate).post(userController.activate)
+// R13-SEC-10 — activate joins the auth bucket like resend/signin:
+// consistency, not a guessing risk (tokens are ~126-bit), but an
+// unmetered activation endpoint is free to hammer.
+routes.route(routeNames.activate).post(rateLimiter, userController.activate)
 routes.route(routeNames.signin).post(rateLimiter, userController.signin)
 routes.route(routeNames.socialSignin).post(rateLimiter, userController.socialSignin)
 routes.route(routeNames.signout).post(userController.signout)

@@ -226,35 +226,66 @@ export const decide = async (req: Request, res: Response) => {
     if (!user || typeof decision !== 'string' || !['approved','rejected'].includes(decision) || String(reason||'').trim().length > 1000) {
  res.status(400).send('Invalid decision'); return 
 }
-    const approval = await Approval.findOne({ _id: req.params.id, ...scope(req), status: bookcarsTypes.ApprovalDecision.Pending })
-    if (!approval) {
+    // R13-DECIDE-ATOMIC — the decide must be atomic: the old shape did
+    // findOne({status: Pending}) then mutated and saved, so two deciders
+    // racing both loaded Pending, both got success, and only the second
+    // decision persisted. The pre-read below decides nothing — it only
+    // feeds the guards (self-approval, trashed-booking walls) that need
+    // the row. The claim is the findOneAndUpdate: it matches only a
+    // still-Pending row, so exactly one racer wins and the loser gets a
+    // 404 (already decided).
+    const existing = await Approval.findOne({ _id: req.params.id, ...scope(req), status: bookcarsTypes.ApprovalDecision.Pending })
+    if (!existing) {
  res.sendStatus(404); return 
 }
     // Approvals policy, decision 1.4: a single decider, and the
     // requester can never decide their own request.
-    if (isSelfApproval(approval.requestedBy, user._id)) {
+    if (isSelfApproval(existing.requestedBy, user._id)) {
  res.status(403).send('The requester cannot decide their own approval request'); return 
 }
     // GA-PAR-22 (§2.5): a charge/invoice on a trashed booking cannot be
     // decided — restore the booking first. The wall sits before the
     // decision is saved, so a refused decide changes nothing.
-    if (approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {
-      const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier }).select('booking').lean()
+    if (existing.subjectType === 'contract-charge' && mongoose.isValidObjectId(existing.subject)) {
+      const charge = await ContractCharge.findOne({ _id: existing.subject, supplier: existing.supplier }).select('booking').lean()
       const chargeBooking = charge ? await Booking.findById(charge.booking).select('_id deletedAt').lean() : null
       if (chargeBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
 }
     }
-    if (approval.subjectType === 'invoice' && mongoose.isValidObjectId(approval.subject)) {
-      const invoice = await Invoice.findOne({ _id: approval.subject, supplier: approval.supplier }).select('booking').lean()
+    if (existing.subjectType === 'invoice' && mongoose.isValidObjectId(existing.subject)) {
+      const invoice = await Invoice.findOne({ _id: existing.subject, supplier: existing.supplier }).select('booking').lean()
       const invoiceBooking = invoice ? await Booking.findById(invoice.booking).select('_id deletedAt').lean() : null
       if (invoiceBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
 }
     }
-    approval.status = decision === 'approved' ? bookcarsTypes.ApprovalDecision.Approved : bookcarsTypes.ApprovalDecision.Rejected
-    approval.decidedBy = new mongoose.Types.ObjectId(user._id); approval.decidedAt = new Date(); approval.decisionReason = String(reason || '').trim() || undefined
-    await approval.save()
+    // R13-ADM-03 preserved: the decider's note goes to decisionReason;
+    // reason (the requester's justification) is never overwritten.
+    // The decided-by/at values are locals: they are what the atomic
+    // $set writes, and the downstream side effects reuse them instead
+    // of re-reading them off the claimed doc (whose inferred field
+    // types are nullable under findOneAndUpdate).
+    const decidedBy = new mongoose.Types.ObjectId(user._id)
+    const decidedAt = new Date()
+    const decisionUpdate: Record<string, unknown> = {
+      status: decision === 'approved' ? bookcarsTypes.ApprovalDecision.Approved : bookcarsTypes.ApprovalDecision.Rejected,
+      decidedBy,
+      decidedAt,
+    }
+    const trimmedReason = String(reason || '').trim()
+    if (trimmedReason) {
+      decisionUpdate.decisionReason = trimmedReason
+    }
+    const approval = await Approval.findOneAndUpdate(
+      { _id: req.params.id, ...scope(req), status: bookcarsTypes.ApprovalDecision.Pending },
+      { $set: decisionUpdate },
+      { new: true },
+    )
+    if (!approval) {
+      // A concurrent decide claimed the row first.
+      res.sendStatus(404); return
+    }
     // R13-ADM-02 — the middleware defers logging to this controller
     // (the route :id is an ObjectId); a money-affecting decision by the
     // platform admin must leave an AdminAccessLog row like every other
@@ -317,7 +348,7 @@ export const decide = async (req: Request, res: Response) => {
           invoice.payments = []
           invoice.status = bookcarsTypes.InvoiceStatus.Voided
           invoice.voidedAt = new Date()
-          invoice.voidedBy = approval.decidedBy
+          invoice.voidedBy = decidedBy
           invoice.voidReason = `Approval rejected${approval.decisionReason ? `: ${approval.decisionReason}` : ''}`.slice(0, 1000)
           await invoice.save()
         }
@@ -350,7 +381,7 @@ export const decide = async (req: Request, res: Response) => {
     if (approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {
       const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier, status: bookcarsTypes.ApprovalDecision.Pending })
       if (charge) {
-        charge.status = approval.status; charge.decidedBy = approval.decidedBy; charge.decidedAt = approval.decidedAt; charge.decisionNote = approval.decisionReason || undefined
+        charge.status = approval.status; charge.decidedBy = decidedBy; charge.decidedAt = decidedAt; charge.decisionNote = approval.decisionReason || undefined
         await charge.save()
       }
     }

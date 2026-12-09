@@ -22,6 +22,14 @@ export type SessionData = {
 }
 
 /**
+ * R13-SEC-07 — stay-connected sessions are capped at 30 days: a stolen
+ * token must not stay valid indefinitely (previously a stay-connected
+ * JWT carried no exp at all and its cookie ran 400 days). H-007
+ * revocation (sign-out / password change) still applies on top.
+ */
+export const STAY_CONNECTED_JWT_EXPIRE_SECONDS = 30 * 24 * 60 * 60
+
+/**
  * Sign and return the JWT.
  *
  * @async
@@ -34,7 +42,9 @@ export const encryptJWT = async (payload: SessionData, stayConnected?: boolean) 
     .setProtectedHeader({ alg: jwtAlg })
     .setIssuedAt()
 
-  if (!stayConnected) {
+  if (stayConnected) {
+    jwt.setExpirationTime(STAY_CONNECTED_JWT_EXPIRE_SECONDS)
+  } else {
     jwt.setExpirationTime(`${env.JWT_EXPIRE_AT} seconds`)
   }
 
