@@ -12,8 +12,12 @@
  *     Mileage" claim is true car-for-car.
  *
  * Usage (from the repo root):
- *   node backend/migrations/ps-w1-2026-12-04.mjs [--apply]
+ *   node backend/migrations/ps-w1-2026-12-04.mjs [--apply] [--confirm <db>]
  *   BC_DB_URI must point at the target database.
+ *   R13-DATA-07: --apply refuses to run unless --confirm names the
+ *   database the URI actually points at (printed as "Target database"
+ *   by the dry run) - a typo'd URI must not retire/seed in the wrong
+ *   database.
  *
  * Without --apply this is a DRY RUN: it prints exactly what it would
  * change and exits 0 without writing anything. With --apply it writes,
@@ -27,7 +31,8 @@
  *
  * Live-DB instructions (deploy step): run the dry run against the
  * production database first, confirm the counts (1 car to retire,
- * 8 cars to unlimit — TEST-006 is already -1), then run with --apply,
+ * 8 cars to unlimit - TEST-006 is already -1), then run with
+ * --apply --confirm <db> (the database name the dry run printed),
  * then verify with:
  *   db.Car.countDocuments({ _id: ObjectId('6af25966b7e6b4f5b6a897d9'), deletedAt: { $ne: null } }) // 1
  *   db.Car.countDocuments({ name: /^TEST - /, deletedAt: null, mileage: -1 })                 // 9
@@ -59,6 +64,18 @@ const client = new MongoClient(uri)
 
 try {
   await client.connect()
+  // R13-DATA-07 - target-database identity check: print the database
+  // the URI actually points at, and refuse --apply unless the operator
+  // confirms it by name. A typo'd BC_DB_URI used to retire/seed in
+  // whatever database it pointed at; the dry-run printout was the
+  // only check.
+  const dbName = client.db().databaseName
+  console.log(`Target database: ${dbName}`)
+  const confirmIndex = process.argv.indexOf('--confirm')
+  const confirmDb = confirmIndex >= 0 ? process.argv[confirmIndex + 1] : undefined
+  if (apply && confirmDb !== dbName) {
+    fail(`--apply requires --confirm <database> matching the target database "${dbName}" - re-run with --apply --confirm ${dbName} after checking the dry-run printout`)
+  }
   const cars = client.db().collection('Car')
   const now = new Date()
 

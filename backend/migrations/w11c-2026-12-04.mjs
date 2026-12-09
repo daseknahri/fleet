@@ -15,8 +15,12 @@
  * have produced as its starting point.
  *
  * Usage (from the repo root):
- *   node backend/migrations/w11c-2026-12-04.mjs [--apply]
+ *   node backend/migrations/w11c-2026-12-04.mjs [--apply] [--confirm <db>]
  *   BC_DB_URI must point at the target database.
+ *   R13-DATA-07: --apply refuses to run unless --confirm names the
+ *   database the URI actually points at (printed as "Target database"
+ *   by the dry run). Only live cars are seeded - trashed cars never
+ *   bump their version, so they are left untouched.
  *
  * Without --apply this is a DRY RUN: it prints exactly what it would
  * change and exits 0 without writing anything. With --apply it writes,
@@ -41,19 +45,35 @@ const client = new MongoClient(uri)
 
 try {
   await client.connect()
+  // R13-DATA-07 - target-database identity check: print the database
+  // the URI actually points at, and refuse --apply unless the operator
+  // confirms it by name. A typo'd BC_DB_URI used to retire/seed in
+  // whatever database it pointed at; the dry-run printout was the
+  // only check.
+  const dbName = client.db().databaseName
+  console.log(`Target database: ${dbName}`)
+  const confirmIndex = process.argv.indexOf('--confirm')
+  const confirmDb = confirmIndex >= 0 ? process.argv[confirmIndex + 1] : undefined
+  if (apply && confirmDb !== dbName) {
+    fail(`--apply requires --confirm <database> matching the target database "${dbName}" - re-run with --apply --confirm ${dbName} after checking the dry-run printout`)
+  }
   const cars = client.db().collection('Car')
 
+  // R13-DATA-07 - live cars only: trashed cars never bump their
+  // version, so seeding them writes rows the migration does not need.
   const missing = await cars
-    .find({ bookingReservationVersion: { $exists: false } })
-    .project({ _id: 1, name: 1, licensePlate: 1, deletedAt: 1 })
+    .find({ bookingReservationVersion: { $exists: false }, deletedAt: null })
+    .project({ _id: 1, name: 1, licensePlate: 1 })
     .toArray()
   const live = await cars.countDocuments({ deletedAt: null })
   const total = await cars.countDocuments({})
+  const trashedMissing = await cars.countDocuments({ bookingReservationVersion: { $exists: false }, deletedAt: { $ne: null } })
 
   console.log(`Cars total: ${total}, live (not trashed): ${live}`)
-  console.log(`Cars missing bookingReservationVersion: ${missing.length}`)
+  console.log(`Cars missing bookingReservationVersion (live only): ${missing.length}`)
+  console.log(`Trashed cars missing bookingReservationVersion (left untouched): ${trashedMissing}`)
   for (const car of missing) {
-    console.log(`  seed 0: ${car.name} (${car._id}) plate=${car.licensePlate || '-'} trashed=${!!car.deletedAt}`)
+    console.log(`  seed 0: ${car.name} (${car._id}) plate=${car.licensePlate || '-'}`)
   }
 
   if (!apply) {
@@ -63,14 +83,14 @@ try {
 
   if (missing.length > 0) {
     await cars.updateMany(
-      { bookingReservationVersion: { $exists: false } },
+      { bookingReservationVersion: { $exists: false }, deletedAt: null },
       { $set: { bookingReservationVersion: 0 } },
     )
   }
 
   // Verification — re-read, never trust the write result alone.
-  const afterMissing = await cars.countDocuments({ bookingReservationVersion: { $exists: false } })
-  const afterZero = await cars.countDocuments({ bookingReservationVersion: 0 })
+  const afterMissing = await cars.countDocuments({ bookingReservationVersion: { $exists: false }, deletedAt: null })
+  const afterZero = await cars.countDocuments({ bookingReservationVersion: 0, deletedAt: null })
   console.log(`After: missing=${afterMissing}, version 0=${afterZero}`)
   if (afterMissing !== 0) {
     fail('verification failed — cars still missing bookingReservationVersion')

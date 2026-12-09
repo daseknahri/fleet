@@ -875,7 +875,7 @@ export const checkLocation = async (req: Request, res: Response) => {
     }
 
     const carCount = await Car
-      .find({ locations: _id } as any).find(agencyLocationMatch(req) as any)
+      .find({ locations: _id, deletedAt: null } as any).find(agencyLocationMatch(req) as any)
       .limit(1)
       .countDocuments()
 

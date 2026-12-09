@@ -1150,6 +1150,14 @@ describe('GET /api/check-car/:id', () => {
       .get(`/api/check-car/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
+
+    // R13-DATA-08 - a trashed booking does not count: the car is free
+    booking.deletedAt = new Date()
+    await booking.save()
+    res = await request(app)
+      .get(`/api/check-car/${CAR1_ID}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(204)
     await Booking.deleteOne({ _id: booking._id })
 
     // test failure (wrong car id)
@@ -1159,6 +1167,57 @@ describe('GET /api/check-car/:id', () => {
     expect(res.statusCode).toBe(400)
 
     await testHelper.signout(token)
+  })
+})
+
+describe('GET /api/frontend-fleet-summary', () => {
+  it('should exclude fully-booked and coming-soon cars (R13-CX-06)', async () => {
+    const base = await request(app).get('/api/frontend-fleet-summary')
+    expect(base.statusCode).toBe(200)
+    const before = base.body.totalCars
+
+    const mkCar = (overrides: object) => new Car({
+      name: 'Fleet Summary Probe',
+      supplier: SUPPLIER1_ID,
+      minimumAge: 21,
+      locations: [LOCATION1_ID],
+      dailyPrice: 50,
+      deposit: 100,
+      available: true,
+      type: bookcarsTypes.CarType.Diesel,
+      gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true,
+      seats: 5,
+      doors: 4,
+      fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: 100,
+      cancellation: 0,
+      amendments: 0,
+      theftProtection: 0,
+      collisionDamageWaiver: 0,
+      fullInsurance: 0,
+      additionalDriver: 0,
+      range: bookcarsTypes.CarRange.Midi,
+      ...overrides,
+    })
+
+    // a bookable car counts
+    const bookable = mkCar({})
+    await bookable.save()
+    let res = await request(app).get('/api/frontend-fleet-summary')
+    expect(res.statusCode).toBe(200)
+    expect(res.body.totalCars).toBe(before + 1)
+
+    // fully-booked and coming-soon cars do not count
+    const fullyBooked = mkCar({ name: 'Fleet Summary Probe FB', fullyBooked: true })
+    await fullyBooked.save()
+    const comingSoon = mkCar({ name: 'Fleet Summary Probe CS', comingSoon: true })
+    await comingSoon.save()
+    res = await request(app).get('/api/frontend-fleet-summary')
+    expect(res.statusCode).toBe(200)
+    expect(res.body.totalCars).toBe(before + 1)
+
+    await Car.deleteMany({ _id: { $in: [bookable._id, fullyBooked._id, comingSoon._id] } })
   })
 })
 

@@ -208,6 +208,50 @@ const canonicalFilter = (value: unknown): string => {
 }
 
 /**
+ * R13-DATA-06 - replace the pre-fix global unique email index with the
+ * partial one the User schema now declares. The schema edit alone
+ * cannot do this: createIndexes() refuses to build `email_1` while a
+ * live index with that name but different options exists
+ * (IndexOptionsConflict), so the old index would stay and the fix
+ * would be a no-op. This runs at the start of initialize(), before
+ * createCollection() runs createIndexes() - and before the server
+ * listens (index.ts), so no traffic can insert while the index is
+ * briefly absent. A fresh database (no User collection yet) is a
+ * no-op: createCollection() below creates the collection and builds
+ * the partial index from the schema. Idempotent: an already-partial
+ * index is left alone.
+ */
+export const prepareUserEmailIndex = async (): Promise<void> => {
+  const indexName = 'email_1'
+  const desiredFilter = { deletedAt: null }
+  let indexes: Awaited<ReturnType<typeof User.collection.indexes>>
+  try {
+    indexes = await User.collection.indexes()
+  } catch (err: unknown) {
+    // NamespaceNotFound (code 26): the collection does not exist yet.
+    const code = (err as { code?: number, codeName?: string }).code
+    const codeName = (err as { code?: number, codeName?: string }).codeName
+    if (code === 26 || codeName === 'NamespaceNotFound') {
+      logger.info('User collection does not exist yet - skipping email index preparation')
+      return
+    }
+    throw err
+  }
+  const existing = indexes.find((index) => index.name === indexName
+    || (JSON.stringify(index.key) === JSON.stringify({ email: 1 }) && (index as { unique?: boolean }).unique === true))
+  if (!existing || !existing.name) {
+    return
+  }
+  const filter = (existing as { partialFilterExpression?: unknown }).partialFilterExpression
+  if (existing.unique === true && canonicalFilter(filter) === canonicalFilter(desiredFilter)) {
+    logger.info(`User email index "${indexName}" is already the partial index (deletedAt: null)`)
+    return
+  }
+  await User.collection.dropIndex(existing.name)
+  logger.info(`Dropped legacy User email index "${existing.name}" (global unique); the partial index (deletedAt: null) is recreated by createIndexes()`)
+}
+
+/**
  * Updates TTL index.
  *
  * @async
@@ -444,6 +488,16 @@ export const initialize = async (createIndexes: boolean = true): Promise<boolean
     if (mongoose.connection.readyState !== mongoose.ConnectionStates.connected) {
       throw new Error('Mongoose connection is not ready')
     }
+
+    //
+    // R13-DATA-06 - drop the legacy global unique email index (if any)
+    // BEFORE createCollection() runs createIndexes(): the schema's new
+    // partial index carries the same name, and createIndexes() would
+    // otherwise throw an IndexOptionsConflict and leave the old index
+    // in place. Runs before the server listens (index.ts), so no
+    // traffic can insert while the index is briefly absent.
+    //
+    await prepareUserEmailIndex()
 
     //
     // Create collections

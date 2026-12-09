@@ -1569,7 +1569,7 @@ export const checkCar = async (req: Request, res: Response) => {
       await logAdminResourceAccess(req, targetCar?.supplier?.toString(), 'car:check-car')
     }
     const count = await Booking
-      .find({ car: _id })
+      .find({ car: _id, deletedAt: null })
       .limit(1)
       .countDocuments()
 
@@ -2807,11 +2807,14 @@ export const getBookingCars = async (req: Request, res: Response) => {
 /**
  * Get the live fleet summary for the homepage claims (UX-02 / UX-04).
  * Public, no auth: only aggregate counts, no per-car data. Same
- * visibility as the storefront search — bookable cars only (available,
- * in service, not trashed). fullyBooked is NOT filtered: a car out on
- * a booking is still part of the fleet. mileage -1 is unlimited
- * (helper.getMileage); minMileage is the smallest limited allowance,
- * null when every car is unlimited.
+ * visibility as the storefront search - bookable cars only (available,
+ * in service, not trashed, not fully-booked, not coming-soon).
+ * R13-CX-06: fullyBooked / comingSoon are excluded like
+ * getFrontendCars - a car out on a booking or not yet bookable is
+ * still part of the fleet, but it is not a bookable car for the
+ * "N cars" claim. mileage -1 is unlimited (helper.getMileage);
+ * minMileage is the smallest limited allowance, null when every car
+ * is unlimited.
  *
  * @export
  * @async
@@ -2825,6 +2828,11 @@ export const getFrontendFleetSummary = async (req: Request, res: Response) => {
       available: true,
       operationalStatus: { $in: [bookcarsTypes.CarOperationalStatus.InService, null] },
       deletedAt: null,
+      // R13-CX-06 - same bookability exclusions as getFrontendCars:
+      // a fully-booked or coming-soon car is not bookable, so it must
+      // not count toward the homepage "N cars" trust-strip claim.
+      fullyBooked: { $in: [false, null] },
+      comingSoon: { $in: [false, null] },
     }).select('mileage').lean()
 
     const totalCars = cars.length

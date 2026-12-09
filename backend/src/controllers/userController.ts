@@ -3655,6 +3655,18 @@ export const restoreUsers = async (req: Request, res: Response) => {
         res.status(409).send(`NOT_TRASHED: User ${user._id.toString()} is not trashed.`)
         return
       }
+      // R13-DATA-06 - the email index is partial on live rows, so a
+      // live user may now hold this trashed client's email. Restoring
+      // over it would throw E11000 (500); refuse with a named 409.
+      const liveHolder = await User.findOne({
+        email: user.email,
+        deletedAt: null,
+        _id: { $ne: user._id },
+      }).select('_id').lean()
+      if (liveHolder) {
+        res.status(409).send(`RESTORE_EMAIL_CONFLICT: ${user.email} is already in use by a live client.`)
+        return
+      }
     }
 
     for (const user of users) {

@@ -663,6 +663,14 @@ describe('GET /api/check-location/:id', () => {
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
 
+    // R13-DATA-08 - a trashed car does not count: the location is free
+    car.deletedAt = new Date()
+    await car.save()
+    res = await request(app)
+      .get(`/api/check-location/${LOCATION_ID}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(204)
+
     // test success (location not related to a car)
     await Car.deleteOne({ _id: car._id })
     await testHelper.deleteSupplier(supplierId)

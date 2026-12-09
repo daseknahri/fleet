@@ -63,7 +63,7 @@ describe('R13-DATA-04 ps-w1 migration', () => {
       expect(afterDry.centre?.deletedAt).toBeUndefined()
       expect(afterDry.unlimited).toBe(1)
 
-      const first = runMigration(['--apply'])
+      const first = runMigration(['--apply', '--confirm', 'ga-test-psw1'])
       expect(first.status).toBe(0)
       expect(first.stdout).toContain('OK — migration applied and verified.')
       const afterFirst = await fleetState(client)
@@ -72,7 +72,7 @@ describe('R13-DATA-04 ps-w1 migration', () => {
       expect(afterFirst.unlimited).toBe(afterFirst.live)
       expect(afterFirst.live).toBe(3)
 
-      const second = runMigration(['--apply'])
+      const second = runMigration(['--apply', '--confirm', 'ga-test-psw1'])
       expect(second.status).toBe(0)
       expect(second.stdout).toContain('already retired')
       expect(second.stdout).toContain('OK — migration applied and verified.')
@@ -97,7 +97,7 @@ describe('R13-DATA-04 ps-w1 migration', () => {
         $push: { trashHistory: { at: retiredAt, action: 'trashed', reason: RETIRE_REASON } },
       } as any)
 
-      const run = runMigration(['--apply'])
+      const run = runMigration(['--apply', '--confirm', 'ga-test-psw1'])
       expect(run.status).toBe(0)
       expect(run.stdout).toContain('already retired')
       const after = await fleetState(client)
@@ -117,10 +117,33 @@ describe('R13-DATA-04 ps-w1 migration', () => {
       const cars = client.db().collection('Car')
       await cars.updateOne({ _id: CENTRE_LOGAN_ID }, { $set: { deletedAt: new Date(), deleteReason: 'somebody trashed it by hand' } })
 
-      const run = runMigration(['--apply'])
+      const run = runMigration(['--apply', '--confirm', 'ga-test-psw1'])
       expect(run.status).toBe(1)
       expect(run.stderr).toContain('ABORT')
       const after = await fleetState(client)
+      expect(after.unlimited).toBe(1)
+    } finally {
+      await client.close()
+    }
+  })
+})
+
+describe('R13-DATA-07 ps-w1 migration --confirm gate', () => {
+  it('--apply without --confirm, or with the wrong database, aborts before writing anything', async () => {
+    const client = new MongoClient(throwawayUri())
+    try {
+      await client.connect()
+      await seedFleet(client)
+
+      const noConfirm = runMigration(['--apply'])
+      expect(noConfirm.status).toBe(1)
+      expect(noConfirm.stderr).toContain('--confirm')
+      expect(noConfirm.stdout).toContain('Target database: ga-test-psw1')
+      const wrongDb = runMigration(['--apply', '--confirm', 'ga-test'])
+      expect(wrongDb.status).toBe(1)
+      expect(wrongDb.stderr).toContain('--confirm')
+      const after = await fleetState(client)
+      expect(after.centre?.deletedAt).toBeUndefined()
       expect(after.unlimited).toBe(1)
     } finally {
       await client.close()

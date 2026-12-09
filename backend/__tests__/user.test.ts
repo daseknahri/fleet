@@ -2749,3 +2749,48 @@ describe('POST /api/send-email', () => {
     expect(sentTos).not.toContain('attacker@example.com')
   })
 })
+
+describe('POST /api/restore-users (R13-DATA-06)', () => {
+  it('should refuse restoring a trashed client whose email a live client now holds', async () => {
+    const token = await testHelper.signinAsAdmin()
+    const email = `r13c-restore-${nanoid()}@test.bookcars.ma`
+    const trashed = await User.create({
+      fullName: 'R13C Trashed',
+      email,
+      language: 'en',
+      type: bookcarsTypes.UserType.User,
+      active: true,
+      verified: true,
+    })
+    await User.updateOne({ _id: trashed._id }, { $set: { deletedAt: new Date(), deleteReason: 'R13C probe' } })
+    const live = await User.create({
+      fullName: 'R13C Live',
+      email,
+      language: 'en',
+      type: bookcarsTypes.UserType.User,
+      active: true,
+      verified: true,
+    })
+
+    // the live holder blocks the restore with a named 409 (not a 500)
+    let res = await request(app)
+      .post('/api/restore-users')
+      .set(env.X_ACCESS_TOKEN, token)
+      .send({ ids: [trashed._id.toString()] })
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('RESTORE_EMAIL_CONFLICT')
+
+    // once the live holder is gone the restore goes through
+    await User.deleteOne({ _id: live._id })
+    res = await request(app)
+      .post('/api/restore-users')
+      .set(env.X_ACCESS_TOKEN, token)
+      .send({ ids: [trashed._id.toString()] })
+    expect(res.statusCode).toBe(200)
+    const restored = await User.findById(trashed._id).lean()
+    expect(restored?.deletedAt).toBeFalsy()
+    await User.deleteOne({ _id: trashed._id })
+
+    await testHelper.signout(token)
+  })
+})

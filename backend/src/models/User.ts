@@ -14,10 +14,8 @@ const userSchema = new Schema<env.User>(
     email: {
       type: String,
       lowercase: true,
-      unique: true,
       required: [true, "can't be blank"],
       validate: [validator.isEmail, 'is not valid'],
-      index: true,
       trim: true,
     },
     phone: {
@@ -448,6 +446,19 @@ userSchema.index({ supplier: 1, deletedAt: 1 })
 userSchema.index({ type: 1, expireAt: 1, email: 1 })
 userSchema.index({ type: 1, expireAt: 1, fullName: 1, _id: 1 })
 userSchema.index({ type: 1, expireAt: 1, email: 1, _id: 1 })
+// R13-DATA-06: the email unique index is partial on live rows only
+// (deletedAt: null), so a trashed client's email is reusable -
+// re-registration no longer 409s on a trashed row, and the only
+// release is no longer purge (itself blocked while bookings exist).
+// Same shape as the Car plate index (Car.ts). The pre-fix global
+// unique index (same name, `email_1`) is dropped at boot by
+// prepareUserEmailIndex() in databaseHelper.ts BEFORE createIndexes()
+// runs - a schema-only edit would hit an IndexOptionsConflict on the
+// old index and change nothing.
+userSchema.index(
+  { email: 1 },
+  { unique: true, name: 'email_1', partialFilterExpression: { deletedAt: null } },
+)
 
 const User = model<env.User>('User', userSchema)
 
