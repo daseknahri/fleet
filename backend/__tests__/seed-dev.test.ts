@@ -48,6 +48,12 @@ const runScript = (script: 'seed-dev' | 'clean-dev', nodeEnv = 'development'): P
       ...process.env,
       BC_DB_URI: testDatabaseUri,
       NODE_ENV: nodeEnv,
+      // R13 final gate: dummy non-placeholder provider keys so the
+      // ROB-10 production guard does not fire before the script's own
+      // NODE_ENV=development guard (test child only, never used).
+      BC_STRIPE_SECRET_KEY: 'sk_test_r13wc_dummy',
+      BC_PAYPAL_CLIENT_ID: 'r13wc_dummy_client_id',
+      BC_PAYPAL_CLIENT_SECRET: 'r13wc_dummy_secret',
     },
   })
   let output = ''
