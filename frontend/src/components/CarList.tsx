@@ -20,7 +20,8 @@ import Progress from '@/components/Progress'
 
 import '@/assets/css/car-list.css'
 
-export type CarSortKey = '' | 'price-asc' | 'price-desc' | 'rating'
+// R13-CX-07 — the sort key is shared with the backend (GetCarsPayload.sort).
+export type CarSortKey = bookcarsTypes.CarSortKey
 
 interface CarListProps {
   from?: Date
@@ -146,6 +147,7 @@ const CarList = ({
         multimedia: _multimedia,
         rating: _rating,
         seats: _seats,
+        sort,
         from,
         to,
         includeAlreadyBookedCars,
@@ -207,7 +209,7 @@ const CarList = ({
         setInit(false)
       }
     }
-  }, [page, suppliers, pickupLocation, carSpecs, _carType, gearbox, mileage, fuelPolicy, deposit, ranges, multimedia, rating, seats, from, to]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, suppliers, pickupLocation, carSpecs, _carType, gearbox, mileage, fuelPolicy, deposit, ranges, multimedia, rating, seats, sort, from, to]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (cars) {
@@ -222,7 +224,7 @@ const CarList = ({
 
   useEffect(() => {
     setPage(1)
-  }, [suppliers, pickupLocation, carSpecs, _carType, gearbox, mileage, fuelPolicy, deposit, ranges, multimedia, rating, seats, from, to])
+  }, [suppliers, pickupLocation, carSpecs, _carType, gearbox, mileage, fuelPolicy, deposit, ranges, multimedia, rating, seats, sort, from, to])
 
   useEffect(() => {
     if (reload) {
@@ -231,12 +233,14 @@ const CarList = ({
     }
   }, [reload, suppliers, pickupLocation, carSpecs, _carType, gearbox, mileage, fuelPolicy, deposit, ranges, multimedia, rating, seats]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // PS-13 — client-side sort of the loaded page. The server has no sort
-  // parameter (it orders by supplier); the fleet is 10 cars on one page
-  // (page size 15), so sorting the loaded rows is the whole result.
-  // Price uses the same synchronous computation as the car card
-  // (calculateTotalPrice); currency conversion is a uniform rate, so it
-  // cannot change the order. Unrated cars sort last on rating.
+  // R13-CX-07 — the server now sorts before pagination (the 'sort'
+  // payload key), so the order holds across pages once the fleet
+  // exceeds one page (page size 15). This client-side pass stays as a
+  // within-page refinement: price uses the same synchronous
+  // computation as the car card (calculateTotalPrice), which can
+  // differ from the server's per-day rate when date-based prices
+  // apply; currency conversion is a uniform rate, so it cannot
+  // change the order. Unrated cars sort last on rating.
   const sortedRows = useMemo(() => {
     if (!sort) {
       return rows
@@ -271,6 +275,7 @@ const CarList = ({
             <Card variant="outlined" className="empty-list">
               <CardContent>
                 <Typography color="textSecondary">{strings.EMPTY_LIST}</Typography>
+                <Typography color="textSecondary">{strings.EMPTY_LIST_HINT}</Typography>
               </CardContent>
             </Card>
           )

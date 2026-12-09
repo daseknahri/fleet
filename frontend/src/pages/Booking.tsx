@@ -120,6 +120,12 @@ const Booking = () => {
   const [ratingComment, setRatingComment] = useState('')
   const [ratingSubmitting, setRatingSubmitting] = useState(false)
   const [ratingError, setRatingError] = useState(false)
+  // R13-CX-09 — a 409 is not a retryable failure: 'already-rated' (a
+  // rating is saved) vs 'not-rateable' (the rental cannot be rated
+  // yet) get their own message, and a failed rating read is surfaced
+  // instead of swallowed (a 404 just means "no rating yet").
+  const [ratingConflict, setRatingConflict] = useState<'' | 'already-rated' | 'not-rateable'>('')
+  const [ratingLoadError, setRatingLoadError] = useState(false)
   const edit = false
 
   const handleSupplierChange = (values: bookcarsTypes.Option[]) => {
@@ -328,6 +334,7 @@ const Booking = () => {
     }
     setRatingSubmitting(true)
     setRatingError(false)
+    setRatingConflict('')
     try {
       const result = await BookingService.submitRating(booking._id as string, {
         stars: ratingStars,
@@ -337,8 +344,17 @@ const Booking = () => {
         email: UserService.getCurrentUser()?.email,
       })
       setRating({ stars: result.stars, comment: result.comment || undefined })
-    } catch {
-      setRatingError(true)
+    } catch (err) {
+      // R13-CX-09 — the backend answers 409 with a plain-string body:
+      // 'already been rated' vs 'cannot be rated (yet)'. Either way a
+      // retry can never succeed, so say so instead of "try again".
+      const status = (err as { response?: { status?: number, data?: unknown } })?.response?.status
+      const body = (err as { response?: { data?: unknown } })?.response?.data
+      if (status === 409) {
+        setRatingConflict(typeof body === 'string' && /already been rated/i.test(body) ? 'already-rated' : 'not-rateable')
+      } else {
+        setRatingError(true)
+      }
     } finally {
       setRatingSubmitting(false)
     }
@@ -406,7 +422,15 @@ const Booking = () => {
             }).then((r) => {
               setRating(r)
               setRatingStars(r.stars)
-            }).catch(() => {})
+            }).catch((err) => {
+              // R13-CX-09 — a 404 just means no rating was left yet;
+              // any other failure is surfaced so the form is not
+              // shown as if nothing had been rated.
+              const status = (err as { response?: { status?: number } })?.response?.status
+              if (status !== 404) {
+                setRatingLoadError(true)
+              }
+            })
             setPrice(await PaymentService.convertPrice(_booking.price!))
             // R2-A06 - invoice summary for the customer; 401/403/204 -> null (no invoice available).
             InvoiceService.getByBooking(_booking._id as string).then(setInvoice).catch(() => setInvoice(null))
@@ -770,7 +794,10 @@ const Booking = () => {
                       margin="dense"
                     />
                     {ratingError && <p className="booking-rating-error">{bookingStrings.RATING_ERROR}</p>}
-                    <Button variant="contained" disabled={ratingStars === 0 || ratingSubmitting} onClick={handleSubmitRating}>
+                    {ratingConflict === 'already-rated' && <p className="booking-rating-error">{bookingStrings.RATING_ALREADY_RATED}</p>}
+                    {ratingConflict === 'not-rateable' && <p className="booking-rating-error">{bookingStrings.RATING_NOT_RATEABLE}</p>}
+                    {ratingLoadError && <p className="booking-rating-error">{bookingStrings.RATING_LOAD_ERROR}</p>}
+                    <Button variant="contained" disabled={ratingStars === 0 || ratingSubmitting || ratingConflict !== ''} onClick={handleSubmitRating}>
                       {bookingStrings.RATING_SUBMIT}
                     </Button>
                   </>

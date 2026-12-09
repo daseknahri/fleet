@@ -16,7 +16,10 @@ const strings = new LocalizedStrings({
     RATING_COMMENT: 'Dites-nous en plus (facultatif)',
     RATING_SUBMIT: 'Envoyer la note',
     RATING_SUBMITTED: 'Merci — vous avez noté cette location {stars}/5.',
-    RATING_ERROR: 'Votre note n’a pas pu être enregistrée. Veuillez réessayer.', 
+    RATING_ERROR: 'Votre note n’a pas pu être enregistrée. Veuillez réessayer.',
+    RATING_ALREADY_RATED: 'Cette location a déjà été notée.',
+    RATING_NOT_RATEABLE: 'Cette location ne peut pas encore être notée.',
+    RATING_LOAD_ERROR: 'Nous n’avons pas pu vérifier si vous aviez déjà noté cette location.', 
   },
   en: {
     TOTAL: 'Total:',
@@ -32,7 +35,10 @@ const strings = new LocalizedStrings({
     RATING_COMMENT: 'Tell us more (optional)',
     RATING_SUBMIT: 'Submit rating',
     RATING_SUBMITTED: 'Thank you — you rated this rental {stars}/5.',
-    RATING_ERROR: 'Your rating could not be saved. Please try again.', 
+    RATING_ERROR: 'Your rating could not be saved. Please try again.',
+    RATING_ALREADY_RATED: 'This booking has already been rated.',
+    RATING_NOT_RATEABLE: 'This rental cannot be rated yet.',
+    RATING_LOAD_ERROR: 'We could not check whether you already rated this rental.', 
   },
   ar: {
     TOTAL: 'المجموع:',
@@ -48,7 +54,10 @@ const strings = new LocalizedStrings({
     RATING_COMMENT: 'أخبرنا المزيد (اختياري)',
     RATING_SUBMIT: 'إرسال التقييم',
     RATING_SUBMITTED: 'شكرًا — قيّمت هذا الإيجار بـ {stars}/5.',
-    RATING_ERROR: 'تعذّر حفظ تقييمك. يرجى إعادة المحاولة.', 
+    RATING_ERROR: 'تعذّر حفظ تقييمك. يرجى إعادة المحاولة.',
+    RATING_ALREADY_RATED: 'تم تقييم هذا الحجز بالفعل.',
+    RATING_NOT_RATEABLE: 'لا يمكن تقييم هذا الإيجار بعد.',
+    RATING_LOAD_ERROR: 'تعذّر التحقق مما إذا كنت قد قيّمت هذا الإيجار بالفعل.', 
   },
   es: {
     TOTAL: 'Total:',
@@ -64,7 +73,10 @@ const strings = new LocalizedStrings({
     RATING_COMMENT: 'Cuéntenos más (opcional)',
     RATING_SUBMIT: 'Enviar valoración',
     RATING_SUBMITTED: 'Gracias — valoraste este alquiler con {stars}/5.',
-    RATING_ERROR: 'No se pudo guardar tu valoración. Inténtalo de nuevo.', 
+    RATING_ERROR: 'No se pudo guardar tu valoración. Inténtalo de nuevo.',
+    RATING_ALREADY_RATED: 'Esta reserva ya ha sido valorada.',
+    RATING_NOT_RATEABLE: 'Este alquiler aún no se puede valorar.',
+    RATING_LOAD_ERROR: 'No pudimos comprobar si ya valoró este alquiler.', 
   },
 })
 

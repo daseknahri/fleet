@@ -119,8 +119,18 @@ const CheckoutStatus = (
     return <Progress />
   }
 
+  // R13-CX-11 — a guest who just paid but whose receipt fetch fails
+  // gets a way back on screen: home, plus find-booking by reference
+  // (the same recovery the success branch offers).
   if (error) {
-    return <Error message={commonStrings.GENERIC_ERROR} />
+    return (
+      <div className={`checkout-status ${className || ''}`}>
+        <Error message={commonStrings.GENERIC_ERROR} homeLink />
+        <p>
+          <Button variant="text" onClick={() => navigate('/booking-lookup')}>{strings.FIND_BOOKING}</Button>
+        </p>
+      </div>
+    )
   }
 
   if (sessionIdMismatch) {

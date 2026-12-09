@@ -932,6 +932,93 @@ describe('R13-CX-01 — getFrontendCars attaches oneWayFee per car', () => {
   })
 })
 
+// R13-CX-07 — the sort the customer picks is applied server-side,
+// before pagination: price-desc comes back in descending dailyPrice
+// order, rating best-first. The two probe cars are made in-test and
+// deleted after, and the assertions compare their relative order
+// (never exact positions), so other cars in the list cannot break
+// them. The invalid-sort leg casts, like the unfinished-draft-row
+// cast above — 'newest' is not a CarSortKey by design.
+describe('R13-CX-07 — getFrontendCars sorts server-side', () => {
+  const basePayload = (): bookcarsTypes.GetCarsPayload => ({
+    suppliers: [SUPPLIER2_ID],
+    pickupLocation: LOCATION2_ID,
+    from: new Date(2027, 0, 1),
+    to: new Date(2027, 1, 1),
+  })
+  const mkProbe = (overrides: object) => new Car({
+    name: 'Sort Probe',
+    supplier: SUPPLIER2_ID,
+    minimumAge: 21,
+    locations: [LOCATION2_ID],
+    dailyPrice: 100,
+    deposit: 100,
+    available: true,
+    type: bookcarsTypes.CarType.Diesel,
+    gearbox: bookcarsTypes.GearboxType.Automatic,
+    aircon: true,
+    seats: 5,
+    doors: 4,
+    fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+    mileage: 100,
+    cancellation: 0,
+    amendments: 0,
+    theftProtection: 0,
+    collisionDamageWaiver: 0,
+    fullInsurance: 0,
+    additionalDriver: 0,
+    range: bookcarsTypes.CarRange.Midi,
+    ...overrides,
+  })
+  let probeHighId: string
+  let probeLowId: string
+
+  beforeAll(async () => {
+    const probeHigh = mkProbe({ name: 'Sort Probe High', dailyPrice: 500, rating: 2 })
+    await probeHigh.save()
+    probeHighId = String(probeHigh._id)
+    const probeLow = mkProbe({ name: 'Sort Probe Low', dailyPrice: 100, rating: 5 })
+    await probeLow.save()
+    probeLowId = String(probeLow._id)
+  })
+
+  afterAll(async () => {
+    await Car.deleteOne({ _id: probeHighId })
+    await Car.deleteOne({ _id: probeLowId })
+  })
+
+  it('should return price-desc with the dearer probe car first', async () => {
+    const res = await request(app)
+      .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .send({ ...basePayload(), sort: 'price-desc' })
+    expect(res.statusCode).toBe(200)
+    const rows = res.body[0].resultData as { _id: string, dailyPrice: number }[]
+    const names = rows.map((row) => String(row._id))
+    expect(names).toContain(probeHighId)
+    expect(names).toContain(probeLowId)
+    expect(names.indexOf(probeHighId)).toBeLessThan(names.indexOf(probeLowId))
+  })
+
+  it('should return rating with the better-rated probe car first', async () => {
+    const res = await request(app)
+      .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .send({ ...basePayload(), sort: 'rating' })
+    expect(res.statusCode).toBe(200)
+    const rows = res.body[0].resultData as { _id: string, rating?: number | null }[]
+    const names = rows.map((row) => String(row._id))
+    expect(names).toContain(probeHighId)
+    expect(names).toContain(probeLowId)
+    expect(names.indexOf(probeLowId)).toBeLessThan(names.indexOf(probeHighId))
+  })
+
+  it('should refuse an unknown sort with 400', async () => {
+    const res = await request(app)
+      .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .send({ ...basePayload(), sort: 'newest' as bookcarsTypes.CarSortKey })
+    expect(res.statusCode).toBe(400)
+  })
+})
+
 describe('POST /api/booking-cars/:page/:size', () => {
   it('should return booking cars', async () => {
     const token = await testHelper.signinAsAdmin()

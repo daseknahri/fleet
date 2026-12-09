@@ -1466,6 +1466,11 @@ export interface CarSpecs {
   moreThanFiveSeats?: boolean,
 }
 
+// R13-CX-07 — server-side sort for the customer search: the client
+// used to sort only the loaded page, which breaks once the fleet
+// exceeds one page. '' means the server default (dailyPrice asc).
+export type CarSortKey = '' | 'price-asc' | 'price-desc' | 'rating'
+
 export interface GetCarsPayload {
   suppliers?: string[]
   carSpecs?: CarSpecs
@@ -1483,6 +1488,7 @@ export interface GetCarsPayload {
   multimedia?: string[]
   rating?: number
   seats?: number
+  sort?: CarSortKey
   includeAlreadyBookedCars?: boolean
   includeComingSoonCars?: boolean
   from?: Date

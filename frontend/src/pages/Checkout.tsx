@@ -118,6 +118,10 @@ const Checkout = () => {
   // const [distance, setDistance] = useState('')
   const [licenseRequired, setLicenseRequired] = useState(false)
   const [license, setLicense] = useState<string | null>(null)
+  // R13-CX-10 — the licence file is never stored in the draft, so a
+  // restored draft can silently leave the licence missing until the
+  // submit gate. Warn as soon as a draft is restored without one.
+  const [licenseRestoreWarning, setLicenseRestoreWarning] = useState(false)
   const [openMapDialog, setOpenMapDialog] = useState(false)
   const [payPalLoaded, setPayPalLoaded] = useState(false)
   const [payPalInit, setPayPalInit] = useState(false)
@@ -166,7 +170,8 @@ const Checkout = () => {
   // restores it. Driver PII (email/phone/birthDate) lives in
   // sessionStorage only, never the URL or localStorage. Written
   // debounced while the form is visible; the licence file is separate
-  // state and is never stored.
+  // state and is never stored (R13-CX-10: a restored draft with no
+  // licence on file warns the guest to re-upload before submit).
   useEffect(() => {
     if (!visible) {
       return undefined
@@ -539,6 +544,10 @@ const Checkout = () => {
       // R2-A03 - restore the saved form draft, but only when it belongs
       // to this same car: a draft from an earlier booking must not leak
       // its option choices into a different car's form.
+      // R13-CX-10 - the licence file is never stored in the draft: when
+      // a draft is restored and this supplier requires a licence the
+      // guest has none on file for, warn now instead of at submit.
+      let draftRestored = false
       try {
         const storedState = readCheckoutBackup()
         const draftRaw = sessionStorage.getItem('bc-checkout-form')
@@ -549,9 +558,13 @@ const Checkout = () => {
             birthDate: draft.birthDate ? new Date(draft.birthDate) : undefined,
             additionalDriverBirthDate: draft.additionalDriverBirthDate ? new Date(draft.additionalDriverBirthDate) : undefined,
           })
+          draftRestored = true
         }
       } catch {
         // Corrupted storage counts as no draft.
+      }
+      if (draftRestored && _car.supplier.licenseRequired && !_user?.license) {
+        setLicenseRestoreWarning(true)
       }
       setVisible(true)
     } catch (err) {
@@ -800,6 +813,7 @@ const Checkout = () => {
                             onUpload={(filename) => {
                               if (filename) {
                                 setLicenseRequired(false)
+                                setLicenseRestoreWarning(false)
                               } else {
                                 setLicenseRequired(true)
                               }
@@ -811,6 +825,9 @@ const Checkout = () => {
                             }}
                             hideDelete={!!clientSecret || payPalLoaded}
                           />
+                          {licenseRestoreWarning && (
+                            <div className="license-restore-warning">{strings.LICENSE_REUPLOAD_WARNING}</div>
+                          )}
                         </div>
                       </div>
                     )}

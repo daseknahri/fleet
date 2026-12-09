@@ -2878,6 +2878,16 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       res.status(400).send('Invalid pickup location')
       return
     }
+    // R13-CX-07 — server-side sort: the client used to sort only the
+    // loaded page, which is wrong once the fleet exceeds one page.
+    // '' (or absent) keeps the historical default (dailyPrice asc).
+    // Anything else is a named 400, like the other filters above.
+    // (body.sort: the destructure below has not run yet, so the bare
+    // name would throw a TDZ ReferenceError on every call.)
+    if (body.sort !== undefined && body.sort !== '' && body.sort !== 'price-asc' && body.sort !== 'price-desc' && body.sort !== 'rating') {
+      res.status(400).send('Invalid sort')
+      return
+    }
     const suppliers = body.suppliers!.map((id) => new mongoose.Types.ObjectId(id))
     const pickupLocation = new mongoose.Types.ObjectId(body.pickupLocation)
     const {
@@ -2891,6 +2901,7 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       multimedia,
       rating,
       seats,
+      sort,
       from,
       to,
       includeAlreadyBookedCars,
@@ -3269,8 +3280,17 @@ export const getFrontendCars = async (req: Request, res: Response) => {
           $replaceRoot: { newRoot: '$car' }, // Replace the root document with the unique car object
         },
         {
-          // Sort the cars before pagination
-          $sort: { dailyPrice: 1, _id: 1 },
+          // R13-CX-07 — sort the cars before pagination, by the
+          // requested sort key. price-asc/price-desc order by the
+          // per-day rate (the card's total price is derived from it);
+          // rating orders best-rated first, unrated cars last
+          // (MongoDB sorts null/missing last on a descending key).
+          // '' (or absent) keeps the historical dailyPrice-asc order.
+          $sort: sort === 'price-desc'
+            ? { dailyPrice: -1, _id: 1 }
+            : sort === 'rating'
+              ? { rating: -1, _id: 1 }
+              : { dailyPrice: 1, _id: 1 },
         },
         {
           $facet: {

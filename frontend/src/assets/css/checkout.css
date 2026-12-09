@@ -353,3 +353,14 @@ div.checkout div.price-conversion-fallback {
   color: #7a5c00;
   font-size: 13px;
 }
+
+/* R13-CX-10 — restored-draft licence warning (same amber notice as the
+   CX-04 price-conversion fallback). */
+div.checkout div.license-restore-warning {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background-color: #fff8e1;
+  color: #7a5c00;
+  font-size: 13px;
+}
