@@ -691,6 +691,8 @@ export interface Booking {
    * when no deposit settlement is supplied (returned outside the
    * system, or waived with a reason). */
   depositDisposition?: DepositDisposition
+  /** R13-LIFE-12 - disposition of an overpayment recorded at complete() (see OverpaidDisposition). */
+  overpaidDisposition?: OverpaidDisposition
   /** F4 / W1 #7 — computed read-model flag (lifecycle Active + past
    * `to`); never stored, set by getBooking / list endpoints. */
   overdue?: boolean
@@ -711,6 +713,12 @@ export interface Booking {
   cancelRequestAt?: Date
   /** F3 / W1 #9 — who filed the cancel request (server-stamped). */
   cancelRequestBy?: string | User
+  /** R13-LIFE-13 - why a cancel request was denied (persisted by decideCancelRequest; cleared on a new filing). */
+  cancelRequestDenyReason?: string
+  /** R13-LIFE-13 - when the request was denied. */
+  cancelRequestDeniedAt?: Date
+  /** R13-LIFE-13 - who denied the request. */
+  cancelRequestDeniedBy?: string | User
   /** R10-C16 — customer amend request (mirror of cancelRequest): the
    * requested new dates / locations + reason, server-stamped. */
   amendRequest?: boolean
@@ -749,6 +757,8 @@ export interface Booking {
    * outstanding (see CloseWithBalance). The balance stays owed — the
    * reason only explains why it was closed with money still due. */
   closeWithBalance?: CloseWithBalance
+  /** R13-LIFE-11 - a late return completed with part of the preview's late fee uncharged (see LateFeeAcknowledgement). */
+  lateFeeAcknowledgement?: LateFeeAcknowledgement
   /** GA-PAR-07: apporteur commission snapshot captured at booking time. */
   agent?: BookingAgentSnapshot
   /** GA-PAR-10: recorded overlap exception (see OverlapException). */
@@ -1187,6 +1197,27 @@ export interface DepositDisposition {
   reason: string
   /** Server-computed posted deposit total the disposition covers. */
   amount?: number
+  recordedBy?: string | User
+  recordedAt?: Date
+}
+
+/** R13-LIFE-12 - disposition of an overpayment at complete(): refund /
+ * credit are instructions for the existing refund/credit flows (the
+ * ledger is untouched here); keep is final, with a reason. The amount
+ * is the receivable's overpaidAmount at completion. */
+export interface OverpaidDisposition {
+  action: 'refund' | 'credit' | 'keep'
+  reason: string
+  amount: number
+  recordedBy?: string | User
+  recordedAt?: Date
+}
+
+/** R13-LIFE-11 - a late return completed with part of the preview's
+ * late fee uncharged: the amount the operator explicitly confirmed
+ * completing without, stamped server-side. */
+export interface LateFeeAcknowledgement {
+  amount: number
   recordedBy?: string | User
   recordedAt?: Date
 }

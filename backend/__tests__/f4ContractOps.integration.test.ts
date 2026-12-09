@@ -764,7 +764,8 @@ describe('R13-LIFE-01 — the car mileage governs the settlement preview', () =>
   const driveFixture = async (fixture: any, drivenKm: number) => {
     const api = ops(fixture)
     await payInFull(fixture)
-    const handed = await api.handover()
+    // R13-LIFE-10: handover pinned 1h after from - the rental ends now (to = today), so a handover "now" would be past to and refused 409.
+    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
     expect(handed.status).toBe(201)
     fixtureInspectionIds.push(handed.body.inspection._id)
     const returned = await api.return({
@@ -909,7 +910,7 @@ describe('F4 / W1 #7 — disputes block completion until resolved', () => {
     })
     // R13-LIFE-07 — the deposit was collected and there is no
     // settlement: complete with an explicit disposition.
-    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
+    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
     expect(completed.status).toBe(200)
     expect(completed.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
   })
@@ -929,7 +930,7 @@ describe('F4 / W1 #7 — disputes block completion until resolved', () => {
     const resolved = await api.resolveInspectionDispute(returned.body.inspection._id, { resolution: 'Odometer photo checked — reading is correct' })
     expect(resolved.status).toBe(200)
     // R13-LIFE-07 — collected deposit, no settlement: explicit disposition.
-    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
+    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
     expect(completed.status).toBe(200)
     expect(completed.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
   })
@@ -941,7 +942,7 @@ describe('F4 / W1 #7 — disputes block completion until resolved', () => {
     })
     const lateApi = ops(late)
     await payInFull(late)
-    const lateHandover = await lateApi.handover()
+    const lateHandover = await lateApi.handover({ occurredAt: new Date(late.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
     expect(lateHandover.status).toBe(201)
     fixtureInspectionIds.push(lateHandover.body.inspection._id)
     const lateReturn = await lateApi.return()
@@ -1046,18 +1047,29 @@ describe('Next pass - early return re-prices the rent and frees the car', () => 
     expect(snap.status).toBe(201)
     // R13-LIFE-07 — the deposit was collected and there is no
     // settlement: complete with an explicit disposition.
-    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
+    // R13-LIFE-12 - the 700 overpayment needs a recorded disposition
+    // to complete (keep, with a reason); without it complete() refuses.
+    const refused = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
+    expect(refused.status).toBe(409)
+    expect(refused.text).toContain('OVERPAID_DISPOSITION_REQUIRED')
+    const completed = await api.completeWith({
+      depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' },
+      overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' },
+    })
     expect(completed.status).toBe(200)
     expect(completed.body.receivable.outstandingBalance).toBe(0)
     expect(completed.body.receivable.overpaidAmount).toBe(700)
     expect(completed.body.receivable.rentalTotal).toBe(700)
+    expect(completed.body.booking.overpaidDisposition.action).toBe('keep')
+    expect(completed.body.booking.overpaidDisposition.amount).toBe(700)
+    expect(completed.body.booking.overpaidDisposition.reason).toBe('Customer agreed the agency keeps the unused rent')
   })
 
   it('does not adjust an on-time return', async () => {
     const fixture = await makeFixture('on-time-return', { rentalTotal: 1000, fromOffsetDays: -2, toOffsetDays: 0 })
     await payInFull(fixture)
     const api = ops(fixture)
-    expect((await api.handover()).status).toBe(201)
+    expect((await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
     const returned = await api.return()
     expect(returned.status).toBe(201)
     const booking = await Booking.findById(fixture.booking._id).lean() as any
@@ -1100,7 +1112,7 @@ describe('F-07 follow-up — settlement preview rentalDays never null', () => {
     const fixture = await makeFixture('preview-days', { fromOffsetDays: -2, toOffsetDays: 0 })
     await payInFull(fixture)
     const api = ops(fixture)
-    expect((await api.handover()).status).toBe(201)
+    expect((await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
     expect((await api.return()).status).toBe(201)
     const booking = await Booking.findById(fixture.booking._id).lean() as any
     expect(booking.earlyReturn).toBeUndefined()
@@ -1163,7 +1175,7 @@ describe('R8-31 — the settlement heldAmount defaults to the posted deposit net
     const fixture = await makeFixture('r831-held-default', { rentalTotal: 1000, depositAmount: 5000, fromOffsetDays: -2, toOffsetDays: 0 })
     await payInFull(fixture)
     const api = ops(fixture)
-    expect((await api.handover()).status).toBe(201)
+    expect((await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
     expect((await api.return()).status).toBe(201)
     // A 4,000 approved charge for the kept leg: below the 10,000
     // threshold, so no queue request — but the charge itself starts
@@ -1228,7 +1240,7 @@ describe('R13-PAY-01 — a partial card deposit completes via a provider partial
     const fixture = await makeFixture('r13pay01a', { rentalTotal: 1000, depositAmount: 1500, fromOffsetDays: -2, toOffsetDays: 0 })
     await payCardDeposit(fixture, 1500)
     const api = ops(fixture)
-    expect((await api.handover()).status).toBe(201)
+    expect((await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
     expect((await api.return()).status).toBe(201)
     const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 800, currency: 'MAD', reason: 'R13-PAY-01 kept charge' })
     expect(charge.status).toBe(201)
@@ -1270,7 +1282,7 @@ describe('R13-PAY-01 — a partial card deposit completes via a provider partial
     const fixture = await makeFixture('r13pay01b', { rentalTotal: 1000, depositAmount: 1500, fromOffsetDays: -2, toOffsetDays: 0 })
     await payCardDeposit(fixture, 1500)
     const api = ops(fixture)
-    expect((await api.handover()).status).toBe(201)
+    expect((await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
     expect((await api.return()).status).toBe(201)
     const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 800, currency: 'MAD', reason: 'R13-PAY-01 kept charge refusal' })
     expect(charge.status).toBe(201)
@@ -1448,7 +1460,7 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     const big = await makeFixture('l06-close-balance', { status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -2, toOffsetDays: 0 })
     await payInFull(big)
     const api = ops(big)
-    expect((await api.handover()).status).toBe(201)
+    expect((await api.handover({ occurredAt: new Date(big.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
     expect((await api.return()).status).toBe(201)
     const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 10500, currency: 'MAD', reason: 'R13B close balance charge' })
     expect(charge.status).toBe(201)
@@ -1484,7 +1496,7 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     const small = await makeFixture('l06-close-small', { status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -2, toOffsetDays: 0 })
     await payInFull(small)
     const api2 = ops(small)
-    expect((await api2.handover()).status).toBe(201)
+    expect((await api2.handover({ occurredAt: new Date(small.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
     expect((await api2.return()).status).toBe(201)
     const charge2 = await api2.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 500, currency: 'MAD', reason: 'R13B small close charge' })
     expect(charge2.status).toBe(201)
@@ -1514,7 +1526,7 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     expect(String(refused.text)).toContain('DEPOSIT_SETTLEMENT_REQUIRED')
     const badReason = await api.completeWith({ depositDisposition: { kind: 'waived', reason: 'x' } })
     expect(badReason.status).toBe(400)
-    const waived = await api.completeWith({ depositDisposition: { kind: 'waived', reason: 'Deposit kept against the damage found at return' } })
+    const waived = await api.completeWith({ depositDisposition: { kind: 'waived', reason: 'Deposit kept against the damage found at return' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
     expect(waived.status).toBe(200)
     const stored = await Booking.findById(collected.booking._id).lean() as any
     expect(stored.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
@@ -1525,7 +1537,7 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     const neverCollected = await makeFixture('l07-never-collected', { status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -2, toOffsetDays: 0 })
     await payInFull(neverCollected)
     const api2 = ops(neverCollected)
-    expect((await api2.handover()).status).toBe(201)
+    expect((await api2.handover({ occurredAt: new Date(neverCollected.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
     expect((await api2.return()).status).toBe(201)
     // The deposit is reversed after return: nothing held, no settlement.
     const depositPayment = await RentalPayment.findOne({ booking: neverCollected.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit, status: bookcarsTypes.RentalPaymentStatus.Posted }).lean()
@@ -1595,3 +1607,95 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     expect((await Booking.findById(draft.booking._id).lean())?.driver.toString()).toBe(newDriver2._id.toString())
   })
 })
+
+describe('R13 Wave C group B - LIFE-10: handover after the scheduled return', () => {
+  it('refuses a handover after `to`, unless the late pickup is confirmed', async () => {
+    const fixture = await makeFixture('life10-late-handover', { fromOffsetDays: -2, toOffsetDays: -1 })
+    await payInFull(fixture)
+    const api = ops(fixture)
+    const late = await api.handover({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    expect(late.status).toBe(409)
+    expect(late.text).toContain('HANDOVER_AFTER_SCHEDULED_RETURN')
+    const confirmed = await api.handover({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'], latePickupConfirmed: true })
+    expect(confirmed.status).toBe(201)
+  })
+})
+
+describe('R13 Wave C group B - LIFE-11: a late fee must be charged (or confirmed) at completion', () => {
+  const lateReturn = async (label: string) => {
+    const fixture = await makeFixture(label, { rentalTotal: 1000, fromOffsetDays: -3, toOffsetDays: -1 })
+    const settings = await AgencyReturnSettings.create({ supplier: fixture.supplier._id, lateFeePerDay: 100 })
+    fixtureSettingsIds.push(settings._id)
+    await payInFull(fixture)
+    const api = ops(fixture)
+    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    expect(handed.status).toBe(201)
+    // Pinned to exactly `to` + 24h: the ceil day rule counts it as
+    // 1 late day (100 MAD), and it is seconds in the past, inside the
+    // 5-minute future tolerance.
+    const returned = await api.return({ occurredAt: new Date(fixture.booking.to.getTime() + 24 * 3600000).toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Late return', photoFiles: ['return.jpg'] })
+    expect(returned.status).toBe(201)
+    const preview = await api.preview()
+    expect(preview.status).toBe(200)
+    const lateLine = (preview.body.lines as any[]).find((line) => line.kind === bookcarsTypes.ContractChargeType.Fee)
+    expect(lateLine?.amount).toBe(100)
+    return { fixture, api }
+  }
+
+  it('blocks completion while the preview late fee has no charge; an explicit confirmation completes and is recorded', async () => {
+    const { api } = await lateReturn('life11-late-fee')
+    const snap = await api.snapshot()
+    expect(snap.status).toBe(201)
+    const blocked = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
+    expect(blocked.status).toBe(409)
+    expect(blocked.text).toContain('LATE_FEE_UNCHARGED')
+    const completed = await api.completeWith({
+      depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' },
+      confirmUnchargedLateFee: true,
+    })
+    expect(completed.status).toBe(200)
+    expect(completed.body.booking.lateFeeAcknowledgement.amount).toBe(100)
+  })
+
+  it('completes without the confirmation once an approved Fee charge covers the late fee', async () => {
+    const { fixture, api } = await lateReturn('life11-late-fee-charged')
+    const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 100, currency: 'MAD', reason: 'Late return fee, 1 day' })
+    expect(charge.status).toBe(201)
+    fixtureChargeIds.push(charge.body._id)
+    const decided = await api.decideChargeAsAdmin(charge.body._id, { decision: bookcarsTypes.ApprovalDecision.Approved, note: 'Late fee confirmed' })
+    expect(decided.status).toBe(200)
+    // The approved charge is collected at the counter before completion.
+    await postRentalPayment({
+      bookingId: fixture.booking._id.toString(), date: new Date(), amount: 100,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      source: bookcarsTypes.RentalPaymentSource.Manual, actorId: adminId,
+    })
+    const snap = await api.snapshot()
+    expect(snap.status).toBe(201)
+    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
+    expect(completed.status).toBe(200)
+    expect(completed.body.booking.lateFeeAcknowledgement).toBeUndefined()
+  })
+})
+
+describe('R13 Wave C group B - LIFE-12: overpayment disposition validation', () => {
+  it('refuses an invalid overpaid disposition action', async () => {
+    const fixture = await makeFixture('early-return-bad-disposition', { rentalTotal: 1400, fromOffsetDays: -7, toOffsetDays: 7 })
+    await payInFull(fixture)
+    const api = ops(fixture)
+    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 7 * 86400000 - 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    expect(handed.status).toBe(201)
+    const returned = await api.return({ occurredAt: new Date(fixture.booking.from.getTime() + 7 * 86400000).toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Small bumper mark', photoFiles: ['return.jpg'] })
+    expect(returned.status).toBe(201)
+    const snap = await api.snapshot()
+    expect(snap.status).toBe(201)
+    const bad = await api.completeWith({
+      depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' },
+      overpaidDisposition: { action: 'burn', reason: 'Not a real action' },
+    })
+    expect(bad.status).toBe(400)
+    expect(bad.text).toContain('Invalid overpaid disposition')
+  })
+})
+

@@ -1065,6 +1065,12 @@ export interface Booking extends Document {
   cancelRequestAt?: Date
   /** F3 / W1 #9 — who filed the cancel request. */
   cancelRequestBy?: Types.ObjectId
+  /** R13-LIFE-13 - why a cancel request was denied (persisted by decideCancelRequest; cleared on a new filing). */
+  cancelRequestDenyReason?: string
+  /** R13-LIFE-13 - when the request was denied. */
+  cancelRequestDeniedAt?: Date
+  /** R13-LIFE-13 - who denied the request. */
+  cancelRequestDeniedBy?: Types.ObjectId
   /** R10-C16 — customer amend request (mirror of cancelRequest). */
   amendRequest?: boolean
   amendRequestAt?: Date
@@ -1195,6 +1201,18 @@ export interface Booking extends Document {
     recordedBy?: Types.ObjectId
     recordedAt?: Date
   }
+  /** R13-LIFE-12 - disposition of an overpayment recorded at
+   * complete(): refund / credit (instructions for the existing
+   * refund/credit flows - the ledger is untouched here) or keep
+   * (final, with a reason). The amount is the receivable's
+   * overpaidAmount at completion. */
+  overpaidDisposition?: {
+    action: 'refund' | 'credit' | 'keep'
+    reason: string
+    amount: number
+    recordedBy?: Types.ObjectId
+    recordedAt?: Date
+  }
   // Wave 2 remainder — 2.2: closing a contract with a balance still
   // outstanding (reason operator-supplied, 1–1000 chars; the balance
   // stays owed).
@@ -1204,6 +1222,14 @@ export interface Booking extends Document {
     recordedAt?: Date
     /** R13-LIFE-06 — the approval that authorised closing with this balance. */
     approvalId?: Types.ObjectId
+  }
+  /** R13-LIFE-11 - a late return completed with part of the preview's
+   * late fee uncharged: the amount the operator explicitly confirmed
+   * completing without, stamped server-side. */
+  lateFeeAcknowledgement?: {
+    amount: number
+    recordedBy?: Types.ObjectId
+    recordedAt?: Date
   }
   /** GA-PAR-07: apporteur commission snapshot captured at booking time. */
   agent?: {

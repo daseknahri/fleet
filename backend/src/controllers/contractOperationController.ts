@@ -68,7 +68,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition closeWithBalance amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition closeWithBalance overpaidDisposition lateFeeAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt')
   if (session) {
     query.session(session)
   }
@@ -460,6 +460,17 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
       if (payload.occurredAt.getTime() > Date.now() + 5 * 60 * 1000) {
         throw new Error('INVALID_INSPECTION')
       }
+      // R13-LIFE-10 - a handover after the scheduled return `to` is not
+      // a pickup: the Draft booking would go Active days after `to`,
+      // immediately overdue. Refuse 409 unless staff explicitly confirm
+      // the late pickup (latePickupConfirmed: true in the request body).
+      // Handover BEFORE `from` stays allowed (early handover, established
+      // behavior - see the C15 note above).
+      if (type === bookcarsTypes.InspectionType.Handover
+        && payload.occurredAt.getTime() > new Date(booking!.to).getTime()
+        && (req.body as { latePickupConfirmed?: unknown } | undefined)?.latePickupConfirmed !== true) {
+        throw new Error(`HANDOVER_AFTER_SCHEDULED_RETURN: The handover date (${payload.occurredAt.toISOString().slice(0, 10)}) is after the scheduled return (${new Date(booking!.to).toISOString().slice(0, 10)}). Confirm the late pickup to hand over anyway.`)
+      }
       if (type === bookcarsTypes.InspectionType.Return) {
         const handover = await ContractInspection.findOne({ booking: booking!._id, supplier: booking!.supplier, type: bookcarsTypes.InspectionType.Handover }).sort({ occurredAt: -1, createdAt: -1 }).session(session)
         if (handover && payload.occurredAt.getTime() < new Date(handover.occurredAt).getTime()) {
@@ -627,8 +638,14 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     // same as the other handover blocks; the message names the
     // mismatch so the UI can offer the confirm override.
     if (code.startsWith('CAR_LOCATION_MISMATCH')) {
- res.status(409).send(code); return 
+ res.status(409).send(code); return
 }
+    // R13-LIFE-10 - handover after the scheduled return: 409, same as
+    // the other handover blocks; the message names the dates so the UI
+    // can offer the late-pickup confirm override.
+    if (code.startsWith('HANDOVER_AFTER_SCHEDULED_RETURN')) {
+ res.status(409).send(code); return
+} 
     // R9-03 — early-return re-price refused while an invoice is
     // Issued (mirror amend's AMENDMENT_ISSUED_INVOICE): 409, void +
     // reissue is the remedy.
@@ -1844,6 +1861,89 @@ export const complete = async (req: Request, res: Response) => {
       }
       dispositionInput.amount = postedDepositTotal
     }
+    // R13-LIFE-11 - the settlement preview's late-fee line is only a
+    // proposal until a charge exists for it: a late return that
+    // completes with no late-fee charge leaks the fee silently. The fee
+    // is recomputed here with the preview's own formula (per-day
+    // preferred, else per-hour, from the configured rates) and set
+    // against the Approved Fee charges already created (less any
+    // one-way fee line the preview also proposes as Fee, when the
+    // one-way fee was not already charged at checkout). A shortfall
+    // blocks completion unless the operator confirms it explicitly
+    // (confirmUnchargedLateFee: true) - the confirmation step, not a
+    // silent default. Pending charges already block completion above,
+    // so only Approved charges count as created. Extra-km / fuel /
+    // wash preview lines are NOT gated here: their amounts need the
+    // readings the C9 gates above already enforce, and they stay
+    // staff-created charges like before.
+    const lateFeePerDay = returnSettings?.lateFeePerDay ?? null
+    const lateFeePerHour = returnSettings?.lateFeePerHour ?? null
+    const lateFeeMinor = (() => {
+      if (!returnInsp?.occurredAt || new Date(returnInsp.occurredAt).getTime() <= new Date(booking!.to).getTime()) {
+        return 0
+      }
+      const lateHours = bookcarsHelper.hours(booking!.to, returnInsp.occurredAt)
+      if (lateFeePerDay !== null && lateFeePerDay > 0) {
+        return toMinorUnits(Math.ceil(lateHours / 24) * lateFeePerDay, currency)
+      }
+      if (lateFeePerHour !== null && lateFeePerHour > 0) {
+        return toMinorUnits(Math.ceil(lateHours) * lateFeePerHour, currency)
+      }
+      return 0
+    })()
+    let unchargedLateFeeMinor = 0
+    if (lateFeeMinor > 0) {
+      const approvedFeeRows = await ContractCharge.aggregate<{ total: number }>([
+        { $match: { booking: new mongoose.Types.ObjectId(booking!._id), status: bookcarsTypes.ApprovalDecision.Approved, type: bookcarsTypes.ContractChargeType.Fee, currency } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ])
+      const approvedFeeMinor = toMinorUnits(Number(approvedFeeRows[0]?.total || 0), currency)
+      const pickupId = booking!.pickupLocation?.toString()
+      const dropOffId = booking!.dropOffLocation?.toString()
+      const oneWayFeeRate = returnSettings?.oneWayFee ?? null
+      const oneWayLineMinor = Number(booking!.oneWayFee || 0) > 0
+        ? 0
+        : (!!pickupId && !!dropOffId && pickupId !== dropOffId && oneWayFeeRate !== null && oneWayFeeRate > 0
+          ? toMinorUnits(oneWayFeeRate, currency) : 0)
+      unchargedLateFeeMinor = Math.max(0, lateFeeMinor - Math.max(0, approvedFeeMinor - oneWayLineMinor))
+      if (unchargedLateFeeMinor > 0 && (req.body as Record<string, unknown> | undefined)?.confirmUnchargedLateFee !== true) {
+        const lateFeeMajor = lateFeeMinor / (10 ** currencyExponent(currency))
+        const unchargedMajor = unchargedLateFeeMinor / (10 ** currencyExponent(currency))
+        res.status(409).send(`LATE_FEE_UNCHARGED: This return is late and the settlement preview proposes a late fee of ${lateFeeMajor} ${currency} (${unchargedMajor} ${currency} not covered by a charge). Create the late-fee charge first, or confirm completing without it (confirmUnchargedLateFee: true).`)
+        return
+      }
+    }
+    // R13-LIFE-12 - an early return / shortening amendment leaves the
+    // customer overpaid (receivable.overpaidAmount): without a
+    // disposition the overpayment completes as a report figure only -
+    // never refunded, credited, or recorded as kept. A positive
+    // overpayment blocks completion until the operator records a
+    // disposition (overpaidDisposition: { action: refund | credit |
+    // keep, reason 3-1000 chars }). The disposition is recorded on the
+    // booking; refund / credit are instructions for the existing
+    // refund/credit flows (the ledger is untouched here, exactly as
+    // the amend path notes), keep is final with its reason.
+    let overpaidDispositionInput: { action: 'refund' | 'credit' | 'keep', reason: string, amount: number } | undefined
+    if (receivableBefore.overpaidAmount > 0) {
+      const rawOverpaid = (req.body as Record<string, unknown> | undefined)?.overpaidDisposition
+      if (rawOverpaid === undefined || rawOverpaid === null) {
+        res.status(409).send(`OVERPAID_DISPOSITION_REQUIRED: This contract is overpaid by ${receivableBefore.overpaidAmount} ${currency} (early return / shortening amendment). Record a disposition to complete: overpaidDisposition { action: refund, credit or keep, reason: 3 to 1000 characters }.`)
+        return
+      }
+      if (typeof rawOverpaid !== 'object' || Array.isArray(rawOverpaid)) {
+        res.status(400).send('Invalid overpaid disposition: action must be refund, credit or keep, with a reason of 3 to 1000 characters')
+        return
+      }
+      const odBody = rawOverpaid as Record<string, unknown>
+      const overpaidAction = odBody.action
+      const overpaidReason = typeof odBody.reason === 'string' ? odBody.reason.trim() : ''
+      if ((overpaidAction !== 'refund' && overpaidAction !== 'credit' && overpaidAction !== 'keep')
+        || overpaidReason.length < 3 || overpaidReason.length > 1000) {
+        res.status(400).send('Invalid overpaid disposition: action must be refund, credit or keep, with a reason of 3 to 1000 characters')
+        return
+      }
+      overpaidDispositionInput = { action: overpaidAction, reason: overpaidReason, amount: receivableBefore.overpaidAmount }
+    }
     const keptMinor = settlementInput ? toMinorUnits(settlementInput.keptAmount, currency) : 0
     const effectiveOutstandingMinor = Math.max(0, toMinorUnits(receivableBefore.outstandingBalance, currency) - keptMinor)
     if (effectiveOutstandingMinor > 0) {
@@ -1918,6 +2018,20 @@ export const complete = async (req: Request, res: Response) => {
     if (dispositionInput) {
       booking!.depositDisposition = {
         ...dispositionInput,
+        recordedBy: actor,
+        recordedAt: new Date(),
+      }
+    }
+    if (overpaidDispositionInput) {
+      booking!.overpaidDisposition = {
+        ...overpaidDispositionInput,
+        recordedBy: actor,
+        recordedAt: new Date(),
+      }
+    }
+    if (unchargedLateFeeMinor > 0) {
+      booking!.lateFeeAcknowledgement = {
+        amount: unchargedLateFeeMinor / (10 ** currencyExponent(currency)),
         recordedBy: actor,
         recordedAt: new Date(),
       }

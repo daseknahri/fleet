@@ -127,6 +127,21 @@ const bookingSchema = new Schema<env.Booking>(
       type: Schema.Types.ObjectId,
       ref: 'User',
     },
+    // R13-LIFE-13 - why a cancel request was denied (validated 3-1000
+    // chars by decideCancelRequest; cleared when a new request is
+    // filed). Without it a denied request leaves no audit trail.
+    cancelRequestDenyReason: {
+      type: String,
+      trim: true,
+      maxlength: 1000,
+    },
+    cancelRequestDeniedAt: {
+      type: Date,
+    },
+    cancelRequestDeniedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+    },
     // R10-C16 — customer amend request (mirror of cancelRequest):
     // the requested new dates / locations + reason, server-stamped.
     amendRequest: {
@@ -287,6 +302,18 @@ const bookingSchema = new Schema<env.Booking>(
       recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       recordedAt: { type: Date },
     },
+    // R13-LIFE-12 - disposition of an overpayment recorded at
+    // complete(): refund / credit (instructions for the existing
+    // refund/credit flows - the ledger is untouched here) or keep
+    // (final, with a reason). The amount is the receivable's
+    // overpaidAmount at completion.
+    overpaidDisposition: {
+      action: { type: String, enum: ['refund', 'credit', 'keep'] },
+      reason: { type: String, trim: true, maxlength: 1000 },
+      amount: { type: Number, min: 0 },
+      recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      recordedAt: { type: Date },
+    },
     depositSettlement: {
       heldAmount: { type: Number, min: 0 },
       keptAmount: { type: Number, min: 0 },
@@ -311,6 +338,14 @@ const bookingSchema = new Schema<env.Booking>(
       // R13-LIFE-06 — the approvals-queue record that authorised
       // closing a balance at/above the threshold, when one was required.
       approvalId: { type: Schema.Types.ObjectId, ref: 'Approval' },
+    },
+    // R13-LIFE-11 - a late return completed with part of the preview's
+    // late fee uncharged: the amount the operator explicitly confirmed
+    // completing without, stamped server-side.
+    lateFeeAcknowledgement: {
+      amount: { type: Number, min: 0 },
+      recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      recordedAt: { type: Date },
     },
     // GA-PAR-10: recorded overlap exception. Only the reason is ever
     // client-supplied (create/update payloads, Owner/Manager only — the

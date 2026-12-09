@@ -597,8 +597,27 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
     expect(denied.status).toBe(200)
     expect(denied.body.status).toBe(bookcarsTypes.BookingStatus.Paid)
     expect(denied.body.cancelRequest).toBe(false)
+    // R13-LIFE-13 - the deny reason is persisted on the booking.
+    expect(denied.body.cancelRequestDenyReason).toBe('Outside the cancellation window')
+    expect(denied.body.cancelRequestDeniedAt).toBeTruthy()
     const queue = await queueAsAdmin(fixture.supplier._id.toString())
     expect((queue.body[0].resultData as any[])).toHaveLength(0)
+  })
+
+  it('filing a cancel request refuses 409 while a charge is Pending; an Approved charge does not block filing', async () => {
+    const fixture = await makeFixture('queue-pending-charge', { status: bookcarsTypes.BookingStatus.Paid })
+    const charge = await ContractCharge.create({
+      supplier: fixture.supplier._id, booking: fixture.booking._id,
+      type: bookcarsTypes.ContractChargeType.Fee, reason: 'Late fee under review',
+      amount: 100, currency: 'MAD', status: bookcarsTypes.ApprovalDecision.Pending,
+      requestedBy: fixture.supplier._id,
+    })
+    const refused = await requestCancelAsDriver(fixture)
+    expect(refused.status).toBe(409)
+    expect(refused.text).toContain('CANCEL_PENDING_CHARGES')
+    await ContractCharge.updateOne({ _id: charge._id }, { status: bookcarsTypes.ApprovalDecision.Approved, decidedBy: fixture.supplier._id, decidedAt: new Date() })
+    const filed = await requestCancelAsDriver(fixture)
+    expect(filed.status).toBe(200)
   })
 
   it('decide without a pending request refuses 409, and approve needs a refund decision', async () => {

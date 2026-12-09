@@ -125,7 +125,7 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
   // so completion demands a fresh one (Wave 2.8 C5).
   const snapshot2 = await request(app).post(`${base}/snapshots`).set(env.X_ACCESS_TOKEN, token)
   expect(snapshot2.status).toBe(201); ids.snapshots.push(snapshot2.body._id); expect(snapshot2.body.version).toBe(2)
-  const completed = await request(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, token).send({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
+  const completed = await request(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, token).send({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
   expect(completed.status).toBe(200); expect(completed.body.booking.lifecycle).toBe(types.ContractLifecycle.Completed)
 })
 

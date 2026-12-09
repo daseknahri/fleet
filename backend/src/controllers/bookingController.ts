@@ -1890,7 +1890,16 @@ export const checkout = async (req: Request, res: Response) => {
           ${i18n.t('REGARDS')}<br>
           </p>`,
         }
-        await mailHelper.sendMail(mailOptions)
+        // R13-CX-05 - a failing activation mail must not fail checkout:
+        // the guest account + token already exist, and the outer catch
+        // would delete them (forcing a clean retry for a mail outage).
+        // The activation link is re-sendable; log and continue like
+        // confirm().
+        try {
+          await mailHelper.sendMail(mailOptions)
+        } catch (mailErr) {
+          logger.error(`[booking.checkout] Activation email failed for new guest ${user.email}; checkout continues, activation is re-sendable`, mailErr)
+        }
       }
 
       body.booking.driver = user._id.toString()
@@ -2969,8 +2978,14 @@ export const update = async (req: Request, res: Response) => {
       }
 
       if (previousStatus !== status) {
-        // notify driver
-        await notifyDriver(booking)
+        // notify driver - R13-CX-12: a failing notification must not
+        // fail an update that already saved (same log-and-continue as
+        // the cancel / confirm-reservation / no-show paths).
+        try {
+          await notifyDriver(booking)
+        } catch (notifyErr) {
+          logger.error(`[booking.update] Driver notification failed for booking ${booking._id.toString()}; booking stays updated`, notifyErr)
+        }
       }
 
       // Wave 1.6 — a price/date change can leave money owed on a
@@ -4227,6 +4242,16 @@ export const cancelBooking = async (req: Request, res: Response) => {
         return
       }
 
+      // R13-LIFE-14 - a Pending charge makes the request un-actionable
+      // (approve would 409 CANCEL_PENDING_CHARGES in executeStaffCancel):
+      // refuse filing so junk never enters the queue. Same charge check
+      // as guardTerminalCancel.
+      const pendingCharge = await ContractCharge.findOne({ booking: booking._id, status: bookcarsTypes.ApprovalDecision.Pending }).select('_id').lean()
+      if (pendingCharge) {
+        res.status(409).send('CANCEL_PENDING_CHARGES: This booking has pending contract charges. Decide them first, then cancel.')
+        return
+      }
+
       booking.cancelRequest = true
       // F3 / W1 #9: stamp the request so the queue can order and display
       // it (previously the flag was write-only with no time or author).
@@ -4234,6 +4259,10 @@ export const cancelBooking = async (req: Request, res: Response) => {
       if (sessionUserId && mongoose.isValidObjectId(sessionUserId)) {
         booking.cancelRequestBy = new mongoose.Types.ObjectId(sessionUserId)
       }
+      // R13-LIFE-13 - a new request supersedes any earlier denial.
+      booking.cancelRequestDenyReason = undefined
+      booking.cancelRequestDeniedAt = undefined
+      booking.cancelRequestDeniedBy = undefined
       await booking.save()
 
       // Notify supplier
@@ -5135,9 +5164,15 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       return
     }
     if (decision === 'deny') {
+      // R13-LIFE-13 - the deny reason was validated above (3-1000
+      // chars) and then discarded: persist it on the booking so a
+      // denied request leaves an audit trail.
       booking.cancelRequest = false
       booking.cancelRequestAt = undefined
       booking.cancelRequestBy = undefined
+      booking.cancelRequestDenyReason = reason
+      booking.cancelRequestDeniedAt = new Date()
+      booking.cancelRequestDeniedBy = scope.sessionUser._id
       await booking.save()
       res.json(booking)
       return
