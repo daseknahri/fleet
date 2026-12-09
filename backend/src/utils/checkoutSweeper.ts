@@ -11,6 +11,7 @@ import RentalPayment from '../models/RentalPayment'
 import NotificationCounter from '../models/NotificationCounter'
 import User from '../models/User'
 import * as logger from './logger'
+import { createNonOverlappingTick } from './nonOverlappingTick'
 import * as mailHelper from './mailHelper'
 import { createInAppNotification, deliverNotification, resolveReminderRecipients } from './reminderNotify'
 import { sweepExpiredTempLicenses } from './tempLicenseSweep'
@@ -1031,6 +1032,16 @@ const notifyHoldExpired = async (hold: { _id: mongoose.Types.ObjectId, driver: m
 
 let timer: NodeJS.Timeout | null = null
 
+// R13-ROB-08 - a sweep can outlast the 15-minute tick (slow provider
+// calls), so a bare setInterval could run two sweeps concurrently and
+// reconcile the same booking twice. The tick is skipped while one is
+// running; the per-booking idempotency keys remain the second line of
+// defence. The same guard wraps the reminder scheduler 60 s tick.
+const guardedCheckoutSweep = createNonOverlappingTick(
+  () => runCheckoutSweep(),
+  () => logger.warn('[checkoutSweeper] Tick skipped: previous sweep still running'),
+)
+
 export const startCheckoutSweeper = (): NodeJS.Timeout | null => {
   if (process.env.BC_CHECKOUT_SWEEPER === 'off') {
     logger.info('[checkoutSweeper] disabled via BC_CHECKOUT_SWEEPER=off')
@@ -1042,8 +1053,10 @@ export const startCheckoutSweeper = (): NodeJS.Timeout | null => {
   // One immediate tick so paid-but-unfinalised bookings left behind by a
   // restart (or from before this release) reconcile without waiting a
   // full interval; then the steady 15-minute cadence.
-  void runCheckoutSweep()
-  timer = setInterval(() => { void runCheckoutSweep() }, CHECKOUT_SWEEPER_TICK_MS)
+  void guardedCheckoutSweep()
+  timer = setInterval(() => {
+    void guardedCheckoutSweep()
+  }, CHECKOUT_SWEEPER_TICK_MS)
   timer.unref()
   logger.info('[checkoutSweeper] started (15m tick)')
   return timer

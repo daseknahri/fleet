@@ -16,7 +16,7 @@ import * as helper from '../utils/helper'
 export const __env__ = (name: string, required?: boolean, defaultValue?: string): string => {
   const value = process.env[name]
   if (required && !value) {
-    throw new Error(`'${name} not found`)
+    throw new Error(`'${name}' not found`)
   }
   if (!value) {
     return defaultValue || ''
@@ -558,6 +558,29 @@ export const PAYPAL_CLIENT_ID = __env__('BC_PAYPAL_CLIENT_ID', false, 'PAYPAL_CL
  * @type {string}
  */
 export const PAYPAL_CLIENT_SECRET = __env__('BC_PAYPAL_CLIENT_SECRET', false, 'PAYPAL_CLIENT_SECRET')
+
+// R13-ROB-10 - a provider key left at its placeholder literal used to
+// boot fine and fail only at the first payment call. In production
+// that is a silent misconfiguration, so boot refuses it loudly.
+// Tests and dev boot with placeholder keys, so the guard applies in
+// production only (NODE_ENV === 'production', the same test the
+// codebase already uses for RECAPTCHA_REQUIRED). Production sets
+// NODE_ENV=production (docker-compose.prod.yml, backend/.env.docker).
+// NOTE: there is deliberately no opt-out - a production boot that
+// never takes payments still needs real (non-placeholder) values
+// in these three vars, or this throw must be revisited.
+if (process.env.NODE_ENV === 'production') {
+  const placeholderProviderKeys: Array<{ name: string, value: string, placeholder: string }> = [
+    { name: 'BC_STRIPE_SECRET_KEY', value: STRIPE_SECRET_KEY, placeholder: 'STRIPE_SECRET_KEY' },
+    { name: 'BC_PAYPAL_CLIENT_ID', value: PAYPAL_CLIENT_ID, placeholder: 'PAYPAL_CLIENT_ID' },
+    { name: 'BC_PAYPAL_CLIENT_SECRET', value: PAYPAL_CLIENT_SECRET, placeholder: 'PAYPAL_CLIENT_SECRET' },
+  ]
+  for (const { name, value, placeholder } of placeholderProviderKeys) {
+    if (value === placeholder) {
+      throw new Error(`'${name}' is still set to its placeholder value; set a real provider key`)
+    }
+  }
+}
 
 /**
  * Booking expiration in seconds.
@@ -1368,6 +1391,16 @@ export interface ReminderFiring extends Document {
 }
 
 /** F8 / W5 N3 — one delivery attempt of one notification to one recipient. */
+
+/** R13-ROB-09 - one recorded Stripe webhook event id (dedupe claim). */
+export interface ProcessedWebhookEvent extends Document {
+  eventId: string
+  eventType: string
+  receivedAt: Date
+  createdAt?: Date
+  updatedAt?: Date
+}
+
 export interface NotificationDelivery extends Document {
   supplier: Types.ObjectId
   templateKey: bookcarsTypes.NotificationTemplateKey

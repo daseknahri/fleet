@@ -2,6 +2,7 @@ import * as env from '../config/env.config'
 import Reminder from '../models/Reminder'
 import ReminderFiring from '../models/ReminderFiring'
 import * as logger from './logger'
+import { createNonOverlappingTick } from './nonOverlappingTick'
 import { runAutoReminderPass } from './autoReminders'
 import { nextOccurrence } from './reminderSchedule'
 import { notifyReminderFired } from './reminderNotify'
@@ -132,6 +133,15 @@ export const runReminderTick = async (now: Date = new Date()): Promise<void> => 
 
 let timer: NodeJS.Timeout | null = null
 
+// R13-ROB-08 - same overlap guard as the checkout sweeper: a 60 s
+// tick must not start a second reminder pass while the previous one
+// is still running. The ReminderFiring claim index remains the
+// exactly-once guard underneath; this skips the wasted work.
+const guardedReminderTick = createNonOverlappingTick(
+  () => runReminderTick(),
+  () => logger.warn('[reminderScheduler] Tick skipped: previous tick still running'),
+)
+
 export const startReminderScheduler = (): NodeJS.Timeout | null => {
   if (process.env.BC_REMINDERS_SCHEDULER === 'off') {
     logger.info('[reminderScheduler] disabled via BC_REMINDERS_SCHEDULER=off')
@@ -142,8 +152,10 @@ export const startReminderScheduler = (): NodeJS.Timeout | null => {
   }
   // One immediate tick so reminders already due at boot fire without
   // waiting a full interval; then the steady 60 s cadence.
-  void runReminderTick()
-  timer = setInterval(() => { void runReminderTick() }, REMINDER_TICK_MS)
+  void guardedReminderTick()
+  timer = setInterval(() => {
+    void guardedReminderTick()
+  }, REMINDER_TICK_MS)
   timer.unref()
   logger.info('[reminderScheduler] started (60s tick)')
   return timer

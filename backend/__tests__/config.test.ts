@@ -170,6 +170,40 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
         expect(loaded.COOKIE_SECRET).toBe('test-cookie-secret-r13')
     })
 
+    // R13-ROB-10 - provider keys left at their placeholder literals
+    // fail boot in production only; dev and tests boot with them.
+    it('placeholder provider keys boot fine outside production (ROB-10)', async () => {
+        // Unset the runner's provider keys so the placeholder defaults apply.
+        const loaded = await loadOrThrow({ BC_STRIPE_SECRET_KEY: undefined, BC_PAYPAL_CLIENT_ID: undefined, BC_PAYPAL_CLIENT_SECRET: undefined })
+        expect(loaded.STRIPE_SECRET_KEY).toBe('STRIPE_SECRET_KEY')
+        expect(loaded.PAYPAL_CLIENT_ID).toBe('PAYPAL_CLIENT_ID')
+        expect(loaded.PAYPAL_CLIENT_SECRET).toBe('PAYPAL_CLIENT_SECRET')
+    })
+
+    it('placeholder provider keys fail boot in production (ROB-10)', async () => {
+        const { loaded, failure } = await loadEnvConfigWith({ NODE_ENV: 'production' })
+        expect(loaded).toBeUndefined()
+        expect(failure).toBeInstanceOf(Error)
+        expect((failure as Error).message).toMatch(/placeholder/)
+    })
+
+    it('real provider keys boot in production (ROB-10)', async () => {
+        const loaded = await loadOrThrow({
+            NODE_ENV: 'production',
+            BC_STRIPE_SECRET_KEY: 'sk_live_real_test_key',
+            BC_PAYPAL_CLIENT_ID: 'real-paypal-client-id',
+            BC_PAYPAL_CLIENT_SECRET: 'real-paypal-client-secret',
+        })
+        expect(loaded.STRIPE_SECRET_KEY).toBe('sk_live_real_test_key')
+        expect(loaded.PAYPAL_CLIENT_ID).toBe('real-paypal-client-id')
+        expect(loaded.PAYPAL_CLIENT_SECRET).toBe('real-paypal-client-secret')
+    })
+
+    // R13-ROB-10 - the required-error message closes its quote.
+    it('required-error message closes its quote (ROB-10)', async () => {
+        expect(() => env.__env__('BC_DEFINITELY_MISSING_XYZ', true)).toThrow(/'BC_DEFINITELY_MISSING_XYZ' not found/)
+    })
+
     it('boot fails loudly when BC_CONTACT_EMAIL is unset', async () => {
         const { loaded, failure } = await loadEnvConfigWith({ BC_CONTACT_EMAIL: undefined })
         expect(loaded).toBeUndefined()

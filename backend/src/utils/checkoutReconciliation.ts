@@ -72,8 +72,12 @@ export { refundCompletedCapture, refundSucceededIntent } from './providerRefundS
  * sweeper runs repeatedly by design. Both are safe because finalisation
  * requires `status: Void` (saveBookingWithAvailability's expected-status
  * guard) and every ledger posting / refund carries a stable idempotency
- * key. No processed-event-id table is kept: the booking state + the
- * provider idempotency keys already give exactly-once effects.
+ * key. R13-ROB-09 - a processed-event-id table IS now kept as well
+ * (ProcessedWebhookEvent, claimed in stripeController before dispatch):
+ * it closes the residual race where two deliveries of the same event
+ * run concurrently before either finalises. The booking state + the
+ * provider idempotency keys remain the primary exactly-once guards;
+ * the table is the concurrent-duplicate guard on top.
  */
 
 /**

@@ -10,12 +10,19 @@ import app from './app'
 import { startReminderScheduler } from './utils/reminderScheduler'
 import { startCheckoutSweeper } from './utils/checkoutSweeper'
 import * as logger from './utils/logger'
+import { registerProcessErrorHandlers } from './utils/processErrorHandlers'
 
 /**
  * Creates and returns an HTTP or HTTPS server based on environment configuration.
  * 
  * @returns {Promise<http.Server | https.Server>} The server instance
  */
+// R13-ROB-07 - log + exit(1) on unhandled rejections / uncaught
+// exceptions (see processErrorHandlers.ts for the reasoning).
+// Registered here, in the entrypoint only - never in app.ts, which
+// the suites import - so a test worker is never killed by it.
+registerProcessErrorHandlers()
+
 const createServer = async (): Promise<http.Server | https.Server> => {
   if (env.HTTPS) {
     https.globalAgent.maxSockets = Infinity
@@ -65,6 +72,12 @@ const start = async (): Promise<void> => {
 
     const protocol = env.HTTPS ? 'HTTPS' : 'HTTP'
     const server = await createServer()
+    // R13-ROB-07 - bound how long a hung upstream or slow client can
+    // hold a connection: 120 s to complete a request (Node default
+    // is 300 s), 60 s to send the full headers (Node default). A
+    // timeout here closes the socket; it is not a keep-alive.
+    server.requestTimeout = 120_000
+    server.headersTimeout = 60_000
 
     server.listen(env.PORT, () => {
       logger.info(`${protocol} server is running on port ${env.PORT}`)

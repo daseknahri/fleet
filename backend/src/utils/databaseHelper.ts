@@ -31,6 +31,7 @@ import ContractCharge from '../models/ContractCharge'
 import ContractSnapshot from '../models/ContractSnapshot'
 import Reminder from '../models/Reminder'
 import ReminderFiring from '../models/ReminderFiring'
+import ProcessedWebhookEvent from '../models/ProcessedWebhookEvent'
 import ReportView from '../models/ReportView'
 import NotificationDelivery from '../models/NotificationDelivery'
 import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
@@ -392,6 +393,9 @@ export const models = defineModels([
   // in this runtime; unregistered models get no indexes at all.)
   Reminder,
   ReminderFiring,
+  // R13-ROB-09 - registered so initialize() builds its UNIQUE eventId
+  // index at boot (same load-bearing reason as ReminderFiring).
+  ProcessedWebhookEvent,
   // GA-PAR-14: registered so initialize() creates its indexes at boot.
   ReportView,
   // R9-02 (round 9): NotificationDelivery was never registered, so its

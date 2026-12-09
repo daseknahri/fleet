@@ -14,6 +14,7 @@ import { LedgerError, refreshBookingPaymentStatus, reverseRentalPayment } from '
 import { createInAppNotification, resolveReminderRecipients } from '../utils/reminderNotify'
 import * as mailHelper from '../utils/mailHelper'
 import { reconcileStripeIntent, reconcileStripeSession } from '../utils/checkoutReconciliation'
+import { claimProcessedWebhookEvent, releaseProcessedWebhookEvent } from '../utils/webhookEventDedupe'
 import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededIntent } from '../utils/providerRefundState'
 import type { ChargeRefundState } from '../utils/providerRefundState'
 
@@ -660,22 +661,32 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
     res.status(400).send('Invalid webhook signature')
     return
   }
+  // R13-ROB-09 - claim the event id before dispatch: the UNIQUE index
+  // on ProcessedWebhookEvent.eventId makes a concurrent duplicate
+  // delivery fail the claim, and it is acked 200 without re-running
+  // the money effects. A dedupe-layer failure claims successfully
+  // (fail-open, logged) - the state guards below still protect.
+  const claimed = await claimProcessedWebhookEvent(event.id, event.type)
+  if (!claimed) {
+    logger.info(`[stripe.webhook] Duplicate delivery of event ${event.id} (${event.type}); already being processed`)
+    res.sendStatus(200)
+    return
+  }
+  let refundFailed = false
   try {
     if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
       const session = event.data.object as Stripe.Checkout.Session
       const result = await reconcileStripeSession(session)
       logger.info(`[stripe.webhook] ${event.type} ${session.id} -> ${result.outcome}${result.bookingId ? ` (booking ${result.bookingId})` : ''}${result.detail ? `: ${result.detail}` : ''}`)
       if (result.outcome === 'refund-failed') {
-        res.status(500).send('Payment refund requires support review; Stripe will retry')
-        return
+        refundFailed = true
       }
     } else if (event.type === 'payment_intent.succeeded') {
       const intent = event.data.object as Stripe.PaymentIntent
       const result = await reconcileStripeIntent(intent)
       logger.info(`[stripe.webhook] payment_intent.succeeded ${intent.id} -> ${result.outcome}${result.bookingId ? ` (booking ${result.bookingId})` : ''}${result.detail ? `: ${result.detail}` : ''}`)
       if (result.outcome === 'refund-failed') {
-        res.status(500).send('Payment refund requires support review; Stripe will retry')
-        return
+        refundFailed = true
       }
     } else if (event.type === 'charge.dispute.created') {
       // R13-PAY-03 — a chargeback claws the money back at Stripe;
@@ -703,7 +714,17 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
     // Answer 500 so Stripe redelivers; the reconcile is idempotent, so
     // a redelivery cannot finalise or refund twice.
     logger.error(`[stripe.webhook] Failed to reconcile event ${event.type} ${event.id}`, err)
+    // R13-ROB-09 - release the dedupe claim so the redelivery can
+    // claim the event again instead of being acked as a duplicate.
+    await releaseProcessedWebhookEvent(event.id)
     res.status(500).send('Webhook reconciliation failed; Stripe will retry')
+    return
+  }
+  if (refundFailed) {
+    // R13-ROB-09 - same release: Stripe redelivers, and the refund
+    // needs a second attempt once staff have reviewed it.
+    await releaseProcessedWebhookEvent(event.id)
+    res.status(500).send('Payment refund requires support review; Stripe will retry')
     return
   }
   res.sendStatus(200)

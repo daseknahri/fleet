@@ -13,6 +13,7 @@ import RentalPayment from '../src/models/RentalPayment'
 import Invoice from '../src/models/Invoice'
 import Notification from '../src/models/Notification'
 import NotificationDelivery from '../src/models/NotificationDelivery'
+import ProcessedWebhookEvent from '../src/models/ProcessedWebhookEvent'
 import MaintenanceSchedule from '../src/models/MaintenanceSchedule'
 import User from '../src/models/User'
 import Car from '../src/models/Car'
@@ -218,8 +219,8 @@ const signPayload = (payload: string, secret: string = WEBHOOK_SECRET) => {
   return `t=${t},v1=${v1}`
 }
 
-const postWebhookEvent = (type: string, object: any, signature?: string | null) => {
-  const payload = JSON.stringify({ id: `evt-f2-${rand()}`, type, data: { object } })
+const postWebhookEvent = (type: string, object: any, signature?: string | null, eventId?: string) => {
+  const payload = JSON.stringify({ id: eventId ?? `evt-f2-${rand()}`, type, data: { object } })
   const req = request(app).post('/api/stripe/webhook').set('Content-Type', 'application/json')
   if (signature === undefined) {
     req.set('stripe-signature', signPayload(payload))
@@ -242,6 +243,9 @@ beforeAll(async () => {
   reconcilePayPalOrder = (await import('../src/utils/checkoutReconciliation')).reconcilePayPalOrder
   ledger = await import('../src/utils/ledger')
   await databaseHelper.connect(env.DB_URI, false, false)
+  // R13-ROB-09 - build the ProcessedWebhookEvent indexes (unique
+  // eventId) so the dedupe claim can collide in this suite.
+  await ProcessedWebhookEvent.createIndexes()
 })
 afterAll(async () => {
   await databaseHelper.close()
@@ -253,6 +257,7 @@ afterEach(async () => {
   // R6-28 — the hold notifiers write delivery rows (auto.holdReview);
   // they are fixture-scoped by subjectId, so they clean up here.
   await NotificationDelivery.deleteMany({ subjectId: { $in: fixtureBookingIds.map((id) => id.toString()) } })
+  await ProcessedWebhookEvent.deleteMany({ eventId: /^evt-f2-/ })
   await MaintenanceSchedule.deleteMany({ _id: { $in: fixtureScheduleIds } })
   await Booking.deleteMany({ _id: { $in: fixtureBookingIds } })
   await Car.deleteMany({ _id: { $in: fixtureCarIds } })
@@ -318,6 +323,54 @@ describe('F2 — Stripe webhook finalises a paid checkout without the browser (W
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.PaidInFull)
     expect(await paymentsOf(fixture.booking._id)).toHaveLength(2)
     expect(stripeRefundCreate).not.toHaveBeenCalled()
+  })
+
+  // R13-ROB-09 - the processed-event-id table: two concurrent
+  // deliveries of the same event id settle the money exactly once.
+  it('concurrent duplicate delivery of the same event id is a no-op (ROB-09)', async () => {
+    const fixture = await makeFixture('webhook-dup', bookcarsTypes.CheckoutPaymentMode.Full,
+      { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 })
+    mockStripeIntentSuccess('pi_f2_dup', fixture.booking._id.toString(), 'MAD', 125000)
+    const eventId = `evt-f2-dup-${rand()}`
+    const event = {
+      id: fixture.booking.sessionId, payment_status: 'paid',
+      metadata: { bookingId: fixture.booking._id.toString() },
+      currency: 'mad', amount_total: 125000, payment_intent: 'pi_f2_dup',
+    }
+    const [first, second] = await Promise.all([
+      postWebhookEvent('checkout.session.completed', event, undefined, eventId),
+      postWebhookEvent('checkout.session.completed', event, undefined, eventId),
+    ])
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.PaidInFull)
+    expect(await paymentsOf(fixture.booking._id)).toHaveLength(2)
+    expect(stripeRefundCreate).not.toHaveBeenCalled()
+    expect(await ProcessedWebhookEvent.countDocuments({ eventId })).toBe(1)
+  })
+
+  it('a stale processing claim is reclaimed after a crashed handler (ROB-09)', async () => {
+    const fixture = await makeFixture('webhook-stale', bookcarsTypes.CheckoutPaymentMode.Full,
+      { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 })
+    mockStripeIntentSuccess('pi_f2_stale', fixture.booking._id.toString(), 'MAD', 125000)
+    const eventId = `evt-f2-stale-${rand()}`
+    // Simulate a handler that claimed the event and then crashed
+    // before finishing: a row older than the 10-minute stale window.
+    await ProcessedWebhookEvent.create({
+      eventId, eventType: 'checkout.session.completed',
+      receivedAt: new Date(Date.now() - 11 * 60 * 1000),
+    })
+    const response = await postWebhookEvent('checkout.session.completed', {
+      id: fixture.booking.sessionId, payment_status: 'paid',
+      metadata: { bookingId: fixture.booking._id.toString() },
+      currency: 'mad', amount_total: 125000, payment_intent: 'pi_f2_stale',
+    }, undefined, eventId)
+    expect(response.status).toBe(200)
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.PaidInFull)
+    expect(await paymentsOf(fixture.booking._id)).toHaveLength(2)
+    expect(await ProcessedWebhookEvent.countDocuments({ eventId })).toBe(1)
   })
 
   it('rejects an event with an invalid signature and leaves the booking Void', async () => {
