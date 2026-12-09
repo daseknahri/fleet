@@ -63,6 +63,11 @@ const Home = () => {
   const [openRangeSearchFormDialog, setOpenRangeSearchFormDialog] = useState(false)
   const [videoLoaded, setVideoLoaded] = useState(false)
 
+  // R13-FE-09: honour reduced-motion - the hero video never autoplays
+  // (and the IntersectionObserver below never starts it) when the OS
+  // asks for reduced motion; the cover.webp poster shows instead.
+  const prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
   // UX-02 / UX-04 — the live fleet summary behind the homepage's
   // fleet-size and mileage claims (one source of truth, never a
   // hardcoded number). Null until the fetch resolves.
@@ -93,6 +98,13 @@ const Home = () => {
   const handleIntersection = (entries: IntersectionObserverEntry[]) => {
     entries.forEach((entry) => {
       const video = entry.target as HTMLVideoElement
+      // R13-FE-09: reduced-motion users never get the hero video
+      // started, not even by scrolling it into view - without this
+      // guard the observer would defeat autoPlay={false} below.
+      if (prefersReducedMotion) {
+        video.pause()
+        return
+      }
       if (entry.isIntersecting) {
         video.muted = true
         video.play()
@@ -159,10 +171,12 @@ const Home = () => {
             <video
               id="cover"
               muted={!env.isSafari}
-              autoPlay={!env.isSafari}
+              autoPlay={!env.isSafari && !prefersReducedMotion}
               loop
               playsInline
               disablePictureInPicture
+              preload="metadata"
+              poster="cover.webp"
               onLoadedData={async () => {
                 setVideoLoaded(true)
               }}

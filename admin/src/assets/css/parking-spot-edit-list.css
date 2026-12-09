@@ -3,8 +3,9 @@ div.parking-spot-edit-list {
   background-color: #f7f7f7;
 }
 
+/* R13-FE-06: #919191 was ~3.15:1 on white; #5f6b68 clears 4.5:1. */
 div.parking-spot-edit-list span.title {
-  color: #919191;
+  color: #5f6b68;
 }
 
 div.parking-spot-edit-list div.rows div.row div.row-actions {

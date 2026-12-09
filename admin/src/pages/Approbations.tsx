@@ -65,7 +65,11 @@ const Approbations = () => {
   // rule. (Wave 1.4 / S11: approvals are produced by the system when a
   // gated action happens — there is no manual create form anymore.)
   const agencyPermissions = useAgencyPermissions()
-  const canDecide = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.DecideInvoices)
+  // R13-ADM-05: fail CLOSED while permissions load - the old fail-open
+  // expression (!loaded || ...) briefly showed Approve/Reject to
+  // requesters, whose click then 403d at the backend. Buttons appear
+  // only once loaded AND the decider permission is present.
+  const canDecide = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.DecideInvoices)
   const [approvals, setApprovals] = useState<ApprovalService.Approval[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')

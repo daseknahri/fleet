@@ -8,8 +8,9 @@ div.car-media .car-media-title {
   margin-top: 10px;
 }
 
+/* R13-FE-06: #999 was ~2.85:1 on white; #5f6b68 clears 4.5:1. */
 div.car-media .car-media-empty {
-  color: #999;
+  color: #5f6b68;
 }
 
 div.car-media .car-media-gallery {
