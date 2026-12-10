@@ -15,6 +15,7 @@ import { agencySupplierId } from '../utils/agencyAuthorization'
 import { BookingConflictError, saveBookingWithAvailability } from '../utils/bookingReservationHelper'
 import { casablancaTodayStart } from '../utils/casablancaDate'
 import { refreshBookingPaymentStatus } from '../utils/ledger'
+import { clampDeposit } from '../utils/depositDefaults'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/invoiceCreation'
@@ -422,7 +423,8 @@ export const amend = async (req: Request, res: Response) => {
     let newDepositAmount: number | undefined
     if (carChanged && targetCar) {
       newTotal = bookcarsHelper.calculateTotalPrice(targetCar as unknown as bookcarsTypes.Car, newFrom, newTo, priceChangeRate, newOptions)
-      newDepositAmount = Number((Number(targetCar.deposit || 0) * (1 + priceChangeRate / 100)).toFixed(2))
+      // NEW-P2-01 — clamp the deposit the amended snapshot carries into the [1,500–5,000] MAD cap (0 stays 0: deposit-free stays deposit-free), same as checkout.
+      newDepositAmount = clampDeposit(Number((Number(targetCar.deposit || 0) * (1 + priceChangeRate / 100)).toFixed(2)))
     } else {
       const baseMinor = datesChanged ? toMinorUnits(basisDailyRate * newDays, currency) : toMinorUnits(basisTotal, currency)
       let optionDeltaMinor = 0

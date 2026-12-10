@@ -3,16 +3,19 @@ import * as Sentry from '@sentry/node'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 
-if (env.ENABLE_SENTRY) {
+// NEW-P2-12 — init only with a DSN present, so an explicit
+// BC_ENABLE_SENTRY=true without a DSN can never break boot.
+if (env.ENABLE_SENTRY && env.SENTRY_DSN_BACKEND) {
   if (env.SENTRY_TRACES_SAMPLE_RATE === 0) {
     logger.info('[Sentry] Traces sample rate is set to 0, no transactions will be sent.')
   }
   Sentry.init({
     dsn: env.SENTRY_DSN_BACKEND,
     environment: process.env.NODE_ENV || 'development',
-    // Adds request headers and IP for users, for more info visit:
+    // ROB-04 — never send default PII (request headers, IP, user
+    // context) to Sentry. For more info visit:
     // https://docs.sentry.io/platforms/javascript/guides/node/configuration/options/#sendDefaultPii
-    sendDefaultPii: true,
+    sendDefaultPii: false,
     // Set tracesSampleRate to 1.0 to capture 100%
     // of transactions for tracing.
     // We recommend adjusting this value in production
@@ -21,7 +24,8 @@ if (env.ENABLE_SENTRY) {
     // https://docs.sentry.io/platforms/javascript/guides/node/configuration/options/#tracesSampleRate
     tracesSampleRate: env.SENTRY_TRACES_SAMPLE_RATE,
   })
-  logger.info('[Sentry] Initialized with DSN:', env.SENTRY_DSN_BACKEND)
+  // ROB-04 — never log the DSN value; the fact of init is enough.
+  logger.info('[Sentry] Initialized.')
 } else {
   logger.info('[Sentry] Skipped: Disabled or missing DSN.')
 }

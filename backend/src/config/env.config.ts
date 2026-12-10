@@ -744,18 +744,27 @@ export const IPINFO_API_KEY = __env__('BC_IPINFO_API_KEY', false)
 export const IPINFO_DEFAULT_COUNTRY = __env__('BC_IPINFO_DEFAULT_COUNTRY', false, 'US')
 
 /**
- * Enables or disables Sentry error reporting. Set to true to enable.
- *
- * @type {boolean}
- */
-export const ENABLE_SENTRY = helper.StringToBoolean(__env__('BC_ENABLE_SENTRY', false, 'false'))
-
-/**
  * The Sentry DSN (Data Source Name) used to identify your backend project.
+ * Read first: ENABLE_SENTRY below defaults from it.
  *
  * @type {string}
  */
-export const SENTRY_DSN_BACKEND = __env__('BC_SENTRY_DSN_BACKEND', ENABLE_SENTRY)
+export const SENTRY_DSN_BACKEND = __env__('BC_SENTRY_DSN_BACKEND', false)
+
+/**
+ * Enables or disables Sentry error reporting. Set to true to enable.
+ * NEW-P2-12 — Sentry used to default OFF even with a DSN configured,
+ * so the fixed wiring reported nothing. The flag still wins when it
+ * is set explicitly (including an explicit 'false' to silence a
+ * configured DSN); when it is unset, Sentry follows the DSN: on with
+ * a DSN, off without one. Boot never breaks on a missing DSN —
+ * instrument.ts skips init without one.
+ *
+ * @type {boolean}
+ */
+export const ENABLE_SENTRY = process.env.BC_ENABLE_SENTRY !== undefined
+  ? helper.StringToBoolean(__env__('BC_ENABLE_SENTRY', false, 'false'))
+  : SENTRY_DSN_BACKEND !== ''
 
 /**
  * Sentry traces sample rate.
@@ -1225,16 +1234,21 @@ export interface Booking extends Document {
     recordedAt?: Date
   }
   /** R13-LIFE-12 - disposition of an overpayment recorded at
-   * complete(): refund / credit (instructions for the existing
-   * refund/credit flows - the ledger is untouched here) or keep
-   * (final, with a reason). The amount is the receivable's
-   * overpaidAmount at completion. */
+   * complete(): refund / credit or keep (final, with a reason). The
+   * amount is the receivable's overpaidAmount at completion.
+   * NEW-P2-03 - refund / credit sit at refundStatus 'pending' and are
+   * chased by the pending-refunds list + reminder until resolved
+   * (refundedAt + references when the money is back); 'keep' is final
+   * (refundStatus 'none'). */
   overpaidDisposition?: {
     action: 'refund' | 'credit' | 'keep'
     reason: string
     amount: number
     recordedBy?: Types.ObjectId
     recordedAt?: Date
+    refundStatus?: 'none' | 'pending' | 'refunded'
+    refundedAt?: Date
+    refundProviderReferences?: string[]
   }
   // Wave 2 remainder — 2.2: closing a contract with a balance still
   // outstanding (reason operator-supplied, 1–1000 chars; the balance
@@ -1245,6 +1259,17 @@ export interface Booking extends Document {
     recordedAt?: Date
     /** R13-LIFE-06 — the approval that authorised closing with this balance. */
     approvalId?: Types.ObjectId
+  }
+  /** NEW-P2-04 - extra-km / fuel / wash preview lines completed with
+   * part uncharged: the amounts the operator explicitly confirmed
+   * completing without, stamped server-side. Mirror of
+   * lateFeeAcknowledgement, per kind. */
+  unchargedExtrasAcknowledgement?: {
+    extraKm?: number
+    fuel?: number
+    wash?: number
+    recordedBy?: Types.ObjectId
+    recordedAt?: Date
   }
   /** R13-LIFE-11 - a late return completed with part of the preview's
    * late fee uncharged: the amount the operator explicitly confirmed

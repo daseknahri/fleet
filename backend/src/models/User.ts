@@ -72,7 +72,8 @@ const userSchema = new Schema<env.User>(
     },
     // R13-INF-02 — forced password change on first login. Set for the
     // seeded admin (setup.ts); signin refuses the account while it is
-    // set and changePassword clears it. Legacy rows read as false.
+    // set and changePassword, activate, or changePasswordForced clears
+    // it. Legacy rows read as false.
     mustChangePassword: {
       type: Boolean,
       default: false,

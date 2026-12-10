@@ -68,7 +68,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition closeWithBalance overpaidDisposition lateFeeAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt')
   if (session) {
     query.session(session)
   }
@@ -1722,7 +1722,7 @@ export const complete = async (req: Request, res: Response) => {
       ContractInspection.findOne({ booking: booking!._id, supplier: booking!.supplier, type: bookcarsTypes.InspectionType.Handover }).sort({ occurredAt: -1, createdAt: -1 }),
       ContractInspection.findOne({ booking: booking!._id, supplier: booking!.supplier, type: bookcarsTypes.InspectionType.Return }).sort({ occurredAt: -1, createdAt: -1 }),
       AgencyReturnSettings.findOne({ supplier: booking!.supplier }),
-      Car.findById(booking!.car).select('tankCapacityLitres'),
+      Car.findById(booking!.car).select('tankCapacityLitres mileage'),
     ])
     // Next pass - the return odometer is required to complete, always:
     // the reading is the arrival record (it keeps the maintenance chain
@@ -1872,10 +1872,13 @@ export const complete = async (req: Request, res: Response) => {
     // blocks completion unless the operator confirms it explicitly
     // (confirmUnchargedLateFee: true) - the confirmation step, not a
     // silent default. Pending charges already block completion above,
-    // so only Approved charges count as created. Extra-km / fuel /
-    // wash preview lines are NOT gated here: their amounts need the
-    // readings the C9 gates above already enforce, and they stay
-    // staff-created charges like before.
+    // so only Approved charges count as created.
+    // NEW-P2-04 - extra-km / fuel / wash preview lines ARE gated now,
+    // the same way: each proposed line is recomputed below with the
+    // preview's own formulas and set against the Approved charges of
+    // its kind; a shortfall blocks completion unless the operator
+    // confirms it explicitly (confirmUnchargedExtras: true). The C9
+    // gates above already enforce the readings these lines need.
     const lateFeePerDay = returnSettings?.lateFeePerDay ?? null
     const lateFeePerHour = returnSettings?.lateFeePerHour ?? null
     const lateFeeMinor = (() => {
@@ -1913,6 +1916,76 @@ export const complete = async (req: Request, res: Response) => {
         return
       }
     }
+    // NEW-P2-04 - the settlement preview's extra-km / fuel / wash
+    // lines are proposals until a charge exists for each: a return that
+    // completes with no extra-km charge leaks the fee silently (a
+    // limited car driven far over allowance, a tank returned low, an
+    // unwashed car). Each line is recomputed here with the preview's
+    // own formulas (LIFE-01: the car's own mileage governs the extra-km
+    // allowance, -1 = unlimited; rentalDays is the preview's count)
+    // and set against the Approved charges already created of its kind.
+    // A shortfall blocks completion unless the operator confirms it
+    // explicitly (confirmUnchargedExtras: true) - the confirmation step,
+    // not a silent default. The confirmed amounts are recorded on the
+    // booking as unchargedExtrasAcknowledgement (mirror of the late-fee
+    // acknowledgement below).
+    const extraKmPrice = returnSettings?.extraKmPrice ?? null
+    const fuelPricePerLitre = returnSettings?.fuelPricePerLitre ?? null
+    const washFeeRate = returnSettings?.washFee ?? null
+    const tankCapacityLitres = typeof carForComplete?.tankCapacityLitres === 'number' ? carForComplete.tankCapacityLitres : null
+    const carMileage = typeof carForComplete?.mileage === 'number' ? carForComplete.mileage : null
+    const effectiveIncludedKmPerDay = carMileage === -1 ? null : carMileage ?? returnSettings?.includedKmPerDay ?? null
+    const earlyReturnDays = booking!.earlyReturn?.actualDays
+    const extrasRentalDays = typeof earlyReturnDays === 'number' && Number.isFinite(earlyReturnDays)
+      ? Math.max(1, earlyReturnDays)
+      : Math.max(1, helper.daysOrZero(booking!.from, booking!.to))
+    const extrasRoundMoney = (value: number) => toMinorUnits(value, currency) / (10 ** currencyExponent(currency))
+    const proposedExtras: Array<{ key: 'extraKm' | 'fuel' | 'wash', label: string, chargeType: bookcarsTypes.ContractChargeType, amountMinor: number }> = []
+    if (handoverInsp && returnInsp) {
+      if (effectiveIncludedKmPerDay !== null && extraKmPrice !== null
+        && handoverInsp.odometer !== undefined && handoverInsp.odometer !== null
+        && returnInsp.odometer !== undefined && returnInsp.odometer !== null) {
+        const drivenKm = returnInsp.odometer - handoverInsp.odometer
+        const excessKm = drivenKm - effectiveIncludedKmPerDay * extrasRentalDays
+        if (drivenKm >= 0 && excessKm > 0) {
+          proposedExtras.push({ key: 'extraKm', label: 'extra-km', chargeType: bookcarsTypes.ContractChargeType.ExtraKm, amountMinor: toMinorUnits(extrasRoundMoney(excessKm * extraKmPrice), currency) })
+        }
+      }
+      if (tankCapacityLitres !== null && fuelPricePerLitre !== null
+        && handoverInsp.fuelLevel !== undefined && handoverInsp.fuelLevel !== null
+        && returnInsp.fuelLevel !== undefined && returnInsp.fuelLevel !== null) {
+        const shortfallPercent = handoverInsp.fuelLevel - returnInsp.fuelLevel
+        if (shortfallPercent > 0) {
+          const litres = (shortfallPercent / 100) * tankCapacityLitres
+          proposedExtras.push({ key: 'fuel', label: 'fuel', chargeType: bookcarsTypes.ContractChargeType.Fuel, amountMinor: toMinorUnits(extrasRoundMoney(litres * fuelPricePerLitre), currency) })
+        }
+      }
+      const washedAtReturn = returnInsp.checklist?.washed
+      if (washedAtReturn === false && washFeeRate !== null && washFeeRate > 0) {
+        proposedExtras.push({ key: 'wash', label: 'wash', chargeType: bookcarsTypes.ContractChargeType.Wash, amountMinor: toMinorUnits(extrasRoundMoney(washFeeRate), currency) })
+      }
+    }
+    const unchargedExtrasMinor: { extraKm: number, fuel: number, wash: number } = { extraKm: 0, fuel: 0, wash: 0 }
+    if (proposedExtras.length > 0) {
+      const approvedExtraRows = await ContractCharge.aggregate<{ _id: string, total: number }>([
+        { $match: { booking: new mongoose.Types.ObjectId(booking!._id), status: bookcarsTypes.ApprovalDecision.Approved, type: { $in: [bookcarsTypes.ContractChargeType.ExtraKm, bookcarsTypes.ContractChargeType.Fuel, bookcarsTypes.ContractChargeType.Wash] }, currency } },
+        { $group: { _id: '$type', total: { $sum: '$amount' } } },
+      ])
+      const approvedExtraMinorByType = new Map<string, number>()
+      for (const row of approvedExtraRows) {
+        approvedExtraMinorByType.set(row._id, toMinorUnits(Number(row.total || 0), currency))
+      }
+      for (const line of proposedExtras) {
+        const approvedMinor = approvedExtraMinorByType.get(line.chargeType) || 0
+        unchargedExtrasMinor[line.key] = Math.max(0, line.amountMinor - approvedMinor)
+      }
+      const unchargedExtraLines = proposedExtras.filter((line) => unchargedExtrasMinor[line.key] > 0)
+      if (unchargedExtraLines.length > 0 && (req.body as Record<string, unknown> | undefined)?.confirmUnchargedExtras !== true) {
+        const detail = unchargedExtraLines.map((line) => `${line.label} ${unchargedExtrasMinor[line.key] / (10 ** currencyExponent(currency))} ${currency}`).join(', ')
+        res.status(409).send(`EXTRA_CHARGES_UNCHARGED: The settlement preview proposes ${detail} not covered by a charge. Create the charges first, or confirm completing without them (confirmUnchargedExtras: true).`)
+        return
+      }
+    }
     // R13-LIFE-12 - an early return / shortening amendment leaves the
     // customer overpaid (receivable.overpaidAmount): without a
     // disposition the overpayment completes as a report figure only -
@@ -1920,10 +1993,14 @@ export const complete = async (req: Request, res: Response) => {
     // overpayment blocks completion until the operator records a
     // disposition (overpaidDisposition: { action: refund | credit |
     // keep, reason 3-1000 chars }). The disposition is recorded on the
-    // booking; refund / credit are instructions for the existing
-    // refund/credit flows (the ledger is untouched here, exactly as
-    // the amend path notes), keep is final with its reason.
-    let overpaidDispositionInput: { action: 'refund' | 'credit' | 'keep', reason: string, amount: number } | undefined
+    // booking; the ledger is untouched here (exactly as the amend path
+    // notes). NEW-P2-03 - refund / credit are no longer record-only:
+    // they sit at refundStatus 'pending' and are chased by the
+    // pending-refunds list + daily reminder until the money is back
+    // with the customer (a Rent debit recorded for it, or
+    // mark-manual-refund-done); keep is final with its reason
+    // (refundStatus 'none').
+    let overpaidDispositionInput: { action: 'refund' | 'credit' | 'keep', reason: string, amount: number, refundStatus: 'none' | 'pending' } | undefined
     if (receivableBefore.overpaidAmount > 0) {
       const rawOverpaid = (req.body as Record<string, unknown> | undefined)?.overpaidDisposition
       if (rawOverpaid === undefined || rawOverpaid === null) {
@@ -1942,7 +2019,7 @@ export const complete = async (req: Request, res: Response) => {
         res.status(400).send('Invalid overpaid disposition: action must be refund, credit or keep, with a reason of 3 to 1000 characters')
         return
       }
-      overpaidDispositionInput = { action: overpaidAction, reason: overpaidReason, amount: receivableBefore.overpaidAmount }
+      overpaidDispositionInput = { action: overpaidAction, reason: overpaidReason, amount: receivableBefore.overpaidAmount, refundStatus: overpaidAction === 'keep' ? 'none' : 'pending' }
     }
     const keptMinor = settlementInput ? toMinorUnits(settlementInput.keptAmount, currency) : 0
     const effectiveOutstandingMinor = Math.max(0, toMinorUnits(receivableBefore.outstandingBalance, currency) - keptMinor)
@@ -2032,6 +2109,15 @@ export const complete = async (req: Request, res: Response) => {
     if (unchargedLateFeeMinor > 0) {
       booking!.lateFeeAcknowledgement = {
         amount: unchargedLateFeeMinor / (10 ** currencyExponent(currency)),
+        recordedBy: actor,
+        recordedAt: new Date(),
+      }
+    }
+    if (unchargedExtrasMinor.extraKm > 0 || unchargedExtrasMinor.fuel > 0 || unchargedExtrasMinor.wash > 0) {
+      booking!.unchargedExtrasAcknowledgement = {
+        ...(unchargedExtrasMinor.extraKm > 0 ? { extraKm: unchargedExtrasMinor.extraKm / (10 ** currencyExponent(currency)) } : {}),
+        ...(unchargedExtrasMinor.fuel > 0 ? { fuel: unchargedExtrasMinor.fuel / (10 ** currencyExponent(currency)) } : {}),
+        ...(unchargedExtrasMinor.wash > 0 ? { wash: unchargedExtrasMinor.wash / (10 ** currencyExponent(currency)) } : {}),
         recordedBy: actor,
         recordedAt: new Date(),
       }

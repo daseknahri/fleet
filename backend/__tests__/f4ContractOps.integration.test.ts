@@ -356,7 +356,8 @@ describe('F4 / W1 #6 — correction workflow on snapshot bookings', () => {
     expect(response.body.car._id).toBe(car2._id.toString())
     // 2 rental days at the new car's 150/day, no options.
     expect(response.body.price).toBe(300)
-    expect(response.body.financialSnapshot.depositAmount).toBe(400)
+    // NEW-P2-01: the second car stores deposit 400 (below the Q13 floor); the amendment clamps money taken to 1,500.
+    expect(response.body.financialSnapshot.depositAmount).toBe(1500)
     const history = response.body.amendmentHistory as any[]
     const correction = history[history.length - 1].correction
     expect(correction.carBefore).toBe(fixture.car._id.toString())

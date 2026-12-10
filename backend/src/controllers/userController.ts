@@ -36,6 +36,7 @@ import { getClientBalances } from '../utils/contractReceivable'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
 import { findSupplierPurgeBlocker } from './supplierController'
+import { isSeedSupplier } from '../utils/seedGuard'
 import { supportsTransactions } from '../utils/ledger'
 
 /**
@@ -916,6 +917,13 @@ export const activate = async (req: Request, res: Response) => {
 
         user.active = true
         user.verified = true
+        // NEW-P1-01 — setting a password via the activation / reset
+        // link also clears the forced-change flag: the seeded admin
+        // reaches this path through the reset-password email, and
+        // without the clear the account could never sign in (the
+        // only other clearer, changePassword, needs a JWT the
+        // flagged account cannot obtain).
+        user.set('mustChangePassword', false)
         user.expireAt = undefined
         await user.save()
 
@@ -1009,7 +1017,8 @@ export const signin = async (req: Request, res: Response) => {
     // been changed. Checked only after the password matched, so a
     // wrong password still answers the same 204 as any other failure
     // and nothing about the flag leaks. No token is issued here; the
-    // flag is cleared by changePassword.
+    // flag is cleared by changePassword, by activate (reset link),
+    // or by changePasswordForced (current-password proof, no session).
     if (passwordMatch && (user as { mustChangePassword?: boolean }).mustChangePassword) {
       res.status(403).send('MUST_CHANGE_PASSWORD: You must change your password before signing in.')
       return
@@ -1101,14 +1110,21 @@ export const signin = async (req: Request, res: Response) => {
     // wrong app type) never touches the counter. A targeted
     // updateOne, not a load-then-save of the whole user. Best-effort:
     // a counter write failure must not change the 204 answer.
+    // NEW-P2-07 — the increment is atomic ($inc in a single
+    // findOneAndUpdate returning the new count): N parallel wrong
+    // passwords used to all read the same count and $set count+1,
+    // so a burst counted as 1. The lock is set in a second targeted
+    // update only when the freshly incremented count reaches the
+    // threshold; setting the same lock twice is harmless.
     try {
-      const attempts = (user.failedSignInAttempts || 0) + 1
-      const throttleUpdate: { failedSignInAttempts: number, signInLockedUntil?: Date } = { failedSignInAttempts: attempts }
+      const updatedUser = await User.findOneAndUpdate(
+        { _id: user._id },
+        { $inc: { failedSignInAttempts: 1 } },
+        { returnDocument: 'after', projection: { failedSignInAttempts: 1 } },
+      ).lean()
+      const attempts = updatedUser?.failedSignInAttempts ?? (user.failedSignInAttempts || 0) + 1
       if (attempts >= SIGNIN_MAX_FAILED_ATTEMPTS) {
-        throttleUpdate.signInLockedUntil = new Date(Date.now() + SIGNIN_LOCKOUT_MS)
-      }
-      await User.updateOne({ _id: user._id }, { $set: throttleUpdate })
-      if (attempts >= SIGNIN_MAX_FAILED_ATTEMPTS) {
+        await User.updateOne({ _id: user._id }, { $set: { signInLockedUntil: new Date(Date.now() + SIGNIN_LOCKOUT_MS) } })
         // Id only, never the email (ROB-04 — no PII in logs).
         logger.warn('[user.signin] Account locked after repeated failed sign-in attempts', user._id.toString())
       }
@@ -2369,6 +2385,78 @@ export const changePassword = async (req: Request, res: Response) => {
 }
 
 /**
+ * NEW-P1-01 — Change the password of a flagged account without a
+ * session. The seeded admin (setup.ts) is flagged mustChangePassword,
+ * sign-in refuses it, and the only other clearer (changePassword)
+ * needs a JWT the flagged account cannot obtain. The credential here
+ * is the current password itself (the one-time password from the
+ * setup log), verified with bcrypt — the same check changePassword
+ * performs for a signed-in self change. It only ever runs while the
+ * flag is set, only for the account whose password matches, and it
+ * clears the flag and bumps tokenVersion (H-007) on success. No
+ * token is issued and failures answer the same generic 204 as every
+ * other sign-in failure, so nothing about the account leaks. The
+ * one-time password is 128-bit random and the route is rate-limited
+ * like sign-in, so online guessing is infeasible. This is the
+ * in-product path that works before any mailbox is configured;
+ * activate (reset link) clears the flag too, once SMTP is real.
+ *
+ * @export
+ * @async
+ * @param {Request} req
+ * @param {Response} res
+ * @returns {unknown}
+ */
+export const changePasswordForced = async (req: Request, res: Response) => {
+  const { email: emailFromBody, password: currentPassword, newPassword } = req.body as {
+    email?: unknown
+    password?: unknown
+    newPassword?: unknown
+  }
+
+  try {
+    if (typeof emailFromBody !== 'string' || !helper.isValidEmail(helper.trim(emailFromBody, ' '))) {
+      res.sendStatus(204)
+      return
+    }
+    const email = helper.trim(emailFromBody, ' ')
+
+    if (typeof currentPassword !== 'string' || !currentPassword
+      || typeof newPassword !== 'string' || newPassword.length < 6) {
+      res.sendStatus(204)
+      return
+    }
+
+    const user = await User.findOne({ email })
+    if (!user || !user.password || !(user as { mustChangePassword?: boolean }).mustChangePassword) {
+      // Unknown user, social account, or an account that is not
+      // flagged: same generic 204, nothing leaks.
+      res.sendStatus(204)
+      return
+    }
+
+    const passwordMatch = await bcrypt.compare(currentPassword, user.password)
+    if (!passwordMatch) {
+      res.sendStatus(204)
+      return
+    }
+
+    const passwordHash = await authHelper.hashPassword(newPassword)
+    user.password = passwordHash
+    // H-007: a password change revokes every session issued so far.
+    user.tokenVersion = (user.tokenVersion ?? 0) + 1
+    // NEW-P1-01 — the forced change clears the flag, so the account
+    // can sign in again.
+    user.set('mustChangePassword', false)
+    await user.save()
+    res.sendStatus(200)
+  } catch (err) {
+    logger.error('[user.changePasswordForced] ' + i18n.t('ERROR'), err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/**
  * Check password.
  *
  * @export
@@ -2720,6 +2808,12 @@ export const deleteUsers = async (req: Request, res: Response) => {
         }
       }
       if (target.type === bookcarsTypes.UserType.Supplier) {
+        // NEW-P2-11 — the GA supplier is seed data; the bulk path
+        // must not delete it either, even with zero linked rows.
+        if (isSeedSupplier(target.fullName)) {
+          res.status(409).send(`SEED_PROTECTED: Supplier ${id} is seed data and cannot be deleted.`)
+          return
+        }
         // R13-DATA-01 — the same guard as deleteSupplier: any linked
         // booking, money row or open cash session blocks the delete.
         // Runs here, before any delete, so a blocked bulk request

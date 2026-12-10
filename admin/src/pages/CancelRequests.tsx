@@ -40,9 +40,11 @@ import * as SupplierService from '@/services/SupplierService'
  * Lists pending customer cancel requests with the amounts at stake
  * (rent collected, deposit collected, outstanding balance) so staff can
  * decide each request with the money in view. Approve executes the staff
- * cancel (reason + explicit refund decision — never auto-decided);
- * deny clears the flag and leaves the booking untouched. The queue is
- * the executable outcome the write-only `cancelRequest` flag never had.
+ * cancel (reason + refund decision, defaulting to the D2 rule — 'full',
+ * full-per-policy — unless staff explicitly choose otherwise;
+ * NEW-P2-05); deny clears the flag and leaves the booking untouched.
+ * The queue is the executable outcome the write-only `cancelRequest`
+ * flag never had.
  */
 const CancelRequests = () => {
   const navigate = useNavigate()
@@ -108,7 +110,11 @@ const CancelRequests = () => {
     setDecision(_decision)
     setReason('')
     setReasonTouched(false)
-    setRefundDecision('')
+    // NEW-P2-05 (D2) — approving preselects the D2 default ('full',
+    // full-per-policy: everything refunded outside 24h, first day's
+    // rent kept inside it). Staff change it explicitly to decide
+    // otherwise; the backend defaults the same way when omitted.
+    setRefundDecision(_decision === 'approve' ? 'full' : '')
     setOpenDialog(true)
   }
 

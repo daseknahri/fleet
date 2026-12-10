@@ -37,3 +37,8 @@
 .agency-cash__session-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .agency-cash__session-balances{display:block;color:#617478;font-size:12px;line-height:1.5;text-align:end}
 @media(max-width:850px){.agency-cash__session{align-items:flex-start;flex-direction:column}.agency-cash__session-balances{text-align:start}}
+
+/* R14-P2-08 — MUI Dialogs render in a portal outside .agency-cash, so the
+   FE-01 root rule cannot reach the dialog SAVE/CANCEL buttons; the
+   dialog-root class on the Dialog carries the same 44px bar. */
+.agency-cash__dialog-root .MuiButton-root { min-height: 44px; }

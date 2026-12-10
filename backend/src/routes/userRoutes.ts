@@ -37,6 +37,11 @@ routes.route(routeNames.updateAvatar).post([authJwt.verifyToken, multer({ storag
 routes.route(routeNames.deleteAvatar).post(authJwt.verifyToken, userController.deleteAvatar)
 routes.route(routeNames.deleteTempAvatar).post(authJwt.verifyToken, userController.deleteTempAvatar)
 routes.route(routeNames.changePassword).post(authJwt.verifyToken, rateLimiter, userController.changePassword)
+// NEW-P1-01 — unauthenticated on purpose: a flagged account cannot
+// obtain a JWT, so this is the only in-product path that clears the
+// flag without a working mailbox. The controller itself demands the
+// current (one-time) password and the flag; rate-limited like sign-in.
+routes.route(routeNames.changePasswordForced).post(rateLimiter, userController.changePasswordForced)
 // H-005: the GET variant (password in the URL path) was REMOVED
 // 2026-12-07 (R13-SEC-02) — a password must never travel in a URL.
 // All in-repo callers use the POST variant below.

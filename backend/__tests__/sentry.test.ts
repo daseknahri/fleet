@@ -52,9 +52,11 @@ describe('instrument.ts ESM', () => {
 
       expect(Sentry.init).toHaveBeenCalledWith(expect.objectContaining({
         dsn: 'https://example@dsn.io/123',
+        sendDefaultPii: false,
         tracesSampleRate: 0.5,
       }))
-      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized with DSN:', 'https://example@dsn.io/123')
+      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized.')
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('example@dsn.io'))
     })
   })
 
@@ -76,10 +78,11 @@ describe('instrument.ts ESM', () => {
 
       expect(Sentry.init).toHaveBeenCalledWith(expect.objectContaining({
         dsn: 'https://example@dsn.io/123',
+        sendDefaultPii: false,
         tracesSampleRate: 0,
       }))
       expect(logger.info).toHaveBeenCalledWith('[Sentry] Traces sample rate is set to 0, no transactions will be sent.')
-      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized with DSN:', 'https://example@dsn.io/123')
+      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized.')
     })
   })
 
@@ -104,7 +107,7 @@ describe('instrument.ts ESM', () => {
       expect(Sentry.init).toHaveBeenCalledWith(expect.objectContaining({
         environment: 'production',
       }))
-      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized with DSN:', 'https://example@dsn.io/123')
+      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized.')
     })
   })
 
@@ -129,7 +132,7 @@ describe('instrument.ts ESM', () => {
       expect(Sentry.init).toHaveBeenCalledWith(expect.objectContaining({
         environment: 'development',
       }))
-      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized with DSN:', 'https://example@dsn.io/123')
+      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized.')
     })
   })
 
@@ -154,7 +157,7 @@ describe('instrument.ts ESM', () => {
       expect(Sentry.init).toHaveBeenCalledWith(expect.objectContaining({
         environment: 'development',
       }))
-      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized with DSN:', 'https://example@dsn.io/123')
+      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized.')
     })
   })
 
@@ -216,10 +219,11 @@ describe('Sentry initialization in app.ts', () => {
 
       expect(Sentry.init).toHaveBeenCalledWith(expect.objectContaining({
         dsn: 'https://example@dsn.io/123',
+        sendDefaultPii: false,
         tracesSampleRate: 0,
       }))
       expect(logger.info).toHaveBeenCalledWith('[Sentry] Traces sample rate is set to 0, no transactions will be sent.')
-      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized with DSN:', 'https://example@dsn.io/123')
+      expect(logger.info).toHaveBeenCalledWith('[Sentry] Initialized.')
 
       await databaseHelper.connect(DB_URI, false, false)
       const app = (await import('../src/app.js')).default

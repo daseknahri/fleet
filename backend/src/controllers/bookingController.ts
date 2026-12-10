@@ -39,7 +39,8 @@ import ContractInspection from '../models/ContractInspection'
 import * as bookingAmendmentController from './bookingAmendmentController'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
-import { getPendingWireRefundAmount, getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
+import { defaultPaymentDueBy, getPendingWireRefundAmount, getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
+import { clampDeposit } from '../utils/depositDefaults'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
@@ -659,6 +660,14 @@ export const finalizePaidCheckoutBooking = async (
     // approvals-queue producer half stays GATED (#41, GAPS.md §5).
     if (!booking.lifecycle || booking.lifecycle === bookcarsTypes.ContractLifecycle.Draft) {
       booking.lifecycle = bookcarsTypes.ContractLifecycle.Confirmed
+      // NEW-P2-02 (LIFE-08) — the common online case: a Deposit-mode
+      // checkout pays the deposit, leaves the rent owed, and confirms
+      // here. Without a deadline the booking never gets the 48h
+      // escalation or the past-due flag. Stamp the default (7 days
+      // before pickup / immediate inside 7 days) when none is set.
+      if (!booking.paymentDueBy) {
+        booking.paymentDueBy = defaultPaymentDueBy(booking.from)
+      }
     }
     booking.status = snapshot.mode === bookcarsTypes.CheckoutPaymentMode.Deposit
       ? bookcarsTypes.BookingStatus.Deposit
@@ -1125,19 +1134,32 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
 /**
  * R13-DATA-03 — retrieve the stored pay-balance intent and reuse it
  * when it is still open for the same balance (same amount/currency,
- * same booking in its metadata, client_secret present). Returns the
- * clientSecret + paymentIntentId, or null when no stored intent is
- * reusable. Shared by the first-read path and the lost-race path in
- * createPayBalanceIntent, so the reuse logic exists once.
+ * same booking in its metadata, client_secret present). Shared by the
+ * first-read path and the lost-race path in createPayBalanceIntent,
+ * so the reuse logic exists once.
+ *
+ * NEW-P1-02 — three outcomes, because "not reusable" and "could not
+ * tell" must not be confused: 'reused' (open for this balance),
+ * 'stale' (Stripe positively returned an intent that can never be
+ * reused — succeeded / cancelled / wrong amount, currency or
+ * booking, or no client_secret — so the atomic claim may overwrite
+ * exactly this id), 'unknown' (no stored id, or the retrieve failed
+ * — the stored id must NOT be overwritten, the claim keeps its
+ * null-only filter and the caller 503s for a retry).
  */
+type StoredPayBalanceIntentResult =
+  | { kind: 'reused', clientSecret: string, paymentIntentId: string }
+  | { kind: 'stale' }
+  | { kind: 'unknown' }
+
 const reuseStoredPayBalanceIntent = async (
   payBalancePaymentIntentId: string | undefined | null,
   bookingId: mongoose.Types.ObjectId | string,
   paymentCurrency: string,
   expectedMinor: number,
-): Promise<{ clientSecret: string, paymentIntentId: string } | null> => {
+): Promise<StoredPayBalanceIntentResult> => {
   if (!payBalancePaymentIntentId) {
-    return null
+    return { kind: 'unknown' }
   }
   try {
     const existing = await stripeAPI.paymentIntents.retrieve(payBalancePaymentIntentId)
@@ -1146,12 +1168,12 @@ const reuseStoredPayBalanceIntent = async (
       && existing.amount === expectedMinor
       && existing.metadata?.bookingId === bookingId.toString()
     if (reusable && existing.client_secret) {
-      return { clientSecret: existing.client_secret, paymentIntentId: existing.id }
+      return { kind: 'reused', clientSecret: existing.client_secret, paymentIntentId: existing.id }
     }
-    return null
+    return { kind: 'stale' }
   } catch (err) {
     logger.error('[booking.createPayBalanceIntent] Could not retrieve stored pay-balance intent, opening a new one', err)
-    return null
+    return { kind: 'unknown' }
   }
 }
 
@@ -1231,16 +1253,21 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
     // returned as-is (its client_secret still completes the same
     // payment); a succeeded / cancelled / mismatched one is not
     // reused — a fresh intent is opened below.
-    const reused = await reuseStoredPayBalanceIntent(booking.payBalancePaymentIntentId, booking._id, paymentCurrency, expectedMinor)
-    if (reused) {
+    const stored = await reuseStoredPayBalanceIntent(booking.payBalancePaymentIntentId, booking._id, paymentCurrency, expectedMinor)
+    if (stored.kind === 'reused') {
       res.json({
-        clientSecret: reused.clientSecret,
-        paymentIntentId: reused.paymentIntentId,
+        clientSecret: stored.clientSecret,
+        paymentIntentId: stored.paymentIntentId,
         amount: amountInPaymentCurrency,
         currency: paymentCurrency,
       })
       return
     }
+    // NEW-P1-02 — a stored intent Stripe positively says is stale
+    // is the exact id the claim below may overwrite (see the claim
+    // filter). 'unknown' keeps the old null-only claim: the stored
+    // id may still be live, so it is never blindly replaced.
+    const staleStoredIntentId = stored.kind === 'stale' ? booking.payBalancePaymentIntentId : null
     // R13-DATA-03 — the customer id is resolved below and stored on
     // the booking together with the intent id by the atomic claim;
     // remember the pre-existing value so the claim only writes it
@@ -1285,8 +1312,22 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
     if (booking.customerId && booking.customerId !== customerIdBefore) {
       claimSet.customerId = booking.customerId
     }
+    // NEW-P1-02 — the claim also matches the provably-stale stored
+    // id (equality on that one id, never a blanket overwrite): the
+    // old claim failed forever once the field was non-null, so a
+    // stale intent dead-ended every retry at 503. The race guard
+    // still holds — two concurrent creates both name the same stale
+    // id, the first claim replaces it, the second no longer matches
+    // and falls into the loser path, which reuses the winner.
+    const claimOr: Record<string, unknown>[] = [
+      { payBalancePaymentIntentId: null },
+      { payBalancePaymentIntentId: { $exists: false } },
+    ]
+    if (staleStoredIntentId) {
+      claimOr.push({ payBalancePaymentIntentId: staleStoredIntentId })
+    }
     const claimed = await Booking.findOneAndUpdate(
-      { _id: booking._id, $or: [{ payBalancePaymentIntentId: null }, { payBalancePaymentIntentId: { $exists: false } }] },
+      { _id: booking._id, $or: claimOr },
       { $set: claimSet },
       { new: true },
     )
@@ -1298,7 +1339,7 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
       const winnerReused = fresh?.payBalancePaymentIntentId
         ? await reuseStoredPayBalanceIntent(fresh.payBalancePaymentIntentId, booking._id, paymentCurrency, expectedMinor)
         : null
-      if (winnerReused) {
+      if (winnerReused?.kind === 'reused') {
         res.json({
           clientSecret: winnerReused.clientSecret,
           paymentIntentId: winnerReused.paymentIntentId,
@@ -1596,6 +1637,21 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
       }
       res.status(500).send('Payment could not be recorded. Payment refund requires support review.')
       return
+    }
+    // NEW-P1-02 — the stored intent is spent: clear it now that its
+    // money is posted, so a later balance (re-price, new approved
+    // charge) opens a fresh intent instead of tripping over this
+    // succeeded one. Guarded to this intent id and best-effort: a
+    // clear failure must not fail a confirm whose money is already
+    // posted (a retried confirm still answers 200 through the
+    // replay-safe alreadyPosted check above).
+    try {
+      await Booking.updateOne(
+        { _id: booking._id, payBalancePaymentIntentId: paymentIntent.id },
+        { $set: { payBalancePaymentIntentId: null } },
+      )
+    } catch (clearErr) {
+      logger.error('[booking.confirmPayBalance] Failed to clear spent pay-balance intent', clearErr)
     }
     // The booking status follows the ledger (Pending -> Paid with
     // the hold window cleared, Deposit -> PaidInFull). A conflict
@@ -1962,7 +2018,11 @@ export const checkout = async (req: Request, res: Response) => {
       : 0
     const rentalTotalInBaseCurrency = Number((expectedBasePriceInBaseCurrency + oneWayFeeAmount).toFixed(2))
 
-    const depositAmount = Number((Number(carObj.deposit || 0) * (1 + (supplier.priceChangeRate || 0) / 100)).toFixed(2))
+    // NEW-P2-01 — clamp the deposit actually charged into the
+    // [1,500–5,000] MAD cap (0 stays 0: a deposit-free car stays
+    // deposit-free). The stored car.deposit is the manager's override
+    // and may sit outside the cap; the money taken never does.
+    const depositAmount = clampDeposit(Number((Number(carObj.deposit || 0) * (1 + (supplier.priceChangeRate || 0) / 100)).toFixed(2)))
     if (paymentMode === bookcarsTypes.CheckoutPaymentMode.Deposit && depositAmount <= 0) {
       res.status(400).send('The selected deposit payment is not available')
       return
@@ -4969,7 +5029,9 @@ const executeStaffCancel = async (
 export const cancelBookingStaff = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    const { reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.CancelBookingPayload
+    // NEW-P2-05 (D2) — refundDecision is let, not const: a staff cancel
+    // without an explicit decision defaults to 'full' below.
+    let { reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.CancelBookingPayload
     if (!mongoose.isValidObjectId(id)) {
       res.status(400).send('Invalid booking')
       return
@@ -4978,8 +5040,15 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
       res.status(400).send('CANCEL_REASON: Cancelling a booking requires a reason of 3 to 1000 characters.')
       return
     }
+    // NEW-P2-05 (D2) — same default as decideCancelRequest: a staff
+    // cancel without an explicit refund decision refunds per policy
+    // ('full': D2 — first day's rent kept inside 24h, everything
+    // refunded outside it). An invalid value is still refused.
+    if (refundDecision === undefined || refundDecision === null || (refundDecision as unknown) === '') {
+      refundDecision = 'full'
+    }
     if (!isValidRefundDecision(refundDecision)) {
-      res.status(400).send('CANCEL_REFUND_DECISION: The refund decision is required: full (refund everything collected), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
+      res.status(400).send('CANCEL_REFUND_DECISION: The refund decision must be full (refund per policy, D2), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
       return
     }
     if (refundDecision === 'partial') {
@@ -5122,7 +5191,9 @@ export const getCancelRequests = async (req: Request, res: Response) => {
 export const decideCancelRequest = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    const { decision, reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.DecideCancelRequestPayload
+    // NEW-P2-05 (D2) — refundDecision is let, not const: approving
+    // without choosing one defaults to 'full' below (the D2 rule).
+    let { decision, reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.DecideCancelRequestPayload
     if (!mongoose.isValidObjectId(id)) {
       res.status(400).send('Invalid booking')
       return
@@ -5135,8 +5206,17 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       res.status(400).send('CANCEL_REASON: Deciding a cancel request requires a reason of 3 to 1000 characters.')
       return
     }
+    // NEW-P2-05 (D2) — the staff decision defaults to the D2 rule when
+    // staff approve without choosing: 'full' is full-per-policy
+    // (computeRefundPlan keeps the first day's rent inside 24h and
+    // refunds everything outside it), so the default IS the D2 outcome.
+    // Staff may still choose otherwise explicitly; an invalid value is
+    // refused, and a missing decision is never a silent 'none'.
+    if (decision === 'approve' && (refundDecision === undefined || refundDecision === null || (refundDecision as unknown) === '')) {
+      refundDecision = 'full'
+    }
     if (decision === 'approve' && !isValidRefundDecision(refundDecision)) {
-      res.status(400).send('CANCEL_REFUND_DECISION: Approving a cancel request requires a refund decision: full (refund everything collected), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
+      res.status(400).send('CANCEL_REFUND_DECISION: Approving a cancel request requires a refund decision: full (refund per policy, D2), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
       return
     }
     if (decision === 'approve' && refundDecision === 'partial') {
@@ -5247,6 +5327,41 @@ export const markManualRefundDone = async (req: Request, res: Response) => {
     // was refunded per D2) or 'manual' (remainder only).
     const record = booking.cancellationRecord
     const pendingRemainder = Number(record?.pendingRefundAmount || 0)
+    // NEW-P2-03 — an overpaid completion whose disposition sits at
+    // refundStatus 'pending' is a pending manual refund too: the
+    // customer is owed the disposition amount (a refund in the provider
+    // dashboard, or a credit applied to a future booking). It is
+    // checked before the cancellation-record guard below (a Completed
+    // booking has no cancellationRecord). The amount must match the
+    // disposition exactly — a partial refund stays pending until the
+    // full amount is accounted for. Rent debits already recorded for
+    // it do not change the expected figure: they are how the refund
+    // was sent (the pending-refunds row already shrank by them);
+    // marking done closes the record.
+    const overpaid = booking.overpaidDisposition
+    if (overpaid?.refundStatus === 'pending'
+      && (overpaid.action === 'refund' || overpaid.action === 'credit')) {
+      if (typeof refundedAmount !== 'number' || !Number.isFinite(refundedAmount) || refundedAmount < 0) {
+        res.status(400).send('MANUAL_REFUND_AMOUNT: Marking a manual refund done requires the refunded amount (refundedAmount, a number).')
+        return
+      }
+      const expectedOverpaid = Number(Number(overpaid.amount || 0).toFixed(2))
+      if (Number(refundedAmount.toFixed(2)) !== expectedOverpaid) {
+        res.status(409).send(`MANUAL_REFUND_AMOUNT_MISMATCH: The refunded amount (${refundedAmount}) does not match the amount this completion owes back (${expectedOverpaid}). Record the refund for the disposition amount, not a different figure.`)
+        return
+      }
+      const overpaidReferences = Array.isArray(refundProviderReferences)
+        ? refundProviderReferences.filter((ref): ref is string => typeof ref === 'string' && ref.trim().length > 0)
+        : []
+      overpaid.refundStatus = 'refunded'
+      overpaid.refundedAt = new Date()
+      if (overpaidReferences.length > 0) {
+        overpaid.refundProviderReferences = [...(overpaid.refundProviderReferences || []), ...overpaidReferences]
+      }
+      await booking.save()
+      res.json(await populateBookingForDetail(booking._id))
+      return
+    }
     if (!record || record.refundStatus !== 'pending'
       || (record.refundDecision !== 'manual' && pendingRemainder <= 0)) {
       res.status(409).send('MANUAL_REFUND_NOT_PENDING: This booking has no pending manual refund to mark done.')
@@ -5850,10 +5965,12 @@ export const confirmReservation = async (req: Request, res: Response) => {
     // deadline is a staff-queue trigger, never an auto-release: at
     // the deadline the hold surfaces on the confirmed-unpaid list +
     // reminder, and a human decides (no auto-no-show either).
-    // REVERSIBLE DEFAULTS — change the 7 below (and the matching
-    // comment on the Booking model) to change the default with one
-    // word; change the queue consequence in autoReminders.
-    const PAYMENT_DUE_DAYS_BEFORE_PICKUP = 7
+    // REVERSIBLE DEFAULTS — the default lives in
+    // defaultPaymentDueBy (utils/ledger.ts, shared with the
+    // provider-paid checkout and the ledger refresh, NEW-P2-02);
+    // change the 7 there (and the matching comment on the Booking
+    // model) to change the default with one word; change the queue
+    // consequence in autoReminders.
     const rawDueBy = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueBy
     const rawDueInDays = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueInDays
     if (typeof rawDueBy === 'string' && rawDueBy.trim()) {
@@ -5870,9 +5987,7 @@ export const confirmReservation = async (req: Request, res: Response) => {
       }
       booking.paymentDueBy = new Date(Date.now() + rawDueInDays * 24 * 60 * 60 * 1000)
     } else {
-      const pickupAt = new Date(booking.from).getTime()
-      const defaultDueAt = pickupAt - PAYMENT_DUE_DAYS_BEFORE_PICKUP * 24 * 60 * 60 * 1000
-      booking.paymentDueBy = new Date(Math.max(Date.now(), defaultDueAt))
+      booking.paymentDueBy = defaultPaymentDueBy(booking.from)
     }
     // R7-20 — clear the hold stamp on re-confirm (same pair ledger.ts
     // clears when a refresh confirms a hold): a stale stamp would

@@ -303,16 +303,25 @@ const bookingSchema = new Schema<env.Booking>(
       recordedAt: { type: Date },
     },
     // R13-LIFE-12 - disposition of an overpayment recorded at
-    // complete(): refund / credit (instructions for the existing
-    // refund/credit flows - the ledger is untouched here) or keep
-    // (final, with a reason). The amount is the receivable's
-    // overpaidAmount at completion.
+    // complete(): refund / credit or keep (final, with a reason). The
+    // amount is the receivable's overpaidAmount at completion.
+    // NEW-P2-03 - refund / credit are no longer record-only: the
+    // disposition sits at refundStatus 'pending' and is chased by the
+    // pending-refunds list + daily reminder (rentalPaymentController
+    // .pendingRefunds, autoReminders) until the money is back with the
+    // customer (a Rent debit recorded for it, or mark-manual-refund-done
+    // confirming the provider-dashboard refund / the credit). 'keep'
+    // is final by itself (refundStatus 'none'). The ledger is untouched
+    // at completion; the chase is what executes the instruction.
     overpaidDisposition: {
       action: { type: String, enum: ['refund', 'credit', 'keep'] },
       reason: { type: String, trim: true, maxlength: 1000 },
       amount: { type: Number, min: 0 },
       recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       recordedAt: { type: Date },
+      refundStatus: { type: String, enum: ['none', 'pending', 'refunded'] },
+      refundedAt: { type: Date },
+      refundProviderReferences: [{ type: String }],
     },
     depositSettlement: {
       heldAmount: { type: Number, min: 0 },
@@ -344,6 +353,17 @@ const bookingSchema = new Schema<env.Booking>(
     // completing without, stamped server-side.
     lateFeeAcknowledgement: {
       amount: { type: Number, min: 0 },
+      recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      recordedAt: { type: Date },
+    },
+    // NEW-P2-04 - extra-km / fuel / wash preview lines completed with
+    // part uncharged: the amounts the operator explicitly confirmed
+    // completing without (confirmUnchargedExtras: true), stamped
+    // server-side. Mirror of lateFeeAcknowledgement, per kind.
+    unchargedExtrasAcknowledgement: {
+      extraKm: { type: Number, min: 0 },
+      fuel: { type: Number, min: 0 },
+      wash: { type: Number, min: 0 },
       recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       recordedAt: { type: Date },
     },

@@ -11,6 +11,7 @@ import LocationValue from '../models/LocationValue'
 import Location from '../models/Location'
 import * as logger from '../utils/logger'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { valuesIncludeSeedCountry } from '../utils/seedGuard'
 
 const canAccessAgencyCountry = (req: Request, supplierId?: string | mongoose.Types.ObjectId) => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
@@ -234,6 +235,16 @@ export const deleteCountry = async (req: Request, res: Response) => {
       return
     }
     // end of security check
+
+    // NEW-P2-11 — the Morocco country is seed data and is never
+    // hard-deleted, even with zero locations. (No booking hole here:
+    // bookings reference locations, not countries, and the location
+    // guard above blocks while any location exists.)
+    const countryValues = await LocationValue.find({ _id: { $in: country.values } }).select('value').lean()
+    if (valuesIncludeSeedCountry(countryValues)) {
+      res.status(409).send(`SEED_PROTECTED: Country ${id} is seed data and cannot be deleted`)
+      return
+    }
 
     // R13-DATA-05 — a country that still has locations cannot be deleted:
     // Location.country is a required ref, so the locations would dangle.

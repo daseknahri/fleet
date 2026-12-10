@@ -294,8 +294,19 @@
 .booking .MuiButton-root,
 .contract-operations .MuiButton-root,
 .agency-payments .MuiButton-root,
+.agency-cash .MuiButton-root,
 .approbations .MuiButton-root {
   min-height: 44px;
+}
+
+/* R14-P2-09 — the Payments overflow-menu trigger is the only way to reach
+   CONFIRM_RESERVATION / RETRY_CONFIRMATION / MARK_NO_SHOW; a 34px
+   IconButton is a mis-tap risk on the phone. 44x44, same bar as FE-01.
+   Scoped to .agency-payments: Payments.tsx has exactly one IconButton,
+   the trigger, so no other surface changes. */
+.agency-payments .MuiIconButton-root {
+  min-height: 44px;
+  min-width: 44px;
 }
 
 /* R13-FE-03 — WCAG 2.4.7: one visible focus ring for every interactive

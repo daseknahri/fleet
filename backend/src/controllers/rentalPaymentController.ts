@@ -10,7 +10,7 @@ import CashMovement from '../models/CashMovement'
 import ContractCharge from '../models/ContractCharge'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
-import { getPendingWireRefundAmount, LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, isDuplicateKeyError, isReplayOf, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
+import { getPendingWireRefundAmount, getRentDebitsSince, LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, isDuplicateKeyError, isReplayOf, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { postedStatusOr } from '../utils/postedStatus'
 import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
@@ -1106,6 +1106,10 @@ export const overdue = async (req: Request, res: Response) => {
 // 'pending' (a wire refund with no bank movement, or a `manual`
 // refund decision). Amounts come from the cancellation record — the
 // audit trail of the cancel — never recomputed from live payments.
+// NEW-P2-03 — plus one row per Completed contract whose
+// overpaidDisposition sits at refundStatus 'pending' (refund / credit
+// disposition from complete()): the amount is the disposition amount
+// less Rent debits recorded since completion.
 // The reminder until resolved is the auto pass's pending-refund event
 // (autoReminders.ts), owner-only. Q20 (a configurable/different
 // owner) stays open; the owner here is the agency owner.
@@ -1127,6 +1131,13 @@ export interface PendingRefundRow {
   // rentPaid nor depositPaid (R7-25 bucket); subtracted from the row
   // amount like refundedRent/refundedDeposit.
   refundedCharge: number
+  // NEW-P2-03 — which chase the row comes from: 'cancel' (a cancelled
+  // booking's cancellationRecord, the default) or 'overpaid' (a
+  // completed contract's overpaidDisposition at refundStatus
+  // 'pending'). dispositionAction names the overpaid instruction
+  // ('refund' | 'credit') for overpaid rows.
+  kind?: 'cancel' | 'overpaid'
+  dispositionAction?: 'refund' | 'credit'
 }
 
 export const pendingRefunds = async (req: Request, res: Response) => {
@@ -1237,6 +1248,78 @@ export const pendingRefunds = async (req: Request, res: Response) => {
         refundedRent,
         refundedDeposit,
         refundedCharge,
+      })
+    }
+    // NEW-P2-03 — overpaid completions: a Completed contract whose
+    // overpaidDisposition sits at refundStatus 'pending' (action refund
+    // or credit) owes the disposition amount back to the customer. The
+    // row amount is the disposition amount less Rent debits recorded
+    // since completion (staff recording the refund through the Payments
+    // dialog shrinks the row; it drops out once the full amount is
+    // back). A 'credit' disposition is never cleared by a debit — it
+    // stays until staff mark it done (mark-manual-refund-done). The
+    // refund decision reads 'manual': the money goes back in the
+    // provider dashboard / as an applied credit, chased like a manual
+    // cancel refund.
+    const overpaidBookings = await Booking.find({
+      ...getScope(req),
+      status: { $ne: bookcarsTypes.BookingStatus.Cancelled },
+      lifecycle: bookcarsTypes.ContractLifecycle.Completed,
+      'overpaidDisposition.refundStatus': 'pending',
+      deletedAt: null,
+    })
+      .select('_id reference price financialSnapshot to lifecycle status car driver supplier overpaidDisposition')
+      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
+      .sort({ 'overpaidDisposition.recordedAt': 1 })
+      .lean()
+    for (const booking of overpaidBookings) {
+      const disposition = (booking as unknown as { overpaidDisposition?: {
+        action?: 'refund' | 'credit' | 'keep', reason?: string, amount?: number, recordedAt?: Date,
+      } }).overpaidDisposition
+      if (!disposition || (disposition.action !== 'refund' && disposition.action !== 'credit')) {
+        continue
+      }
+      const owedAmount = Number(disposition.amount || 0)
+      if (owedAmount <= 0) {
+        continue
+      }
+      const recordedAt = disposition.recordedAt ? new Date(disposition.recordedAt) : new Date(0)
+      const refundedRent = round2(await getRentDebitsSince(booking._id, recordedAt))
+      const amount = round2(Math.max(0, owedAmount - refundedRent))
+      if (amount <= 0) {
+        continue
+      }
+      const receivable = await getContractReceivable(booking as unknown as Parameters<typeof getContractReceivable>[0])
+      const posted = await RentalPayment.find({
+        booking: booking._id,
+        $or: postedStatusOr,
+      }).select('method amount direction').lean()
+      const byMethod = new Map<bookcarsTypes.RentalPaymentMethod, number>()
+      for (const payment of posted) {
+        const method = payment.method as bookcarsTypes.RentalPaymentMethod
+        const signed = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -Number(payment.amount || 0) : Number(payment.amount || 0)
+        byMethod.set(method, (byMethod.get(method) || 0) + signed)
+      }
+      const methods = [...byMethod.entries()]
+        .map(([method, total]) => ({ method, amount: round2(total) }))
+        .sort((a, b) => b.amount - a.amount)
+      rows.push({
+        booking: booking as unknown as bookcarsTypes.Booking,
+        amount,
+        currency: receivable.currency,
+        method: methods[0]?.method ?? null,
+        methods,
+        reason: `Overpaid at completion (${disposition.action}): ${disposition.reason || ''}`.trim(),
+        since: disposition.recordedAt,
+        refundDecision: 'manual',
+        wireRefundPending: false,
+        rentPaid: receivable.postedPayments,
+        depositPaid: receivable.depositPayments,
+        refundedRent,
+        refundedDeposit: 0,
+        refundedCharge: 0,
+        kind: 'overpaid',
+        dispositionAction: disposition.action,
       })
     }
     res.json({

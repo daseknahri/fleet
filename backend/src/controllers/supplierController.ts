@@ -33,6 +33,7 @@ import ContractInspection from '../models/ContractInspection'
 import AgentSettlement from '../models/AgentSettlement'
 import CashSession from '../models/CashSession'
 import { supportsTransactions } from '../utils/ledger'
+import { isSeedSupplier } from '../utils/seedGuard'
 
 /**
  * Validate Supplier by fullname.
@@ -250,6 +251,13 @@ export const deleteSupplier = async (req: Request, res: Response) => {
 
     const supplier = await User.findById(id)
     if (supplier) {
+      // NEW-P2-11 — the GA supplier is seed data and is never
+      // hard-deleted, even with zero linked rows.
+      if (isSeedSupplier(supplier.fullName)) {
+        res.status(409).send(`SEED_PROTECTED: Supplier ${id} is seed data and cannot be deleted.`)
+        return
+      }
+
       // R13-DATA-01 — purge-blocker pre-checks at supplier scope (same
       // guard set as the booking purge, bookingController.ts:3126-3147).
       // Any linked booking, money row or open cash session blocks the

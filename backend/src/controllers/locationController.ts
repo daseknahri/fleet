@@ -8,6 +8,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as helper from '../utils/helper'
 import * as env from '../config/env.config'
 import i18n from '../lang/i18n'
+import Booking from '../models/Booking'
 import Location from '../models/Location'
 import LocationValue from '../models/LocationValue'
 import Car from '../models/Car'
@@ -19,6 +20,7 @@ import { invalidCoordinateField } from '../utils/locationHelper'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { valuesIncludeTestName } from '../utils/seedGuard'
 
 const canAccessAgencyLocation = (req: Request, supplierId?: string | mongoose.Types.ObjectId) => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
@@ -550,6 +552,14 @@ export const deleteLocation = async (req: Request, res: Response) => {
     }
     // end of security check
 
+    // NEW-P2-11 — a TEST location (name starts with 'TEST -') is seed
+    // data and is never hard-deleted, even with zero linked rows.
+    const locationValues = await LocationValue.find({ _id: { $in: location.values } }).select('value').lean()
+    if (valuesIncludeTestName(locationValues)) {
+      res.status(409).send(`SEED_PROTECTED: Location ${id} is seed data and cannot be deleted`)
+      return
+    }
+
     // R13-DATA-05 — a location a live car still references cannot be
     // deleted: the car would silently lose its pickup location (restoreCar
     // 409s LOCATION_MISSING only for trashed cars). Trashed cars do not
@@ -560,6 +570,17 @@ export const deleteLocation = async (req: Request, res: Response) => {
     const liveCarCount = await Car.countDocuments({ locations: id, deletedAt: null })
     if (liveCarCount > 0) {
       res.status(409).send(`LOCATION_IN_USE: ${liveCarCount} live car(s) reference this location`)
+      return
+    }
+
+    // NEW-P2-10 — a location referenced by ANY booking (live, past or
+    // cancelled) cannot be deleted either: Booking.pickupLocation /
+    // dropOffLocation are ObjectId refs, and deleting the location
+    // would leave them dangling (populate -> null). Same 409 shape
+    // as the car guard above.
+    const bookingCount = await Booking.countDocuments({ $or: [{ pickupLocation: id }, { dropOffLocation: id }] })
+    if (bookingCount > 0) {
+      res.status(409).send(`LOCATION_IN_USE: ${bookingCount} booking(s) reference this location`)
       return
     }
 

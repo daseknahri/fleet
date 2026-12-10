@@ -8,7 +8,7 @@ import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
 import { getContractReceivable, isOverdue } from './contractReceivable'
-import { getPendingWireRefundAmount } from './ledger'
+import { getPendingWireRefundAmount, getRentDebitsSince } from './ledger'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { resolveScheduleDue } from './maintenanceSchedule'
@@ -990,6 +990,49 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
       vars: {
         date: record.cancelledAt ? dateKey(record.cancelledAt) : dateKey(now),
         reason: record.reason || (record.refundDecision === 'manual' ? 'manual refund' : 'wire refund'),
+        car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
+        driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
+        amount,
+        currency: env.BASE_CURRENCY.toUpperCase(),
+      },
+    })
+  }
+
+  // NEW-P2-03 — overpaid completions: a Completed contract whose
+  // overpaidDisposition sits at refundStatus 'pending' owes the
+  // disposition amount back, same chase as a pending cancel refund
+  // (owner only, once per day per booking). The chased amount is the
+  // disposition amount less Rent debits recorded since completion —
+  // the same figure as the pending-refunds row — so the chase stops
+  // once the refund is recorded. A 'credit' disposition has no debit
+  // to record, so it chases until staff mark it done.
+  const overpaidBookings = await Booking.find({
+    supplier: supplierId,
+    lifecycle: bookcarsTypes.ContractLifecycle.Completed,
+    'overpaidDisposition.refundStatus': 'pending',
+    deletedAt: null,
+  }).populate('car', 'name licensePlate').populate('driver', 'fullName').lean()
+  for (const booking of overpaidBookings) {
+    const disposition = booking.overpaidDisposition
+    if (!disposition || !owner
+      || (disposition.action !== 'refund' && disposition.action !== 'credit')
+      || !(Number(disposition.amount || 0) > 0)) {
+      continue
+    }
+    const recordedAt = disposition.recordedAt ? new Date(disposition.recordedAt) : new Date(0)
+    const amount = Math.max(0, Number(disposition.amount || 0) - (await getRentDebitsSince(booking._id, recordedAt)))
+    if (amount <= 0) {
+      continue
+    }
+    counts.pendingRefunds += await fanoutEvent(supplierId, [owner], owner, {
+      templateKey: 'auto.pendingRefund' as bookcarsTypes.NotificationTemplateKey,
+      kind: 'pendingRefund',
+      subjectType: 'booking',
+      subjectId: String(booking._id),
+      dedupeKey: `pending-refund-overpaid:${booking._id}:${dateKey(now)}`,
+      vars: {
+        date: disposition.recordedAt ? dateKey(disposition.recordedAt) : dateKey(now),
+        reason: `Overpaid at completion (${disposition.action}): ${disposition.reason || ''}`.trim(),
         car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
         driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
         amount,

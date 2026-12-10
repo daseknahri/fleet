@@ -620,7 +620,7 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
     expect(filed.status).toBe(200)
   })
 
-  it('decide without a pending request refuses 409, and approve needs a refund decision', async () => {
+  it('decide without a pending request refuses 409, and approve without a refund decision defaults to D2 full (NEW-P2-05)', async () => {
     const fixture = await makeFixture('queue-no-request', { status: bookcarsTypes.BookingStatus.Paid })
     const noRequest = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
       .set(env.X_ACCESS_TOKEN, adminToken).send({ decision: 'approve', reason: 'Customer cancelled', refundDecision: 'none' })
@@ -629,7 +629,11 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
     await requestCancelAsDriver(fixture)
     const noDecision = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
       .set(env.X_ACCESS_TOKEN, adminToken).send({ decision: 'approve', reason: 'Customer cancelled' })
-    expect(noDecision.status).toBe(400)
+    // NEW-P2-05 (D2): an omitted refund decision defaults to 'full' (full-per-policy) instead of 400ing.
+    expect(noDecision.status).toBe(200)
+    const cancelled = await Booking.findById(fixture.booking._id).lean()
+    expect(cancelled?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(cancelled?.cancellationRecord?.refundDecision).toBe('full')
   })
 
   it('approve with refund full on a PayPal-paid booking refunds the capture (W4 GAP-11)', async () => {

@@ -13,7 +13,7 @@ import ContractCharge from '../models/ContractCharge'
 import { linkPostedRentPaymentToInvoice, recomputeInvoicePayment } from './invoicePayment'
 import { BookingConflictError, saveBookingWithAvailability } from './bookingReservationHelper'
 import { getContractReceivable, getSupplierVatRatePercent, syncBookingPaidInFull } from './contractReceivable'
-import { postedMatch } from './postedStatus'
+import { postedMatch, postedStatusOr } from './postedStatus'
 import { vatAmountMinor } from './fiscal'
 import * as logger from './logger'
 
@@ -1079,6 +1079,51 @@ export type BookingPaymentStatusRefresh = {
   depositPaid: number
 }
 
+/**
+ * R13-LIFE-08 — the default payment deadline (user decision 7 Dec 2026):
+ * 7 days before pickup, immediate (now) when pickup is within 7 days.
+ * Shared by confirmReservation (staff confirm), finalizePaidCheckoutBooking
+ * (provider-paid checkout) and refreshBookingPaymentStatus (ledger
+ * refresh): every Draft -> Confirmed transition stamps it when none is
+ * set, so a payment-confirmed booking with an outstanding balance gets
+ * the 48h escalation / deadline flag (NEW-P2-02). The deadline is a
+ * staff-queue trigger, never an auto-release: at the deadline the hold
+ * surfaces on the confirmed-unpaid list + reminder, and a human decides.
+ * REVERSIBLE DEFAULT — change PAYMENT_DUE_DAYS_BEFORE_PICKUP below (and
+ * the matching comment on the Booking model) to change the default.
+ */
+export const PAYMENT_DUE_DAYS_BEFORE_PICKUP = 7
+/**
+ * NEW-P2-03 — Rent-purpose debits posted on/after a date: the money
+ * already sent back for an overpaid completion. The pending-refunds
+ * list + chase shrink an overpaid row by this figure, so the row drops
+ * out once the full disposition amount is back with the customer.
+ * Only debits on/after the disposition's recordedAt count: earlier
+ * debits are already netted inside the receivable's overpaidAmount
+ * the disposition froze at completion.
+ */
+export const getRentDebitsSince = async (bookingId: mongoose.Types.ObjectId | string, since: Date): Promise<number> => {
+  const rows = await RentalPayment.aggregate<{ total: number }>([
+    {
+      $match: {
+        booking: new mongoose.Types.ObjectId(bookingId),
+        purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+        direction: bookcarsTypes.RentalPaymentDirection.Debit,
+        createdAt: { $gte: since },
+        $or: postedStatusOr,
+      },
+    },
+    { $group: { _id: null, total: { $sum: '$amount' } } },
+  ])
+  return Number(rows[0]?.total || 0)
+}
+
+export const defaultPaymentDueBy = (from: Date | string, now = new Date()): Date => {
+  const pickupAt = new Date(from).getTime()
+  const defaultDueAt = pickupAt - PAYMENT_DUE_DAYS_BEFORE_PICKUP * 24 * 60 * 60 * 1000
+  return new Date(Math.max(now.getTime(), defaultDueAt))
+}
+
 export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.ObjectId | string): Promise<BookingPaymentStatusRefresh> => {
   const booking = await Booking.findById(bookingId)
   if (!booking) {
@@ -1211,6 +1256,7 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
   // clears it, and a refused flip restores it.
   const previousReconciliationStatus = booking.reconciliationStatus
   const previousHoldDetail = booking.holdDetail
+  const previousPaymentDueBy = booking.paymentDueBy
   // GH-17 — the ledger-derived flag rides on the same document, so the
   // saveBookingWithAvailability below persists status + flag together.
   // A conflict there throws before saving, so a refused flip leaves the
@@ -1228,6 +1274,16 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
   booking.holdDetail = undefined
   if (!booking.lifecycle || booking.lifecycle === bookcarsTypes.ContractLifecycle.Draft) {
     booking.lifecycle = bookcarsTypes.ContractLifecycle.Confirmed
+  }
+  // NEW-P2-02 (LIFE-08) — a Confirmed booking with an outstanding
+  // balance needs its payment deadline, or the 48h escalation / past-due
+  // flag never fires for it. The refresh confirms only when nothing is
+  // outstanding, but a balance can appear later (approved charge, price
+  // increase — the downgrade leg above), so stamp the default whenever
+  // the booking is Confirmed and none is set; an explicit deadline is
+  // never overwritten.
+  if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Confirmed && !booking.paymentDueBy) {
+    booking.paymentDueBy = defaultPaymentDueBy(booking.from)
   }
   try {
     // Paid/PaidInFull reserve the car (a Pending hold reserves only
@@ -1268,6 +1324,7 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
       booking.expireAt = previousExpireAt
       booking.reconciliationStatus = previousReconciliationStatus
       booking.holdDetail = previousHoldDetail
+      booking.paymentDueBy = previousPaymentDueBy
       return { status: previousStatus, updated: false, ...base, conflict: true, conflictReason: err.message }
     }
     booking.status = previousStatus
@@ -1275,6 +1332,7 @@ export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.Obje
     booking.expireAt = previousExpireAt
     booking.reconciliationStatus = previousReconciliationStatus
     booking.holdDetail = previousHoldDetail
+    booking.paymentDueBy = previousPaymentDueBy
     throw err
   }
   return { status: target, updated: true, ...base, conflict: false }

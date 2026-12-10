@@ -20,6 +20,7 @@ const routes = {
   updateLanguage: '/api/update-language',
   updateEmailNotifications: '/api/update-email-notifications',
   changePassword: '/api/change-password',
+  changePasswordForced: '/api/change-password-forced',
   createAvatar: '/api/create-avatar',
   updateAvatar: '/api/update-avatar/:userId',
   deleteAvatar: '/api/delete-avatar/:userId',

@@ -67,9 +67,10 @@ try {
 
   if (!adminUser) {
     // R13-INF-02 — the seeded admin gets a random one-time password,
-    // never a public default. It is logged once here and the account
-    // is flagged mustChangePassword, so sign-in refuses it until the
-    // password has been changed (userController.signin).
+    // never a public default. It is printed to stdout once here (see
+    // NEW-P2-06 below) and the account is flagged mustChangePassword,
+    // so sign-in refuses it until the password has been changed
+    // (userController.signin).
     const password = crypto.randomBytes(16).toString('hex')
     const passwordHash = await authHelper.hashPassword(password)
 
@@ -84,7 +85,15 @@ try {
     })
     newAdmin.set('mustChangePassword', true)
     await newAdmin.save()
-    logger.info(`Admin user created successfully - one-time password: ${password} (change it at first sign-in)`)
+    // NEW-P2-06 — the one-time password goes to STDOUT ONLY, never
+    // through logger.info: the logger also writes logs/all.log, which
+    // is rotated but never purged and is now included in the backup
+    // store. Stdout reaches only the process output (terminal /
+    // container log stream) and no persisted file. The account cannot
+    // sign in until the password is changed (mustChangePassword), so
+    // the value is useless after first use.
+    process.stdout.write(`Admin user created successfully - one-time password: ${password} (change it at first sign-in)\n`)
+    logger.info('Admin user created successfully (one-time password printed to stdout only)')
   } else {
     logger.info('Admin user already exists')
   }

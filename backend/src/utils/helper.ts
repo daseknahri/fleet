@@ -299,6 +299,25 @@ export const safeStringify = (obj: any) => {
 }
 
 /**
+ * Redacts PII inside free text (error messages, stacks) for logging:
+ * email addresses become '[REDACTED EMAIL]'. ROB-04 — err.message /
+ * err.stack are plain strings, so redactForLog cannot see the PII
+ * inside them; logger.ts routes both through here before writing.
+ * Only emails are masked: the other PII classes (tokens, passwords)
+ * appear as structured fields and are already covered by
+ * redactForLog/safeStringify.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export const redactText = (text: string): string => {
+  if (typeof text !== 'string' || text.length === 0) {
+    return text
+  }
+  return text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED EMAIL]')
+}
+
+/**
  * Get number of days between two dates, on the Casablanca wall
  * calendar (R6-05): `wallDaysBetween` counts wall days, not elapsed
  * milliseconds - a fall-back night is 25 real hours for 24 wall

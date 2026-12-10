@@ -27,6 +27,7 @@ import NotificationCounter from '../models/NotificationCounter'
 import * as mailHelper from '../utils/mailHelper'
 import Location from '../models/Location'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
+import { isTestName } from '../utils/seedGuard'
 
 const canManageAgency = (user: { _id: mongoose.Types.ObjectId | string, type?: bookcarsTypes.UserType } | undefined, supplierId: string) =>
   !!user && (user.type === bookcarsTypes.UserType.Admin || (user.type === bookcarsTypes.UserType.Supplier && user._id.toString() === supplierId))
@@ -1730,6 +1731,14 @@ export const deleteCar = async (req: Request, res: Response) => {
       }
       // end of security check
 
+
+      // NEW-P2-11 — a TEST car (name starts with 'TEST -') is seed
+      // data and is never purged, even trashed and with no booking
+      // history.
+      if (isTestName(car.name)) {
+        res.status(409).send(`SEED_PROTECTED: Car ${car._id.toString()} is seed data and cannot be deleted.`)
+        return
+      }
 
       if (!car.deletedAt) {
         res.status(409).send(`NOT_TRASHED: Car ${car._id.toString()} is not trashed. Trash it before purging.`)
