@@ -31,6 +31,7 @@ import { BookingConflictError, checkBookingAvailability, findBookingConflictForR
 import { casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
+import BankDetails from '../models/BankDetails'
 import Invoice from '../models/Invoice'
 import ContractCharge from '../models/ContractCharge'
 import Quote from '../models/Quote'
@@ -39,7 +40,7 @@ import ContractInspection from '../models/ContractInspection'
 import * as bookingAmendmentController from './bookingAmendmentController'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
-import { defaultPaymentDueBy, getPendingWireRefundAmount, getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
+import { defaultPaymentDueBy, getPendingWireRefundAmount, getPurposeRemaining, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
 import { clampDeposit } from '../utils/depositDefaults'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
@@ -3627,6 +3628,8 @@ export const getBooking = async (req: Request, res: Response) => {
         fullName: booking.supplier.fullName,
         avatar: booking.supplier.avatar,
         payLater: booking.supplier.payLater,
+        whatsappNumber: booking.supplier.whatsappNumber,
+        rib: booking.supplier.rib,
         priceChangeRate: booking.supplier.priceChangeRate,
       }
 
@@ -3661,6 +3664,57 @@ export const getBooking = async (req: Request, res: Response) => {
       // defensively; the signature record is reduced to its derived
       // state — presence + signedAt — so the stored file name and
       // content hash stay server-side.
+      // WhatsApp payment flow: everything the customer needs to pay
+      // by bank transfer and send the proof over WhatsApp, plus the
+      // state of their declaration. Enabled only when the agency set
+      // a WhatsApp number (never invented). Bank details are the
+      // agency's own RIB row (Wave 2.6), falling back to the supplier
+      // rib field. Attached after the ownership check above.
+      const whatsappNumber = String((booking.supplier as env.UserInfo)?.whatsappNumber || '').trim()
+      const [agencyBankDetails, pendingWhatsAppClaim, lastWhatsAppRejection] = await Promise.all([
+        BankDetails.findOne({ supplier: booking.supplier._id }).select('accountHolder bankName iban swiftBic').lean(),
+        RentalPayment.findOne({
+          booking: booking._id,
+          source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+          status: bookcarsTypes.RentalPaymentStatus.Pending,
+        }).sort({ createdAt: -1 }).lean(),
+        RentalPayment.findOne({
+          booking: booking._id,
+          source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+          status: bookcarsTypes.RentalPaymentStatus.Rejected,
+        }).sort({ rejectedAt: -1, createdAt: -1 }).lean(),
+      ])
+      ;(booking as unknown as Record<string, unknown>).whatsappPayment = {
+        enabled: whatsappNumber.length > 0,
+        whatsappNumber: whatsappNumber || undefined,
+        bankDetails: agencyBankDetails
+          ? {
+            accountHolder: agencyBankDetails.accountHolder,
+            bankName: agencyBankDetails.bankName,
+            iban: agencyBankDetails.iban,
+            swiftBic: agencyBankDetails.swiftBic,
+          }
+          : null,
+        rib: (booking.supplier as env.UserInfo)?.rib || undefined,
+        amountDue: receivable.outstandingBalance,
+        currency: receivable.currency,
+        pendingClaim: pendingWhatsAppClaim
+          ? {
+            _id: pendingWhatsAppClaim._id.toString(),
+            amount: pendingWhatsAppClaim.amount,
+            currency: pendingWhatsAppClaim.currency,
+            declaredAt: (pendingWhatsAppClaim as { createdAt?: Date }).createdAt,
+            reference: pendingWhatsAppClaim.reference,
+          }
+          : null,
+        lastRejection: lastWhatsAppRejection
+          ? {
+            reason: lastWhatsAppRejection.rejectionReason || '',
+            rejectedAt: lastWhatsAppRejection.rejectedAt,
+          }
+          : null,
+      } satisfies bookcarsTypes.WhatsAppPaymentInfo
+
       delete booking.signingNonce
       if (booking.onlineSignature) {
         booking.onlineSignature = publicOnlineSignature(booking.onlineSignature) as env.Booking['onlineSignature']
@@ -3678,6 +3732,105 @@ export const getBooking = async (req: Request, res: Response) => {
     res.sendStatus(404)
   } catch (err) {
     logger.error(`[booking.getBooking] ${i18n.t('ERROR')} ${id}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+
+/**
+ * WhatsApp payment flow (user decision 10 Dec 2026) — the customer
+ * declares "I sent the bank transfer and the proof over WhatsApp".
+ * This creates ONE Pending ledger entry (method BankTransfer, source
+ * WhatsApp, purpose Rent): no money is posted until staff confirm
+ * receipt from the WhatsApp queue, which runs the same confirm path
+ * (cap re-validation, bank-session link, booking status refresh,
+ * LIFE-08 deadline) as every other pending entry. Identity is the
+ * owner token or the checkout sessionId capability, exactly like
+ * getBooking. The amount defaults to the outstanding balance; the
+ * deposit stays due at pickup, as the checkout already shows.
+ * One pending claim per booking: a retry returns the existing claim,
+ * a different amount while one is pending is a 409 (staff decide the
+ * first claim, then the customer may declare again).
+ */
+export const declareWhatsAppPayment = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid booking id')
+      return
+    }
+    const { amount: rawAmount, reference: rawReference, sessionId } = (req.body || {}) as bookcarsTypes.DeclareWhatsAppPaymentPayload
+    const reference = typeof rawReference === 'string' ? rawReference.trim() : ''
+    if (reference.length > 160) {
+      res.status(400).send('Invalid reference')
+      return
+    }
+    const booking = await Booking.findById(id).select('_id supplier driver status lifecycle deletedAt sessionId reference price financialSnapshot to')
+    if (!booking || booking.deletedAt) {
+      res.sendStatus(404)
+      return
+    }
+    const isOwner = !!req.user?._id && booking.driver.toString() === req.user._id.toString()
+    const isValidSession = !!sessionId && booking.sessionId === sessionId
+    if (!isOwner && !isValidSession) {
+      res.status(403).send('Forbidden: Access denied')
+      return
+    }
+    if ([bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)) {
+      res.status(409).send('A cancelled or void booking cannot receive a WhatsApp payment declaration')
+      return
+    }
+    const supplier = await User.findById(booking.supplier).select('whatsappNumber').lean()
+    if (!String(supplier?.whatsappNumber || '').trim()) {
+      res.status(409).send('WhatsApp payment is not enabled for this agency')
+      return
+    }
+    const receivable = await getContractReceivable(booking as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
+    if (receivable.outstandingBalance <= 0) {
+      res.status(409).send('Nothing is outstanding on this booking')
+      return
+    }
+    const amount = rawAmount === undefined ? receivable.outstandingBalance : Number(rawAmount)
+    if (!Number.isFinite(amount) || amount <= 0) {
+      res.status(400).send('Invalid amount')
+      return
+    }
+    const existingClaim = await RentalPayment.findOne({
+      booking: booking._id,
+      source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+      status: bookcarsTypes.RentalPaymentStatus.Pending,
+    }).sort({ createdAt: -1 })
+    if (existingClaim) {
+      if (Math.abs(existingClaim.amount - amount) < 0.005) {
+        res.status(200).json(existingClaim)
+        return
+      }
+      res.status(409).send('A WhatsApp payment declaration is already awaiting confirmation for this booking')
+      return
+    }
+    const payment = await postRentalPayment({
+      bookingId: booking._id,
+      supplierId: booking.supplier,
+      date: new Date(),
+      amount,
+      currency: receivable.currency,
+      method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+      direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+      status: bookcarsTypes.RentalPaymentStatus.Pending,
+      idempotencyKey: `whatsapp-claim-${booking._id.toString()}-${Date.now()}`,
+      actorId: booking.driver,
+      reference: reference || booking.reference || undefined,
+      note: 'WhatsApp bank-transfer declaration awaiting staff confirmation',
+    })
+    res.status(201).json(payment)
+  } catch (err) {
+    if (err instanceof LedgerError) {
+      res.status(err.code === 'BOOKING_NOT_FOUND' ? 404 : 409).send(err.message)
+      return
+    }
+    logger.error(`[booking.declareWhatsAppPayment] ${i18n.t('ERROR')} ${req.params.id}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }

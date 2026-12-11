@@ -36,6 +36,7 @@ import LocationSelectList from '@/components/LocationSelectList'
 import CarSelectList from '@/components/CarSelectList'
 import StatusList from '@/components/StatusList'
 import DateTimePicker from '@/components/DateTimePicker'
+import WhatsAppPaymentPanel from '@/components/WhatsAppPaymentPanel'
 
 import '@/assets/css/booking.css'
 
@@ -751,6 +752,7 @@ const Booking = () => {
                     )}
                   </div>
                 )}
+              <WhatsAppPaymentPanel booking={booking} sessionId={guestSession || undefined} />
               {invoice && invoice.status === 'Issued' && (
                 <div className="booking-invoice">
                   <Button variant="text" onClick={() => InvoiceService.downloadPdf(invoice.id, `invoice-${invoice.number || invoice.id}.pdf`)}>{bookingStrings.INVOICE_VIEW}</Button>

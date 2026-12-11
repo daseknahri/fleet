@@ -19,6 +19,11 @@ const rentalPaymentSchema = new Schema<env.RentalPayment>(
     actor: { type: Schema.Types.ObjectId, ref: 'User' },
     confirmedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     confirmedAt: { type: Date },
+    // WhatsApp claim rejected by staff (status Rejected): who, when,
+    // and the reason shown back to the customer.
+    rejectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    rejectedAt: { type: Date },
+    rejectionReason: { type: String, maxlength: 1000, trim: true },
     reversedFrom: { type: Schema.Types.ObjectId, ref: 'RentalPayment' },
     refundProviderReference: { type: String, maxlength: 200, trim: true },
     refundedAt: { type: Date },
@@ -49,6 +54,7 @@ rentalPaymentSchema.index({ supplier: 1, date: -1 })
 rentalPaymentSchema.index({ booking: 1, date: -1 })
 rentalPaymentSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true })
 rentalPaymentSchema.index({ supplier: 1, status: 1, date: -1 })
+rentalPaymentSchema.index({ supplier: 1, source: 1, status: 1, createdAt: 1 })
 
 const RentalPayment = model<env.RentalPayment>('RentalPayment', rentalPaymentSchema)
 

@@ -1,0 +1,238 @@
+import React, { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  TextField,
+  Typography,
+} from '@mui/material'
+import {
+  DataGrid,
+  GridColDef,
+  GridRenderCellParams,
+} from '@mui/x-data-grid'
+import * as bookcarsTypes from ':bookcars-types'
+import Layout from '@/components/Layout'
+import AccessDenied from '@/components/AccessDenied'
+import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
+import env from '@/config/env.config'
+import { strings } from '@/lang/whatsapp-payments'
+import { strings as commonStrings } from '@/lang/common'
+import * as helper from '@/utils/helper'
+import * as langHelper from '@/utils/langHelper'
+import * as RentalPaymentService from '@/services/RentalPaymentService'
+
+import '@/assets/css/dashboard.css'
+
+/**
+ * WhatsApp payment flow — staff confirmation queue. Each row is a
+ * customer-declared bank transfer (proof sent over WhatsApp) waiting
+ * for staff to confirm receipt or mark it not received with a reason.
+ * Confirm posts the payment through the existing ledger confirm path;
+ * the booking status then follows the ledger.
+ */
+const WhatsAppPayments = () => {
+  const navigate = useNavigate()
+  const agencyPermissions = useAgencyPermissions()
+  const canReadPayments = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ReadPayments)
+  const canRecordPayments = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.RecordPayments)
+
+  const [user, setUser] = useState<bookcarsTypes.User>()
+  const [rows, setRows] = useState<bookcarsTypes.WhatsAppPaymentQueueRow[]>([])
+  const [loading, setLoading] = useState(true)
+  const [pendingRow, setPendingRow] = useState<bookcarsTypes.WhatsAppPaymentQueueRow | null>(null)
+  const [decision, setDecision] = useState<'confirm' | 'reject'>('confirm')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const language = langHelper.getLanguage() || env.DEFAULT_LANGUAGE
+  const reasonValid = reason.trim().length >= 3 && reason.trim().length <= 1000
+
+  const fetchData = async () => {
+    try {
+      setLoading(true)
+      const data = await RentalPaymentService.whatsappQueue()
+      setRows(data.rows || [])
+    } catch (err) {
+      helper.error(err, helper.getErrorMessage(err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (user) {
+      fetchData()
+    }
+  }, [user])
+
+  const openDecide = (row: bookcarsTypes.WhatsAppPaymentQueueRow, _decision: 'confirm' | 'reject') => {
+    setPendingRow(row)
+    setDecision(_decision)
+    setReason('')
+  }
+
+  const handleConfirm = async () => {
+    if (!pendingRow?.payment._id || (decision === 'reject' && !reasonValid)) {
+      return
+    }
+    setBusy(true)
+    try {
+      if (decision === 'confirm') {
+        await RentalPaymentService.confirm(pendingRow.payment._id)
+        helper.info(strings.CONFIRMED)
+      } else {
+        await RentalPaymentService.rejectWhatsApp(pendingRow.payment._id, reason.trim())
+        helper.info(strings.REJECTED)
+      }
+      setRows(rows.filter((row) => row.payment._id !== pendingRow.payment._id))
+      setPendingRow(null)
+    } catch (err) {
+      helper.error(err, helper.getErrorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const columns: GridColDef<bookcarsTypes.WhatsAppPaymentQueueRow>[] = [
+    {
+      field: 'reference',
+      headerName: strings.REFERENCE,
+      flex: 1,
+      valueGetter: (_value, row) => row.bookingReference || '',
+    },
+    {
+      field: 'driver',
+      headerName: strings.DRIVER,
+      flex: 1,
+      valueGetter: (_value, row) => (row.driverPhone ? `${row.driverName || ''} (${row.driverPhone})` : row.driverName || ''),
+    },
+    {
+      field: 'car',
+      headerName: strings.CAR,
+      flex: 1,
+      valueGetter: (_value, row) => row.carName || '',
+    },
+    {
+      field: 'pickup',
+      headerName: strings.PICKUP,
+      flex: 1,
+      valueGetter: (_value, row) => (row.pickupAt ? new Date(row.pickupAt).toLocaleDateString(language) : ''),
+    },
+    {
+      field: 'declared',
+      headerName: strings.DECLARED,
+      flex: 1,
+      valueGetter: (_value, row) => (row.payment.createdAt ? new Date(row.payment.createdAt).toLocaleString(language) : ''),
+    },
+    {
+      field: 'amount',
+      headerName: strings.AMOUNT,
+      flex: 0.8,
+      valueGetter: (_value, row) => `${row.payment.amount} ${row.payment.currency || row.currency}`,
+    },
+    {
+      field: 'outstanding',
+      headerName: strings.OUTSTANDING,
+      flex: 0.8,
+      valueGetter: (_value, row) => `${row.outstandingBalance} ${row.currency}`,
+    },
+    {
+      field: 'actions',
+      headerName: '',
+      flex: 1.6,
+      sortable: false,
+      renderCell: (params: GridRenderCellParams<bookcarsTypes.WhatsAppPaymentQueueRow>) => (
+        <>
+          {canRecordPayments && (
+            <>
+              <Button size="small" variant="contained" className="btn-primary" onClick={() => openDecide(params.row, 'confirm')}>
+                {strings.CONFIRM}
+              </Button>
+              <Button size="small" variant="contained" className="btn-secondary" onClick={() => openDecide(params.row, 'reject')} style={{ marginLeft: 8 }}>
+                {strings.REJECT}
+              </Button>
+            </>
+          )}
+          <Button
+            size="small"
+            variant="text"
+            onClick={() => navigate(`/update-booking?b=${typeof params.row.payment.booking === 'string' ? params.row.payment.booking : params.row.payment.booking?._id}`)}
+          >
+            {strings.VIEW_BOOKING}
+          </Button>
+        </>
+      ),
+    },
+  ]
+
+  return (
+    <Layout onLoad={setUser} strict>
+      {user && (
+        <div className="agency-dashboard">
+          <div className="agency-dashboard__heading">
+            <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}</Typography>
+          </div>
+          {!canReadPayments ? (
+            <AccessDenied />
+          ) : rows.length === 0 && !loading ? (
+            <Typography>{strings.EMPTY}</Typography>
+          ) : (
+            <DataGrid
+              getRowId={(row: bookcarsTypes.WhatsAppPaymentQueueRow): string => row.payment._id as string}
+              columns={columns}
+              rows={rows}
+              loading={loading}
+              pageSizeOptions={[env.PAGE_SIZE, 50, 100]}
+              disableRowSelectionOnClick
+            />
+          )}
+          <Dialog maxWidth="sm" fullWidth open={!!pendingRow} onClose={() => setPendingRow(null)}>
+            <DialogTitle className="dialog-header">
+              {decision === 'confirm' ? strings.CONFIRM_TITLE : strings.REJECT_TITLE}
+            </DialogTitle>
+            <DialogContent>
+              {decision === 'confirm' && pendingRow && (
+                <Typography>
+                  {strings.CONFIRM_BODY
+                    .replace('{amount}', `${pendingRow.payment.amount} ${pendingRow.payment.currency || pendingRow.currency}`)
+                    .replace('{reference}', pendingRow.bookingReference || '')}
+                </Typography>
+              )}
+              {decision === 'reject' && (
+                <TextField
+                  label={strings.REJECT_REASON}
+                  fullWidth
+                  multiline
+                  rows={2}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  error={reason.length > 0 && !reasonValid}
+                  margin="normal"
+                />
+              )}
+            </DialogContent>
+            <DialogActions className="dialog-actions">
+              <Button onClick={() => setPendingRow(null)} variant="contained" className="btn-secondary">
+                {commonStrings.CANCEL}
+              </Button>
+              <Button
+                onClick={handleConfirm}
+                variant="contained"
+                color={decision === 'reject' ? 'error' : 'primary'}
+                disabled={busy || (decision === 'reject' && !reasonValid)}
+              >
+                {decision === 'confirm' ? strings.CONFIRM : strings.REJECT}
+              </Button>
+            </DialogActions>
+          </Dialog>
+        </div>
+      )}
+    </Layout>
+  )
+}
+
+export default WhatsAppPayments

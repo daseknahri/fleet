@@ -124,6 +124,7 @@ export const update = async (req: Request, res: Response) => {
         location,
         bio,
         payLater,
+        whatsappNumber,
         licenseRequired,
         minimumRentalDays,
         priceChangeRate,
@@ -136,6 +137,16 @@ export const update = async (req: Request, res: Response) => {
       supplier.location = location
       supplier.bio = bio
       supplier.payLater = payLater
+      // WhatsApp payment flow: absent = leave unchanged, present
+      // (incl. empty) = set/clear. Digits and a leading + only.
+      if (whatsappNumber !== undefined) {
+        const normalizedWhatsapp = String(whatsappNumber || '').trim()
+        if (normalizedWhatsapp && !/^\+?[0-9][0-9 .()-]{5,30}$/.test(normalizedWhatsapp)) {
+          res.status(400).send('Invalid WhatsApp number')
+          return
+        }
+        supplier.whatsappNumber = normalizedWhatsapp
+      }
       supplier.licenseRequired = licenseRequired
       supplier.minimumRentalDays = minimumRentalDays
       supplier.priceChangeRate = priceChangeRate
@@ -159,6 +170,7 @@ export const update = async (req: Request, res: Response) => {
         bio: supplier.bio,
         avatar: supplier.avatar,
         payLater: supplier.payLater,
+        whatsappNumber: supplier.whatsappNumber || '',
         contracts: supplier.contracts,
         minimumRentalDays: supplier.minimumRentalDays,
         licenseRequired: supplier.licenseRequired,
@@ -409,6 +421,7 @@ export const getSupplier = async (req: Request, res: Response) => {
       location,
       bio,
       payLater,
+      whatsappNumber,
       contracts,
       licenseRequired,
       minimumRentalDays,
@@ -439,6 +452,7 @@ export const getSupplier = async (req: Request, res: Response) => {
       location,
       bio,
       payLater,
+      whatsappNumber: whatsappNumber || '',
       contracts,
       licenseRequired,
       minimumRentalDays,

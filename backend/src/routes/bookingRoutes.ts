@@ -68,5 +68,9 @@ routes.route(routeNames.amend).post(authJwt.verifyToken, agencyAuth.requireAgenc
 // capability as the cancel workflow they sit beside).
 routes.route(routeNames.markNoShow).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.markNoShow)
 routes.route(routeNames.getOverdueBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.getOverdueBookings)
+// WhatsApp payment flow — customer declaration; identity is the owner
+// token or the checkout sessionId capability (same as getBooking),
+// rate-limited like the other guest booking surfaces.
+routes.route(routeNames.declareWhatsAppPayment).post(authJwt.verifyTokenOptional, checkoutRateLimiter, bookingController.declareWhatsAppPayment)
 
 export default routes

@@ -15,6 +15,7 @@ import { strings as masterStrings } from '@/lang/master'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as checkoutStrings } from '@/lang/checkout'
 import Toast from '@/components/Toast'
+import WhatsAppPaymentPanel from '@/components/WhatsAppPaymentPanel'
 import Error from '@/components/Error'
 import Progress from '@/components/Progress'
 
@@ -262,6 +263,10 @@ const CheckoutStatus = (
                 <Button variant="text" onClick={() => navigate('/booking-lookup')}>{strings.FIND_BOOKING}</Button>
               </p>
             </div>
+          )}
+
+          {payLater && (
+            <WhatsAppPaymentPanel booking={booking} sessionId={sessionId} />
           )}
 
           <div className="status-actions">

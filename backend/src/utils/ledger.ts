@@ -984,11 +984,29 @@ export const confirmRentalPayment = async (input: {
           ? 'Confirming this entry would exceed the approved charge total'
           : 'Confirming this entry would exceed the remaining balance')
     }
-    payment.status = bookcarsTypes.RentalPaymentStatus.Posted
-    payment.settledAt = payment.date
-    payment.confirmedBy = input.actorId ? new mongoose.Types.ObjectId(input.actorId) : undefined
-    payment.confirmedAt = new Date()
-    await payment.save()
+    // WhatsApp flow hardening: claim the Pending -> Posted flip
+    // atomically, so two staff confirming the same entry at once
+    // (double click, two tabs, two processes) can never both post it.
+    // The loser gets INVALID_CONFIRMATION, exactly like a late retry.
+    const claimed = await RentalPayment.findOneAndUpdate(
+      { _id: payment._id, status: bookcarsTypes.RentalPaymentStatus.Pending },
+      {
+        $set: {
+          status: bookcarsTypes.RentalPaymentStatus.Posted,
+          settledAt: payment.date,
+          confirmedBy: input.actorId ? new mongoose.Types.ObjectId(input.actorId) : undefined,
+          confirmedAt: new Date(),
+        },
+      },
+      { new: true },
+    )
+    if (!claimed) {
+      throw new LedgerError('INVALID_CONFIRMATION', 'Only a pending payment entry can be confirmed')
+    }
+    payment.status = claimed.status
+    payment.settledAt = claimed.settledAt
+    payment.confirmedBy = claimed.confirmedBy
+    payment.confirmedAt = claimed.confirmedAt
     // F6 / W3 C-7 — a confirmed cash entry enters the drawer now (it
     // never counted while pending). Best-effort: the confirmation
     // already succeeded. (Wave 2.6: same for a confirmed bank entry

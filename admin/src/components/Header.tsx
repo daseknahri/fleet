@@ -350,6 +350,7 @@ const Header = ({
       label: strings.SECTION_FINANCE,
       items: [
         { path: '/payments', label: strings.PAYMENTS, icon: <PaymentsIcon />, visible: true },
+        { path: '/whatsapp-payments', label: strings.WHATSAPP_PAYMENTS, icon: <PaymentsIcon />, visible: true },
         { path: '/invoices', label: strings.INVOICES, icon: <InvoicesIcon />, visible: showInvoices },
         { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: true },
         { path: '/bank-details', label: strings.BANK_DETAILS, icon: <BankDetailsIcon />, visible: !!bankDetails?.showBankDetailsPage },

@@ -146,6 +146,15 @@ const userSchema = new Schema<env.User>(
       type: Boolean,
       default: true,
     },
+    // WhatsApp payment flow: the agency number customers send bank
+    // transfer proof to. Empty/absent = feature hidden for this
+    // agency; never defaulted to an invented number.
+    whatsappNumber: {
+      type: String,
+      trim: true,
+      maxlength: 32,
+      default: '',
+    },
     customerId: {
       type: String,
     },

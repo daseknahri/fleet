@@ -212,3 +212,18 @@ export const confirmPayBalance = (bookingId: string, paymentIntentId: string): P
       { withCredentials: true }
     )
     .then((res) => res.status)
+
+/**
+ * WhatsApp payment flow — declare a bank transfer sent with proof
+ * over WhatsApp. Identity is the signed-in driver or the checkout
+ * sessionId. Staff confirm receipt from their queue; nothing is
+ * posted by this call.
+ */
+export const declareWhatsAppPayment = (bookingId: string, data: bookcarsTypes.DeclareWhatsAppPaymentPayload): Promise<bookcarsTypes.RentalPayment> =>
+  axiosInstance
+    .post(
+      `/api/bookings/${encodeURIComponent(bookingId)}/whatsapp-payment`,
+      data,
+      { withCredentials: true }
+    )
+    .then((res) => res.data)

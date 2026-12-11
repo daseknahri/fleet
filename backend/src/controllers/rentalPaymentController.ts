@@ -1344,6 +1344,105 @@ export const pendingRefunds = async (req: Request, res: Response) => {
 // was open, or before the linkage existed. A payment that already has
 // a drawer movement is refused (409) — the link is single, never
 // duplicated. Non-cash or non-posted payments cannot link (409).
+
+/**
+ * WhatsApp payment flow — the staff queue: customer-declared bank
+ * transfers (Pending, source WhatsApp) awaiting confirmation, oldest
+ * first, with the booking/driver/car and the live outstanding balance
+ * so staff decide with the money in view. ReadPayments, agency-scoped
+ * like the list. Confirm reuses POST /:id/confirm (RecordPayments,
+ * counter agents never confirm); reject is rejectWhatsApp below.
+ */
+export const whatsappQueue = async (req: Request, res: Response) => {
+  try {
+    const claims = await RentalPayment.find({
+      ...getScope(req),
+      source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+      status: bookcarsTypes.RentalPaymentStatus.Pending,
+      direction: bookcarsTypes.RentalPaymentDirection.Credit,
+    }).sort({ createdAt: 1 }).populate(populatedPaths)
+    const rows: bookcarsTypes.WhatsAppPaymentQueueRow[] = []
+    for (const claim of claims) {
+      const booking = claim.booking as unknown as {
+        _id: mongoose.Types.ObjectId, reference?: string, from?: Date, price?: number,
+        financialSnapshot?: env.Booking['financialSnapshot'], to?: Date, lifecycle?: bookcarsTypes.ContractLifecycle,
+        car?: { name?: string }, driver?: { fullName?: string, phone?: string },
+      }
+      const receivable = await getContractReceivable({
+        _id: booking._id, price: booking.price, financialSnapshot: booking.financialSnapshot, to: booking.to, lifecycle: booking.lifecycle,
+      } as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
+      rows.push({
+        payment: claim.toJSON() as unknown as bookcarsTypes.RentalPayment,
+        bookingReference: booking.reference,
+        driverName: booking.driver?.fullName,
+        driverPhone: booking.driver?.phone,
+        carName: booking.car?.name,
+        pickupAt: booking.from,
+        outstandingBalance: receivable.outstandingBalance,
+        currency: receivable.currency,
+      })
+    }
+    res.json({ rows, count: rows.length })
+  } catch (err) {
+    logger.error(`[rentalPayment.whatsappQueue] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * WhatsApp payment flow — staff mark a declared transfer not received.
+ * The claim flips Pending -> Rejected atomically (a concurrent confirm
+ * wins or loses cleanly, never both), with who/when/why recorded; the
+ * reason is shown back to the customer, who may declare again. No
+ * money moves: a Pending entry never counted toward totals.
+ * RecordPayments; counter agents never decide, same as confirm.
+ */
+export const rejectWhatsApp = async (req: Request, res: Response) => {
+  try {
+    const user = req.user
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
+    if (!user || !mongoose.isValidObjectId(req.params.id) || reason.length < 3 || reason.length > 1000) {
+      res.status(400).send('A reason (3-1000 characters) is required to reject a WhatsApp payment declaration')
+      return
+    }
+    if (req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent) {
+      res.status(403).send('Counter agents cannot reject payment entries')
+      return
+    }
+    const rejected = await RentalPayment.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        ...getScope(req),
+        source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+        status: bookcarsTypes.RentalPaymentStatus.Pending,
+      },
+      {
+        $set: {
+          status: bookcarsTypes.RentalPaymentStatus.Rejected,
+          rejectedBy: user._id,
+          rejectedAt: new Date(),
+          rejectionReason: reason,
+        },
+      },
+      { new: true },
+    )
+    if (!rejected) {
+      const existing = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status source')
+      if (!existing || existing.source !== bookcarsTypes.RentalPaymentSource.WhatsApp) {
+        res.sendStatus(404)
+        return
+      }
+      res.status(409).send('Only a pending WhatsApp payment declaration can be rejected')
+      return
+    }
+    await rejected.populate(populatedPaths)
+    res.json(rejected)
+  } catch (err) {
+    logger.error(`[rentalPayment.rejectWhatsApp] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
 export const linkCashSession = async (req: Request, res: Response) => {
   try {
     const user = req.user

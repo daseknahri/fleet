@@ -14,6 +14,11 @@ const routes = {
   overdue: '/api/rental-payments/overdue',
   // GH-11 — pending wire/manual refunds list (ReadPayments).
   pendingRefunds: '/api/rental-payments/pending-refunds',
+  // WhatsApp payment flow: staff queue of declared transfers awaiting
+  // confirmation (ReadPayments) + reject-not-received (RecordPayments;
+  // confirm reuses the existing confirm route above).
+  whatsappQueue: '/api/rental-payments/whatsapp-queue',
+  rejectWhatsApp: '/api/rental-payments/:id/reject-whatsapp',
   // F6 / W3 C-7 — manually link a posted cash payment into a chosen
   // open cash session (RecordPayments, like create/confirm).
   linkCashSession: '/api/rental-payments/:id/link-cash-session',

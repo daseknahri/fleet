@@ -746,6 +746,7 @@ export interface Booking {
   isPayedInFull?: boolean
   /** GH-38c(ii) - ledger-derived balance, attached by getBooking after the ownership check. */
   outstandingBalance?: number
+  whatsappPayment?: WhatsAppPaymentInfo
   depositHeld?: number
   balanceDueAt?: Date
   balanceOverdue?: boolean
@@ -1368,6 +1369,7 @@ export interface UpdateSupplierPayload {
   location: string
   bio: string
   payLater: boolean
+  whatsappNumber?: string
   licenseRequired: boolean
   minimumRentalDays?: number
   priceChangeRate?: number
@@ -1662,6 +1664,7 @@ export interface User {
   type?: string
   blacklisted?: boolean
   payLater?: boolean
+  whatsappNumber?: string
   accessToken?: string
   checked?: boolean
   customerId?: string
@@ -2831,6 +2834,10 @@ export enum RentalPaymentSource {
   Stripe = 'stripe',
   PayPal = 'paypal',
   Adjustment = 'adjustment',
+  // WhatsApp payment flow (user decision 10 Dec 2026): the customer
+  // declares a bank transfer sent with proof over WhatsApp; the entry
+  // stays Pending until staff confirm receipt (method BankTransfer).
+  WhatsApp = 'whatsapp',
 }
 
 export enum RentalPaymentDirection {
@@ -2842,6 +2849,9 @@ export enum RentalPaymentStatus {
   Pending = 'pending',
   Posted = 'posted',
   Reversed = 'reversed',
+  // WhatsApp claim staff marked not-received (with a reason). Never
+  // counted as money; the customer may declare again.
+  Rejected = 'rejected',
 }
 
 export interface RentalPayment {
@@ -2872,8 +2882,59 @@ export interface RentalPayment {
   bankSession?: string | CashSession
   reference?: string
   note?: string
+  confirmedBy?: string | User
+  confirmedAt?: Date
+  rejectedBy?: string | User
+  rejectedAt?: Date
+  rejectionReason?: string
   createdAt?: Date
   updatedAt?: Date
+}
+
+// WhatsApp payment flow — what the customer booking detail needs to
+// pay by bank transfer and send the proof over WhatsApp. Attached by
+// getBooking only (never on lists). `enabled` is false when the agency
+// has no WhatsApp number set: the UI hides the whole block.
+export interface WhatsAppPaymentInfo {
+  enabled: boolean
+  whatsappNumber?: string
+  bankDetails?: {
+    accountHolder: string
+    bankName: string
+    iban: string
+    swiftBic: string
+  } | null
+  rib?: string
+  amountDue: number
+  currency: string
+  pendingClaim?: {
+    _id: string
+    amount: number
+    currency: string
+    declaredAt?: Date
+    reference?: string
+  } | null
+  lastRejection?: {
+    reason: string
+    rejectedAt?: Date
+  } | null
+}
+
+export interface DeclareWhatsAppPaymentPayload {
+  amount?: number
+  reference?: string
+  sessionId?: string
+}
+
+export interface WhatsAppPaymentQueueRow {
+  payment: RentalPayment
+  bookingReference?: string
+  driverName?: string
+  driverPhone?: string
+  carName?: string
+  pickupAt?: Date
+  outstandingBalance: number
+  currency: string
 }
 
 export interface CreateRentalPaymentPayload {

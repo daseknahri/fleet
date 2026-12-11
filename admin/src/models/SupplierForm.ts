@@ -10,6 +10,7 @@ export const schema = z.object({
     bio: z.string().optional(),
     blacklisted: z.boolean().optional(),
     payLater: z.boolean().optional(),
+    whatsappNumber: z.string().max(32, { message: commonStrings.FIELD_NOT_VALID }).optional(),
     licenseRequired: z.boolean().optional(),
     minimumRentalDays: z.string().refine((val) => !val || /^\d+$/.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
     priceChangeRate: z.string().refine((val) => !val || /^-?\d+(\.\d+)?$/.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
