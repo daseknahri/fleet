@@ -104,16 +104,19 @@ beforeAll(async () => {
   await new MaintenanceExpense({ supplier: supplier._id, car: car1._id, date: utc('2026-11-14T09:00:00.000'), type: types.MaintenanceExpenseType.Repair, amount: 25.5, vendor: 'Q10 Fixture' }).save()
   await new MaintenanceExpense({ supplier: supplier._id, car: car1._id, date: utc('2026-10-14T09:00:00.000'), type: types.MaintenanceExpenseType.Repair, amount: 999, vendor: 'Q10 Fixture' }).save()
 
-  const mkInvoice = async (key: string, total: number, paidAmount: number, status: types.InvoiceStatus, createdAt: Date) => {
+  const mkInvoice = async (key: string, total: number, paidAmount: number, status: types.InvoiceStatus, createdAt: Date, bookingId: mongoose.Types.ObjectId = bk1._id) => {
     // createdAt is set at construction: Mongoose protects it in updates,
     // but respects an explicit value on insert (verified by probe).
-    const inv = await new Invoice({ supplier: supplier._id, booking: bk1._id, number: `Q10-${key}-${suffix}`, status, currency: env.BASE_CURRENCY, subtotal: total, taxAmount: 0, total, paidAmount, paymentStatus: paidAmount >= total ? 'paid' : paidAmount > 0 ? 'partial' : 'unpaid', createdAt }).save()
+    const inv = await new Invoice({ supplier: supplier._id, booking: bookingId, number: `Q10-${key}-${suffix}`, status, currency: env.BASE_CURRENCY, subtotal: total, taxAmount: 0, total, paidAmount, paymentStatus: paidAmount >= total ? 'paid' : paidAmount > 0 ? 'partial' : 'unpaid', createdAt }).save()
     ids.invoices.push(inv._id)
   }
-  await mkInvoice('i1', 1000, 400, types.InvoiceStatus.Issued, utc('2026-11-12T10:00:00.000'))
-  await mkInvoice('i2', 2000, 0, types.InvoiceStatus.Draft, utc('2026-11-13T10:00:00.000'))
-  await mkInvoice('i3', 5000, 0, types.InvoiceStatus.Voided, utc('2026-11-12T10:00:00.000'))
-  await mkInvoice('i4', 7000, 0, types.InvoiceStatus.Issued, utc('2026-10-12T10:00:00.000'))
+  // R15-B14: one active invoice per (booking, supplier), so the
+  // four metric invoices sit on distinct bookings (the summary
+  // counts invoices by supplier/date/status, not by booking).
+  await mkInvoice('i1', 1000, 400, types.InvoiceStatus.Issued, utc('2026-11-12T10:00:00.000'), bk1._id)
+  await mkInvoice('i2', 2000, 0, types.InvoiceStatus.Draft, utc('2026-11-13T10:00:00.000'), bk2._id)
+  await mkInvoice('i3', 5000, 0, types.InvoiceStatus.Voided, utc('2026-11-12T10:00:00.000'), bk1._id)
+  await mkInvoice('i4', 7000, 0, types.InvoiceStatus.Issued, utc('2026-10-12T10:00:00.000'), bk4._id)
 })
 
 afterAll(async () => {

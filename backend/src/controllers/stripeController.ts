@@ -133,28 +133,147 @@ const notifyDisputeStaff = async (booking: env.Booking, subject: string, body: s
   }
 }
 
-// The Posted provider leg behind a charge: the checkout / pay-balance
-// legs store the PaymentIntent id as providerReference.
-const findPostedProviderLeg = async (bookingId: mongoose.Types.ObjectId | string, paymentIntentId: string) =>
-  RentalPayment.findOne({
+// R15-B4 — ALL Posted provider legs behind a charge: a Full
+// checkout posts rent + deposit legs under one PaymentIntent
+// (providerReference), so reversing only the latest leg left the
+// rent Posted/Paid after a full dashboard refund or lost dispute.
+const findPostedProviderLegs = async (bookingId: mongoose.Types.ObjectId | string, paymentIntentId: string) =>
+  RentalPayment.find({
     booking: bookingId,
     providerReference: paymentIntentId,
     status: bookcarsTypes.RentalPaymentStatus.Posted,
     direction: bookcarsTypes.RentalPaymentDirection.Credit,
-  }).sort({ createdAt: -1 })
+  }).sort({ createdAt: 1 })
 
-// The share of the leg a clawback/refund covers: the disputed or
-// refunded minor amount over the gross charge (both in the charge
-// currency), applied to the leg amount (booking currency). A full
-// clawback reverses the whole leg; a partial one reverses its share.
-const clawbackLegAmount = (legAmount: number, clawedMinor: number, chargeMinor: number): number => {
-  if (!Number.isFinite(legAmount) || legAmount <= 0 || !Number.isFinite(clawedMinor) || clawedMinor <= 0) {
-    return legAmount
+// A leg's remaining settled weight (charge currency): its settled
+// amount less what earlier reversals already took (legacy partials
+// never shrank the settled figure), else amount x fxRate, else the
+// leg amount itself (charged in its own currency).
+const legSettledWeight = (leg: env.RentalPayment, alreadyReversedSettled: number): number => {
+  const settled = Number(leg.settledAmount)
+  if (Number.isFinite(settled) && settled > 0) {
+    return Math.max(0, settled - alreadyReversedSettled)
   }
-  if (!Number.isFinite(chargeMinor) || chargeMinor <= 0) {
-    return legAmount
+  const fxRate = Number(leg.fxRate)
+  if (Number.isFinite(fxRate) && fxRate > 0) {
+    return Math.max(0, Number(leg.amount || 0) * fxRate - alreadyReversedSettled)
   }
-  return Number(Math.min(legAmount, (legAmount * clawedMinor) / chargeMinor).toFixed(2))
+  return Math.max(0, Number(leg.amount || 0) - alreadyReversedSettled)
+}
+
+/**
+ * R15-B4 — reverse every Posted leg of an intent for a clawed
+ * charge-currency amount, allocating the clawed share across legs
+ * by their remaining settled amounts. `alreadyRefundedMinor` is
+ * what earlier reversals of this intent already returned at the
+ * provider (charge.refunded reports the cumulative figure, which
+ * includes our own deposit return): only the incremental clawback
+ * reverses, so our own refund webhook is a no-op and a later
+ * dashboard refund of the rest reverses exactly the rest.
+ * Per-leg idempotency keys make redelivery a no-op per leg.
+ * Returns the number of legs reversed.
+ */
+const reverseProviderLegsForClawback = async (input: {
+  bookingId: mongoose.Types.ObjectId | string
+  paymentIntentId: string
+  clawedMinor: number
+  chargeCurrency: string
+  alreadyRefundedMinor?: number
+  keyBase: string
+  skipProviderRefund?: boolean
+  providerRefundReference?: string
+  note: string
+}): Promise<number> => {
+  const legs = await findPostedProviderLegs(input.bookingId, input.paymentIntentId)
+  if (legs.length === 0) {
+    return 0
+  }
+  const exponent = currencyExponent(input.chargeCurrency)
+  const incrementalMinor = Math.max(0, input.clawedMinor - (input.alreadyRefundedMinor || 0))
+  if (incrementalMinor <= 0) {
+    return 0
+  }
+  const incrementalMajor = incrementalMinor / (10 ** exponent)
+  // Settled shares earlier reversals already took, per leg.
+  const priorReversals = await RentalPayment.find({
+    reversedFrom: { $in: legs.map((leg) => leg._id) },
+    direction: bookcarsTypes.RentalPaymentDirection.Debit,
+  }).select('reversedFrom settledAmount amount').lean()
+  const alreadyByLeg = new Map<string, number>()
+  for (const row of priorReversals) {
+    const key = row.reversedFrom?.toString() || ''
+    const settledShare = Number(row.settledAmount) > 0 ? Number(row.settledAmount) : Number(row.amount || 0)
+    alreadyByLeg.set(key, (alreadyByLeg.get(key) || 0) + settledShare)
+  }
+  const weights = legs.map((leg) => legSettledWeight(leg, alreadyByLeg.get(leg._id.toString()) || 0))
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0)
+  if (totalWeight <= 0) {
+    return 0
+  }
+  let reversed = 0
+  for (const [index, leg] of legs.entries()) {
+    const weight = weights[index]
+    if (weight <= 0) {
+      continue
+    }
+    const shareSettled = Math.min(weight, incrementalMajor * weight / totalWeight)
+    const legAmount = Number(leg.amount || 0)
+    const amount = Number(Math.min(legAmount, legAmount * shareSettled / weight).toFixed(2))
+    if (amount <= 0) {
+      continue
+    }
+    try {
+      await reverseRentalPayment({
+        paymentId: leg._id,
+        idempotencyKey: `${input.keyBase}:${leg._id.toString()}`,
+        amount,
+        ...(input.skipProviderRefund ? { skipProviderRefund: true, providerRefundReference: input.providerRefundReference } : {}),
+        note: input.note,
+      })
+      reversed += 1
+    } catch (err) {
+      if (err instanceof LedgerError && (err.code === 'DUPLICATE_IDEMPOTENCY_KEY' || err.code === 'INVALID_REVERSAL')) {
+        logger.info(`[stripe.webhook] Clawback reversal already recorded for leg ${leg._id} on booking ${input.bookingId}`)
+      } else {
+        throw err
+      }
+    }
+  }
+  return reversed
+}
+
+// Settled minor units earlier reversals of this intent already
+// returned at the provider (all credit legs, Posted or Reversed):
+// the cumulative charge.amount_refunded includes them.
+const alreadyRefundedSettledMinor = async (
+  bookingId: mongoose.Types.ObjectId | string,
+  paymentIntentId: string,
+  chargeCurrency: string,
+): Promise<number> => {
+  const creditLegs = await RentalPayment.find({
+    booking: bookingId,
+    providerReference: paymentIntentId,
+    direction: bookcarsTypes.RentalPaymentDirection.Credit,
+  }).select('_id').lean()
+  if (creditLegs.length === 0) {
+    return 0
+  }
+  const reversals = await RentalPayment.find({
+    reversedFrom: { $in: creditLegs.map((leg) => leg._id) },
+    direction: bookcarsTypes.RentalPaymentDirection.Debit,
+  }).select('settledAmount settledCurrency amount currency fxRate').lean()
+  const currency = chargeCurrency.toUpperCase()
+  let total = 0
+  for (const row of reversals) {
+    if (Number(row.settledAmount) > 0 && String(row.settledCurrency || '').toUpperCase() === currency) {
+      total += toMinorUnits(Number(row.settledAmount), currency)
+    } else if (Number(row.fxRate) > 0 && Number(row.fxRate) !== 1) {
+      total += toMinorUnits(Number(row.amount || 0) * Number(row.fxRate), currency)
+    } else if (String(row.currency || '').toUpperCase() === currency) {
+      total += toMinorUnits(Number(row.amount || 0), currency)
+    }
+  }
+  return total
 }
 
 const handleDisputeCreated = async (dispute: Stripe.Dispute): Promise<void> => {
@@ -220,34 +339,24 @@ const handleDisputeClosed = async (dispute: Stripe.Dispute): Promise<void> => {
   const { booking, paymentIntentId } = resolved
   if (dispute.status === 'lost') {
     // The dispute took the money at Stripe already: reverse the
-    // ledger leg WITHOUT a provider refund (skipProviderRefund — a
+    // ledger legs WITHOUT a provider refund (skipProviderRefund — a
     // refund attempt on a disputed charge fails at Stripe, and the
-    // money is already back with the cardholder). The reversal is
-    // idempotent on dispute/refund:<charge-id>: a redelivery replays
-    // the same reversal instead of reversing twice.
+    // money is already back with the cardholder). R15-B4 — every
+    // Posted leg of the intent reverses its settled share of the
+    // clawback, per-leg idempotent on
+    // dispute/refund:<charge-id>:<leg-id>.
     if (paymentIntentId) {
-      const leg = await findPostedProviderLeg(booking._id, paymentIntentId)
-      if (leg) {
-        const amount = clawbackLegAmount(Number(leg.amount), dispute.amount, Number(charge.amount || 0))
-        try {
-          await reverseRentalPayment({
-            paymentId: leg._id,
-            idempotencyKey: `dispute/refund:${chargeId}`,
-            amount,
-            skipProviderRefund: true,
-            providerRefundReference: `dispute:${dispute.id}`,
-            note: `Stripe dispute ${dispute.id} lost — chargeback of ${disputeAmountMajor(dispute.amount, dispute.currency)} ${dispute.currency.toUpperCase()}`,
-          })
-        } catch (err) {
-          if (err instanceof LedgerError && (err.code === 'DUPLICATE_IDEMPOTENCY_KEY' || err.code === 'INVALID_REVERSAL')) {
-            // Redelivery (reversal already posted under this key) or
-            // a concurrent reversal: the leg is already annulled.
-            logger.info(`[stripe.webhook] Dispute ${dispute.id} reversal already recorded for booking ${booking._id}`)
-          } else {
-            throw err
-          }
-        }
-      } else {
+      const reversed = await reverseProviderLegsForClawback({
+        bookingId: booking._id,
+        paymentIntentId,
+        clawedMinor: dispute.amount,
+        chargeCurrency: dispute.currency,
+        keyBase: `dispute/refund:${chargeId}`,
+        skipProviderRefund: true,
+        providerRefundReference: `dispute:${dispute.id}`,
+        note: `Stripe dispute ${dispute.id} lost — chargeback of ${disputeAmountMajor(dispute.amount, dispute.currency)} ${dispute.currency.toUpperCase()}`,
+      })
+      if (reversed === 0) {
         logger.info(`[stripe.webhook] Dispute ${dispute.id} lost on booking ${booking._id}: no Posted provider leg to reverse`)
       }
     }
@@ -290,30 +399,30 @@ const handleChargeRefunded = async (charge: Stripe.Charge): Promise<void> => {
   if (!paymentIntentId || refundedMajor <= 0) {
     return
   }
-  const leg = await findPostedProviderLeg(booking._id, paymentIntentId)
-  if (!leg) {
-    // Already reversed (or never a provider leg) — idempotent ack.
-    logger.info(`[stripe.webhook] Refund on charge ${charge.id} for booking ${booking._id}: no Posted provider leg; nothing to reverse`)
+  // R15-B4 — every Posted leg reverses its settled share of the
+  // incremental refund (cumulative amount_refunded less what our
+  // own reversals already returned, so the webhook for our deposit
+  // return is a no-op). The refund already happened at Stripe, so
+  // the reversal skips the provider refund — creating another one
+  // would refund the same money twice. Per-leg idempotent on
+  // charge-refund:<charge-id>:<leg-id>:<cumulative-refunded-minor>
+  // (the cumulative figure in the key lets a later, larger refund
+  // reverse its increment while a redelivery replays).
+  const alreadyRefundedMinor = await alreadyRefundedSettledMinor(booking._id, paymentIntentId, charge.currency)
+  const reversed = await reverseProviderLegsForClawback({
+    bookingId: booking._id,
+    paymentIntentId,
+    clawedMinor: Number(charge.amount_refunded || 0),
+    chargeCurrency: charge.currency,
+    alreadyRefundedMinor,
+    keyBase: `charge-refund:${charge.id}:${Number(charge.amount_refunded || 0)}`,
+    skipProviderRefund: true,
+    providerRefundReference: `charge-refund:${charge.id}`,
+    note: `Stripe refund on charge ${charge.id} (${refundedMajor} ${charge.currency.toUpperCase()})`,
+  })
+  if (reversed === 0) {
+    logger.info(`[stripe.webhook] Refund on charge ${charge.id} for booking ${booking._id}: no Posted provider leg increment to reverse`)
     return
-  }
-  // The refund already happened at Stripe: reverseRentalPayment's
-  // provider leg detects the full/partial refund and does not refund
-  // twice (already-refunded short-circuit). Idempotent on
-  // charge-refund:<charge-id>.
-  const amount = clawbackLegAmount(Number(leg.amount), Number(charge.amount_refunded || 0), Number(charge.amount || 0))
-  try {
-    await reverseRentalPayment({
-      paymentId: leg._id,
-      idempotencyKey: `charge-refund:${charge.id}`,
-      amount,
-      note: `Stripe refund on charge ${charge.id} (${refundedMajor} ${charge.currency.toUpperCase()})`,
-    })
-  } catch (err) {
-    if (err instanceof LedgerError && (err.code === 'DUPLICATE_IDEMPOTENCY_KEY' || err.code === 'INVALID_REVERSAL')) {
-      logger.info(`[stripe.webhook] Refund on charge ${charge.id} already reversed for booking ${booking._id}`)
-    } else {
-      throw err
-    }
   }
   await refreshBookingPaymentStatus(booking._id)
   logger.info(`[stripe.webhook] Refund on charge ${charge.id} reversed on booking ${booking._id}`)
@@ -641,7 +750,13 @@ export const createPaymentIntent = async (_req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const handleStripeWebhook = async (req: Request, res: Response) => {
-  const webhookSecret = env.__env__('BC_STRIPE_WEBHOOK_SECRET', false, env.STRIPE_WEBHOOK_SECRET)
+  // An explicitly empty BC_STRIPE_WEBHOOK_SECRET means unconfigured
+  // and must fail closed; only an absent var falls back to the
+  // boot-time value. (__env__ treats empty as absent, which would
+  // resurrect a boot-time dummy and answer 400 instead of 503.)
+  const webhookSecret = 'BC_STRIPE_WEBHOOK_SECRET' in process.env
+    ? (process.env.BC_STRIPE_WEBHOOK_SECRET || '')
+    : env.STRIPE_WEBHOOK_SECRET
   if (!webhookSecret) {
     logger.error('[stripe.webhook] STRIPE_WEBHOOK_SECRET is not configured; rejecting webhook event')
     res.status(503).send('Stripe webhook is not configured')

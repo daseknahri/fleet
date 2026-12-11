@@ -299,6 +299,12 @@
   min-height: 44px;
 }
 
+/* R15 (A2) — MUI dialogs portal to body level, outside the scopes
+   above: money-dialog Save/Cancel sat at ~36px. One global rule. */
+.MuiDialog-root .MuiButton-root {
+  min-height: 44px;
+}
+
 /* R14-P2-09 — the Payments overflow-menu trigger is the only way to reach
    CONFIRM_RESERVATION / RETRY_CONFIRMATION / MARK_NO_SHOW; a 34px
    IconButton is a mis-tap risk on the phone. 44x44, same bar as FE-01.

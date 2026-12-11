@@ -45,6 +45,8 @@ const CheckoutStatus = (
   // R13-CX-02 — converted receipt-split figures (base currency on
   // the wire, same conversion as the COST row).
   const [paid, setPaid] = useState(0)
+  const [rentPaid, setRentPaid] = useState(0)
+  const [cautionHeld, setCautionHeld] = useState(0)
   const [outstanding, setOutstanding] = useState(0)
   const [depositDue, setDepositDue] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -74,6 +76,8 @@ const CheckoutStatus = (
         const _depositHeld = Number(_booking.depositHeld || 0)
         const _refundableDeposit = Number((_booking as unknown as Record<string, unknown>).refundableDeposit || 0)
         setPaid(await PaymentService.convertPrice(_postedPayments + _depositHeld))
+        setRentPaid(await PaymentService.convertPrice(_postedPayments))
+        setCautionHeld(await PaymentService.convertPrice(_depositHeld))
         setOutstanding(await PaymentService.convertPrice(Number(_booking.outstandingBalance || 0)))
         setDepositDue(await PaymentService.convertPrice(Math.max(0, _refundableDeposit - _depositHeld)))
         // R2-A06 - invoice summary, only for a signed-in customer (a guest
@@ -202,11 +206,14 @@ const CheckoutStatus = (
                 <span className="status-detail-title">{checkoutStrings.COST}</span>
                 <div className="status-detail-value status-price">{bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}</div>
               </div>
-              {paidBase > 0 && (
-                <div className="status-detail">
-                  <span className="status-detail-title">{strings.ALREADY_PAID}</span>
-                  <div className="status-detail-value status-price">{bookcarsHelper.formatPrice(paid, commonStrings.CURRENCY, language)}</div>
-                </div>
+              {postedPayments > 0 && (
+                <div className="status-detail"><span className="status-detail-title">{strings.RENT_PAID}</span><div className="status-detail-value status-price">{bookcarsHelper.formatPrice(rentPaid, commonStrings.CURRENCY, language)}</div></div>
+              )}
+              {depositHeld > 0 && (
+                <div className="status-detail"><span className="status-detail-title">{strings.CAUTION_HELD}</span><div className="status-detail-value status-price">{bookcarsHelper.formatPrice(cautionHeld, commonStrings.CURRENCY, language)}</div></div>
+              )}
+              {booking.status === bookcarsTypes.BookingStatus.Pending && (
+                <div className="status-detail"><div className="status-detail-value">{strings.NEXT_PENDING}</div></div>
               )}
               {depositDueBase > 0 && (
                 <div className="status-detail">

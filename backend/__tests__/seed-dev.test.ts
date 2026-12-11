@@ -51,9 +51,11 @@ const runScript = (script: 'seed-dev' | 'clean-dev', nodeEnv = 'development'): P
       // R13 final gate: dummy non-placeholder provider keys so the
       // ROB-10 production guard does not fire before the script's own
       // NODE_ENV=development guard (test child only, never used).
+      // R15 production-secret validator also requires PayPal-shaped
+      // lengths (>= 40); dummy, distinct, never used.
       BC_STRIPE_SECRET_KEY: 'sk_test_r13wc_dummy',
-      BC_PAYPAL_CLIENT_ID: 'r13wc_dummy_client_id',
-      BC_PAYPAL_CLIENT_SECRET: 'r13wc_dummy_secret',
+      BC_PAYPAL_CLIENT_ID: 'r13wc-dummy-paypal-client-id-0123456789abcdef',
+      BC_PAYPAL_CLIENT_SECRET: 'r13wc-dummy-paypal-client-secret-fedcba9876543210',
     },
   })
   let output = ''

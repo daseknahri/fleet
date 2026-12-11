@@ -239,7 +239,7 @@ const EXAMPLES: Record<ImportEntity, Record<string, string>> = {
     from: '2026-12-01',
     to: '2026-12-04',
     price: '900',
-    status: 'reserved',
+    status: 'pending',
   },
   expenses: {
     date: '2026-12-01',
@@ -277,7 +277,7 @@ const NOTES: Record<ImportEntity, string[]> = {
     'Required columns: carPlate, clientEmail, from, to, price.',
     'carPlate and clientEmail are resolved within THIS agency only. An unknown plate or email is a row error; a client that belongs to another agency is reported as unknown and is never linked.',
     'from / to: YYYY-MM-DD (09:00 Africa/Casablanca), YYYY-MM-DD HH:mm (Africa/Casablanca wall-clock), a full ISO datetime, or an Excel date cell. price is the total rental price in MAD.',
-    'status: reserved | pending (default reserved). Payment statuses cannot be imported.',
+    'status: pending (default pending). The legacy value reserved is accepted and imported as pending. Payment statuses cannot be imported.',
     'Pickup and drop-off locations are the car\'s first location. Blocked clients and date conflicts are row errors — imports never apply an overlap exception. Maximum 1000 data rows per file.',
   ],
   expenses: [
@@ -1044,6 +1044,9 @@ interface BookingCandidate {
   status: bookcarsTypes.BookingStatus
 }
 
+// R15 (P2-8) — `reserved` in a sheet is a legacy alias: booking
+// create rejects Reserved, so it maps to Pending (the staff-create
+// status). Default is Pending too.
 const BOOKING_IMPORT_STATUSES = [bookcarsTypes.BookingStatus.Reserved, bookcarsTypes.BookingStatus.Pending] as const
 
 const validateBookings = async (
@@ -1088,11 +1091,11 @@ const validateBookings = async (
     } else if (price === undefined || Number.isNaN(price) || price < 0) {
       rowErrors.push({ row: row.row, field: 'price', message: `Invalid price: "${asText(v.price)}"` })
     }
-    let status: bookcarsTypes.BookingStatus = bookcarsTypes.BookingStatus.Reserved
+    let status: bookcarsTypes.BookingStatus = bookcarsTypes.BookingStatus.Pending
     const rawStatus = asText(v.status)
     if (rawStatus) {
       if ((BOOKING_IMPORT_STATUSES as readonly string[]).includes(rawStatus)) {
-        status = rawStatus as bookcarsTypes.BookingStatus
+        status = bookcarsTypes.BookingStatus.Pending
       } else {
         rowErrors.push({ row: row.row, field: 'status', message: `Invalid status for import: "${rawStatus}" (allowed: reserved, pending — payment statuses cannot be imported)` })
       }
@@ -1129,7 +1132,7 @@ const validateBookings = async (
       }
     }
 
-    if (rowErrors.length === 0 && car && driver && from && to && status === bookcarsTypes.BookingStatus.Reserved) {
+    if (rowErrors.length === 0 && car && driver && from && to) {
       // Read-only availability pre-check mirroring the reservation
       // helper's strict conflict definition: touching bookings do
       // not conflict (a pickup exactly at the previous return is a
@@ -1188,9 +1191,7 @@ const validateBookings = async (
       price: price as number,
       status,
     })
-    if (status === bookcarsTypes.BookingStatus.Reserved) {
-      inFileBookings.push({ carId, from: from as Date, to: to as Date, row: row.row })
-    }
+    inFileBookings.push({ carId, from: from as Date, to: to as Date, row: row.row })
   }
   return { candidates, errors }
 }

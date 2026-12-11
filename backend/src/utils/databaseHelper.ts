@@ -429,6 +429,13 @@ export interface MissingUniqueIndex {
   key: Record<string, unknown>
 }
 
+// R15 (FE C1) — last boot audit result, surfaced on /health.
+let missingUniqueIndexes: MissingUniqueIndex[] | null = null
+export const getMissingUniqueIndexes = (): MissingUniqueIndex[] | null => missingUniqueIndexes
+export const setMissingUniqueIndexes = (missing: MissingUniqueIndex[] | null) => {
+  missingUniqueIndexes = missing
+}
+
 export const auditUniqueIndexes = async (): Promise<MissingUniqueIndex[]> => {
   const missing: MissingUniqueIndex[] = []
   for (const model of models) {
@@ -531,10 +538,12 @@ export const initialize = async (createIndexes: boolean = true): Promise<boolean
     //
     try {
       const missingUnique = await auditUniqueIndexes()
+      setMissingUniqueIndexes(missingUnique)
       for (const miss of missingUnique) {
         logger.error(`[databaseHelper] MISSING UNIQUE INDEX: model ${miss.model} collection ${miss.collection} index ${miss.indexName} — declared unique index does not exist in the database`)
       }
     } catch (auditErr) {
+      setMissingUniqueIndexes(null)
       logger.error('[databaseHelper] Unique-index audit failed:', auditErr instanceof Error ? auditErr.message : auditErr)
     }
 

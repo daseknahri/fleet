@@ -379,8 +379,11 @@ describe('B NEW-B02 — the invoice list explains the held rent, payment by paym
       status: bookcarsTypes.InvoiceStatus.Issued, currency: 'MAD',
       subtotal: 200, taxAmount: 0, total: 200, payments: [],
     })
+    // R15-B14: one active invoice per (booking, supplier) — the
+    // payment is linked elsewhere, on another booking's invoice.
+    const otherBooking = await makeBooking({ status: bookcarsTypes.BookingStatus.Paid, price: 200 })
     await Invoice.create({
-      supplier: supplier._id, booking: booking._id, number: `GA-2026-W4B-2-${suffix}`,
+      supplier: supplier._id, booking: otherBooking._id, number: `GA-2026-W4B-2-${suffix}`,
       status: bookcarsTypes.InvoiceStatus.Draft, currency: 'MAD',
       subtotal: 200, taxAmount: 0, total: 200, payments: [elsewhere._id],
     })

@@ -18,7 +18,17 @@ import { notifyApprovalCreated } from '../utils/approvalProducer'
 import { createInAppNotification } from '../utils/reminderNotify'
 import * as mailHelper from '../utils/mailHelper'
 
-const scope = (req: Request) => req.user?.type === bookcarsTypes.UserType.Admin ? {} : { supplier: agencySupplierId(req) || '000000000000000000000000' }
+// R15 (P2-3) — an admin agency selector is honoured: with a
+// selector the scope is that agency only; without one (platform
+// route or single-resource call) admin scope stays platform-wide
+// and the resource access is audit-logged by the handler.
+const scope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
+  if (req.user?.type === bookcarsTypes.UserType.Admin) {
+    return selected ? { supplier: selected } : {}
+  }
+  return { supplier: selected || '000000000000000000000000' }
+}
 
 // Display-only enrichment: resolve requester/decider display names into
 // the payload. Approval rows store user ids, and not every viewer may open

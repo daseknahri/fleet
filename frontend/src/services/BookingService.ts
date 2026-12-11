@@ -69,7 +69,7 @@ export const getBooking = (id: string, sessionId?: string): Promise<bookcarsType
  * @param {string} email
  * @returns {Promise<{ bookingId: string, sessionId: string }>}
  */
-export const lookupGuest = (reference: string, email: string): Promise<{ bookingId: string, sessionId: string }> =>
+export const lookupGuest = (reference: string, email: string): Promise<{ bookingId: string, sessionId: string, guestToken?: string, guestAccessExpiresAt?: string, expiresAt?: string }> =>
   axiosInstance
     .post(
       '/api/guest-booking-lookup',
@@ -123,11 +123,11 @@ export const submitRating = (bookingId: string, data: { stars: number, comment?:
  * @param {string} id
  * @returns {Promise<number>}
  */
-export const cancel = (id: string): Promise<number> =>
+export const cancel = (id: string, guestToken?: string): Promise<number> =>
   axiosInstance
     .post(
       `/api/cancel-booking/${encodeURIComponent(id)}`,
-      null,
+      guestToken ? { guestToken } : null,
       { withCredentials: true }
     ).then((res) => res.status)
 

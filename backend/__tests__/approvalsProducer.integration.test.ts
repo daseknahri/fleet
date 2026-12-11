@@ -784,6 +784,18 @@ describe('R8-25 — deciding a charge via the approvals queue refreshes the book
       .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 1000, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `r825-fund-${label}-${suffix}` })
     expect(funded.status).toBe(201)
     ids.payments.push(funded.body._id)
+    // R15-B5: the snapshot-less fixture owes the car deposit (500)
+    // clamped to 1,500; record it so the Deposit downgrade landing
+    // is earned (R13-PAY-04: deposit-unpaid falls back to Pending).
+    const deposit = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      .send({
+        booking: booking._id.toString(), date: new Date().toISOString(), amount: 1500,
+        method: bookcarsTypes.RentalPaymentMethod.Cash,
+        purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+        idempotencyKey: `r825-deposit-${label}-${suffix}`,
+      })
+    expect(deposit.status).toBe(201)
+    ids.payments.push(deposit.body._id)
     const stored = await Booking.findById(booking._id).lean()
     expect(stored?.status).toBe(bookcarsTypes.BookingStatus.Paid)
     return booking

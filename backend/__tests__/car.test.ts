@@ -169,7 +169,7 @@ describe('POST /api/create-car', () => {
     expect(car.additionalDriver).toBe(payload.additionalDriver)
     expect(car.range).toBe(payload.range)
     expect(car.multimedia).toStrictEqual(payload.multimedia)
-    expect(car.rating).toBe(payload.rating)
+    expect(car.rating).toBeUndefined() // R15: rating is server-maintained, payload value ignored
     expect(car.blockOnPay).toBe(true)
     CAR1_ID = res.body._id
     await testHelper.deleteCarNotifications(CAR1_ID)
@@ -215,6 +215,9 @@ describe('POST /api/create-car', () => {
     expect(res.statusCode).toBe(200)
     expect(res.body._id).toBeDefined()
     CAR2_ID = res.body._id
+    // R15: rating aggregate is server-maintained; seed it directly
+    // (as recomputeCarRating would) for the rating-filter cases below.
+    await Car.updateOne({ _id: CAR2_ID }, { $set: { rating: 5, ratingCount: 3, trips: 3 } })
     expect(res.body.isDateBasedPrice).toBeTruthy()
     expect(res.body.dateBasedPrices.length).toBe(2)
     for (const dbp of res.body.dateBasedPrices) {
@@ -383,7 +386,7 @@ describe('PUT /api/update-car', () => {
     expect(car.additionalDriver).toBe(payload.additionalDriver)
     expect(car.range).toBe(payload.range)
     expect(car.multimedia).toStrictEqual(payload.multimedia)
-    expect(car.rating).toBe(payload.rating)
+    expect(car.rating).toBe(5) // R15: stored aggregate preserved, payload rating ignored
     expect(car.comingSoon).toBe(payload.comingSoon)
     expect(car.fullyBooked).toBe(payload.fullyBooked)
     expect(car.isDateBasedPrice).toBe(payload.isDateBasedPrice)

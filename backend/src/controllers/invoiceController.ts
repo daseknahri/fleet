@@ -9,7 +9,7 @@ import RentalPayment from '../models/RentalPayment'
 import Counter from '../models/Counter'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { linkPostedRentPaymentToInvoice, recomputeInvoicePayment } from '../utils/invoicePayment'
 import { APPROVAL_CURRENCY, approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { renderInvoicePdf } from '../utils/invoicePdf'
@@ -17,7 +17,17 @@ import { emailDriver } from '../utils/driverEmail'
 import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceCreation'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 
-const scope = (req: Request) => req.user?.type === bookcarsTypes.UserType.Admin ? {} : { supplier: agencySupplierId(req) || '000000000000000000000000' }
+// R15 (P2-3) — an admin agency selector is honoured: with a
+// selector the scope is that agency only; without one (platform
+// route or single-resource call) admin scope stays platform-wide
+// and the resource access is audit-logged by the handler.
+const scope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
+  if (req.user?.type === bookcarsTypes.UserType.Admin) {
+    return selected ? { supplier: selected } : {}
+  }
+  return { supplier: selected || '000000000000000000000000' }
+}
 // GH-29 - posted rent that exists for the contract but is NOT linked to
 // this invoice (above-threshold: the auto-link guard refused it and the
 // manual link is still pending). Computed, never stored: the link state
@@ -67,17 +77,29 @@ const heldRentDetailsFor = async (invoice: env.Invoice): Promise<bookcarsTypes.H
   if (rows.length === 0) {
     return []
   }
-  // Where did each payment go instead? Another invoice for the same
-  // booking may already hold it.
-  const siblings = await Invoice.find({ booking: invoice.booking, _id: { $ne: invoice._id } }).select('number payments status').lean()
+  // Where did each payment go instead? Another invoice may already
+  // hold it. R15-B14 made a second active invoice for the same
+  // (booking, supplier) impossible, so the lookup is by payment id
+  // across the supplier's invoices (same shape as the auto-link
+  // guard in invoicePayment.ts), not same-booking siblings only.
+  const siblings = await Invoice.find({
+    supplier: invoice.supplier,
+    _id: { $ne: invoice._id },
+    payments: { $in: rows.map((payment) => payment._id) },
+  }).select('number payments status').lean()
   const linkedElsewhere = new Map<string, string>()
   for (const sibling of siblings) {
     for (const paymentId of sibling.payments || []) {
       linkedElsewhere.set(paymentId.toString(), sibling.number || sibling._id.toString())
     }
   }
-  const hasIssued = siblings.some((sibling) => sibling.status === bookcarsTypes.InvoiceStatus.Issued)
-    || invoice.status === bookcarsTypes.InvoiceStatus.Issued
+  const hasIssued = invoice.status === bookcarsTypes.InvoiceStatus.Issued
+    || siblings.some((sibling) => sibling.status === bookcarsTypes.InvoiceStatus.Issued)
+    || !!(await Invoice.exists({
+      booking: invoice.booking,
+      _id: { $ne: invoice._id },
+      status: bookcarsTypes.InvoiceStatus.Issued,
+    }))
   // The auto-link guard (invoicePayment.ts) refuses when the invoice
   // total needs approval — that is the above-threshold reason.
   const thresholdBlocked = await invoiceTotalNeedsApproval(invoice)
@@ -187,6 +209,7 @@ export const create = async (req: Request, res: Response) => {
 export const issue = async (req: Request, res: Response) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice) {
  res.sendStatus(404); return 
 }
@@ -415,6 +438,7 @@ export const voidInvoice = async (req: Request, res: Response) => {
   try {
     const reason = String(req.body?.reason || '').trim()
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Issued || reason.length < 3 || reason.length > 1000) {
  res.status(400).send('Invalid invoice void'); return 
 }
@@ -451,6 +475,7 @@ export const voidDraftInvoice = async (req: Request, res: Response) => {
   try {
     const reason = String(req.body?.reason || '').trim()
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Draft || reason.length < 3 || reason.length > 1000) {
  res.status(400).send('Invalid draft invoice void'); return 
 }
@@ -468,6 +493,7 @@ export const voidDraftInvoice = async (req: Request, res: Response) => {
 export const recordPayment = async (req: Request, res: Response) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Issued) {
  res.status(404).send('Issued invoice not found'); return 
 }
@@ -566,6 +592,7 @@ export const recordPayment = async (req: Request, res: Response) => {
 export const unlinkPayment = async (req: Request, res: Response) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Issued) {
  res.status(404).send('Issued invoice not found'); return 
 }
@@ -609,6 +636,7 @@ export const unlinkPayment = async (req: Request, res: Response) => {
 export const recordDelivery = async (req: Request, res: Response) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Issued) {
  res.status(404).send('Issued invoice not found'); return 
 }
@@ -676,6 +704,7 @@ const sendInvoicePdf = async (res: Response, invoice: env.Invoice) => {
 export const getInvoicePdf = async (req: Request, res: Response) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice) {
       res.sendStatus(404); return
     }

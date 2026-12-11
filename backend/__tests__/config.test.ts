@@ -39,7 +39,7 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
     // Every var env.config.ts requires unconditionally (true). Without
     // these, a fresh import throws before reaching the var under test.
     const REQUIRED_ENV: Record<string, string> = {
-        BC_JWT_SECRET: 'test-jwt-secret',
+        BC_JWT_SECRET: 'test-jwt-secret-r13-0123456789abcdef',
         BC_SMTP_HOST: 'smtp.test.local',
         BC_SMTP_PORT: '587',
         BC_SMTP_USER: 'test-user',
@@ -60,7 +60,7 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
         BC_ADMIN_HOST: 'https://admin.test.local',
         BC_FRONTEND_HOST: 'https://test.local',
         BC_CONTACT_EMAIL: 'contact@test.local',
-        BC_COOKIE_SECRET: 'test-cookie-secret-r13',
+        BC_COOKIE_SECRET: 'test-cookie-secret-r13-0123456789abc',
         BC_ADMIN_EMAIL: 'admin@test.local',
     }
 
@@ -167,7 +167,7 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
 
     it('COOKIE_SECRET is exported from BC_COOKIE_SECRET when set (COOKIE)', async () => {
         const loaded = await loadOrThrow({})
-        expect(loaded.COOKIE_SECRET).toBe('test-cookie-secret-r13')
+        expect(loaded.COOKIE_SECRET).toBe('test-cookie-secret-r13-0123456789abc')
     })
 
     // R13-ROB-10 - provider keys left at their placeholder literals
@@ -181,7 +181,16 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
     })
 
     it('placeholder provider keys fail boot in production (ROB-10)', async () => {
-        const { loaded, failure } = await loadEnvConfigWith({ NODE_ENV: 'production' })
+        // Unset the runner's dummy-but-wellformed provider keys so the
+        // placeholder defaults are what production boot sees.
+        const { loaded, failure } = await loadEnvConfigWith({
+            NODE_ENV: 'production',
+            BC_STRIPE_SECRET_KEY: undefined,
+            BC_PAYPAL_CLIENT_ID: undefined,
+            BC_PAYPAL_CLIENT_SECRET: undefined,
+            BC_STRIPE_WEBHOOK_SECRET: undefined,
+            BC_RECAPTCHA_SECRET: undefined,
+        })
         expect(loaded).toBeUndefined()
         expect(failure).toBeInstanceOf(Error)
         expect((failure as Error).message).toMatch(/placeholder/)
@@ -191,12 +200,12 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
         const loaded = await loadOrThrow({
             NODE_ENV: 'production',
             BC_STRIPE_SECRET_KEY: 'sk_live_real_test_key',
-            BC_PAYPAL_CLIENT_ID: 'real-paypal-client-id',
-            BC_PAYPAL_CLIENT_SECRET: 'real-paypal-client-secret',
+            BC_PAYPAL_CLIENT_ID: 'real-paypal-client-id-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJ',
+            BC_PAYPAL_CLIENT_SECRET: 'real-paypal-client-secret-0123456789abcdefghijklmnopqrstuvwxyzABCDEF',
         })
         expect(loaded.STRIPE_SECRET_KEY).toBe('sk_live_real_test_key')
-        expect(loaded.PAYPAL_CLIENT_ID).toBe('real-paypal-client-id')
-        expect(loaded.PAYPAL_CLIENT_SECRET).toBe('real-paypal-client-secret')
+        expect(loaded.PAYPAL_CLIENT_ID).toBe('real-paypal-client-id-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJ')
+        expect(loaded.PAYPAL_CLIENT_SECRET).toBe('real-paypal-client-secret-0123456789abcdefghijklmnopqrstuvwxyzABCDEF')
     })
 
     // R13-ROB-10 - the required-error message closes its quote.

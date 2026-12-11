@@ -5,7 +5,7 @@ import Agent from '../models/Agent'
 import AgentSettlement from '../models/AgentSettlement'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import {
   getAgentFigures, getAgentKpis, fifoBookingRefs, isValidCommission, roundMoney,
 } from '../utils/agentCommission'
@@ -27,12 +27,16 @@ import {
  * confirmedAt are stamped server-side from the session.
  */
 
-const scope = (req: Request) => {
+// R15 (P2-3) — an admin agency selector is honoured: with a
+// selector the scope is that agency only; without one (platform
+// route or single-resource call) admin scope stays platform-wide
+// and the resource access is audit-logged by the handler.
+const scope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
-    const requested = typeof req.query.supplier === 'string' ? req.query.supplier : undefined
-    return requested && mongoose.isValidObjectId(requested) ? { supplier: requested } : {}
+    return selected ? { supplier: selected } : {}
   }
-  return { supplier: agencySupplierId(req) || '000000000000000000000000' }
+  return { supplier: selected || '000000000000000000000000' }
 }
 
 const supplierForWrite = (req: Request): string | undefined => {
@@ -126,9 +130,8 @@ export const list = async (req: Request, res: Response) => {
 
 export const kpis = async (req: Request, res: Response) => {
   try {
-    const supplierId = req.user?.type === bookcarsTypes.UserType.Admin
-      ? (typeof req.query.supplier === 'string' && mongoose.isValidObjectId(req.query.supplier) ? req.query.supplier : undefined)
-      : agencySupplierId(req)
+    const supplierId = agencySupplierId(req)
+      || (req.user?.type === bookcarsTypes.UserType.Admin && typeof req.query.supplier === 'string' && mongoose.isValidObjectId(req.query.supplier) ? req.query.supplier : undefined)
     res.json(await getAgentKpis(supplierId))
   } catch (err) {
     logger.error('[agent.kpis]', err); res.status(500).send(i18n.t('ERROR'))
@@ -140,6 +143,7 @@ export const getOne = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const agent = await Agent.findOne({ _id: req.params.id, ...scope(req) }).lean()
     if (!agent) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (agent.supplier as { _id?: unknown } | undefined)?._id?.toString() || agent.supplier?.toString(), 'agent:access')
     const figures = await getAgentFigures(agent.supplier, agent._id)
     const settlements = await AgentSettlement.find({ supplier: agent.supplier, agent: agent._id })
       .sort({ createdAt: -1 })
@@ -181,6 +185,7 @@ export const update = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const agent = await Agent.findOne({ _id: req.params.id, ...scope(req) })
     if (!agent) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (agent.supplier as { _id?: unknown } | undefined)?._id?.toString() || agent.supplier?.toString(), 'agent:access')
     const validated = validateAgentInput((req.body || {}) as Record<string, unknown>, true)
     if ('error' in validated) { res.status(400).send(validated.error); return }
     // Cross-field rule on partial updates: a percent commission above 100
@@ -202,7 +207,10 @@ export const update = async (req: Request, res: Response) => {
 export const remove = async (req: Request, res: Response) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
-    const deleted = await Agent.deleteOne({ _id: req.params.id, ...scope(req) })
+    const agent = await Agent.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier').lean()
+    if (!agent) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, agent.supplier?.toString(), 'agent:remove')
+    const deleted = await Agent.deleteOne({ _id: agent._id })
     if (!deleted.deletedCount) { res.sendStatus(404); return }
     res.sendStatus(200)
   } catch (err) {
@@ -215,6 +223,7 @@ export const settle = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const agent = await Agent.findOne({ _id: req.params.id, ...scope(req) }).lean()
     if (!agent) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (agent.supplier as { _id?: unknown } | undefined)?._id?.toString() || agent.supplier?.toString(), 'agent:access')
     const body = (req.body || {}) as Record<string, unknown>
     const amount = roundMoney(Number(body.amount))
     if (!Number.isFinite(amount) || amount <= 0) {

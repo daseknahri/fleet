@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
 import Booking from '../models/Booking'
@@ -6,7 +7,8 @@ import RentalPayment from '../models/RentalPayment'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
 import Car from '../models/Car'
-import { currencyExponent, toMinorUnits } from './paymentAmount'
+import { currencyExponent, formatProviderAmount, toMinorUnits } from './paymentAmount'
+import { clampDeposit } from './depositDefaults'
 import { toMad } from './approvalPolicy'
 import Invoice from '../models/Invoice'
 import ContractCharge from '../models/ContractCharge'
@@ -80,8 +82,20 @@ export interface PostRentalPaymentInput {
 }
 
 const bookingLocks = new Map<string, Promise<void>>()
+// R15-B9 — reentrancy tracking: a terminal path (staff cancel /
+// no-show) holds the per-booking lock across plan+reverse+save, and
+// the reversal/posting helpers it calls take the same lock. Without
+// reentrancy that deadlocks (the inner call queues behind the outer
+// holder, which waits for the inner call). AsyncLocalStorage marks
+// the bookings the current async context already holds; a nested
+// acquisition for a held booking runs directly.
+const heldBookingLocks = new AsyncLocalStorage<Set<string>>()
 
-const withBookingLock = async <T>(bookingId: string, fn: () => Promise<T>): Promise<T> => {
+export const withBookingLock = async <T>(bookingId: string, fn: () => Promise<T>): Promise<T> => {
+  const held = heldBookingLocks.getStore()
+  if (held?.has(bookingId)) {
+    return fn()
+  }
   const previous = bookingLocks.get(bookingId) || Promise.resolve()
   let release!: () => void
   const current = new Promise<void>((resolve) => {
@@ -91,7 +105,7 @@ const withBookingLock = async <T>(bookingId: string, fn: () => Promise<T>): Prom
   bookingLocks.set(bookingId, queued)
   await previous
   try {
-    return await fn()
+    return await heldBookingLocks.run(new Set([...(held || []), bookingId]), fn)
   } finally {
     release()
     if (bookingLocks.get(bookingId) === queued) {
@@ -177,7 +191,10 @@ const legacyDepositCap = async (
     carQuery.session(dbSession)
   }
   const car = await carQuery
-  return Number((car as { deposit?: number } | null)?.deposit || 0)
+  // R15-A1 — the [1,500-5,000] cap is a money invariant, not only a
+  // checkout rule: a snapshot-less booking on a car whose stored
+  // deposit is 50,000 must not collect 50,000 at the counter (0 stays 0).
+  return clampDeposit(Number((car as { deposit?: number } | null)?.deposit || 0))
 }
 
 // F6 / W3 P-7 — the per-purpose allowance a posting is validated
@@ -190,6 +207,14 @@ export const purposeCap = async (
 ): Promise<number> => {
   const { snapshotRentalTotal, snapshotDepositAmount, hasFinancialSnapshot } = snapshotAmounts(booking)
   if (purpose === bookcarsTypes.RentalPaymentPurpose.Deposit) {
+    // The collection cap mirrors the receivable's refundableDeposit
+    // (contractReceivable.ts) exactly, so the handover gate and the
+    // cap can never disagree: a quoted snapshot deposit is the
+    // contract figure, respected as-is — the clamp floor must not
+    // raise the cap above the quote and permit overcollection
+    // (quoted 500, paid 500, +0.01 is an overpayment). Only the
+    // snapshot-less fallback derives the due from the car, clamped
+    // into [1,500-5,000] (R15-B5), and that derived figure is the cap.
     return hasFinancialSnapshot ? snapshotDepositAmount : legacyDepositCap(booking, dbSession)
   }
   // Wave 2.4 — a Charge credit settles an approved charge with money
@@ -1366,14 +1391,60 @@ const isAlreadyRefundedError = (err: unknown): boolean => {
   return code === 'charge_already_refunded' || /already (been )?refunded/i.test(message)
 }
 
-// R11-N01 — partial provider refund (D2): `partialAmount` refunds only
-// that much of the charge/capture at the provider; omitted refunds the
-// remaining balance, as before.
-const refundProviderPayment = async (original: env.RentalPayment, partialAmount?: number): Promise<string> => {
+// R15-B2/B3 — the provider amount for reversing `reversalAmount`
+// (booking/base currency) of a leg: ALWAYS explicit, ALWAYS in the
+// charge/settled currency. A Full checkout posts rent + deposit legs
+// under ONE intent/capture, so omitting the amount refunded the
+// whole charge (rent + deposit) for a single-leg reversal, and
+// passing the base-currency figure sent MAD units as charge-currency
+// units. The settled leg prorates exactly (settledAmount x
+// reversal/leg); without a settled leg the stored fxRate converts
+// (foreign per 1 base: base x fxRate = foreign, the checkout
+// convention). A legacy leg with neither settled fields nor a rate
+// was charged in its own currency, so the amount stands as-is. A
+// rate with no settled currency cannot name the charge currency —
+// fail closed instead of refunding a wrong-currency figure.
+export const providerRefundAmountForLeg = (
+  original: { amount?: number, currency?: string, settledAmount?: number, settledCurrency?: string, fxRate?: number },
+  reversalAmount: number,
+): { amount: number, currency: string } => {
+  const legAmount = Number(original.amount || 0)
+  const settledCurrency = typeof original.settledCurrency === 'string' && original.settledCurrency.trim()
+    ? original.settledCurrency.trim().toUpperCase()
+    : undefined
+  const settledAmount = Number(original.settledAmount)
+  let amount: number
+  let currency: string
+  if (settledCurrency && Number.isFinite(settledAmount) && settledAmount > 0 && legAmount > 0) {
+    amount = settledAmount * reversalAmount / legAmount
+    currency = settledCurrency
+  } else if (settledCurrency && Number.isFinite(Number(original.fxRate)) && Number(original.fxRate) > 0) {
+    amount = reversalAmount * Number(original.fxRate)
+    currency = settledCurrency
+  } else if (Number.isFinite(Number(original.fxRate)) && Number(original.fxRate) > 0 && Number(original.fxRate) !== 1) {
+    throw new LedgerError('REFUND_FAILED', 'Provider payment carries an FX rate but no settled currency; refund it in the provider dashboard first')
+  } else {
+    amount = reversalAmount
+    currency = (original.currency || env.BASE_CURRENCY).toUpperCase()
+  }
+  const exponent = currencyExponent(currency)
+  const minor = Math.max(1, toMinorUnits(amount, currency))
+  return { amount: minor / (10 ** exponent), currency }
+}
+
+// R11-N01 — partial provider refund (D2): `reversalAmount` refunds
+// only that much of the leg at the provider. R15-B2 — a whole-leg
+// reversal passes the leg amount too: the provider amount is always
+// explicit (see providerRefundAmountForLeg), never the whole charge.
+// R15-B18 — the provider idempotency key is unique per reversal
+// (the reversal's own idempotencyKey), so a second partial reversal
+// of the same leg neither conflicts with nor replays the first.
+const refundProviderPayment = async (original: env.RentalPayment, reversalAmount: number, reversalIdempotencyKey: string): Promise<string> => {
   if (!original.providerReference) {
     throw new LedgerError('INVALID_REVERSAL', 'Provider payment has no provider reference; refund it in the provider dashboard first')
   }
-  const refundKey = `refund-reversal-${original._id.toString()}`
+  const refundKey = `refund-reversal-${reversalIdempotencyKey}`
+  const providerAmount = providerRefundAmountForLeg(original, reversalAmount)
   try {
     if (original.source === bookcarsTypes.RentalPaymentSource.Stripe) {
       const stripeAPI = (await import('../payment/stripe.js')).default
@@ -1381,8 +1452,8 @@ const refundProviderPayment = async (original: env.RentalPayment, partialAmount?
       // (charge fully refunded) is a successful refund, not a
       // REFUND_FAILED: the money is already back, and the ledger pair
       // must still annul. A PARTIAL refund falls through to the
-      // create below, which refunds the remainder (no amount =
-      // remaining balance). A throwing charge/intent read falls
+      // create below, which refunds this leg's explicit amount. A
+      // throwing charge/intent read falls
       // through too — the create's own already-refunded handling
       // covers it.
       try {
@@ -1393,8 +1464,7 @@ const refundProviderPayment = async (original: env.RentalPayment, partialAmount?
           const refunded = Number(charge?.amount_refunded || 0)
           const total = Number(charge?.amount || 0)
           // Full refund only: a partial refund falls through to the
-          // create below, which refunds the remainder (or the given
-          // partial amount, when one is passed).
+          // create below, which refunds this leg's explicit amount.
           if (charge?.refunded || (total > 0 && refunded >= total)) {
             return `already-refunded:${chargeId}`
           }
@@ -1404,9 +1474,7 @@ const refundProviderPayment = async (original: env.RentalPayment, partialAmount?
       }
       try {
         const refund = await stripeAPI.refunds.create(
-          partialAmount !== undefined
-            ? { payment_intent: original.providerReference, amount: toMinorUnits(partialAmount, original.currency || env.BASE_CURRENCY) }
-            : { payment_intent: original.providerReference },
+          { payment_intent: original.providerReference, amount: toMinorUnits(providerAmount.amount, providerAmount.currency) },
           { idempotencyKey: refundKey },
         )
         return refund.id
@@ -1422,8 +1490,8 @@ const refundProviderPayment = async (original: env.RentalPayment, partialAmount?
     const payments = order?.purchase_units?.[0]?.payments
     const captures = payments?.captures || []
     // R7-07 — a PARTIALLY_REFUNDED capture is refundable too: the
-    // call below refunds its remainder. Only a fully REFUNDED capture
-    // short-circuits as already-refunded.
+    // call below refunds this leg's explicit amount. Only a fully
+    // REFUNDED capture short-circuits as already-refunded.
     const capture = captures.find((c: { status?: string, id?: string }) => (c?.status === 'COMPLETED' || c?.status === 'PARTIALLY_REFUNDED') && c?.id)
     if (!capture) {
       const refundedCapture = captures.find((c: { status?: string, id?: string }) => c?.status === 'REFUNDED' && c?.id)
@@ -1433,14 +1501,12 @@ const refundProviderPayment = async (original: env.RentalPayment, partialAmount?
       throw new LedgerError('REFUND_FAILED', 'No completed PayPal capture found for this payment; refund it in the PayPal dashboard first')
     }
     try {
-      if (partialAmount !== undefined) {
-        // Partial reversal: the capture is refunded for the partial
-        // amount only; the remainder stays Posted on the leg.
-        await paypal.refundCapture(capture.id, refundKey, { value: partialAmount.toFixed(2), currency_code: original.currency || env.BASE_CURRENCY })
-      } else {
-        // Whole-leg reversal: the 2-arg call is the full-capture refund.
-        await paypal.refundCapture(capture.id, refundKey)
-      }
+      // R15-B2/B3 — always the explicit leg amount in the settled
+      // currency; the amount-less call refunded the whole capture.
+      await paypal.refundCapture(capture.id, refundKey, {
+        value: formatProviderAmount(providerAmount.amount, providerAmount.currency),
+        currency_code: providerAmount.currency,
+      })
     } catch (refundErr) {
       if (isAlreadyRefundedError(refundErr)) {
         return `already-refunded:${capture.id}`
@@ -1524,6 +1590,36 @@ return existing
     if (reversalBooking?.deletedAt) {
       throw new LedgerError('TRASHED', 'TRASHED: This booking is trashed and cannot be modified. Restore it first.')
     }
+    // R15-B3 — repair a legacy leg whose settledAmount was never
+    // shrunk by an earlier partial reversal (pre-fix partials shrank
+    // only `amount`): prorating the stale settled figure would
+    // over-refund at the provider. The stored rate names the
+    // expected remaining settled figure (amount x fxRate); a settled
+    // amount far above it is the unshrunk original, so the prior
+    // reversals' settled shares come off it first.
+    if (Number(original.settledAmount) > 0 && Number(original.fxRate) > 0) {
+      const expectedSettled = Number(original.amount) * Number(original.fxRate)
+      if (Number(original.settledAmount) > expectedSettled * 1.02 + 0.02) {
+        const priorQuery = RentalPayment.find({
+          reversedFrom: original._id,
+          direction: bookcarsTypes.RentalPaymentDirection.Debit,
+        }).select('settledAmount')
+        if (input.session) {
+          priorQuery.session(input.session)
+        }
+        const priorReversals = await priorQuery.lean()
+        const priorSettled = priorReversals.reduce((sum, row) => sum + Number(row.settledAmount || 0), 0)
+        if (priorSettled > 0) {
+          original.settledAmount = Math.max(0, Number((Number(original.settledAmount) - priorSettled).toFixed(2)))
+        }
+      }
+    }
+    const reversalSettledAmount = isPartialReversal && Number.isFinite(Number(original.settledAmount)) && Number(original.amount) > 0
+      ? normalizeLedgerAmount(
+        Number(original.settledAmount) * reversalAmount / Number(original.amount),
+        original.settledCurrency || original.currency || env.BASE_CURRENCY,
+      )
+      : original.settledAmount
     const reversalDate = input.date || new Date()
     // F1 / W3 P-5: reversing a Stripe/PayPal payment refunds the money at
     // the provider first. Without this the books net to zero while the
@@ -1540,7 +1636,7 @@ return existing
       refundedAt = reversalDate
     } else if (original.source === bookcarsTypes.RentalPaymentSource.Stripe
       || original.source === bookcarsTypes.RentalPaymentSource.PayPal) {
-      refundProviderReference = await refundProviderPayment(original, isPartialReversal ? reversalAmount : undefined)
+      refundProviderReference = await refundProviderPayment(original, reversalAmount, input.idempotencyKey)
       refundedAt = reversalDate
     }
     const reversal = new RentalPayment({
@@ -1571,9 +1667,7 @@ return existing
       // leg, so the pair stays reconcilable to provider settlement.
       // R11-N01 — a partial reversal settles only its share, prorated
       // from the original settled amount.
-      settledAmount: isPartialReversal && Number.isFinite(Number(original.settledAmount)) && Number(original.amount) > 0
-        ? Number((Number(original.settledAmount) * reversalAmount / Number(original.amount)).toFixed(2))
-        : original.settledAmount,
+      settledAmount: reversalSettledAmount,
       settledCurrency: original.settledCurrency,
       fxRate: original.fxRate,
       fxSource: original.fxSource,
@@ -1605,6 +1699,14 @@ return existing
       // the kept rent keeps counting as collected; the audit trail is
       // the reversal row (reversedFrom) plus this note.
       original.amount = Number((Number(original.amount) - reversalAmount).toFixed(2))
+      // R15-B3 — the settled leg shrinks with the base leg, so the
+      // next reversal prorates the REMAINING settled figure.
+      if (Number.isFinite(Number(original.settledAmount)) && Number.isFinite(Number(reversalSettledAmount))) {
+        original.settledAmount = Math.max(0, normalizeLedgerAmount(
+          Number(original.settledAmount) - Number(reversalSettledAmount),
+          original.settledCurrency || original.currency || env.BASE_CURRENCY,
+        ))
+      }
       original.note = `${original.note ? `${original.note} ` : ''}Partially reversed ${reversalAmount} ${original.currency} on ${reversalDate.toISOString()} — remainder kept on the booking.`
     } else {
       original.status = bookcarsTypes.RentalPaymentStatus.Reversed

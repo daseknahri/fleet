@@ -756,12 +756,32 @@ export const create = async (req: Request, res: Response) => {
     }
 
     // date based price
-    const { dateBasedPrices, ...carFields } = body
-    // F5b (W2-14): the gallery and the car documents are managed through
-    // their own endpoints only — a payload carrying them must not store
-    // forged entries (e.g. filenames pointing at arbitrary files).
-    delete (carFields as Record<string, unknown>).images
-    delete (carFields as Record<string, unknown>).documents
+    const { dateBasedPrices } = body
+    // R15 (car P3-5) — create allowlist. The old `...carFields`
+    // spread persisted caller-chosen _id, rating/ratingCount/trips
+    // (forged social proof), trash fields, bookingReservationVersion,
+    // lastKnownLocation and raw image/documents. Image is a temp
+    // reference handled below, never stored raw; rating aggregates
+    // are recomputed from real ratings only.
+    const carFieldNames = [
+      'name', 'make', 'model', 'year', 'odometerKm', 'minimumAge',
+      'available', 'fullyBooked', 'comingSoon', 'operationalStatus',
+      'type', 'dailyPrice', 'discountedDailyPrice', 'hourlyPrice',
+      'discountedHourlyPrice', 'biWeeklyPrice', 'discountedBiWeeklyPrice',
+      'weeklyPrice', 'discountedWeeklyPrice', 'monthlyPrice',
+      'discountedMonthlyPrice', 'seats', 'doors', 'aircon', 'gearbox',
+      'fuelPolicy', 'mileage', 'cancellation', 'amendments',
+      'theftProtection', 'collisionDamageWaiver', 'fullInsurance',
+      'additionalDriver', 'range', 'multimedia', 'co2',
+      'tankCapacityLitres', 'isDateBasedPrice', 'blockOnPay',
+      'insuranceProvider', 'insurancePolicyNumber',
+    ] as const
+    const carFields: Record<string, unknown> = {}
+    for (const field of carFieldNames) {
+      if ((body as unknown as Record<string, unknown>)[field] !== undefined) {
+        carFields[field] = (body as unknown as Record<string, unknown>)[field]
+      }
+    }
     if (body.isDateBasedPrice) {
       for (const dateBasePrice of validDateBasedPrices(dateBasedPrices)) {
         const dbp = new DateBasedPrice(dateBasePrice)
@@ -805,7 +825,7 @@ export const create = async (req: Request, res: Response) => {
       // behind either — deleteCreatedCarAndRows removes the car AND any
       // rows saved for it (same in the four branches below).
       await deleteCreatedCarAndRows(car._id)
-      logger.warn(`[car.create] Directory traversal attempt (image): ${body.image}`)
+      logger.warn('[car.create] Directory traversal attempt (image)')
       throw new Error('Invalid image filename')
     }
 
@@ -817,7 +837,7 @@ export const create = async (req: Request, res: Response) => {
     // 2. Ensure source stays inside temp directory
     if (!sourcePath.startsWith(tempDir + path.sep)) {
       await deleteCreatedCarAndRows(car._id)
-      logger.warn(`[car.create] Source path escape attempt: ${sourcePath}`)
+      logger.warn('[car.create] Source path escape attempt')
       throw new Error('Invalid image path')
     }
 
@@ -836,7 +856,7 @@ export const create = async (req: Request, res: Response) => {
       // 4. Ensure destination stays inside cars directory
       if (!newPath.startsWith(carsDir + path.sep)) {
         await deleteCreatedCarAndRows(car._id)
-        logger.warn(`[car.create] Destination path escape attempt: ${newPath}`)
+        logger.warn('[car.create] Destination path escape attempt')
         throw new Error('Invalid image destination')
       }
 
@@ -933,7 +953,7 @@ ${i18n.t('REGARDS')}<br>
       res.status(409).send(`PLATE_IN_USE: Another live car of this agency already uses license plate ${plate}.`)
       return
     }
-    logger.error(`[car.create] ${i18n.t('ERROR')}`, { body, err })
+    logger.error(`[car.create] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -1091,7 +1111,6 @@ export const update = async (req: Request, res: Response) => {
         additionalDriver,
         range,
         multimedia,
-        rating,
         co2,
         tankCapacityLitres,
         financing,
@@ -1282,7 +1301,8 @@ export const update = async (req: Request, res: Response) => {
       car.additionalDriver = additionalDriver
       car.range = range
       car.multimedia = multimedia
-      car.rating = rating
+      // R15 — rating/ratingCount/trips are server-maintained
+      // aggregates; an echoed payload value is ignored.
       car.co2 = co2
       if (tankCapacityLitres !== undefined) {
         // Assign the raw value and let the schema's min: 0 validation

@@ -182,21 +182,32 @@ export const createInvoiceForBooking = async (
     throw new InvoiceCreationError('INVALID_TAX', 'Invalid tax amount')
   }
 
-  const invoice = await Invoice.create({
-    supplier: supplierId,
-    booking: booking._id,
-    status: bookcarsTypes.InvoiceStatus.Draft,
-    currency,
-    subtotal,
-    taxAmount,
-    taxRate,
-    // F7 / W3 B-3 — the override is recorded on the invoice (visible
-    // on the record and, later, on the PDF) rather than silently
-    // blending into a computed tax.
-    taxOverride: hasExplicitTax,
-    total: (toMinorUnits(subtotal, currency) + toMinorUnits(taxAmount, currency)) / (10 ** exponent),
-  })
-  return invoice
+  try {
+    const invoice = await Invoice.create({
+      supplier: supplierId,
+      booking: booking._id,
+      status: bookcarsTypes.InvoiceStatus.Draft,
+      currency,
+      subtotal,
+      taxAmount,
+      taxRate,
+      // F7 / W3 B-3 — the override is recorded on the invoice (visible
+      // on the record and, later, on the PDF) rather than silently
+      // blending into a computed tax.
+      taxOverride: hasExplicitTax,
+      total: (toMinorUnits(subtotal, currency) + toMinorUnits(taxAmount, currency)) / (10 ** exponent),
+    })
+    return invoice
+  } catch (err) {
+    // R15-B14 — the partial unique index is the race guard behind
+    // the find-then-create check above: a concurrent winner's
+    // active invoice surfaces as the same ACTIVE_INVOICE_EXISTS
+    // contract, never a raw E11000.
+    if (typeof err === 'object' && err !== null && (err as { code?: number }).code === 11000) {
+      throw new InvoiceCreationError('ACTIVE_INVOICE_EXISTS', 'An active invoice already exists for this contract')
+    }
+    throw err
+  }
 }
 
 /**

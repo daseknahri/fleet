@@ -14,7 +14,7 @@ import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceC
 import { renderInvoicePdf } from '../utils/invoicePdf'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 
 /**
  * GA-PAR-05 — Quotes (devis) controller (Option B: separate Quote model).
@@ -35,7 +35,17 @@ import { agencySupplierId } from '../utils/agencyAuthorization'
  * one-active 409, never a 500 or a duplicate.
  */
 
-const scope = (req: Request) => (req.user?.type === bookcarsTypes.UserType.Admin ? {} : { supplier: agencySupplierId(req) || '000000000000000000000000' })
+// R15 (P2-3) — an admin agency selector is honoured: with a
+// selector the scope is that agency only; without one (platform
+// route or single-resource call) admin scope stays platform-wide
+// and the resource access is audit-logged by the handler.
+const scope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
+  if (req.user?.type === bookcarsTypes.UserType.Admin) {
+    return selected ? { supplier: selected } : {}
+  }
+  return { supplier: selected || '000000000000000000000000' }
+}
 
 const populate = [
   { path: 'booking', populate: [{ path: 'driver', select: 'fullName email phone' }, { path: 'car', select: 'name licensePlate' }] },
@@ -196,6 +206,7 @@ export const getOne = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const quote = await Quote.findOne({ _id: req.params.id, ...scope(req) }).populate(populate)
     if (!quote) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (quote.supplier as { _id?: unknown } | undefined)?._id?.toString() || quote.supplier?.toString(), 'quote:access')
     res.json(quote)
   } catch (err) {
     logger.error('[quote.getOne]', err); res.status(500).send(i18n.t('ERROR'))
@@ -253,6 +264,7 @@ export const update = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const quote = await Quote.findOne({ _id: req.params.id, ...scope(req) })
     if (!quote) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (quote.supplier as { _id?: unknown } | undefined)?._id?.toString() || quote.supplier?.toString(), 'quote:access')
     if (quote.status !== bookcarsTypes.QuoteStatus.Draft) {
       res.status(409).send('Only draft quotes can be edited'); return
     }
@@ -305,6 +317,7 @@ export const transition = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const quote = await Quote.findOne({ _id: req.params.id, ...scope(req) })
     if (!quote) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (quote.supplier as { _id?: unknown } | undefined)?._id?.toString() || quote.supplier?.toString(), 'quote:access')
     const target = String(req.body?.status || '')
     const allowed = TRANSITIONS[quote.status] || []
     if (!allowed.includes(target)) {
@@ -324,6 +337,7 @@ export const convert = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const quote = await Quote.findOne({ _id: req.params.id, ...scope(req) })
     if (!quote) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (quote.supplier as { _id?: unknown } | undefined)?._id?.toString() || quote.supplier?.toString(), 'quote:access')
 
     // Idempotent: a converted quote returns its existing invoice.
     if (quote.status === bookcarsTypes.QuoteStatus.Converted && quote.convertedInvoice) {
@@ -380,6 +394,7 @@ export const getQuotePdf = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const quote = await Quote.findOne({ _id: req.params.id, ...scope(req) })
     if (!quote) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (quote.supplier as { _id?: unknown } | undefined)?._id?.toString() || quote.supplier?.toString(), 'quote:access')
     const [supplier, booking, client, car] = await Promise.all([
       User.findById(quote.supplier)
         .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city')

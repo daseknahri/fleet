@@ -21,12 +21,19 @@ import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthori
  * while any expense or schedule references the category - deactivate
  * it instead.
  */
+// R15 (P2-3) — an admin agency selector is honoured: with a
+// selector the scope is that agency only; without one (platform
+// route or single-resource call) admin scope stays platform-wide
+// and the resource access is audit-logged by the handler.
 const getScope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
-    return {}
+    return selected ? { supplier: selected } : {}
   }
-  return { supplier: agencySupplierId(req) || '000000000000000000000000' }
+  return { supplier: selected || '000000000000000000000000' }
 }
+// Maintenance categories list is platform-wide by design when no
+// selector is named (allowPlatformAdminAll; middleware logs it).
 
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/
 

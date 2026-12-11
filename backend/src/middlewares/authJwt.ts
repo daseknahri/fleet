@@ -55,7 +55,16 @@ const verifyToken = async (req: Request, res: Response, next: NextFunction) => {
     // 3. Fetch the user and attach to the request object
     const user = await User.findById(sessionData.id)
 
-    if (!user || user.blacklisted) {
+    // R15 — uniform account-state wall for every role: a trashed,
+    // explicitly deactivated (deactivatedAt) or
+    // must-change-password account's live JWT dies here, not just
+    // at next sign-in. `active === false` alone only walls Staff
+    // (as before): User.active defaults false, so legacy
+    // customer/supplier/admin rows carry it without ever having
+    // been deactivated and must not be locked out.
+    if (!user || user.blacklisted || user.deletedAt || user.deactivatedAt
+      || (user.type === bookcarsTypes.UserType.Staff && user.active === false)
+      || (user as { mustChangePassword?: boolean }).mustChangePassword) {
       res.status(401).send({ message: 'Unauthorized!' })
       return
     }
@@ -76,10 +85,7 @@ const verifyToken = async (req: Request, res: Response, next: NextFunction) => {
     }
 
     if (user.type === bookcarsTypes.UserType.Staff) {
-      if (user.active === false) {
-        res.status(403).send({ message: 'Staff account is inactive' })
-        return
-      }
+      // inactive/deactivated staff already refused by the wall above
       const memberships = await AgencyMembership.find({
         user: user._id,
         status: bookcarsTypes.AgencyMembershipStatus.Active,
@@ -138,6 +144,10 @@ const verifyTokenOptional = async (req: Request, res: Response, next: NextFuncti
       if (
         user
         && !user.blacklisted
+        && !user.deletedAt
+        && !user.deactivatedAt
+        && !(user.type === bookcarsTypes.UserType.Staff && user.active === false)
+        && !(user as { mustChangePassword?: boolean }).mustChangePassword
         && (sessionData.tv ?? 0) === (user.tokenVersion ?? 0)
         && !(sessionData.sid && await RevokedSession.exists({ sid: sessionData.sid }))
       ) {

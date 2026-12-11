@@ -9,6 +9,8 @@ import { currencyExponent, toMinorUnits } from './paymentAmount'
 import * as logger from './logger'
 import { resolveVatRatePercent, vatAmountMinor } from './fiscal'
 import { postedStatusOr } from './postedStatus'
+import Car from '../models/Car'
+import { clampDeposit } from './depositDefaults'
 
 export interface ContractReceivable {
   currency: string
@@ -99,7 +101,7 @@ export const isOverdue = (outstandingBalance: number, dueAt: Date | undefined, n
   outstandingBalance > 0 && !!dueAt && dueAt.getTime() <= now.getTime()
 
 export const getContractReceivable = async (
-  booking: Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'> & { supplier?: env.Booking['supplier'], status?: bookcarsTypes.BookingStatus | string },
+  booking: Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'> & { supplier?: env.Booking['supplier'], status?: bookcarsTypes.BookingStatus | string, car?: env.Booking['car'] },
   completionAt?: Date,
   // R8-32 — the `now` the due date is resolved against. Callers that
   // run a pass over a fixed instant (autoReminders) pass it, so a
@@ -113,7 +115,35 @@ export const getContractReceivable = async (
   const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
   const exponent = currencyExponent(currency)
   const rentalTotal = Number(booking.financialSnapshot?.rentalTotal || booking.price || 0)
-  const refundableDeposit = Number(booking.financialSnapshot?.depositAmount || 0)
+  // R15-B5/A1 — a snapshot-less (staff-created) booking carries no
+  // depositAmount, so the handover/complete gates read 0 >= 0 and
+  // the car left with no deposit held. Fall back to the car's
+  // deposit (clamped to the [1,500-5,000] cap, 0 stays 0), the same
+  // source legacyDepositCap uses for the collection cap. A real
+  // snapshot (numeric rental total or deposit) governs as before —
+  // a snapshot deposit of 0 is deposit-free, never overridden by
+  // the car. Callers that did not select `car` are threaded by
+  // loading it here, only on the snapshot-less path.
+  const snapshotRentalTotal = Number(booking.financialSnapshot?.rentalTotal || 0)
+  const snapshotDepositAmount = Number(booking.financialSnapshot?.depositAmount || 0)
+  const hasFinancialSnapshot = snapshotRentalTotal > 0 || snapshotDepositAmount > 0
+  // A quoted snapshot deposit is the contract figure and is
+  // respected as-is (the clamp governs quote creation and the
+  // ledger collection cap, not a deposit already quoted).
+  let refundableDeposit = snapshotDepositAmount
+  if (!hasFinancialSnapshot) {
+    let carId = booking.car
+    if (!carId) {
+      const stored = await Booking.findById(booking._id).select('car').lean()
+      carId = stored?.car
+    }
+    if (carId) {
+      const car = await Car.findById(carId).select('deposit').lean()
+      refundableDeposit = clampDeposit(Number(car?.deposit || 0))
+    } else {
+      refundableDeposit = 0
+    }
+  }
   // Wave 2 remainder — 2.7 (Q11 = HT): the rent the customer owes is
   // the HT rental total PLUS the supplier's VAT when VAT is on. A
   // booking without a supplier (legacy callers that select without

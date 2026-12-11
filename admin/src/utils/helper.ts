@@ -4,6 +4,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/cars'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
 import env from '@/config/env.config'
 import * as UserService from '@/services/UserService'
 
@@ -33,6 +34,10 @@ export const info = (message: string) => {
 export const getErrorMessage = (err: unknown, fallback = commonStrings.GENERIC_ERROR): string => {
   if (!err || typeof err !== 'object') {
     return fallback
+  }
+  const code = (err as { code?: string }).code
+  if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
+    return feedbackStrings.TIMEOUT_CHECK
   }
   const response = (err as { response?: { data?: unknown } }).response
   const data = response?.data

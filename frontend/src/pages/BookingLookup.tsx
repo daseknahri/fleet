@@ -41,8 +41,9 @@ const BookingLookup = () => {
   const onSubmit = async ({ reference, email }: FormFields) => {
     try {
       setNotFound(false)
-      const { bookingId, sessionId } = await BookingService.lookupGuest(reference, email)
-      navigate(`/booking?b=${bookingId}&session=${sessionId}`)
+      const result = await BookingService.lookupGuest(reference, email)
+      const expires = result.guestAccessExpiresAt || result.expiresAt
+      navigate(`/booking?b=${result.bookingId}&session=${encodeURIComponent(result.guestToken || result.sessionId)}${expires ? `&exp=${encodeURIComponent(expires)}` : ''}`)
     } catch (err) {
       if ((err as any)?.response?.status === 404) {
         setNotFound(true)

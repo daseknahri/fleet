@@ -471,15 +471,31 @@ export const createMovement = async (req: Request, res: Response) => {
     const source = req.body?.source || bookcarsTypes.CashMovementSource.Manual
     const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : undefined
     const reference = String(req.body?.reference || '').trim()
-    const note = String(req.body?.note || '').trim()
+    const reason = String(req.body?.reason || '').trim()
+    const note = String(req.body?.note || '').trim() || reason
+    // R15-B13 — system sources are created by the ledger/transfer
+    // paths with a linked record; a manual create claiming one
+    // fakes that linkage. A manual Out needs a reason (note/reason,
+    // 3-1000 chars): money leaving the drawer is never unexplained.
+    const systemSources: string[] = [
+      bookcarsTypes.CashMovementSource.RentalPayment,
+      bookcarsTypes.CashMovementSource.ExpensePayment,
+      bookcarsTypes.CashMovementSource.Transfer,
+    ]
     if (Number.isNaN(date.getTime()) || !Number.isFinite(amount) || amount <= 0
       || !Object.values(bookcarsTypes.CashMovementDirection).includes(direction)
       || !Object.values(bookcarsTypes.CashMovementSource).includes(source)
+      || systemSources.includes(source)
       || reference.length > 160 || note.length > 1000
+      || (direction === bookcarsTypes.CashMovementDirection.Out && note.length < 3)
       // F6 / W3 C-2 — a movement is dated inside the session it belongs
       // to: never before the session opened.
       || date.getTime() < new Date(session.openedAt).getTime()) {
-      res.status(400).send('Invalid cash movement'); return
+      res.status(400).send(direction === bookcarsTypes.CashMovementDirection.Out && note.length < 3
+        ? 'CASH_MOVEMENT_REASON: A manual cash-out movement requires a reason (note, 3 to 1000 characters).'
+        : systemSources.includes(source)
+          ? 'CASH_MOVEMENT_SOURCE: System movement sources cannot be created manually.'
+          : 'Invalid cash movement'); return
     }
     if (idempotencyKey) {
       const existing = await CashMovement.findOne({ idempotencyKey, supplier: supplierId, session: session._id })
@@ -498,7 +514,12 @@ export const createMovement = async (req: Request, res: Response) => {
     }
     // Owner decision 1.5: counter-agent entries are recorded pending and
     // do not count toward the session balance until confirmed.
-    const pendingEntry = req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent
+    // R15-B13 — a manual Out at/above the 10,000 MAD threshold is
+    // approval-gated like a manual debit: recorded pending, queue
+    // request opened below, confirmable only once approved.
+    const approvalGatedOut = direction === bookcarsTypes.CashMovementDirection.Out
+      && approvalRequiredFor(amount, session.currency)
+    const pendingEntry = req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent || approvalGatedOut
     // F6 / W3 C-2 — a manual Out must never drive the expected balance
     // negative: close() cannot store a negative expected balance (schema
     // min 0), so an unchecked Out bricks the session — closable only by
@@ -532,6 +553,21 @@ export const createMovement = async (req: Request, res: Response) => {
         actor: user._id,
       })
     })
+    if (approvalGatedOut) {
+      try {
+        await produceApprovalRequest({
+          supplier: supplierId,
+          subjectType: 'cash-movement',
+          subject: movement._id.toString(),
+          amount,
+          currency: session.currency,
+          requestedBy: user._id,
+          reason: `Manual cash-out of ${amount} ${session.currency}: ${note}`,
+        })
+      } catch (producerErr) {
+        logger.error('[cash.createMovement] approval producer failed', producerErr)
+      }
+    }
     res.status(201).json(movement)
   } catch (err) {
     // F6 / W3 C-2 — the balance refusal is a conflict with a named
@@ -621,6 +657,25 @@ export const confirmMovement = async (req: Request, res: Response) => {
       const fresh = await CashMovement.findOne({ _id: movement._id, session: req.params.sessionId, supplier: supplierId })
       if (!fresh || fresh.status !== 'pending') {
         throw new Error('Only a pending cash entry can be confirmed')
+      }
+      // R15-B13 — an Out at/above the threshold confirms only with
+      // an Approved gate covering it (the cash-movement request
+      // createMovement opens; a cash-session-close approval covering
+      // the same amount also counts — it is the same second-person
+      // decision for a carried post-close entry).
+      if (fresh.direction === bookcarsTypes.CashMovementDirection.Out
+        && approvalRequiredFor(fresh.amount, fresh.currency)) {
+        const movementGate = await findLatestApproval(supplierId, 'cash-movement', fresh._id.toString())
+        const closeGate = await findLatestApproval(supplierId, 'cash-session-close', req.params.sessionId)
+        const gateOk = [movementGate, closeGate].some((gate) => !!gate
+          && gate.status === bookcarsTypes.ApprovalDecision.Approved
+          && (gate.amount || 0) >= fresh.amount)
+        if (!gateOk) {
+          const pendingGate = [movementGate, closeGate].some((gate) => gate?.status === bookcarsTypes.ApprovalDecision.Pending)
+          throw new Error(pendingGate
+            ? `CASH_MOVEMENT_APPROVAL_PENDING: A cash-out of ${fresh.amount} ${fresh.currency} needs approval by the agency manager/owner first; the approval request is still pending.`
+            : `CASH_MOVEMENT_APPROVAL_REQUIRED: A cash-out of ${fresh.amount} ${fresh.currency} needs approval by the agency manager/owner first (discrepancy gate); an approval request must be approved in /approbations.`)
+        }
       }
       if (fresh.direction === bookcarsTypes.CashMovementDirection.Out) {
         const session = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId })
@@ -741,6 +796,10 @@ export const confirmMovement = async (req: Request, res: Response) => {
       return
     }
     if (err instanceof Error && err.message === 'Only a pending cash entry can be confirmed') {
+      res.status(409).send(err.message)
+      return
+    }
+    if (err instanceof Error && err.message.startsWith('CASH_MOVEMENT_APPROVAL_')) {
       res.status(409).send(err.message)
       return
     }

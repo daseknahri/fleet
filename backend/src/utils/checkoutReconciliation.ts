@@ -405,6 +405,11 @@ export const reconcileStripeIntent = async (
   const stripeAPI = (await import('../payment/stripe.js')).default
   const metadataBookingId = intent.metadata?.bookingId
   let booking = await Booking.findOne({ paymentIntentId: intent.id })
+  if (!booking) {
+    // R15-B1 — a pay-balance intent is stored on the booking under
+    // payBalancePaymentIntentId, never paymentIntentId.
+    booking = await Booking.findOne({ payBalancePaymentIntentId: intent.id })
+  }
   if (!booking && mongoose.isValidObjectId(metadataBookingId)) {
     booking = await Booking.findById(metadataBookingId)
   }
@@ -439,6 +444,36 @@ export const reconcileStripeIntent = async (
   }
 
   const bookingId = booking._id.toString()
+  // R15-B1 — a pay-balance intent (metadata kind, or the booking's
+  // stored pay-balance intent) is NOT a checkout intent: it posts
+  // through the shared pay-balance settlement, never the checkout
+  // finalise/refund path (which compared it to the snapshot
+  // amountDueNow and refunded it as a mismatch). This runs before
+  // the paid-status early return: a balance settled at the counter
+  // meanwhile reads Paid, and the succeeded intent must still be
+  // refunded by the settlement, not silently kept.
+  if (intent.metadata?.kind === 'pay-balance' || booking.payBalancePaymentIntentId === intent.id) {
+    if (intent.status !== 'succeeded') {
+      return { outcome: 'not-paid', bookingId, detail: `Payment intent ${intent.id} is ${intent.status}` }
+    }
+    const settled = await bookingController.reconcilePayBalanceIntent(bookingId, intent.id)
+    if (settled.kind === 'posted') {
+      return { outcome: 'finalized', bookingId, detail: 'Pay-balance payment posted by reconciliation' }
+    }
+    if (settled.kind === 'already-posted') {
+      return { outcome: 'already-finalized', bookingId }
+    }
+    if (settled.kind === 'held') {
+      return { outcome: 'held', bookingId, detail: settled.message }
+    }
+    if (settled.kind === 'refunded') {
+      return { outcome: 'refunded', bookingId, detail: settled.message }
+    }
+    if (settled.kind === 'refund-failed') {
+      return { outcome: 'refund-failed', bookingId, detail: settled.message }
+    }
+    return { outcome: 'not-paid', bookingId, detail: settled.message }
+  }
   // R6-06 — only a paid status is already-finalised (see isPaidStatus).
   if (isPaidStatus(booking.status)) {
     return { outcome: 'already-finalized', bookingId }

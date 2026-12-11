@@ -19,6 +19,7 @@ import { detectFileType } from '../utils/fileContent'
 import { notifyClientSignedOnline } from '../utils/reminderNotify'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { resolveLocationTranslation } from '../utils/locationHelper'
+import { unlinkStoredFile } from '../utils/storedFile'
 
 /**
  * GA-PAR-12 — online client signing.
@@ -479,7 +480,7 @@ export const signBooking = async (req: Request, res: Response) => {
       void notifyClientSignedOnline(booking._id.toString())
     }
     if (result.modifiedCount !== 1) {
-      await fs.unlink(path.resolve(env.CDN_CONTRACTS, storedFile)).catch(() => undefined)
+      await unlinkStoredFile(env.CDN_CONTRACTS, storedFile).catch(() => undefined)
       storedFile = undefined
       genericInvalid(req, res, 'consume-race')
       return
@@ -489,7 +490,7 @@ export const signBooking = async (req: Request, res: Response) => {
   } catch (err) {
     logger.error('[signing.signBooking]', err)
     if (storedFile) {
-      await fs.unlink(path.resolve(env.CDN_CONTRACTS, storedFile)).catch(() => undefined)
+      await unlinkStoredFile(env.CDN_CONTRACTS, storedFile).catch(() => undefined)
     }
     if (!res.headersSent) {
       hardenPublicResponse(res)

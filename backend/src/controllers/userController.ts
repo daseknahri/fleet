@@ -38,6 +38,8 @@ import RentalPayment from '../models/RentalPayment'
 import { findSupplierPurgeBlocker } from './supplierController'
 import { isSeedSupplier } from '../utils/seedGuard'
 import { supportsTransactions } from '../utils/ledger'
+import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
+import { issueAccountToken, peekAccountToken, consumeAccountToken, revokeAccountTokens, hashAccountToken } from '../utils/accountToken'
 
 /**
  * Get status message as HTML.
@@ -52,6 +54,24 @@ const getStatusMessage = (lang: string, msg: string) => (
 
 const isDuplicateEmailError = (err: unknown) =>
   typeof err === 'object' && err !== null && 'code' in err && err.code === 11000
+
+/**
+ * R15 — mass-assignment allowlist picker. User documents are built
+ * ONLY from the fields named here per path; everything else in the
+ * payload (`_id`, `supplier` on signup, verification/consent/
+ * document status, token/trash/lockout fields, `customerId`,
+ * fiscal identity on a customer, raw stored filenames, ...) is
+ * dropped and server-set or defaulted instead.
+ */
+const pickUserFields = (body: Record<string, unknown>, fields: string[]): Record<string, unknown> => {
+  const out: Record<string, unknown> = {}
+  for (const field of fields) {
+    if (body[field] !== undefined) {
+      out[field] = body[field]
+    }
+  }
+  return out
+}
 
 // R13-SEC-03 — per-account sign-in throttling: 5 failed password
 // attempts lock the account for 15 minutes. Chosen defaults, not a
@@ -129,13 +149,20 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
   //
   let user: env.User
   try {
-    body.email = helper.trim(body.email, ' ')
-    body.active = true
-    body.verified = false
-    body.blacklisted = false
-    body.type = userType
-    ;(body as { signupOrigin?: string }).signupOrigin = 'self'
-
+    // R15 (auth P1 promotion) — strict signup allowlist. The old
+    // `new User(body)` persisted caller-chosen `_id`, `supplier`
+    // (inject into any agency's client list), forged verified
+    // clientDocuments, consent, identity numbers, fiscal/RIB,
+    // customerId, tokenVersion, trash/expireAt and raw
+    // avatar/license/contracts filenames (the unlink-traversal
+    // chain). Only the profile fields below are caller-set; the
+    // avatar is a temp-file reference handled after save and is
+    // never stored raw.
+    const email = typeof body.email === 'string' ? helper.trim(body.email, ' ').toLowerCase() : body.email
+    if (body.avatar && (typeof body.avatar !== 'string' || path.basename(body.avatar) !== body.avatar || body.avatar.includes('\\'))) {
+      res.status(400).send('Invalid avatar filename')
+      return
+    }
     const { password } = body
     // R10-NEW-09 — server-side minimum password length (the UI
     // form enforces 6 chars, but the API accepted any length,
@@ -145,9 +172,19 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
       return
     }
     const passwordHash = await authHelper.hashPassword(password)
-    body.password = passwordHash
 
-    user = new User(body)
+    user = new User({
+      ...pickUserFields(body as unknown as Record<string, unknown>, [
+        'fullName', 'phone', 'language', 'birthDate',
+      ]),
+      email,
+      password: passwordHash,
+      active: true,
+      verified: false,
+      blacklisted: false,
+      type: userType,
+      signupOrigin: 'self',
+    })
     await user.save()
 
     // avatar
@@ -159,7 +196,7 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
 
       // If basename changed it, it's a traversal attempt
       if (safeAvatar !== body.avatar) {
-        logger.warn(`[user.signup] Directory traversal attempt (avatar): ${body.avatar}`)
+        logger.warn('[user.signup] Directory traversal attempt (avatar)')
         res.status(400).send('Invalid avatar filename')
         return
       }
@@ -173,7 +210,7 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
       // 2️. Ensure source is inside temp directory
       // -----------------------------
       if (!avatarPath.startsWith(tempDir + path.sep)) {
-        logger.warn(`[user.signup] Avatar source path escape attempt: ${avatarPath}`)
+        logger.warn('[user.signup] Avatar source path escape attempt')
         res.status(400).send('Invalid avatar path')
         return
       }
@@ -194,7 +231,7 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
         // 3. Ensure destination is inside users directory
         // -----------------------------
         if (!newPath.startsWith(usersDir + path.sep)) {
-          logger.warn(`[user.signup] Avatar destination path escape attempt: ${newPath}`)
+          logger.warn('[user.signup] Avatar destination path escape attempt')
           res.status(400).send('Invalid avatar destination')
           return
         }
@@ -219,10 +256,8 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
   // Send confirmation email
   //
   try {
-    // generate token and save
-    const token = new Token({ user: user._id, token: helper.generateToken() })
-
-    await token.save()
+    // R15 — purpose-bound, hashed, single-use token (accountToken).
+    const rawToken = await issueAccountToken(user._id, 'confirm-email')
 
     // Send email
     i18n.locale = user.language
@@ -236,7 +271,7 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
       throw new Error('BC_API_HOST is not configured')
     }
 
-    const activationLink = `${helper.joinURL(env.API_HOST, 'api/confirm-email')}/${user.email}/${token.token}`
+    const activationLink = `${helper.joinURL(env.API_HOST, 'api/confirm-email')}/${user.email}/${rawToken}`
 
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
@@ -428,20 +463,53 @@ export const create = async (req: Request, res: Response) => {
       }
     }
 
-    body.verified = false
-    body.blacklisted = false
-    ;(body as { signupOrigin?: string }).signupOrigin = 'admin'
-
-    if (body.password) {
-      const { password } = body
-      const passwordHash = await authHelper.hashPassword(password)
-      body.password = passwordHash
+    // R15 (auth P2-5) — per-path create allowlist. The old
+    // `new User(body)` let ManageClients staff forge verified
+    // clientDocuments, claim a Stripe customerId, set tokenVersion/
+    // mustChangePassword/lockout/expireAt/trash/isSocial/contracts
+    // and raw avatar/license filenames. Verification, consent
+    // timestamp, document status and every token/trash field are
+    // server-set; avatar/license/contracts are temp-file references
+    // handled below and never stored raw. Platform commercial
+    // fields (priceChangeRate/supplierCarLimit) ride only the
+    // admin->supplier path (agency callers can only create clients,
+    // enforced above).
+    if (body.password !== undefined && body.password !== null && body.password !== ''
+      && (typeof body.password !== 'string' || body.password.length < 6)) {
+      res.status(400).send('Password must be at least 6 characters long')
+      return
     }
-
+    const passwordHash = body.password ? await authHelper.hashPassword(body.password) : undefined
     const { contracts } = body
-    body.contracts = undefined
-
-    const user = new User(body)
+    const commonFields = [
+      'fullName', 'phone', 'location', 'bio', 'birthDate', 'language',
+      'enableEmailNotifications',
+    ]
+    const targetFields = targetType === bookcarsTypes.UserType.Supplier
+      ? [
+        'payLater', 'licenseRequired', 'minimumRentalDays', 'notifyAdminOnNewCar',
+        // Admin-only path (see above): platform commercial controls.
+        'priceChangeRate', 'supplierCarLimit',
+        ...FISCAL_STRING_KEYS, 'vatEnabled', 'vatRate',
+      ]
+      : targetType === bookcarsTypes.UserType.User
+        ? [...CLIENT_IDENTITY_KEYS]
+        : []
+    const user = new User({
+      ...pickUserFields(body as unknown as Record<string, unknown>, [...commonFields, ...targetFields]),
+      email: typeof body.email === 'string' ? helper.trim(body.email, ' ').toLowerCase() : body.email,
+      ...(passwordHash ? { password: passwordHash } : {}),
+      ...(targetType === bookcarsTypes.UserType.User && body.supplier ? { supplier: body.supplier } : {}),
+      type: targetType,
+      verified: false,
+      blacklisted: false,
+      signupOrigin: 'admin',
+      // A password supplied at create means the account is usable
+      // now (no activation link is sent); without one it stays
+      // inactive until the activation link sets a password. This
+      // pairs with the uniform active check in signin/verifyToken.
+      active: !!passwordHash,
+    })
     await user.save()
 
     // R10-C07 — seed sensible return-rate defaults at agency setup
@@ -545,7 +613,7 @@ export const create = async (req: Request, res: Response) => {
 
       // If basename changed it, it's a traversal attempt
       if (safeAvatar !== body.avatar) {
-        logger.warn(`[user.create] Directory traversal attempt (avatar): ${body.avatar}`)
+        logger.warn('[user.create] Directory traversal attempt (avatar)')
         res.status(400).send('Invalid avatar filename')
         return
       }
@@ -559,7 +627,7 @@ export const create = async (req: Request, res: Response) => {
       // 2️. Ensure source is inside temp directory
       // -----------------------------
       if (!avatarPath.startsWith(tempDir + path.sep)) {
-        logger.warn(`[user.create] Avatar source path escape attempt: ${avatarPath}`)
+        logger.warn('[user.create] Avatar source path escape attempt')
         res.status(400).send('Invalid avatar path')
         return
       }
@@ -580,7 +648,7 @@ export const create = async (req: Request, res: Response) => {
         // 3. Ensure destination is inside users directory
         // -----------------------------
         if (!newPath.startsWith(usersDir + path.sep)) {
-          logger.warn(`[user.create] Avatar destination path escape attempt: ${newPath}`)
+          logger.warn('[user.create] Avatar destination path escape attempt')
           res.status(400).send('Invalid avatar destination')
           return
         }
@@ -601,7 +669,7 @@ export const create = async (req: Request, res: Response) => {
 
       // If basename changed it, it's a traversal attempt
       if (safeLicense !== body.license) {
-        logger.warn(`[user.create] Directory traversal attempt (license): ${body.license}`)
+        logger.warn('[user.create] Directory traversal attempt (license)')
         res.status(400).send('Invalid license filename')
         return
       }
@@ -620,7 +688,7 @@ export const create = async (req: Request, res: Response) => {
       // 2. Ensure source stays inside temp directory
       // -----------------------------
       if (!licensePath.startsWith(tempDir + path.sep)) {
-        logger.warn(`[user.create] License source path escape attempt: ${licensePath}`)
+        logger.warn('[user.create] License source path escape attempt')
         res.status(400).send('Invalid license path')
         return
       }
@@ -640,7 +708,7 @@ export const create = async (req: Request, res: Response) => {
         // 3. Ensure destination stays inside licenses directory
         // -----------------------------
         if (!newPath.startsWith(licensesDir + path.sep)) {
-          logger.warn(`[user.create] License destination path escape attempt: ${newPath}`)
+          logger.warn('[user.create] License destination path escape attempt')
           res.status(400).send('Invalid license destination')
           return
         }
@@ -657,9 +725,8 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
-    // generate token and save
-    const token = new Token({ user: user._id, token: helper.generateToken() })
-    await token.save()
+    // R15 — purpose-bound, hashed, single-use activation token.
+    const rawToken = await issueAccountToken(user._id, 'activate')
 
     // Send email
     i18n.locale = user.language
@@ -675,7 +742,7 @@ export const create = async (req: Request, res: Response) => {
         ${helper.joinURL(
           user.type === bookcarsTypes.UserType.User ? env.FRONTEND_HOST : env.ADMIN_HOST,
           'activate',
-        )}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(token.token)}<br><br>
+        )}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(rawToken)}<br><br>
         ${i18n.t('REGARDS')}<br>
         </p>`,
     }
@@ -694,7 +761,7 @@ export const create = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.create] ${i18n.t('ERROR')}`, { body, err })
+    logger.error(`[user.create] ${i18n.t('ERROR')}`, err)
     // F5b (W2-16): a duplicate email is a 409 naming the problem, not
     // the generic 400. The self-sign-up path keeps its silent 200
     // (anti-enumeration) and is untouched.
@@ -727,10 +794,13 @@ export const checkToken = async (req: Request, res: Response) => {
     // matching token for an inactive user of the right type earns a 200.
     // Every caller (Activate / ResetPassword, frontend + admin) presents
     // the token from the link, so the legit flow is unchanged.
-    const token = await Token.findOne({
-      user: new mongoose.Types.ObjectId(userId),
-      token: req.params.token,
-    })
+    // R15 — purpose-bound peek (activate / password-reset only; a
+    // confirm-email token no longer passes here), hashed at rest,
+    // legacy plaintext rows still recognised. Not consumed: the
+    // activate call consumes it atomically.
+    const token = helper.isValidObjectId(userId)
+      ? await peekAccountToken(userId, req.params.token, ['activate', 'password-reset'])
+      : null
 
     if (!token) {
       res.sendStatus(204)
@@ -739,7 +809,7 @@ export const checkToken = async (req: Request, res: Response) => {
 
     const user = await User.findOne({
       _id: new mongoose.Types.ObjectId(userId),
-      email,
+      email: email.toLowerCase(),
     })
 
     if (!user) {
@@ -753,7 +823,14 @@ export const checkToken = async (req: Request, res: Response) => {
       ![bookcarsTypes.AppType.Frontend, bookcarsTypes.AppType.Admin].includes(type)
       || (type === bookcarsTypes.AppType.Admin && user.type === bookcarsTypes.UserType.User)
       || (type === bookcarsTypes.AppType.Frontend && user.type !== bookcarsTypes.UserType.User)
-      || user.active
+      || user.blacklisted
+      || user.deletedAt
+      // R15 — resend no longer deactivates the account, so an
+      // active user holding a password-reset token is legitimate;
+      // an activate token still requires an inactive account.
+      // Legacy purpose-less tokens keep the old either-way proof
+      // (possession of the emailed link), consumed on use.
+      || (user.active && token.purpose === 'activate')
     ) {
       res.sendStatus(204)
       return
@@ -761,7 +838,7 @@ export const checkToken = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.checkToken] ${i18n.t('ERROR')} ${JSON.stringify(req.params)}`, err)
+    logger.error(`[user.checkToken] ${i18n.t('ERROR')} user ${userId}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -790,8 +867,15 @@ export const deleteTokens = async (req: Request, res: Response) => {
     // Do not allow arbitrary callers to enumerate or destroy another account's reset tokens.
     const tokenUser = await User.findById(userId).select('_id type active verified')
     if (!tokenUser || (!sessionUser || sessionUser._id.toString() !== userId)) {
-      const token = await Token.findOne({ user: userId })
-      if (!token || !bodyToken || token.token !== bodyToken) {
+      // R15 — the presented token must match a stored row (hash or
+      // legacy plaintext), not an arbitrary first token of the user.
+      const token = bodyToken
+        ? await Token.findOne({
+          user: userId,
+          $or: [{ token: hashAccountToken(bodyToken) }, { token: bodyToken }],
+        })
+        : null
+      if (!token) {
         res.status(403).send('Forbidden: You cannot delete these tokens')
         return
       }
@@ -823,7 +907,7 @@ export const deleteTokens = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const resend = async (req: Request, res: Response) => {
-  const { email } = req.params
+  const email = typeof req.params.email === 'string' ? req.params.email.trim().toLowerCase() : req.params.email
 
   if (!helper.isValidEmail(email)) {
     res.status(400).send(i18n.t('ERROR'))
@@ -840,20 +924,21 @@ export const resend = async (req: Request, res: Response) => {
         [bookcarsTypes.AppType.Frontend, bookcarsTypes.AppType.Admin].includes(type)
         && !(type === bookcarsTypes.AppType.Admin && user.type === bookcarsTypes.UserType.User)
         && !(type === bookcarsTypes.AppType.Frontend && user.type !== bookcarsTypes.UserType.User)
+        && !user.blacklisted
+        && !user.deletedAt
       ) {
-        user.active = false
-        await user.save()
-
-        const token = new Token({ user: user._id, token: helper.generateToken() })
-        await token.save()
-
+        // R15 (auth P2 promotion) — resend no longer deactivates
+        // the account (an unauthenticated caller could repeatably
+        // lock staff out), and issuing revokes prior tokens of the
+        // same purpose instead of accumulating live links.
         i18n.locale = user.language
 
         const reset = req.params.reset === 'true'
+        const rawToken = await issueAccountToken(user._id, reset ? 'password-reset' : 'activate')
         const activationOrResetLink = `${helper.joinURL(
           user.type === bookcarsTypes.UserType.User ? env.FRONTEND_HOST : env.ADMIN_HOST,
           reset ? 'reset-password' : 'activate',
-        )}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(token.token)}`
+        )}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(rawToken)}`
 
         const mailOptions: SendMailOptions = {
           from: env.SMTP_FROM,
@@ -904,11 +989,20 @@ export const activate = async (req: Request, res: Response) => {
 
     const user = await User.findById(userId)
 
-    if (user) {
-      const token = await Token.findOne({ user: userId, token: body.token })
+    if (user && !user.blacklisted && !user.deletedAt) {
+      const { password } = body
+      // R15 — minimum length on the plaintext (the schema only ever
+      // saw the 60-char hash), checked before consuming the token
+      // so a too-short attempt does not burn the link.
+      if (typeof password !== 'string' || password.length < 6) {
+        res.status(400).send('Password must be at least 6 characters long')
+        return
+      }
+      // R15 — atomic single-use consume, purpose-bound
+      // (activate / password-reset; never confirm-email).
+      const token = await consumeAccountToken(userId, body.token, ['activate', 'password-reset'])
 
       if (token) {
-        const { password } = body
         const passwordHash = await authHelper.hashPassword(password)
         user.password = passwordHash
         // H-007: setting a password (activation / email reset) revokes any
@@ -916,6 +1010,7 @@ export const activate = async (req: Request, res: Response) => {
         user.tokenVersion = (user.tokenVersion ?? 0) + 1
 
         user.active = true
+        user.deactivatedAt = undefined
         user.verified = true
         // NEW-P1-01 — setting a password via the activation / reset
         // link also clears the forced-change flag: the seeded admin
@@ -926,6 +1021,8 @@ export const activate = async (req: Request, res: Response) => {
         user.set('mustChangePassword', false)
         user.expireAt = undefined
         await user.save()
+        // R15 — every other outstanding link dies with the reset.
+        await revokeAccountTokens(user._id)
 
         res.sendStatus(200)
         return
@@ -957,7 +1054,7 @@ export const signin = async (req: Request, res: Response) => {
       throw new Error('body.email not found')
     }
 
-    const email = helper.trim(emailFromBody, ' ')
+    const email = helper.trim(emailFromBody, ' ').toLowerCase()
 
     if (!helper.isValidEmail(email)) {
       throw new Error('body.email is not valid')
@@ -1007,6 +1104,19 @@ export const signin = async (req: Request, res: Response) => {
     // (and legacy rows without the 'self' marker) stay exempt, keeping
     // the admin-onboarding flow intact. The denial is the same 204 as
     // every other sign-in failure, so nothing about the account leaks.
+    // R15 — uniform account-state enforcement: blacklisted, trashed
+    // or explicitly deactivated accounts cannot sign in (generic
+    // 204, no oracle). `active === false` alone only refuses Staff:
+    // it is the schema default, so legacy customer/supplier/admin
+    // rows carry it without having been deactivated. Self-signup
+    // unverified accounts are still refused by the verified check
+    // below; password-less rows cannot match a password at all.
+    if (passwordMatch && (user.blacklisted || user.deletedAt || user.deactivatedAt
+      || (user.type === bookcarsTypes.UserType.Staff && user.active === false))) {
+      res.sendStatus(204)
+      return
+    }
+
     if (passwordMatch && user.verified === false && (user as { signupOrigin?: string }).signupOrigin === 'self') {
       res.sendStatus(204)
       return
@@ -1134,7 +1244,7 @@ export const signin = async (req: Request, res: Response) => {
 
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[user.signin] ${i18n.t('ERROR')} ${emailFromBody}`, err)
+    logger.error(`[user.signin] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -1161,7 +1271,7 @@ export const socialSignin = async (req: Request, res: Response) => {
       throw new Error('body.email not found')
     }
 
-    const email = helper.trim(emailFromBody, ' ')
+    const email = helper.trim(emailFromBody, ' ').toLowerCase()
 
     if (!helper.isValidEmail(email)) {
       throw new Error('body.email is not valid')
@@ -1178,6 +1288,15 @@ export const socialSignin = async (req: Request, res: Response) => {
     let user = await User.findOne({ email })
 
     if (user && user.type !== bookcarsTypes.UserType.User) {
+      res.sendStatus(204)
+      return
+    }
+
+    // R15 — same account-state wall as password sign-in (social
+    // accounts are customers, so the staff-only active rule does
+    // not apply; explicit deactivation does).
+    if (user && (user.blacklisted || user.deletedAt || user.deactivatedAt
+      || (user as { mustChangePassword?: boolean }).mustChangePassword)) {
       res.sendStatus(204)
       return
     }
@@ -1257,7 +1376,7 @@ export const socialSignin = async (req: Request, res: Response) => {
       .status(200)
       .send(loggedUser)
   } catch (err) {
-    logger.error(`[user.socialSignin] ${i18n.t('ERROR')} ${emailFromBody}`, err)
+    logger.error(`[user.socialSignin] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -1478,20 +1597,23 @@ export const confirmEmail = async (req: Request, res: Response) => {
       throw new Error('email is not valid')
     }
 
-    const user = await User.findOne({ email: _email })
+    const user = await User.findOne({ email: _email.toLowerCase() })
 
     if (!user) {
-      logger.error('[user.confirmEmail] User not found', req.params)
+      logger.error('[user.confirmEmail] User not found')
       res.status(204).send(i18n.t('ACCOUNT_ACTIVATION_LINK_ERROR'))
       return
     }
 
     i18n.locale = user.language
-    const token = await Token.findOne({ user: user._id, token: _token })
+    // R15 — purpose-bound atomic consume (confirm-email only).
+    const token = user.blacklisted || user.deletedAt
+      ? null
+      : await consumeAccountToken(user._id, _token, ['confirm-email'])
 
     // token is not found into database i.e. token may have expired
     if (!token) {
-      logger.error(i18n.t('ACCOUNT_ACTIVATION_LINK_EXPIRED'), req.params)
+      logger.error(`[user.confirmEmail] link expired or invalid for user ${user._id}`)
       res.status(400).send(getStatusMessage(user.language, i18n.t('ACCOUNT_ACTIVATION_LINK_EXPIRED')))
       return
     }
@@ -1511,7 +1633,7 @@ export const confirmEmail = async (req: Request, res: Response) => {
     await user.save()
     res.status(200).send(getStatusMessage(user.language, i18n.t('ACCOUNT_ACTIVATION_SUCCESS')))
   } catch (err) {
-    logger.error(`[user.confirmEmail] ${i18n.t('ERROR')} ${JSON.stringify(req.params)}`, err)
+    logger.error(`[user.confirmEmail] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -1527,7 +1649,7 @@ export const confirmEmail = async (req: Request, res: Response) => {
  */
 export const resendLink = async (req: Request, res: Response) => {
   const { body }: { body: bookcarsTypes.ResendLinkPayload } = req
-  const { email } = body
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : body.email
 
   try {
     if (!email || !helper.isValidEmail(email)) {
@@ -1538,14 +1660,27 @@ export const resendLink = async (req: Request, res: Response) => {
 
     // user is not found into database
     if (!user) {
-      logger.error('[user.resendLink] User not found:', email)
+      logger.error('[user.resendLink] User not found')
       res.status(400).send(getStatusMessage(env.DEFAULT_LANGUAGE, i18n.t('ACCOUNT_ACTIVATION_RESEND_ERROR')))
+      return
+    }
+
+    // R15 — session tie: the authenticated caller may only resend
+    // for itself (admins excepted), not spray confirm links at
+    // arbitrary addresses.
+    const sessionUser = req.user?._id ? await User.findById(req.user._id).select('_id type') : null
+    if (!sessionUser || (sessionUser._id.toString() !== user._id.toString()
+      && sessionUser.type !== bookcarsTypes.UserType.Admin)) {
+      res.status(403).send('Forbidden: You cannot resend this link')
       return
     }
 
     if (user.verified) {
       // user has been already verified
+      // R15 — return: the old code fell through, minted a token,
+      // sent mail and attempted a second response.
       res.status(200).send(getStatusMessage(user.language, i18n.t('ACCOUNT_ACTIVATION_ACCOUNT_VERIFIED')))
+      return
     }
 
     // H-006: fail safe when no configured API base URL exists — no token is
@@ -1554,15 +1689,13 @@ export const resendLink = async (req: Request, res: Response) => {
       throw new Error('BC_API_HOST is not configured')
     }
 
-    // send verification link
-    // generate token and save
-    const token = new Token({ user: user._id, token: helper.generateToken() })
-    await token.save()
+    // R15 — purpose-bound hashed token, revoking priors.
+    const rawToken = await issueAccountToken(user._id, 'confirm-email')
 
     // Send email
     i18n.locale = user.language
 
-    const activateLink = `${helper.joinURL(env.API_HOST, 'api/confirm-email')}/${user.email}/${token.token}`
+    const activateLink = `${helper.joinURL(env.API_HOST, 'api/confirm-email')}/${user.email}/${rawToken}`
 
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
@@ -1584,7 +1717,7 @@ export const resendLink = async (req: Request, res: Response) => {
       .status(200)
       .send(getStatusMessage(user.language, i18n.t('ACCOUNT_ACTIVATION_EMAIL_SENT_PART_1') + user.email + i18n.t('ACCOUNT_ACTIVATION_EMAIL_SENT_PART_2')))
   } catch (err) {
-    logger.error(`[user.resendLink] ${i18n.t('ERROR')} ${email}`, err)
+    logger.error(`[user.resendLink] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -1610,7 +1743,7 @@ export const update = async (req: Request, res: Response) => {
     const user = await User.findById(_id)
 
     if (!user) {
-      logger.error('[user.update] User not found:', body.email)
+      logger.error(`[user.update] User not found: ${_id}`)
       res.sendStatus(204)
       return
     }
@@ -1669,6 +1802,7 @@ export const update = async (req: Request, res: Response) => {
       supplierCarLimit,
       notifyAdminOnNewCar,
       blacklisted,
+      active,
     } = body
 
     if (fullName) {
@@ -1700,8 +1834,13 @@ export const update = async (req: Request, res: Response) => {
       }
       applyFiscalFields(user as unknown as Record<string, any>, fiscal)
       user.minimumRentalDays = minimumRentalDays
-      user.priceChangeRate = priceChangeRate
-      user.supplierCarLimit = supplierCarLimit
+      // R15 (auth P2-6) — platform commercial controls are
+      // admin-only even on this path: a supplier editing itself
+      // keeps its stored cap/rate.
+      if (sessionUser.type === bookcarsTypes.UserType.Admin) {
+        user.priceChangeRate = priceChangeRate
+        user.supplierCarLimit = supplierCarLimit
+      }
       user.notifyAdminOnNewCar = notifyAdminOnNewCar
       if (typeof payLater !== 'undefined') {
         user.payLater = payLater
@@ -1710,9 +1849,41 @@ export const update = async (req: Request, res: Response) => {
         user.licenseRequired = licenseRequired
       }
     }
-    if (sessionUser.type === bookcarsTypes.UserType.Admin || isAuthorizedSupplierUser) {
-      if (typeof blacklisted !== 'undefined') {
-        user.blacklisted = blacklisted
+    // R15 — blacklisting a supplier/admin/staff account is
+    // admin-only (a supplier must not clear its own blacklist);
+    // an authorised agency caller may still blacklist its own
+    // client. Newly blacklisting bumps tokenVersion so live
+    // sessions die immediately.
+    if (typeof blacklisted !== 'undefined'
+      && (sessionUser.type === bookcarsTypes.UserType.Admin
+        || (isAuthorizedSupplierUser && user.type === bookcarsTypes.UserType.User))) {
+      const wasBlacklisted = !!user.blacklisted
+      user.blacklisted = blacklisted
+      if (blacklisted && !wasBlacklisted) {
+        user.tokenVersion = (user.tokenVersion ?? 0) + 1
+      }
+    }
+    // R15 gate repair — explicit deactivation toggle. Admin may
+    // deactivate/reactivate any account; an authorised agency
+    // caller may do the same for its own client. Never
+    // self-service (a deactivated account must not reactivate
+    // itself, and self-deactivation is not a supported flow).
+    // Deactivation stamps deactivatedAt (the wall key — legacy
+    // active:false rows without the stamp keep working) and bumps
+    // tokenVersion so live sessions die immediately; reactivation
+    // clears the stamp.
+    if (typeof active !== 'undefined' && !isSelf
+      && (sessionUser.type === bookcarsTypes.UserType.Admin
+        || (isAuthorizedSupplierUser && user.type === bookcarsTypes.UserType.User))) {
+      if (active === false) {
+        if (!user.deactivatedAt) {
+          user.deactivatedAt = new Date()
+          user.tokenVersion = (user.tokenVersion ?? 0) + 1
+        }
+        user.active = false
+      } else if (active === true) {
+        user.active = true
+        user.deactivatedAt = undefined
       }
     }
     // GA-PAR-04: client identity pack — customer records only, edited by
@@ -1802,7 +1973,7 @@ export const updateEmailNotifications = async (req: Request, res: Response) => {
     const user = await User.findById(_id)
 
     if (!user) {
-      logger.error('[user.updateEmailNotifications] User not found:', body)
+      logger.error('[user.updateEmailNotifications] User not found:', body._id)
       res.sendStatus(204)
       return
     }
@@ -1858,7 +2029,7 @@ export const updateEmailNotifications = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.updateEmailNotifications] ${i18n.t('ERROR')}`, { body, err })
+    logger.error(`[user.updateEmailNotifications] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -2055,7 +2226,7 @@ export const getUser = async (req: Request, res: Response) => {
     }
 
     if (!user) {
-      logger.error('[user.getUser] User not found:', req.params)
+      logger.error('[user.getUser] User not found:', id)
       res.sendStatus(204)
       return
     }
@@ -2146,12 +2317,8 @@ export const updateAvatar = async (req: Request, res: Response) => {
         res.status(409).send(trashedMessage('client'))
         return
       }
-      if (user.avatar && !user.avatar.startsWith('http')) {
-        const avatar = path.join(env.CDN_USERS, user.avatar)
-
-        if (await helper.pathExists(avatar)) {
-          await asyncFs.unlink(avatar)
-        }
+      if (user.avatar) {
+        await unlinkStoredFile(env.CDN_USERS, user.avatar)
       }
 
       const filename = `${user._id}_${Date.now()}${path.extname(req.file.originalname)}`
@@ -2218,11 +2385,8 @@ export const deleteAvatar = async (req: Request, res: Response) => {
         res.status(409).send(trashedMessage('client'))
         return
       }
-      if (user.avatar && !user.avatar.startsWith('http')) {
-        const avatar = path.join(env.CDN_USERS, user.avatar)
-        if (await helper.pathExists(avatar)) {
-          await asyncFs.unlink(avatar)
-        }
+      if (user.avatar) {
+        await unlinkStoredFile(env.CDN_USERS, user.avatar)
       }
       user.avatar = undefined
 
@@ -2269,7 +2433,7 @@ export const deleteTempAvatar = async (req: Request, res: Response) => {
 
     // critical security check: prevent directory traversal
     if (!targetPath.startsWith(baseDir + path.sep)) {
-      logger.warn(`Directory traversal attempt: ${avatar}`)
+      logger.warn('[user.deleteTempAvatar] Directory traversal attempt')
       res.status(403).send('Forbidden')
       return
     }
@@ -2282,7 +2446,7 @@ export const deleteTempAvatar = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.deleteTempAvatar] ${i18n.t('ERROR')} ${avatar}`, err)
+    logger.error(`[user.deleteTempAvatar] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -2363,6 +2527,8 @@ export const changePassword = async (req: Request, res: Response) => {
       // change flag, so the account can sign in again.
       user.set('mustChangePassword', false)
       await user.save()
+      // R15 — outstanding account links die with the password change.
+      await revokeAccountTokens(user._id)
       res.sendStatus(200)
     }
 
@@ -2419,7 +2585,7 @@ export const changePasswordForced = async (req: Request, res: Response) => {
       res.sendStatus(204)
       return
     }
-    const email = helper.trim(emailFromBody, ' ')
+    const email = helper.trim(emailFromBody, ' ').toLowerCase()
 
     if (typeof currentPassword !== 'string' || !currentPassword
       || typeof newPassword !== 'string' || newPassword.length < 6) {
@@ -2449,6 +2615,7 @@ export const changePasswordForced = async (req: Request, res: Response) => {
     // can sign in again.
     user.set('mustChangePassword', false)
     await user.save()
+    await revokeAccountTokens(user._id)
     res.sendStatus(200)
   } catch (err) {
     logger.error('[user.changePasswordForced] ' + i18n.t('ERROR'), err)
@@ -2473,11 +2640,14 @@ export const checkPassword = async (req: Request, res: Response) => {
 
   try {
     if (!helper.isValidObjectId(id)) {
-      throw new Error('User id is not valid')
+      // Validation failure, not a server error (ROB-06).
+      res.status(400).send('User id is not valid')
+      return
     }
 
     if (typeof password !== 'string' || !password) {
-      throw new Error('Password is not valid')
+      res.status(400).send('Password is not valid')
+      return
     }
 
     const user = await User.findById(id)
@@ -2874,24 +3044,25 @@ export const deleteUsers = async (req: Request, res: Response) => {
               .lean()
           ).map((b) => b._additionalDriver)
           : []
+        // R15 — containment-checked stored filenames only.
         const filesToDelete: string[] = []
-        if (user.avatar) {
-          filesToDelete.push(path.join(env.CDN_USERS, user.avatar))
+        const collectStored = (dir: string, name?: string | null) => {
+          const resolved = resolveStoredFilePath(dir, name)
+          if (resolved) filesToDelete.push(resolved)
         }
+        collectStored(env.CDN_USERS, user.avatar)
         if (user.contracts && user.contracts.length > 0) {
           for (const contract of user.contracts) {
-            if (contract.file) {
-              filesToDelete.push(path.join(env.CDN_CONTRACTS, contract.file))
-            }
+            collectStored(env.CDN_CONTRACTS, contract.file)
           }
         }
-        if (user.license) {
-          filesToDelete.push(path.join(env.CDN_LICENSES, user.license))
+        collectStored(env.CDN_CONTRACTS, user.stampFile)
+        collectStored(env.CDN_LICENSES, user.license)
+        for (const doc of user.clientDocuments || []) {
+          collectStored(env.CDN_CLIENT_DOCUMENTS, doc.file)
         }
         for (const car of supplierCars) {
-          if (car.image) {
-            filesToDelete.push(path.join(env.CDN_CARS, car.image))
-          }
+          collectStored(env.CDN_CARS, car.image)
         }
 
         const deleteUserDbRows = async (dbSession?: mongoose.ClientSession) => {
@@ -3071,13 +3242,9 @@ export const sendEmail = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    // Never log the live reCAPTCHA token (single-use): strip it from the
-    // logged body. The contact and newsletter forms share this handler,
-    // so this one redaction covers both paths into this catch (the
-    // origin-whitelist throw and any mail failure after the gate).
-    const loggedBody = { ...req.body }
-    delete loggedBody.recaptchaToken
-    logger.error(`[user.sendEmail] ${JSON.stringify(loggedBody)}`, err)
+    // R15 — never log the contact body (sender, subject, message,
+    // reCAPTCHA token); the error alone is enough.
+    logger.error('[user.sendEmail] failed to send contact email', err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -3210,10 +3377,7 @@ export const updateLicense = async (req: Request, res: Response) => {
         return
       }
       if (user.license) {
-        const licenseFile = path.join(env.CDN_LICENSES, user.license)
-        if (await helper.pathExists(licenseFile)) {
-          await asyncFs.unlink(licenseFile)
-        }
+        await unlinkStoredFile(env.CDN_LICENSES, user.license)
       }
 
       const filename = `${user._id.toString()}${path.extname(file.originalname)}`
@@ -3285,10 +3449,7 @@ export const deleteLicense = async (req: Request, res: Response) => {
         return
       }
       if (user.license) {
-        const licenseFile = path.join(env.CDN_LICENSES, user.license)
-        if (await helper.pathExists(licenseFile)) {
-          await asyncFs.unlink(licenseFile)
-        }
+        await unlinkStoredFile(env.CDN_LICENSES, user.license)
         user.license = null
       }
 
@@ -3332,7 +3493,7 @@ export const deleteTempLicense = async (req: Request, res: Response) => {
 
     // critical security check: prevent directory traversal
     if (!targetPath.startsWith(baseDir + path.sep)) {
-      logger.warn(`Directory traversal attempt: ${file}`)
+      logger.warn('[user] Directory traversal attempt')
       res.status(403).send('Forbidden')
       return
     }
@@ -3343,7 +3504,7 @@ export const deleteTempLicense = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[user.deleteTempLicense] ${i18n.t('ERROR')} ${file}`, err)
+    logger.error(`[user.deleteTempLicense] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -3485,10 +3646,7 @@ export const deleteClientDocument = async (req: Request, res: Response) => {
     client.clientDocuments = documents.filter((doc) => doc.file !== file)
     await client.save()
 
-    const filepath = path.join(env.CDN_CLIENT_DOCUMENTS, target.file)
-    if (await helper.pathExists(filepath)) {
-      await asyncFs.unlink(filepath)
-    }
+    await unlinkStoredFile(env.CDN_CLIENT_DOCUMENTS, target.file)
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[user.deleteClientDocument] ${i18n.t('ERROR')} ${id}`, err)

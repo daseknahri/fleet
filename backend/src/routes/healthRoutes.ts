@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import * as databaseHelper from '../utils/databaseHelper'
+import * as env from '../config/env.config'
+import { redis } from '../config/redis'
 
 const routes = express.Router()
 
@@ -46,11 +48,7 @@ const getVersion = async (): Promise<string> => {
  * Deployment commit SHA, supplied by the deploy environment as
  * BC_GIT_COMMIT (runtime, wins) or baked into the image at build time
  * from the GIT_COMMIT build arg (R13-INF-08 fallback). 'unknown' when
- * neither is set — the endpoint never invents one. Set GIT_COMMIT in
- * the Coolify environment (available at build time) to the deploy
- * commit before Redeploy; BC_GIT_COMMIT in Coolify env still overrides
- * the baked value at runtime. Used to prove a deploy actually swapped
- * containers.
+ * neither is set — the endpoint never invents one.
  */
 const getCommit = (): string => {
   const commit = (process.env.BC_GIT_COMMIT || '').trim()
@@ -58,23 +56,63 @@ const getCommit = (): string => {
 }
 
 /**
- * GET /health — unauthenticated liveness/readiness probe for monitoring.
+ * R15 (FE C1) — Redis is configured unless BC_REDIS_URL is explicitly
+ * emptied / 'none' / 'disabled'. The compose stacks always configure
+ * it (rate limiters fail closed without it), so configured-but-down
+ * is degraded/503; explicitly disabled reports redis:'disabled'
+ * with 200. Ping is time-boxed so /health never hangs on Redis.
+ */
+const redisConfigured = (): boolean => {
+  const url = (env.REDIS_URL || '').trim().toLowerCase()
+  return url !== '' && url !== 'none' && url !== 'disabled'
+}
+
+const pingRedis = async (): Promise<'ok' | 'error' | 'disabled'> => {
+  if (!redisConfigured()) {
+    return 'disabled'
+  }
+  try {
+    const pong = await Promise.race([
+      redis.ping(),
+      new Promise<never>((_resolve, reject) => {
+        setTimeout(() => reject(new Error('redis ping timeout')), 1000)
+      }),
+    ])
+    return pong === 'PONG' ? 'ok' : 'error'
+  } catch {
+    return 'error'
+  }
+}
+
+/**
+ * GET /health — unauthenticated liveness/readiness probe.
  *
- * - No auth, no writes, no secrets: the response carries only a status,
- *   a real MongoDB ping result, and version/commit identifiers.
- * - 200 + status "ok" when the database ping succeeds.
- * - 503 + status "degraded" when the database ping fails (db "error").
- *   Monitoring must treat 503 as "backend up, database down".
+ * R15 (FE C1): body now carries db, redis and unique-index state.
+ * 503 + status "degraded" when Mongo ping fails, configured Redis
+ * ping fails, or the boot unique-index audit found missing indexes.
+ * indexes:'unknown' before initialize() completes does not degrade
+ * (the server listens after initialize, so this is a test/dev shape).
+ * Compose note: bc-frontend/bc-admin depends_on bc-backend
+ * service_healthy gates STARTUP only — a later unhealthy backend
+ * does not stop running frontends, but a deploy whose indexes or
+ * Redis are broken will hold frontend start until fixed, which is
+ * the intended readiness signal.
  */
 routes.get('/health', async (_req, res) => {
-  const dbOk = await databaseHelper.ping()
+  const [dbOk, redisState] = await Promise.all([databaseHelper.ping(), pingRedis()])
+  const missing = databaseHelper.getMissingUniqueIndexes()
+  const indexes = missing === null ? 'unknown' : missing.length > 0 ? 'missing' : 'ok'
+  const ok = dbOk && redisState !== 'error' && indexes !== 'missing'
   const body = {
-    status: dbOk ? 'ok' : 'degraded',
+    status: ok ? 'ok' : 'degraded',
     db: dbOk ? 'ok' : 'error',
+    redis: redisState,
+    indexes,
+    missingIndexes: (missing || []).map((miss) => `${miss.model}.${miss.indexName}`),
     version: await getVersion(),
     commit: getCommit(),
   }
-  res.status(dbOk ? 200 : 503).send(body)
+  res.status(ok ? 200 : 503).send(body)
 })
 
 export default routes

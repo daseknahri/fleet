@@ -60,6 +60,8 @@ export default async function globalSetup() {
           language: 'en',
           password: passwordHash,
           type: 'admin',
+          active: true,
+          verified: true,
         })
         await admin.save()
         logger.info('globalSetup: Admin user created:', admin._id.toString())

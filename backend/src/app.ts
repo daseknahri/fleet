@@ -159,7 +159,10 @@ app.use((err: unknown, req: express.Request, res: express.Response, next: expres
     next(err)
     return
   }
-  logger.error(`[app] Unhandled error on ${req.method} ${req.originalUrl}`, err)
+  // R15 — route pattern only: originalUrl carries confirm-email /
+  // check-token credentials and emails in the path.
+  const routePattern = (req as { route?: { path?: string } }).route?.path || 'unmatched-route'
+  logger.error(`[app] Unhandled error on ${req.method} ${routePattern}`, err)
   const name = (err as { name?: string } | null)?.name
   const type = (err as { type?: string } | null)?.type
   if (name === 'MulterError') {

@@ -60,7 +60,7 @@ const userSchema = new Schema<env.User>(
     // is locked out retroactively (decision F-SEC-7, GA-P10-DECISIONS-01).
     signupOrigin: {
       type: String,
-      enum: ['self', 'admin'],
+      enum: ['self', 'admin', 'guest'],
       default: 'admin',
     },
     // Server-side session revocation (H-007): bumped whenever the password
@@ -93,6 +93,17 @@ const userSchema = new Schema<env.User>(
     active: {
       type: Boolean,
       default: false,
+    },
+    // R15 gate repair — explicit deactivation instant. `active`
+    // defaults false, so legacy rows (customer/supplier/admin) can
+    // carry active:false without ever having been deactivated;
+    // rejecting on active alone would lock them out. Only an
+    // admin/owner deactivation stamps deactivatedAt (user update
+    // active toggle, membership suspend/remove), and only that
+    // stamp (plus active:false for Staff, as before) walls an
+    // account. Cleared on reactivation / activate.
+    deactivatedAt: {
+      type: Date,
     },
     language: {
       // ISO 639-1 (alpha-2 code)

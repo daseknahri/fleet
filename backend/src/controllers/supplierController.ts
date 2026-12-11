@@ -34,6 +34,7 @@ import AgentSettlement from '../models/AgentSettlement'
 import CashSession from '../models/CashSession'
 import { supportsTransactions } from '../utils/ledger'
 import { isSeedSupplier } from '../utils/seedGuard'
+import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
 
 /**
  * Validate Supplier by fullname.
@@ -85,9 +86,22 @@ export const update = async (req: Request, res: Response) => {
     }
 
     // begin of security check
+    // R15 (auth P1-1/P2-6) — Staff were never scoped to their agency
+    // here: a Manager of agency A could rewrite agency B's profile
+    // or blacklist ANY account (including the platform admin). Now:
+    // Admin any supplier; Supplier only itself; Staff only the
+    // agency their membership belongs to. Platform fields
+    // (blacklisted / supplierCarLimit / priceChangeRate) are
+    // admin-only below — a supplier must not raise its own cap or
+    // clear its own blacklist through a Manager.
     const sessionUserId = req.user?._id
     const sessionUser = await User.findById(sessionUserId)
-    if (!sessionUser || sessionUser.type === bookcarsTypes.UserType.User || (sessionUser.type === bookcarsTypes.UserType.Supplier && sessionUserId !== _id)) {
+    const isAdmin = sessionUser?.type === bookcarsTypes.UserType.Admin
+    const ownAgencyId = agencySupplierId(req)
+    if (!sessionUser
+      || sessionUser.type === bookcarsTypes.UserType.User
+      || (sessionUser.type === bookcarsTypes.UserType.Supplier && sessionUserId !== _id)
+      || (sessionUser.type === bookcarsTypes.UserType.Staff && ownAgencyId !== _id)) {
       logger.error(`[supplier.update] Unauthorized attempt to update supplier ${_id} by user ${sessionUserId}`)
       res.status(403).send('Forbidden: You cannot update supplier information')
       return
@@ -100,7 +114,10 @@ export const update = async (req: Request, res: Response) => {
       await logAdminCrossAgencyAccess(req, [_id], 'supplier:update')
     }
 
-    const supplier = await User.findById(_id)
+    // R15 (auth P1-1) — the target must actually be a supplier: the
+    // old findById let this endpoint write supplier fields (and
+    // blacklisted) onto admin/staff/customer rows.
+    const supplier = await User.findOne({ _id, type: bookcarsTypes.UserType.Supplier })
 
     if (supplier) {
       // GA-PAR-01: fiscal identity + VAT (validated: trimmed, length-capped,
@@ -138,10 +155,21 @@ export const update = async (req: Request, res: Response) => {
       supplier.payLater = payLater
       supplier.licenseRequired = licenseRequired
       supplier.minimumRentalDays = minimumRentalDays
-      supplier.priceChangeRate = priceChangeRate
-      supplier.supplierCarLimit = supplierCarLimit
       supplier.notifyAdminOnNewCar = notifyAdminOnNewCar
-      supplier.blacklisted = !!blacklisted
+      // R15 (auth P2-6) — platform commercial controls are
+      // admin-only; agency callers keep their stored values even
+      // when the payload carries different ones (the admin form
+      // echoes them back, so ignoring is not a breaking change).
+      if (isAdmin) {
+        supplier.priceChangeRate = priceChangeRate
+        supplier.supplierCarLimit = supplierCarLimit
+        const wasBlacklisted = !!supplier.blacklisted
+        supplier.blacklisted = !!blacklisted
+        if (supplier.blacklisted && !wasBlacklisted) {
+          // Blacklisting revokes live sessions immediately.
+          supplier.tokenVersion = (supplier.tokenVersion ?? 0) + 1
+        }
+      }
       applyFiscalFields(supplier as unknown as Record<string, any>, fiscal)
       if (terms.present.has('contractTermsFr')) {
         supplier.contractTermsFr = terms.value.contractTermsFr
@@ -273,25 +301,26 @@ export const deleteSupplier = async (req: Request, res: Response) => {
 
       // Collect every owned file first; they are unlinked AFTER the
       // database transaction commits (files are not transactional).
+      // R15 — stored filenames are containment-checked before any
+      // unlink (a poisoned `../../` value must not delete outside
+      // the CDN dirs); rejected names are simply skipped.
       const filesToDelete: string[] = []
-      if (supplier.avatar) {
-        filesToDelete.push(path.join(env.CDN_USERS, supplier.avatar))
+      const collectStored = (dir: string, name?: string | null) => {
+        const resolved = resolveStoredFilePath(dir, name)
+        if (resolved) {
+          filesToDelete.push(resolved)
+        }
       }
+      collectStored(env.CDN_USERS, supplier.avatar)
       if (supplier.contracts && supplier.contracts.length > 0) {
         for (const contract of supplier.contracts) {
-          if (contract.file) {
-            filesToDelete.push(path.join(env.CDN_CONTRACTS, contract.file))
-          }
+          collectStored(env.CDN_CONTRACTS, contract.file)
         }
       }
-      if (supplier.stampFile) {
-        filesToDelete.push(path.join(env.CDN_CONTRACTS, supplier.stampFile))
-      }
+      collectStored(env.CDN_CONTRACTS, supplier.stampFile)
       const cars = await Car.find({ supplier: id })
       for (const car of cars) {
-        if (car.image) {
-          filesToDelete.push(path.join(env.CDN_CARS, car.image))
-        }
+        collectStored(env.CDN_CARS, car.image)
       }
       const additionalDrivers = (
         await Booking
@@ -318,6 +347,22 @@ export const deleteSupplier = async (req: Request, res: Response) => {
         // supplier that no longer exists. Remove the agency's memberships with
         // the rest of its data. The staff user accounts themselves are global
         // and stay; with no active membership they fail closed at verifyToken.
+        // R15 gate repair — stamp explicit deactivation on the
+        // agency's staff before their memberships go, so their
+        // sessions/sign-in die with the agency (re-linking to
+        // another agency clears the stamp).
+        const agencyMemberships = await AgencyMembership.find({ supplier: id }).select('user').lean()
+        if (agencyMemberships.length > 0) {
+          await User.updateMany(
+            {
+              _id: { $in: agencyMemberships.map((m) => m.user) },
+              type: bookcarsTypes.UserType.Staff,
+              $or: [{ deactivatedAt: { $exists: false } }, { deactivatedAt: null }],
+            },
+            { $set: { deactivatedAt: new Date() }, $inc: { tokenVersion: 1 } },
+            opts,
+          )
+        }
         await AgencyMembership.deleteMany({ supplier: id }, opts)
         await AdditionalDriver.deleteMany({ _id: { $in: additionalDrivers } }, opts)
         await Booking.deleteMany({ supplier: id }, opts)
@@ -1085,10 +1130,7 @@ export const updateContract = async (req: Request, res: Response) => {
     if (supplier) {
       const contract = supplier.contracts?.find((c) => c.language === language)
       if (contract?.file) {
-        const contractFile = path.join(env.CDN_CONTRACTS, contract.file)
-        if (await helper.pathExists(contractFile)) {
-          await asyncFs.unlink(contractFile)
-        }
+        await unlinkStoredFile(env.CDN_CONTRACTS, contract.file)
       }
 
       const filename = `${supplier._id}_${language}${path.extname(file.originalname)}`
@@ -1158,10 +1200,7 @@ export const deleteContract = async (req: Request, res: Response) => {
     if (supplier) {
       const contract = supplier.contracts?.find((c) => c.language === language)
       if (contract?.file) {
-        const contractFile = path.join(env.CDN_CONTRACTS, contract.file)
-        if (await helper.pathExists(contractFile)) {
-          await asyncFs.unlink(contractFile)
-        }
+        await unlinkStoredFile(env.CDN_CONTRACTS, contract.file)
         contract.file = null
       }
 
@@ -1235,13 +1274,10 @@ export const uploadStamp = async (req: Request, res: Response) => {
       // Replace: unlink the previous stamp file (best effort — a stale
       // file must never fail the upload).
       if (supplier.stampFile && supplier.stampFile !== filename) {
-        const oldFile = path.join(env.CDN_CONTRACTS, supplier.stampFile)
         try {
-          if (await helper.pathExists(oldFile)) {
-            await asyncFs.unlink(oldFile)
-          }
+          await unlinkStoredFile(env.CDN_CONTRACTS, supplier.stampFile)
         } catch (oldErr) {
-          logger.error(`[supplier.uploadStamp] previous stamp unlink failed ${supplier.stampFile}`, oldErr)
+          logger.error('[supplier.uploadStamp] previous stamp unlink failed', oldErr)
         }
       }
 
@@ -1286,10 +1322,7 @@ export const deleteStamp = async (req: Request, res: Response) => {
 
     if (supplier) {
       if (supplier.stampFile) {
-        const stampFile = path.join(env.CDN_CONTRACTS, supplier.stampFile)
-        if (await helper.pathExists(stampFile)) {
-          await asyncFs.unlink(stampFile)
-        }
+        await unlinkStoredFile(env.CDN_CONTRACTS, supplier.stampFile)
         // The stamp is the only mutation here, so unset it directly;
         // no document save follows (the in-memory value must not be
         // written back over the unset).
@@ -1333,11 +1366,11 @@ export const getStamp = async (req: Request, res: Response) => {
       return
     }
 
-    if (!supplier?.stampFile || supplier.stampFile !== path.basename(supplier.stampFile)) {
+    const target = resolveStoredFilePath(env.CDN_CONTRACTS, supplier?.stampFile)
+    if (!supplier?.stampFile || !target) {
       res.sendStatus(404)
       return
     }
-    const target = path.join(env.CDN_CONTRACTS, supplier.stampFile)
     if (!(await helper.pathExists(target))) {
       res.sendStatus(404)
       return

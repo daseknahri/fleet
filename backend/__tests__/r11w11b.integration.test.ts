@@ -516,7 +516,12 @@ describe('R11-N15 — find-booking lookup', () => {
     const response = await lookupGuestBooking({ reference: fixture.booking.reference, email: fixture.driver.email })
     expect(response.status).toBe(200)
     expect(response.body.bookingId).toBe(fixture.booking._id.toString())
-    expect(response.body.sessionId).toBe(fixture.booking.sessionId)
+    // R15 P2-7: lookup mints a fresh expiring guest token; the
+    // stored checkout session id is never handed back.
+    expect(response.body.sessionId).toBeTruthy()
+    expect(response.body.sessionId).not.toBe(fixture.booking.sessionId)
+    expect(response.body.guestToken).toBe(response.body.sessionId)
+    expect(response.body.guestAccessExpiresAt).toBeTruthy()
   })
 
   it('wrong email answers the same generic 404 (no oracle)', async () => {

@@ -74,7 +74,11 @@ const log = (level: LogLevel, message: string, obj?: any): void => {
   // ROB-04 (round 14) — a plain-string obj is interpolated raw, so
   // it goes through redactText (email masking) first; objects go
   // through the redacting safeStringify as before.
-  const finalMessage = obj ? `${message} ${typeof obj === 'string' ? helper.redactText(obj) : helper.safeStringify(obj)}` : message
+  // R15 (FE A1) — the message itself is redacted on every path:
+  // call sites interpolate emails/tokens/URLs into it, and the raw
+  // form used to reach both the file log and Sentry extras.
+  const safeMessage = helper.redactText(message)
+  const finalMessage = obj ? `${safeMessage} ${typeof obj === 'string' ? helper.redactText(obj) : helper.safeStringify(obj)}` : safeMessage
 
   if (level === 'error') {
     // R13-ROB-04 — call sites pass `{ body, err }` so the body goes
@@ -95,16 +99,23 @@ const log = (level: LogLevel, message: string, obj?: any): void => {
         delete extras.err
       }
       const extraText = extras && Object.keys(extras).length > 0 ? ` ${helper.safeStringify(extras)}` : ''
-      logger.error(`${message} ${helper.redactText(errObj.message)}\n${helper.redactText(errObj.stack || '')}${extraText}`)
+      logger.error(`${safeMessage} ${helper.redactText(errObj.message)}\n${helper.redactText(errObj.stack || '')}${extraText}`)
 
       // Report to Sentry
       if (env.ENABLE_SENTRY) {
         // Capture the error and stack trace
         Sentry.withScope((scope) => {
           scope.setLevel('error')
-          scope.setExtra('log_message', message)
+          scope.setExtra('log_message', safeMessage)
           scope.setExtra('log_obj', helper.safeStringify(extras ?? obj))
-          Sentry.captureException(errObj)
+          // R15 (FE B2) — never hand Sentry the raw Error: its
+          // message/stack can embed emails/tokens (Mongo duplicate
+          // keys, mail errors). A sanitised copy keeps the shape;
+          // instrument.ts beforeSend scrubs again as a backstop.
+          const sanitised = new Error(helper.redactText(errObj.message))
+          sanitised.name = errObj.name
+          sanitised.stack = helper.redactText(errObj.stack || '')
+          Sentry.captureException(sanitised)
         })
       }
     } else {
@@ -115,11 +126,11 @@ const log = (level: LogLevel, message: string, obj?: any): void => {
           // If obj is not an Error but some extra data, add it as extra info
           Sentry.withScope(scope => {
             scope.setExtra('extra_data', helper.safeStringify(obj))
-            Sentry.captureMessage(message)
+            Sentry.captureMessage(safeMessage)
           })
         } else {
           // No extra data; just capture the message
-          Sentry.captureMessage(message)
+          Sentry.captureMessage(safeMessage)
         }
       }
     }

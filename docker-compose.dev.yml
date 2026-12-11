@@ -3,8 +3,17 @@
 # only) - the data services here carry default credentials (mongo
 # admin/admin, redis no auth, mongo-express admin/admin) and must never
 # listen on all interfaces, per the repo loopback rule (AGENTS.md).
+# R15 (FE B6) — bounded container logs on every service (the
+# default json-file driver grows unbounded on this host).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   mongo:
+    logging: *default-logging
     image: mongo:7.0.12 # Update mongo version if necessary
     # R13-INF-07: same zombie source as prod (piped-grep healthcheck,
     # mongod as PID 1 with no init) - tini reaps children here too.
@@ -31,6 +40,7 @@ services:
       retries: 30
 
   mongo-express:
+    logging: *default-logging
     # R13-INF-10: pinned to the exact image latest resolved to on
     # 2026-12-09 (digest-verified against Docker Hub: 1.0.2).
     image: mongo-express:1.0.2
@@ -46,6 +56,7 @@ services:
         condition: service_healthy
 
   redis:
+    logging: *default-logging
     # R13-INF-10: pinned to the exact image 7-alpine resolved to on
     # 2026-12-09 (digest-verified against Docker Hub: redis 7.4.12).
     image: redis:7.4.12-alpine
@@ -61,6 +72,7 @@ services:
       retries: 5
 
   bc-dev-backend:
+    logging: *default-logging
     build:
       context: .
       dockerfile: ./backend/Dockerfile.dev
@@ -80,6 +92,7 @@ services:
       - backend_logs:/bookcars/backend/logs
 
   bc-dev-admin:
+    logging: *default-logging
     build:
       context: .
       dockerfile: ./admin/Dockerfile.dev
@@ -97,6 +110,7 @@ services:
       - WATCHPACK_POLLING=true
 
   bc-dev-frontend:
+    logging: *default-logging
     build:
       context: .
       dockerfile: ./frontend/Dockerfile.dev

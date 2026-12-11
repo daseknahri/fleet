@@ -3387,7 +3387,7 @@ describe('R13-PAY-03 — Stripe disputes and refunds reach the booking', () => {
     expect(original?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
     const reversals = rentLegs.filter((row) => row.reversedFrom?.toString() === String(fixture.rent._id))
     expect(reversals).toHaveLength(1)
-    expect(reversals[0].idempotencyKey).toBe('dispute/refund:ch_r13pay03_lost')
+    expect(reversals[0].idempotencyKey).toBe(`dispute/refund:ch_r13pay03_lost:${fixture.rent._id.toString()}`)
     expect(reversals[0].refundProviderReference).toBe('dispute:dp_r13pay03_lost')
     // No provider refund was attempted: the money was already clawed
     // back by the dispute.
@@ -3443,7 +3443,7 @@ describe('R13-PAY-03 — Stripe disputes and refunds reach the booking', () => {
     expect(rentLegs.find((row) => String(row._id) === String(fixture.rent._id))?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
     const reversals = rentLegs.filter((row) => row.reversedFrom?.toString() === String(fixture.rent._id))
     expect(reversals).toHaveLength(1)
-    expect(reversals[0].idempotencyKey).toBe('charge-refund:ch_r13pay03_refunded')
+    expect(reversals[0].idempotencyKey).toBe(`charge-refund:ch_r13pay03_refunded:125000:${fixture.rent._id.toString()}`)
     // The refund already happened at Stripe: no second refund call.
     expect(stripeRefundCreate).not.toHaveBeenCalled()
 

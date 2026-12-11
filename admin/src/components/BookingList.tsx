@@ -133,6 +133,7 @@ const BookingList = ({
     page: 0,
   })
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
 
   useEffect(() => {
     if (!env.isMobile) {
@@ -190,6 +191,7 @@ const BookingList = ({
         }
       }
     } catch (err) {
+      setLoadError(true)
       helper.error(err)
     } finally {
       setLoading(false)
@@ -249,7 +251,8 @@ const BookingList = ({
   const getDate = (date?: string) => {
     if (date) {
       const d = new Date(date)
-      return `${bookcarsHelper.formatDatePart(d.getDate())}-${bookcarsHelper.formatDatePart(d.getMonth() + 1)}-${d.getFullYear()}`
+      // R15 — pickup/return TIME matters at the desk, not just the day.
+      return `${bookcarsHelper.formatDatePart(d.getDate())}-${bookcarsHelper.formatDatePart(d.getMonth() + 1)}-${d.getFullYear()} ${bookcarsHelper.formatDatePart(d.getHours())}:${bookcarsHelper.formatDatePart(d.getMinutes())}`
     }
 
     throw new Error('Invalid date')
@@ -361,7 +364,7 @@ const BookingList = ({
       {
         field: 'action',
         headerName: commonStrings.ACTIONS,
-        width: 120,
+        width: 190,
         align: 'center',
         headerAlign: 'center',
         sortable: false,
@@ -377,11 +380,7 @@ const BookingList = ({
             <div>
               {canManageBookings && (
                 <>
-                  <Tooltip title={commonStrings.UPDATE}>
-                    <IconButton onClick={() => navigate(`/update-booking?b=${row._id}`)}>
-                      <EditIcon />
-                    </IconButton>
-                  </Tooltip>
+                  <Button size="small" variant="outlined" onClick={() => navigate(`/update-booking?b=${row._id}`)}>{strings.OPEN_BOOKING}</Button>
                   <Tooltip title={commonStrings.DELETE}>
                     <IconButton onClick={handleDelete}>
                       <DeleteIcon />
@@ -640,7 +639,10 @@ const BookingList = ({
       {loggedUser
         && (env.isMobile ? (
           <>
-            {!loading && rows.length === 0 && (
+            {!loading && loadError && rows.length === 0 && (
+              <div className="empty-list"><Typography color="error">{strings.LOAD_ERROR_RETRY || 'Bookings could not be loaded.'}</Typography><Button variant="outlined" onClick={() => window.location.reload()}>{strings.RETRY}</Button></div>
+            )}
+            {!loading && !loadError && rows.length === 0 && (
               <Card variant="outlined" className="empty-list">
                 <CardContent>
                   <Typography color="textSecondary">{strings.EMPTY_LIST}</Typography>

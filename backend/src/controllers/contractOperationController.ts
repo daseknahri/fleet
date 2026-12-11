@@ -220,18 +220,46 @@ export const list = async (req: Request, res: Response) => {
     // handles it. Kept Charge credits (deposit-settlement-charge-
     // keys) have no reversedFrom and are still only deleted.
 export const rollbackDepositSettlement = async (bookingId: mongoose.Types.ObjectId, attemptStart: Date) => {
+  // R15-B16 — scope to THIS attempt's rows: an unscoped rollback
+  // deleted a prior attempt's settlement rows too.
   const reversalRows = await RentalPayment.find({
     booking: bookingId,
     idempotencyKey: { $regex: `^deposit-settlement-(return|return-partial|charge)-${bookingId.toString()}-` },
-  }).select('_id reversedFrom refundProviderReference').lean()
+    createdAt: { $gte: attemptStart },
+  }).select('_id reversedFrom refundProviderReference amount settledAmount').lean()
   const reversalIds = reversalRows.map((row) => row._id)
   const restoredOriginalIds: mongoose.Types.ObjectId[] = []
   for (const row of reversalRows) {
     if (!row.reversedFrom) {
       continue
     }
-    const original = await RentalPayment.findById(row.reversedFrom).select('_id status refundProviderReference note').lean()
-    if (!original || original.status !== bookcarsTypes.RentalPaymentStatus.Reversed) {
+    const original = await RentalPayment.findById(row.reversedFrom).select('_id status refundProviderReference note amount settledAmount').lean()
+    if (!original) {
+      continue
+    }
+    // R15-B16 — a PARTIAL reversal leaves the original Posted with a
+    // shrunk amount (and settled amount): restore both, or the retry
+    // hits HELD_MISMATCH with the deposit total permanently short.
+    if (original.status === bookcarsTypes.RentalPaymentStatus.Posted) {
+      const partialUpdate: { amount: number, settledAmount?: number, refundProviderReference?: string, note?: string } = {
+        amount: Number((Number(original.amount || 0) + Number(row.amount || 0)).toFixed(2)),
+      }
+      if (Number.isFinite(Number(original.settledAmount)) && Number.isFinite(Number(row.settledAmount))) {
+        partialUpdate.settledAmount = Number((Number(original.settledAmount) + Number(row.settledAmount)).toFixed(2))
+      }
+      if (row.refundProviderReference) {
+        partialUpdate.refundProviderReference = row.refundProviderReference
+        const audit = `R15-B16 rollback: partial provider refund ${row.refundProviderReference} already issued; amount restored for retry.`
+        partialUpdate.note = ((original.note ? `${original.note} | ${audit}` : audit)).slice(0, 1000)
+      }
+      await RentalPayment.updateOne(
+        { _id: original._id, status: bookcarsTypes.RentalPaymentStatus.Posted },
+        { $set: partialUpdate },
+      )
+      restoredOriginalIds.push(original._id)
+      continue
+    }
+    if (original.status !== bookcarsTypes.RentalPaymentStatus.Reversed) {
       continue
     }
     const update: { status: string, refundProviderReference?: string, note?: string } = {
@@ -1941,29 +1969,42 @@ export const complete = async (req: Request, res: Response) => {
       : Math.max(1, helper.daysOrZero(booking!.from, booking!.to))
     const extrasRoundMoney = (value: number) => toMinorUnits(value, currency) / (10 ** currencyExponent(currency))
     const proposedExtras: Array<{ key: 'extraKm' | 'fuel' | 'wash', label: string, chargeType: bookcarsTypes.ContractChargeType, amountMinor: number }> = []
-    if (handoverInsp && returnInsp) {
-      if (effectiveIncludedKmPerDay !== null && extraKmPrice !== null
-        && handoverInsp.odometer !== undefined && handoverInsp.odometer !== null
-        && returnInsp.odometer !== undefined && returnInsp.odometer !== null) {
-        const drivenKm = returnInsp.odometer - handoverInsp.odometer
-        const excessKm = drivenKm - effectiveIncludedKmPerDay * extrasRentalDays
-        if (drivenKm >= 0 && excessKm > 0) {
-          proposedExtras.push({ key: 'extraKm', label: 'extra-km', chargeType: bookcarsTypes.ContractChargeType.ExtraKm, amountMinor: toMinorUnits(extrasRoundMoney(excessKm * extraKmPrice), currency) })
+    // R15-A2 — a missing handover baseline makes priced extras
+    // unpriceable, not free: extra-km/fuel with no handover reading
+    // gate exactly like an uncharged proposed line. Wash needs no
+    // baseline, so it is proposed from the return inspection alone.
+    const unpriceableExtras: string[] = []
+    if (returnInsp) {
+      if (effectiveIncludedKmPerDay !== null && extraKmPrice !== null && extraKmPrice > 0) {
+        if (handoverInsp?.odometer === undefined || handoverInsp?.odometer === null) {
+          unpriceableExtras.push('extra-km')
+        } else if (returnInsp.odometer !== undefined && returnInsp.odometer !== null) {
+          const drivenKm = returnInsp.odometer - handoverInsp.odometer
+          const excessKm = drivenKm - effectiveIncludedKmPerDay * extrasRentalDays
+          if (drivenKm >= 0 && excessKm > 0) {
+            proposedExtras.push({ key: 'extraKm', label: 'extra-km', chargeType: bookcarsTypes.ContractChargeType.ExtraKm, amountMinor: toMinorUnits(extrasRoundMoney(excessKm * extraKmPrice), currency) })
+          }
         }
       }
-      if (tankCapacityLitres !== null && fuelPricePerLitre !== null
-        && handoverInsp.fuelLevel !== undefined && handoverInsp.fuelLevel !== null
-        && returnInsp.fuelLevel !== undefined && returnInsp.fuelLevel !== null) {
-        const shortfallPercent = handoverInsp.fuelLevel - returnInsp.fuelLevel
-        if (shortfallPercent > 0) {
-          const litres = (shortfallPercent / 100) * tankCapacityLitres
-          proposedExtras.push({ key: 'fuel', label: 'fuel', chargeType: bookcarsTypes.ContractChargeType.Fuel, amountMinor: toMinorUnits(extrasRoundMoney(litres * fuelPricePerLitre), currency) })
+      if (tankCapacityLitres !== null && fuelPricePerLitre !== null && fuelPricePerLitre > 0) {
+        if (handoverInsp?.fuelLevel === undefined || handoverInsp?.fuelLevel === null) {
+          unpriceableExtras.push('fuel')
+        } else if (returnInsp.fuelLevel !== undefined && returnInsp.fuelLevel !== null) {
+          const shortfallPercent = handoverInsp.fuelLevel - returnInsp.fuelLevel
+          if (shortfallPercent > 0) {
+            const litres = (shortfallPercent / 100) * tankCapacityLitres
+            proposedExtras.push({ key: 'fuel', label: 'fuel', chargeType: bookcarsTypes.ContractChargeType.Fuel, amountMinor: toMinorUnits(extrasRoundMoney(litres * fuelPricePerLitre), currency) })
+          }
         }
       }
       const washedAtReturn = returnInsp.checklist?.washed
       if (washedAtReturn === false && washFeeRate !== null && washFeeRate > 0) {
         proposedExtras.push({ key: 'wash', label: 'wash', chargeType: bookcarsTypes.ContractChargeType.Wash, amountMinor: toMinorUnits(extrasRoundMoney(washFeeRate), currency) })
       }
+    }
+    if (unpriceableExtras.length > 0 && (req.body as Record<string, unknown> | undefined)?.confirmUnchargedExtras !== true) {
+      res.status(409).send(`EXTRA_CHARGES_UNCHARGED: The handover inspection readings needed to price ${unpriceableExtras.join(', ')} are missing, so those extras cannot be priced. Record the handover readings first, or confirm completing without them (confirmUnchargedExtras: true).`)
+      return
     }
     const unchargedExtrasMinor: { extraKm: number, fuel: number, wash: number } = { extraKm: 0, fuel: 0, wash: 0 }
     if (proposedExtras.length > 0) {
@@ -2113,11 +2154,12 @@ export const complete = async (req: Request, res: Response) => {
         recordedAt: new Date(),
       }
     }
-    if (unchargedExtrasMinor.extraKm > 0 || unchargedExtrasMinor.fuel > 0 || unchargedExtrasMinor.wash > 0) {
+    if (unchargedExtrasMinor.extraKm > 0 || unchargedExtrasMinor.fuel > 0 || unchargedExtrasMinor.wash > 0 || unpriceableExtras.length > 0) {
       booking!.unchargedExtrasAcknowledgement = {
         ...(unchargedExtrasMinor.extraKm > 0 ? { extraKm: unchargedExtrasMinor.extraKm / (10 ** currencyExponent(currency)) } : {}),
         ...(unchargedExtrasMinor.fuel > 0 ? { fuel: unchargedExtrasMinor.fuel / (10 ** currencyExponent(currency)) } : {}),
         ...(unchargedExtrasMinor.wash > 0 ? { wash: unchargedExtrasMinor.wash / (10 ** currencyExponent(currency)) } : {}),
+        ...(unpriceableExtras.length > 0 ? { missingBaseline: unpriceableExtras } : {}),
         recordedBy: actor,
         recordedAt: new Date(),
       }

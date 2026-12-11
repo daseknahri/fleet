@@ -14,8 +14,17 @@
 #  - mongo-express DROPPED (attack surface).
 #  - Real secrets come from Coolify env interpolation (${...}); the committed
 #    .env.docker files carry placeholders only (compose environment: wins over env_file).
+# R15 (FE B6) — bounded container logs on every service (the
+# default json-file driver grows unbounded on this host).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   mongo:
+    logging: *default-logging
     image: mongo:7.0.12
     # R13-INF-07: tini reaps orphaned children - mongod is PID 1 with no
     # init, and the old piped-grep healthcheck left zombies behind
@@ -49,6 +58,7 @@ services:
       retries: 30
 
   redis:
+    logging: *default-logging
     # R13-INF-10: pinned to the exact image 7-alpine resolved to on
     # 2026-12-09 (digest-verified against Docker Hub: redis 7.4.12).
     image: redis:7.4.12-alpine
@@ -65,6 +75,7 @@ services:
       retries: 5
 
   bc-backend:
+    logging: *default-logging
     build:
       context: .
       dockerfile: ./backend/Dockerfile
@@ -118,6 +129,7 @@ services:
       - backend_logs:/bookcars/backend/logs
 
   bc-admin:
+    logging: *default-logging
     build:
       context: .
       dockerfile: ./admin/Dockerfile
@@ -137,6 +149,7 @@ services:
         condition: service_healthy
 
   bc-frontend:
+    logging: *default-logging
     build:
       context: .
       dockerfile: ./frontend/Dockerfile

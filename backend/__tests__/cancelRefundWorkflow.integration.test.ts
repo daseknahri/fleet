@@ -241,7 +241,7 @@ describe('F3 / W1 #1 — staff cancel of paid/deposit bookings', () => {
     expect(response.body.refund.rentPaid).toBe(1000)
     expect(response.body.refund.refundedRent).toBe(1000)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
-      { payment_intent: 'pi_f3_paid_full' },
+      { payment_intent: 'pi_f3_paid_full', amount: 100000 },
       expect.objectContaining({ idempotencyKey: expect.stringContaining('refund-reversal-') }),
     )
     const payments = await paymentsOf(fixture.booking._id)
@@ -289,7 +289,7 @@ describe('F3 / W1 #1 — staff cancel of paid/deposit bookings', () => {
     expect(response.body.refund.refundedDeposit).toBe(250)
     expect(response.body.refund.refundedRent).toBe(0)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
-      { payment_intent: 'pi_f3_deposit_full' },
+      { payment_intent: 'pi_f3_deposit_full', amount: 25000 },
       expect.anything(),
     )
   })
@@ -645,7 +645,7 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
       .set(env.X_ACCESS_TOKEN, adminToken).send({ decision: 'approve', reason: 'Customer cancelled', refundDecision: 'full' })
     expect(decided.status).toBe(200)
     expect(decided.body.refund.status).toBe('refunded')
-    expect(paypalRefundCapture).toHaveBeenCalledWith('cap_f3_paypal_full', expect.stringContaining('refund-reversal-'))
+    expect(paypalRefundCapture).toHaveBeenCalledWith('cap_f3_paypal_full', expect.stringContaining('refund-reversal-'), { value: '1000.00', currency_code: 'MAD' })
     const payments = await paymentsOf(fixture.booking._id)
     expect(payments.filter((p) => p.status === bookcarsTypes.RentalPaymentStatus.Reversed)).toHaveLength(2)
   })
@@ -803,11 +803,11 @@ describe('R8-12 — a staff-cancel refund that fails halfway names the legs alre
     expect(paymentsAfterFail.find((p) => p.status === bookcarsTypes.RentalPaymentStatus.Posted)?.amount).toBe(500)
     expect(stripeRefundCreate).toHaveBeenCalledTimes(2)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
-      { payment_intent: 'pi_r812_first' },
+      { payment_intent: 'pi_r812_first', amount: 100000 },
       expect.anything(),
     )
     expect(stripeRefundCreate).toHaveBeenCalledWith(
-      { payment_intent: 'pi_r812_second' },
+      { payment_intent: 'pi_r812_second', amount: 50000 },
       expect.anything(),
     )
 
@@ -820,7 +820,7 @@ describe('R8-12 — a staff-cancel refund that fails halfway names the legs alre
     expect(retried.body.refund.refundedRent).toBe(1500)
     expect(stripeRefundCreate).toHaveBeenCalledTimes(3)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
-      { payment_intent: 'pi_r812_second' },
+      { payment_intent: 'pi_r812_second', amount: 50000 },
       expect.anything(),
     )
     expect(stripeRefundCreate.mock.calls.filter((call) => (call[0] as { payment_intent?: string }).payment_intent === 'pi_r812_first')).toHaveLength(1)

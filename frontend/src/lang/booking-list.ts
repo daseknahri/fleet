@@ -14,7 +14,7 @@ const strings = new LocalizedStrings({
     NEW_STATUS: 'Nouveau statut',
     DELETE_BOOKING: 'Êtes-vous sûr de vouloir supprimer cette réservation ?',
     DELETE_BOOKINGS: 'Êtes-vous sûr de vouloir supprimer les réservations sélectionnées ?',
-    EMPTY_LIST: 'Pas de réservations.',
+    EMPTY_LIST: 'Pas de réservations pour le moment — vos prochaines réservations apparaîtront ici.',
     VIEW: 'Voir cette réservation',
     UPDATE: 'Modifier cette réservation',
     DAYS: 'Jours',
@@ -22,7 +22,11 @@ const strings = new LocalizedStrings({
     HOLD_EXPIRES: 'Confirmer et payer avant le',
     CANCEL: 'Demander l’annulation',
     CANCEL_BOOKING: 'Votre demande d’annulation sera envoyée à l’agence. Votre réservation reste active tant que l’agence ne l’a pas approuvée — êtes-vous sûr de vouloir envoyer la demande ?',
-    CANCEL_BOOKING_REQUEST_SENT: 'Votre demande d’annulation a bien été envoyée. L’agence la confirmera et vous remboursera votre acompte en intégralité, généralement sous quelques jours ouvrés. Si vous n’avez pas de nouvelles, contactez l’agence avec votre référence de réservation.', CANCEL_NOT_INCLUDED: 'Cette réservation ne comprend pas l’option d’annulation : elle ne peut pas être annulée en ligne. Veuillez contacter l’agence en indiquant votre référence de réservation — elle pourra examiner l’annulation et le remboursement de votre acompte avec vous.', CANCEL_REQUESTED: 'Annulation demandée',AMEND: 'Modifier cette réservation', AMEND_BOOKING: 'Demander une modification de cette réservation ?', AMEND_BOOKING_REQUEST_SENT: 'Votre demande de modification a bien été envoyée. L’agence l’examinera et vous confirmera les nouvelles dates.', AMEND_REQUESTED: 'Modification demandée', AMEND_REASON: 'Motif (obligatoire, 3 à 1000 caractères)', 
+    CANCEL_BOOKING_REQUEST_SENT: 'Votre demande d’annulation a bien été envoyée. L’agence la confirmera et vous remboursera intégralement ce que vous avez payé, caution remboursable comprise, généralement sous quelques jours ouvrés. Si vous n’avez pas de nouvelles, contactez l’agence avec votre référence de réservation.', CANCEL_NOT_INCLUDED: 'Cette réservation ne comprend pas l’option d’annulation : elle ne peut pas être annulée en ligne. Veuillez contacter l’agence en indiquant votre référence de réservation — elle pourra examiner l’annulation et le remboursement de votre caution remboursable avec vous.', CANCEL_REQUESTED: 'Annulation demandée',AMEND: 'Modifier cette réservation', AMEND_BOOKING: 'Demander une modification de cette réservation ?', AMEND_BOOKING_REQUEST_SENT: 'Votre demande de modification a bien été envoyée. L’agence l’examinera et vous confirmera les nouvelles dates.', AMEND_REQUESTED: 'Modification demandée', AMEND_REASON: 'Motif (obligatoire, 3 à 1000 caractères)', 
+
+    CANCEL_BOOKING_REQUEST_SENT_LATE: 'Votre demande d’annulation a bien été envoyée. Comme la prise en charge est dans moins de 24 h, le premier jour de location est conservé ; le reste payé et la caution remboursable vous seront remboursés après confirmation de l’agence, généralement sous quelques jours ouvrés. Sans nouvelles, contactez l’agence avec votre référence.',
+    CANCEL_OPTION_NOTE: 'Vous pouvez demander l’annulation même sans l’option d’annulation : elle ne change que les conditions de remboursement.',
+    LOAD_ERROR_RETRY: 'Vos réservations n’ont pas pu être chargées.',
   },
   en: {
     CAR: 'Car',
@@ -36,7 +40,7 @@ const strings = new LocalizedStrings({
     NEW_STATUS: 'New status',
     DELETE_BOOKING: 'Are you sure you want to delete this booking?',
     DELETE_BOOKINGS: 'Are you sure you want to delete the selected bookings?',
-    EMPTY_LIST: 'No bookings.',
+    EMPTY_LIST: 'No bookings yet — your next reservations will appear here.',
     VIEW: 'View this booking',
     UPDATE: 'Edit this booking',
     DAYS: 'Days',
@@ -44,7 +48,11 @@ const strings = new LocalizedStrings({
     HOLD_EXPIRES: 'Confirm and pay before',
     CANCEL: 'Request cancellation',
     CANCEL_BOOKING: 'This sends a cancellation request to the agency. Your booking stays active until the agency approves it — are you sure you want to send the request?',
-    CANCEL_BOOKING_REQUEST_SENT: 'Your cancellation request has been sent. The agency will confirm it and refund your deposit in full, usually within a few working days. If you do not hear back, contact the agency with your booking reference.', CANCEL_NOT_INCLUDED: 'This booking does not include the cancellation option, so it cannot be cancelled online. Please contact the agency and quote your booking reference — they can review the cancellation and the refund of your deposit with you.', CANCEL_REQUESTED: 'Cancellation requested',AMEND: 'Request a change to this booking', AMEND_BOOKING: 'Request a change to this booking?', AMEND_BOOKING_REQUEST_SENT: 'Your amendment request has been sent. The agency will review it and confirm the new dates.', AMEND_REQUESTED: 'Amendment requested', AMEND_REASON: 'Reason (required, 3-1000 characters)', 
+    CANCEL_BOOKING_REQUEST_SENT: 'Your cancellation request has been sent. The agency will confirm it and refund everything you paid, including the refundable deposit, usually within a few working days. If you do not hear back, contact the agency with your booking reference.', CANCEL_NOT_INCLUDED: 'This booking does not include the cancellation option, so it cannot be cancelled online. Please contact the agency and quote your booking reference — they can review the cancellation and the refund of your deposit with you.', CANCEL_REQUESTED: 'Cancellation requested',AMEND: 'Request a change to this booking', AMEND_BOOKING: 'Request a change to this booking?', AMEND_BOOKING_REQUEST_SENT: 'Your amendment request has been sent. The agency will review it and confirm the new dates.', AMEND_REQUESTED: 'Amendment requested', AMEND_REASON: 'Reason (required, 3-1000 characters)', 
+
+    CANCEL_BOOKING_REQUEST_SENT_LATE: 'Your cancellation request has been sent. Because pickup is within 24h, the first day’s rent is kept; the rest you paid and the refundable deposit will be refunded after the agency confirms, usually within a few working days. If you do not hear back, contact the agency with your reference.',
+    CANCEL_OPTION_NOTE: 'You can request cancellation even without the cancellation option — it only changes the refund terms.',
+    LOAD_ERROR_RETRY: 'Your bookings could not be loaded.',
   },
   ar: {
     CAR: 'السيارة',
@@ -67,6 +75,10 @@ const strings = new LocalizedStrings({
     CANCEL: 'طلب إلغاء هذا الحجز',
     CANCEL_BOOKING: 'سيتم إرسال طلب الإلغاء إلى الوكالة. يبقى حجزك ساريًا حتى توافق الوكالة عليه — هل أنت متأكد من إرسال الطلب؟',
     CANCEL_BOOKING_REQUEST_SENT: 'تم إرسال طلب الإلغاء الخاص بك. ستؤكده الوكالة وتسترد مبلغ التأمين بالكامل، عادةً خلال بضعة أيام عمل. إذا لم تتلقَ ردًا، اتصل بالوكالة مع مرجع حجزك.', CANCEL_NOT_INCLUDED: 'هذا الحجز لا يشمل خيار الإلغاء، لذا لا يمكن إلغاؤه عبر الإنترنت. يرجى الاتصال بالوكالة مع ذكر مرجع حجزك — يمكنهم مراجعة الإلغاء واسترداد مبلغ التأمين معك.', CANCEL_REQUESTED: 'تم طلب الإلغاء',AMEND: 'طلب تعديل هذا الحجز', AMEND_BOOKING: 'هل تريد طلب تعديل هذا الحجز؟', AMEND_BOOKING_REQUEST_SENT: 'تم إرسال طلب التعديل الخاص بك. ستقوم الوكالة بمراجعته وتأكيد التواريخ الجديدة.', AMEND_REQUESTED: 'تم طلب التعديل', AMEND_REASON: 'السبب (مطلوب، 3-1000 حرف)', 
+
+    CANCEL_BOOKING_REQUEST_SENT_LATE: 'تم إرسال طلب الإلغاء. لأن الاستلام خلال 24 ساعة، يُحتفظ بأجرة اليوم الأول؛ وسيُسترد الباقي المدفوع والتأمين المسترد بعد تأكيد الوكالة، عادة خلال بضعة أيام عمل. إن لم يصلك رد، اتصل بالوكالة مع مرجعك.',
+    CANCEL_OPTION_NOTE: 'يمكنك طلب الإلغاء حتى دون خيار الإلغاء — فهو يغيّر شروط الاسترداد فقط.',
+    LOAD_ERROR_RETRY: 'تعذر تحميل حجوزاتك.',
   },
   es: {
     CAR: 'Coche',
@@ -89,6 +101,10 @@ const strings = new LocalizedStrings({
     CANCEL: 'Solicitar la cancelación',
     CANCEL_BOOKING: 'Esto envía una solicitud de cancelación a la agencia. Su reserva seguirá activa hasta que la agencia la apruebe — ¿está seguro de que desea enviar la solicitud?',
     CANCEL_BOOKING_REQUEST_SENT: 'Su solicitud de cancelación ha sido enviada. La agencia la confirmará y le reembolsará el depósito íntegramente, normalmente en unos días laborables. Si no recibe noticias, contacte con la agencia con su referencia de reserva.', CANCEL_NOT_INCLUDED: 'Esta reserva no incluye la opción de cancelación, por lo que no puede cancelarse en línea. Contacte con la agencia indicando su referencia de reserva: podrán revisar la cancelación y el reembolso de su depósito con usted.', CANCEL_REQUESTED: 'Cancelación solicitada',AMEND: 'Solicitar un cambio en esta reserva', AMEND_BOOKING: '¿Solicitar un cambio en esta reserva?', AMEND_BOOKING_REQUEST_SENT: 'Su solicitud de modificación ha sido enviada. La agencia la revisará y confirmará las nuevas fechas.', AMEND_REQUESTED: 'Modificación solicitada', AMEND_REASON: 'Motivo (obligatorio, 3-1000 caracteres)', 
+
+    CANCEL_BOOKING_REQUEST_SENT_LATE: 'Su solicitud de cancelación ha sido enviada. Como la recogida es en menos de 24 h, se conserva el primer día; el resto pagado y la fianza reembolsable se devolverán tras la confirmación de la agencia, normalmente en unos días laborables. Si no recibe noticias, contacte con la agencia con su referencia.',
+    CANCEL_OPTION_NOTE: 'Puede solicitar la cancelación incluso sin la opción de cancelación: solo cambia las condiciones de reembolso.',
+    LOAD_ERROR_RETRY: 'No se pudieron cargar sus reservas.',
   },
 })
 

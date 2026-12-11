@@ -1565,6 +1565,8 @@ export interface CreateUserPayload {
 export interface UpdateUserPayload extends CreateUserPayload {
   _id: string
   enableEmailNotifications?: boolean
+  /** Admin/owner deactivation toggle (never self-service). */
+  active?: boolean
 }
 
 export interface ChangePasswordPayload {
@@ -1653,6 +1655,7 @@ export interface User {
   verified?: boolean
   verifiedAt?: Date
   active?: boolean
+  deactivatedAt?: Date
   language?: string
   enableEmailNotifications?: boolean
   emailNotificationCategories?: EmailNotificationCategories

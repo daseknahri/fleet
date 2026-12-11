@@ -1,5 +1,5 @@
 import mongoose from 'mongoose'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto'
 import escapeStringRegexp from 'escape-string-regexp'
 import { Expo, ExpoPushMessage, ExpoPushTicket } from 'expo-server-sdk'
 import { Request, Response } from 'express'
@@ -18,6 +18,7 @@ import Car from '../models/Car'
 import Rating from '../models/Rating'
 import Location from '../models/Location'
 import { isValidLicenseCapabilityFilename } from '../utils/tempFileCapability'
+import { issueAccountToken } from '../utils/accountToken'
 import Notification from '../models/Notification'
 import NotificationCounter from '../models/NotificationCounter'
 import PushToken from '../models/PushToken'
@@ -39,7 +40,7 @@ import ContractInspection from '../models/ContractInspection'
 import * as bookingAmendmentController from './bookingAmendmentController'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
-import { defaultPaymentDueBy, getPendingWireRefundAmount, getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
+import { defaultPaymentDueBy, getPendingWireRefundAmount, getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
 import { clampDeposit } from '../utils/depositDefaults'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
@@ -208,8 +209,11 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
-    const driver = await User.findOne({ _id: driverId, type: bookcarsTypes.UserType.User }).select('_id clientStatus blacklisted deletedAt')
-    if (!driver) {
+    const driver = await User.findOne({ _id: driverId, type: bookcarsTypes.UserType.User }).select('_id supplier clientStatus blacklisted deletedAt')
+    // R15 (P2-2) — driver agency scope: the agency's own client or
+    // a platform customer (supplier null, the reminder rule), never
+    // another agency's client.
+    if (!driver || (driver.supplier && driver.supplier.toString() !== supplierId)) {
       res.status(400).send('Booking customer not found')
       return
     }
@@ -291,13 +295,31 @@ export const create = async (req: Request, res: Response) => {
 
     let additionalDriverId: string | undefined
     if (bookingInput.additionalDriver && body.additionalDriver) {
-      const additionalDriver = new AdditionalDriver(body.additionalDriver)
+      // R15 — additional-driver allowlist (no caller-chosen _id).
+      const { fullName, email, phone, birthDate } = body.additionalDriver as {
+        fullName?: string, email?: string, phone?: string, birthDate?: Date | string
+      }
+      const additionalDriver = new AdditionalDriver({ fullName, email, phone, birthDate })
       await additionalDriver.save()
       additionalDriverId = additionalDriver._id.toString()
     }
 
+    // R15 (auth P1-2) — booking-create allowlist. The old
+    // `...bookingInput` spread let staff forge _id, reference,
+    // lifecycle, onlineSignature, cancellationRecord,
+    // depositSettlement, closeWithBalance, signingNonce, trash,
+    // payBalancePaymentIntentId, dispute state and every other
+    // server-owned field. Only the staff-create fields below are
+    // caller-set; the rest default or are stamped by their flows.
     const booking = new Booking({
-      ...bookingInput,
+      status: bookingInput.status,
+      price: Number(bookingInput.price),
+      cancellation: !!bookingInput.cancellation,
+      amendments: !!bookingInput.amendments,
+      theftProtection: !!bookingInput.theftProtection,
+      collisionDamageWaiver: !!bookingInput.collisionDamageWaiver,
+      fullInsurance: !!bookingInput.fullInsurance,
+      additionalDriver: !!bookingInput.additionalDriver,
       supplier: supplierId,
       car: carId,
       driver: driver._id,
@@ -389,7 +411,7 @@ export const create = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
-    logger.error(`[booking.create] ${i18n.t('ERROR')}`, { body: req.body, err })
+    logger.error(`[booking.create] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -1371,6 +1393,303 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
 }
 
 /**
+ * R15-B1/B6 — the shared pay-balance settlement: verify a succeeded
+ * pay-balance intent against the booking and post it, or refund it
+ * when it cannot post (expired hold, unlinked intent, balance
+ * already settled elsewhere, Void/Cancelled booking, amount
+ * mismatch, unpostable charge remainder, ledger refusal). Shared by
+ * confirmPayBalance (browser confirm) and reconcilePayBalanceIntent
+ * (Stripe webhook / sweeper, via checkoutReconciliation) so the two
+ * paths can never diverge: before this, the webhook treated a
+ * pay-balance intent as a checkout intent and refunded it as a
+ * snapshot mismatch, and the browser confirm kept the money when
+ * the balance had been settled at the counter meanwhile.
+ * The caller owns driver authorisation and the already-posted
+ * replay check.
+ */
+export interface PayBalanceSettleResult {
+  kind: 'posted' | 'held' | 'refunded' | 'refund-failed' | 'not-paid'
+  httpStatus: number
+  message: string
+  payments?: unknown[]
+  statusRefresh?: Awaited<ReturnType<typeof refreshBookingPaymentStatus>>
+}
+
+const settlePayBalanceIntent = async (
+  booking: env.Booking,
+  paymentIntentId: string,
+): Promise<PayBalanceSettleResult> => {
+  const refundSucceeded = async (key?: string): Promise<'refunded' | 'not-paid' | 'failed'> =>
+    refundSucceededIntent(stripeAPI, paymentIntentId, key)
+  // R15-B6 — a Void/Cancelled booking cannot take a balance payment
+  // (createPayBalanceIntent refuses to open one); a succeeded intent
+  // against it is refunded, never kept.
+  if ([bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled].includes(booking.status)) {
+    const intent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (intent.status === 'succeeded') {
+      const refund = await refundSucceeded(`refund-${paymentIntentId}-pay-balance-mismatch`)
+      if (refund === 'refunded') {
+        return { kind: 'refunded', httpStatus: 409, message: 'Booking is not awaiting payment; the payment was refunded. Support review is required.' }
+      }
+      if (refund === 'failed') {
+        return { kind: 'refund-failed', httpStatus: 500, message: 'Booking is not awaiting payment. Payment refund requires support review.' }
+      }
+    }
+    return { kind: 'not-paid', httpStatus: 409, message: 'Booking is not awaiting payment' }
+  }
+  if (booking.expireAt && new Date(booking.expireAt) <= new Date()) {
+    const expiredIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (expiredIntent.status === 'succeeded') {
+      const expiredRefund = await refundSucceeded(`expired-pay-balance-${expiredIntent.id}`)
+      if (expiredRefund === 'refunded') {
+        return { kind: 'refunded', httpStatus: 410, message: 'Booking hold expired; the payment was refunded' }
+      }
+      if (expiredRefund === 'failed') {
+        return { kind: 'refund-failed', httpStatus: 500, message: 'Booking hold expired. Payment refund requires support review.' }
+      }
+      return { kind: 'not-paid', httpStatus: 410, message: 'Booking hold expired; the payment can no longer be taken online' }
+    }
+    return { kind: 'not-paid', httpStatus: 410, message: 'Booking hold expired; the payment can no longer be taken online' }
+  }
+  const snapshot = booking.financialSnapshot
+  const hasRealSnapshot = !!snapshot && typeof snapshot.rentalTotal === 'number'
+  if (!hasRealSnapshot || booking.payBalancePaymentIntentId !== paymentIntentId) {
+    // Unlinked intent: a succeeded one took money that is not this
+    // booking's pay-balance intent — refund it before the 409
+    // (confirmPaymentIntent discipline).
+    try {
+      const unlinkedIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+      if (unlinkedIntent.status === 'succeeded') {
+        const unlinkedRefund = await refundSucceeded(`refund-${unlinkedIntent.id}-pay-balance-mismatch`)
+        if (unlinkedRefund === 'refunded') {
+          return { kind: 'refunded', httpStatus: 409, message: 'Payment intent is not linked to this booking; the payment was refunded. Support review is required.' }
+        }
+        if (unlinkedRefund === 'failed') {
+          logger.error('[booking.settlePayBalanceIntent] Failed to refund unlinked payment intent', new Error(`refund result: ${unlinkedRefund}`))
+          return { kind: 'refund-failed', httpStatus: 500, message: 'Payment intent is not linked to this booking. Payment refund requires support review.' }
+        }
+      }
+    } catch (err) {
+      logger.error(`[booking.settlePayBalanceIntent] Could not retrieve unlinked payment intent ${paymentIntentId}`, err)
+    }
+    return { kind: 'not-paid', httpStatus: 409, message: 'Payment intent is not linked to this booking' }
+  }
+  const receivable = await getContractReceivable(booking)
+  if (receivable.outstandingBalance <= 0) {
+    // R15-B6 — the balance was settled elsewhere (counter cash)
+    // while the intent was open: a succeeded intent is refunded
+    // before answering, never kept with no ledger leg.
+    const settledIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (settledIntent.status === 'succeeded'
+      && settledIntent.metadata.bookingId === booking._id.toString()
+      && settledIntent.metadata.kind === 'pay-balance') {
+      const settledRefund = await refundSucceeded(`refund-${settledIntent.id}-pay-balance-mismatch`)
+      if (settledRefund === 'refunded') {
+        return { kind: 'refunded', httpStatus: 409, message: 'No outstanding balance on this booking; the payment was refunded. Support review is required.' }
+      }
+      if (settledRefund === 'failed') {
+        return { kind: 'refund-failed', httpStatus: 500, message: 'No outstanding balance on this booking. Payment refund requires support review.' }
+      }
+    }
+    return { kind: 'not-paid', httpStatus: 409, message: 'No outstanding balance on this booking' }
+  }
+  const paymentCurrency = (snapshot.paymentCurrency || snapshot.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+  const fxRate = snapshot.fxRate && snapshot.fxRate > 0
+    ? snapshot.fxRate
+    : (snapshot.amountDueNow > 0 ? snapshot.amountDueNowInPaymentCurrency / snapshot.amountDueNow : 1)
+  const amountInPaymentCurrency = Number((receivable.outstandingBalance * fxRate).toFixed(2))
+  const paymentIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+  if (paymentIntent.status !== 'succeeded'
+    || paymentIntent.metadata.bookingId !== booking._id.toString()
+    || paymentIntent.metadata.kind !== 'pay-balance'
+    || paymentIntent.currency.toUpperCase() !== paymentCurrency
+    || paymentIntent.amount_received !== toMinorUnits(amountInPaymentCurrency, paymentCurrency)) {
+    // A succeeded intent that disagrees with the booking is
+    // refunded, never kept (confirmPaymentIntent discipline).
+    if (paymentIntent.status === 'succeeded') {
+      const mismatchRefund = await refundSucceeded(`refund-${paymentIntent.id}-pay-balance-mismatch`)
+      if (mismatchRefund === 'refunded') {
+        logger.error(`[booking.settlePayBalanceIntent] Payment verification failed for booking ${booking._id}: expected ${amountInPaymentCurrency} ${paymentCurrency}, got ${paymentIntent.amount_received} ${paymentIntent.currency}; payment refunded`)
+        return { kind: 'refunded', httpStatus: 409, message: 'Payment verification failed; the payment was refunded. Support review is required.' }
+      }
+      logger.error('[booking.settlePayBalanceIntent] Failed to refund payment after verification mismatch')
+      return { kind: 'refund-failed', httpStatus: 500, message: 'Payment verification failed. Payment refund requires support review.' }
+    }
+    return { kind: 'not-paid', httpStatus: 400, message: 'Payment verification failed' }
+  }
+  // The refund-state gate, shared with the checkout confirm path: a
+  // dashboard refund while the intent was open must never post into
+  // a paid booking.
+  let refundState: ChargeRefundState
+  try {
+    refundState = await getChargeRefundState(stripeAPI, paymentIntent)
+  } catch (err) {
+    logger.error('[booking.settlePayBalanceIntent] Failed to read charge refund state', err)
+    return { kind: 'refund-failed', httpStatus: 503, message: 'Payment provider unavailable; support review is required' }
+  }
+  if (refundState === 'full') {
+    return { kind: 'not-paid', httpStatus: 409, message: 'Payment was already refunded; the balance was not paid. Support review is required.' }
+  }
+  if (refundState === 'partial') {
+    const remainder = await refundSucceeded()
+    if (remainder === 'refunded') {
+      return { kind: 'refunded', httpStatus: 409, message: 'Payment was partially refunded; the remaining balance was refunded. Support review is required.' }
+    }
+    if (remainder === 'failed') {
+      return { kind: 'refund-failed', httpStatus: 500, message: 'Payment was partially refunded. Payment refund requires support review.' }
+    }
+    return { kind: 'not-paid', httpStatus: 409, message: 'Payment was partially refunded; the remaining balance refund requires support review.' }
+  }
+  // Post the money: the rent leg first (capped by the remaining
+  // rent allowance); a remainder is an approved charge the customer
+  // is settling, posted as Charge when the Charge cap allows it. A
+  // remainder that fits neither cap cannot be posted honestly —
+  // refund the intent instead of keeping money the ledger cannot
+  // record.
+  const baseCurrency = receivable.currency.toUpperCase()
+  const rentRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Rent)).remaining
+  const rentLeg = Math.min(receivable.outstandingBalance, rentRemaining)
+  const chargeLeg = Number((receivable.outstandingBalance - rentLeg).toFixed(2))
+  if (chargeLeg > 0) {
+    const chargeRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge)).remaining
+    if (chargeLeg > chargeRemaining) {
+      const unpostable = await refundSucceeded()
+      if (unpostable === 'refunded') {
+        return { kind: 'refunded', httpStatus: 409, message: 'Balance includes charges that must be settled at the counter; the payment was refunded. Support review is required.' }
+      }
+      return { kind: 'refund-failed', httpStatus: 500, message: 'Balance includes charges that must be settled at the counter. Payment refund requires support review.' }
+    }
+  }
+  // Settled legs mirror the checkout finalisation split: a lone leg
+  // takes the FULL provider total, so no cent is lost to rounding;
+  // two legs split it with the remainder on Charge.
+  const settledRentAmount = rentLeg > 0
+    ? (chargeLeg > 0 ? Number((rentLeg * fxRate).toFixed(2)) : amountInPaymentCurrency)
+    : 0
+  const settledChargeAmount = chargeLeg > 0
+    ? Number((amountInPaymentCurrency - settledRentAmount).toFixed(2))
+    : 0
+  const posted: unknown[] = []
+  try {
+    if (rentLeg > 0) {
+      posted.push(await postProviderPayment({
+        bookingId: booking._id.toString(),
+        date: new Date(),
+        amount: rentLeg,
+        currency: baseCurrency,
+        provider: 'stripe',
+        providerReference: paymentIntent.id,
+        actorId: booking.driver?.toString(),
+        note: 'Online balance payment',
+        idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-rent`,
+        purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+        settledAmount: settledRentAmount,
+        settledCurrency: paymentCurrency,
+        fxRate,
+        fxSource: snapshot.fxSource,
+        fxAt: snapshot.fxAt,
+      }))
+    }
+    if (chargeLeg > 0) {
+      posted.push(await postProviderPayment({
+        bookingId: booking._id.toString(),
+        date: new Date(),
+        amount: chargeLeg,
+        currency: baseCurrency,
+        provider: 'stripe',
+        providerReference: paymentIntent.id,
+        actorId: booking.driver?.toString(),
+        note: 'Online balance payment (approved charge)',
+        idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-charge`,
+        purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+        settledAmount: settledChargeAmount,
+        settledCurrency: paymentCurrency,
+        fxRate,
+        fxSource: snapshot.fxSource,
+        fxAt: snapshot.fxAt,
+      }))
+    }
+  } catch (postErr) {
+    // The provider took the money but the ledger refused it: refund
+    // first, then answer (never a bare 400 with the money kept).
+    logger.error('[booking.settlePayBalanceIntent] Ledger refused the online balance payment', postErr)
+    const postRefund = await refundSucceeded()
+    if (postRefund === 'refunded') {
+      return { kind: 'refunded', httpStatus: 409, message: 'Payment could not be recorded; the payment was refunded. Support review is required.' }
+    }
+    return { kind: 'refund-failed', httpStatus: 500, message: 'Payment could not be recorded. Payment refund requires support review.' }
+  }
+  // The stored intent is spent: clear it now that its money is
+  // posted, so a later balance opens a fresh intent instead of
+  // tripping over this succeeded one. Guarded to this intent id and
+  // best-effort: a clear failure must not fail a confirm whose
+  // money is already posted (the already-posted replay check still
+  // answers for a retry).
+  try {
+    await Booking.updateOne(
+      { _id: booking._id, payBalancePaymentIntentId: paymentIntent.id },
+      { $set: { payBalancePaymentIntentId: null } },
+    )
+  } catch (clearErr) {
+    logger.error('[booking.settlePayBalanceIntent] Failed to clear spent pay-balance intent', clearErr)
+  }
+  // The booking status follows the ledger (Pending -> Paid with the
+  // hold window cleared, Deposit -> PaidInFull). A conflict here
+  // flags the posted payment for reversal — the money movement is
+  // real and stays on the ledger, the booking stays unconfirmed.
+  const statusRefresh = await refreshBookingPaymentStatus(booking._id)
+  if (statusRefresh.conflict) {
+    return { kind: 'held', httpStatus: 409, message: 'Booking could not be confirmed; the posted payment is flagged for reversal.', payments: posted, statusRefresh }
+  }
+  return { kind: 'posted', httpStatus: 200, message: 'Balance payment posted', payments: posted, statusRefresh }
+}
+
+/**
+ * R15-B1 — server-side pay-balance reconciliation for the Stripe
+ * webhook / sweeper (checkoutReconciliation): the same settlement
+ * the browser confirm runs, without a browser. An already-posted
+ * intent is a replay (already-posted), never a second posting.
+ */
+export const reconcilePayBalanceIntent = async (
+  bookingId: string,
+  paymentIntentId: string,
+): Promise<PayBalanceSettleResult | { kind: 'already-posted', httpStatus: 200, message: string, payments: unknown[], statusRefresh: Awaited<ReturnType<typeof refreshBookingPaymentStatus>> }> => {
+  const booking = await Booking.findById(bookingId)
+  if (!booking) {
+    const orphanIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (orphanIntent.status === 'succeeded' && orphanIntent.metadata.bookingId === bookingId) {
+      const orphanRefund = await refundSucceededIntent(stripeAPI, orphanIntent.id, `orphan-pay-balance-${orphanIntent.id}`)
+      if (orphanRefund === 'refunded') {
+        return { kind: 'refunded', httpStatus: 410, message: 'Booking expired; the payment was refunded' }
+      }
+      return { kind: 'refund-failed', httpStatus: 500, message: 'Booking expired. Payment refund requires support review.' }
+    }
+    return { kind: 'not-paid', httpStatus: 404, message: 'Booking not found' }
+  }
+  const alreadyPosted = await RentalPayment.findOne({
+    booking: booking._id,
+    providerReference: paymentIntentId,
+    status: bookcarsTypes.RentalPaymentStatus.Posted,
+  }).lean()
+  if (alreadyPosted) {
+    const statusRefresh = await refreshBookingPaymentStatus(booking._id)
+    return { kind: 'already-posted', httpStatus: 200, message: 'Balance payment already posted', payments: [alreadyPosted], statusRefresh }
+  }
+  if (booking.deletedAt) {
+    const intent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (intent.status === 'succeeded' && intent.metadata.bookingId === bookingId) {
+      const refund = await refundSucceededIntent(stripeAPI, intent.id, `orphan-pay-balance-${intent.id}`)
+      if (refund === 'refunded') {
+        return { kind: 'refunded', httpStatus: 410, message: 'Booking expired; the payment was refunded' }
+      }
+      return { kind: 'refund-failed', httpStatus: 500, message: 'Booking expired. Payment refund requires support review.' }
+    }
+    return { kind: 'not-paid', httpStatus: 404, message: 'Booking not found' }
+  }
+  return settlePayBalanceIntent(booking, paymentIntentId)
+}
+
+/**
  * R10-C02 — confirm a pay-balance PaymentIntent: verify the intent
  * against the provider (the confirmPaymentIntent discipline — a
  * succeeded intent that disagrees with the booking is refunded,
@@ -1436,234 +1755,20 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
       res.json({ payment: alreadyPosted, statusRefresh: refresh })
       return
     }
-    if (booking.expireAt && new Date(booking.expireAt) <= new Date()) {
-      const expiredIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
-      if (expiredIntent.status === 'succeeded') {
-        verifiedPaymentIntentId = expiredIntent.id
-        // R11-N03 — route through refundSucceededIntent (same key
-        // family as the sibling refunds): a raw refunds.create here
-        // threw on an already-refunded charge and the outer catch
-        // retried it under a different key, then answered a
-        // misleading 500 for money already returned.
-        const expiredRefund = await refundSucceededIntent(stripeAPI, expiredIntent.id, `expired-pay-balance-${expiredIntent.id}`)
-        if (expiredRefund === 'refunded') {
-          res.status(410).send('Booking hold expired; the payment was refunded')
-          return
-        }
-        if (expiredRefund === 'failed') {
-          res.status(500).send('Booking hold expired. Payment refund requires support review.')
-          return
-        }
-        res.status(410).send('Booking hold expired; the payment can no longer be taken online')
-        return
-      }
-      res.status(410).send('Booking hold expired; the payment can no longer be taken online')
+    // R15-B1/B6 — verify + post (or refund) through the shared
+    // settlement the webhook reconciliation also runs.
+    verifiedPaymentIntentId = paymentIntentId
+    const settled = await settlePayBalanceIntent(booking, paymentIntentId)
+    if (settled.kind === 'posted') {
+      res.json({ payments: settled.payments, statusRefresh: settled.statusRefresh })
       return
     }
-    const snapshot = booking.financialSnapshot
-    const hasRealSnapshot = !!snapshot && typeof snapshot.rentalTotal === 'number'
-    if (!hasRealSnapshot || booking.payBalancePaymentIntentId !== paymentIntentId) {
-      // Unlinked intent: a succeeded one took money that is not
-      // this booking’s pay-balance intent — refund it before
-      // the 409 (confirmPaymentIntent discipline).
-      try {
-        const unlinkedIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
-        if (unlinkedIntent.status === 'succeeded') {
-          // R12-NEW-01 — route through refundSucceededIntent (same key
-          // family as the sibling refunds): an already-refunded charge
-          // answers 'refunded', never a misleading 500.
-          const unlinkedRefund = await refundSucceededIntent(stripeAPI, unlinkedIntent.id, `refund-${unlinkedIntent.id}-pay-balance-mismatch`)
-          if (unlinkedRefund === 'refunded') {
-            res.status(409).send('Payment intent is not linked to this booking; the payment was refunded. Support review is required.')
-            return
-          }
-          if (unlinkedRefund === 'failed') {
-            logger.error('[booking.confirmPayBalance] Failed to refund unlinked payment intent', new Error(`refund result: ${unlinkedRefund}`))
-            res.status(500).send('Payment intent is not linked to this booking. Payment refund requires support review.')
-            return
-          }
-          // 'not-paid' — the intent stopped being succeeded between the
-          // retrieve and the refund; fall through to the plain 409 below.
-        }
-      } catch (err) {
-        logger.error(`[booking.confirmPayBalance] Could not retrieve unlinked payment intent ${paymentIntentId}`, err)
-      }
-      res.status(409).send('Payment intent is not linked to this booking')
+    if (settled.kind === 'held') {
+      res.status(409).json({ payments: settled.payments, statusRefresh: settled.statusRefresh, reversalRequired: true })
       return
     }
-    const receivable = await getContractReceivable(booking)
-    if (receivable.outstandingBalance <= 0) {
-      res.status(409).send('No outstanding balance on this booking')
-      return
-    }
-    const paymentCurrency = (snapshot.paymentCurrency || snapshot.baseCurrency || env.BASE_CURRENCY).toUpperCase()
-    const fxRate = snapshot.fxRate && snapshot.fxRate > 0
-      ? snapshot.fxRate
-      : (snapshot.amountDueNow > 0 ? snapshot.amountDueNowInPaymentCurrency / snapshot.amountDueNow : 1)
-    const amountInPaymentCurrency = Number((receivable.outstandingBalance * fxRate).toFixed(2))
-    const paymentIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
-    if (paymentIntent.status !== 'succeeded'
-      || paymentIntent.metadata.bookingId !== booking._id.toString()
-      || paymentIntent.metadata.kind !== 'pay-balance'
-      || paymentIntent.currency.toUpperCase() !== paymentCurrency
-      || paymentIntent.amount_received !== toMinorUnits(amountInPaymentCurrency, paymentCurrency)) {
-      // A succeeded intent that disagrees with the booking is
-      // refunded, never kept (confirmPaymentIntent discipline).
-      if (paymentIntent.status === 'succeeded') {
-        // R11-N03 — same helper as the expired branch: an
-        // already-refunded charge answers 'refunded', never a 500.
-        const mismatchRefund = await refundSucceededIntent(stripeAPI, paymentIntent.id, `refund-${paymentIntent.id}-pay-balance-mismatch`)
-        if (mismatchRefund === 'refunded') {
-          logger.error(`[booking.confirmPayBalance] Payment verification failed for booking ${booking._id}: expected ${amountInPaymentCurrency} ${paymentCurrency}, got ${paymentIntent.amount_received} ${paymentIntent.currency}; payment refunded`)
-          res.status(409).send('Payment verification failed; the payment was refunded. Support review is required.')
-          return
-        }
-        logger.error('[booking.confirmPayBalance] Failed to refund payment after verification mismatch')
-        res.status(500).send('Payment verification failed. Payment refund requires support review.')
-        return
-      }
-      res.status(400).send('Payment verification failed')
-      return
-    }
-    verifiedPaymentIntentId = paymentIntent.id
-    // R8-01 (D1) — the refund-state gate, shared with the checkout
-    // confirm path: a dashboard refund while the intent was open
-    // must never post into a paid booking.
-    let refundState: ChargeRefundState
-    try {
-      refundState = await getChargeRefundState(stripeAPI, paymentIntent)
-    } catch (err) {
-      logger.error('[booking.confirmPayBalance] Failed to read charge refund state', err)
-      res.status(503).send('Payment provider unavailable; support review is required')
-      return
-    }
-    if (refundState === 'full') {
-      res.status(409).send('Payment was already refunded; the balance was not paid. Support review is required.')
-      return
-    }
-    if (refundState === 'partial') {
-      const remainder = await refundSucceededIntent(stripeAPI, paymentIntent.id)
-      if (remainder === 'refunded') {
-        res.status(409).send('Payment was partially refunded; the remaining balance was refunded. Support review is required.')
-        return
-      }
-      if (remainder === 'failed') {
-        res.status(500).send('Payment was partially refunded. Payment refund requires support review.')
-        return
-      }
-      res.status(409).send('Payment was partially refunded; the remaining balance refund requires support review.')
-      return
-    }
-    // Post the money: the rent leg first (capped by the remaining
-    // rent allowance); a remainder is an approved charge the
-    // customer is settling, posted as Charge when the Charge cap
-    // allows it. A remainder that fits neither cap cannot be
-    // posted honestly — refund the intent instead of keeping money
-    // the ledger cannot record.
-    const baseCurrency = receivable.currency.toUpperCase()
-    const rentRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Rent)).remaining
-    const rentLeg = Math.min(receivable.outstandingBalance, rentRemaining)
-    const chargeLeg = Number((receivable.outstandingBalance - rentLeg).toFixed(2))
-    if (chargeLeg > 0) {
-      const chargeRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge)).remaining
-      if (chargeLeg > chargeRemaining) {
-        const unpostable = await refundSucceededIntent(stripeAPI, paymentIntent.id)
-        if (unpostable === 'refunded') {
-          res.status(409).send('Balance includes charges that must be settled at the counter; the payment was refunded. Support review is required.')
-          return
-        }
-        res.status(500).send('Balance includes charges that must be settled at the counter. Payment refund requires support review.')
-        return
-      }
-    }
-    // Settled legs mirror the checkout finalisation split (R6-25):
-    // a lone leg takes the FULL provider total, so no cent is lost
-    // to rounding; two legs split it with the remainder on Charge.
-    const settledRentAmount = rentLeg > 0
-      ? (chargeLeg > 0 ? Number((rentLeg * fxRate).toFixed(2)) : amountInPaymentCurrency)
-      : 0
-    const settledChargeAmount = chargeLeg > 0
-      ? Number((amountInPaymentCurrency - settledRentAmount).toFixed(2))
-      : 0
-    const posted: unknown[] = []
-    try {
-      if (rentLeg > 0) {
-        posted.push(await postProviderPayment({
-          bookingId: booking._id.toString(),
-          date: new Date(),
-          amount: rentLeg,
-          currency: baseCurrency,
-          provider: 'stripe',
-          providerReference: paymentIntent.id,
-          actorId: booking.driver?.toString(),
-          note: 'Online balance payment',
-          idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-rent`,
-          purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
-          settledAmount: settledRentAmount,
-          settledCurrency: paymentCurrency,
-          fxRate,
-          fxSource: snapshot.fxSource,
-          fxAt: snapshot.fxAt,
-        }))
-      }
-      if (chargeLeg > 0) {
-        posted.push(await postProviderPayment({
-          bookingId: booking._id.toString(),
-          date: new Date(),
-          amount: chargeLeg,
-          currency: baseCurrency,
-          provider: 'stripe',
-          providerReference: paymentIntent.id,
-          actorId: booking.driver?.toString(),
-          note: 'Online balance payment (approved charge)',
-          idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-charge`,
-          purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
-          settledAmount: settledChargeAmount,
-          settledCurrency: paymentCurrency,
-          fxRate,
-          fxSource: snapshot.fxSource,
-          fxAt: snapshot.fxAt,
-        }))
-      }
-    } catch (postErr) {
-      // The provider took the money but the ledger refused it:
-      // refund first, then answer (never a bare 400 with the
-      // money kept).
-      logger.error('[booking.confirmPayBalance] Ledger refused the online balance payment', postErr)
-      const postRefund = await refundSucceededIntent(stripeAPI, paymentIntent.id)
-      if (postRefund === 'refunded') {
-        res.status(409).send('Payment could not be recorded; the payment was refunded. Support review is required.')
-        return
-      }
-      res.status(500).send('Payment could not be recorded. Payment refund requires support review.')
-      return
-    }
-    // NEW-P1-02 — the stored intent is spent: clear it now that its
-    // money is posted, so a later balance (re-price, new approved
-    // charge) opens a fresh intent instead of tripping over this
-    // succeeded one. Guarded to this intent id and best-effort: a
-    // clear failure must not fail a confirm whose money is already
-    // posted (a retried confirm still answers 200 through the
-    // replay-safe alreadyPosted check above).
-    try {
-      await Booking.updateOne(
-        { _id: booking._id, payBalancePaymentIntentId: paymentIntent.id },
-        { $set: { payBalancePaymentIntentId: null } },
-      )
-    } catch (clearErr) {
-      logger.error('[booking.confirmPayBalance] Failed to clear spent pay-balance intent', clearErr)
-    }
-    // The booking status follows the ledger (Pending -> Paid with
-    // the hold window cleared, Deposit -> PaidInFull). A conflict
-    // here answers 409 with the posted payment flagged for
-    // reversal (R10-A02 (b) precedent) — the money movement is
-    // real and stays on the ledger, the booking stays unconfirmed.
-    const statusRefresh = await refreshBookingPaymentStatus(booking._id)
-    if (statusRefresh.conflict) {
-      res.status(409).json({ payments: posted, statusRefresh, reversalRequired: true })
-      return
-    }
-    res.json({ payments: posted, statusRefresh })
+    res.status(settled.httpStatus).send(settled.message)
+    return
   } catch (err) {
     if (err instanceof BookingConflictError) {
       if (verifiedPaymentIntentId) {
@@ -1697,7 +1802,7 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
           return
         }
         const failedIntent = await stripeAPI.paymentIntents.retrieve(verifiedPaymentIntentId)
-        if (failedIntent.status === 'succeeded') {
+        if (failedIntent.status === 'succeeded' && failedIntent.metadata.bookingId === req.params.id) {
           // R11-N03 — route through refundSucceededIntent: an
           // already-refunded charge is 'refunded' (409, money already
           // back), not a 500. The helper re-retrieves the intent, so
@@ -1845,6 +1950,13 @@ export const checkout = async (req: Request, res: Response) => {
 
       const existingUser = await User.findOne({ email: driver.email?.toLowerCase() })
 
+      // R15 (P2-1) — a supplier/admin/staff account can never be
+      // attached as the checkout driver by email.
+      if (existingUser && existingUser.type !== bookcarsTypes.UserType.User) {
+        res.status(409).send('CHECKOUT_ACCOUNT_MISMATCH: This email belongs to an existing account. Sign in to that account, or correct the email address.')
+        return
+      }
+
       if (existingUser) {
         // GH-37 — an exact email match attaches the booking to that
         // account with no confirm step. A typo'd email that belongs to
@@ -1894,7 +2006,7 @@ export const checkout = async (req: Request, res: Response) => {
         }
         user = new User({
           fullName: driver.fullName,
-          email: driver.email,
+          email: typeof driver.email === 'string' ? driver.email.trim().toLowerCase() : driver.email,
           phone: driver.phone,
           birthDate: driver.birthDate,
           language: driver.language,
@@ -1902,6 +2014,8 @@ export const checkout = async (req: Request, res: Response) => {
           license: null,
           verified: false,
           blacklisted: false,
+          active: false,
+          signupOrigin: 'guest',
         })
         await user.save()
         guestUserCreatedInRequest = true
@@ -1930,8 +2044,7 @@ export const checkout = async (req: Request, res: Response) => {
           await user.save()
         }
 
-        const token = new Token({ user: user._id, token: helper.generateToken() })
-        await token.save()
+        const rawToken = await issueAccountToken(user._id, 'activate')
 
         i18n.locale = user.language
 
@@ -1942,7 +2055,7 @@ export const checkout = async (req: Request, res: Response) => {
           html: `<p>
           ${i18n.t('HELLO')}${user.fullName},<br><br>
           ${i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
-          ${helper.joinURL(env.FRONTEND_HOST, 'activate')}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(token.token)}<br><br>
+          ${helper.joinURL(env.FRONTEND_HOST, 'activate')}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(rawToken)}<br><br>
           ${i18n.t('REGARDS')}<br>
           </p>`,
         }
@@ -1954,17 +2067,27 @@ export const checkout = async (req: Request, res: Response) => {
         try {
           await mailHelper.sendMail(mailOptions)
         } catch (mailErr) {
-          logger.error(`[booking.checkout] Activation email failed for new guest ${user.email}; checkout continues, activation is re-sendable`, mailErr)
+          logger.error(`[booking.checkout] Activation email failed for new guest ${user._id}; checkout continues, activation is re-sendable`, mailErr)
         }
       }
 
       body.booking.driver = user._id.toString()
     } else {
-      user = await User.findById(body.booking.driver)
+      // R15 (P2-1) — the driver-id branch used to attach ANY user
+      // id (including supplier/admin) with no proof. It now
+      // requires an authenticated session for that same driver
+      // (verifyTokenOptional on the route); anonymous callers must
+      // use the driver-object proof path above.
+      const driverId = typeof body.booking.driver === 'string' ? body.booking.driver : String(body.booking.driver || '')
+      if (!req.user?._id || req.user._id !== driverId) {
+        res.status(403).send('CHECKOUT_DRIVER_PROOF_REQUIRED: Sign in as the driver, or provide the driver details to check out.')
+        return
+      }
+      user = await User.findOne({ _id: driverId, type: bookcarsTypes.UserType.User })
     }
 
-    if (!user) {
-      throw new Error(`User ${body.booking.driver} not found`)
+    if (!user || user.type !== bookcarsTypes.UserType.User) {
+      throw new Error('Booking driver not found')
     }
     // GA-PAR-22: a trashed client cannot be booked from the public
     // funnel (covers both the existing-account-by-email branch and the
@@ -2079,7 +2202,10 @@ export const checkout = async (req: Request, res: Response) => {
 
     let additionalDriverId: string | undefined
     if (body.booking.additionalDriver && body.additionalDriver) {
-      const additionalDriver = new AdditionalDriver(body.additionalDriver)
+      const { fullName, email, phone, birthDate } = body.additionalDriver as {
+        fullName?: string, email?: string, phone?: string, birthDate?: Date | string
+      }
+      const additionalDriver = new AdditionalDriver({ fullName, email, phone, birthDate })
       await additionalDriver.save()
       additionalDriverId = additionalDriver._id.toString()
       guestAdditionalDriverId = additionalDriver._id.toString()
@@ -2406,7 +2532,7 @@ export const notifyDriver = async (booking: env.Booking) => {
     const expo = new Expo({ accessToken: env.EXPO_ACCESS_TOKEN })
 
     if (!Expo.isExpoPushToken(token)) {
-      logger.info(`Push token ${token} is not a valid Expo push token.`)
+      logger.info(`[booking.notifyDriver] Stored push token for driver ${driver._id} is not a valid Expo push token.`)
       return
     }
 
@@ -2560,8 +2686,11 @@ export const update = async (req: Request, res: Response) => {
       // 403 CLIENT_TRASHED (same rule as create/checkout).
       const submittedDriverId = bookingId(body.booking.driver as string | { _id?: string })
       if (submittedDriverId && submittedDriverId !== booking.driver.toString()) {
-        const newDriver = await User.findOne({ _id: submittedDriverId, type: bookcarsTypes.UserType.User }).select('_id clientStatus blacklisted deletedAt').lean()
-        if (!newDriver) {
+        const newDriver = await User.findOne({ _id: submittedDriverId, type: bookcarsTypes.UserType.User }).select('_id supplier clientStatus blacklisted deletedAt').lean()
+        // R15 (P2-2) — reassignment only to own-agency or platform
+        // (supplier null) clients; only when the driver changes, so
+        // legacy rows do not break unrelated edits.
+        if (!newDriver || (newDriver.supplier && newDriver.supplier.toString() !== booking.supplier.toString())) {
           res.status(400).send('Booking customer not found')
           return
         }
@@ -2639,6 +2768,27 @@ export const update = async (req: Request, res: Response) => {
       // R9-03 — the pre-edit price: a price change on a snapshot-less
       // booking must move the Draft invoice too (below).
       const priceBeforeUpdate = Number(booking.price || 0)
+      // R15-B11 — a negative (or non-finite) price inverts the
+      // receivable/overpaid math and the invoice subtotal; create
+      // already refuses it, update must too.
+      if (price !== undefined && price !== null && (!Number.isFinite(Number(price)) || Number(price) < 0)) {
+        res.status(400).send('Booking price cannot be negative')
+        return
+      }
+      // R15-B10 — flipping to Void with posted money strands it: no
+      // cancellation record, no pending-refund row, receivable
+      // excluded as Void. Void requires zero posted payments;
+      // collected money leaves through the cancel workflow.
+      if (status === bookcarsTypes.BookingStatus.Void && previousStatus !== bookcarsTypes.BookingStatus.Void) {
+        const postedPayment = await RentalPayment.exists({
+          booking: booking._id,
+          $or: postedStatusOr,
+        })
+        if (postedPayment) {
+          res.status(409).send('VOID_WITH_PAYMENTS: This booking has posted payments and cannot be voided; cancel it through the cancel workflow so the money is refunded or recorded.')
+          return
+        }
+      }
 
       // Mongoose hydrates a missing financialSnapshot as {} (truthy), so the
       // lock must only apply when a real snapshot with a rental total exists;
@@ -3217,6 +3367,24 @@ export const updateStatus = async (req: Request, res: Response) => {
       return
     }
 
+    // R15-B10 — bulk Void with posted money strands it (see update):
+    // the whole request refuses, nothing mutates.
+    if (status === bookcarsTypes.BookingStatus.Void) {
+      for (const booking of bookings) {
+        if (booking.status === bookcarsTypes.BookingStatus.Void) {
+          continue
+        }
+        const postedPayment = await RentalPayment.exists({
+          booking: booking._id,
+          $or: postedStatusOr,
+        })
+        if (postedPayment) {
+          res.status(409).send(`VOID_WITH_PAYMENTS: Booking ${booking._id.toString()} has posted payments and cannot be voided; cancel it through the cancel workflow so the money is refunded or recorded.`)
+          return
+        }
+      }
+    }
+
     // Wave 2.8 (C13) — reactivating a Cancelled booking needs a reason
     // (3-1000 chars, recorded in the server log). Only a LIVE target
     // status reactivates — moving Cancelled to Void is
@@ -3509,10 +3677,30 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
     await booking?.deleteOne()
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[booking.deleteTempBooking] ${i18n.t('ERROR')} ${JSON.stringify({ bookingId, sessionId })}`, err)
+    logger.error(`[booking.deleteTempBooking] ${i18n.t('ERROR')} booking ${bookingId}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
+
+// R15 (P2-7) — guest capability: lookup mints a 2-hour token,
+// stored only as SHA-256 hash, rotated on every lookup. The
+// checkout sessionId (Stripe cs_... / pay-later UUID) is no longer
+// handed out by lookup and no longer a permanent guest key.
+export const GUEST_ACCESS_TTL_MS = 2 * 60 * 60 * 1000
+const hashGuestToken = (raw: string) => createHash('sha256').update(raw).digest('hex')
+const guestTokenMatches = (booking: { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date | string }, raw?: string) => {
+  if (!raw || !booking.guestAccessTokenHash || !booking.guestAccessExpiresAt) return false
+  if (new Date(booking.guestAccessExpiresAt).getTime() <= Date.now()) return false
+  const presented = Buffer.from(hashGuestToken(raw))
+  const stored = Buffer.from(booking.guestAccessTokenHash)
+  return presented.length === stored.length && timingSafeEqual(presented, stored)
+}
+const maskEmail = (email?: string) => {
+  if (!email || !email.includes('@')) return undefined
+  const [local, domain] = email.split('@')
+  return `${local.slice(0, 1)}***@${domain}`
+}
+const maskPhone = (phone?: string) => (phone ? `***${phone.replace(/\D/g, '').slice(-2)}` : undefined)
 
 /**
  * Get Booking by ID.
@@ -3525,7 +3713,7 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
  */
 export const getBooking = async (req: Request, res: Response) => {
   const { id } = req.params
-  const sessionId = req.query.sessionId as string | undefined
+  const sessionId = (req.query.sessionId as string | undefined) || (req.query.guestToken as string | undefined)
 
   try {
     // R-1: a malformed id must fail fast with a specific 400, not as
@@ -3566,11 +3754,17 @@ export const getBooking = async (req: Request, res: Response) => {
         },
       })
       .populate<{ _additionalDriver: env.AdditionalDriver }>('_additionalDriver')
+      .select('+guestAccessTokenHash')
       .lean()
 
     if (booking) {
-      // 1. SessionId Token Check (for unauthenticated checkout session confirmation)
-      const isValidSession = !!sessionId && booking.sessionId === sessionId
+      // 1. Capability checks: checkout session (CheckoutStatus) or
+      // short-lived guest token from lookup (R15 P2-7). The guest
+      // token arrives in the same ?sessionId= param the current
+      // frontend already forwards, or as ?guestToken=.
+      const isCheckoutSession = !!sessionId && !!booking.sessionId && booking.sessionId === sessionId
+      const isGuestToken = guestTokenMatches(booking as { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date }, sessionId)
+      const isValidSession = isCheckoutSession || isGuestToken
 
       // 2. Role-Based Authorization Check
       const isOwner = !!sessionUserId && booking.driver._id?.toString() === sessionUserId
@@ -3665,6 +3859,39 @@ export const getBooking = async (req: Request, res: Response) => {
       if (booking.onlineSignature) {
         booking.onlineSignature = publicOnlineSignature(booking.onlineSignature) as env.Booking['onlineSignature']
       }
+      // R15 (P2-7) — capability-only reads are masked: reference,
+      // status, car, dates and amounts stay (the receipt page),
+      // contact PII and payment/session identifiers go. A checkout
+      // session keeps driverEmail (CheckoutStatus resend flow);
+      // a guest token does not. Owner/supplier/admin unchanged.
+      delete (booking as unknown as Record<string, unknown>).guestAccessTokenHash
+      if (!isOwner && !isSupplier && !isAdmin) {
+        const view = booking as unknown as Record<string, any>
+        delete view.sessionId
+        delete view.paymentIntentId
+        delete view.payBalancePaymentIntentId
+        delete view.paypalOrderId
+        delete view.customerId
+        delete view.disputeReason
+        if (view.driver && typeof view.driver === 'object') {
+          view.driver = {
+            ...view.driver,
+            email: isCheckoutSession ? view.driver.email : maskEmail(view.driver.email),
+            phone: maskPhone(view.driver.phone),
+          }
+        }
+        if (!isCheckoutSession) {
+          view.driverEmail = maskEmail(view.driverEmail)
+        }
+        if (view._additionalDriver && typeof view._additionalDriver === 'object') {
+          view._additionalDriver = {
+            ...view._additionalDriver,
+            email: maskEmail(view._additionalDriver.email),
+            phone: maskPhone(view._additionalDriver.phone),
+            birthDate: undefined,
+          }
+        }
+      }
 
       res.json(booking)
       return
@@ -3698,30 +3925,47 @@ export const getBookingId = async (req: Request, res: Response) => {
     const booking = await Booking.findOne({ sessionId })
 
     if (!booking) {
-      logger.error('[booking.getBookingId] Booking not found (sessionId):', sessionId)
+      logger.error('[booking.getBookingId] Booking not found for presented session')
       res.sendStatus(204)
       return
     }
     res.json(booking?._id.toString())
   } catch (err) {
-    logger.error(`[booking.getBookingId] (sessionId) ${i18n.t('ERROR')} ${sessionId}`, err)
+    logger.error(`[booking.getBookingId] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }
 
 // R2-A15 - guest booking lookup by reference + email. No oracle: a wrong
-// reference OR a wrong email answers the same generic 404. The returned
-// sessionId is the same capability token getBooking already accepts via
-// ?sessionId= - no new credential is minted.
+// reference OR a wrong email answers the same generic 404.
+// R15 (P2-7) — lookup no longer returns the permanent checkout
+// sessionId. It mints a short-lived guest token (2h, hash stored,
+// rotated every lookup) and returns it as both `guestToken` and
+// `sessionId` so the current frontend navigation
+// (/booking?b=..&session=..) keeps working; getBooking accepts it
+// via ?sessionId= or ?guestToken= and masks PII on that read.
+// CONTRACT: sessionId in THIS response is the guest token, not
+// booking.sessionId; on expiry the guest re-runs lookup.
 export const lookupGuestBooking = async (req: Request, res: Response) => {
   const { reference, email } = (req.body || {}) as { reference?: string, email?: string }
   if (!reference || !email) { res.status(400).send('Reference and email are required'); return }
-  const booking = await Booking.findOne({ reference: String(reference).trim() }).populate<{ driver: env.UserInfo }>('driver', 'email').lean()
-  if (!booking || (booking.driver as env.UserInfo)?.email?.toLowerCase() !== String(email).trim().toLowerCase()) {
+  const booking = await Booking.findOne({ reference: String(reference).trim() }).populate<{ driver: env.UserInfo }>('driver', 'email')
+  if (!booking || booking.deletedAt || (booking.driver as env.UserInfo)?.email?.toLowerCase() !== String(email).trim().toLowerCase()) {
     res.status(404).send('No booking found for this reference and email')
     return
   }
-  res.json({ bookingId: booking._id, sessionId: booking.sessionId })
+  const guestToken = randomBytes(32).toString('base64url')
+  const guestAccessExpiresAt = new Date(Date.now() + GUEST_ACCESS_TTL_MS)
+  booking.guestAccessTokenHash = hashGuestToken(guestToken)
+  booking.guestAccessExpiresAt = guestAccessExpiresAt
+  await booking.save()
+  res.json({
+    bookingId: booking._id,
+    sessionId: guestToken,
+    guestToken,
+    guestAccessExpiresAt,
+    expiresAt: guestAccessExpiresAt,
+  })
 }
 
 /**
@@ -3764,12 +4008,12 @@ export const submitRating = async (req: Request, res: Response) => {
       res.status(400).send('Comment must be at most 1000 characters')
       return
     }
-    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').lean()
+    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').select('+guestAccessTokenHash').lean()
     if (!booking || booking.deletedAt) {
       res.status(404).send('Booking not found')
       return
     }
-    const sessionOk = !!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)
+    const sessionOk = (!!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)) || guestTokenMatches(booking as { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date }, sessionId)
     const referenceOk = !!reference && !!email && !!booking.reference
       && String(reference).trim() === booking.reference
       && (booking.driver as env.UserInfo)?.email?.toLowerCase() === String(email).trim().toLowerCase()
@@ -3835,12 +4079,12 @@ export const getRating = async (req: Request, res: Response) => {
     const sessionId = req.query.sessionId as string | undefined
     const reference = req.query.reference as string | undefined
     const email = req.query.email as string | undefined
-    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').lean()
+    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').select('+guestAccessTokenHash').lean()
     if (!booking || booking.deletedAt) {
       res.status(404).send('Booking not found')
       return
     }
-    const sessionOk = !!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)
+    const sessionOk = (!!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)) || guestTokenMatches(booking as { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date }, sessionId)
     const referenceOk = !!reference && !!email && !!booking.reference
       && String(reference).trim() === booking.reference
       && (booking.driver as env.UserInfo)?.email?.toLowerCase() === String(email).trim().toLowerCase()
@@ -4260,7 +4504,9 @@ export const cancelBooking = async (req: Request, res: Response) => {
         && booking.supplier._id?.toString() === sessionAgencyId
       const isAdmin = !!sessionUser && sessionUser.type === bookcarsTypes.UserType.Admin
 
-      if (!isOwner && !isSupplier && !isAdmin) {
+      const guestRaw = (req.body?.guestToken || req.body?.sessionId || req.query?.guestToken || req.query?.sessionId) as string | undefined
+      const isGuest = guestTokenMatches(booking as { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date }, guestRaw)
+      if (!isOwner && !isSupplier && !isAdmin && !isGuest) {
         logger.error(`[booking.cancelBooking] Forbidden attempt to cancel booking ${id} by user ${sessionUserId}`)
         res.status(403).send('Forbidden: You cannot cancel this booking')
         return
@@ -4297,10 +4543,7 @@ export const cancelBooking = async (req: Request, res: Response) => {
 
       // Wave 2.9 — see the note above: online cancellation is off for
       // this booking.
-      if (!booking.cancellation) {
-        res.status(409).send('This booking cannot be cancelled online. Please contact the agency to cancel it.')
-        return
-      }
+      // R15: cancel request available on every booking; paid option only affects refund terms.
 
       // R13-LIFE-14 - a Pending charge makes the request un-actionable
       // (approve would 409 CANCEL_PENDING_CHARGES in executeStaffCancel):
@@ -4741,7 +4984,23 @@ async function guardTerminalCancel(
   return { ok: true, plan, posted, fullReversalLegs, partialLegs, partialAmount, partialReason }
 }
 
+// R15-B9 — the terminal cancel holds the per-booking lock across
+// plan + reverse + save, so a payment cannot post after the plan is
+// computed and strand money on a Cancelled booking. The lock is
+// reentrant (ledger AsyncLocalStorage), so the reversal helpers
+// taking the same lock inside do not deadlock.
 const executeStaffCancel = async (
+  booking: env.Booking,
+  actorId: string,
+  reason: string,
+  refundDecision: bookcarsTypes.CancelRefundDecision,
+  partial?: { amount: number, reason: string },
+): Promise<StaffCancelResult> => withBookingLock(
+  booking._id.toString(),
+  () => executeStaffCancelLocked(booking, actorId, reason, refundDecision, partial),
+)
+
+const executeStaffCancelLocked = async (
   booking: env.Booking,
   actorId: string,
   reason: string,
@@ -6225,7 +6484,11 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
  * error names the legs already refunded, exactly like the staff
  * cancel. The deposit leg is never reversed.
  */
-export const applyNoShow = async (booking: env.Booking, actorId: string): Promise<void> => {
+// R15-B9 — same per-booking lock as the staff cancel (reentrant).
+export const applyNoShow = async (booking: env.Booking, actorId: string): Promise<void> =>
+  withBookingLock(booking._id.toString(), () => applyNoShowLocked(booking, actorId))
+
+const applyNoShowLocked = async (booking: env.Booking, actorId: string): Promise<void> => {
   // R13-LIFE-02 — the D2 plan, computed exactly as the staff cancel
   // computes it (computeRefundPlan): firstDayRent from the TTC rental
   // total / wall days, keptPerD2 capped at the rent collected.
@@ -6248,6 +6511,38 @@ export const applyNoShow = async (booking: env.Booking, actorId: string): Promis
     .reduce((sum, { amount }) => sum + amount, 0)
   if (cashToRefund > 0 && !plan.cashSessionOpen) {
     throw new Error(`NO_SHOW_NO_CASH_SESSION: This no-show refunds ${cashToRefund} ${plan.currency} in cash, but no cash session is open. Open a cash session first, then mark the no-show.`)
+  }
+  // R15-B7 — the no-show money movement carries the same >=10,000
+  // MAD approval gate as the staff cancel: the rent refund PLUS the
+  // forfeited deposit is the amount at stake. Unapproved, nothing
+  // moves — staff mark-no-show answers 409 and the auto pass leaves
+  // the booking for staff (its catch logs and moves on).
+  const rentRefundTotal = Number(rentLegs.reduce((sum, { amount }) => sum + amount, 0).toFixed(2))
+  const noShowGateAmount = Number((rentRefundTotal + forfeitedAmount).toFixed(2))
+  if (noShowGateAmount > 0 && approvalRequiredFor(noShowGateAmount, plan.currency)) {
+    const gate = await findLatestApproval(booking.supplier, 'booking-cancel', booking._id.toString())
+    const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= noShowGateAmount
+    if (!approved) {
+      const insufficient = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved
+      if (!gate || gate.status === bookcarsTypes.ApprovalDecision.Rejected || insufficient) {
+        await produceApprovalRequest({
+          supplier: booking.supplier,
+          subjectType: 'booking-cancel',
+          subject: booking._id.toString(),
+          amount: noShowGateAmount,
+          currency: plan.currency,
+          requestedBy: new mongoose.Types.ObjectId(actorId),
+          reason: `No-show of booking ${booking.reference || booking._id.toString()}: refund ${rentRefundTotal} ${plan.currency} rent and forfeit ${forfeitedAmount} ${plan.currency} deposit${insufficient ? ` — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${noShowGateAmount - (gate.amount || 0)} ${plan.currency}` : ''}`,
+        })
+      }
+      if (gate?.status === bookcarsTypes.ApprovalDecision.Rejected) {
+        throw new Error(`NO_SHOW_APPROVAL_REJECTED: The no-show refund/forfeiture of ${noShowGateAmount} ${plan.currency} was rejected in approvals. Change the refund decision or ask for a new approval.`)
+      }
+      if (gate?.status === bookcarsTypes.ApprovalDecision.Pending) {
+        throw new Error(`NO_SHOW_APPROVAL_PENDING: A no-show refund/forfeiture of ${noShowGateAmount} ${plan.currency} needs approval by the agency manager/owner first; the approval request is still pending.`)
+      }
+      throw new Error(`NO_SHOW_APPROVAL_REQUIRED: A no-show refund/forfeiture of ${noShowGateAmount} ${plan.currency} needs approval by the agency manager/owner first; an approval request has been opened.`)
+    }
   }
   let refundedRent = 0
   const refundProviderReferences: string[] = []
@@ -6405,7 +6700,7 @@ export const markNoShow = async (req: Request, res: Response) => {
     // R13-LIFE-02 — applyNoShow refuses before any money moves when
     // the rent refund needs a cash session (409, like the staff
     // cancel) or a provider refund fails (502): neither is a bare 400.
-    if (err instanceof Error && err.message.startsWith('NO_SHOW_NO_CASH_SESSION')) {
+    if (err instanceof Error && (err.message.startsWith('NO_SHOW_NO_CASH_SESSION') || err.message.startsWith('NO_SHOW_APPROVAL_'))) {
       res.status(409).send(err.message)
       return
     }

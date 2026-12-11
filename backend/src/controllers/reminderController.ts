@@ -7,7 +7,7 @@ import ReminderFiring from '../models/ReminderFiring'
 import User from '../models/User'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 
 /**
  * GA-PAR-13 — reminders controller (scorecard #30).
@@ -23,12 +23,16 @@ import { agencySupplierId } from '../utils/agencyAuthorization'
  * they carry no other agency).
  */
 
-const scope = (req: Request) => {
+// R15 (P2-3) — an admin agency selector is honoured: with a
+// selector the scope is that agency only; without one (platform
+// route or single-resource call) admin scope stays platform-wide
+// and the resource access is audit-logged by the handler.
+const scope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
-    const requested = typeof req.query.supplier === 'string' ? req.query.supplier : undefined
-    return requested && mongoose.isValidObjectId(requested) ? { supplier: requested } : {}
+    return selected ? { supplier: selected } : {}
   }
-  return { supplier: agencySupplierId(req) || '000000000000000000000000' }
+  return { supplier: selected || '000000000000000000000000' }
 }
 
 const supplierForWrite = (req: Request): string | undefined => {
@@ -196,6 +200,7 @@ export const getOne = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const reminder = await populateReminder(Reminder.findOne({ _id: req.params.id, ...scope(req) })).lean()
     if (!reminder) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (reminder as { supplier?: { _id?: unknown } }).supplier?._id?.toString() || (reminder as { supplier?: unknown }).supplier?.toString(), 'reminder:access')
     res.json(reminder)
   } catch (err) {
     logger.error('[reminder.getOne]', err); res.status(500).send(i18n.t('ERROR'))
@@ -205,8 +210,9 @@ export const getOne = async (req: Request, res: Response) => {
 export const firings = async (req: Request, res: Response) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
-    const reminder = await Reminder.findOne({ _id: req.params.id, ...scope(req) }).select('_id').lean()
+    const reminder = await Reminder.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier').lean()
     if (!reminder) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (reminder.supplier as { _id?: unknown } | undefined)?._id?.toString() || reminder.supplier?.toString(), 'reminder:access')
     const rows = await ReminderFiring.find({ reminder: req.params.id }).sort({ firedAt: -1 }).lean()
     res.json(rows)
   } catch (err) {
@@ -251,6 +257,7 @@ export const update = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const reminder = await Reminder.findOne({ _id: req.params.id, ...scope(req) })
     if (!reminder) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (reminder.supplier as { _id?: unknown } | undefined)?._id?.toString() || reminder.supplier?.toString(), 'reminder:access')
     const supplierId = String(reminder.supplier)
     const current: ReminderInput = {
       linkType: reminder.linkType as bookcarsTypes.ReminderLinkType,
@@ -297,7 +304,10 @@ export const update = async (req: Request, res: Response) => {
 export const remove = async (req: Request, res: Response) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
-    const deleted = await Reminder.deleteOne({ _id: req.params.id, ...scope(req) })
+    const reminder = await Reminder.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier').lean()
+    if (!reminder) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, reminder.supplier?.toString(), 'reminder:remove')
+    const deleted = await Reminder.deleteOne({ _id: reminder._id })
     if (!deleted.deletedCount) { res.sendStatus(404); return }
     await ReminderFiring.deleteMany({ reminder: req.params.id })
     res.sendStatus(200)

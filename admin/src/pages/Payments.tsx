@@ -24,6 +24,7 @@ import env from '@/config/env.config'
 import { strings } from '@/lang/payments'
 import { strings as commonStrings } from '@/lang/common'
 import HelpIcon from '@/components/HelpIcon'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
 
 import '@/assets/css/payments.css'
 
@@ -535,7 +536,7 @@ const Payments = () => {
         setRefundBooking(null)
         setDialogOpen(false)
         setEditingPayment(null)
-        setNotice('')
+        setNotice(feedbackStrings.PAYMENT_RECORDED.replace('{amount}', formatAmount(amount)).replace('{reference}', bookingLabel(selectedBooking)))
         return
       }
       const payment = await RentalPaymentService.create({
@@ -558,7 +559,7 @@ const Payments = () => {
       setRefundBooking(null)
       setDialogOpen(false)
       createKey.current = ''
-      setNotice('')
+      setNotice(feedbackStrings.PAYMENT_RECORDED.replace('{amount}', formatAmount(amount)).replace('{reference}', bookingLabel(selectedBooking)))
       if (payment.statusRefresh?.conflict) {
         setRefreshConflict({ bookingId: form.booking, reason: payment.statusRefresh.conflictReason || '' })
       } else {
@@ -789,7 +790,7 @@ const Payments = () => {
           </div>
           {canRecordPayments && <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => openNew()} disabled={!eligibleBookings.length}>{strings.ADD}</Button>}
         </div>
-        {loadError && <Alert severity="error">{strings.LOAD_ERROR}</Alert>}
+        {loadError && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void reload(UserService.getCurrentUser() || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
         {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
         {refreshConflict && (
           <Alert

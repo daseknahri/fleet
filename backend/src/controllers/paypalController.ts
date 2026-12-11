@@ -327,10 +327,19 @@ export const checkPayPalOrder = async (req: Request, res: Response) => {
     // Pending bookings: they fall through to the refund path, and an
     // unpaid one can reach this branch. Only a Void temp booking is
     // deleted here; a staff-moved booking keeps its record.
-    if (booking.status === bookcarsTypes.BookingStatus.Void) {
-      await booking.deleteOne()
+    // R15-B17 — only terminal unpaid states delete the Void booking.
+    // An APPROVED/CREATED order may still capture: deleting the
+    // booking a beat before capture succeeds strands the money with
+    // no booking to reconcile. Keep it (expireAt + sweeper own the
+    // cleanup) and answer 202 capture-pending.
+    if (order.status === 'VOIDED' || order.status === 'EXPIRED') {
+      if (booking.status === bookcarsTypes.BookingStatus.Void) {
+        await booking.deleteOne()
+      }
+      res.status(400).send(order.status)
+      return
     }
-    res.status(400).send(order.status)
+    res.status(202).send(`PAYPAL_CAPTURE_PENDING: PayPal order is ${order.status}; the booking is kept until the capture settles or the order expires.`)
   } catch (err) {
     if (err instanceof BookingConflictError) {
       if (!captureId) {

@@ -737,6 +737,12 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
   // the public checkout pay-later hold (Pending + 48h expireAt reserves
   // the car).
   const bookingPayload = (from: string, to: string) => ({
+    // R15 driver proof: anonymous checkout must carry the driver
+    // object (the owner token is not the driver session).
+    driver: {
+      email: m4driver.email, fullName: m4driver.fullName,
+      phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+    },
     booking: {
       supplier: supplier._id.toString(), car: m4car._id.toString(), driver: m4driver._id.toString(),
       pickupLocation: m4location.toString(), dropOffLocation: m4location.toString(),

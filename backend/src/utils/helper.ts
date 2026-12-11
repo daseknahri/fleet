@@ -242,7 +242,7 @@ export const delay = (ms: number) => new Promise((res) => setTimeout(res, ms))
  * — never at a call site — when a new sensitive field appears.
  */
 const REDACTED_VALUE = '[REDACTED]'
-const SENSITIVE_KEY = /password|token|secret|iban|swift|bic|accountNumber|cardNumber|cvv|email|phone|address/i
+const SENSITIVE_KEY = /password|token|secret|iban|swift|bic|accountNumber|cardNumber|cvv|email|phone|address|fullName|birth|cinNumber|passport|license|licence|signature|rib|customerId|sessionId|paymentIntent|paypalOrder|authorization|cookie|(^|_)notes$/i
 const MAX_REDACT_DEPTH = 5
 const MAX_STRINGIFIED_LENGTH = 10000
 
@@ -263,6 +263,9 @@ export const redactForLog = (value: any, depth = 0): any => {
   }
   if (value instanceof Date) {
     return value
+  }
+  if (typeof value === 'string') {
+    return redactText(value)
   }
   if (Array.isArray(value)) {
     return value.map((item) => redactForLog(item, depth + 1))
@@ -299,13 +302,14 @@ export const safeStringify = (obj: any) => {
 }
 
 /**
- * Redacts PII inside free text (error messages, stacks) for logging:
- * email addresses become '[REDACTED EMAIL]'. ROB-04 — err.message /
+ * Redacts PII/secrets inside free text (messages, error text,
+ * stacks) for logging. R15 (FE A1/B7) — emails, provider keys,
+ * bearer/JWT/push tokens, credential key=value pairs, token URL
+ * segments and bare long token-like segments are masked. ROB-04 — err.message /
  * err.stack are plain strings, so redactForLog cannot see the PII
  * inside them; logger.ts routes both through here before writing.
- * Only emails are masked: the other PII classes (tokens, passwords)
- * appear as structured fields and are already covered by
- * redactForLog/safeStringify.
+ * Structured fields are additionally covered by
+ * redactForLog/safeStringify; this is the free-text leg.
  *
  * @param {string} text
  * @returns {string}
@@ -314,7 +318,26 @@ export const redactText = (text: string): string => {
   if (typeof text !== 'string' || text.length === 0) {
     return text
   }
-  return text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED EMAIL]')
+  return text
+    // Emails first (they also appear inside token URLs).
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED EMAIL]')
+    // Provider / bearer credentials with a recognisable shape.
+    .replace(/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9_-]+/g, '[REDACTED]')
+    .replace(/\bwhsec_[A-Za-z0-9_-]+/g, '[REDACTED]')
+    .replace(/ExponentPushToken\[[^\]]*\]/g, '[REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, '[REDACTED]')
+    .replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
+    // key=value / "key":"value" pairs for credential-shaped keys.
+    .replace(/((?:password|token|secret|authorization|cookie|sessionId|customerId|paymentIntentId|paypalOrderId)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[REDACTED]')
+    // Token-bearing URL paths: /confirm-email/<email>/<token>,
+    // /check-token/<type>/<id>/<email>/<token>, ?t=<token> and friends.
+    .replace(/((?:confirm-email|check-token|verify-recaptcha|resend|activate|reset-password)\/[^\s/]*\/)[^\s/]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:t|token|access_token|sessionId)=)[^&\s]+/gi, '$1[REDACTED]')
+    // Bare long token-like segments (nanoid + timestamp, randomUUID
+    // is 36 chars with dashes, activation tokens are longer). Plain
+    // 24-hex ObjectIds stay readable: they are identifiers, not
+    // credentials, and logs key on them.
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, (segment) => (/^[0-9a-f]{24}$/i.test(segment) || !/[0-9]/.test(segment) || !/[A-Za-z]/.test(segment) ? segment : '[REDACTED]'))
 }
 
 /**

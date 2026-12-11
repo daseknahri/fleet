@@ -81,5 +81,14 @@ const schema = new Schema<env.Invoice>({
 // documents whose number is actually a string (issued invoices): drafts
 // coexist freely, issued numbers stay unique per supplier.
 schema.index({ supplier: 1, number: 1 }, { unique: true, partialFilterExpression: { number: { $type: 'string' } } })
+// R15-B14 — one ACTIVE invoice per (booking, supplier): the
+// find-then-create guard raced under concurrent create/ensureDraft/
+// quote-convert, leaving two issuable invoices for one booking.
+// Partial filter over the non-voided statuses (draft/issued are the
+// whole enum besides voided; $ne is not a partial-filter operator).
+schema.index(
+  { booking: 1, supplier: 1 },
+  { unique: true, partialFilterExpression: { status: { $in: [bookcarsTypes.InvoiceStatus.Draft, bookcarsTypes.InvoiceStatus.Issued] } } },
+)
 schema.index({ supplier: 1, createdAt: -1 })
 export default model<env.Invoice>('Invoice', schema)

@@ -100,6 +100,8 @@ const bookingSchema = new Schema<env.Booking>(
     price: {
       type: Number,
       required: [true, "can't be blank"],
+      // R15-B11 — a negative rental total inverts receivable math.
+      min: 0,
     },
     // R8-07 — the fixed baseline price reductions are measured against
     // (coordinator decision D2): captured lazily on the first
@@ -245,6 +247,13 @@ const bookingSchema = new Schema<env.Booking>(
       type: String,
       index: true,
     },
+    // R15 (P2-7) — guest-lookup capability: reference+email mints a
+    // short-lived token whose SHA-256 hash lives here (never the raw
+    // value, never returned). Rotated on every lookup, so a leaked
+    // guest link dies at expiry or at the next lookup — unlike the
+    // permanent checkout sessionId it used to hand out.
+    guestAccessTokenHash: { type: String, select: false },
+    guestAccessExpiresAt: { type: Date },
     // F4 / W1 #15 — restores upstream's sparse-unique backstop against
     // one PaymentIntent finalising two bookings (removed in GA without
     // a cited decision; the finalisation guard was the only backstop).
@@ -364,6 +373,9 @@ const bookingSchema = new Schema<env.Booking>(
       extraKm: { type: Number, min: 0 },
       fuel: { type: Number, min: 0 },
       wash: { type: Number, min: 0 },
+      // R15-A2 — extras that could not be priced because the
+      // handover baseline reading is missing, confirmed uncharged.
+      missingBaseline: [{ type: String, maxlength: 40 }],
       recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       recordedAt: { type: Date },
     },

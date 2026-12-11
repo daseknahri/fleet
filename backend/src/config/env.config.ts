@@ -831,6 +831,96 @@ export const FACEBOOK_APP_ID = __env__('BC_FACEBOOK_APP_ID', false, 'FACEBOOK_AP
 export const FACEBOOK_APP_SECRET = __env__('BC_FACEBOOK_APP_SECRET', false, 'FACEBOOK_APP_SECRET')
 
 /**
+ * R15 (FE A3) — production boot guard against baked/identical
+ * placeholder secrets. The shipped .env.docker carried ONE short
+ * value reused across cookie/JWT/Stripe/PayPal/SMTP/reCAPTCHA/Expo/
+ * Facebook/IPinfo; the old guard only rejected three exact
+ * placeholder literals, so that file booted. This validator names
+ * variables only — never values — and runs in production only, so
+ * dev/test dummy envs keep booting. Exported pure for unit tests.
+ *
+ * Rules: known placeholder literal per var; the same non-empty
+ * value in two or more distinct secret vars; provider formats
+ * (Stripe sk_/rk_, webhook whsec_ when set); minimum lengths that
+ * reject the 22-char baked value (cookie/JWT >= 32 as their docs
+ * already require, PayPal id/secret >= 40, reCAPTCHA >= 30 when
+ * set). Optional vars left unset/placeholder-shaped for social
+ * login are only checked when they carry a real-looking value,
+ * except the payment/reCAPTCHA vars production requires.
+ */
+export const validateProductionSecrets = (values: Record<string, string | undefined>): string[] => {
+  const errors: string[] = []
+  const placeholders: Record<string, string> = {
+    BC_STRIPE_SECRET_KEY: 'STRIPE_SECRET_KEY',
+    BC_PAYPAL_CLIENT_ID: 'PAYPAL_CLIENT_ID',
+    BC_PAYPAL_CLIENT_SECRET: 'PAYPAL_CLIENT_SECRET',
+    BC_FACEBOOK_APP_SECRET: 'FACEBOOK_APP_SECRET',
+    BC_RECAPTCHA_SECRET: 'RECAPTCHA_SECRET',
+    BC_COOKIE_SECRET: 'bookcars',
+    BC_JWT_SECRET: 'bookcars',
+  }
+  const secretVars = Object.keys(values)
+  for (const name of secretVars) {
+    const value = values[name]
+    // Facebook placeholder means social login is simply not
+    // configured; it must not brick an otherwise-valid prod boot.
+    if (name === 'BC_FACEBOOK_APP_SECRET') continue
+    if (value && placeholders[name] && value === placeholders[name]) {
+      errors.push(`'${name}' is still set to its placeholder value; set a real secret`)
+    }
+  }
+  const byValue = new Map<string, string[]>()
+  for (const name of secretVars) {
+    const value = values[name]
+    if (!value || value === placeholders[name]) continue
+    byValue.set(value, [...(byValue.get(value) || []), name])
+  }
+  for (const names of byValue.values()) {
+    if (names.length > 1) {
+      errors.push(`Secret variables ${names.join(', ')} share the same value; each must be a distinct secret`)
+    }
+  }
+  const check = (name: string, ok: boolean, message: string) => {
+    const value = values[name]
+    if (value && value !== placeholders[name] && !ok) errors.push(message)
+  }
+  check('BC_COOKIE_SECRET', (values.BC_COOKIE_SECRET || '').length >= 32,
+    "'BC_COOKIE_SECRET' must be at least 32 characters in production")
+  check('BC_JWT_SECRET', (values.BC_JWT_SECRET || '').length >= 32,
+    "'BC_JWT_SECRET' must be at least 32 characters in production")
+  check('BC_STRIPE_SECRET_KEY', /^(sk|rk)_(live|test)_/.test(values.BC_STRIPE_SECRET_KEY || ''),
+    "'BC_STRIPE_SECRET_KEY' must be a real Stripe secret key (sk_/rk_ prefix)")
+  check('BC_STRIPE_WEBHOOK_SECRET', (values.BC_STRIPE_WEBHOOK_SECRET || '').startsWith('whsec_'),
+    "'BC_STRIPE_WEBHOOK_SECRET' must start with whsec_ when set")
+  check('BC_PAYPAL_CLIENT_ID', (values.BC_PAYPAL_CLIENT_ID || '').length >= 40,
+    "'BC_PAYPAL_CLIENT_ID' does not look like a real PayPal client id")
+  check('BC_PAYPAL_CLIENT_SECRET', (values.BC_PAYPAL_CLIENT_SECRET || '').length >= 40,
+    "'BC_PAYPAL_CLIENT_SECRET' does not look like a real PayPal client secret")
+  check('BC_RECAPTCHA_SECRET', (values.BC_RECAPTCHA_SECRET || '').length >= 30,
+    "'BC_RECAPTCHA_SECRET' does not look like a real reCAPTCHA secret")
+  return errors
+}
+
+if (process.env.NODE_ENV === 'production') {
+  const secretErrors = validateProductionSecrets({
+    BC_COOKIE_SECRET: COOKIE_SECRET,
+    BC_JWT_SECRET: JWT_SECRET,
+    BC_SMTP_PASS: SMTP_PASS,
+    BC_EXPO_ACCESS_TOKEN: EXPO_ACCESS_TOKEN,
+    BC_STRIPE_SECRET_KEY: STRIPE_SECRET_KEY,
+    BC_STRIPE_WEBHOOK_SECRET: STRIPE_WEBHOOK_SECRET,
+    BC_PAYPAL_CLIENT_ID: PAYPAL_CLIENT_ID,
+    BC_PAYPAL_CLIENT_SECRET: PAYPAL_CLIENT_SECRET,
+    BC_RECAPTCHA_SECRET: RECAPTCHA_SECRET,
+    BC_IPINFO_API_KEY: IPINFO_API_KEY,
+    BC_FACEBOOK_APP_SECRET: FACEBOOK_APP_SECRET,
+  })
+  if (secretErrors.length > 0) {
+    throw new Error(`Refusing to boot with placeholder/shared secrets: ${secretErrors.join('; ')}`)
+  }
+}
+
+/**
  * User Document.
  *
  * @export
@@ -847,7 +937,7 @@ export interface User extends Document {
   birthDate?: Date
   verified?: boolean
   verifiedAt?: Date
-  signupOrigin?: 'self' | 'admin'
+  signupOrigin?: 'self' | 'admin' | 'guest'
   tokenVersion?: number
   // R13-INF-02 — forced password change on first login. Set for the
   // seeded admin (setup.ts); signin refuses the account while it is
@@ -858,6 +948,7 @@ export interface User extends Document {
   failedSignInAttempts?: number
   signInLockedUntil?: Date
   active?: boolean
+  deactivatedAt?: Date
   language: string
   enableEmailNotifications?: boolean
   emailNotificationCategories?: bookcarsTypes.EmailNotificationCategories
@@ -1184,6 +1275,8 @@ export interface Booking extends Document {
    * price as the baseline. */
   originalPrice?: number
   sessionId?: string
+  guestAccessTokenHash?: string
+  guestAccessExpiresAt?: Date
   paymentIntentId?: string
   /** R10-C02 — the open pay-balance PaymentIntent id (see the model). */
   payBalancePaymentIntentId?: string
@@ -1268,6 +1361,7 @@ export interface Booking extends Document {
     extraKm?: number
     fuel?: number
     wash?: number
+    missingBaseline?: string[]
     recordedBy?: Types.ObjectId
     recordedAt?: Date
   }
@@ -2214,7 +2308,9 @@ export interface PushToken extends Document {
  */
 export interface Token extends Document {
   user: Types.ObjectId
+  // SHA-256 hash of the emailed token (legacy rows: plaintext).
   token: string
+  purpose?: 'confirm-email' | 'activate' | 'password-reset'
   expireAt?: Date
 }
 

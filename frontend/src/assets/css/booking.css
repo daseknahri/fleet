@@ -55,7 +55,7 @@ div.booking div.col-2 div.col-2-header span.price-day {
 
 @media only screen and (width <=1270px) {
   div.booking div.col-2 .car {
-    display: none;
+    display: block;
   }
 }
 
@@ -115,3 +115,5 @@ div.booking-balance {
 .booking-rating-error {
   color: #b3261e;
 }
+
+.booking-receipt{padding:20px;line-height:1.5}.booking-receipt button{min-height:44px}.booking-money-split{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}

@@ -12,6 +12,7 @@ import {
   Select,
   TextField,
   Typography,
+  Alert,
 } from '@mui/material'
 import {
   DataGrid,
@@ -27,6 +28,7 @@ import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissi
 import env from '@/config/env.config'
 import { strings } from '@/lang/cancel-requests'
 import { strings as commonStrings } from '@/lang/common'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
 import * as helper from '@/utils/helper'
 
 import '@/assets/css/dashboard.css'
@@ -57,6 +59,7 @@ const CancelRequests = () => {
   const [rowCount, setRowCount] = useState(0)
   const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({ page: 0, pageSize: env.PAGE_SIZE })
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
 
   const [openDialog, setOpenDialog] = useState(false)
   const [pendingRow, setPendingRow] = useState<bookcarsTypes.CancelRequestRow | null>(null)
@@ -87,11 +90,13 @@ const CancelRequests = () => {
   const fetchData = async () => {
     try {
       setLoading(true)
+      setLoadError(false)
       const data = await BookingService.getCancelRequests(suppliers || [], paginationModel.page + 1, paginationModel.pageSize)
       const _data = data?.[0] ?? { pageInfo: { totalRecord: 0 }, resultData: [] }
       setRows(_data.resultData || [])
       setRowCount(Array.isArray(_data.pageInfo) && _data.pageInfo.length > 0 ? _data.pageInfo[0].totalRecords : 0)
     } catch (err) {
+      setLoadError(true)
       helper.error(err, helper.getErrorMessage(err))
     } finally {
       setLoading(false)
@@ -232,7 +237,9 @@ const CancelRequests = () => {
             <AccessDenied />
           ) : (
             <>
-              {rows.length === 0 && !loading ? (
+              {loadError && !loading ? (
+                <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void fetchData()}>{feedbackStrings.RETRY}</Button>}>{feedbackStrings.LOAD_FAILED_RETRY}</Alert>
+              ) : rows.length === 0 && !loading ? (
                 <Typography>{strings.EMPTY}</Typography>
               ) : (
                 <DataGrid

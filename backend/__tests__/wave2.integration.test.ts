@@ -858,12 +858,14 @@ describe('W2 2.8 â€” contract guards', () => {
 })
 
 describe('W2 2.9 â€” windows + customer cancel + PayPal order reuse', () => {
-  it('a customer cancel on a booking that cannot be cancelled online returns 409 with a plain message', async () => {
+  it('a customer cancel request is accepted on every booking; the paid cancellation option only affects refund terms (R15)', async () => {
     const fixture = await makeFixture('cust-cancel', { cancellation: false })
     const res = await request(app).post(`/api/cancel-booking/${fixture.booking._id.toString()}`).set(env.X_ACCESS_TOKEN, fixture.driverToken).send({})
-    expect(res.status).toBe(409)
-    expect(String(res.text)).toContain('cannot be cancelled online')
+    expect(res.status).toBe(200)
     const booking = await Booking.findById(fixture.booking._id).lean()
+    // A request, not a cancellation: staff still decide (D2 terms
+    // apply at refund time); the booking itself stays Pending.
+    expect(booking?.cancelRequest).toBe(true)
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Pending)
   })
 

@@ -1,0 +1,151 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material'
+import * as bookcarsTypes from ':bookcars-types'
+import * as RentalPaymentService from '@/services/RentalPaymentService'
+import * as UserService from '@/services/UserService'
+import env from '@/config/env.config'
+import { strings } from '@/lang/payments'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
+
+interface Props {
+  open: boolean
+  bookingId: string
+  bookingReference: string
+  /** Prefill: the rent still remaining, when known. */
+  initialAmount?: number
+  onClose: () => void
+  onRecorded: (message: string) => void
+}
+
+const uiLocale = () => {
+  const language = UserService.getLanguage()
+  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
+}
+const formatAmount = (amount: number) => `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(amount)} ${env.CURRENCY}`
+
+// R15 — record a payment against ONE booking (booking detail state
+// strip). Same mechanics as the Payments dialog: stable idempotency
+// key per dialog open, purpose-remaining cap from the server, saving
+// state, error inside the dialog. NOTE (WhatsApp overlap): this is
+// the staff desk-recording path only; the customer WhatsApp payment
+// flow lives on its own branch and is not built here.
+const RecordPaymentDialog = ({ open, bookingId, bookingReference, initialAmount, onClose, onRecorded }: Props) => {
+  const [amount, setAmount] = useState('')
+  const [method, setMethod] = useState<bookcarsTypes.RentalPaymentMethod>(bookcarsTypes.RentalPaymentMethod.Cash)
+  const [purpose, setPurpose] = useState<bookcarsTypes.RentalPaymentPurpose>(bookcarsTypes.RentalPaymentPurpose.Rent)
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
+  const [reference, setReference] = useState('')
+  const [note, setNote] = useState('')
+  const [remaining, setRemaining] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const createKey = useRef('')
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    createKey.current = globalThis.crypto.randomUUID()
+    setAmount(initialAmount && initialAmount > 0 ? String(initialAmount) : '')
+    setMethod(bookcarsTypes.RentalPaymentMethod.Cash)
+    setPurpose(bookcarsTypes.RentalPaymentPurpose.Rent)
+    setDate(new Date().toISOString().slice(0, 10))
+    setReference('')
+    setNote('')
+    setError('')
+    setSaving(false)
+  }, [open, initialAmount])
+
+  useEffect(() => {
+    if (!open || !bookingId) {
+      return undefined
+    }
+    let cancelled = false
+    RentalPaymentService.purposeRemaining(bookingId, purpose)
+      .then((res) => {
+        if (!cancelled) {
+          setRemaining(res.remaining)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRemaining(null)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, bookingId, purpose])
+
+  const save = async () => {
+    const value = Number(amount)
+    if (!Number.isFinite(value) || value <= 0 || (remaining !== null && value > remaining + 0.005)) {
+      setError(feedbackStrings.AMOUNT_INVALID.replace('{remaining}', remaining !== null ? formatAmount(remaining) : '—'))
+      return
+    }
+    if (saving) {
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      await RentalPaymentService.create({
+        booking: bookingId,
+        date: new Date(`${date}T12:00:00`),
+        amount: value,
+        method,
+        purpose,
+        direction: bookcarsTypes.RentalPaymentDirection.Credit,
+        idempotencyKey: createKey.current || (createKey.current = globalThis.crypto.randomUUID()),
+        reference: reference.trim(),
+        note: note.trim(),
+      })
+      onClose()
+      onRecorded(feedbackStrings.PAYMENT_RECORDED
+        .replace('{amount}', formatAmount(value))
+        .replace('{reference}', bookingReference))
+    } catch (err) {
+      const code = (err as { code?: string })?.code
+      const data = (err as { response?: { data?: unknown } })?.response?.data
+      setError(code === 'ECONNABORTED' || code === 'ETIMEDOUT'
+        ? feedbackStrings.TIMEOUT_CHECK
+        : typeof data === 'string' && data.trim() ? data.trim() : strings.SAVE_ERROR)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth="xs">
+      <DialogTitle>{feedbackStrings.RECORD_PAYMENT}</DialogTitle>
+      <DialogContent sx={{ display: 'grid', gap: 2, pt: 1 }}>
+        <Typography>{`${feedbackStrings.BOOKING}: ${bookingReference}`}</Typography>
+        {remaining !== null && (
+          <Typography variant="body2">{feedbackStrings.REMAINING.replace('{amount}', formatAmount(remaining))}</Typography>
+        )}
+        <TextField autoFocus type="number" label={strings.AMOUNT} value={amount} onChange={(e) => setAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
+        <TextField select label={strings.METHOD} value={method} onChange={(e) => setMethod(e.target.value as bookcarsTypes.RentalPaymentMethod)} SelectProps={{ native: true }}>
+          <option value={bookcarsTypes.RentalPaymentMethod.Cash}>{strings.CASH}</option>
+          <option value={bookcarsTypes.RentalPaymentMethod.BankTransfer}>{strings.BANK}</option>
+          <option value={bookcarsTypes.RentalPaymentMethod.Card}>{strings.CARD}</option>
+          <option value={bookcarsTypes.RentalPaymentMethod.Other}>{strings.OTHER}</option>
+        </TextField>
+        <TextField select label={strings.PURPOSE_FIELD} value={purpose} onChange={(e) => setPurpose(e.target.value as bookcarsTypes.RentalPaymentPurpose)} SelectProps={{ native: true }}>
+          <option value={bookcarsTypes.RentalPaymentPurpose.Rent}>{strings.RENT}</option>
+          <option value={bookcarsTypes.RentalPaymentPurpose.Deposit}>{strings.DEPOSIT}</option>
+          <option value={bookcarsTypes.RentalPaymentPurpose.Charge}>{strings.CHARGE}</option>
+        </TextField>
+        <TextField type="date" label={strings.DATE_FIELD} value={date} onChange={(e) => setDate(e.target.value)} InputLabelProps={{ shrink: true }} />
+        <TextField label={strings.REFERENCE} value={reference} onChange={(e) => setReference(e.target.value)} />
+        <TextField label={strings.NOTE} value={note} onChange={(e) => setNote(e.target.value)} multiline minRows={2} />
+        {error && <Alert severity="error">{error}</Alert>}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={saving}>{strings.CANCEL}</Button>
+        <Button variant="contained" onClick={save} disabled={saving}>{saving ? feedbackStrings.WORKING : strings.SAVE}</Button>
+      </DialogActions>
+    </Dialog>
+  )
+}
+
+export default RecordPaymentDialog

@@ -274,6 +274,11 @@ describe('F2 — checkout answers 503 (not 400) when the rate service fails (W4 
     })
     const before = await Booking.countDocuments({ driver: fixture.driver._id })
     const response = await request(app).post('/api/checkout').send({
+      // R15 driver proof: send the driver object, as guest checkout does.
+      driver: {
+        email: fixture.driver.email, fullName: fixture.driver.fullName,
+        phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+      },
       booking: {
         car: fixture.car._id.toString(),
         driver: fixture.driver._id.toString(),
@@ -305,6 +310,11 @@ describe('F2 — checkout answers 503 (not 400) when the rate service fails (W4 
     stripeCustomersCreate.mockResolvedValue({ id: `cus_f2fx_${rand()}` })
     stripeSessionCreate.mockResolvedValue({ id: `cs-f2fx-checkout-${rand()}`, client_secret: 'cs_secret_f2fx' })
     const response = await request(app).post('/api/checkout').send({
+      // R15 driver proof: send the driver object, as guest checkout does.
+      driver: {
+        email: fixture.driver.email, fullName: fixture.driver.fullName,
+        phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+      },
       booking: {
         car: fixture.car._id.toString(),
         driver: fixture.driver._id.toString(),

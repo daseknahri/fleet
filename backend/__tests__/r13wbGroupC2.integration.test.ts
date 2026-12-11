@@ -110,7 +110,10 @@ describe('R13-ROB-06 DB failure is a server error', () => {
         .get('/api/bank-details')
         .set(env.X_ACCESS_TOKEN, token)
       expect(res.statusCode).toBe(500)
-      expect(res.text).toContain('Internal Error')
+      // The message is i18n ERROR in BC_DEFAULT_LANGUAGE (fr in the
+      // gate harness, en in the baseline runner); either proves the
+      // generic server-error body, which is the ROB-06 point.
+      expect(res.text).toMatch(/Internal Error|Erreur interne/)
     } finally {
       jest.restoreAllMocks()
     }

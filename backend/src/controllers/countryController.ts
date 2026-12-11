@@ -18,7 +18,9 @@ const canAccessAgencyCountry = (req: Request, supplierId?: string | mongoose.Typ
     return true
   }
   const agencyId = agencySupplierId(req)
-  return !!agencyId && (!supplierId || supplierId.toString() === agencyId)
+  // R15 (P2-4) — shared (supplier null) countries are admin-write-only;
+  // agency callers may read/use them but never update/delete them.
+  return !!agencyId && !!supplierId && supplierId.toString() === agencyId
 }
 
 const agencyCountryMatch = (req: Request): mongoose.QueryFilter<env.Country> => {

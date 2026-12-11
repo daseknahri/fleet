@@ -24,5 +24,9 @@ RUN npm ci
 # and NODE_ENV=production at runtime would make the packages' `npm i` skip them.
 RUN npm run build
 
-CMD [ "sh", "-c", "node dist/src/setup/setup.js && node --import ./dist/src/monitoring/instrument.js dist/src" ]
+# R15 (FE B5): exec-form entrypoint — setup, then exec node as PID 1
+# (signals reach the server). USER node deferred: existing cdn /
+# backend_logs volumes are root-owned; see docker-entrypoint.sh.
+RUN chmod +x ./docker-entrypoint.sh
+ENTRYPOINT ["./docker-entrypoint.sh"]
 EXPOSE 4002

@@ -34,7 +34,10 @@ export const error = (err?: unknown, message?: string) => {
   if (err && console?.log) {
     console.log(err)
   }
-  if (message) {
+  const code = (err as { code?: string })?.code
+  if (!message && (code === 'ECONNABORTED' || code === 'ETIMEDOUT')) {
+    toast.error(commonStrings.TIMEOUT_CHECK || commonStrings.GENERIC_ERROR)
+  } else if (message) {
     toast.error(message)
   } else {
     toast.error(commonStrings.GENERIC_ERROR)

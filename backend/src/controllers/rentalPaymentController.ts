@@ -1157,7 +1157,8 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       const record = (booking as unknown as { cancellationRecord?: {
         reason?: string, cancelledAt?: Date, refundDecision?: bookcarsTypes.CancelRefundDecision,
         rentPaid?: number, depositPaid?: number, refundedRent?: number, refundedDeposit?: number,
-        refundedCharge?: number, pendingRefundAmount?: number,
+        refundedCharge?: number, pendingRefundAmount?: number, keptPerD2?: number,
+        partialRefundAmount?: number, forfeitedAmount?: number,
       } }).cancellationRecord
       if (!record) {
         continue
@@ -1178,10 +1179,22 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       // any wire rent still to send (a wire reversal with no bank
       // movement). Records without the figure keep the generic math.
       const pendingRefundAmount = Number(record.pendingRefundAmount)
-      const wirePendingAmount = Number.isFinite(pendingRefundAmount) ? await getPendingWireRefundAmount(booking._id) : 0
+      const wirePendingAmount = await getPendingWireRefundAmount(booking._id)
+      // R15-B8 — the row amount is what is still owed back, matching
+      // markManualRefundDone's expected figure: keptPerD2 (and a
+      // forfeited deposit) is money the agency keeps, never owed;
+      // a partial decision owes its partial amount less what was
+      // already refunded; a wire reversal with no bank movement
+      // owes exactly the wire remainder still to send.
+      const alreadyRefunded = refundedRent + refundedDeposit + refundedCharge
       const amount = Number.isFinite(pendingRefundAmount)
         ? round2(Math.max(0, pendingRefundAmount + wirePendingAmount))
-        : round2(Math.max(0, rentPaid + depositPaid - refundedRent - refundedDeposit - refundedCharge))
+        : wirePendingAmount > 0 && (record.refundDecision === 'full' || record.refundDecision === 'partial')
+          ? round2(wirePendingAmount)
+          : record.refundDecision === 'partial'
+            ? round2(Math.max(0, Number(record.partialRefundAmount || 0) - alreadyRefunded))
+            : round2(Math.max(0, rentPaid + depositPaid - alreadyRefunded
+              - Number(record.keptPerD2 || 0) - Number(record.forfeitedAmount || 0)))
       if (amount <= 0) {
         continue
       }
@@ -1216,10 +1229,12 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       // Reversed, which the Posted-only query below would miss), so
       // when the record carries pendingRefundAmount the flag comes
       // from that figure instead.
-      let wireRefundPending = false
-      if (Number.isFinite(pendingRefundAmount)) {
-        wireRefundPending = wirePendingAmount > 0
-      } else if (record.refundDecision === 'full') {
+      // R15-B8 — the wire figure itself is the flag (real reversal
+      // rows carry status Reversed, so a Posted-only query missed
+      // them); the legacy Posted-debit check stays as an OR for
+      // rows recorded before reversal rows carried that status.
+      let wireRefundPending = wirePendingAmount > 0
+      if (!wireRefundPending && record.refundDecision === 'full') {
         const reversals = await RentalPayment.find({
           booking: booking._id,
           $or: postedStatusOr,
@@ -1554,27 +1569,39 @@ export const update = async (req: Request, res: Response) => {
         return
       }
     }
+    // R15-B15 — conditional update on status Pending: a confirm
+    // landing between the read above and this write must not have
+    // its Posted amount/purpose edited in place.
+    const updateSet: Record<string, unknown> = {}
     if (date !== undefined) {
-      payment.date = date
+      updateSet.date = date
     }
     if (amount !== undefined) {
-      payment.amount = amount
+      updateSet.amount = amount
     }
     if (payload.method !== undefined) {
-      payment.method = payload.method
+      updateSet.method = payload.method
     }
     if (payload.purpose !== undefined) {
-      payment.purpose = payload.purpose
+      updateSet.purpose = payload.purpose
     }
     if (reference !== undefined) {
-      payment.reference = reference
+      updateSet.reference = reference
     }
     if (note !== undefined) {
-      payment.note = note
+      updateSet.note = note
     }
-    await payment.save()
-    await payment.populate(populatedPaths)
-    res.json(payment)
+    const updated = await RentalPayment.findOneAndUpdate(
+      { _id: payment._id, ...getScope(req), status: bookcarsTypes.RentalPaymentStatus.Pending },
+      { $set: updateSet },
+      { new: true },
+    )
+    if (!updated) {
+      res.status(409).send('Only a pending payment entry can be edited')
+      return
+    }
+    await updated.populate(populatedPaths)
+    res.json(updated)
   } catch (err) {
     if (err instanceof LedgerError) {
       res.status(err.code === 'BOOKING_NOT_FOUND' ? 404 : 409).send(err.message)
@@ -1622,6 +1649,18 @@ export const remove = async (req: Request, res: Response) => {
       res.status(409).send('An approved approval request exists for this payment entry; withdraw it before deleting the entry')
       return
     }
+    // R15-B15 — conditional delete on status Pending FIRST: a
+    // confirm landing between the read and the delete must not lose
+    // its Posted row (or orphan its cash movement), and the approval
+    // withdrawal must not run for a row that survived.
+    const deleted = await RentalPayment.deleteOne({
+      _id: payment._id,
+      status: bookcarsTypes.RentalPaymentStatus.Pending,
+    })
+    if (!deleted.deletedCount) {
+      res.status(409).send('Only a pending payment entry can be deleted')
+      return
+    }
     await Approval.updateMany(
       {
         supplier: payment.supplier, subject: payment._id.toString(),
@@ -1635,7 +1674,6 @@ export const remove = async (req: Request, res: Response) => {
         },
       },
     )
-    await RentalPayment.deleteOne({ _id: payment._id })
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[rentalPayment.remove] ${i18n.t('ERROR')}`, err)

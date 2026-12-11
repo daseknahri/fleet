@@ -207,6 +207,16 @@ const Checkout = () => {
   // the local computation; after submit the backend's financial snapshot
   // (amountDueNow) wins, exactly as the summary did.
   const totalAmount = payLater ? price : amountDueNow ?? (payDeposit ? depositPrice : payInFull ? price + depositPrice : price)
+  const dueNowAmount = payLater ? 0 : totalAmount
+  const rentDueAtPickup = payLater || payDeposit ? price : 0
+  const cautionDueAtPickup = payInFull || payDeposit ? 0 : depositPrice
+  const dueAtPickupAmount = rentDueAtPickup + cautionDueAtPickup
+  const paymentModeValue = payLater ? 'payLater' : payDeposit ? 'payDeposit' : payInFull ? 'payInFull' : 'payOnline'
+  const bookLabel = payLater ? strings.BOOK_PAY_LATER : strings.BOOK_ONLINE
+
+  useEffect(() => {
+    if (depositPrice === 0 && !payInFull && !payLater && !payDeposit) setValue('payInFull', true)
+  }, [depositPrice, payInFull, payLater, payDeposit, setValue])
 
   const validatePhone = (phone: string) => {
     return isMobilePhone(phone)
@@ -258,6 +268,7 @@ const Checkout = () => {
         ?? (err as { response?: { status?: number } })?.response?.status
       const body = (err as { response?: { data?: unknown } })?.response?.data
       const message = typeof body === 'string' ? body : ''
+      if ((err as { code?: string })?.code === 'ECONNABORTED' || (err as { code?: string })?.code === 'ETIMEDOUT') { helper.error(err, strings.TIMEOUT_CHECK); return }
       // R2-A09 - the backend's plain-string body names the problem; map it.
       // Never claim "email already registered" unless the body says so (it
       // never does on this funnel - the guest branch reuses an existing user).
@@ -346,7 +357,7 @@ const Checkout = () => {
         price: 0,
       }
 
-      if (adRequired && additionalDriver && data.additionalDriverBirthDate) {
+      if (additionalDriver && data.additionalDriverBirthDate) {
         _additionalDriver = {
           fullName: data.additionalDriverFullName!,
           email: data.additionalDriverEmail!,
@@ -721,6 +732,7 @@ const Checkout = () => {
                               {(errors.email && errors.email.message) || ''}
                               {(emailInfo && !errors.email && strings.EMAIL_INFO) || ''}
                             </FormHelperText>
+                            <FormHelperText>{strings.ACCOUNT_DISCLOSURE}</FormHelperText>
                           </FormControl>
                           <FormControl fullWidth margin="dense">
                             <InputLabel className="required" htmlFor="checkout-phone">{commonStrings.PHONE}</InputLabel>
@@ -933,7 +945,7 @@ const Checkout = () => {
                       <div className="payment-options">
                         <FormControl>
                           <RadioGroup
-                            defaultValue={depositPrice > 0 ? 'payOnline' : 'payInFull'}
+                            value={depositPrice > 0 ? paymentModeValue : 'payInFull'}
                             onChange={(e) => {
                               setValue('payLater', e.target.value === 'payLater')
                               setValue('payDeposit', e.target.value === 'payDeposit')
@@ -1070,38 +1082,20 @@ const Checkout = () => {
                           {bookcarsHelper.formatPrice(payLater ? 0 : totalAmount, commonStrings.CURRENCY, language)}
                         </div>
                       </div>
-                      {payDeposit && depositPrice > 0 && (
+                      <div className="payment-info-row">
+                        <div className="payment-info-title">{strings.RENT_DUE_AT_PICKUP}</div>
+                        <div className="payment-info-price">{bookcarsHelper.formatPrice(rentDueAtPickup, commonStrings.CURRENCY, language)}</div>
+                      </div>
+                      {depositPrice > 0 && (
                         <div className="payment-info-row">
-                          <div className="payment-info-title">{strings.DEPOSIT}</div>
-                          <div className="payment-info-price">
-                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
-                          </div>
+                          <div className="payment-info-title">{payInFull || payDeposit ? strings.DEPOSIT_INCLUDED : strings.DEPOSIT_DUE_AT_PICKUP}</div>
+                          <div className="payment-info-price">{bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}</div>
                         </div>
                       )}
-                      {payDeposit && (
-                        <div className="payment-info-row">
-                          <div className="payment-info-title">{strings.DUE_AT_PICKUP}</div>
-                          <div className="payment-info-price">
-                            {bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}
-                          </div>
-                        </div>
-                      )}
-                      {payInFull && depositPrice > 0 && (
-                        <div className="payment-info-row">
-                          <div className="payment-info-title">{strings.DEPOSIT_INCLUDED}</div>
-                          <div className="payment-info-price">
-                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
-                          </div>
-                        </div>
-                      )}
-                      {depositPrice > 0 && !payDeposit && !payInFull && (
-                        <div className="payment-info-row">
-                          <div className="payment-info-title">{strings.DEPOSIT_DUE_AT_PICKUP}</div>
-                          <div className="payment-info-price">
-                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
-                          </div>
-                        </div>
-                      )}
+                      <div className="payment-info-row">
+                        <div className="payment-info-title">{strings.DUE_AT_PICKUP}</div>
+                        <div className="payment-info-price">{bookcarsHelper.formatPrice(dueAtPickupAmount, commonStrings.CURRENCY, language)}</div>
+                      </div>
                       {/* R12-NEW-04 — the D2 rule was on car cards only
                           (UX-07); a customer landing directly on checkout
                           never saw the cancellation terms. */}
@@ -1210,7 +1204,7 @@ const Checkout = () => {
                             {
                               (isSubmitting || (payPalLoaded && !payPalInit))
                                 ? <CircularProgress color="inherit" size={24} />
-                                : strings.BOOK
+                                : bookLabel
                             }
                           </Button>
                         )}
@@ -1265,11 +1259,11 @@ const Checkout = () => {
               <div className="checkout-sticky-bar">
                 <div className="checkout-sticky-bar-info">
                   <span className="checkout-sticky-bar-total">
-                    {`${strings.COST}: ${bookcarsHelper.formatPrice(totalAmount, commonStrings.CURRENCY, language)}`}
+                    {`${strings.DUE_NOW}: ${bookcarsHelper.formatPrice(dueNowAmount, commonStrings.CURRENCY, language)} · ${strings.DUE_AT_PICKUP}: ${bookcarsHelper.formatPrice(dueAtPickupAmount, commonStrings.CURRENCY, language)}`}
                   </span>
                   {depositPrice > 0 && (
                     <span className="checkout-sticky-bar-deposit">
-                      {`${strings.DEPOSIT}: ${bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}`}
+                      {`(${strings.CAUTION_AT_PICKUP}: ${bookcarsHelper.formatPrice(cautionDueAtPickup, commonStrings.CURRENCY, language)})`}
                     </span>
                   )}
                 </div>
@@ -1280,7 +1274,7 @@ const Checkout = () => {
                   className="btn-checkout"
                   disabled={isSubmitting || (payPalLoaded && !payPalInit)}
                 >
-                  {strings.BOOK}
+                  {bookLabel}
                 </Button>
               </div>
             )}

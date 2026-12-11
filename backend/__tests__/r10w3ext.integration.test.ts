@@ -730,6 +730,11 @@ describe('R10-C06 — booking settings are enforced server-side', () => {
       expect(searched.status).toBe(400)
       expect(String(searched.text)).toContain('BOOKING_TOO_SOON')
       const checkedOut = await request(app).post('/api/checkout').send({
+        // R15 driver proof: send the driver object, as guest checkout does.
+        driver: {
+          email: f.driver.email, fullName: f.driver.fullName,
+          phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+        },
         booking: {
           car: f.car._id.toString(), driver: f.driver._id.toString(),
           pickupLocation: f.locationA._id.toString(), dropOffLocation: f.locationA._id.toString(),
@@ -867,6 +872,11 @@ describe('R10-C11 — a flat one-way fee shows at checkout and in the settlement
     expect(car.status).toBe(200)
     expect(car.body.oneWayFee).toBe(500)
     const checkedOut = await request(app).post('/api/checkout').send({
+      // R15 driver proof: send the driver object, as guest checkout does.
+      driver: {
+        email: f.driver.email, fullName: f.driver.fullName,
+        phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+      },
       booking: {
         car: f.car._id.toString(), driver: f.driver._id.toString(),
         pickupLocation: f.locationA._id.toString(), dropOffLocation: f.locationB._id.toString(),

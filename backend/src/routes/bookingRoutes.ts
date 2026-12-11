@@ -10,9 +10,11 @@ const routes = express.Router()
 
 routes.route(routeNames.create).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.create)
 // F4 / W1 #8 (= W4 GAP-01) — the public checkout surface gets its
-// rate limiter back (own 'checkout' bucket; anonymous-capable, no
-// auth middleware — checkout identity comes from the body).
-routes.route(routeNames.checkout).post(checkoutRateLimiter, bookingController.checkout)
+// rate limiter back (own 'checkout' bucket; anonymous-capable).
+// R15 (P2-1) — verifyTokenOptional attaches a session when present
+// so the driver-id branch can require session==driver; anonymous
+// driver-object checkout is unchanged.
+routes.route(routeNames.checkout).post(authJwt.verifyTokenOptional, checkoutRateLimiter, bookingController.checkout)
 routes.route(routeNames.confirmPaymentIntent).post(checkoutRateLimiter, bookingController.confirmPaymentIntent)
 // R10-C02 — customer pay-balance (driver-owned booking, rate-limited
 // like confirmPaymentIntent; the controller enforces ownership).
@@ -42,7 +44,7 @@ routes.route(routeNames.submitRating).post(checkoutRateLimiter, bookingControlle
 routes.route(routeNames.getRating).get(checkoutRateLimiter, bookingController.getRating)
 routes.route(routeNames.getBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), bookingController.getBookings)
 routes.route(routeNames.hasBookings).get(authJwt.verifyToken, bookingController.hasBookings)
-routes.route(routeNames.cancelBooking).post(authJwt.verifyToken, bookingController.cancelBooking)
+routes.route(routeNames.cancelBooking).post(authJwt.verifyTokenOptional, checkoutRateLimiter, bookingController.cancelBooking)
 // F3 / W1 #1 + #9 + #3 — staff cancel workflow (ManageBookings, same
 // capability as update/updateStatus).
 routes.route(routeNames.cancelBookingStaff).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.cancelBookingStaff)

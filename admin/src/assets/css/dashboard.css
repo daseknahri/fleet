@@ -440,6 +440,9 @@
 }
 
 .agency-dashboard__widget-controls .MuiIconButton-root {
+  /* R15 (B12) — 44px touch target, was ~26px. */
+  min-width: 44px;
+  min-height: 44px;
   padding: 3px;
   color: #52736a;
 }

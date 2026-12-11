@@ -8,6 +8,7 @@ import { contractWhatsAppUrl } from '@/utils/whatsapp'
 import * as UserService from '@/services/UserService'
 import HelpIcon from '@/components/HelpIcon'
 import * as helper from '@/utils/helper'
+import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 
 interface Props {
   bookingId: string
@@ -115,6 +116,9 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   const currencyLabelId = useId()
   const typeLabelId = useId()
   const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null)
+  const [confirmSuccess, setConfirmSuccess] = useState('')
   const [snapshot, setSnapshot] = useState<bookcarsTypes.ContractSnapshot>()
   // GH-13 — the booking's snapshots, listed from the backend so they
   // survive a page reload (re-downloading no longer needs a re-create).
@@ -244,7 +248,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     // enforces the same rule; the return leg keeps its own form).
     if (type === 'handover' && (form.odometer.trim() === '' || form.fuelLevel.trim() === '')) {
       setError(strings.HANDOVER_READINGS_REQUIRED)
-      return
+      throw new Error(strings.HANDOVER_READINGS_REQUIRED)
     }
     // Next pass - item 4: a photo is required for each inspection, and
     // the return leg also needs its odometer reading (the backend
@@ -252,11 +256,11 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     // bare error).
     if (photoFiles.length === 0 && !Object.values(slotPhotos).some(Boolean)) {
       setError(strings.PHOTO_REQUIRED)
-      return
+      throw new Error(strings.PHOTO_REQUIRED)
     }
-    if (type === 'return' && form.odometer.trim() === '') {
-      setError(strings.RETURN_READINGS_REQUIRED)
-      return
+    if (type === 'return' && (form.odometer.trim() === '' || form.fuelLevel.trim() === '')) {
+      setError(strings.RETURN_FUEL_REQUIRED)
+      throw new Error(strings.RETURN_FUEL_REQUIRED)
     }
     setBusy(true)
     setError('')
@@ -285,6 +289,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       await reload()
     } catch (err) {
       setError(helper.getErrorMessage(err, strings.ERROR))
+      throw err
     } finally {
       setBusy(false)
     }
@@ -295,6 +300,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     setError('')
     try {
       await ContractOperationService.createCharge(bookingId, { ...chargeForm, amount: Number(chargeForm.amount) }, supplierId)
+      setSuccess(strings.SUCCESS_CHARGES_CREATED)
       setChargeForm({ ...chargeForm, amount: '', reason: '' })
       await reload()
     } catch (err) {
@@ -304,14 +310,15 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     }
   }
 
-  const decide = async (charge: bookcarsTypes.ContractCharge, decision: bookcarsTypes.ApprovalDecision) => {
+  const decide = async (charge: bookcarsTypes.ContractCharge, decision: bookcarsTypes.ApprovalDecision, reason?: string) => {
     setBusy(true)
     setError('')
     try {
-      await ContractOperationService.decideCharge(bookingId, charge._id!, decision, undefined, supplierId)
+      await ContractOperationService.decideCharge(bookingId, charge._id!, decision, reason || undefined, supplierId)
       await reload()
     } catch (err) {
       setError(helper.getErrorMessage(err, strings.ERROR))
+      throw err
     } finally {
       setBusy(false)
     }
@@ -376,6 +383,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       await reload()
     } catch (err) {
       setError(helper.getErrorMessage(err, strings.ERROR))
+      throw err
     } finally {
       setBusy(false)
     }
@@ -389,7 +397,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     const closeReason = closeWithBalanceReason.trim()
     if (closeReason.length > 1000) {
       setError(strings.CLOSE_BALANCE_REASON_INVALID)
-      return
+      throw new Error(strings.CLOSE_BALANCE_REASON_INVALID)
     }
     setBusy(true)
     setError('')
@@ -410,11 +418,11 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       const dispositionKind = depositDisposition.kind.trim()
       if (dispositionKind && settlement) {
         setError(strings.DEPOSIT_DISPOSITION_CONFLICT)
-        return
+        throw new Error(strings.DEPOSIT_DISPOSITION_CONFLICT)
       }
       if (dispositionKind && (depositDisposition.reason.trim().length < 3 || depositDisposition.reason.trim().length > 1000)) {
         setError(strings.DEPOSIT_DISPOSITION_REASON_INVALID)
-        return
+        throw new Error(strings.DEPOSIT_DISPOSITION_REASON_INVALID)
       }
       const disposition = dispositionKind ? { kind: dispositionKind, reason: depositDisposition.reason.trim() } : undefined
       await ContractOperationService.complete(bookingId, supplierId, settlement, closeReason || undefined, disposition)
@@ -422,6 +430,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       onCompleted()
     } catch (err) {
       setError(helper.getErrorMessage(err, strings.ERROR))
+      throw err
     } finally {
       setBusy(false)
     }
@@ -446,11 +455,62 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     agencyName: whatsApp.agencyName,
   }) : null
 
+  // R15 — shared confirmation for handover/return, charge decisions,
+  // creating settlement charges and completing the contract.
+  const ask = (request: ConfirmActionRequest, successMessage: string) => {
+    setConfirmSuccess(successMessage)
+    setConfirmRequest(request)
+  }
+  const askInspection = (type: 'handover' | 'return') => ask({
+    title: type === 'handover' ? strings.HANDOVER : strings.RETURN,
+    body: (type === 'handover' ? strings.CONFIRM_HANDOVER_BODY : strings.CONFIRM_RETURN_BODY)
+      .replace('{odometer}', form.odometer || '—').replace('{fuel}', form.fuelLevel || '—'),
+    confirmLabel: type === 'handover' ? strings.HANDOVER : strings.RETURN,
+    onConfirm: async () => {
+      await inspection(type)
+      // inspection() reports its own errors in the card; a failure
+      // leaves `error` set — rethrow so the dialog stays honest.
+    },
+  }, type === 'handover' ? strings.SUCCESS_HANDOVER : strings.SUCCESS_RETURN)
+  const askDecide = (charge: bookcarsTypes.ContractCharge, decision: bookcarsTypes.ApprovalDecision) => ask({
+    title: decision === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVE : strings.REJECT,
+    body: strings.CONFIRM_CHARGE_BODY
+      .replace('{decision}', decision === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVE : strings.REJECT)
+      .replace('{amount}', String(charge.amount)).replace('{currency}', charge.currency)
+      .replace('{reason}', charge.reason || '—'),
+    confirmLabel: decision === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVE : strings.REJECT,
+    danger: decision === bookcarsTypes.ApprovalDecision.Rejected,
+    requireReason: decision === bookcarsTypes.ApprovalDecision.Rejected,
+    onConfirm: async (reason) => { await decide(charge, decision, reason) },
+  }, strings.SUCCESS_CHARGE)
+  const askConfirmSettlement = () => {
+    const selected = previewLines.filter((l) => l.include)
+    ask({
+      title: strings.CONFIRM_SETTLEMENT,
+      body: strings.CONFIRM_CREATE_CHARGES_BODY
+        .replace('{count}', String(selected.length))
+        .replace('{amount}', String(selected.reduce((sum, l) => sum + Number(l.amount || 0), 0)))
+        .replace('{currency}', preview?.currency || 'MAD'),
+      confirmLabel: strings.CONFIRM_SETTLEMENT,
+      onConfirm: async () => { await confirmSettlement() },
+    }, strings.SUCCESS_CHARGES_CREATED)
+  }
+  const askComplete = () => ask({
+    title: strings.COMPLETE,
+    body: strings.CONFIRM_COMPLETE_BODY
+      .replace('{held}', deposit.held || '0').replace('{kept}', deposit.kept || '0')
+      .replace('{returned}', deposit.held !== '' ? String(Number(deposit.held) - Number(deposit.kept || 0)) : '0'),
+    confirmLabel: strings.COMPLETE,
+    onConfirm: async () => { await complete() },
+  }, strings.SUCCESS_COMPLETE)
+
   return (
     <Card id="contract-operations" className="contract-operations" data-testid="contract-operations">
       <CardContent>
         <Typography variant="h6" component="h2">{strings.TITLE}</Typography>
         {error && <Alert severity="error">{error}</Alert>}
+        {success && <Alert severity="success" onClose={() => setSuccess('')}>{success}</Alert>}
+        <ConfirmActionDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} onSuccess={(m) => setSuccess(m)} successMessage={confirmSuccess} />
         {loading ? <Typography>{strings.LOADING}</Typography> : (
           <>
             <Divider sx={{ my: 1 }} />
@@ -541,8 +601,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
               {signatureFile && <Button size="small" disabled={busy} onClick={() => openPhoto(signatureFile)}>{`${strings.SIGNATURE}: ${signatureFile}`}</Button>}
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-              <Button disabled={busy || loading || (currentLifecycle !== undefined && currentLifecycle !== bookcarsTypes.ContractLifecycle.Draft && currentLifecycle !== bookcarsTypes.ContractLifecycle.Confirmed)} variant="contained" onClick={() => inspection('handover')}>{strings.HANDOVER}</Button>
-              <Button disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.Active} variant="contained" onClick={() => inspection('return')}>{strings.RETURN}</Button>
+              <Button disabled={busy || loading || (currentLifecycle !== undefined && currentLifecycle !== bookcarsTypes.ContractLifecycle.Draft && currentLifecycle !== bookcarsTypes.ContractLifecycle.Confirmed)} variant="contained" onClick={() => askInspection('handover')}>{strings.HANDOVER}</Button>
+              <Button disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.Active} variant="contained" onClick={() => askInspection('return')}>{strings.RETURN}</Button>
             </div>
             {earlyReturn && (
               <>
@@ -572,8 +632,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
                 <Typography variant="body2">{`${chargeTypeLabel(x.type)} | ${x.amount} ${x.currency} | ${x.reason} | ${chargeStatusLabel(x.status)}`}</Typography>
                 {x.status === bookcarsTypes.ApprovalDecision.Pending && (
                   <>
-                    <Button size="small" disabled={busy} onClick={() => decide(x, bookcarsTypes.ApprovalDecision.Approved)}>{strings.APPROVE}</Button>
-                    <Button size="small" disabled={busy} onClick={() => decide(x, bookcarsTypes.ApprovalDecision.Rejected)}>{strings.REJECT}</Button>
+                    <Button size="small" disabled={busy} onClick={() => askDecide(x, bookcarsTypes.ApprovalDecision.Approved)}>{strings.APPROVE}</Button>
+                    <Button size="small" disabled={busy} onClick={() => askDecide(x, bookcarsTypes.ApprovalDecision.Rejected)}>{strings.REJECT}</Button>
                   </>
                 )}
               </div>
@@ -609,7 +669,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
                 {preview.unavailable.map((item) => (
                   <Typography key={`${item.kind}-${item.reason}`} variant="body2" color="text.secondary">{`${chargeTypeLabel(item.kind as bookcarsTypes.ContractChargeType)}: ${strings.UNAVAILABLE} — ${omissionLabel(item.reason)}`}</Typography>
                 ))}
-                <Button sx={{ mt: 1 }} disabled={busy || !previewLines.some((l) => l.include)} variant="contained" onClick={confirmSettlement}>{strings.CONFIRM_SETTLEMENT}</Button>
+                <Button sx={{ mt: 1 }} disabled={busy || !previewLines.some((l) => l.include)} variant="contained" onClick={askConfirmSettlement}>{strings.CONFIRM_SETTLEMENT}</Button>
               </>
             )}
             <Divider sx={{ my: 1 }} />
@@ -633,7 +693,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
               {currentLifecycle === bookcarsTypes.ContractLifecycle.Completed ? (
                 <Typography variant="body2">{strings.COMPLETED_NOTE}</Typography>
               ) : (
-                <Button variant="contained" disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview} onClick={complete}>{strings.COMPLETE}</Button>
+                <Button variant="contained" disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview} onClick={askComplete}>{strings.COMPLETE}</Button>
               )}
               <HelpIcon text={strings.HELP_COMPLETE} />
               <Button variant="outlined" disabled={busy} onClick={() => makeSnapshot(false)}>{strings.SNAPSHOT}</Button>

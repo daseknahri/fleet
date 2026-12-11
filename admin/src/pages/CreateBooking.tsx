@@ -47,6 +47,7 @@ import DatePicker from '@/components/DatePicker'
 import { Option, Supplier } from '@/models/common'
 import { schema, FormFields } from '@/models/BookingForm'
 
+import useDirtyFormWarning from '@/hooks/useDirtyFormWarning'
 import '@/assets/css/create-booking.css'
 
 const CreateBooking = () => {
@@ -90,7 +91,7 @@ const CreateBooking = () => {
     handleSubmit,
     control,
     setValue,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
     clearErrors,
     getValues,
   } = useForm<FormFields>({
@@ -115,6 +116,7 @@ const CreateBooking = () => {
     }
   })
 
+  useDirtyFormWarning(isDirty)
   const supplier = useWatch({ control, name: 'supplier' })
   const supplierId = supplier?._id as string | undefined
 

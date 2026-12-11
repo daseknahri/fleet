@@ -7,12 +7,20 @@ import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import MaintenanceWorkOrderAudit from '../models/MaintenanceWorkOrderAudit'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { isWorkOrderStale, staleWorkOrderCutoff, workOrderStaleDays } from '../utils/workOrderStale'
 
-const scope = (req: Request): Record<string, unknown> => req.user?.type === bookcarsTypes.UserType.Admin
-  ? {}
-  : { supplier: agencySupplierId(req) || '000000000000000000000000' }
+// R15 (P2-3) — an admin agency selector is honoured: with a
+// selector the scope is that agency only; without one (platform
+// route or single-resource call) admin scope stays platform-wide
+// and the resource access is audit-logged by the handler.
+const scope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
+  if (req.user?.type === bookcarsTypes.UserType.Admin) {
+    return selected ? { supplier: selected } : {}
+  }
+  return { supplier: selected || '000000000000000000000000' }
+}
 
 const normalize = (input: bookcarsTypes.UpsertMaintenanceWorkOrderPayload) => {
   const start = new Date(input.scheduledStart)
@@ -106,6 +114,7 @@ export const update = async (req: Request, res: Response) => {
 }
     const payload = normalize(req.body as bookcarsTypes.UpsertMaintenanceWorkOrderPayload)
     const row = await MaintenanceWorkOrder.findOne({ _id: req.params.id, ...scope(req) })
+    if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-work-order:access')
     if (!row || !payload) {
  res.status(row ? 400 : 404).send(row ? 'Invalid work order' : 'Not found'); return 
 }
@@ -137,6 +146,7 @@ export const remove = async (req: Request, res: Response) => {
       return
     }
     const row = await MaintenanceWorkOrder.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier')
+    if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-work-order:remove')
     if (!row) {
       res.sendStatus(404)
       return

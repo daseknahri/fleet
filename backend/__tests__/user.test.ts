@@ -23,6 +23,7 @@ import Car from '../src/models/Car'
 import Booking from '../src/models/Booking'
 import AdditionalDriver from '../src/models/AdditionalDriver'
 import { createLicenseCapabilityFilename } from '../src/utils/tempFileCapability'
+import { issueAccountToken } from '../src/utils/accountToken'
 
 const __filename = url.fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -577,10 +578,10 @@ describe('GET /api/check-token/:type/:userId/:email/:token', () => {
     expect(user).not.toBeNull()
     user!.active = false
     await user!.save()
-    const userToken = await Token.findOne({ user: USER1_ID })
-    expect(userToken).not.toBeNull()
-    const token = userToken?.token
-    expect(token?.length).toBeGreaterThan(1)
+    // R15: tokens are purpose-bound and hashed at rest — present a
+    // freshly issued raw activate token, not the stored hash.
+    const token = await issueAccountToken(USER1_ID, 'activate')
+    expect(token.length).toBeGreaterThan(1)
 
     // test success (token valid)
     let res = await request(app)
@@ -607,20 +608,20 @@ describe('GET /api/check-token/:type/:userId/:email/:token', () => {
       .get(`/api/check-token/${bookcarsTypes.AppType.Frontend}/${USER1_ID}/${USER1_EMAIL}/${nanoid()}`)
     expect(res.statusCode).toBe(204)
 
-    // test failure (wrong user id)
+    // test failure (wrong user id) — R15: malformed ids answer the
+    // same no-oracle 204 as a missing user, not a 500.
     res = await request(app)
       .get(`/api/check-token/${bookcarsTypes.AppType.Frontend}/0/${USER1_EMAIL}/${token}`)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(204)
   })
 })
 
 describe('POST /api/activate', () => {
   it("should activate user's account", async () => {
-    // init
-    const userToken = await Token.findOne({ user: USER1_ID })
-    expect(userToken).not.toBeNull()
-    const token = userToken?.token
-    expect(token?.length).toBeGreaterThan(1)
+    // init — R15: present a freshly issued raw activate token
+    // (stored rows hold only its hash).
+    const token = await issueAccountToken(USER1_ID, 'activate')
+    expect(token.length).toBeGreaterThan(1)
 
     // test success
     const payload: bookcarsTypes.ActivatePayload = {
@@ -672,20 +673,22 @@ describe('GET /api/confirm-email/:email/:token', () => {
     expect(user).not.toBeNull()
     user!.verified = false
     await user?.save()
-    const userToken = await Token.findOne({ user: USER1_ID })
-    expect(userToken).not.toBeNull()
-    const token = userToken?.token
-    expect(token?.length).toBeGreaterThan(1)
+    // R15: present a freshly issued raw confirm-email token
+    // (stored rows hold only its hash, single-use).
+    const token = await issueAccountToken(USER1_ID, 'confirm-email')
+    expect(token.length).toBeGreaterThan(1)
     let res = await request(app)
       .get(`/api/confirm-email/${USER1_EMAIL}/${token}`)
     expect(res.statusCode).toBe(200)
 
-    // test success (user verified)
+    // test success (user verified) — a fresh token (the first was
+    // consumed single-use) for an already-verified user still 200s.
     user = await User.findById(USER1_ID)
     expect(user).not.toBeNull()
     expect(user?.verified).toBeTruthy()
+    const verifiedToken = await issueAccountToken(USER1_ID, 'confirm-email')
     res = await request(app)
-      .get(`/api/confirm-email/${USER1_EMAIL}/${token}`)
+      .get(`/api/confirm-email/${USER1_EMAIL}/${verifiedToken}`)
     expect(res.statusCode).toBe(200)
 
     // test success (user not found)
@@ -736,7 +739,10 @@ describe('POST /api/resend/:type/:email/:reset', () => {
       expect(wrongType.text).toBe(existing.text)
 
       const user = await User.findById(USER1_ID)
-      expect(user?.active).toBeFalsy()
+      // R15: resend no longer deactivates the account (an
+      // unauthenticated caller could repeatably lock staff out);
+      // USER1 was activated above and stays active.
+      expect(user?.active).toBeTruthy()
 
       const malformed = await request(newApp)
         .post(`/api/resend/${bookcarsTypes.AppType.Frontend}/unknown/${reset}`)
@@ -1880,12 +1886,13 @@ describe('POST /api/check-password/:id', () => {
       .send({ password: 'some-password' })
     expect(res.statusCode).toBe(204)
 
-    // test success (user not found)
+    // test success (user not found) — R15: the authorization guard
+    // answers 403 for a missing target (no existence oracle).
     res = await request(app)
       .post(`/api/check-password/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ password: 'some-password' })
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(403)
 
     // test failure (wrong user id)
     res = await request(app)
@@ -2453,6 +2460,12 @@ describe('POST /api/delete-users', () => {
 
 describe('POST /api/verify-recaptcha/:token/:ip', () => {
   it('should verify reCAPTCHA', async () => {
+    // The gate harness deletes BC_RECAPTCHA_SECRET; the endpoint now
+    // fails closed (503) without a configured secret, so provide a
+    // dummy-but-wellformed one for the isolated app imports below
+    // (siteverify itself is mocked; the value is never sent anywhere).
+    const prevRecaptchaSecret = process.env.BC_RECAPTCHA_SECRET
+    process.env.BC_RECAPTCHA_SECRET = 'r15-dummy-recaptcha-secret-0123456789abcdef'
     const ip = '127.0.0.1'
     const recaptchaToken = 'xxxxxxxxxxxxx'
 
@@ -2509,6 +2522,12 @@ describe('POST /api/verify-recaptcha/:token/:ip', () => {
     // test failure (token too long)
     mockSiteVerify({ success: true, action: 'submit', score: 0.9 })
     expect(await postVerify('x'.repeat(4097))).toBe(400)
+
+    if (prevRecaptchaSecret === undefined) {
+      delete process.env.BC_RECAPTCHA_SECRET
+    } else {
+      process.env.BC_RECAPTCHA_SECRET = prevRecaptchaSecret
+    }
   })
 })
 

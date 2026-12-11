@@ -14,7 +14,8 @@ import * as logger from '../utils/logger'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { BookingConflictError, saveBookingWithAvailability } from '../utils/bookingReservationHelper'
 import { casablancaTodayStart } from '../utils/casablancaDate'
-import { refreshBookingPaymentStatus } from '../utils/ledger'
+import { defaultPaymentDueBy, refreshBookingPaymentStatus } from '../utils/ledger'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import { clampDeposit } from '../utils/depositDefaults'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
@@ -400,7 +401,25 @@ export const amend = async (req: Request, res: Response) => {
       res.status(400).send('AMENDMENT_PRICING: The booking has no price basis to amend from.')
       return
     }
-    const basisDailyRate = basisTotal / originalDays
+    // R15-B12 — the one-way fee is FLAT, folded into rentalTotal at
+    // checkout: spreading it into the daily basis re-charged a
+    // fraction per added day, and a car-change reprice dropped it
+    // entirely. Price from the basis EXCLUDING the old fee, then
+    // re-add the flat fee for the (possibly corrected) locations:
+    // unchanged locations keep the charged fee; corrected locations
+    // recompute it from the agency settings (same rule as checkout).
+    const oldOneWayFee = Math.max(0, Number(booking.oneWayFee || 0))
+    const basisExOneWay = Math.max(0, basisTotal - oldOneWayFee)
+    let newOneWayFee = oldOneWayFee
+    if (locationsChanged) {
+      if (newPickupLocationId === newDropOffLocationId) {
+        newOneWayFee = 0
+      } else {
+        const returnSettings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('oneWayFee').lean()
+        newOneWayFee = Math.max(0, Number(returnSettings?.oneWayFee || 0))
+      }
+    }
+    const basisDailyRate = basisExOneWay / originalDays
     // F4 / W1 #6 — correction re-pricing. A vehicle change has no
     // original basis for the new car: the whole rental is re-priced
     // from the new car's CURRENT pricing (calculateTotalPrice,
@@ -422,11 +441,11 @@ export const amend = async (req: Request, res: Response) => {
     let newTotal: number
     let newDepositAmount: number | undefined
     if (carChanged && targetCar) {
-      newTotal = bookcarsHelper.calculateTotalPrice(targetCar as unknown as bookcarsTypes.Car, newFrom, newTo, priceChangeRate, newOptions)
+      newTotal = Number((bookcarsHelper.calculateTotalPrice(targetCar as unknown as bookcarsTypes.Car, newFrom, newTo, priceChangeRate, newOptions) + newOneWayFee).toFixed(exponent))
       // NEW-P2-01 — clamp the deposit the amended snapshot carries into the [1,500–5,000] MAD cap (0 stays 0: deposit-free stays deposit-free), same as checkout.
       newDepositAmount = clampDeposit(Number((Number(targetCar.deposit || 0) * (1 + priceChangeRate / 100)).toFixed(2)))
     } else {
-      const baseMinor = datesChanged ? toMinorUnits(basisDailyRate * newDays, currency) : toMinorUnits(basisTotal, currency)
+      const baseMinor = datesChanged ? toMinorUnits(basisDailyRate * newDays, currency) : toMinorUnits(basisExOneWay, currency)
       let optionDeltaMinor = 0
       if (optionsChanged && targetCar) {
         const carOptionRates: Record<OptionKey, number> = {
@@ -452,7 +471,14 @@ export const amend = async (req: Request, res: Response) => {
         }
         optionDeltaMinor = toMinorUnits(optionDeltaRaw, currency)
       }
-      newTotal = (baseMinor + optionDeltaMinor) / (10 ** exponent)
+      newTotal = (baseMinor + optionDeltaMinor + toMinorUnits(newOneWayFee, currency)) / (10 ** exponent)
+    }
+    // R15-B11 — removing per-day options priced at current rates
+    // from a low manual basis could price the rental negative;
+    // receivable/invoice math inverts on a negative total.
+    if (!Number.isFinite(newTotal) || newTotal < 0) {
+      res.status(400).send('AMENDMENT_PRICING: The amended rental total cannot be negative.')
+      return
     }
     const priceDelta = toMinorUnits(newTotal - basisTotal, currency) / (10 ** exponent)
 
@@ -529,6 +555,15 @@ export const amend = async (req: Request, res: Response) => {
     booking.from = newFrom
     booking.to = newTo
     booking.price = newTotal
+    booking.oneWayFee = newOneWayFee
+    // R15-A3 — LIFE-08: the payment deadline follows the pickup.
+    // A stale deadline after an earlier pickup never escalates; a
+    // later pickup false-chases. No explicit-override flag is
+    // recorded on the booking, so a set deadline recomputes from
+    // the new pickup (7 days before, immediate inside 7 days).
+    if (fromChanged && booking.paymentDueBy) {
+      booking.paymentDueBy = defaultPaymentDueBy(newFrom)
+    }
     // F4 / W1 #6 — apply the corrected terms. The deposit follows a
     // vehicle change (new car's deposit) — R6-35: unless something
     // is already held, in which case the original deposit is kept
@@ -589,6 +624,7 @@ export const amend = async (req: Request, res: Response) => {
         ...snapshot,
         version: (typeof snapshot.version === 'number' ? snapshot.version : 1) + 1,
         rentalTotal: newTotal,
+        oneWayFee: newOneWayFee,
         // R6-35 — a kept deposit stays: the snapshot deposit is the
         // money actually held, not the new car's deposit.
         ...(keepOriginalDeposit ? {} : (newDepositAmount !== undefined ? { depositAmount: newDepositAmount } : {})),
@@ -601,6 +637,7 @@ export const amend = async (req: Request, res: Response) => {
         paymentCurrency: currency,
         mode: bookcarsTypes.CheckoutPaymentMode.PayLater,
         rentalTotal: newTotal,
+        oneWayFee: newOneWayFee,
         // R6-35 — no snapshot to keep from: the posted total is the
         // deposit actually held.
         depositAmount: keepOriginalDeposit ? depositPaymentsBefore : (newDepositAmount ?? 0),

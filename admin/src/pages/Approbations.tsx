@@ -8,6 +8,8 @@ import * as SupplierService from '@/services/SupplierService'
 import * as helper from '@/utils/helper'
 import * as bookcarsTypes from ':bookcars-types'
 import { strings } from '@/lang/approvals'
+import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
 import env from '@/config/env.config'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
@@ -83,12 +85,15 @@ const Approbations = () => {
   // F8 / W5 A6 — status/type filters + client-side pagination (page size
   // 10). The page resets whenever a filter changes so the list never
   // lands on an empty page.
-  const [statusFilter, setStatusFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState<string>(bookcarsTypes.ApprovalDecision.Pending)
   const [typeFilter, setTypeFilter] = useState('')
   const [page, setPage] = useState(0)
   const statusFilterLabelId = useId()
   const typeFilterLabelId = useId()
   const [decisionReasons, setDecisionReasons] = useState<Record<string, string>>({})
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null)
+  const [confirmSuccess, setConfirmSuccess] = useState('')
+  const [success, setSuccess] = useState('')
 
   const load = useCallback(async (currentUser?: bookcarsTypes.User) => {
     if (!currentUser) {
@@ -169,17 +174,30 @@ const Approbations = () => {
 
   const agencyName = (id: string) => supplierNames[id] || id.slice(-8).toUpperCase()
 
-  const decide = async (approval: ApprovalService.Approval, decision: bookcarsTypes.ApprovalDecision.Approved | bookcarsTypes.ApprovalDecision.Rejected) => {
-    setBusy(true)
-    setActionError('')
-    try {
-      await ApprovalService.decide(approval._id, decision, decisionReasons[approval._id]?.trim() || undefined)
-      await load(user || undefined)
-    } catch (err) {
-      setActionError(helper.getErrorMessage(err, strings.ACTION_ERROR))
-    } finally {
-      setBusy(false)
-    }
+  const decide = (approval: ApprovalService.Approval, decision: bookcarsTypes.ApprovalDecision.Approved | bookcarsTypes.ApprovalDecision.Rejected) => {
+    const isApprove = decision === bookcarsTypes.ApprovalDecision.Approved
+    setConfirmSuccess(isApprove ? strings.APPROVED_OK : strings.REJECTED_OK)
+    setConfirmRequest({
+      title: isApprove ? strings.APPROVE : strings.REJECT,
+      body: (isApprove ? strings.CONFIRM_APPROVE_BODY : strings.CONFIRM_REJECT_BODY)
+        .replace('{subject}', subjectHeading(approval)).replace('{amount}', formatAmount(approval)),
+      confirmLabel: isApprove ? strings.APPROVE : strings.REJECT,
+      danger: !isApprove,
+      requireReason: !isApprove,
+      onConfirm: async (reason) => {
+        setBusy(true)
+        setActionError('')
+        try {
+          await ApprovalService.decide(approval._id, decision, reason || decisionReasons[approval._id]?.trim() || undefined)
+          await load(user || undefined)
+        } catch (err) {
+          setActionError(helper.getErrorMessage(err, strings.ACTION_ERROR))
+          throw err
+        } finally {
+          setBusy(false)
+        }
+      },
+    })
   }
 
   const filtered = (helper.admin(user) && agencyFilter
@@ -197,7 +215,7 @@ const Approbations = () => {
       <div className="agency-dashboard approbations">
         <Box className="agency-dashboard__heading">
           <div>
-            <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}</Typography>
+            <Typography component="h1" className="agency-dashboard__title">{`${strings.TITLE} (${approvals.filter((a) => a.status === bookcarsTypes.ApprovalDecision.Pending).length})`}</Typography>
             <Typography>{strings.SUBTITLE}</Typography>
           </div>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
@@ -234,12 +252,14 @@ const Approbations = () => {
             <Button variant="outlined" startIcon={<RefreshRoundedIcon />} onClick={() => load(user || undefined)}>{strings.REFRESH}</Button>
           </Box>
         </Box>
-        {error && <Alert severity="error">{error}</Alert>}
+        {error && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => load(user || undefined)}>{feedbackStrings.RETRY}</Button>}>{error}</Alert>}
         {actionError && <Alert severity="error">{actionError}</Alert>}
+        {success && <Alert severity="success" onClose={() => setSuccess('')}>{success}</Alert>}
+        <ConfirmActionDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} onSuccess={(m) => setSuccess(m)} successMessage={confirmSuccess} />
         {loading ? (
           <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /><Typography>{strings.LOADING}</Typography></Box>
         ) : !error && visible.length === 0 ? (
-          <Typography sx={{ p: 3 }}>{strings.EMPTY}</Typography>
+          <Typography sx={{ p: 3 }}>{statusFilter === bookcarsTypes.ApprovalDecision.Pending ? strings.EMPTY_PENDING : strings.EMPTY}</Typography>
         ) : (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {visible.map((approval) => (
@@ -267,7 +287,10 @@ const Approbations = () => {
                   )}
                   {approval.reason && <Typography variant="body2">{`${strings.REASON}: ${scrubIds(approval.reason)}`}</Typography>}
                   {approval.decisionReason && <Typography variant="body2">{`${strings.DECISION_REASON}: ${scrubIds(approval.decisionReason)}`}</Typography>}
-                  {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && (
+                  {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && approval.requestedBy && user?._id && approval.requestedBy === user._id && (
+                    <Alert severity="info" sx={{ mt: 1 }}>{strings.SELF_APPROVE}</Alert>
+                  )}
+                  {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && !(approval.requestedBy && user?._id && approval.requestedBy === user._id) && (
                     <Box sx={{ display: 'flex', gap: 1, mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
                       <TextField
                         size="small"

@@ -20,6 +20,7 @@ import { invalidCoordinateField } from '../utils/locationHelper'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { unlinkStoredFile } from '../utils/storedFile'
 import { valuesIncludeTestName } from '../utils/seedGuard'
 
 const canAccessAgencyLocation = (req: Request, supplierId?: string | mongoose.Types.ObjectId) => {
@@ -27,7 +28,47 @@ const canAccessAgencyLocation = (req: Request, supplierId?: string | mongoose.Ty
     return true
   }
   const agencyId = agencySupplierId(req)
-  return !!agencyId && (!supplierId || supplierId.toString() === agencyId)
+  // R15 (P2-4) — shared (supplier null) locations are
+  // admin-write-only; agency callers read/use but never mutate.
+  return !!agencyId && !!supplierId && supplierId.toString() === agencyId
+}
+
+/**
+ * R15 (P2-4) — parentLocation must exist, belong to the same agency
+ * or be shared, not be the location itself, and not form a cycle.
+ */
+const validateParentLocation = async (
+  parentLocation: unknown,
+  supplierId: string,
+  selfId?: string,
+): Promise<boolean> => {
+  if (parentLocation === undefined || parentLocation === null || parentLocation === '') {
+    return true
+  }
+  if (!mongoose.isValidObjectId(parentLocation)) {
+    return false
+  }
+  const parentId = String(parentLocation)
+  if (selfId && parentId === selfId) {
+    return false
+  }
+  const seen = new Set<string>()
+  let currentId: string | undefined = parentId
+  for (let depth = 0; depth < 50 && currentId; depth += 1) {
+    if (seen.has(currentId) || (selfId && currentId === selfId)) {
+      return false
+    }
+    seen.add(currentId)
+    const doc: { supplier?: mongoose.Types.ObjectId | null, parentLocation?: mongoose.Types.ObjectId | null } | null = await Location.findById(currentId).select('supplier parentLocation').lean()
+    if (!doc) {
+      return false
+    }
+    if (depth === 0 && doc.supplier && doc.supplier.toString() !== supplierId) {
+      return false
+    }
+    currentId = doc.parentLocation ? doc.parentLocation.toString() : undefined
+  }
+  return !currentId
 }
 
 const canManageLocation = (user: { _id: mongoose.Types.ObjectId | string, type?: bookcarsTypes.UserType } | undefined, supplierId?: string) =>
@@ -192,6 +233,11 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
+    if (!(await validateParentLocation(parentLocation, supplier))) {
+      res.status(400).send('Invalid parentLocation')
+      return
+    }
+
     // F5b (W2-20): coordinates must be in range (latitude -90..90,
     // longitude -180..180); absent means "no coordinates". Validated
     // before ANY persistence — parking spots and values are created
@@ -217,14 +263,14 @@ export const create = async (req: Request, res: Response) => {
       // its values were already stored, leaving orphaned locations behind.
       const safeImagePreCheck = path.basename(image)
       if (safeImagePreCheck !== image) {
-        logger.warn(`[location.create] Directory traversal attempt (image): ${image}`)
+        logger.warn('[location.create] image path rejected')
         res.status(400).send('Invalid image filename')
         return
       }
       const tempDirPreCheck = path.resolve(env.CDN_TEMP_LOCATIONS)
       const sourcePathPreCheck = path.resolve(tempDirPreCheck, safeImagePreCheck)
       if (!sourcePathPreCheck.startsWith(tempDirPreCheck + path.sep)) {
-        logger.warn(`[location.create] Image source path escape attempt: ${sourcePathPreCheck}`)
+        logger.warn('[location.create] image path rejected')
         res.status(400).send('Invalid image path')
         return
       }
@@ -282,7 +328,7 @@ export const create = async (req: Request, res: Response) => {
 
       // If basename changed it, it's a traversal attempt
       if (safeImage !== image) {
-        logger.warn(`[location.create] Directory traversal attempt (image): ${image}`)
+        logger.warn('[location.create] image path rejected')
         res.status(400).send('Invalid image filename')
         return
       }
@@ -296,7 +342,7 @@ export const create = async (req: Request, res: Response) => {
       // 2. Ensure source stays inside temp directory
       // -----------------------------
       if (!sourcePath.startsWith(tempDir + path.sep)) {
-        logger.warn(`[location.create] Image source path escape attempt: ${sourcePath}`)
+        logger.warn('[location.create] image path rejected')
         res.status(400).send('Invalid image path')
         return
       }
@@ -319,7 +365,7 @@ export const create = async (req: Request, res: Response) => {
         // 4. Ensure destination stays inside locations directory
         // -----------------------------
         if (!newPath.startsWith(locationsDir + path.sep)) {
-          logger.warn(`[location.create] Image destination path escape attempt: ${newPath}`)
+          logger.warn('[location.create] image path rejected')
           res.status(400).send('Invalid image destination')
           return
         }
@@ -405,6 +451,38 @@ export const update = async (req: Request, res: Response) => {
           if (badSpotCoordinate) {
             res.status(400).send(`Invalid parking spot ${badSpotCoordinate} at index ${index}`)
             return
+          }
+        }
+      }
+
+      if (!(await validateParentLocation(parentLocation, location.supplier?.toString() || '', location._id.toString()))) {
+        res.status(400).send('Invalid parentLocation')
+        return
+      }
+
+      // R15 (P2-4) — parking-spot nested ids must belong to this
+      // location (and value ids to their spot); foreign ids were
+      // previously updated/deleted by bare _id.
+      if (parkingSpots) {
+        const ownedSpotIds = new Set((location.parkingSpots || []).map((ps) => ps.toString()))
+        const submittedSpotIds = parkingSpots.filter((ps) => !!ps._id).map((ps) => String(ps._id))
+        if (submittedSpotIds.some((spotId) => !ownedSpotIds.has(spotId))) {
+          res.status(400).send('Invalid parkingSpots')
+          return
+        }
+        if (submittedSpotIds.length > 0) {
+          const ownedSpots = await ParkingSpot.find({ _id: { $in: submittedSpotIds } }).select('_id values').lean()
+          const valuesBySpot = new Map(ownedSpots.map((spot) => [
+            spot._id.toString(),
+            new Set((spot.values || []).map((valueId) => valueId.toString())),
+          ]))
+          for (const spot of parkingSpots.filter((ps) => !!ps._id)) {
+            const ownedValues = valuesBySpot.get(String(spot._id)) || new Set<string>()
+            const foreignValue = (spot.values || []).some((value) => !!value._id && !ownedValues.has(String(value._id)))
+            if (foreignValue) {
+              res.status(400).send('Invalid parkingSpots values')
+              return
+            }
           }
         }
       }
@@ -595,10 +673,7 @@ export const deleteLocation = async (req: Request, res: Response) => {
     }
 
     if (location.image) {
-      const image = path.join(env.CDN_LOCATIONS, location.image)
-      if (await helper.pathExists(image)) {
-        await asyncFs.unlink(image)
-      }
+      await unlinkStoredFile(env.CDN_LOCATIONS, location.image)
     }
 
     res.sendStatus(200)
@@ -1032,10 +1107,7 @@ export const updateImage = async (req: Request, res: Response) => {
 
     if (location) {
       if (location.image) {
-        const image = path.join(env.CDN_LOCATIONS, location.image)
-        if (await helper.pathExists(image)) {
-          await asyncFs.unlink(image)
-        }
+        await unlinkStoredFile(env.CDN_LOCATIONS, location.image)
       }
 
       const filename = `${location._id}_${Date.now()}${path.extname(file.originalname)}`
@@ -1106,10 +1178,7 @@ export const deleteImage = async (req: Request, res: Response) => {
 
     if (location) {
       if (location.image) {
-        const image = path.join(env.CDN_LOCATIONS, location.image)
-        if (await helper.pathExists(image)) {
-          await asyncFs.unlink(image)
-        }
+        await unlinkStoredFile(env.CDN_LOCATIONS, location.image)
       }
       location.image = null
 

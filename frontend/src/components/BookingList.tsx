@@ -88,6 +88,7 @@ const BookingList = ({
     page: 0,
   })
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
   const [openCancelDialog, setOpenCancelDialog] = useState(false)
   const [cancelRequestSent, setCancelRequestSent] = useState(false)
   const [cancelRequestProcessing, setCancelRequestProcessing] = useState(false)
@@ -107,6 +108,7 @@ const BookingList = ({
 
   const fetchData = async (_page: number, _user?: bookcarsTypes.User, _car?: string) => {
     try {
+      setLoadError(false)
       const _pageSize = env.isMobile ? env.BOOKINGS_MOBILE_PAGE_SIZE : pageSize
 
       if (suppliers && statuses) {
@@ -159,6 +161,7 @@ const BookingList = ({
         }
       }
     } catch (err) {
+      setLoadError(true)
       helper.error(err)
     } finally {
       setLoading(false)
@@ -469,7 +472,10 @@ const BookingList = ({
           <>
             {loading && <Progress />}
 
-            {!loading && rows.length === 0 && (
+            {!loading && loadError && (
+              <div className="empty-list">{strings.LOAD_ERROR_RETRY} <Button variant="outlined" onClick={() => fetchData(page, user)}>{commonStrings.RETRY}</Button></div>
+            )}
+            {!loading && !loadError && rows.length === 0 && (
               <div className="empty-list">{strings.EMPTY_LIST}</div>
             )}
 
@@ -622,11 +628,16 @@ const BookingList = ({
               <CircularProgress color="inherit" />
             </Stack>
           ) : cancelRequestSent ? (
-            strings.CANCEL_BOOKING_REQUEST_SENT
-          ) : (rows.find((r) => r._id === selectedId)?.cancellation ?? false) ? (
-            strings.CANCEL_BOOKING
+            (() => {
+              const row = rows.find((r) => r._id === selectedId)
+              const late = row ? new Date(row.from).getTime() - Date.now() < 24 * 60 * 60 * 1000 : false
+              return late ? strings.CANCEL_BOOKING_REQUEST_SENT_LATE : strings.CANCEL_BOOKING_REQUEST_SENT
+            })()
           ) : (
-            strings.CANCEL_NOT_INCLUDED
+            <>
+              {strings.CANCEL_BOOKING}
+              {!(rows.find((r) => r._id === selectedId)?.cancellation ?? false) && <> {strings.CANCEL_OPTION_NOTE}</>}
+            </>
           )}
         </DialogContent>
         <DialogActions className="dialog-actions">
@@ -635,7 +646,7 @@ const BookingList = ({
               {commonStrings.CLOSE}
             </Button>
           )}
-          {!cancelRequestSent && !cancelRequestProcessing && (rows.find((r) => r._id === selectedId)?.cancellation ?? false) && (
+          {!cancelRequestSent && !cancelRequestProcessing && (
             <Button onClick={handleConfirmCancelBooking} variant="contained" className="btn-primary">
               {commonStrings.CONFIRM}
             </Button>

@@ -47,8 +47,8 @@ const strings = new LocalizedStrings({
     CHECK_ALL: 'Cocher tout',
     CLOSE: 'Fermer',
     BOOKING_STATUS_VOID: 'Vide',
-    BOOKING_STATUS_PENDING: 'En cours',
-    BOOKING_STATUS_DEPOSIT: 'Acompte',
+    BOOKING_STATUS_PENDING: 'En attente de confirmation',
+    BOOKING_STATUS_DEPOSIT: 'Caution payée',
     BOOKING_STATUS_PAID: 'Payée',
     BOOKING_STATUS_PAID_IN_FULL: 'Payée (totalité)',
     BOOKING_STATUS_RESERVED: 'Réservée',
@@ -96,11 +96,14 @@ const strings = new LocalizedStrings({
     OR: 'ou',
     DRIVER_LICENSE: 'Permis de conduire',
     UPLOAD_FILE: 'Charger un ficher...',
+
+    TIMEOUT_CHECK: 'La demande a expiré. Vérifiez avant de réessayer — ne payez pas deux fois.',
   },
   ar: {
     BOOKCARS: env.WEBSITE_NAME,
-    GENERIC_ERROR: 'حدث خطأ غير متوقع.',     SESSION_EXPIRED: 'انتهت جلستك — يرجى تسجيل الدخول مرة أخرى.',     CONNECTION_OFFLINE: 'انقطع الاتصال. ما زلت مسجلًا للدخول — تحقق من اتصالك وأعد المحاولة.',     RETRY: 'إعادة المحاولة', CHANGE_LANGUAGE_ERROR: 'حدث خطأ أثناء تغيير اللغة.', UPDATED: 'تم حفظ التعديلات بنجاح.', GO_TO_HOME: 'العودة إلى الصفحة الرئيسية', FULL_NAME: 'الاسم الكامل', EMAIL: 'البريد الإلكتروني', PASSWORD: 'كلمة المرور', SHOW_PASSWORD: 'إظهار كلمة المرور', HIDE_PASSWORD: 'إخفاء كلمة المرور', EMAIL_ALREADY_REGISTERED: 'هذا البريد الإلكتروني مسجل بالفعل.', CONFIRM_PASSWORD: 'تأكيد كلمة المرور', PHONE: 'رقم الهاتف', LOCATION: 'الموقع', BIO: 'نبذة', IMAGE_REQUIRED: 'يرجى إضافة صورة.', LOADING: 'جار التحميل...', PLEASE_WAIT: 'يرجى الانتظار...', SEARCH: 'بحث', SEARCH_PLACEHOLDER: 'بحث...', CONFIRM_TITLE: 'تأكيد', PASSWORD_ERROR: 'يجب أن تتكون كلمة المرور من 6 أحرف على الأقل.', PASSWORDS_DONT_MATCH: 'كلمتا المرور غير متطابقتين.', CREATE: 'إنشاء', UPDATE: 'تعديل', DELETE: 'حذف', SAVE: 'حفظ', NO_SUPPLIERS: 'لا يوجد موردون.', CANCEL: 'إلغاء', RECAPTCHA_ERROR: 'خطأ في reCAPTCHA', RESET_PASSWORD: 'تغيير كلمة المرور', CURRENCY: PaymentService.getCurrencySymbol(), DAILY: '/يوم', DELETE_AVATAR_CONFIRM: 'هل تريد حذف الصورة؟', DELETE_IMAGE: 'حذف الصورة', ACTIONS: 'إجراءات', UPLOAD_IMAGE: 'رفع صورة', UNCHECK_ALL: 'إلغاء تحديد الكل', CHECK_ALL: 'تحديد الكل', CLOSE: 'إغلاق', BOOKING_STATUS_VOID: 'فارغ', BOOKING_STATUS_PENDING: 'قيد التنفيذ', BOOKING_STATUS_DEPOSIT: 'عربون', BOOKING_STATUS_PAID: 'مدفوع', BOOKING_STATUS_PAID_IN_FULL: 'مدفوع بالكامل', BOOKING_STATUS_RESERVED: 'محجوز', BOOKING_STATUS_CANCELLED: 'ملغى', FROM: 'من', TO: 'إلى', TIMEZONE_MOROCCO: 'بتوقيت المغرب', OPTIONAL: 'إعدادات اختيارية', AND: 'و', RECORD_TYPE_ADMIN: 'مدير', RECORD_TYPE_SUPPLIER: 'المورد', RECORD_TYPE_USER: 'السائق', TYPE: 'النوع', CONFIRM: 'تأكيد', USER: 'المستخدم', INFO: 'معلومات', USER_TYPE_REQUIRED: 'يرجى تعبئة الحقل: النوع',
-    REQUIRED_FIELD: 'يرجى ملء هذا الحقل.', FIX_ERRORS: 'يرجى تصحيح الأخطاء.', SEND_MESSAGE: 'إرسال رسالة', VERIFIED: 'حساب موثّق', CAR: 'مركبة', RESEND_ACTIVATION_LINK: 'إعادة إرسال رابط تفعيل الحساب', ACTIVATION_EMAIL_SENT: 'تم إرسال بريد التفعيل.', EMAIL_NOT_VALID: 'بريد إلكتروني غير صالح', PICK_UP_LOCATION: 'مكان الاستلام', DROP_OFF_LOCATION: 'مكان التسليم', PHONE_NOT_VALID: 'رقم هاتف غير صالح', ALL: 'الكل', TOS: 'قرأت وأوافق على شروط الاستخدام.', BIRTH_DATE: 'تاريخ الميلاد', TOS_ERROR: 'يرجى الموافقة على شروط الاستخدام.', BIRTH_DATE_NOT_VALID: `يجب أن تبلغ ${env.MINIMUM_AGE} سنة على الأقل.`, BIRTH_DATE_NOT_VALID_PART1: 'يجب أن يبلغ السائق', BIRTH_DATE_NOT_VALID_PART2: 'سنة على الأقل.', SUPPLIER: 'المورد', STATUS: 'الحالة', OPTIONS: 'الخيارات', VIEW: 'عرض', OF: 'من', ANY: 'أي', BACK: 'السابق', NEXT: 'التالي', LOCATION_TERM: 'الموقع / المصطلح', EDIT: 'تعديل', OR: 'أو', DRIVER_LICENSE: 'رخصة القيادة', UPLOAD_FILE: 'رفع ملف...'
+    GENERIC_ERROR: 'حدث خطأ غير متوقع.',     SESSION_EXPIRED: 'انتهت جلستك — يرجى تسجيل الدخول مرة أخرى.',     CONNECTION_OFFLINE: 'انقطع الاتصال. ما زلت مسجلًا للدخول — تحقق من اتصالك وأعد المحاولة.',     RETRY: 'إعادة المحاولة', CHANGE_LANGUAGE_ERROR: 'حدث خطأ أثناء تغيير اللغة.', UPDATED: 'تم حفظ التعديلات بنجاح.', GO_TO_HOME: 'العودة إلى الصفحة الرئيسية', FULL_NAME: 'الاسم الكامل', EMAIL: 'البريد الإلكتروني', PASSWORD: 'كلمة المرور', SHOW_PASSWORD: 'إظهار كلمة المرور', HIDE_PASSWORD: 'إخفاء كلمة المرور', EMAIL_ALREADY_REGISTERED: 'هذا البريد الإلكتروني مسجل بالفعل.', CONFIRM_PASSWORD: 'تأكيد كلمة المرور', PHONE: 'رقم الهاتف', LOCATION: 'الموقع', BIO: 'نبذة', IMAGE_REQUIRED: 'يرجى إضافة صورة.', LOADING: 'جار التحميل...', PLEASE_WAIT: 'يرجى الانتظار...', SEARCH: 'بحث', SEARCH_PLACEHOLDER: 'بحث...', CONFIRM_TITLE: 'تأكيد', PASSWORD_ERROR: 'يجب أن تتكون كلمة المرور من 6 أحرف على الأقل.', PASSWORDS_DONT_MATCH: 'كلمتا المرور غير متطابقتين.', CREATE: 'إنشاء', UPDATE: 'تعديل', DELETE: 'حذف', SAVE: 'حفظ', NO_SUPPLIERS: 'لا يوجد موردون.', CANCEL: 'إلغاء', RECAPTCHA_ERROR: 'خطأ في reCAPTCHA', RESET_PASSWORD: 'تغيير كلمة المرور', CURRENCY: PaymentService.getCurrencySymbol(), DAILY: '/يوم', DELETE_AVATAR_CONFIRM: 'هل تريد حذف الصورة؟', DELETE_IMAGE: 'حذف الصورة', ACTIONS: 'إجراءات', UPLOAD_IMAGE: 'رفع صورة', UNCHECK_ALL: 'إلغاء تحديد الكل', CHECK_ALL: 'تحديد الكل', CLOSE: 'إغلاق', BOOKING_STATUS_VOID: 'فارغ', BOOKING_STATUS_PENDING: 'قيد التنفيذ', BOOKING_STATUS_DEPOSIT: 'تأمين مسترد مدفوع', BOOKING_STATUS_PAID: 'مدفوع', BOOKING_STATUS_PAID_IN_FULL: 'مدفوع بالكامل', BOOKING_STATUS_RESERVED: 'محجوز', BOOKING_STATUS_CANCELLED: 'ملغى', FROM: 'من', TO: 'إلى', TIMEZONE_MOROCCO: 'بتوقيت المغرب', OPTIONAL: 'إعدادات اختيارية', AND: 'و', RECORD_TYPE_ADMIN: 'مدير', RECORD_TYPE_SUPPLIER: 'المورد', RECORD_TYPE_USER: 'السائق', TYPE: 'النوع', CONFIRM: 'تأكيد', USER: 'المستخدم', INFO: 'معلومات', USER_TYPE_REQUIRED: 'يرجى تعبئة الحقل: النوع',
+    REQUIRED_FIELD: 'يرجى ملء هذا الحقل.', FIX_ERRORS: 'يرجى تصحيح الأخطاء.', SEND_MESSAGE: 'إرسال رسالة', VERIFIED: 'حساب موثّق', CAR: 'مركبة', RESEND_ACTIVATION_LINK: 'إعادة إرسال رابط تفعيل الحساب', ACTIVATION_EMAIL_SENT: 'تم إرسال بريد التفعيل.', EMAIL_NOT_VALID: 'بريد إلكتروني غير صالح', PICK_UP_LOCATION: 'مكان الاستلام', DROP_OFF_LOCATION: 'مكان التسليم', PHONE_NOT_VALID: 'رقم هاتف غير صالح', ALL: 'الكل', TOS: 'قرأت وأوافق على شروط الاستخدام.', BIRTH_DATE: 'تاريخ الميلاد', TOS_ERROR: 'يرجى الموافقة على شروط الاستخدام.', BIRTH_DATE_NOT_VALID: `يجب أن تبلغ ${env.MINIMUM_AGE} سنة على الأقل.`, BIRTH_DATE_NOT_VALID_PART1: 'يجب أن يبلغ السائق', BIRTH_DATE_NOT_VALID_PART2: 'سنة على الأقل.', SUPPLIER: 'المورد', STATUS: 'الحالة', OPTIONS: 'الخيارات', VIEW: 'عرض', OF: 'من', ANY: 'أي', BACK: 'السابق', NEXT: 'التالي', LOCATION_TERM: 'الموقع / المصطلح', EDIT: 'تعديل', OR: 'أو', DRIVER_LICENSE: 'رخصة القيادة', UPLOAD_FILE: 'رفع ملف...',
+    TIMEOUT_CHECK: 'انتهت مهلة الطلب. تحقق قبل إعادة المحاولة — لا تدفع مرتين.',
   },
   en: {
     BOOKCARS: env.WEBSITE_NAME,
@@ -146,7 +149,7 @@ const strings = new LocalizedStrings({
     CLOSE: 'Close',
     BOOKING_STATUS_VOID: 'Void',
     BOOKING_STATUS_PENDING: 'Pending',
-    BOOKING_STATUS_DEPOSIT: 'Deposit',
+    BOOKING_STATUS_DEPOSIT: 'Refundable deposit',
     BOOKING_STATUS_PAID: 'Paid',
     BOOKING_STATUS_PAID_IN_FULL: 'Paid in Full',
     BOOKING_STATUS_RESERVED: 'Reserved',
@@ -194,6 +197,8 @@ const strings = new LocalizedStrings({
     OR: 'or',
     DRIVER_LICENSE: "Driver's License",
     UPLOAD_FILE: 'Upload file...',
+
+    TIMEOUT_CHECK: 'The request timed out. Check before retrying — do not pay twice.',
   },
   es: {
     BOOKCARS: env.WEBSITE_NAME,
@@ -239,7 +244,7 @@ const strings = new LocalizedStrings({
     CLOSE: 'Cerrar',
     BOOKING_STATUS_VOID: 'Vacío',
     BOOKING_STATUS_PENDING: 'Pendiente',
-    BOOKING_STATUS_DEPOSIT: 'Depósito',
+    BOOKING_STATUS_DEPOSIT: 'Fianza reembolsable',
     BOOKING_STATUS_PAID: 'Pagada',
     BOOKING_STATUS_PAID_IN_FULL: 'Pagado (totalidad)',
     BOOKING_STATUS_RESERVED: 'Reservada',
@@ -287,6 +292,8 @@ const strings = new LocalizedStrings({
     OR: 'o',
     DRIVER_LICENSE: 'Licencia de conducir',
     UPLOAD_FILE: 'Subir archivo...',
+
+    TIMEOUT_CHECK: 'La solicitud caducó. Compruebe antes de reintentar: no pague dos veces.',
   },
 })
 

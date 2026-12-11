@@ -117,6 +117,11 @@ const createBookingCall = (from: Date, to: Date, token: string, extra?: Record<s
 const checkoutCall = (from: Date, to: Date) => request(app)
   .post('/api/checkout')
   .send({
+    // R15 driver proof: send the driver object, as guest checkout does.
+    driver: {
+      email: driverA.email, fullName: driverA.fullName,
+      phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+    },
     booking: {
       supplier: supplierA._id.toString(),
       car: carA._id.toString(),
@@ -374,7 +379,7 @@ describe('R10-A02 - conflicted draft must not go Active', () => {
 
     // The deposit leg posts too: the refresh still cannot flip the
     // booking while the hold blocks the dates.
-    const deposit = await postPayment(aId, 250, bookcarsTypes.RentalPaymentPurpose.Deposit)
+    const deposit = await postPayment(aId, 1500, bookcarsTypes.RentalPaymentPurpose.Deposit)
     expect(deposit.statusCode).toBe(409)
     expect(deposit.body.statusRefresh?.conflict).toBe(true)
     expect(await RentalPayment.countDocuments({ booking: new mongoose.Types.ObjectId(aId) })).toBe(2)
@@ -392,7 +397,7 @@ describe('R10-A02 - conflicted draft must not go Active', () => {
 
     const rent = await postPayment(aId, 200, bookcarsTypes.RentalPaymentPurpose.Rent)
     expect(rent.statusCode).toBe(409)
-    const deposit = await postPayment(aId, 250, bookcarsTypes.RentalPaymentPurpose.Deposit)
+    const deposit = await postPayment(aId, 1500, bookcarsTypes.RentalPaymentPurpose.Deposit)
     expect(deposit.statusCode).toBe(409)
 
     const photo = await uploadPhoto(aId)
@@ -405,6 +410,8 @@ describe('R10-A02 - conflicted draft must not go Active', () => {
   })
 
   it('non-conflicting draft + full payment hands over 201 as today', async () => {
+    // R15-B5: snapshot-less deposit due is the car deposit (250)
+    // clamped to the 1,500 floor, so the deposit leg is 1,500.
     const draftC = await createBookingCall(at(120), at(122), adminToken)
     expect(draftC.statusCode).toBe(200)
     const cId = draftC.body._id as string
@@ -417,7 +424,7 @@ describe('R10-A02 - conflicted draft must not go Active', () => {
     expect(flipped?.status).toBe(bookcarsTypes.BookingStatus.Paid)
     expect(flipped?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
 
-    const deposit = await postPayment(cId, 250, bookcarsTypes.RentalPaymentPurpose.Deposit)
+    const deposit = await postPayment(cId, 1500, bookcarsTypes.RentalPaymentPurpose.Deposit)
     expect(deposit.statusCode).toBe(201)
 
     const photo = await uploadPhoto(cId)
