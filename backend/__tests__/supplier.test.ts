@@ -178,6 +178,19 @@ describe('POST /api/validate-supplier', () => {
       },
     }))
 
+    // Jest 30 ESM loader race ("Module cache already has entry
+    // .../helper.ts. This is a bug in Jest"): loadEsmModule guards
+    // parallel loads with a _fileTransformsMutex keyed only by path,
+    // shared across the main and isolated registries, and entries are
+    // never deleted. A stale RESOLVED entry from an earlier registry
+    // generation lets two parallel vm-linker calls for a diamond
+    // dependency both wake, both miss the current registry, and the
+    // second throws the invariant. resetModules() is the only thing
+    // that clears that mutex, so it is required BEFORE the isolate
+    // (main graph already loaded above) and again AFTER it, or the
+    // next main-registry dynamic import (setupTests teardown import
+    // of redis, lazy imports in src) re-loads the graph against stale
+    // entries from the isolate generation and kills the suite.
     jest.resetModules()
 
     await jest.isolateModulesAsync(async () => {
@@ -212,6 +225,10 @@ describe('POST /api/validate-supplier', () => {
       await testHelper.signout(newToken)
       await user?.deleteOne()
       await dbh.close()
+    }).finally(() => {
+      // Clear stale transform-mutex entries from the isolate
+      // generation (see comment above).
+      jest.resetModules()
     })
   })
 })
@@ -348,11 +365,17 @@ describe('GET /api/all-suppliers', () => {
     expect(res.body.length).toBeGreaterThan(1)
 
     // test failure (lost db connection)
+    // Reconnect in finally: if the status expectation fails, the
+    // database must still come back or every later test in this
+    // suite cascades on "Client must be connected".
     await databaseHelper.close()
-    res = await request(app)
-      .get('/api/all-suppliers')
-    expect(res.statusCode).toBe(400)
-    expect(await databaseHelper.connect(env.DB_URI, false, false)).toBeTruthy()
+    try {
+      res = await request(app)
+        .get('/api/all-suppliers')
+      expect(res.statusCode).toBe(400)
+    } finally {
+      await databaseHelper.connect(env.DB_URI, false, false)
+    }
   })
 })
 
