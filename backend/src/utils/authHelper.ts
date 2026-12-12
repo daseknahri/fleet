@@ -43,7 +43,7 @@ export const encryptJWT = async (payload: SessionData, stayConnected?: boolean) 
     .setIssuedAt()
 
   if (stayConnected) {
-    jwt.setExpirationTime(STAY_CONNECTED_JWT_EXPIRE_SECONDS)
+    jwt.setExpirationTime(`${STAY_CONNECTED_JWT_EXPIRE_SECONDS} seconds`)
   } else {
     jwt.setExpirationTime(`${env.JWT_EXPIRE_AT} seconds`)
   }
