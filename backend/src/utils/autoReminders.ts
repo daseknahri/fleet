@@ -736,7 +736,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
       // like markNoShow: the driver is told the booking was
       // no-showed. Best-effort (a failing mailer never fails the
       // marking, F1 / W4 GAP-06 lesson).
-      const { applyNoShow, notifyDriver } = await import('../controllers/bookingController')
+      const { applyNoShow, notifyDriver } = await import('../controllers/bookingController.js')
       await applyNoShow(staleBooking, supplierId)
       try {
         await notifyDriver(staleBooking)
