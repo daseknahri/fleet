@@ -301,6 +301,18 @@ const bookingSchema = new Schema<env.Booking>(
     // hold moves to a staff queue — no auto-release, no auto-no-show).
     // Reversible defaults; change them in confirmReservation.
     paymentDueBy: { type: Date },
+    // R16 P3-7 — audit of explicit payment-deadline overrides (confirm
+    // / re-confirm): count (bounded), who/when last, the deadline it
+    // replaced, and how it was expressed. The default deadline leaves
+    // this unset; the old log-only audit is now on the booking.
+    paymentDueOverride: {
+      count: { type: Number, min: 0, default: 0 },
+      lastBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      lastAt: { type: Date },
+      previousDueBy: { type: Date },
+      source: { type: String, enum: ['date', 'days'] },
+      days: { type: Number, min: 1 },
+    },
     // R13-LIFE-07 — explicit deposit disposition recorded at
     // complete() when no deposit settlement is supplied: the deposit
     // was returned outside the system, or waived with a reason.

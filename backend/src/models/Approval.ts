@@ -16,6 +16,12 @@ const schema = new Schema({
   // (the requester's justification) with the decision note; both are
   // kept now: `reason` is the request, `decisionReason` the decision.
   decisionReason: { type: String, maxlength: 1000, trim: true },
+  // R16 P3-6 — an approval is single-use for the gated action it
+  // authorised (quote conversion): consuming it stamps who/when and
+  // the consuming record, and the gate refuses a consumed approval.
+  consumedAt: { type: Date },
+  consumedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  consumptionRef: { type: String, maxlength: 200, trim: true },
 }, { timestamps: true, strict: true, collection: 'Approval' })
 
 schema.index({ supplier: 1, subjectType: 1, status: 1 })

@@ -19,6 +19,7 @@ const strings = new LocalizedStrings({
     PENDING: 'Votre déclaration est en cours de vérification. Nous confirmerons dès que le virement est reçu.',
     REJECTED: "Nous n'avons pas reçu ce virement : {reason}. Vérifiez puis déclarez à nouveau.",
     DECLARE_ERROR: "La déclaration n'a pas pu être envoyée. Réessayez.",
+    STALE_PENDING: 'Votre déclaration précédente attend toujours une décision. Si le montant a changé, déclarez à nouveau ci-dessous ; l’agence vérifiera aussi le premier virement.',
     CHARGES_AT_COUNTER: 'Frais approuvés restants : {amount} — à régler à l’agence (le virement ci-dessus couvre le loyer).',
   },
   en: {
@@ -38,6 +39,7 @@ const strings = new LocalizedStrings({
     PENDING: 'Your declaration is being checked. We will confirm as soon as the transfer is received.',
     REJECTED: 'We did not receive this transfer: {reason}. Please check and declare again.',
     DECLARE_ERROR: 'The declaration could not be sent. Please try again.',
+    STALE_PENDING: 'Your earlier declaration is still awaiting a decision. If the amount changed, declare again below; the agency will also check the first transfer.',
     CHARGES_AT_COUNTER: 'Approved charges still due: {amount} — please settle them at the agency (the transfer above covers the rent).',
   },
   ar: {
@@ -57,6 +59,7 @@ const strings = new LocalizedStrings({
     PENDING: 'جارٍ التحقق من إعلانك. سنؤكد فور استلام التحويل.',
     REJECTED: 'لم نستلم هذا التحويل: {reason}. يرجى التحقق ثم الإعلان من جديد.',
     DECLARE_ERROR: 'تعذر إرسال الإعلان. حاول مرة أخرى.',
+    STALE_PENDING: 'لا يزال إعلانك السابق بانتظار القرار. إذا تغير المبلغ، أعلن من جديد أدناه؛ وستتحقق الوكالة أيضاً من التحويل الأول.',
     CHARGES_AT_COUNTER: 'رسوم معتمدة متبقية: {amount} — تُسدد في الوكالة (التحويل أعلاه يغطي الإيجار).',
   },
   es: {
@@ -76,6 +79,7 @@ const strings = new LocalizedStrings({
     PENDING: 'Su declaración se está comprobando. Confirmaremos en cuanto se reciba la transferencia.',
     REJECTED: 'No recibimos esta transferencia: {reason}. Compruébelo y declare de nuevo.',
     DECLARE_ERROR: 'No se pudo enviar la declaración. Inténtelo de nuevo.',
+    STALE_PENDING: 'Su declaración anterior sigue esperando una decisión. Si el importe cambió, declare de nuevo abajo; la agencia también comprobará la primera transferencia.',
     CHARGES_AT_COUNTER: 'Cargos aprobados pendientes: {amount} — se pagan en la agencia (la transferencia anterior cubre el alquiler).',
   },
 })

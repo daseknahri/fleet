@@ -107,8 +107,8 @@ export const exportCsv = () =>
 
 // WhatsApp payment flow — staff queue of declared transfers, confirm
 // (existing ledger confirm endpoint) and reject-not-received.
-export const whatsappQueue = (): Promise<{ rows: bookcarsTypes.WhatsAppPaymentQueueRow[], count: number }> =>
-  axiosInstance.get('/api/rental-payments/whatsapp-queue', { withCredentials: true }).then((res) => res.data)
+export const whatsappQueue = (page = 1, size = 50): Promise<{ rows: bookcarsTypes.WhatsAppPaymentQueueRow[], count: number, total: number, page: number, size: number }> =>
+  axiosInstance.get(`/api/rental-payments/whatsapp-queue?page=${page}&size=${size}`, { withCredentials: true }).then((res) => res.data)
 
 export const confirm = (paymentId: string, amount?: number): Promise<bookcarsTypes.RentalPayment> =>
   axiosInstance.post(`/api/rental-payments/${encodeURIComponent(paymentId)}/confirm`, amount !== undefined ? { amount } : {}, { withCredentials: true }).then((res) => res.data)

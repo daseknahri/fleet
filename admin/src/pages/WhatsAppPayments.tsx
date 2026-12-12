@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Button,
@@ -42,6 +42,8 @@ const WhatsAppPayments = () => {
 
   const [user, setUser] = useState<bookcarsTypes.User>()
   const [rows, setRows] = useState<bookcarsTypes.WhatsAppPaymentQueueRow[]>([])
+  const [rowCount, setRowCount] = useState(0)
+  const [paginationModel, setPaginationModel] = useState({ page: 0, pageSize: 50 })
   const [loading, setLoading] = useState(true)
   const [pendingRow, setPendingRow] = useState<bookcarsTypes.WhatsAppPaymentQueueRow | null>(null)
   const [decision, setDecision] = useState<'confirm' | 'reject'>('confirm')
@@ -52,23 +54,24 @@ const WhatsAppPayments = () => {
   const language = langHelper.getLanguage() || env.DEFAULT_LANGUAGE
   const reasonValid = reason.trim().length >= 3 && reason.trim().length <= 1000
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async (page: number, pageSize: number) => {
     try {
       setLoading(true)
-      const data = await RentalPaymentService.whatsappQueue()
+      const data = await RentalPaymentService.whatsappQueue(page + 1, pageSize)
       setRows(data.rows || [])
+      setRowCount(data.total ?? data.count ?? (data.rows || []).length)
     } catch (err) {
       helper.error(err, helper.getErrorMessage(err))
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
     if (user) {
-      fetchData()
+      fetchData(paginationModel.page, paginationModel.pageSize)
     }
-  }, [user])
+  }, [user, paginationModel, fetchData])
 
   const openDecide = (row: bookcarsTypes.WhatsAppPaymentQueueRow, _decision: 'confirm' | 'reject') => {
     setPendingRow(row)
@@ -91,7 +94,7 @@ const WhatsAppPayments = () => {
         await RentalPaymentService.rejectWhatsApp(pendingRow.payment._id, reason.trim())
         helper.info(strings.REJECTED)
       }
-      setRows(rows.filter((row) => row.payment._id !== pendingRow.payment._id))
+      await fetchData(paginationModel.page, paginationModel.pageSize)
       setPendingRow(null)
     } catch (err) {
       helper.error(err, helper.getErrorMessage(err))
@@ -147,7 +150,7 @@ const WhatsAppPayments = () => {
       field: 'review',
       headerName: strings.REVIEW,
       flex: 1.2,
-      valueGetter: (_value, row) => (row.needsReview ? `${row.payment.status === bookcarsTypes.RentalPaymentStatus.RefundOwed ? strings.REFUND_OWED : strings.REVIEW}: ${row.reviewReason || ''}` : ''),
+      valueGetter: (_value, row) => (row.needsReview ? `${row.payment.status === bookcarsTypes.RentalPaymentStatus.RefundOwed ? strings.REFUND_OWED : row.stale ? strings.STALE : strings.REVIEW}: ${row.reviewReason || ''}` : ''),
     },
     {
       field: 'actions',
@@ -197,6 +200,10 @@ const WhatsAppPayments = () => {
               columns={columns}
               rows={rows}
               loading={loading}
+              paginationMode="server"
+              rowCount={rowCount}
+              paginationModel={paginationModel}
+              onPaginationModelChange={setPaginationModel}
               pageSizeOptions={[env.PAGE_SIZE, 50, 100]}
               disableRowSelectionOnClick
             />

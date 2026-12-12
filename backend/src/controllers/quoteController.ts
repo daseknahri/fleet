@@ -10,12 +10,12 @@ import Invoice from '../models/Invoice'
 import Counter from '../models/Counter'
 import { DEFAULT_VAT_RATE } from '../utils/fiscal'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
-import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceCreation'
+import { createInvoiceForBooking, findActiveInvoice, InvoiceCreationError } from '../utils/invoiceCreation'
 import { renderInvoicePdf } from '../utils/invoicePdf'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
-import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
+import { approvalRequiredFor, consumeApproval, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { getContractReceivable } from '../utils/contractReceivable'
 
 /**
@@ -350,9 +350,13 @@ export const transition = async (req: Request, res: Response) => {
 
 export const convert = async (req: Request, res: Response) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      res.sendStatus(404); return
+    }
     const quote = await Quote.findOne({ _id: req.params.id, ...scope(req) })
-    if (!quote) { res.sendStatus(404); return }
+    if (!quote) {
+      res.sendStatus(404); return
+    }
     await logAdminResourceAccess(req, (quote.supplier as { _id?: unknown } | undefined)?._id?.toString() || quote.supplier?.toString(), 'quote:access')
 
     // Idempotent: a converted quote returns its existing invoice.
@@ -362,7 +366,8 @@ export const convert = async (req: Request, res: Response) => {
       res.json({ quote, invoice })
       return
     }
-    if (quote.status !== bookcarsTypes.QuoteStatus.Accepted) {
+    if (quote.status !== bookcarsTypes.QuoteStatus.Accepted
+      && quote.status !== bookcarsTypes.QuoteStatus.Converted) {
       res.status(409).send('Only accepted quotes can be converted to an invoice'); return
     }
     if (!quote.booking) {
@@ -377,26 +382,86 @@ export const convert = async (req: Request, res: Response) => {
     if (booking.deletedAt) {
       res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return
     }
+
+    // R16 P3-6 — stickiness: if a previous convert created this
+    // quote's invoice but the quote save then failed (or a concurrent
+    // convert won), the retry used to 409 forever on the active
+    // invoice and the quote never marked converted. Recognise the
+    // quote's OWN active invoice — stamped sourceQuote on creation,
+    // or, for pre-fix invoices, an exact verbatim totals match (the
+    // conversion copies subtotal/tax/total/currency exactly) — and
+    // finish marking the quote converted. An active invoice that is
+    // NOT this quote's still 409s below, as before.
+    const quoteCurrency = String(quote.currency || '').toUpperCase()
+    const isOwnInvoice = (invoice: {
+      sourceQuote?: mongoose.Types.ObjectId | string | null, currency?: string,
+      subtotal?: number, taxAmount?: number, total?: number, taxOverride?: boolean,
+    }): boolean => {
+      if (invoice.sourceQuote) {
+        return invoice.sourceQuote.toString() === quote._id.toString()
+      }
+      try {
+        // Quote conversion always passes the tax explicitly
+        // (taxOverride); an auto-draft with coincidentally equal
+        // totals is not this quote's invoice.
+        return invoice.taxOverride === true
+          && String(invoice.currency || '').toUpperCase() === quoteCurrency
+          && toMinorUnits(Number(invoice.subtotal || 0), quoteCurrency) === toMinorUnits(Number(quote.subtotal || 0), quoteCurrency)
+          && toMinorUnits(Number(invoice.taxAmount || 0), quoteCurrency) === toMinorUnits(Number(quote.taxAmount || 0), quoteCurrency)
+          && toMinorUnits(Number(invoice.total || 0), quoteCurrency) === toMinorUnits(Number(quote.total || 0), quoteCurrency)
+      } catch {
+        return false
+      }
+    }
+    const finishConversion = async (invoice: { _id: mongoose.Types.ObjectId }, statusCode: number) => {
+      quote.status = bookcarsTypes.QuoteStatus.Converted
+      quote.convertedInvoice = invoice._id
+      await quote.save()
+      await quote.populate(populate)
+      res.status(statusCode).json({ quote, invoice })
+    }
+    const existingActive = await findActiveInvoice(booking._id, quote.supplier)
+    if (existingActive && isOwnInvoice(existingActive)) {
+      await finishConversion(existingActive, 200)
+      return
+    }
+    if (quote.status === bookcarsTypes.QuoteStatus.Converted) {
+      // Converted but its invoice is gone/void and no own active
+      // invoice exists: nothing truthful to return or recreate here.
+      res.status(409).send('This quote is already converted but its invoice is no longer active'); return
+    }
+
     // Wave D B20 — converting a quote whose total undercuts (or
     // exceeds) the booking's receivable total by at/above the
     // approval threshold is a price override: it needs the same
-    // second person as any other override (subject 'booking', the
-    // manual-approval subject type). Below the threshold the quote
-    // total stands as staff discretion, as before.
+    // second person as any other override. Below the threshold the
+    // quote total stands as staff discretion, as before.
+    // R16 P3-6 — the approval is tied to THIS quote+booking
+    // (subjectType 'quote-convert', subject '<quoteId>:<bookingId>'),
+    // not any booking-subject approval, and it is CONSUMED by the
+    // successful conversion (single-use; a consumed approval never
+    // gates a later conversion). Approvals opened under the old
+    // generic 'booking' subject no longer count — a fresh request is
+    // opened below so the manager approves this exact conversion.
     const receivable = await getContractReceivable(booking as never)
     const bookingTotal = receivable.rentalTotalInclVat
-    const quoteCurrency = String(quote.currency || '').toUpperCase()
     const diff = Math.abs(Number(quote.total || 0) - bookingTotal)
+    let gateApprovalId: mongoose.Types.ObjectId | undefined
     if (quoteCurrency === receivable.currency && approvalRequiredFor(diff, quoteCurrency)) {
-      const gate = await findLatestApproval(quote.supplier, 'booking', booking._id.toString())
-      const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= diff
+      const subject = `${quote._id.toString()}:${booking._id.toString()}`
+      const gate = await findLatestApproval(quote.supplier, 'quote-convert', subject)
+      const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved
+        && !(gate as { consumedAt?: Date }).consumedAt
+        && (gate.amount || 0) >= diff
       if (!approved) {
         const insufficient = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved
-        if (!gate || gate.status === bookcarsTypes.ApprovalDecision.Rejected || insufficient) {
+          && !(gate as { consumedAt?: Date }).consumedAt
+        if (!gate || gate.status === bookcarsTypes.ApprovalDecision.Rejected || insufficient
+          || (gate as { consumedAt?: Date }).consumedAt) {
           await produceApprovalRequest({
             supplier: quote.supplier,
-            subjectType: 'booking',
-            subject: booking._id.toString(),
+            subjectType: 'quote-convert',
+            subject,
             amount: diff,
             currency: quoteCurrency,
             requestedBy: req.user?._id,
@@ -406,15 +471,27 @@ export const convert = async (req: Request, res: Response) => {
         res.status(409).send(`QUOTE_CONVERT_APPROVAL_REQUIRED: This quote total differs from the booking total by ${diff} ${quoteCurrency}; converting it needs approval by the agency manager/owner first. An approval request has been opened.`)
         return
       }
+      gateApprovalId = gate._id as mongoose.Types.ObjectId
     }
     let invoice
     try {
       invoice = await createInvoiceForBooking(
         { _id: booking._id, supplier: booking.supplier, price: booking.price, financialSnapshot: booking.financialSnapshot, status: booking.status },
-        { subtotal: quote.subtotal, taxAmount: quote.taxAmount, taxRate: quote.taxRate, currency: quote.currency },
+        {
+          subtotal: quote.subtotal, taxAmount: quote.taxAmount, taxRate: quote.taxRate,
+          currency: quote.currency, sourceQuoteId: quote._id,
+        },
       )
     } catch (err) {
       if (err instanceof InvoiceCreationError && err.code === 'ACTIVE_INVOICE_EXISTS') {
+        // R16 P3-6 — a concurrent convert may have created this
+        // quote's invoice between the check above and creation:
+        // finish marking converted instead of sticking on 409.
+        const raced = await findActiveInvoice(booking._id, quote.supplier)
+        if (raced && isOwnInvoice(raced)) {
+          await finishConversion(raced, 200)
+          return
+        }
         res.status(409).send('An active invoice already exists for this contract'); return
       }
       // F7 / W3 B-3 — a quote whose tax does not validate (e.g. a
@@ -425,13 +502,17 @@ export const convert = async (req: Request, res: Response) => {
       }
       throw err
     }
-    quote.status = bookcarsTypes.QuoteStatus.Converted
-    quote.convertedInvoice = invoice._id
-    await quote.save()
-    await quote.populate(populate)
-    res.status(201).json({ quote, invoice })
+    // R16 P3-6 — consume the approval that gated this conversion
+    // (best-effort stamp after the invoice exists; the subject tie
+    // already prevents reuse for any other quote/booking).
+    if (gateApprovalId) {
+      await consumeApproval(gateApprovalId, req.user?._id, `quote-convert:${quote._id.toString()}:${invoice._id.toString()}`)
+        .catch((consumeErr) => logger.error('[quote.convert] approval consumption failed', consumeErr))
+    }
+    await finishConversion(invoice, 201)
   } catch (err) {
-    logger.error('[quote.convert]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[quote.convert]', err)
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 

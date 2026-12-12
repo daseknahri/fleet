@@ -128,6 +128,10 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   const [signatureFile, setSignatureFile] = useState('')
   const [showSignaturePad, setShowSignaturePad] = useState(false)
   const [signatureThumbs, setSignatureThumbs] = useState<Record<string, string>>({})
+  // R16 P3-8 — mirror of the thumbnail blob-URL cache for revocation
+  // (unmount / file no longer referenced); blob URLs otherwise leak
+  // for the life of the page.
+  const signatureThumbsRef = useRef<Record<string, string>>({})
   const [checklist, setChecklist] = useState<bookcarsTypes.InspectionChecklist>({})
   const [slotPhotos, setSlotPhotos] = useState<Partial<Record<bookcarsTypes.InspectionPhotoSlot, string>>>({})
   const pendingSlot = useRef<bookcarsTypes.InspectionPhotoSlot | null>(null)
@@ -198,25 +202,42 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   useEffect(() => {
     let cancelled = false
     const files = inspections.map((x) => x.signatureFile).filter((f): f is string => !!f && !/\.pdf$/i.test(f))
+    // R16 P3-8 — revoke cached thumbnails whose file is no longer
+    // referenced by any inspection (replaced/deleted signature).
+    const wanted = new Set(files)
+    for (const [file, url] of Object.entries(signatureThumbsRef.current)) {
+      if (!wanted.has(file)) {
+        URL.revokeObjectURL(url)
+        delete signatureThumbsRef.current[file]
+      }
+    }
+    setSignatureThumbs({ ...signatureThumbsRef.current })
     files.forEach((file) => {
-      if (signatureThumbs[file]) {
+      if (signatureThumbsRef.current[file]) {
         return
       }
       ContractOperationService.fetchFileUrl(bookingId, file, supplierId)
         .then((url) => {
-          if (!cancelled) {
-            setSignatureThumbs((current) => (current[file] ? current : { ...current, [file]: url }))
+          if (cancelled || signatureThumbsRef.current[file]) {
+            // Unmounted, or a duplicate fetch won: never leak the URL.
+            URL.revokeObjectURL(url)
+            return
           }
+          signatureThumbsRef.current = { ...signatureThumbsRef.current, [file]: url }
+          setSignatureThumbs(signatureThumbsRef.current)
         })
         .catch(() => undefined)
     })
     return () => {
       cancelled = true
     }
-    // signatureThumbs intentionally not a dependency: it is the cache
-    // being filled, and re-running on fill would refetch every file.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inspections, bookingId, supplierId])
+
+  // R16 P3-8 — revoke every cached thumbnail URL on unmount.
+  useEffect(() => () => {
+    Object.values(signatureThumbsRef.current).forEach((url) => URL.revokeObjectURL(url))
+    signatureThumbsRef.current = {}
+  }, [])
 
   const openBlob = async (loader: () => Promise<string>) => {
     try {

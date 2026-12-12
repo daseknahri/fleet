@@ -1546,7 +1546,14 @@ export const providerRefundAmountForLeg = (
     currency = (original.currency || env.BASE_CURRENCY).toUpperCase()
   }
   const exponent = currencyExponent(currency)
-  const minor = Math.max(1, toMinorUnits(amount, currency))
+  // R16 P3-4 — never force a 1-minor-unit floor: a prorated leg share
+  // below half a minor unit rounds to 0, and refunding 1 minor unit
+  // would return MORE than this leg's share (e.g. 1 cent on a
+  // sub-cent EUR share, or 1 yen / 1 fils on 0-/3-exponent
+  // currencies). A 0 result means "below the provider's smallest
+  // unit" — refundProviderPayment records that explicitly instead of
+  // calling the provider with an invented amount.
+  const minor = toMinorUnits(amount, currency)
   return { amount: minor / (10 ** exponent), currency }
 }
 
@@ -1563,6 +1570,12 @@ const refundProviderPayment = async (original: env.RentalPayment, reversalAmount
   }
   const refundKey = `refund-reversal-${reversalIdempotencyKey}`
   const providerAmount = providerRefundAmountForLeg(original, reversalAmount)
+  // R16 P3-4 — below one provider minor unit there is nothing the
+  // provider can refund; record that outcome on the reversal instead
+  // of forcing a 1-minor-unit refund larger than the leg's share.
+  if (!(providerAmount.amount > 0)) {
+    return `below-provider-minor-unit:${providerAmount.currency}`
+  }
   try {
     if (original.source === bookcarsTypes.RentalPaymentSource.Stripe) {
       const stripeAPI = (await import('../payment/stripe.js')).default
@@ -1640,6 +1653,60 @@ const refundProviderPayment = async (original: env.RentalPayment, reversalAmount
   }
 }
 
+/**
+ * R16 P3-5 — reversal replay identity, the reverseRentalPayment twin
+ * of isReplayOf: the same idempotency key only replays when it names
+ * the same reversal — same original payment, Debit direction, same
+ * amount (an omitted amount means the whole original leg, exactly as
+ * the first call computed it), same note (omitted = the default
+ * "Reversal of <id>") and, when a date is supplied, the same calendar
+ * day (a retry re-mints `new Date()`, so milliseconds never match;
+ * a different day is a different reversal). Anything else under the
+ * key is a conflicting write: 409 DUPLICATE_IDEMPOTENCY_KEY, never a
+ * silent return of the first reversal.
+ */
+export const isReversalReplayOf = (
+  existing: {
+    reversedFrom?: mongoose.Types.ObjectId | string | null
+    direction?: string
+    amount?: number
+    currency?: string
+    note?: string
+    date?: Date | string
+  },
+  input: { paymentId: mongoose.Types.ObjectId | string, amount?: number, note?: string, date?: Date },
+  originalAmount?: number,
+): boolean => {
+  if (existing.reversedFrom?.toString() !== input.paymentId.toString()
+    || existing.direction !== bookcarsTypes.RentalPaymentDirection.Debit) {
+    return false
+  }
+  const expectedAmount = input.amount === undefined ? originalAmount : Number(input.amount)
+  if (expectedAmount === undefined || !Number.isFinite(expectedAmount)) {
+    return false
+  }
+  const currency = existing.currency || env.BASE_CURRENCY
+  if (normalizeLedgerAmount(Number(existing.amount || 0), currency)
+    !== normalizeLedgerAmount(expectedAmount, currency)) {
+    return false
+  }
+  const expectedNote = input.note || `Reversal of ${input.paymentId.toString()}`
+  if ((existing.note || '') !== expectedNote) {
+    return false
+  }
+  if (input.date) {
+    const a = new Date(existing.date as Date)
+    const b = new Date(input.date)
+    if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())
+      || a.getUTCFullYear() !== b.getUTCFullYear()
+      || a.getUTCMonth() !== b.getUTCMonth()
+      || a.getUTCDate() !== b.getUTCDate()) {
+      return false
+    }
+  }
+  return true
+}
+
 export const reverseRentalPayment = async (input: {
   paymentId: mongoose.Types.ObjectId | string
   actorId?: mongoose.Types.ObjectId | string
@@ -1674,10 +1741,21 @@ throw new LedgerError('INVALID_REVERSAL', 'Payment not found')
     }
     const existing = await existingQuery
     if (existing) {
-      if (existing.reversedFrom?.toString() === input.paymentId.toString()
-        && existing.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
-return existing
-}
+      // R16 P3-5 — replay only on an identical reversal payload
+      // (amount/note/date checked like isReplayOf); a reused key with
+      // a different amount is a 409, not the first reversal.
+      let originalAmount: number | undefined
+      if (input.amount === undefined) {
+        const originalForReplayQuery = RentalPayment.findById(input.paymentId).select('amount')
+        if (input.session) {
+          originalForReplayQuery.session(input.session)
+        }
+        const originalForReplay = await originalForReplayQuery.lean()
+        originalAmount = originalForReplay ? Number(originalForReplay.amount) : undefined
+      }
+      if (isReversalReplayOf(existing, input, originalAmount)) {
+        return existing
+      }
       throw new LedgerError('DUPLICATE_IDEMPOTENCY_KEY', 'Idempotency key is already used for another payment')
     }
     const originalQuery = RentalPayment.findById(input.paymentId)
@@ -1728,7 +1806,10 @@ return existing
         const priorReversals = await priorQuery.lean()
         const priorSettled = priorReversals.reduce((sum, row) => sum + Number(row.settledAmount || 0), 0)
         if (priorSettled > 0) {
-          original.settledAmount = Math.max(0, Number((Number(original.settledAmount) - priorSettled).toFixed(2)))
+          original.settledAmount = Math.max(0, normalizeLedgerAmount(
+            Number(original.settledAmount) - priorSettled,
+            original.settledCurrency || original.currency || env.BASE_CURRENCY,
+          ))
         }
       }
     }
@@ -1805,9 +1886,13 @@ return existing
       // return it. Any other 11000 rethrows.
       if (isDuplicateKeyError(err)) {
         const raced = await RentalPayment.findOne({ idempotencyKey: input.idempotencyKey })
-        if (raced && raced.reversedFrom?.toString() === input.paymentId.toString()
-          && raced.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
+        // R16 P3-5 — same replay identity check on the race winner:
+        // a different amount/note/date under the key is a conflict.
+        if (raced && isReversalReplayOf(raced, input, reversalAmount)) {
           return raced
+        }
+        if (raced) {
+          throw new LedgerError('DUPLICATE_IDEMPOTENCY_KEY', 'Idempotency key is already used for another payment')
         }
       }
       throw err
@@ -1816,7 +1901,12 @@ return existing
       // R11-N01 — the remainder stays Posted on the original leg, so
       // the kept rent keeps counting as collected; the audit trail is
       // the reversal row (reversedFrom) plus this note.
-      original.amount = Number((Number(original.amount) - reversalAmount).toFixed(2))
+      // R16 P3-4 — round at the booking currency's exponent (0 for
+      // JPY, 3 for KWD...), not a hardcoded 2.
+      original.amount = normalizeLedgerAmount(
+        Number(original.amount) - reversalAmount,
+        original.currency || env.BASE_CURRENCY,
+      )
       // R15-B3 — the settled leg shrinks with the base leg, so the
       // next reversal prorates the REMAINING settled figure.
       if (Number.isFinite(Number(original.settledAmount)) && Number.isFinite(Number(reversalSettledAmount))) {
@@ -1883,11 +1973,15 @@ export const getPendingWireRefundAmount = async (bookingId: mongoose.Types.Objec
     direction: bookcarsTypes.RentalPaymentDirection.Debit,
     method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
     reversedFrom: { $exists: true, $ne: null },
-  }).select('_id amount').lean()
+  }).select('_id amount currency').lean()
   let pending = 0
   for (const reversal of reversals) {
     if (!(await CashMovement.exists({ rentalPayment: reversal._id }))) {
-      pending = Number((pending + Number(reversal.amount || 0)).toFixed(2))
+      // R16 P3-4 — exponent-aware accumulation (see above).
+      pending = normalizeLedgerAmount(
+        pending + Number(reversal.amount || 0),
+        reversal.currency || env.BASE_CURRENCY,
+      )
     }
   }
   return pending

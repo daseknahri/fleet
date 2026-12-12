@@ -166,3 +166,33 @@ export const mirrorApprovalDecision = async (input: {
   await approval.save()
   return approval
 }
+
+/**
+ * R16 P3-6 — consume an approval: the gated action it authorised has
+ * happened, so the approval is single-use. Conditional on the
+ * approval still being Approved and unconsumed; returns true when
+ * this call consumed it. A gate must refuse a consumed approval
+ * (findLatestApproval callers check `consumedAt`).
+ */
+export const consumeApproval = async (
+  approvalId: mongoose.Types.ObjectId | string,
+  consumedBy?: mongoose.Types.ObjectId | string,
+  consumptionRef?: string,
+): Promise<boolean> => {
+  const consumed = await Approval.findOneAndUpdate(
+    {
+      _id: approvalId,
+      status: bookcarsTypes.ApprovalDecision.Approved,
+      consumedAt: { $exists: false },
+    },
+    {
+      $set: {
+        consumedAt: new Date(),
+        ...(consumedBy ? { consumedBy: new mongoose.Types.ObjectId(consumedBy.toString()) } : {}),
+        ...(consumptionRef ? { consumptionRef } : {}),
+      },
+    },
+    { new: true },
+  )
+  return !!consumed
+}

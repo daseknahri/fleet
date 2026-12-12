@@ -53,6 +53,10 @@ export interface CreateInvoiceOptions {
   subtotal?: number
   taxRate?: number | null
   currency?: string
+  /** R16 P3-6 — quote this invoice is converted from (quote
+   * conversion only); stamped on the invoice so a convert retry can
+   * recognise its own invoice. */
+  sourceQuoteId?: string | mongoose.Types.ObjectId
 }
 
 /**
@@ -186,6 +190,7 @@ export const createInvoiceForBooking = async (
     const invoice = await Invoice.create({
       supplier: supplierId,
       booking: booking._id,
+      ...(options.sourceQuoteId ? { sourceQuote: options.sourceQuoteId } : {}),
       status: bookcarsTypes.InvoiceStatus.Draft,
       currency,
       subtotal,

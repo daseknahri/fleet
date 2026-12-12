@@ -731,3 +731,63 @@ export const truncateString = (str: string, maxLength: number) => {
 
   return str.slice(0, maxLength)
 }
+
+/**
+ * R16 P3-8 — signature-pad ink metrics, kept pure so the minimum-ink
+ * rule is testable without a canvas. Points are normalised 0..1
+ * against the pad box, so lengths/areas are fractions of the pad.
+ */
+
+export interface SignaturePoint { x: number, y: number }
+
+// A single accidental tap (one dot, or a 2px jitter) must not be a
+// savable "signature": require real ink — total stroke length at
+// least ~12% of the pad width-equivalent AND a bounding box spanning
+// at least ~6% of the pad width or ~10% of its height. A short
+// initials-style scrawl clears both easily; a dot clears neither.
+export const SIGNATURE_MIN_INK_LENGTH = 0.12
+export const SIGNATURE_MIN_BOX_WIDTH = 0.06
+export const SIGNATURE_MIN_BOX_HEIGHT = 0.1
+
+export interface SignatureInkMetrics {
+  pointCount: number
+  /** Sum of segment lengths, normalised pad units. */
+  inkLength: number
+  boxWidth: number
+  boxHeight: number
+  /** True when the ink is enough to save as a signature. */
+  sufficient: boolean
+}
+
+export const signatureInkMetrics = (strokes: SignaturePoint[][]): SignatureInkMetrics => {
+  let pointCount = 0
+  let inkLength = 0
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  for (const stroke of strokes) {
+    for (let i = 0; i < stroke.length; i += 1) {
+      const point = stroke[i]
+      pointCount += 1
+      minX = Math.min(minX, point.x)
+      maxX = Math.max(maxX, point.x)
+      minY = Math.min(minY, point.y)
+      maxY = Math.max(maxY, point.y)
+      if (i > 0) {
+        const prev = stroke[i - 1]
+        inkLength += Math.hypot(point.x - prev.x, point.y - prev.y)
+      }
+    }
+  }
+  const boxWidth = pointCount > 0 ? maxX - minX : 0
+  const boxHeight = pointCount > 0 ? maxY - minY : 0
+  return {
+    pointCount,
+    inkLength,
+    boxWidth,
+    boxHeight,
+    sufficient: inkLength >= SIGNATURE_MIN_INK_LENGTH
+      && (boxWidth >= SIGNATURE_MIN_BOX_WIDTH || boxHeight >= SIGNATURE_MIN_BOX_HEIGHT),
+  }
+}

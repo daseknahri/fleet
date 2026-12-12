@@ -24,6 +24,11 @@ const unlinkLogSchema = new Schema(
 const schema = new Schema<env.Invoice>({
   supplier: { type: Schema.Types.ObjectId, required: true, ref: 'User', index: true },
   booking: { type: Schema.Types.ObjectId, required: true, ref: 'Booking', index: true },
+  // R16 P3-6 — quote this invoice was converted from (quote conversion
+  // only). A convert retry recognises its own active invoice by this
+  // field and finishes marking the quote converted instead of 409ing
+  // forever when the first attempt's quote save failed.
+  sourceQuote: { type: Schema.Types.ObjectId, ref: 'Quote', index: true },
   number: { type: String, trim: true, maxlength: 80 },
   status: { type: String, required: true, enum: Object.values(bookcarsTypes.InvoiceStatus), default: bookcarsTypes.InvoiceStatus.Draft, index: true },
   currency: { type: String, required: true, uppercase: true, minlength: 3, maxlength: 3 },

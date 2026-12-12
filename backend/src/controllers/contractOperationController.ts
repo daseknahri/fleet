@@ -1226,8 +1226,15 @@ export const createSnapshot = async (req: Request, res: Response) => {
     // on the staff signature pad or uploaded) when the client did
     // not sign online, so the contract PDF carries the signature
     // that was captured at handover. Latest handover wins.
+    // R16 P3-9 residual — latest handover signature of ANY stored
+    // kind: a pre-fix WebP/PDF signature cannot embed via pdf-lib
+    // (PNG/JPG only, no WebP decoder bundled), so it must surface as
+    // an explicit placeholder note in the PDF, never silently absent.
+    // New signature uploads are already restricted to PNG/JPEG.
     const handoverSignatureInspection = [...inspections].reverse()
-      .find((x) => x.type === bookcarsTypes.InspectionType.Handover && x.signatureFile && /\.(png|jpe?g)$/i.test(x.signatureFile))
+      .find((x) => x.type === bookcarsTypes.InspectionType.Handover && x.signatureFile)
+    const handoverSignatureEmbeddable = !!handoverSignatureInspection?.signatureFile
+      && /\.(png|jpe?g)$/i.test(handoverSignatureInspection.signatureFile)
     if (booking.onlineSignature?.file) {
       try {
         signatureImage = await fs.readFile(path.resolve(env.CDN_CONTRACTS, booking.onlineSignature.file))
@@ -1237,13 +1244,16 @@ export const createSnapshot = async (req: Request, res: Response) => {
     }
     // R16 P3-9 — a missing/corrupt online signature file must not
     // block the handover-signature fallback.
-    if (!signatureImage && handoverSignatureInspection?.signatureFile && safeContractFilename(handoverSignatureInspection.signatureFile)) {
+    if (!signatureImage && handoverSignatureEmbeddable && handoverSignatureInspection?.signatureFile && safeContractFilename(handoverSignatureInspection.signatureFile)) {
       try {
         signatureImage = await fs.readFile(contractFile(String(booking._id), handoverSignatureInspection.signatureFile))
       } catch (signatureErr) {
         logger.error('[contractOperations.createSnapshot] handover signature embed failed', signatureErr)
       }
     }
+    const signaturePlaceholder = !signatureImage && handoverSignatureInspection?.signatureFile
+      ? `Client signature: on file (${handoverSignatureInspection.signatureFile}) but this format cannot be embedded in the contract PDF - see the contract attachments.`
+      : undefined
     const generatedAt = new Date()
     const bytes = await renderContractSnapshotPdf({
       reference,
@@ -1264,10 +1274,13 @@ export const createSnapshot = async (req: Request, res: Response) => {
       onlineSignature: booking.onlineSignature
         ? { signedAt: booking.onlineSignature.signedAt, contentHash: booking.onlineSignature.contentHash }
         : undefined,
-      handoverSignature: !booking.onlineSignature?.file && handoverSignatureInspection
+      handoverSignature: !signatureImage && handoverSignatureInspection
         ? { signedAt: handoverSignatureInspection.occurredAt }
-        : undefined,
+        : !booking.onlineSignature?.file && handoverSignatureInspection
+          ? { signedAt: handoverSignatureInspection.occurredAt }
+          : undefined,
       signatureImage,
+      signaturePlaceholder,
       stampImage,
       stampRequested: withStamp,
       qrPng,

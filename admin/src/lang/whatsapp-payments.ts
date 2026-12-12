@@ -30,6 +30,7 @@ const strings = new LocalizedStrings({
     REVIEW: 'À vérifier',
     RECEIVED_AMOUNT: 'Montant reçu (si différent du déclaré)',
     REFUND_OWED: 'Remboursement dû',
+    STALE: 'Déclaration ancienne',
   },
   ar: {
     TITLE: 'مدفوعات واتساب بانتظار التأكيد',
@@ -53,6 +54,7 @@ const strings = new LocalizedStrings({
     REVIEW: 'يحتاج مراجعة',
     RECEIVED_AMOUNT: 'المبلغ المستلم (إذا اختلف عن المصرح به)',
     REFUND_OWED: 'استرداد مستحق',
+    STALE: 'تصريح قديم',
   },
   en: {
     TITLE: 'WhatsApp payments to confirm',
@@ -76,6 +78,7 @@ const strings = new LocalizedStrings({
     REVIEW: 'Needs review',
     RECEIVED_AMOUNT: 'Received amount (if different from declared)',
     REFUND_OWED: 'Refund owed',
+    STALE: 'Stale declaration',
   },
   es: {
     TITLE: 'Pagos WhatsApp por confirmar',
@@ -99,6 +102,7 @@ const strings = new LocalizedStrings({
     REVIEW: 'Revisar',
     RECEIVED_AMOUNT: 'Importe recibido (si difiere del declarado)',
     REFUND_OWED: 'Reembolso pendiente',
+    STALE: 'Declaración antigua',
   },
 })
 

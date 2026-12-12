@@ -98,6 +98,11 @@ export interface ContractSnapshotPdfInput {
   handoverSignature?: { signedAt: Date | string } | null
   /** Stored online-signature PNG bytes (PAR-12); corrupt bytes degrade to text-only. */
   signatureImage?: Buffer | Uint8Array | null
+  /** R16 P3-9 residual — explicit placeholder when a signature IS on
+   * file but cannot be embedded (pre-fix WebP/PDF handover signature:
+   * pdf-lib embeds PNG/JPG only and no WebP decoder is bundled).
+   * Printed verbatim so the PDF never silently omits the signature. */
+  signaturePlaceholder?: string | null
   /** Agency stamp image bytes (PAR-14); only embedded when present and decodable. */
   stampImage?: Buffer | Uint8Array | null
   /** True when the caller asked for a stamp (withStamp). The text line
@@ -185,6 +190,29 @@ export const renderContractSnapshotPdf = async (input: ContractSnapshotPdfInput)
     }
   }
 
+  // R16 P3-9 — attempt the signature embed BEFORE composing the text
+  // lines (same discipline as the stamp above), so a signature that
+  // exists but cannot embed (corrupt bytes, or a WebP/PDF file the
+  // caller flagged via signaturePlaceholder) prints an explicit
+  // placeholder note instead of being silently absent.
+  let signatureImageObj: PDFImage | null = null
+  if (input.signatureImage && input.signatureImage.length > 0) {
+    try {
+      try {
+        signatureImageObj = await pdf.embedPng(input.signatureImage)
+      } catch {
+        signatureImageObj = await pdf.embedJpg(input.signatureImage)
+      }
+    } catch {
+      signatureImageObj = null
+    }
+  }
+  const signatureExpected = !!(input.onlineSignature?.signedAt || input.handoverSignature?.signedAt || input.signaturePlaceholder)
+  const signaturePlaceholderLine = signatureExpected && !signatureImageObj
+    ? (input.signaturePlaceholder
+      || 'Client signature: on file but could not be embedded in this PDF - see the contract attachments.')
+    : null
+
   // The pre-PAR-14 text block is reproduced verbatim (PAR-02 reference,
   // PAR-12 signature lines); PAR-14 appends the état grid, the stamp line
   // and the QR payload line after it.
@@ -211,6 +239,7 @@ export const renderContractSnapshotPdf = async (input: ContractSnapshotPdfInput)
       : input.handoverSignature?.signedAt
         ? ['', `Client signed at handover: ${new Date(input.handoverSignature.signedAt).toISOString()}`]
         : []),
+    ...(signaturePlaceholderLine ? [signaturePlaceholderLine] : []),
     '',
     input.stampRequested
       ? (stampEmbedded ? 'Stamp: included' : 'Stamp: not included (no stamp on file)')
@@ -226,25 +255,15 @@ export const renderContractSnapshotPdf = async (input: ContractSnapshotPdfInput)
   // the snapshot when one exists at snapshot-creation time. A missing /
   // corrupt file degrades to the timestamp/hash text lines above (the
   // caller logs the read failure), never to a failed snapshot.
-  if (input.signatureImage && input.signatureImage.length > 0) {
-    try {
-      let signatureImage
-      try {
-        signatureImage = await pdf.embedPng(input.signatureImage)
-      } catch {
-        signatureImage = await pdf.embedJpg(input.signatureImage)
-      }
-      const scale = Math.min(200 / signatureImage.width, 64 / signatureImage.height, 1)
-      page.drawText(input.onlineSignature?.signedAt ? 'Client signature (signed online):' : 'Client signature (at handover):', { x: 36, y: 108, size: 9, font, color: rgb(0.1, 0.1, 0.1) })
-      page.drawImage(signatureImage, {
-        x: 36,
-        y: 36,
-        width: signatureImage.width * scale,
-        height: signatureImage.height * scale,
-      })
-    } catch {
-      // A corrupt signature buffer must never break snapshot generation.
-    }
+  if (signatureImageObj) {
+    const scale = Math.min(200 / signatureImageObj.width, 64 / signatureImageObj.height, 1)
+    page.drawText(input.onlineSignature?.signedAt ? 'Client signature (signed online):' : 'Client signature (at handover):', { x: 36, y: 108, size: 9, font, color: rgb(0.1, 0.1, 0.1) })
+    page.drawImage(signatureImageObj, {
+      x: 36,
+      y: 36,
+      width: signatureImageObj.width * scale,
+      height: signatureImageObj.height * scale,
+    })
   }
 
   // GA-PAR-14: QR code, bottom-centre between the signature (x 36-236)

@@ -36,6 +36,10 @@ const WhatsAppPaymentPanel = ({ booking, sessionId }: WhatsAppPaymentPanelProps)
     .replace('{amount}', amountLabel)
   const waLink = `https://wa.me/${digits}?text=${encodeURIComponent(message)}`
   const pending = declared || !!info.pendingClaim
+  // R16 P3-3 — a stale (long-undecided) claim may be redeclared when
+  // the amount changed; the old claim goes to staff review, it is not
+  // silently dropped.
+  const stalePending = !declared && !!info.pendingClaim?.stale
 
   const handleDeclare = async () => {
     if (!booking._id || busy) {
@@ -93,9 +97,11 @@ const WhatsAppPaymentPanel = ({ booking, sessionId }: WhatsAppPaymentPanelProps)
           {strings.REJECTED.replace('{reason}', info.lastRejection.reason)}
         </p>
       )}
-      {info.amountDue <= 0 ? null : pending ? (
+      {info.amountDue <= 0 ? null : pending && !stalePending ? (
         <p className="whatsapp-payment-pending">{strings.PENDING}</p>
       ) : (
+        <>
+          {stalePending && <p className="whatsapp-payment-pending">{strings.STALE_PENDING}</p>}
         <div className="whatsapp-payment-actions">
           <Button
             variant="contained"
@@ -116,6 +122,7 @@ const WhatsAppPaymentPanel = ({ booking, sessionId }: WhatsAppPaymentPanelProps)
           </Button>
           {error && <p className="whatsapp-payment-error">{strings.DECLARE_ERROR}</p>}
         </div>
+        </>
       )}
     </div>
   )

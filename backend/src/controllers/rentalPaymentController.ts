@@ -11,11 +11,12 @@ import ContractCharge from '../models/ContractCharge'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
 import { getPendingWireRefundAmount, getRentDebitsSince, LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, isDuplicateKeyError, isReplayOf, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
-import { getContractReceivable } from '../utils/contractReceivable'
+import { getContractReceivable, getContractReceivables } from '../utils/contractReceivable'
+import { isWhatsAppClaimStale } from '../utils/whatsappClaim'
 import { postedStatusOr } from '../utils/postedStatus'
 import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
 import { APPROVAL_CURRENCY, approvalRequiredFor, findLatestApproval, produceApprovalRequest, toMad } from '../utils/approvalProducer'
-import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
+import { DEFAULT_PAGE_SIZE, parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { resolveVatRatePercent, vatAmountMinor } from '../utils/fiscal'
 import { METRIC_DICTIONARY_VERSION } from './reportController'
@@ -1387,24 +1388,53 @@ export const pendingRefunds = async (req: Request, res: Response) => {
  */
 export const whatsappQueue = async (req: Request, res: Response) => {
   try {
-    const claims = await RentalPayment.find({
+    // R16 P3-2 — paginated (default page 1, size 50, max 100 via the
+    // shared pagination parser) with the total count, instead of an
+    // unbounded find. The response stays backward-compatible: `rows`
+    // and `count` (now the TOTAL queue size, as before when the whole
+    // queue was returned) plus `total`/`page`/`size`. Receivables for
+    // the page are computed in ONE batched pass
+    // (getContractReceivables), not one aggregate set per claim.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      res.status(400).send(parsed.error)
+      return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    const filter = {
       ...getScope(req),
       source: bookcarsTypes.RentalPaymentSource.WhatsApp,
       // R16 P2-3 — refund-owed claims stay in the queue until cleared.
       status: { $in: [bookcarsTypes.RentalPaymentStatus.Pending, bookcarsTypes.RentalPaymentStatus.RefundOwed] },
       direction: bookcarsTypes.RentalPaymentDirection.Credit,
-    }).sort({ createdAt: 1 }).populate(populatedPaths)
+    }
+    const total = await RentalPayment.countDocuments(filter)
+    const claims = await RentalPayment.find(filter)
+      .sort({ createdAt: 1, _id: 1 })
+      .skip(paginationSkip(pagination))
+      .limit(pagination.size)
+      .populate(populatedPaths)
+    type QueueBooking = {
+      _id: mongoose.Types.ObjectId, reference?: string, from?: Date, price?: number,
+      financialSnapshot?: env.Booking['financialSnapshot'], to?: Date, lifecycle?: bookcarsTypes.ContractLifecycle,
+      status?: bookcarsTypes.BookingStatus, supplier?: mongoose.Types.ObjectId,
+      car?: { _id?: mongoose.Types.ObjectId, name?: string }, driver?: { fullName?: string, phone?: string },
+    }
+    const receivables = await getContractReceivables(claims.map((claim) => {
+      const booking = claim.booking as unknown as QueueBooking
+      return {
+        _id: booking._id, price: booking.price, financialSnapshot: booking.financialSnapshot,
+        to: booking.to, lifecycle: booking.lifecycle, supplier: booking.supplier, car: booking.car,
+      }
+    }))
+    const now = new Date()
     const rows: bookcarsTypes.WhatsAppPaymentQueueRow[] = []
     for (const claim of claims) {
-      const booking = claim.booking as unknown as {
-        _id: mongoose.Types.ObjectId, reference?: string, from?: Date, price?: number,
-        financialSnapshot?: env.Booking['financialSnapshot'], to?: Date, lifecycle?: bookcarsTypes.ContractLifecycle,
-        status?: bookcarsTypes.BookingStatus,
-        car?: { name?: string }, driver?: { fullName?: string, phone?: string },
+      const booking = claim.booking as unknown as QueueBooking
+      const receivable = receivables.get(String(booking._id))
+      if (!receivable) {
+        continue
       }
-      const receivable = await getContractReceivable({
-        _id: booking._id, price: booking.price, financialSnapshot: booking.financialSnapshot, to: booking.to, lifecycle: booking.lifecycle,
-      } as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
       // R16 P2-3 — surface claims that cannot simply confirm, even
       // when a terminal path missed the refund-owed flip.
       const terminalBooking = booking.status === bookcarsTypes.BookingStatus.Cancelled
@@ -1412,7 +1442,13 @@ export const whatsappQueue = async (req: Request, res: Response) => {
         || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
       const exceedsOutstanding = claim.status === bookcarsTypes.RentalPaymentStatus.Pending
         && Number(claim.amount || 0) > receivable.outstandingBalance + 0.005
-      const needsReview = claim.status === bookcarsTypes.RentalPaymentStatus.RefundOwed || terminalBooking || exceedsOutstanding
+      // R16 P3-3 — a Pending claim undecided past the expiry window is
+      // flagged stale for staff (the customer may redeclare; that
+      // moves this claim to refund-owed review, never a silent reject).
+      const declaredAt = (claim as { createdAt?: Date }).createdAt
+      const stale = claim.status === bookcarsTypes.RentalPaymentStatus.Pending
+        && isWhatsAppClaimStale(declaredAt, now, env.WHATSAPP_CLAIM_EXPIRY_DAYS)
+      const needsReview = claim.status === bookcarsTypes.RentalPaymentStatus.RefundOwed || terminalBooking || exceedsOutstanding || stale
       rows.push({
         payment: claim.toJSON() as unknown as bookcarsTypes.RentalPayment,
         bookingReference: booking.reference,
@@ -1430,10 +1466,14 @@ export const whatsappQueue = async (req: Request, res: Response) => {
             ? 'Booking is cancelled/void; refund owed / needs review'
             : exceedsOutstanding
               ? 'Declared amount exceeds the outstanding balance; confirm the received amount or reject the excess'
-              : undefined,
+              : stale
+                ? `Declared more than ${env.WHATSAPP_CLAIM_EXPIRY_DAYS} day(s) ago and still undecided; the customer may declare again`
+                : undefined,
+        stale,
+        declaredAt,
       })
     }
-    res.json({ rows, count: rows.length })
+    res.json({ rows, count: total, total, page: pagination.page, size: pagination.size })
   } catch (err) {
     logger.error(`[rentalPayment.whatsappQueue] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))

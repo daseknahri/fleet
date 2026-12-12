@@ -687,6 +687,18 @@ export interface Booking {
    * moves to a staff queue — no auto-release, no auto-no-show).
    * Reversible defaults; change them in confirmReservation. */
   paymentDueBy?: Date
+  /** R16 P3-7 — audit of explicit payment-deadline overrides at
+   * confirm / re-confirm: how many, who/when last, what it replaced.
+   * Overrides are bounded (see confirmReservation); the default
+   * deadline (no explicit override) leaves this unset. */
+  paymentDueOverride?: {
+    count: number
+    lastBy?: string | User
+    lastAt?: Date
+    previousDueBy?: Date
+    source?: 'date' | 'days'
+    days?: number
+  }
   /** R13-LIFE-07 — explicit deposit disposition recorded at complete()
    * when no deposit settlement is supplied (returned outside the
    * system, or waived with a reason). */
@@ -1971,6 +1983,10 @@ export interface Invoice {
   _id?: string
   supplier: string | User
   booking: string | Booking
+  /** R16 P3-6 — the quote this invoice was converted from, when it
+   * came through quote conversion. Lets a convert retry recognise
+   * its own invoice and finish marking the quote converted. */
+  sourceQuote?: string
   number?: string
   status: InvoiceStatus
   currency: string
@@ -2930,6 +2946,9 @@ export interface WhatsAppPaymentInfo {
     declaredAt?: Date
     reference?: string
     status?: RentalPaymentStatus
+    // R16 P3-3 — undecided past the expiry window: the customer may
+    // declare again (the stale claim moves to refund-owed review).
+    stale?: boolean
   } | null
   lastRejection?: {
     reason: string
@@ -2958,6 +2977,12 @@ export interface WhatsAppPaymentQueueRow {
   bookingStatus?: BookingStatus
   needsReview?: boolean
   reviewReason?: string
+  // R16 P3-3 — Pending past the configured expiry window
+  // (BC_WHATSAPP_CLAIM_EXPIRY_DAYS, default 7): staff-visible stale
+  // flag; the customer may redeclare, which moves this claim to the
+  // refund-owed / needs-review state instead of silently rejecting it.
+  stale?: boolean
+  declaredAt?: Date
 }
 
 export interface CreateRentalPaymentPayload {

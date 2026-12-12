@@ -49,6 +49,7 @@ import CashMovement from '../models/CashMovement'
 import { getContractReceivable, isOverdue, syncBookingPaidInFull } from '../utils/contractReceivable'
 import { recomputeInvoicePayment } from '../utils/invoicePayment'
 import { postedStatusOr } from '../utils/postedStatus'
+import { isWhatsAppClaimStale } from '../utils/whatsappClaim'
 import stripeAPI from '../payment/stripe'
 import { toMinorUnits } from '../utils/paymentAmount'
 import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededIntent } from '../utils/providerRefundState'
@@ -3957,6 +3958,40 @@ export const getBooking = async (req: Request, res: Response) => {
       if (!whatsappPayable) {
         delete (booking.supplier as unknown as Record<string, unknown>).rib
       }
+      // R16 P3-3 — a rejection is only CURRENT while nothing newer has
+      // happened on the booking: a posted payment after the rejection
+      // (the customer paid another way / a later claim confirmed) or a
+      // newer WhatsApp declaration supersedes it, and the old reason
+      // must not reappear as if it were the latest word.
+      let currentWhatsAppRejection = lastWhatsAppRejection
+      if (currentWhatsAppRejection?.rejectedAt) {
+        const rejectedAt = new Date(currentWhatsAppRejection.rejectedAt)
+        const superseded = await RentalPayment.exists({
+          booking: booking._id,
+          _id: { $ne: currentWhatsAppRejection._id },
+          $or: [
+            // A newer declaration (any state) replaces the rejection.
+            { source: bookcarsTypes.RentalPaymentSource.WhatsApp, createdAt: { $gt: rejectedAt } },
+            // Money posted after the rejection (created, confirmed or
+            // settled after it) makes the rejection history.
+            {
+              $and: [
+                { $or: postedStatusOr },
+                {
+                  $or: [
+                    { createdAt: { $gt: rejectedAt } },
+                    { confirmedAt: { $gt: rejectedAt } },
+                    { settledAt: { $gt: rejectedAt } },
+                  ],
+                },
+              ],
+            },
+          ],
+        })
+        if (superseded) {
+          currentWhatsAppRejection = null
+        }
+      }
       ;(booking as unknown as Record<string, unknown>).whatsappPayment = {
         enabled: whatsappEnabled,
         whatsappNumber: whatsappNumber || undefined,
@@ -3980,12 +4015,16 @@ export const getBooking = async (req: Request, res: Response) => {
             declaredAt: (pendingWhatsAppClaim as { createdAt?: Date }).createdAt,
             reference: pendingWhatsAppClaim.reference,
             status: pendingWhatsAppClaim.status,
+            // R16 P3-3 — undecided past the expiry window: the panel
+            // offers redeclaration instead of a dead-end pending note.
+            stale: pendingWhatsAppClaim.status === bookcarsTypes.RentalPaymentStatus.Pending
+              && isWhatsAppClaimStale((pendingWhatsAppClaim as { createdAt?: Date }).createdAt, new Date(), env.WHATSAPP_CLAIM_EXPIRY_DAYS),
           }
           : null,
-        lastRejection: lastWhatsAppRejection
+        lastRejection: currentWhatsAppRejection
           ? {
-            reason: lastWhatsAppRejection.rejectionReason || '',
-            rejectedAt: lastWhatsAppRejection.rejectedAt,
+            reason: currentWhatsAppRejection.rejectionReason || '',
+            rejectedAt: currentWhatsAppRejection.rejectedAt,
           }
           : null,
       } satisfies bookcarsTypes.WhatsAppPaymentInfo
@@ -4140,7 +4179,37 @@ export const declareWhatsAppPayment = async (req: Request, res: Response) => {
         if (Math.abs(existingClaim.amount - amount) < 0.005) {
           return { status: 200, body: existingClaim }
         }
-        return { status: 409, body: 'A WhatsApp payment declaration is already awaiting confirmation for this booking' }
+        // R16 P3-3 — expiry: a Pending claim undecided past
+        // BC_WHATSAPP_CLAIM_EXPIRY_DAYS (default 7) no longer blocks a
+        // different-amount redeclaration forever. The stale claim is
+        // NOT silently rejected (its transfer may have arrived): it
+        // moves to the explicit refund-owed / needs-review state for
+        // staff to verify, and the new declaration below becomes the
+        // single Pending claim. The flip is conditional on the claim
+        // still being Pending, inside the booking lock.
+        const stale = isWhatsAppClaimStale(
+          (existingClaim as { createdAt?: Date }).createdAt,
+          new Date(),
+          env.WHATSAPP_CLAIM_EXPIRY_DAYS,
+        )
+        if (!stale) {
+          return { status: 409, body: 'A WhatsApp payment declaration is already awaiting confirmation for this booking' }
+        }
+        const superseded = await RentalPayment.findOneAndUpdate(
+          { _id: existingClaim._id, status: bookcarsTypes.RentalPaymentStatus.Pending },
+          {
+            $set: {
+              status: bookcarsTypes.RentalPaymentStatus.RefundOwed,
+              refundOwedAt: new Date(),
+              refundOwedReason: `Superseded by a customer redeclaration after ${env.WHATSAPP_CLAIM_EXPIRY_DAYS} day(s) without a decision; verify whether the original transfer arrived and refund if owed`,
+            },
+          },
+          { new: true },
+        )
+        if (!superseded) {
+          return { status: 409, body: 'A WhatsApp payment declaration is already awaiting confirmation for this booking' }
+        }
+        logger.info(`[booking.declareWhatsAppPayment] Stale WhatsApp claim ${existingClaim._id.toString()} on booking ${booking._id.toString()} moved to refund-owed review; customer redeclared ${amount} ${receivable.currency}`)
       }
       try {
         const payment = await postRentalPayment({
@@ -6522,42 +6591,88 @@ export const confirmReservation = async (req: Request, res: Response) => {
     }
     // Wave D B19 — deadline override is capped at pickup (a 10-year
     // override defeated LIFE-08), and a re-confirm may move it.
+    // R16 P3-7 — the override is bounded and audited on the booking
+    // (paymentDueOverride), not just a server log line: at most
+    // MAX_PAYMENT_DUE_OVERRIDES explicit overrides per booking, and
+    // the days form must be a positive WHOLE number of days landing
+    // strictly in the future (0 / fractional / <= now are refused,
+    // like the string-date path always refused past dates). Sending
+    // both forms, or a non-string date / non-number days, is a 400
+    // instead of being silently ignored.
+    const MAX_PAYMENT_DUE_OVERRIDES = 5
     const rawDueByEarly = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueBy
     const rawDueInDaysEarly = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueInDays
-    const parseDeadlineOverride = (): { ok: true, value?: Date } | { ok: false } => {
+    type DeadlineOverride = { value: Date, source: 'date' | 'days', days?: number }
+    const parseDeadlineOverride = (): { ok: true, override?: DeadlineOverride } | { ok: false } => {
       const pickup = booking.from ? new Date(booking.from) : undefined
-      if (typeof rawDueByEarly === 'string' && rawDueByEarly.trim()) {
+      const hasDueBy = rawDueByEarly !== undefined && rawDueByEarly !== null && rawDueByEarly !== ''
+      const hasDueInDays = rawDueInDaysEarly !== undefined && rawDueInDaysEarly !== null && rawDueInDaysEarly !== ''
+      if (hasDueBy && hasDueInDays) {
+        return { ok: false }
+      }
+      if (hasDueBy) {
+        if (typeof rawDueByEarly !== 'string' || !rawDueByEarly.trim()) {
+          return { ok: false }
+        }
         const parsed = new Date(rawDueByEarly.trim())
         if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()
           || (pickup && !Number.isNaN(pickup.getTime()) && parsed.getTime() > pickup.getTime())) {
           return { ok: false }
         }
-        return { ok: true, value: parsed }
+        return { ok: true, override: { value: parsed, source: 'date' } }
       }
-      if (typeof rawDueInDaysEarly === 'number') {
-        if (!Number.isFinite(rawDueInDaysEarly) || rawDueInDaysEarly < 0) {
+      if (hasDueInDays) {
+        if (typeof rawDueInDaysEarly !== 'number' || !Number.isInteger(rawDueInDaysEarly)
+          || rawDueInDaysEarly < 1 || rawDueInDaysEarly > 365) {
           return { ok: false }
         }
         const parsed = new Date(Date.now() + rawDueInDaysEarly * 24 * 60 * 60 * 1000)
-        if (pickup && !Number.isNaN(pickup.getTime()) && parsed.getTime() > pickup.getTime()) {
+        if (parsed.getTime() <= Date.now()
+          || (pickup && !Number.isNaN(pickup.getTime()) && parsed.getTime() > pickup.getTime())) {
           return { ok: false }
         }
-        return { ok: true, value: parsed }
+        return { ok: true, override: { value: parsed, source: 'days', days: rawDueInDaysEarly } }
       }
-      return { ok: true, value: undefined }
+      return { ok: true, override: undefined }
+    }
+    // Stamp the audit field + enforce the repeat bound. Returns false
+    // when the bound is exhausted (caller answers 409). Re-applying
+    // the SAME deadline is a no-op retry, not a new override.
+    const applyDeadlineOverride = (override: DeadlineOverride): boolean => {
+      const current = booking.paymentDueBy ? new Date(booking.paymentDueBy) : undefined
+      if (current && current.getTime() === override.value.getTime()) {
+        return true
+      }
+      const count = Number(booking.paymentDueOverride?.count || 0)
+      if (count >= MAX_PAYMENT_DUE_OVERRIDES) {
+        return false
+      }
+      booking.paymentDueOverride = {
+        count: count + 1,
+        lastBy: new mongoose.Types.ObjectId(scope.sessionUser._id.toString()),
+        lastAt: new Date(),
+        previousDueBy: current,
+        source: override.source,
+        days: override.days,
+      }
+      booking.paymentDueBy = override.value
+      return true
     }
     // Safe retry: already confirmed. An explicit deadline in the
     // body still updates it (audited in the server log).
     if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Confirmed) {
-      const override = parseDeadlineOverride()
-      if (!override.ok) {
+      const parsed = parseDeadlineOverride()
+      if (!parsed.ok) {
         res.status(400).send('Invalid payment deadline: expected a future date no later than pickup')
         return
       }
-      if (override.value) {
-        booking.paymentDueBy = override.value
+      if (parsed.override) {
+        if (!applyDeadlineOverride(parsed.override)) {
+          res.status(409).send('Payment deadline override limit reached for this booking')
+          return
+        }
         await booking.save()
-        logger.info(`[booking.confirmReservation] Payment deadline for booking ${booking._id.toString()} moved to ${override.value.toISOString()} by user ${scope.sessionUser._id.toString()}`)
+        logger.info(`[booking.confirmReservation] Payment deadline for booking ${booking._id.toString()} moved to ${parsed.override.value.toISOString()} by user ${scope.sessionUser._id.toString()} (override ${booking.paymentDueOverride?.count || 0})`)
       }
       res.json(await populateBookingForDetail(booking._id))
       return
@@ -6604,7 +6719,14 @@ export const confirmReservation = async (req: Request, res: Response) => {
       res.status(400).send('Invalid payment deadline: expected a future date no later than pickup')
       return
     }
-    booking.paymentDueBy = deadlineOverride.value ?? defaultPaymentDueBy(booking.from)
+    if (deadlineOverride.override) {
+      if (!applyDeadlineOverride(deadlineOverride.override)) {
+        res.status(409).send('Payment deadline override limit reached for this booking')
+        return
+      }
+    } else {
+      booking.paymentDueBy = defaultPaymentDueBy(booking.from)
+    }
     // R7-20 — clear the hold stamp on re-confirm (same pair ledger.ts
     // clears when a refresh confirms a hold): a stale stamp would
     // block the next legitimate refund.

@@ -4,6 +4,7 @@ import { Document, Types } from 'mongoose'
 import { CookieOptions } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
 import * as helper from '../utils/helper'
+import { parseWhatsAppClaimExpiryDays } from '../utils/whatsappClaim'
 
 /**
  * Get environment variable value.
@@ -59,6 +60,15 @@ export const WEBSITE_NAME = __env__('BC_WEBSITE_NAME', false, 'Gestion Auto')
  * @type {string}
  */
 export const BASE_CURRENCY = __env__('BC_BASE_CURRENCY', false, 'MAD')
+
+/**
+ * R16 P3-3 — days after which an undecided (Pending) WhatsApp payment
+ * declaration is stale: staff see a stale flag in the queue and the
+ * customer may declare again (the stale claim moves to the explicit
+ * refund-owed / needs-review state, never silently rejected).
+ * Default 7, clamped 1..90. See utils/whatsappClaim.ts.
+ */
+export const WHATSAPP_CLAIM_EXPIRY_DAYS = parseWhatsAppClaimExpiryDays(__env__('BC_WHATSAPP_CLAIM_EXPIRY_DAYS', false, '7'))
 
 /**
  * Indicate whether we are in CI environment or not.
@@ -1268,6 +1278,15 @@ export interface Booking extends Document {
    * time overrides it. Staff-queue trigger only: no auto-release,
    * no auto-no-show at the deadline. */
   paymentDueBy?: Date
+  /** R16 P3-7 — explicit deadline-override audit (see Booking model). */
+  paymentDueOverride?: {
+    count: number
+    lastBy?: Types.ObjectId
+    lastAt?: Date
+    previousDueBy?: Date
+    source?: 'date' | 'days'
+    days?: number
+  }
   price: number
   /** R10-C11 — flat one-way fee collected at checkout (0 when same-location). */
   oneWayFee?: number
@@ -1631,6 +1650,8 @@ export interface Invoice extends Document {
   approvalDecidedAt?: Date
   approvalNote?: string
   booking: Types.ObjectId
+  /** R16 P3-6 — quote this invoice was converted from, if any. */
+  sourceQuote?: Types.ObjectId
   number?: string
   status: bookcarsTypes.InvoiceStatus
   currency: string
