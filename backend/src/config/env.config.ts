@@ -958,6 +958,7 @@ export interface User extends Document {
   type?: bookcarsTypes.UserType
   blacklisted?: boolean
   payLater?: boolean
+  whatsappNumber?: string
   customerId?: string
   contracts?: bookcarsTypes.Contract[]
   licenseRequired?: boolean
@@ -1032,6 +1033,7 @@ export interface UserInfo {
   type?: string
   blacklisted?: boolean
   payLater?: boolean
+  whatsappNumber?: string
   licenseRequired?: boolean
   license?: string
   priceChangeRate?: number
@@ -1882,6 +1884,11 @@ export interface RentalPayment extends Document {
   actor?: Types.ObjectId
   confirmedBy?: Types.ObjectId
   confirmedAt?: Date
+  rejectedBy?: Types.ObjectId
+  rejectedAt?: Date
+  rejectionReason?: string
+  refundOwedAt?: Date
+  refundOwedReason?: string
   reversedFrom?: Types.ObjectId
   refundProviderReference?: string
   refundedAt?: Date

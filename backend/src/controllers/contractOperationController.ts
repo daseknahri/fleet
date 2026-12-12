@@ -95,6 +95,29 @@ const isLiveBooking = (booking: env.Booking | null): booking is env.Booking => !
 const contractFile = (bookingId: string, filename: string) => path.resolve(env.CDN_CONTRACTS, `inspection_${bookingId}_${filename}`)
 const safeContractFilename = (filename: string) => filename === path.basename(filename) && /^[A-Za-z0-9._-]+$/.test(filename)
 
+// R16 P2-8 — upload kind (and, for signatures, the inspection type)
+// is bound server-side into the stored filename prefix:
+//   photo-<uuid>.<ext>
+//   signature-handover-<uuid>.<ext> / signature-return-<uuid>.<ext>
+// Inspection creation refuses a file whose prefix does not match the
+// role it is referenced in, so a handover signature cannot be
+// attached to the return inspection (or serve as a photo) via the
+// API. Legacy unprefixed files (uploaded before this binding) stay
+// referenceable, but a signature file already referenced by an
+// existing inspection can never be referenced again.
+const contractFileKind = (filename: string): 'photo' | 'signature-handover' | 'signature-return' | 'legacy' => {
+  if (filename.startsWith('signature-handover-')) {
+    return 'signature-handover'
+  }
+  if (filename.startsWith('signature-return-')) {
+    return 'signature-return'
+  }
+  if (filename.startsWith('photo-')) {
+    return 'photo'
+  }
+  return 'legacy'
+}
+
 /**
  * Next pass - early return: when the car comes back before its scheduled
  * return, the rent is re-priced from the ORIGINAL snapshot's rate basis
@@ -532,6 +555,27 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
           throw new Error('MISSING_CONTRACT_FILE')
         }
       }
+      // R16 P2-8 — kind/type binding + signature reuse refusal.
+      for (const filename of mergedPhotoFiles) {
+        const kind = contractFileKind(filename)
+        if (kind === 'signature-handover' || kind === 'signature-return') {
+          throw new Error('CONTRACT_FILE_KIND_MISMATCH')
+        }
+      }
+      if (payload.signatureFile) {
+        const kind = contractFileKind(payload.signatureFile)
+        const expectedKind = type === bookcarsTypes.InspectionType.Handover ? 'signature-handover' : 'signature-return'
+        if ((kind !== 'legacy' && kind !== expectedKind) || mergedPhotoFiles.includes(payload.signatureFile)) {
+          throw new Error('CONTRACT_FILE_KIND_MISMATCH')
+        }
+        const alreadyReferenced = await ContractInspection.exists({
+          booking: booking!._id,
+          $or: [{ signatureFile: payload.signatureFile }, { photoFiles: payload.signatureFile }, { 'photos.file': payload.signatureFile }],
+        }).session(session)
+        if (alreadyReferenced) {
+          throw new Error('CONTRACT_FILE_KIND_MISMATCH')
+        }
+      }
       const nextLifecycle = inspectionTransition(booking!.lifecycle, type, booking!.status, paymentConfirmed)
       if (!nextLifecycle) {
 throw new Error('INVALID_CONTRACT_TRANSITION')
@@ -631,6 +675,9 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     if (code === 'MISSING_CONTRACT_FILE') {
  res.status(400).send('Referenced contract file is missing or invalid'); return 
 }
+    if (code === 'CONTRACT_FILE_KIND_MISMATCH') {
+ res.status(400).send('Referenced contract file does not match the role it is used in (photo vs handover/return signature), or the signature was already used by another inspection'); return
+}
     if (code === 'INVALID_CONTRACT_TRANSITION') {
  res.status(409).send('Invalid contract lifecycle transition'); return 
 }
@@ -708,9 +755,25 @@ export const uploadFile = async (req: Request, res: Response) => {
     if (!['.jpg', '.jpeg', '.png', '.webp', '.pdf'].includes(ext) || file.size <= 0 || file.size > 5 * 1024 * 1024 || !contentMatchesExtension(file.buffer, ext)) {
  res.status(400).send('Invalid contract file'); return 
 }
-    const filename = `${crypto.randomUUID()}${ext}`
+    // R16 P2-8 — bind kind (+ inspection type for signatures) into
+    // the stored filename; the client echo alone proved nothing.
+    // R16 P3-9 — a signature must be embeddable in the contract PDF
+    // (png/jpg): a WebP/PDF signature was stored but silently absent
+    // from the snapshot, so refuse it at upload with a clear error.
+    const kind = req.body?.kind === 'signature' ? 'signature' : 'photo'
+    const inspectionType = req.body?.inspectionType
+    if (kind === 'signature') {
+      if (inspectionType !== bookcarsTypes.InspectionType.Handover && inspectionType !== bookcarsTypes.InspectionType.Return) {
+ res.status(400).send('A signature upload must declare its inspection type (handover or return)'); return
+}
+      if (!['.jpg', '.jpeg', '.png'].includes(ext)) {
+ res.status(400).send('A signature must be a PNG or JPEG image so it can be embedded in the contract PDF'); return
+}
+    }
+    const prefix = kind === 'signature' ? `signature-${inspectionType}-` : 'photo-'
+    const filename = `${prefix}${crypto.randomUUID()}${ext}`
     await fs.writeFile(contractFile(String(booking._id), filename), file.buffer, { flag: 'wx' })
-    res.status(201).json({ filename, kind: req.body?.kind === 'signature' ? 'signature' : 'photo' })
+    res.status(201).json({ filename, kind, ...(kind === 'signature' ? { inspectionType } : {}) })
   } catch (err) {
  logger.error('[contractOperations.uploadFile]', err); res.status(400).send('Unable to upload contract file') 
 }
@@ -1171,7 +1234,10 @@ export const createSnapshot = async (req: Request, res: Response) => {
       } catch (signatureErr) {
         logger.error('[contractOperations.createSnapshot] online signature embed failed', signatureErr)
       }
-    } else if (handoverSignatureInspection?.signatureFile && safeContractFilename(handoverSignatureInspection.signatureFile)) {
+    }
+    // R16 P3-9 — a missing/corrupt online signature file must not
+    // block the handover-signature fallback.
+    if (!signatureImage && handoverSignatureInspection?.signatureFile && safeContractFilename(handoverSignatureInspection.signatureFile)) {
       try {
         signatureImage = await fs.readFile(contractFile(String(booking._id), handoverSignatureInspection.signatureFile))
       } catch (signatureErr) {

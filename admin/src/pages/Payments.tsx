@@ -811,7 +811,7 @@ const Payments = () => {
   // R6-27 — Charge rows label as Charge (the dialog's purpose
   // select already did; the table column still said Rent).
   const purposeLabel = (purpose: bookcarsTypes.RentalPaymentPurpose) => purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? strings.DEPOSIT : purpose === bookcarsTypes.RentalPaymentPurpose.Charge ? strings.CHARGE : strings.RENT
-  const statusLabel = (status?: bookcarsTypes.RentalPaymentStatus) => status === bookcarsTypes.RentalPaymentStatus.Reversed ? strings.REVERSED : status === bookcarsTypes.RentalPaymentStatus.Pending ? strings.PENDING : strings.POSTED
+  const statusLabel = (status?: bookcarsTypes.RentalPaymentStatus) => status === bookcarsTypes.RentalPaymentStatus.Reversed ? strings.REVERSED : status === bookcarsTypes.RentalPaymentStatus.Pending ? strings.PENDING : status === bookcarsTypes.RentalPaymentStatus.Rejected ? strings.REJECTED : status === bookcarsTypes.RentalPaymentStatus.RefundOwed ? strings.REFUND_OWED : strings.POSTED
   const setField = (key: keyof PaymentForm) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setForm((current) => ({ ...current, [key]: event.target.value }))
   }

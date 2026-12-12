@@ -3,6 +3,7 @@ import { Alert, Button, Card, CardContent, Checkbox, Divider, FormControl, FormC
 import WhatsAppIcon from '@mui/icons-material/WhatsApp'
 import * as bookcarsTypes from ':bookcars-types'
 import strings from '@/lang/contract-operations'
+import { strings as commonStrings } from '@/lang/common'
 import * as ContractOperationService from '@/services/ContractOperationService'
 import { contractWhatsAppUrl } from '@/utils/whatsapp'
 import HelpIcon from '@/components/HelpIcon'
@@ -233,8 +234,17 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     setBusy(true)
     setError('')
     try {
-      const uploaded = await ContractOperationService.uploadFile(bookingId, file, kind, supplierId)
+      // R16 P2-8 — the signature binds to the inspection it will be
+      // submitted with: return once a handover exists, else handover.
+      const hasHandover = inspections.some((x) => x.type === bookcarsTypes.InspectionType.Handover)
+      const hasReturn = inspections.some((x) => x.type === bookcarsTypes.InspectionType.Return)
+      const inspectionType = hasHandover && !hasReturn ? 'return' : 'handover'
+      const uploaded = await ContractOperationService.uploadFile(bookingId, file, kind, supplierId, kind === 'signature' ? inspectionType : undefined)
       if (uploaded.kind === 'signature') {
+        // Replacing a pending signature deletes the orphaned upload.
+        if (signatureFile && signatureFile !== uploaded.filename) {
+          ContractOperationService.deleteFile(bookingId, signatureFile, supplierId).catch(() => undefined)
+        }
         setSignatureFile(uploaded.filename)
       } else if (pendingSlot.current) {
         const slot = pendingSlot.current
@@ -642,8 +652,36 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
             <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <Typography variant="caption">{strings.ATTACHMENTS}</Typography>
               {!photoFiles.length && !signatureFile && <Typography variant="caption" color="text.secondary">{strings.NO_FILES}</Typography>}
-              {photoFiles.map((file) => <Button key={file} size="small" disabled={busy} onClick={() => openPhoto(file)}>{`${strings.PHOTO}: ${file}`}</Button>)}
-              {signatureFile && <Button size="small" disabled={busy} onClick={() => openPhoto(signatureFile)}>{`${strings.SIGNATURE}: ${signatureFile}`}</Button>}
+              {photoFiles.map((file) => (
+                <span key={file}>
+                  <Button size="small" disabled={busy} onClick={() => openPhoto(file)}>{`${strings.PHOTO}: ${file}`}</Button>
+                  <Button
+                    size="small"
+                    disabled={busy}
+                    onClick={() => {
+                      ContractOperationService.deleteFile(bookingId, file, supplierId).catch(() => undefined)
+                      setPhotoFiles((current) => current.filter((f) => f !== file))
+                    }}
+                  >
+                    {commonStrings.DELETE}
+                  </Button>
+                </span>
+              ))}
+              {signatureFile && (
+                <span>
+                  <Button size="small" disabled={busy} onClick={() => openPhoto(signatureFile)}>{`${strings.SIGNATURE}: ${signatureFile}`}</Button>
+                  <Button
+                    size="small"
+                    disabled={busy}
+                    onClick={() => {
+                      ContractOperationService.deleteFile(bookingId, signatureFile, supplierId).catch(() => undefined)
+                      setSignatureFile('')
+                    }}
+                  >
+                    {commonStrings.DELETE}
+                  </Button>
+                </span>
+              )}
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
               <Button disabled={busy || loading || (currentLifecycle !== undefined && currentLifecycle !== bookcarsTypes.ContractLifecycle.Draft && currentLifecycle !== bookcarsTypes.ContractLifecycle.Confirmed)} variant="contained" onClick={() => askInspection('handover')}>{strings.HANDOVER}</Button>

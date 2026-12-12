@@ -387,7 +387,7 @@ export const confirm = async (req: Request, res: Response) => {
       res.status(403).send('Counter agents cannot confirm payment entries')
       return
     }
-    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction amount currency fxRate supplier booking')
+    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction amount currency fxRate supplier booking source')
     if (!payment) {
       res.sendStatus(404)
       return
@@ -446,7 +446,14 @@ export const confirm = async (req: Request, res: Response) => {
         res.status(409).send(`Refund approval is insufficient: approved for ${gate.amount || 0} ${gate.currency || payment.currency} but the cumulative refund is ${cumulativeRefund} MAD — a top-up approval request has been opened.`); return
       }
     }
-    const confirmed = await confirmRentalPayment({ paymentId: payment._id, actorId: user._id })
+    // R16 P2-6 — optional received-amount correction for WhatsApp
+    // claims (ledger enforces source + positivity + cap).
+    const confirmAmount = req.body?.amount !== undefined ? Number(req.body.amount) : undefined
+    if (confirmAmount !== undefined && (!Number.isFinite(confirmAmount) || confirmAmount <= 0)) {
+      res.status(400).send('Invalid received amount')
+      return
+    }
+    const confirmed = await confirmRentalPayment({ paymentId: payment._id, actorId: user._id, amount: confirmAmount })
     await confirmed.populate(populatedPaths)
     res.json(confirmed)
   } catch (err) {
@@ -1369,6 +1376,126 @@ export const pendingRefunds = async (req: Request, res: Response) => {
 // was open, or before the linkage existed. A payment that already has
 // a drawer movement is refused (409) — the link is single, never
 // duplicated. Non-cash or non-posted payments cannot link (409).
+
+/**
+ * WhatsApp payment flow — the staff queue: customer-declared bank
+ * transfers (Pending, source WhatsApp) awaiting confirmation, oldest
+ * first, with the booking/driver/car and the live outstanding balance
+ * so staff decide with the money in view. ReadPayments, agency-scoped
+ * like the list. Confirm reuses POST /:id/confirm (RecordPayments,
+ * counter agents never confirm); reject is rejectWhatsApp below.
+ */
+export const whatsappQueue = async (req: Request, res: Response) => {
+  try {
+    const claims = await RentalPayment.find({
+      ...getScope(req),
+      source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+      // R16 P2-3 — refund-owed claims stay in the queue until cleared.
+      status: { $in: [bookcarsTypes.RentalPaymentStatus.Pending, bookcarsTypes.RentalPaymentStatus.RefundOwed] },
+      direction: bookcarsTypes.RentalPaymentDirection.Credit,
+    }).sort({ createdAt: 1 }).populate(populatedPaths)
+    const rows: bookcarsTypes.WhatsAppPaymentQueueRow[] = []
+    for (const claim of claims) {
+      const booking = claim.booking as unknown as {
+        _id: mongoose.Types.ObjectId, reference?: string, from?: Date, price?: number,
+        financialSnapshot?: env.Booking['financialSnapshot'], to?: Date, lifecycle?: bookcarsTypes.ContractLifecycle,
+        status?: bookcarsTypes.BookingStatus,
+        car?: { name?: string }, driver?: { fullName?: string, phone?: string },
+      }
+      const receivable = await getContractReceivable({
+        _id: booking._id, price: booking.price, financialSnapshot: booking.financialSnapshot, to: booking.to, lifecycle: booking.lifecycle,
+      } as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
+      // R16 P2-3 — surface claims that cannot simply confirm, even
+      // when a terminal path missed the refund-owed flip.
+      const terminalBooking = booking.status === bookcarsTypes.BookingStatus.Cancelled
+        || booking.status === bookcarsTypes.BookingStatus.Void
+        || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
+      const exceedsOutstanding = claim.status === bookcarsTypes.RentalPaymentStatus.Pending
+        && Number(claim.amount || 0) > receivable.outstandingBalance + 0.005
+      const needsReview = claim.status === bookcarsTypes.RentalPaymentStatus.RefundOwed || terminalBooking || exceedsOutstanding
+      rows.push({
+        payment: claim.toJSON() as unknown as bookcarsTypes.RentalPayment,
+        bookingReference: booking.reference,
+        driverName: booking.driver?.fullName,
+        driverPhone: booking.driver?.phone,
+        carName: booking.car?.name,
+        pickupAt: booking.from,
+        outstandingBalance: receivable.outstandingBalance,
+        currency: receivable.currency,
+        bookingStatus: booking.status,
+        needsReview,
+        reviewReason: claim.status === bookcarsTypes.RentalPaymentStatus.RefundOwed
+          ? (claim.refundOwedReason || 'Refund owed / needs review')
+          : terminalBooking
+            ? 'Booking is cancelled/void; refund owed / needs review'
+            : exceedsOutstanding
+              ? 'Declared amount exceeds the outstanding balance; confirm the received amount or reject the excess'
+              : undefined,
+      })
+    }
+    res.json({ rows, count: rows.length })
+  } catch (err) {
+    logger.error(`[rentalPayment.whatsappQueue] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * WhatsApp payment flow — staff mark a declared transfer not received.
+ * The claim flips Pending -> Rejected atomically (a concurrent confirm
+ * wins or loses cleanly, never both), with who/when/why recorded; the
+ * reason is shown back to the customer, who may declare again. No
+ * money moves: a Pending entry never counted toward totals.
+ * RecordPayments; counter agents never decide, same as confirm.
+ */
+export const rejectWhatsApp = async (req: Request, res: Response) => {
+  try {
+    const user = req.user
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
+    if (!user || !mongoose.isValidObjectId(req.params.id) || reason.length < 3 || reason.length > 1000) {
+      res.status(400).send('A reason (3-1000 characters) is required to reject a WhatsApp payment declaration')
+      return
+    }
+    if (req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent) {
+      res.status(403).send('Counter agents cannot reject payment entries')
+      return
+    }
+    const rejected = await RentalPayment.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        ...getScope(req),
+        source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+        // R16 P2-3 — a refund-owed claim is cleared the same way, with
+        // a reason (refund sent / transfer never arrived).
+        status: { $in: [bookcarsTypes.RentalPaymentStatus.Pending, bookcarsTypes.RentalPaymentStatus.RefundOwed] },
+      },
+      {
+        $set: {
+          status: bookcarsTypes.RentalPaymentStatus.Rejected,
+          rejectedBy: user._id,
+          rejectedAt: new Date(),
+          rejectionReason: reason,
+        },
+      },
+      { new: true },
+    )
+    if (!rejected) {
+      const existing = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status source')
+      if (!existing || existing.source !== bookcarsTypes.RentalPaymentSource.WhatsApp) {
+        res.sendStatus(404)
+        return
+      }
+      res.status(409).send('Only a pending or refund-owed WhatsApp payment declaration can be rejected')
+      return
+    }
+    await rejected.populate(populatedPaths)
+    res.json(rejected)
+  } catch (err) {
+    logger.error(`[rentalPayment.rejectWhatsApp] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
 export const linkCashSession = async (req: Request, res: Response) => {
   try {
     const user = req.user
@@ -1535,6 +1662,21 @@ export const update = async (req: Request, res: Response) => {
       res.status(409).send('Only a pending payment entry can be edited')
       return
     }
+    // R16 P2-5 — a WhatsApp claim is a customer declaration: editing
+    // its amount/purpose/method here would silently break the
+    // declaration audit. Decide it in the WhatsApp queue (confirm
+    // with a received-amount correction, or reject with a reason).
+    if (payment.source === bookcarsTypes.RentalPaymentSource.WhatsApp) {
+      res.status(409).send('WhatsApp payment declarations cannot be edited here; confirm or reject them in the WhatsApp queue')
+      return
+    }
+    // R16 P2-5 — counter agents cannot record or confirm debits, so
+    // they cannot edit a pending debit either.
+    if (req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent
+      && payment.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
+      res.status(403).send('Counter agents cannot edit debit entries')
+      return
+    }
     const date = payload.date !== undefined ? new Date(payload.date) : undefined
     const amount = payload.amount !== undefined ? Number(payload.amount) : undefined
     const reference = payload.reference !== undefined ? String(payload.reference).trim() : undefined
@@ -1561,6 +1703,26 @@ export const update = async (req: Request, res: Response) => {
           : (purpose === bookcarsTypes.RentalPaymentPurpose.Deposit
             ? 'Edited amount exceeds the remaining refundable deposit allowance'
             : 'Edited amount exceeds the remaining rental balance'))
+        return
+      }
+    }
+    // R16 P2-5 — mirror the B26 create bounds on edit: no unbounded
+    // backdating (floor = booking creation − 366 days).
+    if (date !== undefined) {
+      const editBooking = await Booking.findById(payment.booking).select('createdAt').lean() as { createdAt?: Date } | null
+      if (editBooking?.createdAt && date.getTime() < new Date(editBooking.createdAt).getTime() - 366 * 24 * 60 * 60 * 1000) {
+        res.status(400).send('Invalid payment entry date: not long before the booking was created')
+        return
+      }
+    }
+    // R16 P2-5 — a purpose change without an amount change still has
+    // to fit the new purpose's cap.
+    if (amount === undefined && payload.purpose !== undefined && payload.purpose !== payment.purpose) {
+      const { remaining, recorded, currency } = await getPurposeRemaining(payment.booking, payload.purpose)
+      const isDebit = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit
+      const cap = isDebit ? recorded : remaining
+      if (toMinorUnits(payment.amount, currency) > toMinorUnits(cap, currency)) {
+        res.status(409).send('Edited purpose exceeds the allowance for that purpose')
         return
       }
     }
@@ -1633,13 +1795,25 @@ export const remove = async (req: Request, res: Response) => {
       res.status(400).send('Invalid payment entry')
       return
     }
-    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status supplier')
+    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status supplier source direction')
     if (!payment) {
       res.sendStatus(404)
       return
     }
     if (payment.status !== bookcarsTypes.RentalPaymentStatus.Pending) {
       res.status(409).send('Only a pending payment entry can be deleted')
+      return
+    }
+    // R16 P2-5 — WhatsApp declarations are decided in the WhatsApp
+    // queue (reject with a reason), never hard-deleted here; counter
+    // agents cannot delete pending debits (see update).
+    if (payment.source === bookcarsTypes.RentalPaymentSource.WhatsApp) {
+      res.status(409).send('WhatsApp payment declarations cannot be deleted here; reject them in the WhatsApp queue')
+      return
+    }
+    if (req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent
+      && payment.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
+      res.status(403).send('Counter agents cannot delete debit entries')
       return
     }
     // R8-28 — deleting a Pending entry used to orphan its approval

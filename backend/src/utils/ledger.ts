@@ -238,10 +238,18 @@ export const purposeCap = async (
     // must not inflate this booking's cap with mixed-currency units.
     const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
     const agg = ContractCharge.aggregate([
-      // Wave D B23 — settled charges no longer mint cap: after
-      // settlement the recorded Charge credits stand, and no new
-      // manual credit may post against an already-settled charge.
-      { $match: { booking: new mongoose.Types.ObjectId(booking._id), status: bookcarsTypes.ApprovalDecision.Approved, currency, $or: [{ settledAt: { $exists: false } }, { settledAt: null }] } },
+      // R16 P1-1 — the cap is ALL approved charges (settled or not),
+      // bounded by the deposit net. Wave D B23 counted only unsettled
+      // charges, but `recorded` (getRecordedPurposeTotal) counts every
+      // posted Charge credit — including credits for charges already
+      // stamped settled — so settling a second charge computed
+      // remaining = unsettled - already-recorded = 0 and threw
+      // OVERPAYMENT, bricking multi-charge deposit settlement. With
+      // the full approved total as cap, recorded credits consume
+      // exactly their own allocation: a settled charge mints no NEW
+      // allowance (remaining is 0 once recorded reaches the cap),
+      // while the still-unsettled remainder stays postable.
+      { $match: { booking: new mongoose.Types.ObjectId(booking._id), status: bookcarsTypes.ApprovalDecision.Approved, currency } },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ])
     if (dbSession) {
@@ -302,6 +310,13 @@ export const getPurposeRemaining = async (
 //     movement (there is no In to compensate).
 // ---------------------------------------------------------------------
 
+// R16 P2-6 — the date a posted payment belongs to a cash/bank session
+// is its settle date when one is stamped (a WhatsApp claim declared
+// yesterday but confirmed today settles today), else its payment date.
+// Non-WhatsApp confirms stamp settledAt = payment.date, so their
+// linkage is unchanged.
+const sessionLinkDate = (payment: env.RentalPayment): Date => payment.settledAt || payment.date
+
 export const linkLedgerCashPayment = async (
   payment: env.RentalPayment,
   dbSession?: mongoose.ClientSession,
@@ -358,8 +373,9 @@ export const linkLedgerCashPayment = async (
   // a 24h grace for yesterday's cash recorded this morning) does not
   // belong in today's drawer: leave it unlinked for repair instead
   // of silently rewriting the session's expected balance.
-  if (payment.date && cashSession.openedAt
-    && new Date(payment.date).getTime() < new Date(cashSession.openedAt).getTime() - 24 * 60 * 60 * 1000) {
+  const linkDate = sessionLinkDate(payment)
+  if (linkDate && cashSession.openedAt
+    && new Date(linkDate).getTime() < new Date(cashSession.openedAt).getTime() - 24 * 60 * 60 * 1000) {
     logger.error(`[ledger.linkLedgerCashPayment] Cash payment ${payment._id.toString()} is dated before the open session opened; posted unlinked for repair`)
     return null
   }
@@ -368,7 +384,7 @@ export const linkLedgerCashPayment = async (
     session: cashSession._id,
     account: cashSession.account,
     currency: cashSession.currency,
-    date: payment.date,
+    date: linkDate,
     direction: payment.direction === bookcarsTypes.RentalPaymentDirection.Debit
       ? bookcarsTypes.CashMovementDirection.Out
       : bookcarsTypes.CashMovementDirection.In,
@@ -452,9 +468,11 @@ export const linkLedgerBankPayment = async (
     logger.error(`[ledger.linkLedgerBankPayment] No open bank session for supplier ${payment.supplier.toString()}; bank payment ${payment._id.toString()} posted unlinked`)
     return null
   }
-  // Wave D B26 — same session-window rule as the cash link above.
-  if (payment.date && bankSession.openedAt
-    && new Date(payment.date).getTime() < new Date(bankSession.openedAt).getTime() - 24 * 60 * 60 * 1000) {
+  // Wave D B26 — same session-window rule as the cash link above,
+  // on the settle date (R16 P2-6).
+  const linkDate = sessionLinkDate(payment)
+  if (linkDate && bankSession.openedAt
+    && new Date(linkDate).getTime() < new Date(bankSession.openedAt).getTime() - 24 * 60 * 60 * 1000) {
     logger.error(`[ledger.linkLedgerBankPayment] Bank payment ${payment._id.toString()} is dated before the open session opened; posted unlinked for repair`)
     return null
   }
@@ -467,7 +485,7 @@ export const linkLedgerBankPayment = async (
     session: bankSession._id,
     account: bankSession.account,
     currency: bankSession.currency,
-    date: payment.date,
+    date: linkDate,
     direction: payment.direction === bookcarsTypes.RentalPaymentDirection.Debit
       ? bookcarsTypes.CashMovementDirection.Out
       : bookcarsTypes.CashMovementDirection.In,
@@ -973,6 +991,12 @@ return mongoose.connection.transaction((session) => postWithinSession(input, ses
 export const confirmRentalPayment = async (input: {
   paymentId: mongoose.Types.ObjectId | string
   actorId?: mongoose.Types.ObjectId | string
+  // R16 P2-6 — confirm-time received-amount correction, WhatsApp
+  // claims only: the bank may deliver less (fees / partial arrival)
+  // than the customer declared. The declared figure stays in the
+  // note audit; the cap re-validation below runs on the corrected
+  // amount. Generic pending entries keep the edit path instead.
+  amount?: number
 }) => {
   const initial = await RentalPayment.findById(input.paymentId).select('booking')
   if (!initial) {
@@ -1002,6 +1026,14 @@ export const confirmRentalPayment = async (input: {
     }
     const purpose = payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
     const currency = (payment.currency || env.BASE_CURRENCY).toUpperCase()
+    const isWhatsAppClaim = payment.source === bookcarsTypes.RentalPaymentSource.WhatsApp
+    let effectiveAmount = payment.amount
+    if (input.amount !== undefined) {
+      if (!isWhatsAppClaim || !Number.isFinite(input.amount) || input.amount <= 0) {
+        throw new LedgerError('INVALID_CONFIRMATION', 'A received-amount correction is only accepted for a WhatsApp claim, as a positive amount')
+      }
+      effectiveAmount = normalizeLedgerAmount(input.amount, currency)
+    }
     const recorded = normalizeLedgerAmount(await getRecordedPurposeTotal(payment.booking, purpose), currency)
     // F6 / W3 P-7 — same shared cap as posting (snapshot, else the
     // booking's own car deposit for legacy bookings).
@@ -1013,25 +1045,56 @@ export const confirmRentalPayment = async (input: {
     // be pending when an accountant recorded it (counter agents cannot
     // record debits), but the check is the same either way.
     if (payment.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
-      if (toMinorUnits(normalizeLedgerAmount(payment.amount, currency), currency) > toMinorUnits(recorded, currency)) {
+      if (toMinorUnits(normalizeLedgerAmount(effectiveAmount, currency), currency) > toMinorUnits(recorded, currency)) {
         throw new LedgerError('OVERPAYMENT', purpose === bookcarsTypes.RentalPaymentPurpose.Deposit
           ? 'Confirming this debit would exceed the recorded refundable deposit total'
           : purpose === bookcarsTypes.RentalPaymentPurpose.Charge
             ? 'Confirming this debit would exceed the recorded charge total'
             : 'Confirming this debit would exceed the recorded rental total')
       }
-    } else if (toMinorUnits(normalizeLedgerAmount(payment.amount, currency), currency) > toMinorUnits(remaining, currency)) {
+    } else if (toMinorUnits(normalizeLedgerAmount(effectiveAmount, currency), currency) > toMinorUnits(remaining, currency)) {
       throw new LedgerError('OVERPAYMENT', purpose === bookcarsTypes.RentalPaymentPurpose.Deposit && purposeTotal <= 0
         ? 'No refundable deposit is recorded for this booking (no snapshot and no car deposit)'
         : purpose === bookcarsTypes.RentalPaymentPurpose.Charge
           ? 'Confirming this entry would exceed the approved charge total'
           : 'Confirming this entry would exceed the remaining balance')
     }
-    payment.status = bookcarsTypes.RentalPaymentStatus.Posted
-    payment.settledAt = payment.date
-    payment.confirmedBy = input.actorId ? new mongoose.Types.ObjectId(input.actorId) : undefined
-    payment.confirmedAt = new Date()
-    await payment.save()
+    // WhatsApp flow hardening: claim the Pending -> Posted flip
+    // atomically, so two staff confirming the same entry at once
+    // (double click, two tabs, two processes) can never both post it.
+    // The loser gets INVALID_CONFIRMATION, exactly like a late retry.
+    // R16 P2-6 — a WhatsApp claim settles when staff confirm receipt,
+    // not on the declaration date (payment.date / createdAt keep the
+    // declared-at fact); bank-session linking reads settledAt.
+    const confirmedAt = new Date()
+    const amountCorrected = effectiveAmount !== payment.amount
+    const claimed = await RentalPayment.findOneAndUpdate(
+      { _id: payment._id, status: bookcarsTypes.RentalPaymentStatus.Pending },
+      {
+        $set: {
+          status: bookcarsTypes.RentalPaymentStatus.Posted,
+          settledAt: isWhatsAppClaim ? confirmedAt : payment.date,
+          confirmedBy: input.actorId ? new mongoose.Types.ObjectId(input.actorId) : undefined,
+          confirmedAt,
+          ...(amountCorrected
+            ? {
+              amount: effectiveAmount,
+              note: `${payment.note ? `${payment.note} — ` : ''}Declared ${payment.amount} ${currency}, received ${effectiveAmount} ${currency} (corrected at confirmation)`.slice(0, 1000),
+            }
+            : {}),
+        },
+      },
+      { new: true },
+    )
+    if (!claimed) {
+      throw new LedgerError('INVALID_CONFIRMATION', 'Only a pending payment entry can be confirmed')
+    }
+    payment.status = claimed.status
+    payment.settledAt = claimed.settledAt
+    payment.confirmedBy = claimed.confirmedBy
+    payment.confirmedAt = claimed.confirmedAt
+    payment.amount = claimed.amount
+    payment.note = claimed.note
     // F6 / W3 C-7 — a confirmed cash entry enters the drawer now (it
     // never counted while pending). Best-effort: the confirmation
     // already succeeded. (Wave 2.6: same for a confirmed bank entry
@@ -1074,6 +1137,43 @@ export const confirmRentalPayment = async (input: {
     }
     return payment
   })
+}
+
+// R16 P2-3 — a booking that ends (staff cancel, no-show, hold expiry,
+// bulk status flip) while a WhatsApp claim is still Pending orphans
+// the claim: the transfer may have arrived, so it must not silently
+// stay confirmable-pending nor be mislabelled rejected. Flip it to
+// the explicit RefundOwed state; it stays in the WhatsApp queue until
+// staff clear it with a reason after refunding. Best-effort by
+// design: a flagging failure logs, never fails the terminal action —
+// the queue also surfaces terminal-booking claims as needs-review.
+export const flagWhatsAppClaimsRefundOwed = async (
+  bookingId: mongoose.Types.ObjectId | string,
+  reason: string,
+): Promise<number> => {
+  try {
+    const result = await RentalPayment.updateMany(
+      {
+        booking: new mongoose.Types.ObjectId(bookingId),
+        source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+        status: bookcarsTypes.RentalPaymentStatus.Pending,
+      },
+      {
+        $set: {
+          status: bookcarsTypes.RentalPaymentStatus.RefundOwed,
+          refundOwedAt: new Date(),
+          refundOwedReason: reason.slice(0, 1000),
+        },
+      },
+    )
+    if (result.modifiedCount > 0) {
+      logger.info(`[ledger.flagWhatsAppClaimsRefundOwed] ${result.modifiedCount} WhatsApp claim(s) on booking ${bookingId} flagged refund-owed: ${reason}`)
+    }
+    return result.modifiedCount
+  } catch (err) {
+    logger.error(`[ledger.flagWhatsAppClaimsRefundOwed] Failed to flag WhatsApp claims on booking ${bookingId}`, err)
+    return 0
+  }
 }
 
 export const postProviderPayment = (input: Omit<PostRentalPaymentInput, 'method' | 'source'> & { provider: 'stripe' | 'paypal' }) =>

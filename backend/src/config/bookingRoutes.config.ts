@@ -55,6 +55,9 @@ const routes = {
   // F4 / W1 #7 — no-show marking + overdue (late-return) list.
   markNoShow: '/api/bookings/:id/mark-no-show',
   getOverdueBookings: '/api/overdue-bookings/:page/:size/:language',
+  // WhatsApp payment flow: the customer declares a bank transfer sent
+  // with proof over WhatsApp (owner token or checkout sessionId).
+  declareWhatsAppPayment: '/api/bookings/:id/whatsapp-payment',
 }
 
 export default routes

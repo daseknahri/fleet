@@ -38,12 +38,21 @@ export const settlementPreview = (bookingId: string, supplierId?: string) => axi
 
 const filePath = (bookingId: string, filename: string, supplierId?: string) => withSupplier(`${base}/${bookingId}/files/${encodeURIComponent(filename)}`, supplierId)
 
-export const uploadFile = (bookingId: string, file: File, kind: 'photo' | 'signature' = 'photo', supplierId?: string) => {
+export const uploadFile = (bookingId: string, file: File, kind: 'photo' | 'signature' = 'photo', supplierId?: string, inspectionType?: 'handover' | 'return') => {
   const data = new FormData()
   data.append('file', file)
   data.append('kind', kind)
-  return axiosInstance.post(withSupplier(`${base}/${bookingId}/files`, supplierId), data, { ...config(), headers: { 'Content-Type': 'multipart/form-data' } }).then((res) => res.data as { filename: string; kind: string })
+  // R16 P2-8 — signatures are bound to their inspection type server-side.
+  if (inspectionType) {
+    data.append('inspectionType', inspectionType)
+  }
+  return axiosInstance.post(withSupplier(`${base}/${bookingId}/files`, supplierId), data, { ...config(), headers: { 'Content-Type': 'multipart/form-data' } }).then((res) => res.data as { filename: string; kind: string; inspectionType?: string })
 }
+
+// R16 P2-8 — delete a still-unreferenced upload (orphan cleanup for a
+// replaced/abandoned pending signature or photo).
+export const deleteFile = (bookingId: string, filename: string, supplierId?: string) =>
+  axiosInstance.delete(filePath(bookingId, filename, supplierId), config()).then((res) => res.data)
 
 export const getFileUrl = (bookingId: string, filename: string, supplierId?: string) => `${axiosInstance.defaults.baseURL}${filePath(bookingId, filename, supplierId)}`
 

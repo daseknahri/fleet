@@ -104,3 +104,14 @@ export const linkBankSession = (paymentId: string, bankSessionId: string): Promi
 
 export const exportCsv = () =>
   axiosInstance.get('/api/rental-payments/export.csv', { responseType: 'blob', withCredentials: true }).then((res) => res.data as Blob)
+
+// WhatsApp payment flow — staff queue of declared transfers, confirm
+// (existing ledger confirm endpoint) and reject-not-received.
+export const whatsappQueue = (): Promise<{ rows: bookcarsTypes.WhatsAppPaymentQueueRow[], count: number }> =>
+  axiosInstance.get('/api/rental-payments/whatsapp-queue', { withCredentials: true }).then((res) => res.data)
+
+export const confirm = (paymentId: string, amount?: number): Promise<bookcarsTypes.RentalPayment> =>
+  axiosInstance.post(`/api/rental-payments/${encodeURIComponent(paymentId)}/confirm`, amount !== undefined ? { amount } : {}, { withCredentials: true }).then((res) => res.data)
+
+export const rejectWhatsApp = (paymentId: string, reason: string): Promise<bookcarsTypes.RentalPayment> =>
+  axiosInstance.post(`/api/rental-payments/${encodeURIComponent(paymentId)}/reject-whatsapp`, { reason }, { withCredentials: true }).then((res) => res.data)

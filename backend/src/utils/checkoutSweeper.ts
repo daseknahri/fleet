@@ -16,6 +16,7 @@ import * as mailHelper from './mailHelper'
 import { createInAppNotification, deliverNotification, resolveReminderRecipients } from './reminderNotify'
 import { sweepExpiredTempLicenses } from './tempLicenseSweep'
 import { getContractReceivable } from './contractReceivable'
+import { flagWhatsAppClaimsRefundOwed } from './ledger'
 import { voidDraftInvoicesForBooking } from './invoiceCreation'
 import { postedStatusOr } from './postedStatus'
 import { applyTrash } from './trash'
@@ -650,6 +651,9 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
         }
         summary.expiredHolds += 1
         logger.info(`[checkoutSweeper] Pay-later hold expired, booking ${hold._id} voided`)
+        // R16 P2-3 — a WhatsApp claim declared against the expired
+        // hold may be money already transferred: refund-owed.
+        await flagWhatsAppClaimsRefundOwed(hold._id, 'Pay-later hold expired before the WhatsApp transfer was confirmed; refund owed / needs review')
         await notifyHoldExpired(hold)
         // R8-41 (D8) — void the hold's Draft invoice on exit (the
         // rental never happened) and start the guest's TTL cleanup.

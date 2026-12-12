@@ -33,6 +33,7 @@ import ContractInspection from '../models/ContractInspection'
 import AgentSettlement from '../models/AgentSettlement'
 import CashSession from '../models/CashSession'
 import { supportsTransactions } from '../utils/ledger'
+import { normalizeWhatsAppNumber } from '../utils/whatsappNumber'
 import { isSeedSupplier } from '../utils/seedGuard'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
 import CashMovement from '../models/CashMovement'
@@ -153,6 +154,7 @@ export const update = async (req: Request, res: Response) => {
         location,
         bio,
         payLater,
+        whatsappNumber,
         licenseRequired,
         minimumRentalDays,
         priceChangeRate,
@@ -165,6 +167,19 @@ export const update = async (req: Request, res: Response) => {
       supplier.location = location
       supplier.bio = bio
       supplier.payLater = payLater
+      // WhatsApp payment flow: absent = leave unchanged, present
+      // (incl. empty) = set/clear. R16 P2-7 — stored canonical
+      // E.164 (+212...) so the customer's wa.me link always works;
+      // a Moroccan local number (06...) is converted, anything
+      // unusable is refused here instead of at the customer.
+      if (whatsappNumber !== undefined) {
+        const normalized = normalizeWhatsAppNumber(whatsappNumber)
+        if (!normalized.ok) {
+          res.status(400).send('Invalid WhatsApp number: use international format (e.g. +212612345678) or a Moroccan local number (06...)')
+          return
+        }
+        supplier.whatsappNumber = normalized.value
+      }
       supplier.licenseRequired = licenseRequired
       supplier.minimumRentalDays = minimumRentalDays
       supplier.notifyAdminOnNewCar = notifyAdminOnNewCar
@@ -199,6 +214,7 @@ export const update = async (req: Request, res: Response) => {
         bio: supplier.bio,
         avatar: supplier.avatar,
         payLater: supplier.payLater,
+        whatsappNumber: supplier.whatsappNumber || '',
         contracts: supplier.contracts,
         minimumRentalDays: supplier.minimumRentalDays,
         licenseRequired: supplier.licenseRequired,
@@ -531,6 +547,7 @@ export const getSupplier = async (req: Request, res: Response) => {
       location,
       bio,
       payLater,
+      whatsappNumber,
       contracts,
       licenseRequired,
       minimumRentalDays,
@@ -561,6 +578,7 @@ export const getSupplier = async (req: Request, res: Response) => {
       location,
       bio,
       payLater,
+      whatsappNumber: whatsappNumber || '',
       contracts,
       licenseRequired,
       minimumRentalDays,

@@ -19,6 +19,15 @@ const rentalPaymentSchema = new Schema<env.RentalPayment>(
     actor: { type: Schema.Types.ObjectId, ref: 'User' },
     confirmedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     confirmedAt: { type: Date },
+    // WhatsApp claim rejected by staff (status Rejected): who, when,
+    // and the reason shown back to the customer.
+    rejectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    rejectedAt: { type: Date },
+    rejectionReason: { type: String, maxlength: 1000, trim: true },
+    // R16 P2-3 — WhatsApp claim orphaned by cancel/no-show/expiry:
+    // explicit refund-owed state (see RentalPaymentStatus.RefundOwed).
+    refundOwedAt: { type: Date },
+    refundOwedReason: { type: String, maxlength: 1000, trim: true },
     reversedFrom: { type: Schema.Types.ObjectId, ref: 'RentalPayment' },
     refundProviderReference: { type: String, maxlength: 200, trim: true },
     refundedAt: { type: Date },
@@ -49,6 +58,24 @@ rentalPaymentSchema.index({ supplier: 1, date: -1 })
 rentalPaymentSchema.index({ booking: 1, date: -1 })
 rentalPaymentSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true })
 rentalPaymentSchema.index({ supplier: 1, status: 1, date: -1 })
+rentalPaymentSchema.index({ supplier: 1, source: 1, status: 1, createdAt: 1 })
+// R16 P2-2 — at most one Pending WhatsApp claim per booking, enforced
+// by the database (the declare path also serialises on the booking
+// lock). Deploy note: pre-existing duplicate pending claims for one
+// booking would block this index build — clear duplicates first
+// (same class as the BankDetails / active-invoice index notes).
+rentalPaymentSchema.index(
+  { booking: 1 },
+  {
+    unique: true,
+    // Explicit name: the plain booking_1 index already exists.
+    name: 'booking_whatsapp_pending_unique',
+    partialFilterExpression: {
+      source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+      status: bookcarsTypes.RentalPaymentStatus.Pending,
+    },
+  },
+)
 
 const RentalPayment = model<env.RentalPayment>('RentalPayment', rentalPaymentSchema)
 
