@@ -204,16 +204,27 @@ export const create = async (req: Request, res: Response) => {
     if (!(APPROVAL_SUBJECT_TYPES as readonly string[]).includes(subjectType) || !mongoose.isValidObjectId(subject)) {
       res.status(400).send('Invalid approval subject'); return
     }
-    const subjectExists = subjectType === 'invoice'
-      ? await Invoice.findOne({ _id: subject, supplier: supplierId }).select('_id').lean()
+    const subjectRow = subjectType === 'invoice'
+      ? await Invoice.findOne({ _id: subject, supplier: supplierId }).select('_id total').lean()
       : subjectType === 'contract-charge'
-        ? await ContractCharge.findOne({ _id: subject, supplier: supplierId }).select('_id').lean()
+        ? await ContractCharge.findOne({ _id: subject, supplier: supplierId }).select('_id amount').lean()
         : subjectType === 'rental-payment'
-          ? await RentalPayment.findOne({ _id: subject, supplier: supplierId }).select('_id').lean()
+          ? await RentalPayment.findOne({ _id: subject, supplier: supplierId }).select('_id amount').lean()
           : await Booking.findOne({ _id: subject, supplier: supplierId }).select('_id').lean()
-    if (!subjectExists) {
+    if (!subjectRow) {
  res.status(400).send('Unknown approval subject'); return 
 }
+    // Wave D (auth P3-14) - caller-chosen amount cannot exceed the
+    // subject's own single-figure amount (invoice total / charge /
+    // payment); booking subjects stay decider-visible as before.
+    const subjectAmount = subjectType === 'invoice'
+      ? Number((subjectRow as { total?: number }).total || 0)
+      : subjectType === 'booking'
+        ? undefined
+        : Number((subjectRow as { amount?: number }).amount || 0)
+    if (subjectAmount !== undefined && amount > subjectAmount + 0.01) {
+      res.status(400).send('Approval amount exceeds the subject amount'); return
+    }
     const existing = await Approval.findOne({ supplier: supplierId, subject, subjectType, status: bookcarsTypes.ApprovalDecision.Pending })
     if (existing) {
  res.status(409).send('A pending approval already exists for this subject'); return 

@@ -72,13 +72,18 @@ app.use(compression({ threshold: 0 }))
 // F-10 — CORS headers must be set before the body parsers run, so a
 // malformed body rejected by the parser still carries them.
 app.use(cors())
-app.use(express.urlencoded({ limit: '50mb', extended: true }))
+app.use(express.urlencoded({ limit: '1mb', extended: true }))
 // F2 / W4 GAP-04: Stripe webhook signature verification needs the raw
 // request body — mount it BEFORE the global JSON parser consumes the
 // stream, with its own raw parser. stripeRoutes keeps the JSON-parsed
 // check endpoints; only the webhook lives here.
 app.use(stripeRoutesConfig.webhook, express.raw({ type: 'application/json', limit: '1mb' }), stripeController.handleStripeWebhook)
-app.use(express.json({ limit: '50mb' }))
+// Wave D (R14 #22) — JSON bodies cap at 1 MB (uploads are multipart).
+// The one legitimate larger JSON body is the signing PNG (1 MB
+// decoded = ~1.37 MB base64), which gets its own 2 MB parser first;
+// body-parser skips re-parsing once req._body is set.
+app.use('/api/sign', express.json({ limit: '2mb' }))
+app.use(express.json({ limit: '1mb' }))
 
 // app.options('*', cors())
 app.use(cookieParser(env.COOKIE_SECRET))

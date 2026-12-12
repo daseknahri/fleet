@@ -238,7 +238,10 @@ export const purposeCap = async (
     // must not inflate this booking's cap with mixed-currency units.
     const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
     const agg = ContractCharge.aggregate([
-      { $match: { booking: new mongoose.Types.ObjectId(booking._id), status: bookcarsTypes.ApprovalDecision.Approved, currency } },
+      // Wave D B23 — settled charges no longer mint cap: after
+      // settlement the recorded Charge credits stand, and no new
+      // manual credit may post against an already-settled charge.
+      { $match: { booking: new mongoose.Types.ObjectId(booking._id), status: bookcarsTypes.ApprovalDecision.Approved, currency, $or: [{ settledAt: { $exists: false } }, { settledAt: null }] } },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ])
     if (dbSession) {
@@ -351,6 +354,15 @@ export const linkLedgerCashPayment = async (
     logger.error(`[ledger.linkLedgerCashPayment] Cash session currency ${cashSession.currency} does not match payment currency ${payment.currency}; cash payment ${payment._id.toString()} posted unlinked`)
     return null
   }
+  // Wave D B26 — a payment dated before this session opened (beyond
+  // a 24h grace for yesterday's cash recorded this morning) does not
+  // belong in today's drawer: leave it unlinked for repair instead
+  // of silently rewriting the session's expected balance.
+  if (payment.date && cashSession.openedAt
+    && new Date(payment.date).getTime() < new Date(cashSession.openedAt).getTime() - 24 * 60 * 60 * 1000) {
+    logger.error(`[ledger.linkLedgerCashPayment] Cash payment ${payment._id.toString()} is dated before the open session opened; posted unlinked for repair`)
+    return null
+  }
   const movement = new CashMovement({
     supplier: payment.supplier,
     session: cashSession._id,
@@ -438,6 +450,12 @@ export const linkLedgerBankPayment = async (
     })()
   if (!bankSession) {
     logger.error(`[ledger.linkLedgerBankPayment] No open bank session for supplier ${payment.supplier.toString()}; bank payment ${payment._id.toString()} posted unlinked`)
+    return null
+  }
+  // Wave D B26 — same session-window rule as the cash link above.
+  if (payment.date && bankSession.openedAt
+    && new Date(payment.date).getTime() < new Date(bankSession.openedAt).getTime() - 24 * 60 * 60 * 1000) {
+    logger.error(`[ledger.linkLedgerBankPayment] Bank payment ${payment._id.toString()} is dated before the open session opened; posted unlinked for repair`)
     return null
   }
   if (bankSession.currency !== payment.currency) {

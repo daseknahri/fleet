@@ -15,6 +15,8 @@ import { renderInvoicePdf } from '../utils/invoicePdf'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
+import { getContractReceivable } from '../utils/contractReceivable'
 
 /**
  * GA-PAR-05 — Quotes (devis) controller (Option B: separate Quote model).
@@ -84,6 +86,17 @@ const computeTotals = async (
     return { error: 'Invalid currency' }
   }
 
+  // Wave D B20 — days/dailyRate are validated wherever they appear:
+  // negative days x negative rate used to mint a positive subtotal,
+  // and a negative stored pair poisoned later recomputes.
+  for (const [field, raw] of [['days', body.days], ['dailyRate', body.dailyRate]] as const) {
+    if (raw !== undefined && raw !== null && raw !== '') {
+      const value = Number(raw)
+      if (!Number.isFinite(value) || value < 0) {
+        return { error: `Invalid ${field}` }
+      }
+    }
+  }
   let subtotal: number
   if (body.subtotal !== undefined && body.subtotal !== null && body.subtotal !== '') {
     subtotal = Number(Number(body.subtotal).toFixed(exponent))
@@ -121,7 +134,10 @@ const computeTotals = async (
       taxAmount = 0
     }
   }
-  if (!Number.isFinite(taxAmount) || taxAmount < 0) {
+  // Wave D B20 — tax above the subtotal is never a real VAT figure
+  // (explicit override included); it minted wrong-tax quote PDFs and
+  // converted into wrong-tax invoices.
+  if (!Number.isFinite(taxAmount) || taxAmount < 0 || taxAmount > subtotal) {
     return { error: 'Invalid tax amount' }
   }
   const total = (toMinorUnits(subtotal, currency) + toMinorUnits(taxAmount, currency)) / (10 ** exponent)
@@ -360,6 +376,36 @@ export const convert = async (req: Request, res: Response) => {
     // create an invoice against a trashed contract — refuse 409.
     if (booking.deletedAt) {
       res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return
+    }
+    // Wave D B20 — converting a quote whose total undercuts (or
+    // exceeds) the booking's receivable total by at/above the
+    // approval threshold is a price override: it needs the same
+    // second person as any other override (subject 'booking', the
+    // manual-approval subject type). Below the threshold the quote
+    // total stands as staff discretion, as before.
+    const receivable = await getContractReceivable(booking as never)
+    const bookingTotal = receivable.rentalTotalInclVat
+    const quoteCurrency = String(quote.currency || '').toUpperCase()
+    const diff = Math.abs(Number(quote.total || 0) - bookingTotal)
+    if (quoteCurrency === receivable.currency && approvalRequiredFor(diff, quoteCurrency)) {
+      const gate = await findLatestApproval(quote.supplier, 'booking', booking._id.toString())
+      const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= diff
+      if (!approved) {
+        const insufficient = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved
+        if (!gate || gate.status === bookcarsTypes.ApprovalDecision.Rejected || insufficient) {
+          await produceApprovalRequest({
+            supplier: quote.supplier,
+            subjectType: 'booking',
+            subject: booking._id.toString(),
+            amount: diff,
+            currency: quoteCurrency,
+            requestedBy: req.user?._id,
+            reason: `Quote ${quote.number} total ${quote.total} ${quoteCurrency} differs from booking total ${bookingTotal} ${receivable.currency} by ${diff} ${quoteCurrency} on conversion`,
+          })
+        }
+        res.status(409).send(`QUOTE_CONVERT_APPROVAL_REQUIRED: This quote total differs from the booking total by ${diff} ${quoteCurrency}; converting it needs approval by the agency manager/owner first. An approval request has been opened.`)
+        return
+      }
     }
     let invoice
     try {

@@ -268,14 +268,6 @@ const loadStaffBooking = async (req: Request, res: Response) => {
     res.sendStatus(404)
     return null
   }
-  // GA-PAR-22: staff signing actions refuse a trashed booking 409
-  // TRASHED (after the agency/ownership check below, before any
-  // other business validation — the wall sits here so both
-  // issue/revoke inherit it).
-  if (booking.deletedAt) {
-    res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.')
-    return null
-  }
   const sessionUserId = req.user?._id
   const sessionUser = sessionUserId ? await User.findById(sessionUserId) : null
   const sessionAgencyId = agencySupplierId(req)
@@ -285,6 +277,12 @@ const loadStaffBooking = async (req: Request, res: Response) => {
     || (isAgencyUser && sessionAgencyId !== booking.supplier?.toString())) {
     logger.error(`[signing.staff] Unauthorized attempt on booking ${booking._id.toString()} by user ${sessionUserId}`)
     res.status(403).send('Forbidden: You cannot manage signing links for this booking')
+    return null
+  }
+  // GA-PAR-22 + Wave D (auth P3-12): trashed wall AFTER the agency
+  // check — before it, a foreign agency could probe trash state.
+  if (booking.deletedAt) {
+    res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.')
     return null
   }
   return booking
@@ -304,10 +302,10 @@ export const issueSigningLink = async (req: Request, res: Response) => {
       res.status(409).send('SIGN_NOT_SIGNABLE: A cancelled, void, completed, unpaid or unconfirmed booking cannot be signed online.')
       return
     }
-    if (!booking.signingNonce) {
-      booking.signingNonce = newSigningNonce()
-      await booking.save()
-    }
+    // Wave D (auth P3-12) — issuing rotates the nonce: every prior
+    // link dies, only the newest one can sign.
+    booking.signingNonce = newSigningNonce()
+    await booking.save()
     const { token, expiresAt } = createSigningToken(booking._id.toString(), booking.signingNonce)
     const base = String(env.FRONTEND_HOST || '').replace(/\/+$/, '')
     const response: bookcarsTypes.SigningLinkResponse = {

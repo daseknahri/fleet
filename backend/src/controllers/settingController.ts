@@ -58,11 +58,15 @@ export const getSettings = async (req: Request, res: Response) => {
  */
 export const getConnections = async (req: Request, res: Response) => {
   try {
+    // Wave D (R14 #20) — placeholder literals report as
+    // unconfigured, not configured (auth is verifyToken+authAdmin
+    // on the route, already in place).
+    const configured = (value: string | undefined, placeholder: string) => Boolean(value) && value !== placeholder
     res.json({
-      stripe: Boolean(env.STRIPE_SECRET_KEY),
-      paypal: Boolean(env.PAYPAL_CLIENT_ID),
+      stripe: configured(env.STRIPE_SECRET_KEY, 'STRIPE_SECRET_KEY'),
+      paypal: configured(env.PAYPAL_CLIENT_ID, 'PAYPAL_CLIENT_ID'),
       smtp: Boolean(env.SMTP_HOST),
-      push: Boolean(env.EXPO_ACCESS_TOKEN),
+      push: configured(env.EXPO_ACCESS_TOKEN, 'EXPO_ACCESS_TOKEN'),
     } satisfies bookcarsTypes.SettingsConnections)
   } catch (err) {
     logger.error(`[setting.getConnections] ${i18n.t('ERROR')}`, err)

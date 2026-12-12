@@ -28,6 +28,13 @@ import * as mailHelper from '../utils/mailHelper'
 import Location from '../models/Location'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import { isTestName } from '../utils/seedGuard'
+import MaintenanceExpense from '../models/MaintenanceExpense'
+import MaintenanceSchedule from '../models/MaintenanceSchedule'
+import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
+import Reminder from '../models/Reminder'
+import Rating from '../models/Rating'
+import Quote from '../models/Quote'
+import { resolveStoredFilePath } from '../utils/storedFile'
 
 const canManageAgency = (user: { _id: mongoose.Types.ObjectId | string, type?: bookcarsTypes.UserType } | undefined, supplierId: string) =>
   !!user && (user.type === bookcarsTypes.UserType.Admin || (user.type === bookcarsTypes.UserType.Supplier && user._id.toString() === supplierId))
@@ -1771,6 +1778,26 @@ export const deleteCar = async (req: Request, res: Response) => {
         res.status(409).send('Conflict: This car has booking history and cannot be deleted. Mark it unavailable instead.')
         return
       }
+      // Wave D (auth P3-7) — maintenance/reminder/rating/quote rows
+      // referencing the car block the purge instead of orphaning.
+      const [maintExpense, maintSchedule, maintWorkOrder, reminder, rating, quote] = await Promise.all([
+        MaintenanceExpense.findOne({ car: car._id }).select('_id').lean(),
+        MaintenanceSchedule.findOne({ car: car._id }).select('_id').lean(),
+        MaintenanceWorkOrder.findOne({ car: car._id }).select('_id').lean(),
+        Reminder.findOne({ car: car._id }).select('_id').lean(),
+        Rating.findOne({ car: car._id }).select('_id').lean(),
+        Quote.findOne({ car: car._id }).select('_id').lean(),
+      ])
+      const carBlocker = maintExpense ? 'maintenance expenses'
+        : maintSchedule ? 'maintenance schedules'
+          : maintWorkOrder ? 'maintenance work orders'
+            : reminder ? 'reminders'
+              : rating ? 'ratings'
+                : quote ? 'quotes' : null
+      if (carBlocker) {
+        res.status(409).send(`PURGE_BLOCKED_CAR_HISTORY: This car has ${carBlocker} and cannot be deleted. Mark it unavailable instead.`)
+        return
+      }
 
       await Car.deleteOne({ _id: id })
       // D-22.8: exactly one server-log line per purged id.
@@ -1780,10 +1807,16 @@ export const deleteCar = async (req: Request, res: Response) => {
         await DateBasedPrice.deleteMany({ _id: { $in: car.dateBasedPrices } })
       }
 
-      if (car.image) {
-        const image = path.join(env.CDN_CARS, car.image)
-        if (await helper.pathExists(image)) {
-          await asyncFs.unlink(image)
+      // Wave D (auth P3-7) — cover, gallery and private documents
+      // all go, containment-checked like every stored filename.
+      const carFiles = [
+        ...(car.image ? [resolveStoredFilePath(env.CDN_CARS, car.image)] : []),
+        ...(car.images || []).map((image) => resolveStoredFilePath(env.CDN_CARS, image)),
+        ...(car.documents || []).map((doc) => resolveStoredFilePath(env.CDN_CAR_DOCUMENTS, doc.file)),
+      ].filter(Boolean) as string[]
+      for (const file of carFiles) {
+        if (await helper.pathExists(file)) {
+          await asyncFs.unlink(file)
         }
       }
     } else {

@@ -25,7 +25,7 @@ import { getContractReceivable, syncBookingPaidInFull } from '../utils/contractR
 import { recomputeInvoicePayment } from '../utils/invoicePayment'
 import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/invoiceCreation'
 import { postedStatusOr } from '../utils/postedStatus'
-import { LedgerError, getRecordedPurposeTotal, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions } from '../utils/ledger'
+import { LedgerError, getRecordedPurposeTotal, normalizeLedgerAmount, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions } from '../utils/ledger'
 import * as helper from '../utils/helper'
 import { inspectionTransition, validateInspectionFields } from '../utils/contractLifecycle'
 import { findBlockingScheduleForHandover, findExpiredDocument } from '../utils/maintenanceSchedule'
@@ -800,8 +800,12 @@ export const createCharge = async (req: Request, res: Response) => {
     // (ledger.refreshBookingPaymentStatus).
     const type = String(req.body?.type || '')
     const reason = String(req.body?.reason || '').trim()
-    const amount = Number(req.body?.amount)
     const currency = String(req.body?.currency || booking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+    // Wave D B21 — minor-normalise at create: a raw 10.005 MAD charge
+    // could brick settlement kept-equality (compared in minor units).
+    const amount = Number.isFinite(Number(req.body?.amount)) && /^[A-Z]{3}$/.test(currency)
+      ? normalizeLedgerAmount(Number(req.body?.amount), currency)
+      : Number(req.body?.amount)
     const expectedCurrency = String(booking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
     if (!booking || !Object.values(bookcarsTypes.ContractChargeType).includes(type as bookcarsTypes.ContractChargeType)
       || reason.length < 3 || reason.length > 1000 || !Number.isFinite(amount) || amount <= 0 || currency !== expectedCurrency || !/^[A-Z]{3}$/.test(currency)) {
@@ -865,8 +869,18 @@ export const decideCharge = async (req: Request, res: Response) => {
     if (isSelfApproval(charge.requestedBy, actor)) {
       res.status(403).send('The requester cannot decide their own contract charge'); return
     }
-    charge.status = decision as bookcarsTypes.ApprovalDecision; charge.decidedBy = actor; charge.decidedAt = new Date(); charge.decisionNote = note || undefined
-    await charge.save()
+    // Wave D B21 — conditional decide: two deciders racing used to
+    // flip Approved/Rejected last-writer-wins. Only the Pending ->
+    // decided transition wins; the loser gets a 409.
+    const decided = await ContractCharge.findOneAndUpdate(
+      { _id: charge._id, booking: booking._id, supplier: booking.supplier, status: bookcarsTypes.ApprovalDecision.Pending },
+      { $set: { status: decision, decidedBy: actor, decidedAt: new Date(), decisionNote: note || undefined } },
+      { new: true },
+    )
+    if (!decided) {
+      res.status(409).send('CHARGE_ALREADY_DECIDED: This contract charge was already decided.'); return
+    }
+    charge.status = decided.status; charge.decidedBy = decided.decidedBy; charge.decidedAt = decided.decidedAt; charge.decisionNote = decided.decisionNote
     // Mirror the decision onto the queue record (decision 1.6: the
     // Approval record is the single source of truth for the queue).
     try {
@@ -1531,6 +1545,17 @@ const postDepositSettlement = async (
   if (toMinor(keptAmount) !== toMinor(approvedTotal)) {
     throw new Error(`DEPOSIT_SETTLEMENT_KEPT_MISMATCH: The settlement kept amount (${keptAmount} ${currency}) does not match the approved unsettled charges (${approvedTotal} ${currency}). Decide or settle the charges first.`)
   }
+  // Wave D B23 — staff may already have settled part/all of these
+  // charges with manual Charge credits (the payment-dialog path).
+  // Posting a second credit per charge here double-settled (or hit
+  // the Charge cap and bricked completion). Existing posted Charge
+  // net is allocated oldest-first below; only the uncovered
+  // remainder posts. Excess credits are a books error, named.
+  const existingChargeNet = await getRecordedPurposeTotal(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge, session)
+  if (toMinor(existingChargeNet) > toMinor(approvedTotal) && unsettledCharges.length > 0) {
+    throw new Error(`DEPOSIT_SETTLEMENT_CHARGE_CREDIT_EXCESS: Posted charge credits (${existingChargeNet} ${currency}) exceed the approved unsettled charges (${approvedTotal} ${currency}). Reverse the excess charge credit first.`)
+  }
+  let existingChargeRemainingMinor = Math.max(0, toMinor(existingChargeNet))
 
   // Plan the return leg before posting anything: which payments are
   // reversed whole, which one carries a partial remainder, and which
@@ -1651,11 +1676,24 @@ const postDepositSettlement = async (
   // functions return early for purpose Charge).
   const keptMethod = depositCredits[0]?.method || bookcarsTypes.RentalPaymentMethod.Cash
   for (const charge of unsettledCharges) {
+    const chargeMinor = toMinor(Number(charge.amount || 0))
+    const coveredMinor = Math.min(chargeMinor, existingChargeRemainingMinor)
+    existingChargeRemainingMinor -= coveredMinor
+    if (coveredMinor >= chargeMinor) {
+      // Already settled by a manual Charge credit: stamp only.
+      charge.settledAt = now
+      if (session) {
+        await charge.save({ session })
+      } else {
+        await charge.save()
+      }
+      continue
+    }
     const credit = await postRentalPayment({
       bookingId: booking._id,
       supplierId: booking.supplier,
       date: now,
-      amount: Number(charge.amount || 0),
+      amount: (chargeMinor - coveredMinor) / (10 ** exponent),
       currency,
       method: keptMethod,
       purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
@@ -2061,6 +2099,32 @@ export const complete = async (req: Request, res: Response) => {
         return
       }
       overpaidDispositionInput = { action: overpaidAction, reason: overpaidReason, amount: receivableBefore.overpaidAmount, refundStatus: overpaidAction === 'keep' ? 'none' : 'pending' }
+      // Wave D B24 — keeping an overpayment at/above the threshold
+      // needs the same second person as refunding/closing it (mirror
+      // of the close-with-balance gate below). refund/credit stay
+      // pending-chased, so only keep is gated here.
+      if (overpaidAction === 'keep' && approvalRequiredFor(receivableBefore.overpaidAmount, currency)) {
+        const keepGate = await findLatestApproval(booking!.supplier, 'contract-overpaid-keep', booking!._id.toString())
+        const keepApproved = !!keepGate && keepGate.status === bookcarsTypes.ApprovalDecision.Approved && (keepGate.amount || 0) >= receivableBefore.overpaidAmount
+        if (!keepApproved) {
+          const insufficient = !!keepGate && keepGate.status === bookcarsTypes.ApprovalDecision.Approved
+          if (!keepGate || keepGate.status === bookcarsTypes.ApprovalDecision.Rejected || insufficient) {
+            await produceApprovalRequest({
+              supplier: booking!.supplier,
+              subjectType: 'contract-overpaid-keep',
+              subject: booking!._id.toString(),
+              amount: receivableBefore.overpaidAmount,
+              currency,
+              requestedBy: req.user?._id,
+              reason: `Keep overpayment of ${receivableBefore.overpaidAmount} ${currency} on contract ${booking!.reference || booking!._id.toString()} (reason: ${overpaidReason})`,
+            })
+          }
+          res.status(409).send(keepGate?.status === bookcarsTypes.ApprovalDecision.Rejected
+            ? `OVERPAID_KEEP_APPROVAL_REJECTED: Keeping an overpayment of ${receivableBefore.overpaidAmount} ${currency} was rejected in approvals. Refund or credit it instead, or ask for a new approval.`
+            : `OVERPAID_KEEP_APPROVAL_REQUIRED: Keeping an overpayment of ${receivableBefore.overpaidAmount} ${currency} needs approval by the agency manager/owner first; an approval request has been opened.`)
+          return
+        }
+      }
     }
     const keptMinor = settlementInput ? toMinorUnits(settlementInput.keptAmount, currency) : 0
     const effectiveOutstandingMinor = Math.max(0, toMinorUnits(receivableBefore.outstandingBalance, currency) - keptMinor)

@@ -45,7 +45,7 @@ routes.route(routeNames.changePasswordForced).post(rateLimiter, userController.c
 // H-005: the GET variant (password in the URL path) was REMOVED
 // 2026-12-07 (R13-SEC-02) — a password must never travel in a URL.
 // All in-repo callers use the POST variant below.
-routes.route(routeNames.checkPasswordPost).post(authJwt.verifyToken, userController.checkPassword)
+routes.route(routeNames.checkPasswordPost).post(authJwt.verifyToken, rateLimiter, userController.checkPassword)
 routes.route(routeNames.getUsers).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadClients, { allowPlatformAdminAll: true }), userController.getUsers)
 routes.route(routeNames.delete).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.deleteUsers)
 // GA-PAR-22: trash / restore / trash view are ManageClients work —
@@ -54,7 +54,9 @@ routes.route(routeNames.trash).post(authJwt.verifyToken, agencyAuth.requireAgenc
 routes.route(routeNames.restore).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.restoreUsers)
 routes.route(routeNames.getTrashed).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.getTrashedUsers)
 routes.route(routeNames.trashWarning).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.getUserTrashWarning)
-routes.route(routeNames.verifyRecaptcha).post(userController.verifyRecaptcha)
+routes.route(routeNames.verifyRecaptcha).post(rateLimiter, userController.verifyRecaptcha)
+// Wave D (R14 #23) — body-token form (no token in the URL path).
+routes.route('/api/verify-recaptcha').post(rateLimiter, userController.verifyRecaptcha)
 routes.route(routeNames.sendEmail).post(mailRateLimiter, userController.sendEmail)
 routes.route(routeNames.hasPassword).get(authJwt.verifyToken, userController.hasPassword)
 routes.route(routeNames.uploadClientDocument).post([authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], userController.uploadClientDocument)

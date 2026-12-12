@@ -1428,7 +1428,8 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     expect(String(refused.text)).toContain('CANCEL_APPROVAL_REQUIRED')
     const gate = await Approval.findOne({ supplier: big.supplier._id, subjectType: 'booking-cancel', subject: big.booking._id.toString(), status: bookcarsTypes.ApprovalDecision.Pending }).lean()
     expect(gate).toBeTruthy()
-    expect(gate!.amount).toBe(20000)
+    // Wave D B25: gate covers rent kept + deposit kept (20000 + 250)
+    expect(gate!.amount).toBe(20250)
     expect((await Booking.findById(big.booking._id).lean())?.status).toBe(bookcarsTypes.BookingStatus.Paid)
 
     const small = await makeFixture('l05-none-inside24h', { rentalTotal: 1000, fromOffsetDays: 0, toOffsetDays: 2, status: bookcarsTypes.BookingStatus.Paid })
@@ -1555,17 +1556,19 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
 
   it('LIFE-08: confirm stores an explicit payment deadline and defaults to 7 days before pickup', async () => {
     const explicit = await makeFixture('l08-explicit')
-    const confirmed = await confirmAsAdmin(explicit.booking._id.toString(), { paymentDueBy: '2026-12-20T10:00:00.000Z' })
+    // Wave D B19: explicit deadline is capped at pickup
+    const deadline = new Date(explicit.booking.from.getTime() - 3600000)
+    const confirmed = await confirmAsAdmin(explicit.booking._id.toString(), { paymentDueBy: deadline.toISOString() })
     expect(confirmed.status).toBe(200)
     const stored = await Booking.findById(explicit.booking._id).lean() as any
     expect(stored.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
-    expect(new Date(stored.paymentDueBy).toISOString()).toBe('2026-12-20T10:00:00.000Z')
+    expect(new Date(stored.paymentDueBy).toISOString()).toBe(deadline.toISOString())
     const list = await confirmedUnpaidAsAdmin(explicit.supplier._id.toString())
     expect(list.status).toBe(200)
     const row = (list.body[0].resultData as any[]).find((r) => r.booking._id === explicit.booking._id.toString())
     expect(row).toBeDefined()
-    expect(new Date(row.paymentDueBy).toISOString()).toBe('2026-12-20T10:00:00.000Z')
-    expect(new Date(row.confirmBy).toISOString()).toBe('2026-12-20T10:00:00.000Z')
+    expect(new Date(row.paymentDueBy).toISOString()).toBe(deadline.toISOString())
+    expect(new Date(row.confirmBy).toISOString()).toBe(deadline.toISOString())
 
     // Pickup tomorrow: within 7 days, so the default is immediate (now).
     const immediate = await makeFixture('l08-immediate')

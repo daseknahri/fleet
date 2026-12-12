@@ -107,28 +107,30 @@ export const upsert = async (req: Request, res: Response) => {
       bankDetails.iban = iban
       bankDetails.swiftBic = swiftBic
       bankDetails.showBankDetailsPage = showBankDetailsPage
+      await bankDetails.save()
     } else {
-      // No row yet in this scope: reuse the scope's row if one exists
-      // (an upsert without _id), else create it. Never deleteMany().
-      bankDetails = await BankDetails.findOne(scopeFilter(scope))
-      if (bankDetails) {
-        bankDetails.accountHolder = accountHolder
-        bankDetails.bankName = bankName
-        bankDetails.iban = iban
-        bankDetails.swiftBic = swiftBic
-        bankDetails.showBankDetailsPage = showBankDetailsPage
-      } else {
-        bankDetails = new BankDetails({
-          accountHolder,
-          bankName,
-          iban,
-          swiftBic,
-          showBankDetailsPage,
-          ...(scope.kind === 'agency' ? { supplier: scope.supplier } : {}),
-        })
+      // Wave D (auth P3-11) — atomic upsert on the scope filter
+      // (backed by the partial unique index for agency rows): two
+      // concurrent first-writes can no longer both insert. A
+      // duplicate-key loser re-reads the winner's row and updates it.
+      const fields = { accountHolder, bankName, iban, swiftBic, showBankDetailsPage }
+      try {
+        bankDetails = await BankDetails.findOneAndUpdate(
+          scopeFilter(scope),
+          { $set: fields, ...(scope.kind === 'agency' ? { $setOnInsert: { supplier: scope.supplier } } : {}) },
+          { new: true, upsert: true, setDefaultsOnInsert: true },
+        )
+      } catch (err) {
+        if ((err as { code?: number })?.code !== 11000) {
+          throw err
+        }
+        bankDetails = await BankDetails.findOneAndUpdate(
+          scopeFilter(scope),
+          { $set: fields },
+          { new: true },
+        )
       }
     }
-    await bankDetails.save()
 
     res.json(bankDetails)
   } catch (err) {

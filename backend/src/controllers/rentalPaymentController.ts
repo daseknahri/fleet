@@ -188,7 +188,17 @@ export const create = async (req: Request, res: Response) => {
     // the 10,000 MAD threshold. An absent currency defaults to base,
     // as postRentalPayment does; a missing booking is left for
     // postRentalPayment to refuse (BOOKING_NOT_FOUND).
-    const createBooking = await Booking.findById(payload.booking).select('financialSnapshot').lean()
+    const createBooking = await Booking.findById(payload.booking).select('financialSnapshot createdAt').lean()
+    // Wave D B26 — payment date is bounded: future-dating counted as
+    // collected now (handover gate passed on money not yet received),
+    // and absurd backdating rewrote journal attribution. Future cap
+    // is now + 24h clock skew; backdate floor is booking creation
+    // minus a year (imported historical bookings stay recordable).
+    if (date.getTime() > Date.now() + 24 * 60 * 60 * 1000
+      || ((createBooking as { createdAt?: Date } | null)?.createdAt && date.getTime() < new Date((createBooking as { createdAt?: Date }).createdAt as Date).getTime() - 366 * 24 * 60 * 60 * 1000)) {
+      res.status(400).send('Invalid rental payment date: expected a date no more than 24 hours in the future and not long before the booking was created')
+      return
+    }
     const createBaseCurrency = String(createBooking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
     const payloadCurrency = typeof payload.currency === 'string' && payload.currency.trim()
       ? payload.currency.trim().toUpperCase()
@@ -1529,7 +1539,7 @@ export const update = async (req: Request, res: Response) => {
     const amount = payload.amount !== undefined ? Number(payload.amount) : undefined
     const reference = payload.reference !== undefined ? String(payload.reference).trim() : undefined
     const note = payload.note !== undefined ? String(payload.note).trim() : undefined
-    if ((date !== undefined && Number.isNaN(date.getTime()))
+    if ((date !== undefined && (Number.isNaN(date.getTime()) || date.getTime() > Date.now() + 24 * 60 * 60 * 1000))
       || (amount !== undefined && (!Number.isFinite(amount) || amount <= 0))
       || (payload.method !== undefined && !Object.values(bookcarsTypes.RentalPaymentMethod).includes(payload.method))
       || (payload.purpose !== undefined && !Object.values(bookcarsTypes.RentalPaymentPurpose).includes(payload.purpose))

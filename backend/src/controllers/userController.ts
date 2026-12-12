@@ -35,7 +35,8 @@ import { normalizeClientIdentityFields, applyClientIdentityFields, consentAtForT
 import { getClientBalances } from '../utils/contractReceivable'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
-import { findSupplierPurgeBlocker } from './supplierController'
+import { cascadeSupplierOwnedRows, findSupplierPurgeBlocker } from './supplierController'
+import ReportView from '../models/ReportView'
 import { isSeedSupplier } from '../utils/seedGuard'
 import { supportsTransactions } from '../utils/ledger'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
@@ -78,6 +79,10 @@ const pickUserFields = (body: Record<string, unknown>, fields: string[]): Record
 // user decision. The counter lives in Mongo (see the User model), so
 // it holds even when the IP limiter fails open, and it keys on the
 // account, so spraying from many IPs still caps at 5 guesses.
+// Wave D (auth P3-1) — bcrypt hash of a throwaway value, compared
+// against on the unknown/unflagged forced-change path for timing
+// parity. Not a credential for any account.
+const DUMMY_PASSWORD_HASH = `$2b$10$${'A'.repeat(53)}`
 const SIGNIN_MAX_FAILED_ATTEMPTS = 5
 const SIGNIN_LOCKOUT_MS = 15 * 60 * 1000
 
@@ -1939,8 +1944,18 @@ export const update = async (req: Request, res: Response) => {
         res.status(403).send('Staff accounts must be managed through agency membership management')
         return
       }
-      if (type) {
+      if (type && type !== user.type) {
+        // Wave D (auth P3-8) — a type change revokes live sessions,
+        // drops orphaned agency memberships, and never removes the
+        // last platform admin.
+        if (user.type === bookcarsTypes.UserType.Admin
+          && await User.countDocuments({ type: bookcarsTypes.UserType.Admin }) <= 1) {
+          res.status(409).send('LAST_ADMIN: The last platform admin cannot change type.')
+          return
+        }
         user.type = type as bookcarsTypes.UserType
+        user.tokenVersion = (user.tokenVersion ?? 0) + 1
+        await AgencyMembership.deleteMany({ user: user._id })
       }
     }
     await user.save()
@@ -2596,19 +2611,49 @@ export const changePasswordForced = async (req: Request, res: Response) => {
     const user = await User.findOne({ email })
     if (!user || !user.password || !(user as { mustChangePassword?: boolean }).mustChangePassword) {
       // Unknown user, social account, or an account that is not
-      // flagged: same generic 204, nothing leaks.
+      // flagged: same generic 204, nothing leaks. Wave D (auth
+      // P3-1) — run a dummy bcrypt compare so the flagged path is
+      // not distinguishable by timing.
+      await bcrypt.compare(currentPassword, DUMMY_PASSWORD_HASH)
+      res.sendStatus(204)
+      return
+    }
+    if (user.signInLockedUntil && new Date(user.signInLockedUntil).getTime() > Date.now()) {
+      await bcrypt.compare(currentPassword, DUMMY_PASSWORD_HASH)
       res.sendStatus(204)
       return
     }
 
     const passwordMatch = await bcrypt.compare(currentPassword, user.password)
     if (!passwordMatch) {
+      // Wave D (auth P3-1) — failures count against the same
+      // per-account lockout as sign-in.
+      try {
+        const updatedUser = await User.findOneAndUpdate(
+          { _id: user._id },
+          { $inc: { failedSignInAttempts: 1 } },
+          { returnDocument: 'after', projection: { failedSignInAttempts: 1 } },
+        ).lean()
+        const attempts = updatedUser?.failedSignInAttempts ?? (user.failedSignInAttempts || 0) + 1
+        if (attempts >= SIGNIN_MAX_FAILED_ATTEMPTS) {
+          await User.updateOne({ _id: user._id }, { $set: { signInLockedUntil: new Date(Date.now() + SIGNIN_LOCKOUT_MS) } })
+        }
+      } catch (counterErr) {
+        logger.error('[user.changePasswordForced] Failed to record failed attempt', counterErr)
+      }
+      res.sendStatus(204)
+      return
+    }
+    if (newPassword === currentPassword) {
+      // A forced change that keeps the one-time password is no change.
       res.sendStatus(204)
       return
     }
 
     const passwordHash = await authHelper.hashPassword(newPassword)
     user.password = passwordHash
+    user.failedSignInAttempts = 0
+    user.signInLockedUntil = undefined
     // H-007: a password change revokes every session issued so far.
     user.tokenVersion = (user.tokenVersion ?? 0) + 1
     // NEW-P1-01 — the forced change clears the flag, so the account
@@ -2957,6 +3002,19 @@ export const deleteUsers = async (req: Request, res: Response) => {
     // Staff/Supplier targets keep today's hard-delete path exactly.
     // A missing target keeps its per-shape behaviour (purge mode:
     // 400 PURGE_NOT_FOUND; legacy: skipped below, as today).
+    // Wave D (auth P3-8) — no self-delete, no last-admin delete.
+    if (sessionUserId && ids.some((id) => id.toString() === sessionUserId.toString())) {
+      res.status(409).send('SELF_DELETE: You cannot delete your own account.')
+      return
+    }
+    const adminTargets = await User.countDocuments({ _id: { $in: ids }, type: bookcarsTypes.UserType.Admin })
+    if (adminTargets > 0) {
+      const totalAdmins = await User.countDocuments({ type: bookcarsTypes.UserType.Admin })
+      if (totalAdmins - adminTargets < 1) {
+        res.status(409).send('LAST_ADMIN: The last platform admin cannot be deleted.')
+        return
+      }
+    }
     for (const id of ids) {
       const target = await User.findById(id)
       if (!target) {
@@ -3063,6 +3121,12 @@ export const deleteUsers = async (req: Request, res: Response) => {
         }
         for (const car of supplierCars) {
           collectStored(env.CDN_CARS, car.image)
+          for (const image of car.images || []) {
+            collectStored(env.CDN_CARS, image)
+          }
+          for (const doc of car.documents || []) {
+            collectStored(env.CDN_CAR_DOCUMENTS, doc.file)
+          }
         }
 
         const deleteUserDbRows = async (dbSession?: mongoose.ClientSession) => {
@@ -3078,9 +3142,19 @@ export const deleteUsers = async (req: Request, res: Response) => {
             await AdditionalDriver.deleteMany({ _id: { $in: supplierAdditionalDrivers } }, opts)
             await Booking.deleteMany({ supplier: id }, opts)
             await Car.deleteMany({ supplier: id }, opts)
+            // Wave D (R14 #11 + auth P3-8) — seasonal prices, bank
+            // details, return settings, report views and owned
+            // locations/countries cascade with the agency.
+            await cascadeSupplierOwnedRows(id.toString(), supplierCars, opts)
           }
           await NotificationCounter.deleteMany({ user: id }, opts)
           await Notification.deleteMany({ user: id }, opts)
+          // Wave D (auth P3-8) — credential/session/report rows of
+          // the deleted user never orphan.
+          await Token.deleteMany({ user: id }, opts)
+          await PushToken.deleteMany({ user: id }, opts)
+          await RevokedSession.deleteMany({ user: id }, opts)
+          await ReportView.deleteMany({ user: id }, opts)
         }
 
         const dbSession = await mongoose.startSession()
@@ -3141,7 +3215,11 @@ export const deleteUsers = async (req: Request, res: Response) => {
  */
 export const verifyRecaptcha = async (req: Request, res: Response) => {
   try {
-    const { token } = req.params as { token: string }
+    // Wave D (R14 #23) — token travels in the POST body, not the URL
+    // path (logs). The path form stays as a fallback until the
+    // frontends switch; the route is rate-limited either way.
+    const token = (typeof req.body?.token === 'string' && req.body.token)
+      || (req.params as { token: string }).token
     if (!token || token.length > 4096) {
       res.sendStatus(400)
       return
@@ -3227,15 +3305,20 @@ export const sendEmail = async (req: Request, res: Response) => {
       }
     }
 
+    // Wave D (R14 #15) — every caller-supplied interpolation is
+    // HTML-escaped before it lands in the site inbox (stored HTML).
+    const escapeHtml = (value: unknown) => String(value ?? '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: env.CONTACT_EMAIL,
       subject: isContactForm ? i18n.t('CONTACT_SUBJECT') : subject,
       html:
         `<p>
-              ${i18n.t('FROM')}: ${from}<br>
-              ${(isContactForm && `${i18n.t('SUBJECT')}: ${subject}<br>`) || ''}
-              ${(message && `${i18n.t('MESSAGE')}:<br>${message.replace(/(?:\r\n|\r|\n)/g, '<br>')}<br>`) || ''}
+              ${i18n.t('FROM')}: ${escapeHtml(from)}<br>
+              ${(isContactForm && `${i18n.t('SUBJECT')}: ${escapeHtml(subject)}<br>`) || ''}
+              ${(message && `${i18n.t('MESSAGE')}:<br>${escapeHtml(message).replace(/(?:\r\n|\r|\n)/g, '<br>')}<br>`) || ''}
          </p>`,
     }
     await mailHelper.sendMail(mailOptions)

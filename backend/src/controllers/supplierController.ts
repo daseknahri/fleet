@@ -35,6 +35,18 @@ import CashSession from '../models/CashSession'
 import { supportsTransactions } from '../utils/ledger'
 import { isSeedSupplier } from '../utils/seedGuard'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
+import CashMovement from '../models/CashMovement'
+import MaintenanceExpense from '../models/MaintenanceExpense'
+import MaintenanceSchedule from '../models/MaintenanceSchedule'
+import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
+import Agent from '../models/Agent'
+import Reminder from '../models/Reminder'
+import BankDetails from '../models/BankDetails'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
+import ReportView from '../models/ReportView'
+import Country from '../models/Country'
+import LocationValue from '../models/LocationValue'
+import ParkingSpot from '../models/ParkingSpot'
 
 /**
  * Validate Supplier by fullname.
@@ -228,7 +240,14 @@ export const update = async (req: Request, res: Response) => {
  * @returns {Promise<{ type: string, label: string } | null>}
  */
 export const findSupplierPurgeBlocker = async (supplierId: string): Promise<{ type: string, label: string } | null> => {
-  const [booking, payment, invoice, charge, quote, snapshot, inspection, settlement, openSession] = await Promise.all([
+  // Wave D (R14 #10 + auth P3-8) — coverage extended to every
+  // money/history row keyed by supplier: cash movements, ANY cash
+  // session (closed sessions are the Z-report history), maintenance
+  // expenses/schedules/work-orders, agents and reminders. Config
+  // rows (bank details, return settings, report views, owned
+  // locations/countries, seasonal prices) cascade instead — see
+  // cascadeSupplierOwnedRows below.
+  const [booking, payment, invoice, charge, quote, snapshot, inspection, settlement, session, movement, maintExpense, maintSchedule, maintWorkOrder, agent, reminder] = await Promise.all([
     Booking.findOne({ supplier: supplierId }).select('_id').lean(),
     RentalPayment.findOne({ supplier: supplierId }).select('_id').lean(),
     Invoice.findOne({ supplier: supplierId }).select('_id').lean(),
@@ -237,7 +256,13 @@ export const findSupplierPurgeBlocker = async (supplierId: string): Promise<{ ty
     ContractSnapshot.findOne({ supplier: supplierId }).select('_id').lean(),
     ContractInspection.findOne({ supplier: supplierId }).select('_id').lean(),
     AgentSettlement.findOne({ supplier: supplierId }).select('_id').lean(),
-    CashSession.findOne({ supplier: supplierId, status: bookcarsTypes.CashSessionStatus.Open }).select('_id').lean(),
+    CashSession.findOne({ supplier: supplierId }).select('_id').lean(),
+    CashMovement.findOne({ supplier: supplierId }).select('_id').lean(),
+    MaintenanceExpense.findOne({ supplier: supplierId }).select('_id').lean(),
+    MaintenanceSchedule.findOne({ supplier: supplierId }).select('_id').lean(),
+    MaintenanceWorkOrder.findOne({ supplier: supplierId }).select('_id').lean(),
+    Agent.findOne({ supplier: supplierId }).select('_id').lean(),
+    Reminder.findOne({ supplier: supplierId }).select('_id').lean(),
   ])
   const blockers: Array<[unknown, string, string]> = [
     [booking, 'BOOKING', 'bookings'],
@@ -248,10 +273,59 @@ export const findSupplierPurgeBlocker = async (supplierId: string): Promise<{ ty
     [snapshot, 'CONTRACT_SNAPSHOT', 'contract snapshots'],
     [inspection, 'CONTRACT_INSPECTION', 'contract inspections'],
     [settlement, 'AGENT_SETTLEMENT', 'agent settlements'],
-    [openSession, 'CASH_SESSION', 'open cash sessions'],
+    [session, 'CASH_SESSION', 'cash sessions'],
+    [movement, 'CASH_MOVEMENT', 'cash movements'],
+    [maintExpense, 'MAINTENANCE_EXPENSE', 'maintenance expenses'],
+    [maintSchedule, 'MAINTENANCE_SCHEDULE', 'maintenance schedules'],
+    [maintWorkOrder, 'MAINTENANCE_WORK_ORDER', 'maintenance work orders'],
+    [agent, 'AGENT', 'agents'],
+    [reminder, 'REMINDER', 'reminders'],
   ]
   const found = blockers.find(([row]) => !!row)
   return found ? { type: found[1], label: found[2] } : null
+}
+
+/**
+ * Wave D (auth P3-8 + R14 #11) — cascade the supplier-owned CONFIG
+ * rows that used to orphan on purge: bank details, return settings,
+ * report views, owned locations/countries (with their values and
+ * parking spots) and the cars' seasonal-price rows (the bulk-delete
+ * path missed those). Money/history rows are blockers above, never
+ * deleted here. Shared by deleteSupplier and userController
+ * deleteUsers so the two cascades cannot fork again.
+ */
+export const cascadeSupplierOwnedRows = async (
+  supplierId: string,
+  cars: Array<{ dateBasedPrices?: unknown[] }>,
+  opts: { session?: mongoose.ClientSession } = {},
+) => {
+  await BankDetails.deleteMany({ supplier: supplierId }, opts)
+  await AgencyReturnSettings.deleteMany({ supplier: supplierId }, opts)
+  await ReportView.deleteMany({ supplier: supplierId }, opts)
+  const locations = await Location.find({ supplier: supplierId }).select('_id values parkingSpots').lean()
+  const countries = await Country.find({ supplier: supplierId }).select('_id values').lean()
+  const parkingSpotIds = locations.flatMap((location) => location.parkingSpots || [])
+  const parkingSpots = parkingSpotIds.length
+    ? await ParkingSpot.find({ _id: { $in: parkingSpotIds } }).select('_id values').lean()
+    : []
+  const valueIds = [
+    ...locations.flatMap((location) => location.values || []),
+    ...countries.flatMap((country) => country.values || []),
+    ...parkingSpots.flatMap((spot) => spot.values || []),
+  ]
+  if (parkingSpotIds.length) {
+    await ParkingSpot.deleteMany({ _id: { $in: parkingSpotIds } }, opts)
+  }
+  if (valueIds.length) {
+    await LocationValue.deleteMany({ _id: { $in: valueIds as mongoose.Types.ObjectId[] } }, opts)
+  }
+  await Location.deleteMany({ supplier: supplierId }, opts)
+  await Country.deleteMany({ supplier: supplierId }, opts)
+  for (const car of cars) {
+    if (car.dateBasedPrices?.length) {
+      await DateBasedPrice.deleteMany({ _id: { $in: car.dateBasedPrices as mongoose.Types.ObjectId[] } }, opts)
+    }
+  }
 }
 
 /**
@@ -321,6 +395,13 @@ export const deleteSupplier = async (req: Request, res: Response) => {
       const cars = await Car.find({ supplier: id })
       for (const car of cars) {
         collectStored(env.CDN_CARS, car.image)
+        // Wave D (auth P3-8) — gallery + private car documents too.
+        for (const image of car.images || []) {
+          collectStored(env.CDN_CARS, image)
+        }
+        for (const doc of car.documents || []) {
+          collectStored(env.CDN_CAR_DOCUMENTS, doc.file)
+        }
       }
       const additionalDrivers = (
         await Booking
@@ -367,11 +448,7 @@ export const deleteSupplier = async (req: Request, res: Response) => {
         await AdditionalDriver.deleteMany({ _id: { $in: additionalDrivers } }, opts)
         await Booking.deleteMany({ supplier: id }, opts)
         await Car.deleteMany({ supplier: id }, opts)
-        for (const car of cars) {
-          if (car.dateBasedPrices?.length > 0) {
-            await DateBasedPrice.deleteMany({ _id: { $in: car.dateBasedPrices } }, opts)
-          }
-        }
+        await cascadeSupplierOwnedRows(id, cars, opts)
       }
 
       const dbSession = await mongoose.startSession()

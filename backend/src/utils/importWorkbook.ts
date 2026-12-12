@@ -456,6 +456,14 @@ export const parseImportWorkbook = async (buffer: Buffer, entity: ImportEntity):
       throw new ImportFileError(`Missing required column: ${col.name} (columns found: ${foundHeaders.join(', ') || '(none)'})`)
     }
   }
+  // Wave D (auth P3-9) — bound the scan before collecting: a crafted
+  // sparse workbook (rowCount in the millions, mostly empty) used to
+  // pressure CPU/memory long before the 1,000-row cap fired. The
+  // non-empty count and the raw row span are both capped up front,
+  // and the loop bails as soon as the data-row cap is exceeded.
+  if (sheet.actualRowCount > IMPORT_MAX_ROWS + 1 || sheet.rowCount > (IMPORT_MAX_ROWS + 1) * 20) {
+    throw new ImportFileError(`File exceeds the maximum of ${IMPORT_MAX_ROWS} data rows; nothing was processed`)
+  }
   const rows: ParsedRow[] = []
   for (let r = 2; r <= sheet.rowCount; r += 1) {
     const row = sheet.getRow(r)
@@ -479,6 +487,9 @@ export const parseImportWorkbook = async (buffer: Buffer, entity: ImportEntity):
     }
     if (!empty) {
       rows.push({ row: r, values })
+      if (rows.length > IMPORT_MAX_ROWS) {
+        throw new ImportFileError(`File exceeds the maximum of ${IMPORT_MAX_ROWS} data rows; nothing was processed`)
+      }
     }
   }
   if (rows.length > IMPORT_MAX_ROWS) {
@@ -931,6 +942,15 @@ const validateClients = async (
   const agencyClients = await User.find({ supplier: supplierId, type: bookcarsTypes.UserType.User })
     .select('email cinNumber').lean()
   const existingEmails = new Set(agencyClients.map((c) => String(c.email || '').trim().toLowerCase()).filter(Boolean))
+  // Wave D (auth P3-9) — email uniqueness is GLOBAL (partial-live
+  // unique index), so a cross-agency email passed the agency-scoped
+  // dry-run and failed at commit/rollback. Check the file's emails
+  // against every live account up front (no agency revealed).
+  const fileEmails = [...new Set(rows.map((row) => asText(row.values.email).toLowerCase()).filter(Boolean))]
+  const globalUsers = fileEmails.length
+    ? await User.find({ email: { $in: fileEmails }, deletedAt: null }).select('email').lean()
+    : []
+  const globalEmails = new Set(globalUsers.map((c) => String(c.email || '').trim().toLowerCase()).filter(Boolean))
   const existingCins = new Set(agencyClients.map((c) => String(c.cinNumber || '').trim().toLowerCase()).filter(Boolean))
 
   for (const row of rows) {
@@ -950,6 +970,8 @@ const validateClients = async (
     if (email) {
       if (existingEmails.has(emailKey)) {
         rowErrors.push({ row: row.row, field: 'email', message: `Client email already exists for this agency: "${email}"` })
+      } else if (globalEmails.has(emailKey)) {
+        rowErrors.push({ row: row.row, field: 'email', message: `Email is already registered: "${email}"` })
       } else if (seenEmails.has(emailKey)) {
         rowErrors.push({ row: row.row, field: 'email', message: `Duplicate email in file: "${email}" (first seen at row ${seenEmails.get(emailKey)})` })
       } else {

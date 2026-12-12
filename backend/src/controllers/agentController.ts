@@ -3,6 +3,7 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import Agent from '../models/Agent'
 import AgentSettlement from '../models/AgentSettlement'
+import Booking from '../models/Booking'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
@@ -210,6 +211,16 @@ export const remove = async (req: Request, res: Response) => {
     const agent = await Agent.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier').lean()
     if (!agent) { res.sendStatus(404); return }
     await logAdminResourceAccess(req, agent.supplier?.toString(), 'agent:remove')
+    // Wave D (auth P3-6) — an agent with settlements or bookings is
+    // history: deleting it orphaned both. Block, do not cascade.
+    const [settlement, booking] = await Promise.all([
+      AgentSettlement.findOne({ agent: agent._id }).select('_id').lean(),
+      Booking.findOne({ 'agent.agent': agent._id }).select('_id').lean(),
+    ])
+    if (settlement || booking) {
+      res.status(409).send(`AGENT_IN_USE: This agent has ${settlement ? 'settlements' : 'bookings'} and cannot be deleted. Deactivate it instead.`)
+      return
+    }
     const deleted = await Agent.deleteOne({ _id: agent._id })
     if (!deleted.deletedCount) { res.sendStatus(404); return }
     res.sendStatus(200)

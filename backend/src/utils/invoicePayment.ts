@@ -46,9 +46,13 @@ return sum
   // which broke the linking endpoint instead of reporting the state.
   // An invoice cannot be paid less than zero: clamp, and the status
   // reads `unpaid` (paidMinor <= 0) exactly as it did for a zero sum.
-  const paidMinorClamped = Math.max(0, paidMinor)
-  invoice.paidAmount = Number((paidMinorClamped / (10 ** exponent)).toFixed(exponent))
+  // Wave D (R14 #2) — paidAmount is capped at the invoice total: an
+  // overpaid invoice record (linked credits above the total) confused
+  // reconciliation even though no money moved wrongly. The status
+  // below still reads the uncapped sum, so overpaid still reads paid.
   const totalMinor = toMinorUnits(invoice.total, invoice.currency)
+  const paidMinorClamped = Math.min(Math.max(0, paidMinor), Math.max(0, totalMinor))
+  invoice.paidAmount = Number((paidMinorClamped / (10 ** exponent)).toFixed(exponent))
   invoice.paymentStatus = paidMinorClamped >= totalMinor ? 'paid' : paidMinorClamped > 0 ? 'partial' : 'unpaid'
   await invoice.save(session ? { session } : undefined)
   return invoice
@@ -94,9 +98,15 @@ export const linkPostedRentPaymentToInvoice = async (payment: {
   }
   if ((payment.currency || '').toUpperCase() !== (invoice.currency || '').toUpperCase()) {
     return null
-  }  // Above the approval threshold the manual link (with its approval
+  }
+  // Above the approval threshold the manual link (with its approval
   // gate) still owns the link - auto-link never bypasses it.
-  if (approvalRequiredFor(invoice.total)) {
+  // Wave D ADM-01 residual — the invoice total is in the invoice
+  // currency (a quote-converted invoice can be foreign): pass it so a
+  // EUR 9,500 invoice cannot auto-link under the 10,000 MAD gate.
+  // No stored FX rate on the invoice, so a foreign total fails
+  // closed (approvalRequiredFor converts to +Infinity).
+  if (approvalRequiredFor(invoice.total, invoice.currency)) {
     return null
   }
   const paymentId = payment._id.toString()

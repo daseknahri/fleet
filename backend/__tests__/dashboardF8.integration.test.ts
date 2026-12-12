@@ -355,7 +355,8 @@ describe('F8 / W5 A5 — queue subjects navigate; manual create uses a typed sub
 
   it('creating an approval for an existing charge returns its booking URL', async () => {
     const res = await post(tokenA, '/api/approvals', {
-      subject: String(charge._id), subjectType: 'contract-charge', amount: 5000, currency: env.BASE_CURRENCY,
+      // Wave D auth P3-14: manual amount capped at the subject amount (50)
+      subject: String(charge._id), subjectType: 'contract-charge', amount: 50, currency: env.BASE_CURRENCY,
     })
     expect(res.status).toBe(201)
     approvalIds.push(res.body._id)
@@ -364,7 +365,7 @@ describe('F8 / W5 A5 — queue subjects navigate; manual create uses a typed sub
 
   it('creating an approval for an existing invoice returns its invoice URL', async () => {
     const res = await post(tokenA, '/api/approvals', {
-      subject: String(invoice._id), subjectType: 'invoice', amount: 40000, currency: env.BASE_CURRENCY,
+      subject: String(invoice._id), subjectType: 'invoice', amount: 400, currency: env.BASE_CURRENCY,
     })
     expect(res.status).toBe(201)
     approvalIds.push(res.body._id)

@@ -392,6 +392,11 @@ export const calculateTotalPrice = (car: bookcarsTypes.Car, from: Date, to: Date
     }
   }
 
+  // Wave D B22 — per-day options are charged per wall day (ceil, the
+  // date-based basis), not per whole 24h block: a 23h rental used to
+  // pay 0 for insurance/additional driver, and a 25h rental paid one
+  // day of options for two wall days.
+  const optionDays = Math.max(totalDays, days(from, to))
   // add extra options
   if (options) {
     if (options.cancellation && car.cancellation > 0) {
@@ -401,16 +406,16 @@ export const calculateTotalPrice = (car: bookcarsTypes.Car, from: Date, to: Date
       totalPrice += car.amendments
     }
     if (options.theftProtection && car.theftProtection > 0) {
-      totalPrice += car.theftProtection * totalDays
+      totalPrice += car.theftProtection * optionDays
     }
     if (options.collisionDamageWaiver && car.collisionDamageWaiver > 0) {
-      totalPrice += car.collisionDamageWaiver * totalDays
+      totalPrice += car.collisionDamageWaiver * optionDays
     }
     if (options.fullInsurance && car.fullInsurance > 0) {
-      totalPrice += car.fullInsurance * totalDays
+      totalPrice += car.fullInsurance * optionDays
     }
     if (options.additionalDriver && car.additionalDriver > 0) {
-      totalPrice += car.additionalDriver * totalDays
+      totalPrice += car.additionalDriver * optionDays
     }
   }
 

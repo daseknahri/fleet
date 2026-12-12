@@ -208,8 +208,12 @@ export async function verifyGoogleToken(token: string, email: string): Promise<b
   }
 
   const emailMatches = payload.email?.toLowerCase() === email.toLowerCase()
+  // Wave D (auth P3-4) — account linking by email rests on the
+  // provider having verified that email; Google sends email_verified
+  // as boolean (occasionally stringified, like Apple above).
+  const isVerified = payload.email_verified === true || (payload.email_verified as unknown) === 'true'
 
-  return emailMatches
+  return emailMatches && isVerified
 }
 
 /**

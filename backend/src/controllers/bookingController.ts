@@ -40,7 +40,7 @@ import ContractInspection from '../models/ContractInspection'
 import * as bookingAmendmentController from './bookingAmendmentController'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
-import { defaultPaymentDueBy, getPendingWireRefundAmount, getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
+import { defaultPaymentDueBy, getPendingWireRefundAmount, getPurposeRemaining, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
 import { clampDeposit } from '../utils/depositDefaults'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
@@ -3351,6 +3351,15 @@ export const updateStatus = async (req: Request, res: Response) => {
           res.status(guard.status).send(guard.message)
           return
         }
+        // Wave D (R14 #5) — bulk cancel records refundDecision 'none'
+        // and executes no refund. A booking with posted money (e.g. a
+        // partially-paid Pending) must go through the cancel workflow
+        // so the refund is computed/executed/recorded; refuse the
+        // whole batch, nothing mutates.
+        if (guard.plan.rentPaid > 0 || guard.plan.depositPaid > 0) {
+          res.status(409).send(`BULK_CANCEL_PAID: Booking ${booking._id.toString()} has posted payments (rent ${guard.plan.rentPaid}, deposit ${guard.plan.depositPaid} ${guard.plan.currency}) and cannot be bulk-cancelled; cancel it through the cancel workflow so the refund is recorded.`)
+          return
+        }
         bulkCancelPlans.set(booking._id.toString(), guard.plan)
       }
     }
@@ -3487,7 +3496,13 @@ export const updateStatus = async (req: Request, res: Response) => {
 
     for (const [index, booking] of bookings.entries()) {
       if (previousStatuses[index] !== status) {
-        await notifyDriver(booking)
+        // Wave D (R14 #3) — notify is best-effort: a mail/push
+        // failure must not turn a saved bulk update into a 500.
+        try {
+          await notifyDriver(booking)
+        } catch (notifyErr) {
+          logger.error(`[booking.updateStatus] Driver notification failed for booking ${booking._id.toString()}; status stays saved`, notifyErr)
+        }
       }
     }
 
@@ -3865,6 +3880,11 @@ export const getBooking = async (req: Request, res: Response) => {
       // session keeps driverEmail (CheckoutStatus resend flow);
       // a guest token does not. Owner/supplier/admin unchanged.
       delete (booking as unknown as Record<string, unknown>).guestAccessTokenHash
+      // Wave D (auth P3-14) — the checkout sessionId is a bearer
+      // capability; supplier/staff/admin readers never need it.
+      if (isSupplier || isAdmin) {
+        delete (booking as unknown as Record<string, unknown>).sessionId
+      }
       if (!isOwner && !isSupplier && !isAdmin) {
         const view = booking as unknown as Record<string, any>
         delete view.sessionId
@@ -4747,7 +4767,9 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
       d2Applies,
       keptPerD2,
       byMethod: [...byMethod.entries()].map(([method, amount]) => ({ method, amount })),
-      approvalRequired: approvalRequiredFor(totalRefund),
+      // Wave D ADM-01 residual — pass the plan currency (foreign
+      // totals fail closed instead of comparing raw units to MAD).
+      approvalRequired: approvalRequiredFor(totalRefund, receivable.currency),
       approvalStatus,
       cashSessionOpen: !!cashSession,
       bankSessionOpen: !!bankSession,
@@ -4904,6 +4926,12 @@ async function guardTerminalCancel(
     let running = 0
     const prefixSums: number[] = []
     for (const payment of posted) {
+      // Wave D B25 — Charge credits are kept-deposit reclassifications,
+      // excluded from totalRefund; the partial prefix must walk the
+      // same legs or achievable amounts contradict the refundable total.
+      if (payment.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
+        continue
+      }
       running = round2(running + Number(payment.amount || 0))
       prefixSums.push(running)
       partialLegs.push(payment)
@@ -4937,10 +4965,12 @@ async function guardTerminalCancel(
   const gateAmount = refundDecision === 'partial'
     ? partialAmount
     : refundDecision === 'none'
-      ? Math.max(0, Number((rentPaid - (plan.keptPerD2 || 0)).toFixed(2)))
+      // Wave D B25 — `none` keeps the deposit too: the gate amount
+      // includes depositPaid, not only rent beyond the D2 allowance.
+      ? Math.max(0, Number((rentPaid - (plan.keptPerD2 || 0) + depositPaid).toFixed(2)))
       : plan.totalRefund
   const gateRequired = refundDecision === 'partial'
-    ? approvalRequiredFor(gateAmount)
+    ? approvalRequiredFor(gateAmount, plan.currency)
     : refundDecision === 'none'
       ? gateAmount > 0 && approvalRequiredFor(gateAmount, plan.currency)
       : plan.approvalRequired
@@ -5612,6 +5642,38 @@ export const markManualRefundDone = async (req: Request, res: Response) => {
       const overpaidReferences = Array.isArray(refundProviderReferences)
         ? refundProviderReferences.filter((ref): ref is string => typeof ref === 'string' && ref.trim().length > 0)
         : []
+      // Wave D B24 — marking done must net the books: post a Rent
+      // debit for whatever part of the disposition is not already
+      // recorded as a posted Rent debit, so the receivable stops
+      // reading overpaid and the invoice paidAmount follows. Method
+      // Other + source Adjustment: the money left outside the
+      // drawers (provider dashboard / credit), no session movement.
+      const existingRentDebits = await RentalPayment.find({
+        booking: booking._id,
+        $or: postedStatusOr,
+        direction: bookcarsTypes.RentalPaymentDirection.Debit,
+        purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, null] },
+      }).select('amount').lean()
+      const recordedDebit = existingRentDebits.reduce((sum, row) => sum + Number(row.amount || 0), 0)
+      const shortfall = Number((expectedOverpaid - recordedDebit).toFixed(2))
+      if (shortfall > 0) {
+        await postRentalPayment({
+          bookingId: booking._id,
+          supplierId: booking.supplier,
+          date: new Date(),
+          amount: shortfall,
+          currency: String(booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase(),
+          method: bookcarsTypes.RentalPaymentMethod.Other,
+          purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+          direction: bookcarsTypes.RentalPaymentDirection.Debit,
+          source: bookcarsTypes.RentalPaymentSource.Adjustment,
+          status: bookcarsTypes.RentalPaymentStatus.Posted,
+          idempotencyKey: `overpaid-refund-done-${booking._id.toString()}`,
+          actorId: scope.sessionUser._id,
+          note: `Overpaid disposition refund marked done (${overpaid.action})`,
+          reference: overpaidReferences[0],
+        })
+      }
       overpaid.refundStatus = 'refunded'
       overpaid.refundedAt = new Date()
       if (overpaidReferences.length > 0) {
@@ -6188,8 +6250,45 @@ export const confirmReservation = async (req: Request, res: Response) => {
       res.status(409).send('Only a booking that has not been handed over can be confirmed')
       return
     }
-    // Safe retry: already confirmed.
+    // Wave D B19 — deadline override is capped at pickup (a 10-year
+    // override defeated LIFE-08), and a re-confirm may move it.
+    const rawDueByEarly = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueBy
+    const rawDueInDaysEarly = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueInDays
+    const parseDeadlineOverride = (): { ok: true, value?: Date } | { ok: false } => {
+      const pickup = booking.from ? new Date(booking.from) : undefined
+      if (typeof rawDueByEarly === 'string' && rawDueByEarly.trim()) {
+        const parsed = new Date(rawDueByEarly.trim())
+        if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()
+          || (pickup && !Number.isNaN(pickup.getTime()) && parsed.getTime() > pickup.getTime())) {
+          return { ok: false }
+        }
+        return { ok: true, value: parsed }
+      }
+      if (typeof rawDueInDaysEarly === 'number') {
+        if (!Number.isFinite(rawDueInDaysEarly) || rawDueInDaysEarly < 0) {
+          return { ok: false }
+        }
+        const parsed = new Date(Date.now() + rawDueInDaysEarly * 24 * 60 * 60 * 1000)
+        if (pickup && !Number.isNaN(pickup.getTime()) && parsed.getTime() > pickup.getTime()) {
+          return { ok: false }
+        }
+        return { ok: true, value: parsed }
+      }
+      return { ok: true, value: undefined }
+    }
+    // Safe retry: already confirmed. An explicit deadline in the
+    // body still updates it (audited in the server log).
     if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Confirmed) {
+      const override = parseDeadlineOverride()
+      if (!override.ok) {
+        res.status(400).send('Invalid payment deadline: expected a future date no later than pickup')
+        return
+      }
+      if (override.value) {
+        booking.paymentDueBy = override.value
+        await booking.save()
+        logger.info(`[booking.confirmReservation] Payment deadline for booking ${booking._id.toString()} moved to ${override.value.toISOString()} by user ${scope.sessionUser._id.toString()}`)
+      }
       res.json(await populateBookingForDetail(booking._id))
       return
     }
@@ -6230,24 +6329,12 @@ export const confirmReservation = async (req: Request, res: Response) => {
     // change the 7 there (and the matching comment on the Booking
     // model) to change the default with one word; change the queue
     // consequence in autoReminders.
-    const rawDueBy = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueBy
-    const rawDueInDays = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueInDays
-    if (typeof rawDueBy === 'string' && rawDueBy.trim()) {
-      const parsedDueBy = new Date(rawDueBy.trim())
-      if (Number.isNaN(parsedDueBy.getTime()) || parsedDueBy.getTime() <= Date.now()) {
-        res.status(400).send('Invalid paymentDueBy: expected a future ISO date')
-        return
-      }
-      booking.paymentDueBy = parsedDueBy
-    } else if (typeof rawDueInDays === 'number') {
-      if (!Number.isFinite(rawDueInDays) || rawDueInDays < 0) {
-        res.status(400).send('Invalid paymentDueInDays: expected a number of days >= 0')
-        return
-      }
-      booking.paymentDueBy = new Date(Date.now() + rawDueInDays * 24 * 60 * 60 * 1000)
-    } else {
-      booking.paymentDueBy = defaultPaymentDueBy(booking.from)
+    const deadlineOverride = parseDeadlineOverride()
+    if (!deadlineOverride.ok) {
+      res.status(400).send('Invalid payment deadline: expected a future date no later than pickup')
+      return
     }
+    booking.paymentDueBy = deadlineOverride.value ?? defaultPaymentDueBy(booking.from)
     // R7-20 — clear the hold stamp on re-confirm (same pair ledger.ts
     // clears when a refresh confirms a hold): a stale stamp would
     // block the next legitimate refund.
