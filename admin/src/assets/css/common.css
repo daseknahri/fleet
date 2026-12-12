@@ -371,3 +371,24 @@ div.us-list .MuiButton-root,
     justify-content: flex-end;
   }
 }
+
+/* Wave D (round14 #6) — Suppliers/Locations create + row buttons to
+   the 44px bar (FE-01 pattern extended to those roots). */
+.suppliers .MuiButton-root,
+.suppliers .MuiIconButton-root,
+.locations .MuiButton-root,
+.locations .MuiIconButton-root {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+/* Wave D (round14 #7) — small TextFields/Selects on money pages to
+   44px: the button-only FE-01 rule left 32-40px inputs. Scoped to
+   the money surfaces; MUI small outlined input root is ~40px. */
+.agency-payments .MuiInputBase-root,
+.agency-cash .MuiInputBase-root,
+.approbations .MuiInputBase-root,
+.contract-operations .MuiInputBase-root,
+.booking .MuiInputBase-root {
+  min-height: 44px;
+}

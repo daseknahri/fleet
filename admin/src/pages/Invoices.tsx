@@ -20,6 +20,9 @@ import * as RentalPaymentService from '@/services/RentalPaymentService'
 import * as ApprovalService from '@/services/ApprovalService'
 import * as SupplierService from '@/services/SupplierService'
 import * as UserService from '@/services/UserService'
+import { useSearchParams } from 'react-router-dom'
+import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale, AGENCY_TIME_ZONE } from '@/utils/format'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
 import * as helper from '@/utils/helper'
 import { strings } from '@/lang/invoices'
 import { invoiceWhatsAppUrl } from '@/utils/whatsapp'
@@ -63,13 +66,7 @@ const agencyNameOf = (invoice: Invoice, fallback: string): string => {
   return fallback
 }
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
-const formatAmount = (amount: number | undefined, currency?: string) => (
-  `${new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0)} ${currency || 'MAD'}`
-)
+const formatAmount = (amount: number | undefined, currency?: string) => formatSharedAmount(amount, currency)
 // GA-PAR-23: number only (the WhatsApp template carries {currency} itself).
 const formatAmountValue = (amount: number | undefined) => (
   new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0)
@@ -90,7 +87,7 @@ const heldRentTitle = (invoice: bookcarsTypes.Invoice): string => {
         : payment.reason === 'noIssuedInvoice'
           ? strings.HELD_REASON_NO_ISSUED_INVOICE
           : strings.HELD_REASON_UNLINKED
-    return `${formatAmount(payment.amount, invoice.currency)} · ${payment.method} · ${payment.date ? new Date(payment.date).toLocaleDateString() : ''} · ${reason}`
+    return `${formatAmount(payment.amount, invoice.currency)} · ${payment.method} · ${payment.date ? formatAgencyDate(payment.date) : ''} · ${reason}`
   }).join('\n')
 }
 
@@ -157,9 +154,26 @@ const Invoices = () => {
   const [approvals, setApprovals] = useState<ApprovalService.Approval[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
-  const [keyword, setKeyword] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
-  const [paymentFilter, setPaymentFilter] = useState('')
+  // Wave D — search/filters/tab in the URL query (shareable, back
+  // button restores); defaults stay param-less.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const updateParams = (updates: Record<string, string | null>, replace = false) => {
+    const next = new URLSearchParams(searchParams)
+    Object.entries(updates).forEach(([key, value]) => {
+      if (value === null || value === '') {
+        next.delete(key)
+      } else {
+        next.set(key, value)
+      }
+    })
+    setSearchParams(next, { replace })
+  }
+  const keyword = searchParams.get('q') || ''
+  const setKeyword = (value: string) => updateParams({ q: value || null }, true)
+  const statusFilter = searchParams.get('status') || ''
+  const setStatusFilter = (value: string) => updateParams({ status: value || null })
+  const paymentFilter = searchParams.get('payment') || ''
+  const setPaymentFilter = (value: string) => updateParams({ payment: value || null })
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('')
@@ -173,7 +187,8 @@ const Invoices = () => {
   const [unlinkTarget, setUnlinkTarget] = useState<{ invoice: Invoice, payment: string } | null>(null)
   const [unlinkReason, setUnlinkReason] = useState('')
   // GA-PAR-05: Quotes tab (same page, no new route)
-  const [tab, setTab] = useState<'invoices' | 'quotes'>('invoices')
+  const tab: 'invoices' | 'quotes' = searchParams.get('tab') === 'quotes' ? 'quotes' : 'invoices'
+  const setTab = (value: 'invoices' | 'quotes') => updateParams({ tab: value === 'invoices' ? null : value })
   const [quotes, setQuotes] = useState<Quote[]>([])
   const [cars, setCars] = useState<bookcarsTypes.Car[]>([])
   const [drivers, setDrivers] = useState<bookcarsTypes.User[]>([])
@@ -357,7 +372,7 @@ const Invoices = () => {
   const deliveryLine = (invoice: Invoice): string => {
     const deliveries = invoice.deliveries || []
     if (deliveries.length === 0) return ''
-    return deliveries.map((d) => `${d.channel} ${new Date(d.at).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short' })}`).join(' · ')
+    return deliveries.map((d) => `${d.channel} ${new Date(d.at).toLocaleDateString(uiLocale(), { timeZone: AGENCY_TIME_ZONE, day: 'numeric', month: 'short' })}`).join(' · ')
   }
 
   // GA-PAR-23: opens the wa.me deep link in a new tab (no backend call).
@@ -492,7 +507,7 @@ const Invoices = () => {
             <Tab value="quotes" label={strings.TAB_QUOTES} />
           </Tabs>
 
-          {loadError && <Alert severity="error">{strings.ERROR}</Alert>}
+          {loadError && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load(currentUser || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.ERROR}</Alert>}
           {actionError && <Alert severity="error" sx={{ mb: 2 }}>{actionError}</Alert>}
           {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
 

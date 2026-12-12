@@ -64,6 +64,8 @@ import DatePicker from '@/components/DatePicker'
 import { Option } from '@/models/common'
 import { schema, FormFields } from '@/models/BookingForm'
 
+import { formatDateTime as formatAgencyDateTime } from '@/utils/format'
+
 import '@/assets/css/booking.css'
 
 // Create a separate component to avoid re-renders
@@ -808,7 +810,14 @@ const UpdateBooking = () => {
     : nextAction === 'complete' ? coStrings.COMPLETE
     : ''
   const scrollToContractOperations = () => {
-    document.getElementById('contract-operations')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    const target = document.getElementById('contract-operations')
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    // Round14 #8 — move keyboard/screen-reader focus with the scroll
+    // (tabIndex -1 makes the card programmatically focusable only).
+    if (target) {
+      target.setAttribute('tabindex', '-1')
+      target.focus({ preventScroll: true })
+    }
   }
 
   return (
@@ -831,7 +840,7 @@ const UpdateBooking = () => {
               deadline at a glance. */}
           {booking.paymentDueBy && (
             <p style={{ fontSize: 14, margin: '4px 0 0', fontWeight: new Date(booking.paymentDueBy).getTime() < Date.now() && (moneyRow?.outstanding ?? 0) > 0 ? 700 : 400 }}>
-              {`${strings.PAYMENT_DUE_BY} : ${new Date(booking.paymentDueBy).toLocaleString()}`}
+              {`${strings.PAYMENT_DUE_BY} : ${formatAgencyDateTime(booking.paymentDueBy)}`}
               {moneyRow && moneyRow.outstanding > 0 ? ` — ${strings.MONEY_REMAINING.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language))}` : ''}
               {new Date(booking.paymentDueBy).getTime() < Date.now() && (moneyRow?.outstanding ?? 0) > 0 ? ` (${strings.PAYMENT_OVERDUE_WORD})` : ''}
             </p>
@@ -894,14 +903,14 @@ const UpdateBooking = () => {
               {': '}
               <span>{booking.overlapException.reason}</span>
               {booking.overlapException.authorisedAt && (
-                <span>{` — ${new Date(booking.overlapException.authorisedAt).toLocaleString()}`}</span>
+                <span>{` — ${formatAgencyDateTime(booking.overlapException.authorisedAt)}`}</span>
               )}
             </div>
           )}
           {booking.onlineSignature?.signedAt && (
             <div className="signed-online-notice">
               <span>{strings.CLIENT_SIGNED_ONLINE}</span>
-              <span>{` — ${new Date(booking.onlineSignature.signedAt).toLocaleString()}`}</span>
+              <span>{` — ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</span>
             </div>
           )}
           {booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed && (
@@ -1525,7 +1534,7 @@ const UpdateBooking = () => {
               <div className="signing-panel">
                 <h3>{strings.SIGNING_TITLE}</h3>
                 {booking.onlineSignature?.signedAt ? (
-                  <p>{`${strings.SIGNING_SIGNED} — ${new Date(booking.onlineSignature.signedAt).toLocaleString()}`}</p>
+                  <p>{`${strings.SIGNING_SIGNED} — ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</p>
                 ) : (
                   <>
                     <p>{strings.SIGNING_UNSIGNED}</p>

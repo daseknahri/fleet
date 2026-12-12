@@ -10,6 +10,7 @@ import * as AgencyMembershipService from '@/services/AgencyMembershipService'
 import Layout from '@/components/Layout'
 import * as helper from '@/utils/helper'
 import * as UserService from '@/services/UserService'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { strings } from '@/lang/team'
 
 import '@/assets/css/team.css'
@@ -242,8 +243,27 @@ const Team = () => {
             )}
           </div>
 
-          {loadError && <Alert severity="error">{strings.LOAD_ERROR}</Alert>}
-          {networkError && <Alert severity="error">{strings.NETWORK_ERROR}</Alert>}
+          {(loadError || networkError) && (
+            <Alert
+              severity="error"
+              action={(
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    void loadAgencies()
+                    if (selectedAgencyId) {
+                      void loadMemberships(selectedAgencyId)
+                    }
+                  }}
+                >
+                  {feedbackStrings.RETRY}
+                </Button>
+              )}
+            >
+              {networkError ? strings.NETWORK_ERROR : strings.LOAD_ERROR}
+            </Alert>
+          )}
           {unauthorized && <Alert severity="warning">{strings.UNAUTHORIZED}</Alert>}
 
           {isAdmin && (

@@ -38,13 +38,19 @@ div.search .btn-filters {
     flex-direction: column;
   }
 
-  div.search div.col-1 {
-    padding: 5px;
-    margin-bottom: 5px;
+  /* Wave D — results first on phones: the results column (sort +
+     cars) renders before the map/date/filter column, whose extra
+     filters are already behind the collapsible Show-filters button.
+     Visual order only; DOM/tab order is unchanged. */
+  div.search div.col-2 {
+    order: 1;
+    padding: 1px;
   }
 
-  div.search div.col-2 {
-    padding: 1px;
+  div.search div.col-1 {
+    order: 2;
+    padding: 5px;
+    margin-bottom: 5px;
   }
 }
 

@@ -1,8 +1,12 @@
 import { useEffect } from 'react'
+import { useBlocker } from 'react-router-dom'
+import { strings as commonStrings } from '@/lang/common'
 
-// R15 (B4) — warn before leaving a dirty big form (browser back /
-// reload / tab close). SPA in-app navigation is not blocked: the
-// router has no blocker wired, and a half-block is worse than none.
+// R15 (B4) + Wave D — warn before leaving a dirty big form.
+// beforeunload covers reload / tab close / browser back out of the
+// SPA; useBlocker (data router) covers in-app SPA navigation and
+// back/forward within the app. Same-path changes (query-string
+// updates such as URL filters) are never blocked.
 const useDirtyFormWarning = (dirty: boolean) => {
   useEffect(() => {
     if (!dirty) {
@@ -16,6 +20,20 @@ const useDirtyFormWarning = (dirty: boolean) => {
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
   }, [dirty])
+
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname,
+  )
+
+  useEffect(() => {
+    if (blocker.state === 'blocked') {
+      if (window.confirm(commonStrings.UNSAVED_CHANGES)) {
+        blocker.proceed()
+      } else {
+        blocker.reset()
+      }
+    }
+  }, [blocker])
 }
 
 export default useDirtyFormWarning

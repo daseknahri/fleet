@@ -17,6 +17,7 @@ import { strings } from '@/lang/cash-journal'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 
 import '@/assets/css/cash-journal.css'
+import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, agencyDateInputBoundsMs } from '@/utils/format'
 
 interface JournalRow {
   id: string
@@ -35,14 +36,9 @@ interface JournalRow {
   rentalPayment?: string
 }
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
+const formatAmount = (amount: number) => formatSharedAmount(amount)
 
-const formatAmount = (amount: number) => `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(amount)} ${env.CURRENCY}`
-
-const formatDate = (date: Date) => new Intl.DateTimeFormat(uiLocale(), { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(date))
+const formatDate = (date: Date) => formatAgencyDate(date)
 
 const accountName = (account: bookcarsTypes.CashAccountType) => (account === bookcarsTypes.CashAccountType.Bank ? strings.BANK_ACCOUNT : strings.CASH)
 
@@ -265,8 +261,9 @@ const CashJournal = () => {
 
   const filtered = useMemo(() => {
     const query = keyword.trim().toLocaleLowerCase()
-    const start = from ? new Date(`${from}T00:00:00`).getTime() : undefined
-    const end = to ? new Date(`${to}T23:59:59.999`).getTime() : undefined
+    // Wave D (B10) — date-input bounds are agency calendar days.
+    const start = from ? agencyDateInputBoundsMs(from).start : undefined
+    const end = to ? agencyDateInputBoundsMs(to).end : undefined
     return rows.filter((row) => {
       const time = row.date.getTime()
       return (!query || row.searchText.includes(query))

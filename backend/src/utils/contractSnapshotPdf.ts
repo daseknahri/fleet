@@ -93,6 +93,9 @@ export interface ContractSnapshotPdfInput {
   inspections: ContractSnapshotPdfInspection[]
   charges: ContractSnapshotPdfCharge[]
   onlineSignature?: { signedAt: Date | string, contentHash?: string } | null
+  /** Wave D — client signature drawn/uploaded at handover (inspection
+   *  record), used when there is no online signature. */
+  handoverSignature?: { signedAt: Date | string } | null
   /** Stored online-signature PNG bytes (PAR-12); corrupt bytes degrade to text-only. */
   signatureImage?: Buffer | Uint8Array | null
   /** Agency stamp image bytes (PAR-14); only embedded when present and decodable. */
@@ -205,7 +208,9 @@ export const renderContractSnapshotPdf = async (input: ContractSnapshotPdfInput)
     // snapshots stay immutable once created.
     ...(input.onlineSignature?.signedAt
       ? ['', `Client signed online: ${new Date(input.onlineSignature.signedAt).toISOString()}`, `Signature SHA-256: ${input.onlineSignature.contentHash || ''}`]
-      : []),
+      : input.handoverSignature?.signedAt
+        ? ['', `Client signed at handover: ${new Date(input.handoverSignature.signedAt).toISOString()}`]
+        : []),
     '',
     input.stampRequested
       ? (stampEmbedded ? 'Stamp: included' : 'Stamp: not included (no stamp on file)')
@@ -223,9 +228,14 @@ export const renderContractSnapshotPdf = async (input: ContractSnapshotPdfInput)
   // caller logs the read failure), never to a failed snapshot.
   if (input.signatureImage && input.signatureImage.length > 0) {
     try {
-      const signatureImage = await pdf.embedPng(input.signatureImage)
+      let signatureImage
+      try {
+        signatureImage = await pdf.embedPng(input.signatureImage)
+      } catch {
+        signatureImage = await pdf.embedJpg(input.signatureImage)
+      }
       const scale = Math.min(200 / signatureImage.width, 64 / signatureImage.height, 1)
-      page.drawText('Client signature (signed online):', { x: 36, y: 108, size: 9, font, color: rgb(0.1, 0.1, 0.1) })
+      page.drawText(input.onlineSignature?.signedAt ? 'Client signature (signed online):' : 'Client signature (at handover):', { x: 36, y: 108, size: 9, font, color: rgb(0.1, 0.1, 0.1) })
       page.drawImage(signatureImage, {
         x: 36,
         y: 36,

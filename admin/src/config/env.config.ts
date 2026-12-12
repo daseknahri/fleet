@@ -25,7 +25,11 @@ const LANGUAGES = [
 ]
 
 const env = {
-  isMobile: window.innerWidth <= 960,
+  // Wave D (B13) — live getter: rotation/resize updates layout reads
+  // instead of freezing the boot-time width.
+  get isMobile() {
+    return window.innerWidth <= 960
+  },
   isSafari: /^((?!chrome|android).)*safari/i.test(navigator.userAgent),
 
   WEBSITE_NAME: String(import.meta.env.VITE_BC_WEBSITE_NAME || 'Gestion Auto'),

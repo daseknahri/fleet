@@ -67,6 +67,8 @@ import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryServi
 import HelpIcon from '@/components/HelpIcon'
 
 import * as UserService from '@/services/UserService'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
+import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale } from '@/utils/format'
 
 import * as helper from '@/utils/helper'
 
@@ -344,21 +346,12 @@ return strings.GENERAL_EXPENSE
 }
 
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
 
 
-const formatDate = (date: Date) => {
-  const locale = uiLocale()
-
-  return new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(date))
-}
+const formatDate = (date: Date) => formatAgencyDate(date)
 
 
-const formatAmount = (amount: number) => `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(amount)} ${env.CURRENCY}`
+const formatAmount = (amount: number) => formatSharedAmount(amount)
 
 
 // H-037: mirrors the backend's dueStatus derivation
@@ -1605,7 +1598,7 @@ return
         </div>
 
 
-        {loadError && <Alert severity="error" className="agency-maintenance__alert">{strings.LOAD_ERROR}</Alert>}
+        {loadError && <Alert severity="error" className="agency-maintenance__alert" action={<Button color="inherit" size="small" onClick={() => void onLoad(UserService.getCurrentUser() || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
 
 
         <div className="agency-maintenance__summary">

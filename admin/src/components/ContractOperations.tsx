@@ -5,10 +5,11 @@ import * as bookcarsTypes from ':bookcars-types'
 import strings from '@/lang/contract-operations'
 import * as ContractOperationService from '@/services/ContractOperationService'
 import { contractWhatsAppUrl } from '@/utils/whatsapp'
-import * as UserService from '@/services/UserService'
 import HelpIcon from '@/components/HelpIcon'
 import * as helper from '@/utils/helper'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
+import SignaturePad from '@/components/SignaturePad'
+import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate } from '@/utils/format'
 
 interface Props {
   bookingId: string
@@ -74,14 +75,9 @@ const omissionLabel = (reason: string) => {
   return strings.REASON_MISSING_RATE
 }
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
+const formatDateTime = (date: Date | string) => formatAgencyDateTime(date)
 
-const formatDateTime = (date: Date | string) => new Intl.DateTimeFormat(uiLocale(), { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(date))
-
-const formatDate = (date: Date | string) => new Intl.DateTimeFormat(uiLocale(), { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(date))
+const formatDate = (date: Date | string) => formatAgencyDate(date)
 
 const chargeTypeLabel = (type: bookcarsTypes.ContractChargeType) => {
   if (type === bookcarsTypes.ContractChargeType.Fee) return strings.CHARGE_FEE
@@ -129,6 +125,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   const [busy, setBusy] = useState(false)
   const [photoFiles, setPhotoFiles] = useState<string[]>([])
   const [signatureFile, setSignatureFile] = useState('')
+  const [showSignaturePad, setShowSignaturePad] = useState(false)
+  const [signatureThumbs, setSignatureThumbs] = useState<Record<string, string>>({})
   const [checklist, setChecklist] = useState<bookcarsTypes.InspectionChecklist>({})
   const [slotPhotos, setSlotPhotos] = useState<Partial<Record<bookcarsTypes.InspectionPhotoSlot, string>>>({})
   const pendingSlot = useRef<bookcarsTypes.InspectionPhotoSlot | null>(null)
@@ -193,6 +191,32 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     reload()
   }, [reload, lifecycle])
 
+  // Wave D — show the stored inspection signature inline on the
+  // booking detail (blob URL through the authenticated file route);
+  // a failed fetch just leaves the open-file button.
+  useEffect(() => {
+    let cancelled = false
+    const files = inspections.map((x) => x.signatureFile).filter((f): f is string => !!f && !/\.pdf$/i.test(f))
+    files.forEach((file) => {
+      if (signatureThumbs[file]) {
+        return
+      }
+      ContractOperationService.fetchFileUrl(bookingId, file, supplierId)
+        .then((url) => {
+          if (!cancelled) {
+            setSignatureThumbs((current) => (current[file] ? current : { ...current, [file]: url }))
+          }
+        })
+        .catch(() => undefined)
+    })
+    return () => {
+      cancelled = true
+    }
+    // signatureThumbs intentionally not a dependency: it is the cache
+    // being filled, and re-running on fill would refetch every file.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inspections, bookingId, supplierId])
+
   const openBlob = async (loader: () => Promise<string>) => {
     try {
       const url = await loader()
@@ -205,7 +229,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
 
   const openPhoto = (filename: string) => openBlob(() => ContractOperationService.fetchFileUrl(bookingId, filename, supplierId))
 
-  const upload = async (file: File, kind: 'photo' | 'signature') => {
+  const upload = async (file: File, kind: 'photo' | 'signature'): Promise<boolean> => {
     setBusy(true)
     setError('')
     try {
@@ -219,8 +243,10 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       } else {
         setPhotoFiles((current) => [...current, uploaded.filename])
       }
+      return true
     } catch (err) {
       setError(helper.getErrorMessage(err, strings.ERROR))
+      return false
     } finally {
       setBusy(false)
     }
@@ -286,6 +312,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       setSlotPhotos({})
       setChecklist({})
       setSignatureFile('')
+      setShowSignaturePad(false)
       await reload()
     } catch (err) {
       setError(helper.getErrorMessage(err, strings.ERROR))
@@ -531,7 +558,12 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
                       <Button key={file} size="small" title={file} onClick={() => openPhoto(file)}>{`${strings.PHOTO} — ${formatDateTime(x.occurredAt)}`}</Button>
                     ))}
                     {x.signatureFile && (
-                      <Button size="small" onClick={() => openPhoto(x.signatureFile!)}>{`${strings.SIGNATURE}: ${x.signatureFile}`}</Button>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        {signatureThumbs[x.signatureFile] && (
+                          <img src={signatureThumbs[x.signatureFile]} alt={strings.SIGNATURE} style={{ maxHeight: 56, maxWidth: 180, border: '1px solid #ccc', borderRadius: 4, background: '#fff' }} />
+                        )}
+                        <Button size="small" onClick={() => openPhoto(x.signatureFile!)}>{strings.SIGNATURE}</Button>
+                      </span>
                     )}
                   </div>
                 )}
@@ -593,7 +625,20 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
               <input ref={signatureInput} hidden type="file" accept="image/*,.pdf" onChange={(e) => onPick(e, 'signature')} />
               <Button disabled={busy} variant="outlined" onClick={() => photoInput.current?.click()}>{strings.UPLOAD_PHOTO}</Button>
               <Button disabled={busy} variant="outlined" onClick={() => signatureInput.current?.click()}>{strings.UPLOAD_SIGNATURE}</Button>
+              <Button disabled={busy} variant="outlined" aria-expanded={showSignaturePad} onClick={() => setShowSignaturePad((current) => !current)}>{strings.DRAW_SIGNATURE}</Button>
             </div>
+            {showSignaturePad && (
+              <SignaturePad
+                disabled={busy}
+                onCancel={() => setShowSignaturePad(false)}
+                onSave={async (file) => {
+                  if (await upload(file, 'signature')) {
+                    setShowSignaturePad(false)
+                    setSuccess(strings.SIGNATURE_SAVED)
+                  }
+                }}
+              />
+            )}
             <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <Typography variant="caption">{strings.ATTACHMENTS}</Typography>
               {!photoFiles.length && !signatureFile && <Typography variant="caption" color="text.secondary">{strings.NO_FILES}</Typography>}

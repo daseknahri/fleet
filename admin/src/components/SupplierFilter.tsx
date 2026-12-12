@@ -12,16 +12,19 @@ interface SupplierFilterProps {
   collapse?: boolean
   className?: string
   onChange?: (value: string[]) => void
+  // Wave D — suppliers checked on first render (URL-restored filter).
+  initialSuppliers?: string[]
 }
 
 const SupplierFilter = ({
   suppliers: __suppliers,
   collapse,
   className,
-  onChange
+  onChange,
+  initialSuppliers
 }: SupplierFilterProps) => {
   const [suppliers, setSuppliers] = useState<bookcarsTypes.User[]>([])
-  const [checkedSuppliers, setCheckedSuppliers] = useState<string[]>([])
+  const [checkedSuppliers, setCheckedSuppliers] = useState<string[]>(initialSuppliers ? [...initialSuppliers] : [])
   const [allChecked, setAllChecked] = useState(false)
   const refs = useRef<(HTMLInputElement | null)[]>([])
 
@@ -127,6 +130,7 @@ const SupplierFilter = ({
                   data-id={supplier._id}
                   className="supplier-checkbox"
                   aria-label={supplier.fullName}
+                  defaultChecked={initialSuppliers?.includes(supplier._id || '')}
                   onChange={handleCheckSupplierChange}
                 />
                 <span

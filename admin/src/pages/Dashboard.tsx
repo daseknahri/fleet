@@ -43,6 +43,7 @@ import * as SupplierService from '@/services/SupplierService'
 import * as UserService from '@/services/UserService'
 import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
+import { formatAmount as formatSharedAmount, uiLocale, AGENCY_TIME_ZONE, agencyDayStartMs, agencyDayEndMs, agencyDateParts, agencyDateInputBoundsMs } from '@/utils/format'
 import { strings } from '@/lang/dashboard'
 import HelpIcon from '@/components/HelpIcon'
 
@@ -109,21 +110,19 @@ interface CashBlock {
 
 const emptyListBlock = <T, >(): ListBlock<T> => ({ status: 'loading', data: [], partial: false })
 
-const startOfDay = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x }
-const endOfDay = (d: Date) => { const x = new Date(d); x.setHours(23, 59, 59, 999); return x }
-const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x }
-
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'ar' ? 'ar-MA' : language === 'fr' ? 'fr-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
+// Wave D (B10) — agency (Africa/Casablanca) day bounds, not the
+// browser's, so "today"/period buckets match the agency day when
+// the owner is travelling.
+const startOfDay = (d: Date) => new Date(agencyDayStartMs(d))
+const endOfDay = (d: Date) => new Date(agencyDayEndMs(d))
+const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 24 * 60 * 60 * 1000)
 
 const formatDate = (value: Date | string) => new Intl.DateTimeFormat(uiLocale(), {
-  day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+  timeZone: AGENCY_TIME_ZONE, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
 }).format(new Date(value))
 
 const formatDay = (value: Date | string) => new Intl.DateTimeFormat(uiLocale(), {
-  day: '2-digit', month: 'short', year: 'numeric',
+  timeZone: AGENCY_TIME_ZONE, day: '2-digit', month: 'short', year: 'numeric',
 }).format(new Date(value))
 
 // F-06 — a return-before-from booking (an early return moved `to` before
@@ -134,7 +133,7 @@ const formatRange = (from: Date | string, to: Date | string) => {
   return `${formatDay(start)} → ${formatDay(end)}`
 }
 
-const formatAmount = (amount: number) => `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(amount)} ${env.CURRENCY}`
+const formatAmount = (amount: number) => formatSharedAmount(amount)
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 
@@ -174,17 +173,19 @@ const periodRangeFor = (kind: PeriodKind, customFrom: string, customTo: string):
     case 'all': return null
     case 'today': return { start: startOfDay(now).getTime(), end: endOfDay(now).getTime() }
     case 'month': {
-      const first = new Date(now.getFullYear(), now.getMonth(), 1)
-      const last = new Date(now.getFullYear(), now.getMonth() + 1, 0)
-      return { start: startOfDay(first).getTime(), end: endOfDay(last).getTime() }
+      const { year, month } = agencyDateParts(now)
+      const pad = (n: number) => String(n).padStart(2, '0')
+      const first = agencyDateInputBoundsMs(`${year}-${pad(month + 1)}-01`)
+      const nextMonth = agencyDateInputBoundsMs(`${month === 11 ? year + 1 : year}-${pad(month === 11 ? 1 : month + 2)}-01`)
+      return { start: first.start, end: nextMonth.start - 1 }
     }
     case '7': return { start: startOfDay(addDays(now, -6)).getTime(), end: endOfDay(now).getTime() }
     case '14': return { start: startOfDay(addDays(now, -13)).getTime(), end: endOfDay(now).getTime() }
     case '28': return { start: startOfDay(addDays(now, -27)).getTime(), end: endOfDay(now).getTime() }
     case 'custom': {
       if (!customFrom || !customTo) return null
-      const start = startOfDay(new Date(`${customFrom}T00:00:00`)).getTime()
-      const end = endOfDay(new Date(`${customTo}T00:00:00`)).getTime()
+      const start = agencyDateInputBoundsMs(customFrom).start
+      const end = agencyDateInputBoundsMs(customTo).end
       if (Number.isNaN(start) || Number.isNaN(end) || start > end) return null
       return { start, end }
     }

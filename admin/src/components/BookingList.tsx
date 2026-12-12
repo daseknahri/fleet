@@ -43,6 +43,8 @@ import * as BookingService from '@/services/BookingService'
 import StatusList from './StatusList'
 import BookingStatus from './BookingStatus'
 
+import { formatDateTime as formatAgencyDateTime } from '@/utils/format'
+
 import '@/assets/css/booking-list.css'
 
 interface BookingListProps {
@@ -288,7 +290,7 @@ const BookingList = ({
               </Tooltip>
             )}
             {row.onlineSignature?.signedAt && (
-              <Tooltip title={`${strings.SIGNED_ONLINE}: ${new Date(row.onlineSignature.signedAt).toLocaleString()}`}>
+              <Tooltip title={`${strings.SIGNED_ONLINE}: ${formatAgencyDateTime(row.onlineSignature.signedAt)}`}>
                 <Chip size="small" color="success" label={strings.SIGNED_ONLINE} style={{ marginInlineStart: 6 }} />
               </Tooltip>
             )}
@@ -698,7 +700,7 @@ const BookingList = ({
                   {booking.onlineSignature?.signedAt && (
                     <div className="booking-detail" style={{ height: bookingDetailHeight }}>
                       <span className="booking-detail-title">{strings.SIGNED_ONLINE}</span>
-                      <div className="booking-detail-value">{new Date(booking.onlineSignature.signedAt).toLocaleString()}</div>
+                      <div className="booking-detail-value">{formatAgencyDateTime(booking.onlineSignature.signedAt)}</div>
                     </div>
                   )}
                   <div className="booking-detail" style={{ height: bookingDetailHeight }}>

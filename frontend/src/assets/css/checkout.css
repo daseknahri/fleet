@@ -324,17 +324,24 @@ div.checkout .btn-cancel {
     min-width: 0;
   }
 
+  /* Wave D (round14 #9) — long ar/de due-now/due-at-pickup totals
+     wrap inside the info column instead of overflowing at 390px;
+     the button keeps its size (flex-shrink: 0 below). */
   .checkout-sticky-bar-total {
     font-size: 17px;
     font-weight: 700;
     color: #1a1a1a;
-    white-space: nowrap;
+    overflow-wrap: break-word;
   }
 
   .checkout-sticky-bar-deposit {
     font-size: 13px;
     color: rgb(0 0 0 / 55%);
-    white-space: nowrap;
+    overflow-wrap: break-word;
+  }
+
+  .checkout-sticky-bar .btn-checkout {
+    min-height: 44px;
   }
 
   .checkout-sticky-bar .btn-checkout {

@@ -15,19 +15,12 @@ import * as helper from '@/utils/helper'
 import { strings } from '@/lang/agents'
 
 import '@/assets/css/agents.css'
+import { formatAmount as formatSharedAmount, formatDateTime as formatAgencyDateTime } from '@/utils/format'
 
 type Agent = bookcarsTypes.Agent
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
-const formatAmount = (amount: number | undefined) => (
-  `${new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0)} MAD`
-)
-const formatDate = (value?: Date | string) => (
-  value ? new Intl.DateTimeFormat(uiLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—'
-)
+const formatAmount = (amount: number | undefined) => formatSharedAmount(amount, 'MAD')
+const formatDate = (value?: Date | string) => formatAgencyDateTime(value)
 
 const typeLabel = (type: bookcarsTypes.AgentType) => (
   type === bookcarsTypes.AgentType.Riad ? strings.TYPE_RIAD

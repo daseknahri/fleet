@@ -3,9 +3,9 @@ import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextF
 import * as bookcarsTypes from ':bookcars-types'
 import * as RentalPaymentService from '@/services/RentalPaymentService'
 import * as UserService from '@/services/UserService'
-import env from '@/config/env.config'
 import { strings } from '@/lang/payments'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
+import { formatAmount as formatSharedAmount } from '@/utils/format'
 
 interface Props {
   open: boolean
@@ -17,11 +17,7 @@ interface Props {
   onRecorded: (message: string) => void
 }
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
-const formatAmount = (amount: number) => `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(amount)} ${env.CURRENCY}`
+const formatAmount = (amount: number) => formatSharedAmount(amount)
 
 // R15 — record a payment against ONE booking (booking detail state
 // strip). Same mechanics as the Payments dialog: stable idempotency

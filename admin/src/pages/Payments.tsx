@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Alert, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   IconButton, Menu, MenuItem, TextField, Typography,
@@ -20,11 +20,11 @@ import * as SupplierService from '@/services/SupplierService'
 import * as RentalPaymentService from '@/services/RentalPaymentService'
 import * as UserService from '@/services/UserService'
 import * as helper from '@/utils/helper'
-import env from '@/config/env.config'
 import { strings } from '@/lang/payments'
 import { strings as commonStrings } from '@/lang/common'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
+import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate } from '@/utils/format'
 
 import '@/assets/css/payments.css'
 
@@ -90,14 +90,10 @@ const holdReasonLabel = (reason?: string) => {
   return ''
 }
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
+// Wave D (B9/B10) — shared 2dp money + Casablanca-pinned dates.
+const formatDate = (date: Date) => formatAgencyDate(date)
 
-const formatDate = (date: Date) => new Intl.DateTimeFormat(uiLocale(), { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(date))
-
-const formatAmount = (amount: number) => `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(amount)}\u00A0${env.CURRENCY}`
+const formatAmount = (amount: number) => formatSharedAmount(amount)
 
 // GH-02 — the extended receivable row: a local extension of the
 // shared OverdueReceivableRow until the shared type gains these
@@ -140,13 +136,30 @@ const Payments = () => {
   const [serverOverdue, setServerOverdue] = useState<bookcarsTypes.OverdueReceivableResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
-  const [keyword, setKeyword] = useState('')
+  // Wave D — tab/filter/search/page in the URL query (shareable,
+  // back button restores). Defaults stay param-less.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const updateParams = (updates: Record<string, string | null>, replace = false) => {
+    const next = new URLSearchParams(searchParams)
+    Object.entries(updates).forEach(([key, value]) => {
+      if (value === null || value === '') {
+        next.delete(key)
+      } else {
+        next.set(key, value)
+      }
+    })
+    setSearchParams(next, { replace })
+  }
+  const keyword = searchParams.get('q') || ''
+  const setKeyword = (value: string) => updateParams({ q: value || null }, true)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState(false)
   const [form, setForm] = useState<PaymentForm>(emptyForm)
-  // F6 / W3 X-1 — server pagination state for the payments table.
-  const [page, setPage] = useState(1)
+  // F6 / W3 X-1 — server pagination for the payments table; the page
+  // lives in ?page= (1-based, param-less = page 1).
+  const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1)
+  const loadedPageRef = useRef(0)
   const [paymentsTotal, setPaymentsTotal] = useState(0)
   // F6 / W3 P-8 — the Pending entry being edited (null = new entry).
   const [editingPayment, setEditingPayment] = useState<bookcarsTypes.RentalPayment | null>(null)
@@ -177,19 +190,23 @@ const Payments = () => {
   // the pending refunds ('refunds').
   type PaymentsTab = 'payments' | 'receivables' | 'refunds'
   type ReceivablesFilter = 'all' | 'overdue-due-soon' | 'overdue' | 'due-soon' | 'confirmed-unpaid' | 'paid-unconfirmed' | 'holds-expiring' | 'paid-in-full' | 'age-current' | 'age-1-7' | 'age-8-30' | 'age-30-plus'
-  const [activeTab, setActiveTab] = useState<PaymentsTab>('receivables')
-  const [receivablesFilter, setReceivablesFilter] = useState<ReceivablesFilter>('overdue-due-soon')
+  const tabParam = searchParams.get('tab')
+  const activeTab: PaymentsTab = tabParam === 'payments' || tabParam === 'refunds' ? tabParam : 'receivables'
+  const setActiveTab = (tab: PaymentsTab) => updateParams({ tab: tab === 'receivables' ? null : tab })
+  const filterParam = searchParams.get('filter') || 'overdue-due-soon'
+  const receivablesFilter: ReceivablesFilter = ([
+    'all', 'overdue-due-soon', 'overdue', 'due-soon', 'confirmed-unpaid', 'paid-unconfirmed',
+    'holds-expiring', 'paid-in-full', 'age-current', 'age-1-7', 'age-8-30', 'age-30-plus',
+  ] as string[]).includes(filterParam) ? filterParam as ReceivablesFilter : 'overdue-due-soon'
+  const setReceivablesFilter = (filter: ReceivablesFilter) => updateParams({ filter: filter === 'overdue-due-soon' ? null : filter })
   // R2-B03 - GH-04 links land here with ?clientId=<userId> (User list
   // balance, client-detail balance + oldest-due). The id is read once
   // on mount (same URLSearchParams convention as UpdateBooking's ?b=)
   // and kept in state so the chip can clear it without a reload. An
   // invalid id clears to undefined (show all) rather than breaking
   // the page - the endpoint would 400 it otherwise.
-  const [clientIdFilter, setClientIdFilter] = useState<string | undefined>(() => {
-    const params = new URLSearchParams(window.location.search)
-    const id = params.get('clientId')
-    return id && /^[0-9a-fA-F]{24}$/.test(id) ? id : undefined
-  })
+  const clientIdParam = searchParams.get('clientId')
+  const clientIdFilter = clientIdParam && /^[0-9a-fA-F]{24}$/.test(clientIdParam) ? clientIdParam : undefined
   const [pendingRefunds, setPendingRefunds] = useState<RentalPaymentService.PendingRefundsResponse | null>(null)
   const [confirmingId, setConfirmingId] = useState('')
   const [noShowId, setNoShowId] = useState('')
@@ -240,7 +257,7 @@ const Payments = () => {
         : [user._id || '']
       const [bookingResult, paymentPage] = await Promise.all([
         BookingService.getBookings({ suppliers: supplierIds, statuses: Object.values(bookcarsTypes.BookingStatus) }, 1, 1000),
-        RentalPaymentService.list({ page: 1, size: PAGE_SIZE }),
+        RentalPaymentService.list({ page: Math.max(1, Number.parseInt(new URLSearchParams(window.location.search).get('page') || '1', 10) || 1), size: PAGE_SIZE }),
       ])
       setBookings(bookingResult?.[0]?.resultData || [])
       // F6 / W3 X-1 — the table is server-paginated; the service returns
@@ -253,7 +270,7 @@ const Payments = () => {
         setPayments(paymentPage.rows)
         setPaymentsTotal(paymentPage.total)
       }
-      setPage(1)
+      loadedPageRef.current = Math.max(1, Number.parseInt(new URLSearchParams(window.location.search).get('page') || '1', 10) || 1)
       // GA-PAR-17 — collections KPI (dictionary v2026-11-15.1). A failure
       // degrades this card only, never the page.
       await refreshCollections()
@@ -378,8 +395,7 @@ const Payments = () => {
     return name || `...${id.slice(-6)}`
   }
   const clearClientFilter = () => {
-    setClientIdFilter(undefined)
-    window.history.replaceState(null, '', '/payments')
+    updateParams({ clientId: null }, true)
   }
 
   // The OVERDUE card sums only the rows whose due date has passed;
@@ -645,28 +661,50 @@ const Payments = () => {
     }
   }
 
-  // F6 / W3 X-1 — the pager fetches the requested page from the server.
-  const goToPage = async (nextPage: number) => {
+  // F6 / W3 X-1 — the pager fetches the requested page from the
+  // server. Wave D: the page is the ?page= param, so pager clicks
+  // and back/forward both drive the same fetch effect.
+  const goToPage = (nextPage: number) => {
     if (nextPage < 1 || nextPage === page) {
       return
     }
-    setLoading(true)
-    try {
-      const res = await RentalPaymentService.list({ page: nextPage, size: PAGE_SIZE })
-      if (Array.isArray(res)) {
-        setPayments(res)
-        setPaymentsTotal(res.length)
-      } else {
-        setPayments(res.rows)
-        setPaymentsTotal(res.total)
-      }
-      setPage(nextPage)
-    } catch (error) {
-      helper.error(error)
-    } finally {
-      setLoading(false)
-    }
+    updateParams({ page: nextPage > 1 ? String(nextPage) : null })
   }
+
+  useEffect(() => {
+    if (loadedPageRef.current === 0 || loadedPageRef.current === page) {
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    RentalPaymentService.list({ page, size: PAGE_SIZE })
+      .then((res) => {
+        if (cancelled) {
+          return
+        }
+        if (Array.isArray(res)) {
+          setPayments(res)
+          setPaymentsTotal(res.length)
+        } else {
+          setPayments(res.rows)
+          setPaymentsTotal(res.total)
+        }
+        loadedPageRef.current = page
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          helper.error(error)
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [page])
 
   const handleReverse = async (payment: bookcarsTypes.RentalPayment) => {
     if (!payment._id || !globalThis.window.confirm(strings.REVERSE_CONFIRM)) {

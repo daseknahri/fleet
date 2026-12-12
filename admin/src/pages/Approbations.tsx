@@ -1,5 +1,6 @@
 import React, { useCallback, useId, useState } from 'react'
 import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, FormControl, InputLabel, Link, MenuItem, Select, TextField, Typography } from '@mui/material'
+import { useSearchParams } from 'react-router-dom'
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded'
 import Layout from '@/components/Layout'
 import * as ApprovalService from '@/services/ApprovalService'
@@ -11,23 +12,17 @@ import { strings } from '@/lang/approvals'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import env from '@/config/env.config'
+import { formatAmount as formatSharedAmount, formatDateTime as formatAgencyDateTime } from '@/utils/format'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 
 import '@/assets/css/dashboard.css'
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
-
-const formatDateTime = (date?: string) => (date
-  ? new Intl.DateTimeFormat(uiLocale(), { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(date))
-  : '—')
+const formatDateTime = (date?: string) => formatAgencyDateTime(date)
 
 const formatAmount = (approval: ApprovalService.Approval) => (approval.amount === undefined
   ? '—'
-  : `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(approval.amount)} ${approval.currency || env.CURRENCY}`)
+  : formatSharedAmount(approval.amount, approval.currency || env.CURRENCY))
 
 const statusLabel = (status: bookcarsTypes.ApprovalDecision) => (status === bookcarsTypes.ApprovalDecision.Approved
   ? strings.APPROVED
@@ -80,14 +75,32 @@ const Approbations = () => {
   const [suppliers, setSuppliers] = useState<bookcarsTypes.User[]>([])
   const [supplierNames, setSupplierNames] = useState<Record<string, string>>({})
   const [userNames, setUserNames] = useState<Record<string, string>>({})
-  const [agencyFilter, setAgencyFilter] = useState('')
+  // Wave D — filters/page live in the URL query (shareable, back
+  // button restores them, opening an approval subject and coming
+  // back keeps the queue view). No params = the defaults, and the
+  // Pending default survives: ?status=all is the explicit All.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const agencyFilter = searchParams.get('agency') || ''
   const agencyFilterLabelId = useId()
-  // F8 / W5 A6 — status/type filters + client-side pagination (page size
-  // 10). The page resets whenever a filter changes so the list never
-  // lands on an empty page.
-  const [statusFilter, setStatusFilter] = useState<string>(bookcarsTypes.ApprovalDecision.Pending)
-  const [typeFilter, setTypeFilter] = useState('')
-  const [page, setPage] = useState(0)
+  const statusParam = searchParams.get('status')
+  const statusFilter = statusParam === 'all' ? '' : (statusParam || bookcarsTypes.ApprovalDecision.Pending)
+  const typeFilter = searchParams.get('type') || ''
+  const page = Math.max(0, (Number.parseInt(searchParams.get('page') || '1', 10) || 1) - 1)
+  const updateParams = (updates: Record<string, string | null>) => {
+    const next = new URLSearchParams(searchParams)
+    Object.entries(updates).forEach(([key, value]) => {
+      if (value === null || value === '') {
+        next.delete(key)
+      } else {
+        next.set(key, value)
+      }
+    })
+    setSearchParams(next)
+  }
+  const setAgencyFilter = (value: string) => updateParams({ agency: value || null, page: null })
+  const setStatusFilter = (value: string) => updateParams({ status: value === '' ? 'all' : value === bookcarsTypes.ApprovalDecision.Pending ? null : value, page: null })
+  const setTypeFilter = (value: string) => updateParams({ type: value || null, page: null })
+  const setPage = (value: number) => updateParams({ page: value > 0 ? String(value + 1) : null })
   const statusFilterLabelId = useId()
   const typeFilterLabelId = useId()
   const [decisionReasons, setDecisionReasons] = useState<Record<string, string>>({})
@@ -222,7 +235,7 @@ const Approbations = () => {
             {helper.admin(user) && (
               <FormControl size="small" sx={{ minWidth: 220 }}>
                 <InputLabel id={agencyFilterLabelId}>{strings.AGENCY}</InputLabel>
-                <Select label={strings.AGENCY} labelId={agencyFilterLabelId} value={agencyFilter} onChange={(e) => { setAgencyFilter(e.target.value); setPage(0) }}>
+                <Select label={strings.AGENCY} labelId={agencyFilterLabelId} value={agencyFilter} onChange={(e) => setAgencyFilter(e.target.value)}>
                   <MenuItem value="">{strings.ALL_AGENCIES}</MenuItem>
                   {suppliers.map((supplier) => <MenuItem key={supplier._id} value={supplier._id}>{supplier.fullName}</MenuItem>)}
                 </Select>
@@ -230,7 +243,7 @@ const Approbations = () => {
             )}
             <FormControl size="small" sx={{ minWidth: 160 }}>
               <InputLabel id={statusFilterLabelId}>{strings.STATUS}</InputLabel>
-              <Select label={strings.STATUS} labelId={statusFilterLabelId} value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(0) }}>
+              <Select label={strings.STATUS} labelId={statusFilterLabelId} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                 <MenuItem value="">{strings.ALL}</MenuItem>
                 <MenuItem value={bookcarsTypes.ApprovalDecision.Pending}>{strings.PENDING}</MenuItem>
                 <MenuItem value={bookcarsTypes.ApprovalDecision.Approved}>{strings.APPROVED}</MenuItem>
@@ -239,7 +252,7 @@ const Approbations = () => {
             </FormControl>
             <FormControl size="small" sx={{ minWidth: 180 }}>
               <InputLabel id={typeFilterLabelId}>{strings.SUBJECT_TYPE}</InputLabel>
-              <Select label={strings.SUBJECT_TYPE} labelId={typeFilterLabelId} value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(0) }}>
+              <Select label={strings.SUBJECT_TYPE} labelId={typeFilterLabelId} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
                 <MenuItem value="">{strings.ALL}</MenuItem>
                 <MenuItem value="invoice">{strings.TYPE_INVOICE}</MenuItem>
                 <MenuItem value="contract-charge">{strings.TYPE_CONTRACT_CHARGE}</MenuItem>

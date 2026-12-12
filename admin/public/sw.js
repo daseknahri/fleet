@@ -24,7 +24,16 @@
 // CACHE_NAME is versioned: bump it (ga-admin-v2, ...) whenever this file
 // changes, and activate() deletes every older ga-admin-* cache.
 
-const CACHE_NAME = 'ga-admin-v1'
+const CACHE_NAME = 'ga-admin-v2'
+// Wave D (B13) — bound the runtime cache: hashed chunks from old
+// builds accumulate forever otherwise. Oldest entries go first.
+const MAX_CACHE_ENTRIES = 120
+const trimCache = async (cache) => {
+  const keys = await cache.keys()
+  if (keys.length > MAX_CACHE_ENTRIES) {
+    await Promise.all(keys.slice(0, keys.length - MAX_CACHE_ENTRIES).map((key) => cache.delete(key)))
+  }
+}
 const STATIC_EXT = /\.(?:js|css|png|jpg|jpeg|webp|svg|gif|woff|woff2|ttf|ico|json)$/i
 
 self.addEventListener('install', () => {
@@ -60,6 +69,7 @@ self.addEventListener('fetch', (event) => {
         if (response && response.ok) {
           const cache = await caches.open(CACHE_NAME)
           await cache.put(request, response.clone())
+          await trimCache(cache)
         }
         return response
       } catch (err) {
@@ -80,7 +90,7 @@ self.addEventListener('fetch', (event) => {
       const cached = await cache.match(request)
       const network = fetch(request).then((response) => {
         if (response && response.ok && response.type === 'basic') {
-          cache.put(request, response.clone())
+          cache.put(request, response.clone()).then(() => trimCache(cache)).catch(() => {})
         }
         return response
       })

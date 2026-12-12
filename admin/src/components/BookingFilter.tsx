@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { IconButton, TextField, FormControl, Button } from '@mui/material'
@@ -8,6 +8,7 @@ import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/booking-filter'
 import LocationSelectList from './LocationSelectList'
+import * as LocationService from '@/services/LocationService'
 import DatePicker from './DatePicker'
 import Accordion from '@/components/Accordion'
 import { schema, FormFields } from '@/models/BookingFilterForm'
@@ -19,19 +20,59 @@ interface BookingFilterProps {
   className?: string
   language?: string
   onSubmit?: (filter: bookcarsTypes.Filter | null) => void
+  // Wave D — filter restored from the URL on first render.
+  initialFilter?: bookcarsTypes.Filter | null
 }
 
 const BookingFilter = ({
   collapse,
   className,
   language,
-  onSubmit
+  onSubmit,
+  initialFilter
 }: BookingFilterProps) => {
   const inputRef = useRef<HTMLInputElement>(null)
   const { control, register, handleSubmit, setValue, formState: { isSubmitting } } = useForm<FormFields>({
     resolver: zodResolver(schema),
     mode: 'onChange',
+    defaultValues: {
+      from: initialFilter?.from ? new Date(initialFilter.from) : undefined,
+      to: initialFilter?.to ? new Date(initialFilter.to) : undefined,
+      pickupLocation: initialFilter?.pickupLocation || '',
+      dropOffLocation: initialFilter?.dropOffLocation || '',
+      keyword: initialFilter?.keyword || '',
+    },
   })
+  // Display objects for URL-restored locations (the form stores ids;
+  // the select needs the location row to show its name).
+  const [pickupOption, setPickupOption] = useState<bookcarsTypes.Location | undefined>()
+  const [dropOffOption, setDropOffOption] = useState<bookcarsTypes.Location | undefined>()
+  useEffect(() => {
+    let cancelled = false
+    if (initialFilter?.pickupLocation) {
+      LocationService.getLocation(initialFilter.pickupLocation)
+        .then((location) => {
+          if (!cancelled) {
+            setPickupOption(location)
+          }
+        })
+        .catch(() => undefined)
+    }
+    if (initialFilter?.dropOffLocation) {
+      LocationService.getLocation(initialFilter.dropOffLocation)
+        .then((location) => {
+          if (!cancelled) {
+            setDropOffOption(location)
+          }
+        })
+        .catch(() => undefined)
+    }
+    return () => {
+      cancelled = true
+    }
+    // First-render restore only; the parent remounts on URL change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const to = useWatch({ control, name: 'to' })
   const from = useWatch({ control, name: 'from' })
@@ -111,14 +152,22 @@ const BookingFilter = ({
           <LocationSelectList
             label={strings.PICK_UP_LOCATION}
             variant="standard"
-            onChange={(locations) => setValue('pickupLocation', locations.length > 0 ? locations[0]._id : '')}
+            value={pickupOption}
+            onChange={(locations) => {
+              setPickupOption(locations[0] as bookcarsTypes.Location | undefined)
+              setValue('pickupLocation', locations.length > 0 ? locations[0]._id : '')
+            }}
           />
         </FormControl>
         <FormControl fullWidth margin="dense">
           <LocationSelectList
             label={strings.DROP_OFF_LOCATION}
             variant="standard"
-            onChange={(locations) => setValue('dropOffLocation', locations.length > 0 ? locations[0]._id : '')}
+            value={dropOffOption}
+            onChange={(locations) => {
+              setDropOffOption(locations[0] as bookcarsTypes.Location | undefined)
+              setValue('dropOffLocation', locations.length > 0 ? locations[0]._id : '')
+            }}
           />
         </FormControl>
         <FormControl fullWidth margin="dense">

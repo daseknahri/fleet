@@ -1159,11 +1159,23 @@ export const createSnapshot = async (req: Request, res: Response) => {
     // at snapshot-creation time. A missing/corrupt file degrades to the
     // timestamp/hash text lines (logged), never to a failed snapshot.
     let signatureImage: Buffer | null = null
+    // Wave D — fall back to the handover inspection signature (drawn
+    // on the staff signature pad or uploaded) when the client did
+    // not sign online, so the contract PDF carries the signature
+    // that was captured at handover. Latest handover wins.
+    const handoverSignatureInspection = [...inspections].reverse()
+      .find((x) => x.type === bookcarsTypes.InspectionType.Handover && x.signatureFile && /\.(png|jpe?g)$/i.test(x.signatureFile))
     if (booking.onlineSignature?.file) {
       try {
         signatureImage = await fs.readFile(path.resolve(env.CDN_CONTRACTS, booking.onlineSignature.file))
       } catch (signatureErr) {
         logger.error('[contractOperations.createSnapshot] online signature embed failed', signatureErr)
+      }
+    } else if (handoverSignatureInspection?.signatureFile && safeContractFilename(handoverSignatureInspection.signatureFile)) {
+      try {
+        signatureImage = await fs.readFile(contractFile(String(booking._id), handoverSignatureInspection.signatureFile))
+      } catch (signatureErr) {
+        logger.error('[contractOperations.createSnapshot] handover signature embed failed', signatureErr)
       }
     }
     const generatedAt = new Date()
@@ -1185,6 +1197,9 @@ export const createSnapshot = async (req: Request, res: Response) => {
       })),
       onlineSignature: booking.onlineSignature
         ? { signedAt: booking.onlineSignature.signedAt, contentHash: booking.onlineSignature.contentHash }
+        : undefined,
+      handoverSignature: !booking.onlineSignature?.file && handoverSignatureInspection
+        ? { signedAt: handoverSignatureInspection.occurredAt }
         : undefined,
       signatureImage,
       stampImage,

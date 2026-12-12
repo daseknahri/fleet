@@ -49,6 +49,7 @@ const CheckoutStatus = (
   const [cautionHeld, setCautionHeld] = useState(0)
   const [outstanding, setOutstanding] = useState(0)
   const [depositDue, setDepositDue] = useState(0)
+  const [oneWayFee, setOneWayFee] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const { sessionId: sessionIdFromUrl } = useParams<{ sessionId: string }>()
@@ -80,6 +81,7 @@ const CheckoutStatus = (
         setCautionHeld(await PaymentService.convertPrice(_depositHeld))
         setOutstanding(await PaymentService.convertPrice(Number(_booking.outstandingBalance || 0)))
         setDepositDue(await PaymentService.convertPrice(Math.max(0, _refundableDeposit - _depositHeld)))
+        setOneWayFee(await PaymentService.convertPrice(Number(_booking.oneWayFee || 0)))
         // R2-A06 - invoice summary, only for a signed-in customer (a guest
         // has no session; the invoice becomes available after activation
         // via the Booking page). 401/403/204 -> null, render nothing.
@@ -206,9 +208,13 @@ const CheckoutStatus = (
                 <span className="status-detail-title">{checkoutStrings.COST}</span>
                 <div className="status-detail-value status-price">{bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}</div>
               </div>
-              {postedPayments > 0 && (
-                <div className="status-detail"><span className="status-detail-title">{strings.RENT_PAID}</span><div className="status-detail-value status-price">{bookcarsHelper.formatPrice(rentPaid, commonStrings.CURRENCY, language)}</div></div>
+              {/* Round14 #4 — the one-way fee is inside COST; name it
+                  so the total reconciles, and always show the Paid
+                  row (pay-later read as if nothing was recorded). */}
+              {Number(booking.oneWayFee || 0) > 0 && (
+                <div className="status-detail"><span className="status-detail-title">{checkoutStrings.ONE_WAY_FEE}</span><div className="status-detail-value status-price">{bookcarsHelper.formatPrice(oneWayFee, commonStrings.CURRENCY, language)}</div></div>
               )}
+              <div className="status-detail"><span className="status-detail-title">{strings.RENT_PAID}</span><div className="status-detail-value status-price">{bookcarsHelper.formatPrice(rentPaid, commonStrings.CURRENCY, language)}</div></div>
               {depositHeld > 0 && (
                 <div className="status-detail"><span className="status-detail-title">{strings.CAUTION_HELD}</span><div className="status-detail-value status-price">{bookcarsHelper.formatPrice(cautionHeld, commonStrings.CURRENCY, language)}</div></div>
               )}

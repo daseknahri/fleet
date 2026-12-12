@@ -5,6 +5,8 @@ import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded'
 import Layout from '@/components/Layout'
 import * as ReportService from '@/services/ReportService'
 import * as UserService from '@/services/UserService'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
+import { formatAmount as formatSharedAmount } from '@/utils/format'
 import * as SupplierService from '@/services/SupplierService'
 import * as CarService from '@/services/CarService'
 import * as helper from '@/utils/helper'
@@ -262,8 +264,8 @@ const Reports = () => {
   const lang = UserService.getLanguage()
   strings.setLanguage(lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : lang === 'es' ? 'es' : 'en')
   const value = (key: string) => report?.metrics[key] || 0
-  const money = (n: number) => `${new Intl.NumberFormat(lang === 'ar' ? 'ar-MA' : lang === 'fr' ? 'fr-MA' : lang === 'es' ? 'es-ES' : 'en-GB', { maximumFractionDigits: 2 }).format(n)} ${report?.currency || env.CURRENCY}`
-  const bMoney = (n: number) => `${new Intl.NumberFormat(lang === 'ar' ? 'ar-MA' : lang === 'fr' ? 'fr-MA' : lang === 'es' ? 'es-ES' : 'en-GB', { maximumFractionDigits: 2 }).format(n)} ${builderResult?.currency || env.CURRENCY}`
+  const money = (n: number) => formatSharedAmount(n, report?.currency || env.CURRENCY)
+  const bMoney = (n: number) => formatSharedAmount(n, builderResult?.currency || env.CURRENCY)
   const cards = [['revenueCollected', strings.REVENUE], ['depositsCollected', strings.DEPOSITS], ['receivable', strings.RECEIVABLE], ['expenses', strings.EXPENSES], ['estimatedMargin', strings.MARGIN]]
   const carName = (id?: string) => {
     const car = cars.find((c) => c._id === id)
@@ -303,7 +305,7 @@ const Reports = () => {
             <Button variant="contained" startIcon={<DownloadRoundedIcon />} onClick={exportReport} disabled={!report}>{strings.EXPORT}</Button>
           </Box>
         </Box>
-        {error && <Alert severity="error">{strings.ERROR}</Alert>}
+        {error && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load(user || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.ERROR}</Alert>}
         {loading ? (
           <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /><Typography>{strings.LOADING}</Typography></Box>
         ) : !report ? <Typography sx={{ p: 3 }}>{strings.EMPTY}</Typography> : (
