@@ -54,7 +54,7 @@ import stripeAPI from '../payment/stripe'
 import { toMinorUnits } from '../utils/paymentAmount'
 import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededIntent } from '../utils/providerRefundState'
 import type { ChargeRefundState } from '../utils/providerRefundState'
-import { agencySupplierId, getAgencyContext, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, getAgencyContext, hasAgencyPermission, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { newSigningNonce, publicOnlineSignature } from '../utils/bookingSigning'
 import { ensureDraftInvoice, findActiveInvoice, refreshDraftInvoiceAfterAmendment, voidDraftInvoicesForBooking } from '../utils/invoiceCreation'
 import { expiredDocumentOf } from '../utils/maintenanceSchedule'
@@ -2984,7 +2984,7 @@ export const update = async (req: Request, res: Response) => {
       // booking must not come back with no trace of why. Only a LIVE
       // target status reactivates — moving Cancelled to Void is
       // terminal-to-terminal, needs no reason and forces nothing.
-      const liveTargetStatuses = [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull]
+      const liveTargetStatuses = [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved, bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull]
       const isReactivation = previousStatus === bookcarsTypes.BookingStatus.Cancelled && liveTargetStatuses.includes(status as bookcarsTypes.BookingStatus)
       const reactivationReason = typeof body.reason === 'string' ? body.reason.trim() : ''
       if (isReactivation && (reactivationReason.length < 3 || reactivationReason.length > 1000)) {
@@ -3428,7 +3428,7 @@ export const updateStatus = async (req: Request, res: Response) => {
     // (3-1000 chars, recorded in the server log). Only a LIVE target
     // status reactivates — moving Cancelled to Void is
     // terminal-to-terminal and needs no reason.
-    const liveTargetStatuses = [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull]
+    const liveTargetStatuses = [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved, bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull]
     const reactivating = bookings.some((booking) => booking.status === bookcarsTypes.BookingStatus.Cancelled && liveTargetStatuses.includes(status as bookcarsTypes.BookingStatus))
     const reactivationReason = typeof body.reason === 'string' ? body.reason.trim() : ''
     if (reactivating && (reactivationReason.length < 3 || reactivationReason.length > 1000)) {
@@ -3823,9 +3823,17 @@ export const getBooking = async (req: Request, res: Response) => {
       // 2. Role-Based Authorization Check
       const isOwner = !!sessionUserId && booking.driver._id?.toString() === sessionUserId
       const sessionAgencyId = agencySupplierId(req)
+      // QA 12 Dec — this route has no agency middleware, so req.agency
+      // is unset and agencySupplierId() fell back to the staff member's
+      // own _id: staff booking-detail opens 403'd. Resolve the
+      // membership against the booking's agency instead.
+      const staffContext = sessionUser?.type === bookcarsTypes.UserType.Staff
+        ? await getAgencyContext({ _id: String(sessionUser._id), type: sessionUser.type }, booking.supplier._id?.toString())
+        : null
       const isSupplier = !!sessionUser
         && [bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)
-        && booking.supplier._id?.toString() === sessionAgencyId
+        && (booking.supplier._id?.toString() === sessionAgencyId
+          || (!!staffContext && hasAgencyPermission(staffContext, AgencyPermission.ReadBookings)))
       const isAdmin = !!sessionUser && sessionUser.type === bookcarsTypes.UserType.Admin
 
       if (!isValidSession && !isOwner && !isSupplier && !isAdmin) {
@@ -4852,9 +4860,17 @@ export const cancelBooking = async (req: Request, res: Response) => {
 
       const isOwner = !!sessionUserId && booking.driver._id.toString() === sessionUserId
       const sessionAgencyId = agencySupplierId(req)
+      // QA 12 Dec — this route has no agency middleware, so req.agency
+      // is unset and agencySupplierId() fell back to the staff member's
+      // own _id: staff booking-detail opens 403'd. Resolve the
+      // membership against the booking's agency instead.
+      const staffContext = sessionUser?.type === bookcarsTypes.UserType.Staff
+        ? await getAgencyContext({ _id: String(sessionUser._id), type: sessionUser.type }, booking.supplier._id?.toString())
+        : null
       const isSupplier = !!sessionUser
         && [bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)
-        && booking.supplier._id?.toString() === sessionAgencyId
+        && (booking.supplier._id?.toString() === sessionAgencyId
+          || (!!staffContext && hasAgencyPermission(staffContext, AgencyPermission.ReadBookings)))
       const isAdmin = !!sessionUser && sessionUser.type === bookcarsTypes.UserType.Admin
 
       const guestRaw = (req.body?.guestToken || req.body?.sessionId || req.query?.guestToken || req.query?.sessionId) as string | undefined
@@ -6117,9 +6133,17 @@ export const requestAmend = async (req: Request, res: Response) => {
       const sessionUser = sessionUserId ? await User.findById(sessionUserId) : null
       const isOwner = !!sessionUserId && booking.driver._id.toString() === sessionUserId
       const sessionAgencyId = agencySupplierId(req)
+      // QA 12 Dec — this route has no agency middleware, so req.agency
+      // is unset and agencySupplierId() fell back to the staff member's
+      // own _id: staff booking-detail opens 403'd. Resolve the
+      // membership against the booking's agency instead.
+      const staffContext = sessionUser?.type === bookcarsTypes.UserType.Staff
+        ? await getAgencyContext({ _id: String(sessionUser._id), type: sessionUser.type }, booking.supplier._id?.toString())
+        : null
       const isSupplier = !!sessionUser
         && [bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)
-        && booking.supplier._id?.toString() === sessionAgencyId
+        && (booking.supplier._id?.toString() === sessionAgencyId
+          || (!!staffContext && hasAgencyPermission(staffContext, AgencyPermission.ReadBookings)))
       const isAdmin = !!sessionUser && sessionUser.type === bookcarsTypes.UserType.Admin
       if (!isOwner && !isSupplier && !isAdmin) {
         logger.error(`[booking.requestAmend] Forbidden attempt to request an amendment for booking ${id} by user ${sessionUserId}`)

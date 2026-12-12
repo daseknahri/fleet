@@ -68,10 +68,14 @@ const WhatsAppPayments = () => {
   }, [])
 
   useEffect(() => {
-    if (user) {
+    // QA 12 Dec — never fire the queue request for a role that cannot
+    // read payments (403 console error behind the AccessDenied state).
+    if (user && agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadPayments)) {
       fetchData(paginationModel.page, paginationModel.pageSize)
+    } else if (user && agencyPermissions?.loaded) {
+      setLoading(false)
     }
-  }, [user, paginationModel, fetchData])
+  }, [user, paginationModel, fetchData, agencyPermissions])
 
   const openDecide = (row: bookcarsTypes.WhatsAppPaymentQueueRow, _decision: 'confirm' | 'reject') => {
     setPendingRow(row)

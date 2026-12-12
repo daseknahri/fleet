@@ -538,6 +538,13 @@ export const getBookingStatuses = (): bookcarsTypes.StatusFilterItem[] => [
     value: bookcarsTypes.BookingStatus.Pending,
     label: commonStrings.BOOKING_STATUS_PENDING,
   },
+  // QA 12 Dec — Reserved (confirmed, rent not yet paid: the pay-later
+  // core state) was missing from the filter vocabulary, so those
+  // bookings were invisible in the bookings list by default.
+  {
+    value: bookcarsTypes.BookingStatus.Reserved,
+    label: commonStrings.BOOKING_STATUS_RESERVED,
+  },
   {
     value: bookcarsTypes.BookingStatus.Deposit,
     label: commonStrings.BOOKING_STATUS_DEPOSIT,

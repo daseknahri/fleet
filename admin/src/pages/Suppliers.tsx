@@ -8,6 +8,7 @@ import Search from '@/components/Search'
 import SupplierList from '@/components/SupplierList'
 import InfoBox from '@/components/InfoBox'
 import * as helper from '@/utils/helper'
+import AccessDenied from '@/components/AccessDenied'
 
 import '@/assets/css/suppliers.css'
 
@@ -40,7 +41,8 @@ const Suppliers = () => {
 
   return (
     <Layout onLoad={onLoad} strict>
-      {user && (
+      {user && !admin && <AccessDenied />}
+      {user && admin && (
         <div className="suppliers">
           <h1 className="page-title">{strings.SUPPLIERS}</h1>
           <div className="col-1">

@@ -14,6 +14,8 @@ import * as bookcarsTypes from ':bookcars-types'
 import strings from '@/lang/reports'
 import env from '@/config/env.config'
 import { useUserContext, UserContextType } from '@/context/UserContext'
+import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
+import AccessDenied from '@/components/AccessDenied'
 
 import '@/assets/css/dashboard.css'
 
@@ -36,6 +38,10 @@ const rangeForPreset = (preset: Preset, customFrom: string, customTo: string) =>
 
 const Reports = () => {
   const { user } = useUserContext() as UserContextType
+  const agencyPermissions = useAgencyPermissions()
+  // QA 12 Dec — reports need ReadReports; denied roles get AccessDenied
+  // without firing 403 report requests.
+  const reportsDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ReadReports)
   const [from, setFrom] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10))
   const [to, setTo] = useState(new Date().toISOString().slice(0, 10))
   const [report, setReport] = useState<ReportService.ReportSummary | null>(null)
@@ -107,8 +113,17 @@ const Reports = () => {
     }
   }, [])
 
+  const userRef = React.useRef<bookcarsTypes.User | undefined>(undefined)
   const load = useCallback(async (u?: bookcarsTypes.User) => {
     if (!u) {
+      return
+    }
+    userRef.current = u
+    if (u.type === bookcarsTypes.UserType.Staff && !agencyPermissions?.loaded) {
+      return
+    }
+    if (reportsDenied) {
+      setLoading(false)
       return
     }
     setLoading(true)
@@ -142,7 +157,14 @@ const Reports = () => {
     } finally {
       setLoading(false)
     }
-  }, [from, to, supplierId, loadViews, runBuilder])
+  }, [from, to, supplierId, loadViews, runBuilder, agencyPermissions?.loaded, reportsDenied])
+
+  React.useEffect(() => {
+    if (agencyPermissions?.loaded && userRef.current) {
+      void load(userRef.current)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agencyPermissions?.loaded])
 
   const exportReport = async () => {
     try {
@@ -284,6 +306,7 @@ const Reports = () => {
   ]
   return (
     <Layout strict onLoad={load}>
+      {reportsDenied ? <AccessDenied /> : (
       <div className="agency-dashboard">
         <Box className="agency-dashboard__heading">
           <div>
@@ -468,6 +491,7 @@ const Reports = () => {
           )}
         </Box>
       </div>
+      )}
     </Layout>
   )
 }

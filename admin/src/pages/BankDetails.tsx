@@ -18,7 +18,14 @@ const BankDetails = () => {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
 
-  const onLoad = async () => {
+  const onLoad = async (_user?: bookcarsTypes.User) => {
+    // QA 12 Dec — bank details serve admin/owner only; staff get the
+    // disabled state without a 403 request.
+    if (_user && _user.type === bookcarsTypes.UserType.Staff) {
+      setNoMatch(true)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setLoadError(false)
     try {
@@ -45,7 +52,7 @@ const BankDetails = () => {
           <Paper className="bank-details-form bank-details-form-wrapper" elevation={10} sx={{ textAlign: 'center' }}>
             <h1 className="bank-details-form-title">{strings.BANK_DETAILS}</h1>
             <Typography color="error">{strings.LOAD_ERROR}</Typography>
-            <Button variant="contained" className="btn-primary" sx={{ mt: 2 }} onClick={onLoad}>{strings.RETRY}</Button>
+            <Button variant="contained" className="btn-primary" sx={{ mt: 2 }} onClick={() => void onLoad()}>{strings.RETRY}</Button>
           </Paper>
         )}
 

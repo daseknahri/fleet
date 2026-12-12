@@ -9,6 +9,7 @@ import * as helper from '@/utils/helper'
 import UserTypeFilter from '@/components/UserTypeFilter'
 import Search from '@/components/Search'
 import UserList from '@/components/UserList'
+import AccessDenied from '@/components/AccessDenied'
 
 import '@/assets/css/users.css'
 
@@ -41,7 +42,8 @@ const Users = () => {
 
   return (
     <Layout onLoad={onLoad} strict>
-      {user && (
+      {user && !admin && <AccessDenied />}
+      {user && admin && (
         <div className="users">
           <h1 className="page-title">{strings.USERS}</h1>
           <div className="col-1">

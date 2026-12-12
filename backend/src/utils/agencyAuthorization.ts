@@ -126,6 +126,13 @@ export enum AgencyPermission {
   // Mechanic, ReadOnly = read (the Manager/role lists below).
   ReadReminders = 'readReminders',
   ManageReminders = 'manageReminders',
+  // QA 12 Dec — financial reports/exports are their own read capability.
+  // Counter agents read payments for daily balances (below) but must not
+  // open revenue reports or export the payment ledger; Manager,
+  // Accountant and ReadOnly (audit) hold ReadReports. The dashboard KPI
+  // aggregate stays ReadPayments (daily takings the counter already sees
+  // in the cash journal).
+  ReadReports = 'readReports',
 }
 
 export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPermission[]> = {
@@ -161,8 +168,12 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ManageAgents,
     AgencyPermission.ReadReminders,
     AgencyPermission.ManageReminders,
+    AgencyPermission.ReadReports,
   ],
   [bookcarsTypes.AgencyRole.CounterAgent]: [
+    // QA 12 Dec — the counter reads the agency profile (phone, WhatsApp,
+    // return rates) for daily work; editing stays owner/manager.
+    AgencyPermission.ReadAgencyProfile,
     AgencyPermission.ReadBookings,
     AgencyPermission.ManageBookings,
     AgencyPermission.RecordInspections,
@@ -182,6 +193,16 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     // paths, is the open R8-33 / decision-7 ruling — no behaviour
     // change here until it is ruled.
     AgencyPermission.RecordPayments,
+    // QA 12 Dec — counter agents could record payments but not READ them:
+    // the dashboard 403'd on rental-payments/overdue/pending-refunds and
+    // paid bookings showed "Unpaid" with false payment-overdue rows.
+    // Reading balances/queues is daily counter work; confirming WhatsApp
+    // transfers stays accountant-or-above in the controller, and revenue
+    // reports/exports stay behind ReadReports (not granted here).
+    AgencyPermission.ReadPayments,
+    // QA 12 Dec — read/print invoices and quotes at the counter;
+    // creating/issuing stays ManageInvoices (accountant+).
+    AgencyPermission.ReadInvoices,
     AgencyPermission.ReadCash,
     AgencyPermission.RecordCash,
     // GA-PAR-07: counter agents attach agents at booking time, so they
@@ -214,8 +235,10 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ReadReminders,
     // F8 / W5 A3: accountants see their own approval requests.
     AgencyPermission.ReadApprovals,
+    AgencyPermission.ReadReports,
   ],
   [bookcarsTypes.AgencyRole.Mechanic]: [
+    AgencyPermission.ReadAgencyProfile,
     AgencyPermission.ReadBookings,
     // R10-C18 — the Mechanic records handover / return inspections
     // (its own working surface); it still cannot manage bookings.
@@ -243,6 +266,7 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ReadApprovals,
     // GA-PAR-13: reminders are read-only for the ReadOnly role.
     AgencyPermission.ReadReminders,
+    AgencyPermission.ReadReports,
   ],
 }
 

@@ -244,8 +244,19 @@ const Payments = () => {
     }
   }, [])
 
+  const userRef = useRef<bookcarsTypes.User | undefined>(undefined)
   const reload = useCallback(async (user?: bookcarsTypes.User) => {
     if (!user) {
+      setLoading(false)
+      return
+    }
+    userRef.current = user
+    // QA 12 Dec — staff loads wait for permissions; denied roles get the
+    // AccessDenied state without firing 403 requests.
+    if (user.type === bookcarsTypes.UserType.Staff && !agencyPermissions?.loaded) {
+      return
+    }
+    if (paymentsDenied) {
       setLoading(false)
       return
     }
@@ -285,9 +296,16 @@ const Payments = () => {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [agencyPermissions?.loaded, paymentsDenied])
 
   const onLoad = reload
+
+  useEffect(() => {
+    if (agencyPermissions?.loaded && userRef.current) {
+      void reload(userRef.current)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agencyPermissions?.loaded])
 
   // GH-02 — the receivables table is fetched per filter (the
   // 'overdue-due-soon' default view fetches 'all' and narrows
@@ -304,8 +322,10 @@ const Payments = () => {
   }, [receivablesFilter, clientIdFilter])
 
   useEffect(() => {
-    void refreshReceivables()
-  }, [refreshReceivables])
+    if (agencyPermissions?.loaded && !paymentsDenied) {
+      void refreshReceivables()
+    }
+  }, [refreshReceivables, agencyPermissions?.loaded, paymentsDenied])
 
   // R6-26 — the dialog's Rent/Deposit caps come from the
   // purpose-remaining endpoint (server side, VAT-inclusive cap,

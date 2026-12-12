@@ -670,7 +670,14 @@ const UpdateBooking = () => {
             const _booking = await BookingService.getBooking(id)
 
             if (_booking) {
-              if (!helper.admin(_user) && (_booking.supplier as bookcarsTypes.User)._id !== _user._id) {
+              // QA 12 Dec — staff belong to the agency, they are not the
+              // supplier: comparing supplier._id to the staff _id showed
+              // "Nothing to see here" on every staff booking open. The
+              // backend already authorized this read; here only a
+              // supplier account must own the booking's agency.
+              if (!helper.admin(_user)
+                && _user.type !== bookcarsTypes.UserType.Staff
+                && (_booking.supplier as bookcarsTypes.User)._id !== _user._id) {
                 setLoading(false)
                 setNoMatch(true)
                 return

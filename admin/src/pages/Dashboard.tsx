@@ -238,10 +238,22 @@ const Dashboard = () => {
   const supplierIdsRef = useRef<string[]>([])
   const isAdminRef = useRef(false)
   const agencySupplierRef = useRef<string | null>(null)
+  // QA 12 Dec — permission-aware widget loads: a role that cannot read
+  // payments/cash/schedules must not fire those requests (403 console
+  // errors + false "Unpaid" rows). Staff loads wait for the permission
+  // list; the effect below runs them once it lands.
+  const permissionsRef = useRef(agencyPermissions)
+  const permLoadsDoneRef = useRef(false)
 
   useEffect(() => {
     agencySupplierRef.current = agencyPermissions?.supplier || null
+    permissionsRef.current = agencyPermissions
   }, [agencyPermissions])
+
+  const widgetDenied = (permission: (typeof AgencyPermission)[keyof typeof AgencyPermission]) => {
+    const perms = permissionsRef.current
+    return !isAdminRef.current && !!perms?.loaded && !perms.can(permission)
+  }
 
   const [bookingsBlock, setBookingsBlock] = useState<ListBlock<Booking>>(emptyListBlock)
   const [carsBlock, setCarsBlock] = useState<ListBlock<Car>>(emptyListBlock)
@@ -296,6 +308,10 @@ const Dashboard = () => {
   }, [])
 
   const loadPayments = useCallback(async () => {
+    if (widgetDenied(AgencyPermission.ReadPayments)) {
+      setPaymentsBlock({ status: 'ready', data: [], partial: false })
+      return
+    }
     setPaymentsBlock((b) => ({ ...b, status: 'loading' }))
     try {
       const rows = await RentalPaymentService.list()
@@ -307,6 +323,10 @@ const Dashboard = () => {
   }, [])
 
   const loadSchedules = useCallback(async () => {
+    if (widgetDenied(AgencyPermission.ReadExpenses) && widgetDenied(AgencyPermission.ReadFleet)) {
+      setSchedulesBlock({ status: 'ready', data: [], partial: false })
+      return
+    }
     setSchedulesBlock((b) => ({ ...b, status: 'loading' }))
     try {
       const rows = await MaintenanceScheduleService.list()
@@ -318,6 +338,10 @@ const Dashboard = () => {
   }, [])
 
   const loadCash = useCallback(async () => {
+    if (widgetDenied(AgencyPermission.ReadCash)) {
+      setCashBlock({ status: 'ready', sessions: [], movements: {}, movementErrors: {} })
+      return
+    }
     setCashBlock((b) => ({ ...b, status: 'loading' }))
     try {
       // Backend agency scoping decides the supplier for agency users;
@@ -347,6 +371,10 @@ const Dashboard = () => {
   // definition). On failure the section shows its own inline error with
   // retry; it never falls back to a client-side rent-only computation.
   const loadOverdue = useCallback(async () => {
+    if (widgetDenied(AgencyPermission.ReadPayments)) {
+      setOverdueBlock({ status: 'ready', data: null })
+      return
+    }
     setOverdueBlock((b) => ({ ...b, status: 'loading' }))
     try {
       const data = await RentalPaymentService.overdue()
@@ -404,7 +432,9 @@ const Dashboard = () => {
       ApprovalService.list(),
       BookingService.getCancelRequests(supplierIds, 1, 1),
       BookingService.getAmendRequests(supplierIds, 1, 1),
-      RentalPaymentService.pendingRefunds(),
+      widgetDenied(AgencyPermission.ReadPayments)
+        ? Promise.reject(new Error('no-read-payments'))
+        : RentalPaymentService.pendingRefunds(),
     ])
     setQueue({
       status: [approvals, cancels, amends, refunds].every((r) => r.status === 'rejected') ? 'error' : 'ready',
@@ -428,10 +458,15 @@ const Dashboard = () => {
     setUser(u)
     userRef.current = u
     isAdminRef.current = helper.admin(u)
-    void loadPayments()
-    void loadSchedules()
-    void loadCash()
-    void loadOverdue()
+    // Staff: wait for the permission list before widget loads (the
+    // effect below fires them); owner/admin hold every permission.
+    if (u.type !== bookcarsTypes.UserType.Staff || permissionsRef.current?.loaded) {
+      permLoadsDoneRef.current = true
+      void loadPayments()
+      void loadSchedules()
+      void loadCash()
+      void loadOverdue()
+    }
     try {
       // F8 / W5 D6 — the supplier filter is the AGENCY id, never the
       // viewer's own _id: a staff member's _id is not an agency. The
@@ -468,6 +503,20 @@ const Dashboard = () => {
     supplierIdsRef.current = [supplier]
     void loadBookings([supplier])
     void loadCars([supplier])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agencyPermissions, user])
+
+  // QA 12 Dec — staff widget loads deferred until permissions land.
+  useEffect(() => {
+    if (!user || permLoadsDoneRef.current || !agencyPermissions?.loaded) {
+      return
+    }
+    permLoadsDoneRef.current = true
+    void loadPayments()
+    void loadSchedules()
+    void loadCash()
+    void loadOverdue()
+    void loadQueue(supplierIdsRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agencyPermissions, user])
 

@@ -221,12 +221,14 @@ const Settings = () => {
           setSettings(settings)
         }
 
-        // F8 / W5 S1 — connections status for every signed-in user
-        // (booleans only, no secrets), and the agency's return rates
-        // for Supplier users (read-only here; edited on UpdateSupplier).
-        const connections = await SettingService.getConnections()
-        if (connections) {
-          setConnections(connections)
+        // QA 12 Dec — connections endpoint is platform-admin only
+        // (authAdmin); fetching it for owner/staff 403'd on every
+        // Settings visit. Return rates below stay supplier-read.
+        if (helper.admin(_user)) {
+          const connections = await SettingService.getConnections()
+          if (connections) {
+            setConnections(connections)
+          }
         }
         if (_user.type === bookcarsTypes.UserType.Supplier) {
           const returnSettings = await AgencyReturnSettingsService.getAgencyReturnSettings()

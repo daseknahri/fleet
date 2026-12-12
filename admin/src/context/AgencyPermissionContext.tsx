@@ -38,6 +38,7 @@ export const AgencyPermission = {
   ManageAgents: 'manageAgents',
   ReadReminders: 'readReminders',
   ManageReminders: 'manageReminders',
+  ReadReports: 'readReports',
 } as const
 
 export type AgencyPermissionName = (typeof AgencyPermission)[keyof typeof AgencyPermission]

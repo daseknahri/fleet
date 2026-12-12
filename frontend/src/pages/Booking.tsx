@@ -42,7 +42,10 @@ import '@/assets/css/booking.css'
 
 // R10-C02 — make sure to call `loadStripe` outside of a component’s
 // render to avoid recreating the `Stripe` object on every render.
-const stripePromise = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe ? loadStripe(env.STRIPE_PUBLISHABLE_KEY) : null
+// QA 12 Dec — no publishable key configured (local / pay-later-only
+// deployments): loadStripe('') throws a console IntegrationError on
+// every checkout/booking view. Only initialise Stripe with a real key.
+const stripePromise = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe && env.STRIPE_PUBLISHABLE_KEY && env.STRIPE_PUBLISHABLE_KEY !== 'undefined' ? loadStripe(env.STRIPE_PUBLISHABLE_KEY) : null
 
 /**
  * R10-C02 — the card form for an outstanding-balance payment:

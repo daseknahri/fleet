@@ -72,7 +72,10 @@ import '@/assets/css/checkout.css'
 // Make sure to call `loadStripe` outside of a component’s render to avoid
 // recreating the `Stripe` object on every render.
 //
-const stripePromise = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe ? loadStripe(env.STRIPE_PUBLISHABLE_KEY) : null
+// QA 12 Dec — no publishable key configured (local / pay-later-only
+// deployments): loadStripe('') throws a console IntegrationError on
+// every checkout/booking view. Only initialise Stripe with a real key.
+const stripePromise = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe && env.STRIPE_PUBLISHABLE_KEY && env.STRIPE_PUBLISHABLE_KEY !== 'undefined' ? loadStripe(env.STRIPE_PUBLISHABLE_KEY) : null
 
 const Checkout = () => {
   const location = useLocation()
@@ -214,9 +217,16 @@ const Checkout = () => {
   const paymentModeValue = payLater ? 'payLater' : payDeposit ? 'payDeposit' : payInFull ? 'payInFull' : 'payOnline'
   const bookLabel = payLater ? strings.BOOK_PAY_LATER : strings.BOOK_ONLINE
 
+  // QA 12 Dec — depositPrice starts at 0 before the car loads, so the
+  // old effect fired on mount and silently preselected pay-in-full
+  // online (rent + deposit due now) even for pay-later agencies.
+  // Wait for the car, then default pay-later agencies to pay at
+  // pickup; pay-in-full is only the no-deposit fallback.
   useEffect(() => {
-    if (depositPrice === 0 && !payInFull && !payLater && !payDeposit) setValue('payInFull', true)
-  }, [depositPrice, payInFull, payLater, payDeposit, setValue])
+    if (!car || payInFull || payLater || payDeposit) return
+    if (car.supplier.payLater) setValue('payLater', true)
+    else if (depositPrice === 0) setValue('payInFull', true)
+  }, [car, depositPrice, payInFull, payLater, payDeposit, setValue])
 
   const validatePhone = (phone: string) => {
     return isMobilePhone(phone)

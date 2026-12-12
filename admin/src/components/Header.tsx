@@ -126,6 +126,14 @@ const Header = ({
   // GH-07 — the admin-access audit page is platform-admin only (its
   // endpoint is authAdmin-only); hidden for everyone else.
   const showAuditLog = helper.admin(user)
+  // QA 12 Dec — nav must not lead a role to a page whose APIs it cannot
+  // read (403 console errors + "unhandled error" dead ends for staff).
+  const showReports = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadReports)
+  const showPayments = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadPayments)
+  const showCash = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadCash)
+  const showMaintenance = !!agencyPermissions?.loaded && (agencyPermissions.can(AgencyPermission.ReadExpenses) || agencyPermissions.can(AgencyPermission.ReadFleet))
+  const showTeam = helper.admin(user) || user?.type === bookcarsTypes.UserType.Supplier || agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
+  const showPlatformOnly = helper.admin(user)
 
   const [currentUser, setCurrentUser] = useState<bookcarsTypes.User>()
   const [lang, setLang] = useState(helper.getLanguage(env.DEFAULT_LANGUAGE))
@@ -342,17 +350,17 @@ const Header = ({
         { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true },
         { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true },
         { path: '/approbations', label: strings.APPROVALS, icon: <ApprovalsIcon />, visible: true },
-        { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: true },
+        { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: showReports },
       ],
     },
     {
       key: 'finance',
       label: strings.SECTION_FINANCE,
       items: [
-        { path: '/payments', label: strings.PAYMENTS, icon: <PaymentsIcon />, visible: true },
-        { path: '/whatsapp-payments', label: strings.WHATSAPP_PAYMENTS, icon: <PaymentsIcon />, visible: true },
+        { path: '/payments', label: strings.PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
+        { path: '/whatsapp-payments', label: strings.WHATSAPP_PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
         { path: '/invoices', label: strings.INVOICES, icon: <InvoicesIcon />, visible: showInvoices },
-        { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: true },
+        { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: showCash },
         { path: '/bank-details', label: strings.BANK_DETAILS, icon: <BankDetailsIcon />, visible: !!bankDetails?.showBankDetailsPage },
       ],
     },
@@ -361,10 +369,10 @@ const Header = ({
       label: strings.SECTION_FLEET,
       items: [
         { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true },
-        { path: '/suppliers', label: strings.COMPANIES, icon: <SuppliersIcon />, visible: true },
+        { path: '/suppliers', label: strings.COMPANIES, icon: <SuppliersIcon />, visible: showPlatformOnly },
         { path: '/countries', label: strings.COUNTRIES, icon: <CountriesIcon />, visible: true },
         { path: '/locations', label: strings.LOCATIONS, icon: <LocationsIcon />, visible: true },
-        { path: '/maintenance', label: strings.MAINTENANCE, icon: <MaintenanceIcon />, visible: true },
+        { path: '/maintenance', label: strings.MAINTENANCE, icon: <MaintenanceIcon />, visible: showMaintenance },
         { path: '/imports', label: strings.IMPORTS, icon: <ImportsIcon />, visible: showImports },
       ],
     },
@@ -372,10 +380,10 @@ const Header = ({
       key: 'people',
       label: strings.SECTION_PEOPLE,
       items: [
-        { path: '/users', label: strings.USERS, icon: <UsersIcon />, visible: true },
+        { path: '/users', label: strings.USERS, icon: <UsersIcon />, visible: showPlatformOnly },
         { path: '/clients', label: strings.CLIENTS, icon: <ClientsIcon />, visible: true },
         { path: '/agents', label: strings.AGENTS, icon: <AgentsIcon />, visible: showAgents },
-        { path: '/team', label: strings.TEAM, icon: <TeamIcon />, visible: true },
+        { path: '/team', label: strings.TEAM, icon: <TeamIcon />, visible: showTeam },
         { path: '/reminders', label: strings.REMINDERS, icon: <RemindersIcon />, visible: showReminders },
       ],
     },

@@ -138,7 +138,10 @@ const Team = () => {
     if ((isAdmin || isAgencyOwner) && selectedAgencyId) {
       void loadMemberships(selectedAgencyId)
     } else if (!isAdmin && !isAgencyOwner) {
-      void loadMemberships('')
+      // QA 12 Dec — team administration is owner/manager only; other
+      // staff get the unauthorized state without a 403 request.
+      setLoading(false)
+      setUnauthorized(true)
     }
   }, [selectedAgencyId, isAdmin, isAgencyOwner, isRtl, loadMemberships, userKnown])
 

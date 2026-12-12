@@ -210,8 +210,19 @@ const Invoices = () => {
   const [qSubtotal, setQSubtotal] = useState('')
   const [qTaxAmount, setQTaxAmount] = useState('')
 
+  const userRef = React.useRef<bookcarsTypes.User | undefined>(undefined)
   const load = useCallback(async (user?: bookcarsTypes.User) => {
     if (!user) {
+      setLoading(false)
+      return
+    }
+    userRef.current = user
+    // QA 12 Dec — staff loads wait for permissions; denied roles get the
+    // AccessDenied state without firing 403 requests.
+    if (user.type === bookcarsTypes.UserType.Staff && !agencyPermissions?.loaded) {
+      return
+    }
+    if (invoicesDenied) {
       setLoading(false)
       return
     }
@@ -243,7 +254,14 @@ const Invoices = () => {
     } finally {
       setLoading(false)
     }
-  }, [agencyPermissions?.supplier])
+  }, [agencyPermissions?.supplier, agencyPermissions?.loaded, invoicesDenied])
+
+  React.useEffect(() => {
+    if (agencyPermissions?.loaded && userRef.current) {
+      void load(userRef.current)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agencyPermissions?.loaded])
 
   // N1 surface: the invoice's approval state (record field first, then the
   // approvals queue entry for this invoice) is shown as a visible status.
