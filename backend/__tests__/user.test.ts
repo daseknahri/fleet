@@ -1829,35 +1829,57 @@ const seededAdminDescribe = fs.existsSync(SETUP_JS) ? describe : describe.skip
 seededAdminDescribe('R13-INF-02 — seeded admin gets a random one-time password', () => {
   it('seeds a missing admin with a random password and mustChangePassword set', async () => {
     const seedEmail = `${testHelper.getName('seeded-admin')}@test.bookcars.ma`
-    const { stdout, stderr } = await execFileAsync(process.execPath, [SETUP_JS], {
+
+    // Wave D (B13): while an admin already exists under a different
+    // email, setup must refuse to seed a second admin (a changed
+    // BC_ADMIN_EMAIL must not leave two platform admins). The
+    // globalSetup admin is present here, so this spawn must refuse.
+    const refusal = await execFileAsync(process.execPath, [SETUP_JS], {
       cwd: path.join(__dirname, '..'),
       env: { ...process.env, BC_ADMIN_EMAIL: seedEmail },
       timeout: 60000,
     })
-    const output = `${stdout}\n${stderr}`
-    // The one-time password is logged once at creation.
-    const match = output.match(/one-time password:\s*(\S+)/i)
-    expect(match).not.toBeNull()
-    const oneTimePassword = (match as RegExpMatchArray)[1]
+    expect(`${refusal.stdout}\n${refusal.stderr}`).toMatch(/already exists under a different email/i)
+    expect(await User.findOne({ email: seedEmail }).lean()).toBeNull()
 
-    const seeded = await User.findOne({ email: seedEmail }).lean()
-    expect(seeded).not.toBeNull()
-    expect((seeded as unknown as { mustChangePassword?: boolean }).mustChangePassword).toBe(true)
-    // The password is random: it matches neither the old public
-    // default nor the test password, and it matches the logged value.
-    expect(await bcrypt.compare('B00kC4r5', seeded!.password as string)).toBe(false)
-    expect(await bcrypt.compare(testHelper.PASSWORD, seeded!.password as string)).toBe(false)
-    expect(await bcrypt.compare(oneTimePassword, seeded!.password as string)).toBe(true)
+    // With no admin present at all, seeding still works: park the
+    // existing admin(s) as suppliers for the spawn, restore after.
+    const parked = await User.find({ type: bookcarsTypes.UserType.Admin }).select('_id').lean()
+    const parkedIds = parked.map((u) => u._id)
+    await User.updateMany({ _id: { $in: parkedIds } }, { $set: { type: bookcarsTypes.UserType.Supplier } })
+    try {
+      const { stdout, stderr } = await execFileAsync(process.execPath, [SETUP_JS], {
+        cwd: path.join(__dirname, '..'),
+        env: { ...process.env, BC_ADMIN_EMAIL: seedEmail },
+        timeout: 60000,
+      })
+      const output = `${stdout}\n${stderr}`
+      // The one-time password is logged once at creation.
+      const match = output.match(/one-time password:\s*(\S+)/i)
+      expect(match).not.toBeNull()
+      const oneTimePassword = (match as RegExpMatchArray)[1]
 
-    // Sign-in with the one-time password is refused until the
-    // password is changed.
-    const res = await request(app)
-      .post(`/api/sign-in/${bookcarsTypes.AppType.Admin}`)
-      .send({ email: seedEmail, password: oneTimePassword })
-    expect(res.statusCode).toBe(403)
-    expect(res.text).toContain('MUST_CHANGE_PASSWORD')
+      const seeded = await User.findOne({ email: seedEmail }).lean()
+      expect(seeded).not.toBeNull()
+      expect((seeded as unknown as { mustChangePassword?: boolean }).mustChangePassword).toBe(true)
+      // The password is random: it matches neither the old public
+      // default nor the test password, and it matches the logged value.
+      expect(await bcrypt.compare('B00kC4r5', seeded!.password as string)).toBe(false)
+      expect(await bcrypt.compare(testHelper.PASSWORD, seeded!.password as string)).toBe(false)
+      expect(await bcrypt.compare(oneTimePassword, seeded!.password as string)).toBe(true)
 
-    await User.deleteOne({ _id: seeded!._id })
+      // Sign-in with the one-time password is refused until the
+      // password is changed.
+      const res = await request(app)
+        .post(`/api/sign-in/${bookcarsTypes.AppType.Admin}`)
+        .send({ email: seedEmail, password: oneTimePassword })
+      expect(res.statusCode).toBe(403)
+      expect(res.text).toContain('MUST_CHANGE_PASSWORD')
+
+      await User.deleteOne({ _id: seeded!._id })
+    } finally {
+      await User.updateMany({ _id: { $in: parkedIds } }, { $set: { type: bookcarsTypes.UserType.Admin } })
+    }
   })
 })
 
