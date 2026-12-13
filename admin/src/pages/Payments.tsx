@@ -842,7 +842,6 @@ const Payments = () => {
       <div className="agency-payments">
         <div className="agency-payments__heading">
           <div>
-            <Typography component="p" className="agency-payments__eyebrow">{strings.EYEBROW}</Typography>
             <Typography component="h1" className="agency-payments__title">{strings.TITLE}<HelpIcon text={strings.HELP_PAYMENTS} /></Typography>
             <Typography className="agency-payments__subtitle">{strings.SUBTITLE}</Typography>
           </div>

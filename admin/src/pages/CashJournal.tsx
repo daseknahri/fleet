@@ -523,7 +523,6 @@ const CashJournal = () => {
       {cashDenied ? <AccessDenied /> : (
       <div className="agency-cash">
         <div className="agency-cash__heading">
-          <Typography component="p" className="agency-cash__eyebrow">{strings.EYEBROW}</Typography>
           <Typography component="h1" className="agency-cash__title">{strings.TITLE}</Typography>
           <Typography className="agency-cash__subtitle">{strings.SUBTITLE}</Typography>
           <div className="agency-cash__session">

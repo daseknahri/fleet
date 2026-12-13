@@ -44,3 +44,19 @@
   .agency-payments__summary { grid-template-columns:1fr; }
   .agency-payments__toolbar,.agency-payments__form-grid { grid-template-columns:1fr; flex-direction:column; }
 }
+
+/* R17 */
+.agency-payments__summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.agency-payments__summary .MuiCard-root { border-radius: var(--ga-radius); box-shadow: var(--ga-shadow); }
+.agency-payments__summary strong { font-size: 1.3rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.agency-payments__summary small { color: var(--ga-muted); font-weight: 650; }
+.agency-payments__panel { border-radius: var(--ga-radius); box-shadow: var(--ga-shadow); }
+.agency-payments__row { font-variant-numeric: tabular-nums; }
+.agency-payments__row:hover { background: #f4f8f6; }
+@media (max-width: 900px) { .agency-payments__summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
+@media (max-width: 480px) {
+  .agency-payments__summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .agency-payments__summary .MuiCardContent-root { grid-template-columns: 1fr; padding: 14px; }
+  .agency-payments__summary-icon { display: none; }
+  .agency-payments__heading .MuiButton-root { width: 100%; }
+}

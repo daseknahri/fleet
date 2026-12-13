@@ -1,6 +1,8 @@
 import React, { useMemo, useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Button } from '@mui/material'
+import { Button, Typography } from '@mui/material'
+import AddRoundedIcon from '@mui/icons-material/AddRounded'
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import Layout from '@/components/Layout'
@@ -80,6 +82,8 @@ const Bookings = () => {
   // restores their checkboxes/fields from the URL.
   const filterKey = searchParams.toString()
   const [loadingSuppliers, setLoadingSuppliers] = useState(true)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [rowCount, setRowCount] = useState<number | null>(null)
   const [offset, setOffset] = useState(0)
 
   useEffect(() => {
@@ -142,29 +146,39 @@ const Bookings = () => {
     <Layout onLoad={onLoad} strict>
       {user && (
         <div className="bookings">
+          <div className="bookings-head">
+            <div className="bookings-head__title">
+              <Typography component="h1" className="bookings__title">{strings.TITLE}</Typography>
+              {rowCount !== null && <span className="bookings-head__count">{rowCount}</span>}
+              <HelpIcon text={strings.HELP_BOOKINGS} />
+            </div>
+            <div className="bookings-head__actions">
+              <Button variant="outlined" startIcon={<TuneRoundedIcon />} className="bookings-filters-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((v) => !v)}>
+                {strings.FILTERS}
+              </Button>
+              {canManageBookings && (
+                <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => navigate('/create-booking')}>
+                  {strings.NEW_BOOKING}
+                </Button>
+              )}
+            </div>
+          </div>
+          <div className={`bookings-body${filtersOpen ? ' bookings-body--filters-open' : ''}`}>
           <div className="col-1">
             {leftPanel && (
               <>
                 {canManageBookings && (
-                  <>
-                    <Button variant="contained" className="btn-primary cl-new-booking" size="small" onClick={() => navigate('/create-booking')}>
-                      {strings.NEW_BOOKING}
-                    </Button>
-                    <HelpIcon text={strings.HELP_BOOKINGS} />
-                  </>
-                )}
-                {canManageBookings && (
-                  <Button variant="text" size="small" onClick={() => navigate('/trash')}>
+                  <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/trash')}>
                     {trashStrings.VIEW_TRASH}
                   </Button>
                 )}
                 {canManageBookings && (
-                  <Button variant="text" size="small" onClick={() => navigate('/cancel-requests')}>
+                  <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/cancel-requests')}>
                     {cancelStrings.TITLE}
                   </Button>
                 )}
                 {canManageBookings && (
-                  <Button variant="text" size="small" onClick={() => navigate('/amend-requests')}>
+                  <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/amend-requests')}>
                     {amendStrings.TITLE}
                   </Button>
                 )}
@@ -207,7 +221,9 @@ const Bookings = () => {
               loading={loadingSuppliers}
               hideDates={env.isMobile}
               checkboxSelection={!env.isMobile}
+              onLoad={(data) => setRowCount(data?.rowCount ?? null)}
             />
+          </div>
           </div>
         </div>
       )}

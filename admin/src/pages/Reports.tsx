@@ -334,11 +334,11 @@ const Reports = () => {
         ) : !report ? <Typography sx={{ p: 3 }}>{strings.EMPTY}</Typography> : (
           <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
             {cards.map(([key, label]) => (
-              <Box sx={{ flex: '1 1 220px', minWidth: 220 }} key={key}>
+              <Box sx={{ flex: '1 1 160px', minWidth: 150 }} key={key}>
                 <Card><CardContent><Typography color="text.secondary">{label}</Typography><Typography variant="h5" component="h2">{money(value(key))}</Typography>{key === 'revenueCollected' && value('rentRefunded') > 0 && (<Typography color="text.secondary">{strings.REFUNDED_INCL.replace('{amount}', money(value('rentRefunded')))}</Typography>)}</CardContent></Card>
               </Box>
             ))}
-            <Box sx={{ flex: '1 1 220px', minWidth: 220 }}>
+            <Box sx={{ flex: '1 1 160px', minWidth: 150 }}>
               <Card><CardContent><Typography color="text.secondary">{strings.UTILIZATION}</Typography><Typography variant="h5" component="h2">{value('utilizationPercent').toFixed(2)}%</Typography></CardContent></Card>
             </Box>
             <Box sx={{ width: '100%' }}>

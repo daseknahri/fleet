@@ -1,6 +1,8 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button, CircularProgress } from '@mui/material'
+import AddRoundedIcon from '@mui/icons-material/AddRounded'
+import TuneRoundedIcon from '@mui/icons-material/TuneRounded'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import * as helper from '@/utils/helper'
@@ -44,6 +46,7 @@ const Cars = () => {
   const [keyword, setKeyword] = useState('')
   const [rowCount, setRowCount] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [carSpecs, setCarSpecs] = useState<bookcarsTypes.CarSpecs>({})
   const [carType, setCarType] = useState<string[]>(bookcarsHelper.getAllCarTypes())
   const [gearbox, setGearbox] = useState<string[]>([bookcarsTypes.GearboxType.Automatic, bookcarsTypes.GearboxType.Manual])
@@ -192,16 +195,27 @@ const Cars = () => {
     <Layout onLoad={onLoad} strict>
       {user && (
         <div className="cars">
-          <h1 className="page-title">{commonStrings.CARS}</h1>
+          <div className="cars-head">
+            <div className="cars-head__title">
+              <h1 className="page-title">{commonStrings.CARS}</h1>
+              {rowCount > 0 && <span className="bookings-head__count">{rowCount}</span>}
+            </div>
+            <div className="cars-head__actions">
+              <Button variant="outlined" startIcon={<TuneRoundedIcon />} className="cars-filters-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((v) => !v)}>
+                {strings.FILTERS}
+              </Button>
+              {canManageFleet && (
+                <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => navigate('/create-car')}>
+                  {strings.NEW_CAR}
+                </Button>
+              )}
+            </div>
+          </div>
+          <div className={`cars-body${filtersOpen ? ' cars-body--filters-open' : ''}`}>
           <div className="col-1">
             <div className="col-1-container">
               <Search onSubmit={handleSearch} className="search" />
 
-              {canManageFleet && (
-                <Button type="submit" variant="contained" className="btn-primary new-car" size="small" onClick={() => navigate('/create-car')}>
-                  {strings.NEW_CAR}
-                </Button>
-              )}
               {canManageFleet && (
                 <Button variant="text" size="small" onClick={() => navigate('/trash')}>
                   {trashStrings.VIEW_TRASH}
@@ -259,6 +273,7 @@ const Cars = () => {
               onLoad={handleCarListLoad}
               onDelete={handleCarDelete}
             />
+          </div>
           </div>
         </div>
       )}

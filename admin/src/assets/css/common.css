@@ -334,11 +334,11 @@ div.bs-list .MuiButton-root,
 div.us-list .MuiButton-root,
 .MuiDataGrid-root .MuiButton-root,
 .MuiDataGrid-root .MuiIconButton-root {
-  min-height: 40px;
+  min-height: 44px;
 }
 
 .MuiDataGrid-root .MuiIconButton-root {
-  min-width: 40px;
+  min-width: 44px;
 }
 
 @media only screen and (width <=960px) {
@@ -392,3 +392,245 @@ div.us-list .MuiButton-root,
 .booking .MuiInputBase-root {
   min-height: 44px;
 }
+
+/* ============================================================
+   R17 UI rebuild — design system layer (Operate surface).
+   One token set, named by role. Mirrors the MUI theme in
+   main.tsx. Page sheets consume these; do not fork a second
+   system in a page file. Contrast pairs are computed in the
+   rebuild record (all text pairs >= 5.4:1).
+   ============================================================ */
+:root {
+  --ga-bg: #f6f7f5;
+  --ga-surface: #fff;
+  --ga-surface-muted: #f2f5f3;
+  --ga-ink: #16211d;
+  --ga-ink-2: #33413b;
+  --ga-muted: #4c5a54;
+  --ga-faint: #5d6d66;
+  --ga-border: #dde4df;
+  --ga-border-strong: #a7b5ad;
+  --ga-primary: #0b6b4f;
+  --ga-primary-dark: #084f3a;
+  --ga-primary-tint: #e3f2ec;
+  --ga-danger: #a61c14;
+  --ga-danger-solid: #b3261e;
+  --ga-danger-tint: #fdecea;
+  --ga-warning: #7a4a00;
+  --ga-warning-tint: #fef3d8;
+  --ga-info: #144f9e;
+  --ga-info-tint: #e3edfb;
+  --ga-success: #0e5c38;
+  --ga-success-tint: #dcf2e4;
+  --ga-neutral-tint: #ecefee;
+  --ga-header: #10201a;
+  --ga-radius: 14px;
+  --ga-radius-s: 10px;
+  --ga-shadow: 0 1px 2px rgb(22 33 29 / 5%), 0 4px 16px rgb(22 33 29 / 4%);
+  --ga-bottom-nav-h: 64px;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--ga-bg);
+  color: var(--ga-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: var(--ga-primary-tint);
+  color: var(--ga-primary-dark);
+}
+
+/* Legacy button classes now resolve to the one primary/secondary. */
+.btn-primary {
+  background-color: var(--ga-primary) !important;
+  color: #fff !important;
+  opacity: 1;
+}
+
+.btn-primary:hover {
+  background-color: var(--ga-primary-dark) !important;
+  opacity: 1;
+}
+
+.btn-secondary {
+  background-color: #fff !important;
+  color: var(--ga-ink) !important;
+  border: 1px solid var(--ga-border-strong) !important;
+  opacity: 1;
+}
+
+.btn-secondary:hover {
+  background-color: var(--ga-surface-muted) !important;
+  opacity: 1;
+}
+
+.btn-lnk {
+  color: var(--ga-primary) !important;
+  font-weight: 650 !important;
+  min-height: 44px;
+}
+
+/* Page titles: element+class beats MUI Typography body1, which
+   previously shrank Dashboard/Maintenance/Clients titles to
+   body size while sibling pages used !important 30px. */
+h1.page-title,
+h1[class*='__title'] {
+  margin: 0;
+  color: var(--ga-ink);
+  font-size: 1.75rem;
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -.02em;
+}
+
+/* Eyebrow kickers above headings are removed (craft floor ban);
+   the heading carries its own weight. JSX removed where owned;
+   this guards the rest. */
+[class*='__eyebrow'] {
+  display: none !important;
+}
+
+/* Money: right-aligned, tabular, never grey, never colour-only. */
+.ga-money,
+[class*='__amount'],
+.bp {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ga-money {
+  text-align: end;
+  font-weight: 700;
+  color: var(--ga-ink);
+}
+
+/* Status pill: text + marker, auto width (fixed 108px clipped
+   "Rent paid — deposit due" / "Completed" / "Cancelled"). */
+.ga-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: .8rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.ga-status::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.ga-status--success { background: var(--ga-success-tint); color: var(--ga-success); }
+.ga-status--danger { background: var(--ga-danger-tint); color: var(--ga-danger); }
+.ga-status--warning { background: var(--ga-warning-tint); color: var(--ga-warning); }
+.ga-status--info { background: var(--ga-info-tint); color: var(--ga-info); }
+.ga-status--neutral { background: var(--ga-neutral-tint); color: #44524c; }
+
+/* Empty / loading / error states are instructions. */
+.ga-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  min-height: 160px;
+  padding: 32px 20px;
+  text-align: center;
+  color: var(--ga-muted);
+}
+
+.ga-empty strong {
+  color: var(--ga-ink);
+  font-size: 1rem;
+}
+
+.ga-skeleton {
+  border-radius: var(--ga-radius-s);
+  background: linear-gradient(90deg, var(--ga-surface-muted) 25%, #e6ebe8 50%, var(--ga-surface-muted) 75%);
+  background-size: 200% 100%;
+  animation: ga-skeleton 1.4s ease-in-out infinite;
+}
+
+@keyframes ga-skeleton {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ga-skeleton {
+    animation: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Touch: every interactive element reaches 44px on coarse
+   pointers; inputs at 16px so iOS never zooms on focus. */
+@media (pointer: coarse) {
+  .MuiButton-root,
+  .MuiIconButton-root,
+  .MuiTab-root,
+  .MuiMenuItem-root,
+  .MuiListItemButton-root,
+  .MuiChip-root[role='button'] {
+    min-height: 44px;
+  }
+
+  .MuiCheckbox-root,
+  .MuiRadio-root,
+  .MuiSwitch-root {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+input,
+select,
+textarea {
+  font-size: 16px;
+}
+
+/* DataGrid: scanable rows, sticky header/footer inside the
+   grid viewport, no clipped status text. */
+.MuiDataGrid-root .MuiDataGrid-cell {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.MuiDataGrid-root .MuiDataGrid-columnHeader {
+  min-height: 48px;
+}
+
+.MuiDataGrid-root .MuiDataGrid-overlay {
+  color: var(--ga-muted);
+  font-size: .95rem;
+}
+
+/* Bottom navigation (mobile): content clears it + safe area. */
+@media only screen and (width <=960px) {
+  body.ga-has-bottom-nav {
+    padding-bottom: calc(var(--ga-bottom-nav-h) + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.supplier-badge-info { display: inline-flex; align-items: center; min-height: 44px; }

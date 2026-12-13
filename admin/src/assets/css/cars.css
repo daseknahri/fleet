@@ -1,103 +1,113 @@
+/* R17 — cars shell: title head + filter rail + fleet list.
+   Mobile: cars first, filters behind one toggle (was 10 filter
+   accordions before the first car). */
 div.cars {
   display: flex;
-  flex: 1 0 auto;
-  transform: translate3d(0, 0, 0);
+  flex-direction: column;
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  padding: 24px clamp(16px, 3vw, 40px) 48px;
+  box-sizing: border-box;
+}
+
+.cars-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.cars-head__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cars-head__actions {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.cars-filters-toggle {
+  display: none !important;
+}
+
+.cars-body {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+div.cars div.col-1 {
+  padding: 14px;
+  border: 1px solid var(--ga-border);
+  border-radius: var(--ga-radius);
+  background: var(--ga-surface);
+  box-shadow: var(--ga-shadow);
+}
+
+div.cars div.col-1 .filter label.accordion,
+div.cars div.col-1 .car-filter label.accordion {
+  background: var(--ga-surface-muted);
+  border-radius: var(--ga-radius-s);
+  font-weight: 700;
+  min-height: 44px;
 }
 
 div.cars div.search {
   width: 100%;
   display: flex;
-  justify-content: center;
+  justify-content: stretch;
+  margin-bottom: 10px;
 }
 
-div.cars div.col-1 .filter,
-div.cars div.col-1 div.info-box {
-  background-color: #fff;
+div.cars div.col-2 {
+  min-width: 0;
 }
 
-div.cars div.filter-progress-wrapper {
+div.cars .filter-progress-wrapper {
   width: 100%;
   height: 30px;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   margin: 10px 0;
 }
 
-div.cars div.filter-progress-wrapper .filter-progress {
-  color: #121212;
+div.cars .filter-progress {
+  color: var(--ga-primary);
 }
-
-/* Device width is less than or equal to 960px */
 
 @media only screen and (width <=960px) {
   div.cars {
+    padding: 18px 16px calc(24px + var(--ga-bottom-nav-h));
+  }
+
+  .cars-filters-toggle {
+    display: inline-flex !important;
+  }
+
+  .cars-head {
     flex-direction: column;
-    flex: 0 1 auto;
+    align-items: stretch;
   }
 
-  div.cars .sc-search {
-    width: 80%;
+  .cars-head__actions .MuiButton-root {
+    flex: 1 1 auto;
   }
 
-  div.cars .new-car {
-    margin-block: 20px 5px;
-    margin-inline: 0 5px;
-    width: 100%;
+  .cars-body {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   div.cars div.col-1 {
-    width: 100%;
-    padding: 15px;
-    display: flex;
-    justify-content: center;
+    display: none;
   }
 
-  div.cars div.col-1 div.col-1-container {
-    width: 100%;
-    max-width: 480px;
-  }
-
-  div.cars .car-filter {
-    text-align: start;
-  }
-
-  div.cars div.col-2 {
-    margin-top: 3px;
-    padding: 1px;
-    width: 100%;
-    display: flex;
-    justify-content: center;
-  }
-}
-
-/* Device width is greater than or equal to 960px */
-
-@media only screen and (width >=960px) {
-  div.cars {
-    flex-direction: row;
-  }
-
-  div.cars div.col-1 {
-    width: 300px;
-    margin-inline-start: 20px;
-  }
-
-  div.cars div.col-2 {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    flex: 1;
-  }
-
-  div.cars div.search {
-    margin-top: 15px;
-  }
-
-  div.cars .new-car {
-    margin-block: 10px 0;
-    margin-inline: 0 5px;
-    width: 100%;
+  .cars-body--filters-open div.col-1 {
+    display: block;
   }
 }

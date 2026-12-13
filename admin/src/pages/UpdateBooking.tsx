@@ -832,6 +832,7 @@ const UpdateBooking = () => {
       {visible && booking && (
         <div className="booking">
           <h1 style={visuallyHidden}>{strings.UPDATE_BOOKING_HEADING}</h1>
+          <div className="booking-head">
           <div className="booking-reference">
             {`${blStrings.REFERENCE} : ${booking.reference || (booking._id || '').slice(-8).toUpperCase()}`}
           </div>
@@ -934,6 +935,9 @@ const UpdateBooking = () => {
               )}
             </div>
           )}
+          </div>
+          <div className="booking-grid">
+          <div className="booking-main">
           <div className="col-1">
             <form onSubmit={handleSubmit(onSubmit)}>
               {/* R13-FE-05 — the full action stack moved above the form fields (was below the fieldset): staff reach SAVE / DELETE / CONFIRM without scrolling past the form. The SAVE submit button stays inside the form, so submit wiring is unchanged. */}
@@ -970,7 +974,7 @@ const UpdateBooking = () => {
                   <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/')}>
                     {strings.BACK_TO_DASHBOARD}
                   </Button>
-                  {!readOnlyInspection && (
+                  {!readOnlyInspection && canConfirmReservation && (
                     <Button variant="text" className="btn-margin-bottom" color="error" size="small" onClick={handleDelete}>
                       {commonStrings.DELETE}
                     </Button>
@@ -1536,6 +1540,8 @@ const UpdateBooking = () => {
 
             </form>
           </div>
+          </div>
+          <aside className="booking-aside">
           {agencyPermissions?.can(AgencyPermission.ManageBookings) && (
             <div className="col-1">
               <div className="signing-panel">
@@ -1611,6 +1617,8 @@ const UpdateBooking = () => {
               language={language}
               hidePrice
             />
+          </div>
+          </aside>
           </div>
 
           <Dialog maxWidth="sm" fullWidth open={openAmendDialog} onClose={() => setOpenAmendDialog(false)}>

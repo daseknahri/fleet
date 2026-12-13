@@ -4,7 +4,7 @@ import * as langHelper from '@/utils/langHelper'
 const strings = new LocalizedStrings({
   en: {
     EYEBROW: 'FINANCE', TITLE: 'Payments', HELP_PAYMENTS: 'All money received against rental contracts: rent, deposits and refunds. Record a payment against a booking; reverse it if it was a mistake.', HELP_RECEIVABLES: 'What clients still owe: rent outstanding and deposits due, with the due date. Start here each morning.', SUBTITLE: 'Record and review payments received against rental contracts.',
-    ADD: 'Record a payment', TOTAL: 'Payments recorded', ENTRIES: 'Transactions', SEARCH: 'Search contract, customer, or vehicle',
+    ADD: 'Record a payment', TOTAL: 'Net posted to ledger', ENTRIES: 'Transactions', SEARCH: 'Search contract, customer, or vehicle',
     DATE: 'Date', CONTRACT: 'Contract', CUSTOMER: 'Customer', VEHICLE: 'Vehicle', METHOD: 'Method', PURPOSE: 'Purpose', STATUS: 'Status',
     AMOUNT: 'Amount', REFERENCE: 'Reference', NOTE: 'Note', ACTIONS: 'Actions',
     EMPTY: 'No payments recorded yet — record the first payment from a booking or with the button above.', LOAD_ERROR: 'Could not load payments.', SAVE_ERROR: 'Could not record this payment.',
@@ -26,7 +26,7 @@ const strings = new LocalizedStrings({
   },
   fr: {
     EYEBROW: 'FINANCE', TITLE: 'Paiements', HELP_PAYMENTS: 'Tout l’argent reçu pour les contrats de location : loyers, cautions et remboursements. Enregistrez un paiement sur une réservation ; annulez-le en cas d’erreur.', HELP_RECEIVABLES: 'Ce que les clients doivent encore : loyers impayés et cautions dues, avec la date d’échéance. Commencez par ici chaque matin.', SUBTITLE: 'Enregistrez et consultez les paiements reçus pour les contrats.',
-    ADD: 'Enregistrer un paiement', TOTAL: 'Paiements enregistrés', ENTRIES: 'Transactions', SEARCH: 'Rechercher contrat, client ou véhicule',
+    ADD: 'Enregistrer un paiement', TOTAL: 'Net comptabilisé', ENTRIES: 'Transactions', SEARCH: 'Rechercher contrat, client ou véhicule',
     DATE: 'Date', CONTRACT: 'Contrat', CUSTOMER: 'Client', VEHICLE: 'Véhicule', METHOD: 'Mode', PURPOSE: 'Motif', STATUS: 'Statut',
     AMOUNT: 'Montant', REFERENCE: 'Référence', NOTE: 'Note', ACTIONS: 'Actions',
     EMPTY: 'Aucun paiement enregistré — enregistrez le premier depuis une réservation ou le bouton ci-dessus.', LOAD_ERROR: 'Impossible de charger les paiements.', SAVE_ERROR: 'Impossible d’enregistrer le paiement.',
@@ -48,7 +48,7 @@ const strings = new LocalizedStrings({
   },
   es: {
     EYEBROW: 'FINANZAS', TITLE: 'Pagos', HELP_PAYMENTS: 'Todo el dinero recibido por los contratos de alquiler: alquileres, depósitos y reembolsos. Registre un pago en una reserva; reviertalo si fue un error.', HELP_RECEIVABLES: 'Lo que aún deben los clientes: alquileres pendientes y depósitos adeudados, con la fecha de vencimiento. Empiece aquí cada mañana.', SUBTITLE: 'Registra y consulta los pagos recibidos por contrato.',
-    ADD: 'Registrar un pago', TOTAL: 'Pagos registrados', ENTRIES: 'Transacciones', SEARCH: 'Buscar contrato, cliente o vehículo',
+    ADD: 'Registrar un pago', TOTAL: 'Neto contabilizado', ENTRIES: 'Transacciones', SEARCH: 'Buscar contrato, cliente o vehículo',
     DATE: 'Fecha', CONTRACT: 'Contrato', CUSTOMER: 'Cliente', VEHICLE: 'Vehículo', METHOD: 'Método', PURPOSE: 'Concepto', STATUS: 'Estado',
     AMOUNT: 'Importe', REFERENCE: 'Referencia', NOTE: 'Nota', ACTIONS: 'Acciones',
     EMPTY: 'Todavía no hay pagos — registre el primero desde una reserva o con el botón superior.', LOAD_ERROR: 'No se pudieron cargar los pagos.', SAVE_ERROR: 'No se pudo registrar el pago.',
@@ -70,7 +70,7 @@ const strings = new LocalizedStrings({
   },
   ar: {
     EYEBROW: 'المالية', TITLE: 'المدفوعات', HELP_PAYMENTS: 'كل الأموال المستلمة مقابل عقود الإيجار: الإيجارات والضمانات والمبالغ المستردة. سجّل دفعة على حجز؛ وألغها إذا كانت خاطئة.', HELP_RECEIVABLES: 'ما تبقى على العملاء: الإيجارات المستحقة والضمانات الواجبة، مع تاريخ الاستحقاق. ابدأ من هنا كل صباح.', SUBTITLE: 'سجل وراجع المدفوعات المستلمة مقابل عقود التأجير.',
-    ADD: 'تسجيل دفعة', TOTAL: 'المدفوعات المسجلة', ENTRIES: 'المعاملات', SEARCH: 'البحث عن عقد أو عميل أو مركبة',
+    ADD: 'تسجيل دفعة', TOTAL: 'الصافي المسجل في الدفتر', ENTRIES: 'المعاملات', SEARCH: 'البحث عن عقد أو عميل أو مركبة',
     DATE: 'التاريخ', CONTRACT: 'العقد', CUSTOMER: 'العميل', VEHICLE: 'المركبة', METHOD: 'الطريقة', PURPOSE: 'الغرض', STATUS: 'الحالة',
     AMOUNT: 'المبلغ', REFERENCE: 'المرجع', NOTE: 'ملاحظة', ACTIONS: 'إجراءات',
     EMPTY: 'لا توجد مدفوعات بعد — سجّل أول دفعة من حجز أو بالزر أعلاه.', LOAD_ERROR: 'تعذر تحميل المدفوعات.', SAVE_ERROR: 'تعذر تسجيل هذه الدفعة.',

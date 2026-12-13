@@ -44,7 +44,6 @@ const Clients = () => {
         <div className="agency-clients">
           <div className="agency-clients__heading">
             <div>
-              <Typography component="p" className="agency-clients__eyebrow">{strings.EYEBROW}</Typography>
               <Typography component="h1" className="agency-clients__title">{strings.TITLE}</Typography>
               <Typography className="agency-clients__subtitle">{strings.SUBTITLE}</Typography>
             </div>
@@ -67,8 +66,8 @@ const Clients = () => {
 
           <div className="agency-clients__toolbar">
             <Search onSubmit={setKeyword} className="agency-clients__search" />
-            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginTop: 12 }}>
-              <FormControl variant="standard" style={{ minWidth: 160 }}>
+            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginTop: 12, minWidth: 0 }}>
+              <FormControl variant="outlined" size="small" style={{ minWidth: 150, flex: '1 1 150px' }}>
                 <InputLabel>{strings.FILTER_STATUS}</InputLabel>
                 <Select
                   label={strings.FILTER_STATUS}
@@ -81,7 +80,7 @@ const Clients = () => {
                   <MenuItem value={bookcarsTypes.ClientStatus.Blocked}>{commonStrings.CLIENT_STATUS_BLOCKED}</MenuItem>
                 </Select>
               </FormControl>
-              <FormControl variant="standard" style={{ minWidth: 160 }}>
+              <FormControl variant="outlined" size="small" style={{ minWidth: 150, flex: '1 1 150px' }}>
                 <InputLabel>{strings.FILTER_TYPE}</InputLabel>
                 <Select
                   label={strings.FILTER_TYPE}

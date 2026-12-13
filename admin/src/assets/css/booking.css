@@ -139,3 +139,154 @@ div.booking .booking-state-strip__next {
   font-size: 13px;
   color: #687676;
 }
+
+/* R17 — booking detail layout. The old flex-row put the summary,
+   form, signing panel, contract operations and price column side
+   by side in one row (reference clipped, panels squished at
+   1440px). Now: summary head, then form | aside grid. */
+div.booking {
+  display: block;
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  padding: 24px clamp(16px, 3vw, 40px) 48px;
+  box-sizing: border-box;
+}
+
+.booking-head {
+  padding: 18px;
+  margin-bottom: 16px;
+  border: 1px solid var(--ga-border);
+  border-radius: var(--ga-radius);
+  background: var(--ga-surface);
+  box-shadow: var(--ga-shadow);
+}
+
+.booking-reference {
+  color: var(--ga-ink);
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  overflow-wrap: anywhere;
+}
+
+.booking-head p {
+  color: var(--ga-muted);
+}
+
+div.booking .booking-state-strip {
+  margin: 14px 0 0;
+  padding: 12px;
+  border-color: var(--ga-border);
+  border-radius: var(--ga-radius-s);
+  background: var(--ga-surface-muted);
+}
+
+div.booking .booking-state-strip__chip {
+  background: var(--ga-surface);
+  border: 1px solid var(--ga-border);
+  color: var(--ga-ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.booking-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, .9fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.booking-main,
+.booking-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+div.booking div.col-1,
+div.booking div.col-2 {
+  padding: 18px;
+  border: 1px solid var(--ga-border);
+  border-radius: var(--ga-radius);
+  background: var(--ga-surface);
+  box-shadow: var(--ga-shadow);
+  min-width: 0;
+}
+
+div.booking .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-start;
+  margin: 0 0 18px;
+}
+
+div.booking .buttons button {
+  margin: 0 !important;
+  flex: 1 1 auto;
+}
+
+div.booking div.col-2 div.col-2-header {
+  padding: 0 0 12px;
+  justify-content: flex-start;
+  text-align: start;
+}
+
+div.booking div.col-2 div.col-2-header span.price-main {
+  display: block;
+  text-align: start;
+  font-size: 1.6rem;
+  color: var(--ga-ink);
+}
+
+div.booking div.col-2 div.col-2-header span.price-days,
+div.booking div.col-2 div.col-2-header span.price-day {
+  display: block;
+  text-align: start;
+  color: var(--ga-muted);
+  font-size: .88rem;
+}
+
+div.booking div.col-2 .car {
+  display: block;
+}
+
+div.booking div.col-2 section.car-list article {
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.signing-panel h3 {
+  margin: 0 0 8px;
+  font-size: 1.02rem;
+}
+
+@media only screen and (width <=960px) {
+  div.booking {
+    padding: 18px 16px calc(24px + var(--ga-bottom-nav-h));
+  }
+
+  .booking-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  div.booking .buttons button {
+    flex: 1 1 44%;
+  }
+
+  /* Save stays reachable: sticky action row above bottom nav. */
+  div.booking .booking-main .buttons {
+    position: sticky;
+    bottom: calc(var(--ga-bottom-nav-h) + env(safe-area-inset-bottom, 0px) + 8px);
+    z-index: 20;
+    padding: 10px;
+    margin-inline: -6px;
+    border: 1px solid var(--ga-border);
+    border-radius: var(--ga-radius);
+    background: rgb(255 255 255 / 97%);
+    box-shadow: 0 8px 24px rgb(22 33 29 / 14%);
+  }
+}

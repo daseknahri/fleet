@@ -230,7 +230,6 @@ const Team = () => {
         <div className="agency-team">
           <div className="agency-team__heading">
             <div>
-              <Typography component="p" className="agency-team__eyebrow">{strings.EYEBROW}</Typography>
               <Typography component="h1" className="agency-team__title">{strings.TITLE}</Typography>
               <Typography className="agency-team__subtitle">{strings.SUBTITLE}</Typography>
             </div>

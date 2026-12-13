@@ -42,6 +42,7 @@ const strings = new LocalizedStrings({
     FILTER_NAV: 'Filtrer le menu…',
     OPEN_MENU: 'Ouvrir le menu',
     ACCOUNT: 'Compte',
+    MORE: 'Plus',
     SHOW_MORE: 'Afficher plus',
   },
   ar: {
@@ -84,6 +85,7 @@ const strings = new LocalizedStrings({
     FILTER_NAV: 'تصفية القائمة…',
     OPEN_MENU: 'فتح القائمة',
     ACCOUNT: 'الحساب',
+    MORE: 'المزيد',
     SHOW_MORE: 'عرض المزيد',
   },
   en: {
@@ -126,6 +128,7 @@ const strings = new LocalizedStrings({
     FILTER_NAV: 'Filter menu…',
     OPEN_MENU: 'Open menu',
     ACCOUNT: 'Account',
+    MORE: 'More',
     SHOW_MORE: 'Show more',
   },
   es: {
@@ -168,6 +171,7 @@ const strings = new LocalizedStrings({
     FILTER_NAV: 'Filtrar el menú…',
     OPEN_MENU: 'Abrir el menú',
     ACCOUNT: 'Cuenta',
+    MORE: 'Más',
     SHOW_MORE: 'Mostrar más',
   },
 })

@@ -1592,8 +1592,6 @@ return
 
           <div>
 
-            <Typography component="p" className="agency-maintenance__eyebrow">{strings.EYEBROW}</Typography>
-
             <Typography component="h1" className="agency-maintenance__title">{strings.TITLE}<HelpIcon text={strings.HELP_EXPENSE_FORM} /></Typography>
 
             <Typography className="agency-maintenance__subtitle">{strings.SUBTITLE}</Typography>

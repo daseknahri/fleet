@@ -250,3 +250,114 @@ html {
   gap: 14px;
   padding-top: 8px !important;
 }
+
+/* R17 — brand in the bar + mobile bottom navigation. */
+.ga-appbar {
+  box-shadow: 0 1px 0 rgb(255 255 255 / 8%) !important;
+}
+
+.header-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 8px 4px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+}
+
+.header-brand-mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--ga-primary);
+  color: #fff;
+  font-size: .82rem;
+  font-weight: 800;
+  letter-spacing: .02em;
+}
+
+.header-brand-name {
+  font-size: 1.02rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@media only screen and (width <=600px) {
+  .header-brand-name {
+    display: none;
+  }
+}
+
+.ga-bottom-nav {
+  display: none;
+}
+
+@media only screen and (width <=960px) {
+  .ga-bottom-nav {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 1399;
+    display: flex;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-top: 1px solid var(--ga-border);
+    background: rgb(255 255 255 / 97%);
+    backdrop-filter: blur(8px);
+  }
+
+  .ga-bottom-nav__item {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: var(--ga-bottom-nav-h);
+    padding: 6px 2px;
+    border: 0;
+    background: transparent;
+    color: var(--ga-muted);
+    cursor: pointer;
+    font: inherit;
+    font-size: .72rem;
+    font-weight: 650;
+    line-height: 1.15;
+  }
+
+  .ga-bottom-nav__item svg {
+    font-size: 24px;
+  }
+
+  .ga-bottom-nav__item span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ga-bottom-nav__item--active {
+    color: var(--ga-primary-dark);
+    box-shadow: inset 0 3px 0 var(--ga-primary);
+  }
+}
+
+.side-menu .MuiListItemButton-root.Mui-selected {
+  background-color: var(--ga-primary-tint);
+  border-inline-start: 3px solid var(--ga-primary);
+  color: var(--ga-primary-dark);
+}
+
+.drawer-section-header .MuiListItemText-primary {
+  color: var(--ga-muted);
+  font-size: .78rem;
+  font-weight: 750;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}

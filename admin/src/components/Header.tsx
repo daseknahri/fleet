@@ -334,6 +334,13 @@ const Header = ({
     setMobileSearchOpen(false)
   }, [location.pathname])
 
+  // R17: mobile bottom navigation is rendered only for signed-in
+  // staff; the body class reserves space (+ safe area) for it.
+  useEffect(() => {
+    document.body.classList.toggle('ga-has-bottom-nav', isSignedIn)
+    return () => document.body.classList.remove('ga-has-bottom-nav')
+  }, [isSignedIn])
+
   // B-C1 (B-A-01/02/04/05/07/09): the drawer is now data-driven —
   // ListItemButton items (keyboard-operable, with a `selected` active
   // state), grouped into collapsible sections, with distinct icons for
@@ -481,7 +488,7 @@ const Header = ({
 
   return !hidden && (
     <div style={classes.grow} className="header">
-      <AppBar position="fixed" sx={{ bgcolor: '#121212' }}>
+      <AppBar position="fixed" sx={{ bgcolor: '#10201a' }} className="ga-appbar">
         <Toolbar className="toolbar">
           {isLoaded && isSignedIn && (
             <IconButton edge="start" sx={classes.menuButton} color="inherit" aria-label={strings.OPEN_MENU} onClick={handleSideMenuOpen}>
@@ -582,6 +589,12 @@ const Header = ({
               </div>
             </Drawer>
           </>
+          {isSignedIn && (
+            <button type="button" className="header-brand" onClick={() => navigate('/')} aria-label={env.WEBSITE_NAME}>
+              <span className="header-brand-mark" aria-hidden="true">GA</span>
+              <span className="header-brand-name">{env.WEBSITE_NAME}</span>
+            </button>
+          )}
           <div style={classes.grow} />
           <div className="header-desktop">
             {isSignedIn && (
@@ -646,6 +659,37 @@ const Header = ({
       {renderMobileMenu}
       {renderMenu}
       {renderLanguageMenu}
+      {isSignedIn && (
+        <nav className="ga-bottom-nav" aria-label={strings.DASHBOARD}>
+          {[
+            { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true },
+            { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true },
+            { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true },
+            { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: showCash },
+            { path: '/payments', label: strings.PAYMENTS, icon: <PaymentsIcon />, visible: !showCash && showPayments },
+          ].filter((item) => item.visible).map((item) => {
+            const active = item.path === '/'
+              ? location.pathname === '/' || location.pathname === '/dashboard'
+              : location.pathname.startsWith(item.path)
+            return (
+              <button
+                key={item.path}
+                type="button"
+                className={`ga-bottom-nav__item${active ? ' ga-bottom-nav__item--active' : ''}`}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => navigate(item.path)}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            )
+          })}
+          <button type="button" className="ga-bottom-nav__item" onClick={handleSideMenuOpen}>
+            <MenuIcon />
+            <span>{strings.MORE}</span>
+          </button>
+        </nav>
+      )}
     </div>
   )
 }

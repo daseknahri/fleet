@@ -901,7 +901,7 @@ const Dashboard = () => {
     return `${confirmed ? strings.CONFIRMED : strings.UNCONFIRMED} · ${paid ? strings.PAID : strings.UNPAID_AMOUNT.replace('{amount}', formatAmount(remaining))}`
   }
 
-  const bookingRow = (booking: Booking, dateField: 'from' | 'to', dateLabel: string, extra?: string) => (
+  const bookingRow = (booking: Booking, dateField: 'from' | 'to', dateLabel: string, extra?: string, tone?: 'danger' | 'warning') => (
     <button type="button" className="agency-dashboard__booking-row" key={`${dateField}-${booking._id}`} onClick={() => navigate(`/update-booking?b=${booking._id}`)}>
       <span className="agency-dashboard__booking-car"><DirectionsCarRoundedIcon /></span>
       <span className="agency-dashboard__booking-info">
@@ -912,7 +912,7 @@ const Dashboard = () => {
         <span>{dateLabel}</span>
         <strong>{formatDate(booking[dateField])}</strong>
       </span>
-      <Chip size="small" label={extra || bookingLabel(booking)} className="agency-dashboard__status" />
+      <Chip size="small" label={extra || bookingLabel(booking)} className={`agency-dashboard__status${tone ? ` agency-dashboard__status--${tone}` : ''}`} />
     </button>
   )
 
@@ -1179,7 +1179,7 @@ const Dashboard = () => {
                   <>
                     <Typography className="agency-dashboard__panel-copy">{`${strings.PAYMENT_OVERDUE}: ${overdueRows.length}`}{overdueRows.length > 5 && <Button size="small" onClick={() => navigate('/payments')}>{strings.VIEW_ALL}</Button>}</Typography>
                     <div className="agency-dashboard__booking-list">
-                      {overdueRows.slice(0, 5).map((row) => bookingRow(row.booking, 'to', strings.RETURN_LABEL, `${strings.PAYMENT_OVERDUE} · ${formatAmount(row.outstandingBalance)}`))}
+                      {overdueRows.slice(0, 5).map((row) => bookingRow(row.booking, 'to', strings.RETURN_LABEL, `${strings.PAYMENT_OVERDUE} · ${formatAmount(row.outstandingBalance)}`, 'danger'))}
                     </div>
                   </>
                 )}
@@ -1221,7 +1221,7 @@ const Dashboard = () => {
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
           returnsList.length === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_RETURNS}</Typography></div> : (
             <div className="agency-dashboard__booking-list">
-              {returnsList.slice(0, 10).map(({ booking, overdue }) => bookingRow(booking, 'to', strings.RETURN_LABEL, overdue ? `${strings.RETURN_OVERDUE} · ${formatDate(booking.to)}` : departureChip(booking)))}
+              {returnsList.slice(0, 10).map(({ booking, overdue }) => bookingRow(booking, 'to', strings.RETURN_LABEL, overdue ? `${strings.RETURN_OVERDUE} · ${formatDate(booking.to)}` : departureChip(booking), overdue ? 'danger' : undefined))}
             </div>
           )
         ))}
@@ -1344,7 +1344,6 @@ const Dashboard = () => {
       <div className="agency-dashboard">
         <Box className="agency-dashboard__heading">
           <div>
-            <Typography component="p" className="agency-dashboard__eyebrow">{strings.EYEBROW}</Typography>
             <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}</Typography>
             <Typography className="agency-dashboard__subtitle">{strings.SUBTITLE}</Typography>
           </div>
@@ -1371,10 +1370,10 @@ const Dashboard = () => {
               )}
             </div>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              <Button variant={queue.approvals ? 'contained' : 'outlined'} onClick={() => navigate('/approbations')}>{`${strings.PENDING_APPROVALS}: ${queue.status === 'loading' ? '…' : queue.approvals ?? '—'}`}</Button>
-              <Button variant={queue.cancels ? 'contained' : 'outlined'} onClick={() => navigate('/cancel-requests')}>{`${strings.CANCEL_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.cancels ?? '—'}`}</Button>
-              <Button variant={queue.amends ? 'contained' : 'outlined'} onClick={() => navigate('/amend-requests')}>{`${strings.AMEND_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.amends ?? '—'}`}</Button>
-              <Button variant={queue.refunds ? 'contained' : 'outlined'} onClick={() => navigate('/payments')}>{`${strings.PENDING_REFUNDS}: ${queue.status === 'loading' ? '…' : queue.refunds ?? '—'}`}</Button>
+              <Button variant={queue.approvals ? 'contained' : 'outlined'} color={queue.approvals ? 'warning' : 'inherit'} onClick={() => navigate('/approbations')}>{`${strings.PENDING_APPROVALS}: ${queue.status === 'loading' ? '…' : queue.approvals ?? '—'}`}</Button>
+              <Button variant={queue.cancels ? 'contained' : 'outlined'} color={queue.cancels ? 'warning' : 'inherit'} onClick={() => navigate('/cancel-requests')}>{`${strings.CANCEL_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.cancels ?? '—'}`}</Button>
+              <Button variant={queue.amends ? 'contained' : 'outlined'} color={queue.amends ? 'warning' : 'inherit'} onClick={() => navigate('/amend-requests')}>{`${strings.AMEND_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.amends ?? '—'}`}</Button>
+              <Button variant={queue.refunds ? 'contained' : 'outlined'} color={queue.refunds ? 'error' : 'inherit'} onClick={() => navigate('/payments')}>{`${strings.PENDING_REFUNDS}: ${queue.status === 'loading' ? '…' : queue.refunds ?? '—'}`}</Button>
             </Stack>
             <Typography component="h3" className="agency-dashboard__panel-title" sx={{ mt: 2 }}>{`${strings.PAYMENT_DEADLINES} (${bookingsBlock.status === 'ready' ? paymentDeadlines.length : '…'})`}</Typography>
             {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
@@ -1383,7 +1382,7 @@ const Dashboard = () => {
                 : (
                   <>
                     <div className="agency-dashboard__booking-list">
-                      {paymentDeadlines.slice(0, 10).map(({ booking, remaining }) => bookingRow(booking, 'from', strings.DEPARTURE, `${new Date(booking.paymentDueBy as Date).getTime() < Date.now() ? strings.PAYMENT_OVERDUE : strings.DUE_BY.replace('{date}', formatDate(booking.paymentDueBy as Date))} · ${formatAmount(remaining)}`))}
+                      {paymentDeadlines.slice(0, 10).map(({ booking, remaining }) => bookingRow(booking, 'from', strings.DEPARTURE, `${new Date(booking.paymentDueBy as Date).getTime() < Date.now() ? strings.PAYMENT_OVERDUE : strings.DUE_BY.replace('{date}', formatDate(booking.paymentDueBy as Date))} · ${formatAmount(remaining)}`, new Date(booking.paymentDueBy as Date).getTime() < Date.now() ? 'danger' : 'warning'))}
                     </div>
                     {paymentDeadlines.length > 10 && <Button size="small" onClick={() => navigate('/payments')}>{strings.VIEW_ALL}</Button>}
                   </>

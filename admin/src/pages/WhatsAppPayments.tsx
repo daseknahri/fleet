@@ -26,6 +26,7 @@ import * as langHelper from '@/utils/langHelper'
 import * as RentalPaymentService from '@/services/RentalPaymentService'
 
 import '@/assets/css/dashboard.css'
+import '@/assets/css/whatsapp-payments.css'
 
 /**
  * WhatsApp payment flow — staff confirmation queue. Each row is a
@@ -112,18 +113,21 @@ const WhatsAppPayments = () => {
       field: 'reference',
       headerName: strings.REFERENCE,
       flex: 1,
+      minWidth: 130,
       valueGetter: (_value, row) => row.bookingReference || '',
     },
     {
       field: 'driver',
       headerName: strings.DRIVER,
-      flex: 1,
+      flex: 1.2,
+      minWidth: 170,
       valueGetter: (_value, row) => (row.driverPhone ? `${row.driverName || ''} (${row.driverPhone})` : row.driverName || ''),
     },
     {
       field: 'car',
       headerName: strings.CAR,
-      flex: 1,
+      flex: 1.1,
+      minWidth: 160,
       valueGetter: (_value, row) => row.carName || '',
     },
     {
@@ -142,13 +146,19 @@ const WhatsAppPayments = () => {
       field: 'amount',
       headerName: strings.AMOUNT,
       flex: 0.8,
-      valueGetter: (_value, row) => `${row.payment.amount} ${row.payment.currency || row.currency}`,
+      minWidth: 120,
+      align: 'right',
+      headerAlign: 'right',
+      valueGetter: (_value, row) => `${Number(row.payment.amount).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${row.payment.currency || row.currency}`,
     },
     {
       field: 'outstanding',
       headerName: strings.OUTSTANDING,
       flex: 0.8,
-      valueGetter: (_value, row) => `${row.outstandingBalance} ${row.currency}`,
+      minWidth: 130,
+      align: 'right',
+      headerAlign: 'right',
+      valueGetter: (_value, row) => `${Number(row.outstandingBalance).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${row.currency}`,
     },
     {
       field: 'review',
@@ -158,8 +168,8 @@ const WhatsAppPayments = () => {
     },
     {
       field: 'actions',
-      headerName: '',
-      flex: 1.6,
+      headerName: commonStrings.ACTIONS,
+      width: 320,
       sortable: false,
       renderCell: (params: GridRenderCellParams<bookcarsTypes.WhatsAppPaymentQueueRow>) => (
         <>
@@ -197,8 +207,46 @@ const WhatsAppPayments = () => {
           {!canReadPayments ? (
             <AccessDenied />
           ) : rows.length === 0 && !loading ? (
-            <Typography>{strings.EMPTY}</Typography>
+            <div className="ga-empty whatsapp-empty">
+              <strong>{strings.EMPTY}</strong>
+            </div>
           ) : (
+            <>
+            <div className="whatsapp-cards">
+              {rows.map((row) => (
+                <article key={row.payment._id} className="whatsapp-card">
+                  <div className="whatsapp-card__head">
+                    <div>
+                      <strong>{row.bookingReference || '—'}</strong>
+                      <span>{row.driverName || ''}{row.driverPhone ? ` · ${row.driverPhone}` : ''}</span>
+                    </div>
+                    <span className="ga-status ga-status--warning">{commonStrings.BOOKING_STATUS_PENDING}</span>
+                  </div>
+                  <div className="whatsapp-card__meta">
+                    <span>{row.carName || ''}</span>
+                    <span>{`${strings.PICKUP}: ${row.pickupAt ? new Date(row.pickupAt).toLocaleDateString(language) : '—'}`}</span>
+                    <span>{`${strings.DECLARED}: ${row.payment.createdAt ? new Date(row.payment.createdAt).toLocaleString(language) : '—'}`}</span>
+                    {row.needsReview && <span className="whatsapp-card__review">{row.reviewReason || strings.REVIEW}</span>}
+                  </div>
+                  <div className="whatsapp-card__money">
+                    <span>{strings.AMOUNT}<strong>{`${Number(row.payment.amount).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${row.payment.currency || row.currency}`}</strong></span>
+                    <span>{strings.OUTSTANDING}<strong>{`${Number(row.outstandingBalance).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${row.currency}`}</strong></span>
+                  </div>
+                  <div className="whatsapp-card__actions">
+                    <Button variant="text" onClick={() => navigate(`/update-booking?b=${typeof row.payment.booking === 'string' ? row.payment.booking : row.payment.booking?._id}`)}>
+                      {strings.VIEW_BOOKING}
+                    </Button>
+                    {canRecordPayments && row.payment.status !== bookcarsTypes.RentalPaymentStatus.RefundOwed && (
+                      <Button variant="contained" onClick={() => openDecide(row, 'confirm')}>{strings.CONFIRM}</Button>
+                    )}
+                    {canRecordPayments && (
+                      <Button variant="outlined" color="error" onClick={() => openDecide(row, 'reject')}>{strings.REJECT}</Button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+            <div className="whatsapp-grid">
             <DataGrid
               getRowId={(row: bookcarsTypes.WhatsAppPaymentQueueRow): string => row.payment._id as string}
               columns={columns}
@@ -210,7 +258,10 @@ const WhatsAppPayments = () => {
               onPaginationModelChange={setPaginationModel}
               pageSizeOptions={[env.PAGE_SIZE, 50, 100]}
               disableRowSelectionOnClick
+              getRowHeight={() => 'auto'}
             />
+            </div>
+            </>
           )}
           <Dialog maxWidth="sm" fullWidth open={!!pendingRow} onClose={() => setPendingRow(null)}>
             <DialogTitle className="dialog-header">

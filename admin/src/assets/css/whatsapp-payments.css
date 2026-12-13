@@ -1,0 +1,101 @@
+/* R17 — WhatsApp confirmation queue: cards on phones (the
+   9-column grid truncated every cell at 390px), grid on desktop. */
+.whatsapp-cards {
+  display: none;
+}
+
+.whatsapp-grid .MuiDataGrid-root {
+  min-height: 220px;
+}
+
+.whatsapp-empty {
+  border: 1px solid var(--ga-border);
+  border-radius: var(--ga-radius);
+  background: var(--ga-surface);
+}
+
+@media only screen and (width <=960px) {
+  .whatsapp-grid {
+    display: none;
+  }
+
+  .whatsapp-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .whatsapp-card {
+    padding: 16px;
+    border: 1px solid var(--ga-border);
+    border-radius: var(--ga-radius);
+    background: var(--ga-surface);
+    box-shadow: var(--ga-shadow);
+  }
+
+  .whatsapp-card__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .whatsapp-card__head strong {
+    display: block;
+    font-size: 1.02rem;
+  }
+
+  .whatsapp-card__head span {
+    color: var(--ga-muted);
+    font-size: .88rem;
+  }
+
+  .whatsapp-card__meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 10px;
+    color: var(--ga-ink-2);
+    font-size: .92rem;
+  }
+
+  .whatsapp-card__review {
+    color: var(--ga-danger);
+    font-weight: 650;
+  }
+
+  .whatsapp-card__money {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--ga-border);
+  }
+
+  .whatsapp-card__money span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    color: var(--ga-muted);
+    font-size: .82rem;
+    font-weight: 650;
+  }
+
+  .whatsapp-card__money strong {
+    color: var(--ga-ink);
+    font-size: 1.08rem;
+    font-weight: 800;
+  }
+
+  .whatsapp-card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  .whatsapp-card__actions .MuiButton-root {
+    flex: 1 1 auto;
+  }
+}

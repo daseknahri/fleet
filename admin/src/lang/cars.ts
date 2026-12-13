@@ -9,7 +9,7 @@ const isUS = language === 'en' && env.CURRENCY === '$'
 
 const strings = new LocalizedStrings({
   fr: {
-    NEW_CAR: 'Nouvelle voiture',
+    FILTERS: 'Filtres', NEW_CAR: 'Nouvelle voiture',
     DELETE_CAR: 'Êtes-vous sûr de vouloir supprimer cette voiture ?',
     CAR_CURRENCY: `${commonStrings.CURRENCY}/jour`,
     FUEL_POLICY: 'Politique carburant',
@@ -113,7 +113,7 @@ const strings = new LocalizedStrings({
     CAR_RANGE_CARAVAN: 'Caravane',
   },
   ar: {
-    NEW_CAR: 'مركبة جديدة',
+    FILTERS: 'عوامل التصفية', NEW_CAR: 'مركبة جديدة',
     DELETE_CAR: 'هل تريد حذف هذه المركبة؟',
     CAR_CURRENCY: `${commonStrings.CURRENCY}/اليوم`,
     FUEL_POLICY: 'سياسة الوقود',
@@ -143,7 +143,7 @@ const strings = new LocalizedStrings({
     CAR_RANGE_MINI: 'سيارة', CAR_RANGE_MIDI: 'SUV', CAR_RANGE_MAXI: 'شاحنة صغيرة', CAR_RANGE_SCOOTER: 'دراجة', CAR_RANGE_BUS: 'حافلة', CAR_RANGE_TRUCK: 'شاحنة', CAR_RANGE_CARAVAN: 'مقطورة',
   },
   en: {
-    NEW_CAR: 'New car',
+    FILTERS: 'Filters', NEW_CAR: 'New car',
     DELETE_CAR: 'Are you sure you want to delete this car?',
     CAR_CURRENCY: `${commonStrings.CURRENCY}/day`,
     FUEL_POLICY: 'Fuel policy',
@@ -248,7 +248,7 @@ const strings = new LocalizedStrings({
     CAR_RANGE_CARAVAN: 'Caravan',
   },
   es: {
-    NEW_CAR: 'Nuevo coche',
+    FILTERS: 'Filtros', NEW_CAR: 'Nuevo coche',
     DELETE_CAR: '¿Estás seguro de que quieres eliminar este coche?',
     CAR_CURRENCY: `${commonStrings.CURRENCY}/día`,
     FUEL_POLICY: 'Política de combustible',

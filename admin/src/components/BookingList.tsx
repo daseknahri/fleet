@@ -84,11 +84,16 @@ const BookingList = ({
   const navigate = useNavigate()
   const agencyPermissions = useAgencyPermissions()
   const canManageBookings = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageBookings)
+  // R17 (QA P2): trashing a booking is an owner/manager action —
+  // counter staff keep Open/Edit but no longer see DELETE.
+  const canDeleteBookings = !agencyPermissions?.loaded
+    || agencyPermissions.role === bookcarsTypes.AgencyRole.Owner
+    || agencyPermissions.role === bookcarsTypes.AgencyRole.Manager
   const theme = useTheme()
   // B-A-17: narrow desktop widths hide the low-value columns instead of
   // squeezing all seven flex columns (the grid itself only renders on
   // desktop — phones already get the card list below).
-  const isNarrowGrid = useMediaQuery(theme.breakpoints.down('lg'))
+  const isNarrowGrid = useMediaQuery(theme.breakpoints.down('xl'))
   const [columnVisibilityModel, setColumnVisibilityModel] = useState<GridColumnVisibilityModel>({})
 
   useEffect(() => {
@@ -278,7 +283,7 @@ const BookingList = ({
       {
         field: 'reference',
         headerName: strings.REFERENCE,
-        flex: 1.2,
+        flex: 1,
         minWidth: 150,
         sortable: false,
         renderCell: ({ row }: GridRenderCellParams<bookcarsTypes.Booking>) => (
@@ -301,7 +306,8 @@ const BookingList = ({
       {
         field: 'driver',
         headerName: strings.DRIVER,
-        flex: 1,
+        flex: 1.1,
+        minWidth: 138,
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => <Link href={`/user?u=${(row.driver as bookcarsTypes.User)._id}`}>{value}</Link>,
         valueGetter: (value: bookcarsTypes.User) => value?.fullName,
       },
@@ -309,12 +315,14 @@ const BookingList = ({
         field: 'from',
         headerName: commonStrings.FROM,
         flex: 1,
+        minWidth: 138,
         valueGetter: (value: string) => getDate(value),
       },
       {
         field: 'to',
         headerName: commonStrings.TO,
         flex: 1,
+        minWidth: 138,
         valueGetter: (value: string) => getDate(value),
         // R9-21 — a stored From-after-To shape (amend/return history)
         // must not render silently: the warning icon names the problem.
@@ -333,14 +341,18 @@ const BookingList = ({
       {
         field: 'price',
         headerName: strings.PRICE,
-        flex: 1,
+        flex: 0.9,
+        minWidth: 108,
+        align: 'right',
+        headerAlign: 'right',
         renderCell: ({ value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => <span className="bp">{value}</span>,
         valueGetter: (value: number) => bookcarsHelper.formatPrice(value, commonStrings.CURRENCY, _language),
       },
       {
         field: 'status',
         headerName: strings.STATUS,
-        flex: 1,
+        flex: 1.3,
+        minWidth: 190,
         // Wave 1.6 — split 'Paid': rent paid but deposit still due reads
         // 'Rent paid — deposit due' (depositPaid is attached by getBookings).
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, bookcarsTypes.BookingStatus>) => {
@@ -366,7 +378,7 @@ const BookingList = ({
       {
         field: 'action',
         headerName: commonStrings.ACTIONS,
-        width: 190,
+        width: 148,
         align: 'center',
         headerAlign: 'center',
         sortable: false,
@@ -383,11 +395,13 @@ const BookingList = ({
               {canManageBookings && (
                 <>
                   <Button size="small" variant="outlined" onClick={() => navigate(`/update-booking?b=${row._id}`)}>{strings.OPEN_BOOKING}</Button>
-                  <Tooltip title={commonStrings.DELETE}>
-                    <IconButton onClick={handleDelete}>
-                      <DeleteIcon />
-                    </IconButton>
-                  </Tooltip>
+                  {canDeleteBookings && (
+                    <Tooltip title={commonStrings.DELETE}>
+                      <IconButton onClick={handleDelete} aria-label={commonStrings.DELETE}>
+                        <DeleteIcon />
+                      </IconButton>
+                    </Tooltip>
+                  )}
                 </>
               )}
             </div>
@@ -404,15 +418,18 @@ const BookingList = ({
                 <EditIcon />
               </IconButton>
             </Tooltip>
-            <Tooltip title={strings.DELETE_SELECTION}>
-              <IconButton
-                onClick={() => {
-                  prepareTrashDialog(selectedIds)
-                }}
-              >
-                <DeleteIcon />
-              </IconButton>
-            </Tooltip>
+            {canDeleteBookings && (
+              <Tooltip title={strings.DELETE_SELECTION}>
+                <IconButton
+                  aria-label={strings.DELETE_SELECTION}
+                  onClick={() => {
+                    prepareTrashDialog(selectedIds)
+                  }}
+                >
+                  <DeleteIcon />
+                </IconButton>
+              </Tooltip>
+            )}
           </div>
         ) : (
           <span>{commonStrings.ACTIONS}</span>
@@ -428,8 +445,8 @@ const BookingList = ({
       _columns.unshift({
         field: 'car',
         headerName: strings.CAR,
-        flex: 1.5,
-        minWidth: 180,
+        flex: 1.4,
+        minWidth: 168,
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => <Link href={`/car?cr=${(row.car as bookcarsTypes.Car)._id}`}>{value}</Link>,
         valueGetter: (value: bookcarsTypes.Car) => value?.name,
       })
@@ -440,7 +457,7 @@ const BookingList = ({
         field: 'supplier',
         headerName: commonStrings.SUPPLIER,
         flex: 1.2,
-        minWidth: 150,
+        minWidth: 138,
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => (
           <Link href={`/supplier?c=${(row.supplier as bookcarsTypes.User)._id}`} className="cell-supplier">
             <img src={bookcarsHelper.joinURL(env.CDN_USERS, (row.supplier as bookcarsTypes.User).avatar)} alt={value} />
@@ -634,7 +651,6 @@ const BookingList = ({
   const _es = _language === 'es'
   const _locale = _language === 'ar' ? dfnsAR : _fr ? dfnsFR : _es ? dfnsES : dfnsENUS
   const _format = _fr ? 'eee d LLL yyyy kk:mm' : 'eee, d LLL yyyy, p'
-  const bookingDetailHeight = env.SUPPLIER_IMAGE_HEIGHT + 10
 
   return (
     <div className="bs-list">
@@ -663,155 +679,104 @@ const BookingList = ({
               const showLifecycleLabel = !!lifecycleLabel && lifecycleLabel !== statusLabel
 
               return (
-                <div key={booking._id} className="booking-details">
-                  <div className={`bs bs-${booking.status.toLowerCase()}`}>
-                    <span>{statusLabel}</span>
-                    {showLifecycleLabel && <span className="lifecycle-label">{lifecycleLabel}</span>}
-                  </div>
-                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                    <span className="booking-detail-title">{strings.CAR}</span>
-                    <div className="booking-detail-value booking-detail-value-strong">
+                <article key={booking._id} className="booking-card">
+                  <div className="booking-card__head">
+                    <div className="booking-card__car">
                       <Link href={`car/?cr=${(booking.car as bookcarsTypes.Car)._id}`}>{(booking.car as bookcarsTypes.Car).name}</Link>
+                      <span className="booking-card__ref">{booking.reference || (booking._id || '').slice(-8).toUpperCase()}</span>
                     </div>
+                    <span className={`bs bs-${booking.status.toLowerCase()} booking-card__status`}>
+                      {statusLabel}
+                      {showLifecycleLabel && <span className="lifecycle-label">{lifecycleLabel}</span>}
+                    </span>
                   </div>
-                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                    <span className="booking-detail-title">{strings.DAYS}</span>
-                    <div className="booking-detail-value booking-detail-value-strong">
-                      {`${helper.getDaysShort(bookcarsHelper.days(from, to), _language)} (${bookcarsHelper.capitalize(
-                        format(from, _format, { locale: _locale }),
-                      )} - ${bookcarsHelper.capitalize(format(to, _format, { locale: _locale }))})`}
-                      {/* R9-21 — the stored shape renders silently on
-                          mobile too: flag the inversion under the dates. */}
-                      {from > to && (<><br /><small className="booking-date-warning">{strings.INVERTED_DATES}</small></>)}
-                    </div>
-                  </div>
-                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                    <span className="booking-detail-title">{strings.REFERENCE}</span>
-                    <div className="booking-detail-value">
-                      {booking.reference || (booking._id || '').slice(-8).toUpperCase()}
-                    </div>
-                  </div>
-                  {booking.overlapException && (
-                    <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                      <span className="booking-detail-title">{strings.OVERLAP_EXCEPTION}</span>
-                      <div className="booking-detail-value">{booking.overlapException.reason}</div>
-                    </div>
-                  )}
-                  {booking.onlineSignature?.signedAt && (
-                    <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                      <span className="booking-detail-title">{strings.SIGNED_ONLINE}</span>
-                      <div className="booking-detail-value">{formatAgencyDateTime(booking.onlineSignature.signedAt)}</div>
-                    </div>
-                  )}
-                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                    <span className="booking-detail-title">{strings.DRIVER}</span>
-                    <div className="booking-detail-value">
+                  <div className="booking-card__meta">
+                    <span>
+                      <strong>{helper.getDaysShort(bookcarsHelper.days(from, to), _language)}</strong>
+                      {` · ${bookcarsHelper.capitalize(format(from, _format, { locale: _locale }))} → ${bookcarsHelper.capitalize(format(to, _format, { locale: _locale }))}`}
+                      {from > to && (<> <small className="booking-date-warning">{strings.INVERTED_DATES}</small></>)}
+                    </span>
+                    <span>
                       <Link href={`user/?u=${(booking.driver as bookcarsTypes.User)._id}`}>{(booking.driver as bookcarsTypes.User).fullName}</Link>
-                    </div>
+                      {` · ${(booking.pickupLocation as bookcarsTypes.Location).name}`}
+                      {(booking.dropOffLocation as bookcarsTypes.Location)._id !== (booking.pickupLocation as bookcarsTypes.Location)._id
+                        && ` → ${(booking.dropOffLocation as bookcarsTypes.Location).name}`}
+                    </span>
+                    {booking.overlapException && <span>{`${strings.OVERLAP_EXCEPTION}: ${booking.overlapException.reason}`}</span>}
+                    {booking.onlineSignature?.signedAt && <span>{`${strings.SIGNED_ONLINE}: ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</span>}
                   </div>
-                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                    <span className="booking-detail-title">{commonStrings.PICK_UP_LOCATION}</span>
-                    <div className="booking-detail-value">{(booking.pickupLocation as bookcarsTypes.Location).name}</div>
-                  </div>
-                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                    <span className="booking-detail-title">{commonStrings.DROP_OFF_LOCATION}</span>
-                    <div className="booking-detail-value">{(booking.dropOffLocation as bookcarsTypes.Location).name}</div>
-                  </div>
-                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                    <span className="booking-detail-title">{commonStrings.SUPPLIER}</span>
-                    <div className="booking-detail-value">
-                      <div className="car-supplier">
-                        <img src={bookcarsHelper.joinURL(env.CDN_USERS, (booking.supplier as bookcarsTypes.User).avatar)} alt={(booking.supplier as bookcarsTypes.User).fullName} />
-                        <span className="car-supplier-name">{(booking.supplier as bookcarsTypes.User).fullName}</span>
-                      </div>
-                    </div>
-                  </div>
-
                   {(booking.cancellation || booking.amendments || booking.collisionDamageWaiver || booking.theftProtection || booking.fullInsurance || booking.additionalDriver) && (
-                    <>
-                      <div className="extras">
-                        <span className="extras-title">{commonStrings.OPTIONS}</span>
-                        {booking.cancellation && (
-                          <div className="extra">
-                            <CheckIcon className="extra-icon" />
-                            <span className="extra-title">{csStrings.CANCELLATION}</span>
-                            <span className="extra-text">{helper.getCancellationOption((booking.car as bookcarsTypes.Car).cancellation, _language, true)}</span>
-                          </div>
-                        )}
-
-                        {booking.amendments && (
-                          <div className="extra">
-                            <CheckIcon className="extra-icon" />
-                            <span className="extra-title">{csStrings.AMENDMENTS}</span>
-                            <span className="extra-text">{helper.getAmendmentsOption((booking.car as bookcarsTypes.Car).amendments, _language, true)}</span>
-                          </div>
-                        )}
-
-                        {booking.collisionDamageWaiver && (
-                          <div className="extra">
-                            <CheckIcon className="extra-icon" />
-                            <span className="extra-title">{csStrings.COLLISION_DAMAGE_WAVER}</span>
-                            <span className="extra-text">{helper.getCollisionDamageWaiverOption((booking.car as bookcarsTypes.Car).collisionDamageWaiver, days, _language, true)}</span>
-                          </div>
-                        )}
-
-                        {booking.theftProtection && (
-                          <div className="extra">
-                            <CheckIcon className="extra-icon" />
-                            <span className="extra-title">{csStrings.THEFT_PROTECTION}</span>
-                            <span className="extra-text">{helper.getTheftProtectionOption((booking.car as bookcarsTypes.Car).theftProtection, days, _language, true)}</span>
-                          </div>
-                        )}
-
-                        {booking.fullInsurance && (
-                          <div className="extra">
-                            <CheckIcon className="extra-icon" />
-                            <span className="extra-title">{csStrings.FULL_INSURANCE}</span>
-                            <span className="extra-text">{helper.getFullInsuranceOption((booking.car as bookcarsTypes.Car).fullInsurance, days, _language, true)}</span>
-                          </div>
-                        )}
-
-                        {booking.additionalDriver && (
-                          <div className="extra">
-                            <CheckIcon className="extra-icon" />
-                            <span className="extra-title">{csStrings.ADDITIONAL_DRIVER}</span>
-                            <span className="extra-text">{helper.getAdditionalDriverOption((booking.car as bookcarsTypes.Car).additionalDriver, days, _language, true)}</span>
-                          </div>
-                        )}
-                      </div>
-                    </>
+                    <div className="extras">
+                      {booking.cancellation && (
+                        <div className="extra">
+                          <CheckIcon className="extra-icon" />
+                          <span className="extra-title">{csStrings.CANCELLATION}</span>
+                          <span className="extra-text">{helper.getCancellationOption((booking.car as bookcarsTypes.Car).cancellation, _language, true)}</span>
+                        </div>
+                      )}
+                      {booking.amendments && (
+                        <div className="extra">
+                          <CheckIcon className="extra-icon" />
+                          <span className="extra-title">{csStrings.AMENDMENTS}</span>
+                          <span className="extra-text">{helper.getAmendmentsOption((booking.car as bookcarsTypes.Car).amendments, _language, true)}</span>
+                        </div>
+                      )}
+                      {booking.collisionDamageWaiver && (
+                        <div className="extra">
+                          <CheckIcon className="extra-icon" />
+                          <span className="extra-title">{csStrings.COLLISION_DAMAGE_WAVER}</span>
+                          <span className="extra-text">{helper.getCollisionDamageWaiverOption((booking.car as bookcarsTypes.Car).collisionDamageWaiver, days, _language, true)}</span>
+                        </div>
+                      )}
+                      {booking.theftProtection && (
+                        <div className="extra">
+                          <CheckIcon className="extra-icon" />
+                          <span className="extra-title">{csStrings.THEFT_PROTECTION}</span>
+                          <span className="extra-text">{helper.getTheftProtectionOption((booking.car as bookcarsTypes.Car).theftProtection, days, _language, true)}</span>
+                        </div>
+                      )}
+                      {booking.fullInsurance && (
+                        <div className="extra">
+                          <CheckIcon className="extra-icon" />
+                          <span className="extra-title">{csStrings.FULL_INSURANCE}</span>
+                          <span className="extra-text">{helper.getFullInsuranceOption((booking.car as bookcarsTypes.Car).fullInsurance, days, _language, true)}</span>
+                        </div>
+                      )}
+                      {booking.additionalDriver && (
+                        <div className="extra">
+                          <CheckIcon className="extra-icon" />
+                          <span className="extra-title">{csStrings.ADDITIONAL_DRIVER}</span>
+                          <span className="extra-text">{helper.getAdditionalDriverOption((booking.car as bookcarsTypes.Car).additionalDriver, days, _language, true)}</span>
+                        </div>
+                      )}
+                    </div>
                   )}
-
-                  <div className="booking-detail" style={{ height: bookingDetailHeight }}>
-                    <span className="booking-detail-title">{strings.COST}</span>
-                    <div className="booking-detail-value booking-price">{bookcarsHelper.formatPrice(booking.price as number, commonStrings.CURRENCY, _language)}</div>
+                  <div className="booking-card__foot">
+                    <span className="booking-card__price">{bookcarsHelper.formatPrice(booking.price as number, commonStrings.CURRENCY, _language)}</span>
+                    <span className="booking-card__actions">
+                      {canDeleteBookings && (
+                        <Button
+                          variant="text"
+                          color="error"
+                          className="btn-delete-quiet"
+                          size="small"
+                          data-id={booking._id}
+                          data-index={index}
+                          onClick={handleDelete}
+                        >
+                          {commonStrings.DELETE}
+                        </Button>
+                      )}
+                      <Button
+                        variant="contained"
+                        size="small"
+                        onClick={() => navigate(`/update-booking?b=${booking._id}`)}
+                      >
+                        {strings.OPEN_BOOKING}
+                      </Button>
+                    </span>
                   </div>
-
-                  <div className="bs-buttons">
-                    <Button
-                      variant="contained"
-                      className="btn-primary"
-                      size="small"
-                      onClick={() => navigate(`/update-booking?b=${booking._id}`)}
-                    >
-                      {commonStrings.UPDATE}
-                    </Button>
-                    {/* R9-29 — DELETE is demoted: a quiet text action
-                        below EDIT, never a second full-width primary
-                        on the card. */}
-                    <Button
-                      variant="text"
-                      color="error"
-                      className="btn-delete-quiet"
-                      size="small"
-                      data-id={booking._id}
-                      data-index={index}
-                      onClick={handleDelete}
-                    >
-                      {commonStrings.DELETE}
-                    </Button>
-                  </div>
-                </div>
+                </article>
               )
             })}
           </>
@@ -840,6 +805,7 @@ const BookingList = ({
               setSelectedIds(Array.from(new Set(_selectedIds.ids)).map((id) => id.toString()))
             }}
             disableRowSelectionOnClick
+            getRowHeight={() => 'auto'}
             localeText={gridLocaleText}
             className="booking-grid"
             columnVisibilityModel={columnVisibilityModel}

@@ -1,121 +1,133 @@
+/* R17 — bookings shell: title head + filter rail + list.
+   Replaces the absolute-positioned col-1/col-2 split that
+   squeezed the grid and stacked filters above mobile cards. */
 div.bookings {
-  position: absolute;
-  bottom: 0;
-  right: 0;
-  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  padding: 24px clamp(16px, 3vw, 40px) 48px;
+  box-sizing: border-box;
 }
 
-/* Device width is lower than or equal to 960px */
+.bookings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
 
-@media only screen and (width <= 960px) {
+.bookings-head__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bookings-head__count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--ga-primary-tint);
+  color: var(--ga-primary-dark);
+  font-size: .85rem;
+  font-weight: 750;
+}
+
+.bookings-head__actions {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.bookings-filters-toggle {
+  display: none !important;
+}
+
+.bookings-body {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+div.bookings div.col-1 {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--ga-border);
+  border-radius: var(--ga-radius);
+  background: var(--ga-surface);
+  box-shadow: var(--ga-shadow);
+}
+
+.bookings-queue-link.MuiButton-root {
+  justify-content: flex-start;
+  min-height: 44px;
+  color: var(--ga-ink-2);
+  font-weight: 650;
+}
+
+div.bookings div.col-1 .cl-supplier-filter label.accordion,
+div.bookings div.col-1 .cl-status-filter label.accordion,
+div.bookings div.col-1 .cl-booking-filter label.accordion {
+  background: var(--ga-surface-muted);
+  border-radius: var(--ga-radius-s);
+  font-weight: 700;
+  min-height: 44px;
+}
+
+div.bookings div.col-2 {
+  min-width: 0;
+}
+
+div.bookings div.col-2 .booking-grid {
+  height: min(720px, calc(100dvh - 210px));
+  min-height: 420px;
+}
+
+@media only screen and (width <=960px) {
   div.bookings {
-    top: 56px;
-    overflow-y: auto;
+    padding: 18px 16px calc(24px + var(--ga-bottom-nav-h));
   }
 
-  div.bookings div.col-1,
-  div.bookings div.col-2 {
-    display: flex;
+  .bookings-head {
     flex-direction: column;
-    align-items: center;
+    align-items: stretch;
   }
 
-  div.bookings div.col-1 .cl-supplier-filter label.accordion,
-  div.bookings div.col-1 .cl-status-filter label.accordion,
-  div.bookings div.col-1 .cl-booking-filter label.accordion {
-    background: #fff;
+  .bookings-head__actions .MuiButton-root {
+    flex: 1 1 auto;
   }
 
-  div.bookings div.col-1 .cl-supplier-filter,
-  div.bookings div.col-1 .cl-status-filter,
-  div.bookings div.col-1 .cl-booking-filter {
-    margin: 5px 10px;
-    background-color: #fff;
-    max-width: 480px;
-    width: calc(100% - 20px);
+  .bookings-filters-toggle {
+    display: inline-flex !important;
   }
 
-  div.bookings div.col-1 .cl-booking-filter div.panel,
-  div.bookings div.col-1 .cl-booking-filter div.panel-collapse {
-    padding-inline-end: 15px;
-    padding-inline-start: 15px;
+  .bookings-head__actions .MuiButton-root {
+    padding-inline: 12px;
   }
 
-  div.bookings div.col-1 .cl-new-booking {
-    width: calc(100% - 20px);
-    max-width: 480px;
-    margin: 15px 10px 5px;
+  .bookings-body {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  /* R11-N16 — mobile tap targets: the New booking, View trash and
-     request buttons (small buttons, 31px) reach the 44px minimum. */
-  div.bookings div.col-1 .MuiButton-root {
-    min-height: 44px;
-  }
-}
-
-/* Device width is greater than or equal to 960px */
-
-@media only screen and (width >= 960px) {
-  div.bookings {
-    top: 64px;
-  }
-
+  /* Filters are one tap away, not a wall above the first card. */
   div.bookings div.col-1 {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 336px;
-    padding-block: 12px 0;
-    padding-inline: 12px 0;
-    background: #fefefe;
-    overflow: auto;
+    display: none;
   }
 
-  div.bookings div.col-1 .cl-supplier-filter label.accordion,
-  div.bookings div.col-1 .cl-status-filter label.accordion,
-  div.bookings div.col-1 .cl-booking-filter label.accordion {
-    background: #fafafa;
+  .bookings-body--filters-open div.col-1 {
+    display: flex;
   }
 
-  div.bookings div.col-1 .cl-supplier-filter,
-  div.bookings div.col-1 .cl-status-filter,
-  div.bookings div.col-1 .cl-booking-filter {
-    margin-block: 10px 10px;
-    margin-inline: 0 10px;
-    background-color: #fafafa;
-  }
-
-  div.bookings div.col-1 .cl-booking-filter div.panel,
-  div.bookings div.col-1 .cl-booking-filter div.panel-collapse {
-    padding-inline-end: 15px;
-    padding-inline-start: 15px;
-  }
-
-  div.bookings div.col-1 .cl-status-filter,
-  div.bookings div.col-1 .cl-booking-filter {
-    margin-bottom: 10px;
-  }
-
-  div.bookings div.col-1 .cl-new-booking {
-    width: 306px;
-    margin-inline-start: 5px;
-  }
-
-  div.bookings div.col-2 {
-    position: absolute;
-    inset: 0 0 0 336px;
-  }
-
-  /* FRAR T3: mirror the filter column / content split in RTL (D-AR-04 pattern). */
-  [dir="rtl"] div.bookings div.col-1 {
-    left: auto;
-    right: 0;
-  }
-
-  [dir="rtl"] div.bookings div.col-2 {
-    left: 0;
-    right: 336px;
+  div.bookings div.col-2 .booking-grid {
+    height: auto;
+    min-height: 0;
   }
 }

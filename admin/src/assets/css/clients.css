@@ -90,3 +90,29 @@
     width: 100%;
   }
 }
+
+/* R17 */
+.agency-clients { padding-top: 28px; }
+.agency-clients__subtitle { color: var(--ga-muted); font-size: .95rem; }
+.agency-clients__toolbar {
+  display: block;
+  padding: 14px;
+  border: 1px solid var(--ga-border);
+  border-radius: var(--ga-radius);
+  background: var(--ga-surface);
+  box-shadow: var(--ga-shadow);
+}
+.agency-clients__search { width: 100%; }
+.agency-clients__table {
+  border-color: var(--ga-border);
+  border-radius: var(--ga-radius);
+  box-shadow: var(--ga-shadow);
+  min-height: 0;
+}
+.agency-clients__table .us-list { padding: 0; }
+.agency-clients__table .MuiDataGrid-root { border: 0; border-radius: var(--ga-radius); }
+@media (max-width: 600px) {
+  .agency-clients { padding: 20px 16px calc(24px + var(--ga-bottom-nav-h)); }
+  .agency-clients__heading { gap: 14px; }
+  .agency-clients__action.MuiButton-root { width: auto; flex: 1 1 auto; }
+}
