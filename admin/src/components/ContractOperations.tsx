@@ -106,6 +106,15 @@ const inspectionTypeLabel = (type: bookcarsTypes.InspectionType) => (
   type === bookcarsTypes.InspectionType.Return ? strings.RETURN : strings.HANDOVER
 )
 
+// R18 — map raw backend deposit-settlement codes to localized,
+// actionable sentences (never show DEPOSIT_SETTLEMENT_* raw).
+const localizedContractError = (err: unknown): string => {
+  const raw = helper.getErrorMessage(err, strings.ERROR)
+  if (raw.includes('DEPOSIT_SETTLEMENT_HELD_MISMATCH')) return strings.DEPOSIT_HELD_MISMATCH
+  if (raw.includes('DEPOSIT_SETTLEMENT_')) return `${strings.DEPOSIT_SETTLEMENT_ERROR} (${raw.split(':')[0]})`
+  return raw
+}
+
 const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, amendmentHistory, earlyReturn, whatsApp, onCompleted, onLifecycleChange }: Props) => {
   const [inspections, setInspections] = useState<bookcarsTypes.ContractInspection[]>([])
   const [charges, setCharges] = useState<bookcarsTypes.ContractCharge[]>([])
@@ -185,7 +194,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
         }
       }
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.ERROR))
+      setError(localizedContractError(err))
     } finally {
       setLoading(false)
     }
@@ -245,7 +254,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       window.open(url, '_blank', 'noopener')
       setTimeout(() => URL.revokeObjectURL(url), 60000)
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.ERROR))
+      setError(localizedContractError(err))
     }
   }
 
@@ -276,7 +285,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       }
       return true
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.ERROR))
+      setError(localizedContractError(err))
       return false
     } finally {
       setBusy(false)
@@ -346,7 +355,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       setShowSignaturePad(false)
       await reload()
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.ERROR))
+      setError(localizedContractError(err))
       throw err
     } finally {
       setBusy(false)
@@ -362,7 +371,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       setChargeForm({ ...chargeForm, amount: '', reason: '' })
       await reload()
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.ERROR))
+      setError(localizedContractError(err))
     } finally {
       setBusy(false)
     }
@@ -375,7 +384,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       await ContractOperationService.decideCharge(bookingId, charge._id!, decision, reason || undefined, supplierId)
       await reload()
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.ERROR))
+      setError(localizedContractError(err))
       throw err
     } finally {
       setBusy(false)
@@ -392,7 +401,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       setSnapshot(s)
       await reload()
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.ERROR))
+      setError(localizedContractError(err))
     } finally {
       setBusy(false)
     }
@@ -419,7 +428,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       setPreview(result)
       setPreviewLines(result.lines.map((line) => ({ kind: line.kind, amount: String(line.amount), include: true, inputs: line.inputs })))
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.ERROR))
+      setError(localizedContractError(err))
     } finally {
       setBusy(false)
     }
@@ -440,7 +449,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       setPreviewLines([])
       await reload()
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.ERROR))
+      setError(localizedContractError(err))
       throw err
     } finally {
       setBusy(false)
@@ -487,7 +496,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       setCloseWithBalanceReason('')
       onCompleted()
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.ERROR))
+      setError(localizedContractError(err))
       throw err
     } finally {
       setBusy(false)
@@ -568,6 +577,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
         <Typography variant="h6" component="h2">{strings.TITLE}</Typography>
         {error && <Alert severity="error">{error}</Alert>}
         {success && <Alert severity="success" onClose={() => setSuccess('')}>{success}</Alert>}
+        <Alert severity="info">{currentLifecycle === bookcarsTypes.ContractLifecycle.Completed ? strings.STEP_DONE : currentLifecycle === bookcarsTypes.ContractLifecycle.Active ? strings.STEP_RETURN_NEXT : currentLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview ? strings.STEP_COMPLETE_NEXT : strings.STEP_HANDOVER_NEXT}</Alert>
         <ConfirmActionDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} onSuccess={(m) => setSuccess(m)} successMessage={confirmSuccess} />
         {loading ? <Typography>{strings.LOADING}</Typography> : (
           <>
@@ -708,6 +718,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
               <Button disabled={busy || loading || (currentLifecycle !== undefined && currentLifecycle !== bookcarsTypes.ContractLifecycle.Draft && currentLifecycle !== bookcarsTypes.ContractLifecycle.Confirmed)} variant="contained" onClick={() => askInspection('handover')}>{strings.HANDOVER}</Button>
               <Button disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.Active} variant="contained" onClick={() => askInspection('return')}>{strings.RETURN}</Button>
             </div>
+            {(currentLifecycle !== undefined && currentLifecycle !== bookcarsTypes.ContractLifecycle.Draft && currentLifecycle !== bookcarsTypes.ContractLifecycle.Confirmed) && <Typography variant="caption" color="text.secondary">{strings.HANDOVER_DISABLED_REASON}</Typography>}
+            {currentLifecycle !== bookcarsTypes.ContractLifecycle.Active && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed && <Typography variant="caption" color="text.secondary" style={{ display: 'block' }}>{strings.RETURN_DISABLED_REASON}</Typography>}
             {earlyReturn && (
               <>
                 <Divider sx={{ my: 1 }} />
@@ -778,6 +790,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
             )}
             <Divider sx={{ my: 1 }} />
             <Typography variant="subtitle1" component="h3">{strings.DEPOSIT_SETTLEMENT}<HelpIcon text={strings.HELP_DEPOSIT} /></Typography>
+            {(depositAmount === undefined || depositAmount === null || Number(depositAmount) <= 0) && <Alert severity="warning" sx={{ mt: 1 }}>{strings.DEPOSIT_NONE_COLLECTED}</Alert>}
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', marginTop: 8 }}>
               <TextField label={strings.DEPOSIT_HELD} type="number" value={deposit.held} onChange={(e) => setDeposit({ ...deposit, held: e.target.value })} />
               <TextField label={strings.DEPOSIT_KEPT} type="number" value={deposit.kept} onChange={(e) => setDeposit({ ...deposit, kept: e.target.value })} />
@@ -800,6 +813,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
                 <Button variant="contained" disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview} onClick={askComplete}>{strings.COMPLETE}</Button>
               )}
               <HelpIcon text={strings.HELP_COMPLETE} />
+              {currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed && <Typography variant="caption" color="text.secondary">{strings.COMPLETE_DISABLED_REASON}</Typography>}
+              {error && <Alert severity="error" style={{ flexBasis: '100%' }}>{error}</Alert>}
               <Button variant="outlined" disabled={busy} onClick={() => makeSnapshot(false)}>{strings.SNAPSHOT}</Button>
               <HelpIcon text={strings.HELP_SNAPSHOT} />
               <Button variant="outlined" disabled={busy} onClick={() => makeSnapshot(true)}>{strings.SNAPSHOT_WITH_STAMP}</Button>

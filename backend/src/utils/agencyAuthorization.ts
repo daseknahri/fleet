@@ -110,6 +110,9 @@ export enum AgencyPermission {
   ReadInvoices = 'readInvoices',
   ManageInvoices = 'manageInvoices',
   DecideInvoices = 'decideInvoices',
+  // R18 — refund decisions that keep money beyond policy, manual-refund
+  // completion and paid no-show forfeiture are Owner/Manager only.
+  DecideRefunds = 'decideRefunds',
   // F8 / W5 A3 — read the approvals queue without deciding. Requesters
   // (Accountant, CounterAgent) hold it so they can see their own
   // requests; deciding still requires DecideInvoices, and the list
@@ -163,6 +166,7 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ReadInvoices,
     AgencyPermission.ManageInvoices,
     AgencyPermission.DecideInvoices,
+    AgencyPermission.DecideRefunds,
     AgencyPermission.ReadApprovals,
     AgencyPermission.ReadAgents,
     AgencyPermission.ManageAgents,

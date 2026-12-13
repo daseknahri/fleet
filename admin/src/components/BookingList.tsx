@@ -308,7 +308,7 @@ const BookingList = ({
         headerName: strings.DRIVER,
         flex: 1.1,
         minWidth: 138,
-        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => <Link href={`/user?u=${(row.driver as bookcarsTypes.User)._id}`}>{value}</Link>,
+        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => (<span><Link href={`/user?u=${(row.driver as bookcarsTypes.User)._id}`}>{value}</Link>{(row.driver as bookcarsTypes.User).phone ? <> · <a href={`tel:${String((row.driver as bookcarsTypes.User).phone).replace(/[^+\d]/g, '')}`}>{(row.driver as bookcarsTypes.User).phone}</a></> : null}</span>),
         valueGetter: (value: bookcarsTypes.User) => value?.fullName,
       },
       {
@@ -698,6 +698,7 @@ const BookingList = ({
                     </span>
                     <span>
                       <Link href={`user/?u=${(booking.driver as bookcarsTypes.User)._id}`}>{(booking.driver as bookcarsTypes.User).fullName}</Link>
+                      {(booking.driver as bookcarsTypes.User).phone ? <> · <a href={`tel:${String((booking.driver as bookcarsTypes.User).phone).replace(/[^+\d]/g, '')}`} style={{ minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>{(booking.driver as bookcarsTypes.User).phone}</a></> : null}
                       {` · ${(booking.pickupLocation as bookcarsTypes.Location).name}`}
                       {(booking.dropOffLocation as bookcarsTypes.Location)._id !== (booking.pickupLocation as bookcarsTypes.Location)._id
                         && ` → ${(booking.dropOffLocation as bookcarsTypes.Location).name}`}

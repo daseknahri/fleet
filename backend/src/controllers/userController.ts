@@ -524,10 +524,10 @@ export const create = async (req: Request, res: Response) => {
     // for the owner to choose.
     if (targetType === bookcarsTypes.UserType.Supplier) {
       try {
+        // R18 / D3 — mileage is UNLIMITED by default: no included-km
+        // cap and no per-km price are seeded for a new agency.
         await AgencyReturnSettings.create({
           supplier: user._id,
-          includedKmPerDay: 200,
-          extraKmPrice: 2,
           fuelPricePerLitre: 15,
           washFee: 50,
         })
@@ -2795,7 +2795,17 @@ export const getUsers = async (req: Request, res: Response) => {
       }
       // Aggregations do not cast string ids: without the ObjectId cast this
       // filter never matches and agency users see an empty client list.
-      $match.$and!.push({ supplier: new mongoose.Types.ObjectId(agencyId), type: bookcarsTypes.UserType.User })
+      // R18 — a customer is visible to an agency when linked to it OR
+      // when they have a booking with it (multi-agency customers keep a
+      // single supplier link; booking history is the other proof).
+      const bookingDriverIds = await Booking.distinct('driver', { supplier: agencyId })
+      $match.$and!.push({
+        type: bookcarsTypes.UserType.User,
+        $or: [
+          { supplier: new mongoose.Types.ObjectId(agencyId) },
+          { _id: { $in: bookingDriverIds } },
+        ],
+      } as mongoose.QueryFilter<env.User>)
     }
 
     if (userId) {
@@ -3827,8 +3837,18 @@ export const getClientBalance = async (req: Request, res: Response) => {
       && !!client.supplier
       && agencySupplierId(req) === client.supplier.toString()
       && hasAgencyPermission(req.agency, AgencyPermission.ReadClients)
+    // R18 — booking-linked access: the agency that holds a booking for
+    // this customer may read the balance even when the single supplier
+    // link points elsewhere / is unset (multi-agency model question
+    // flagged in the R18 record).
+    const agencyIdForBalance = agencySupplierId(req)
+    const hasBookingWithAgency = !!agencyIdForBalance
+      && [bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUserType as bookcarsTypes.UserType)
+      && !!(await Booking.exists({ driver: id, supplier: agencyIdForBalance }))
+      && (sessionUserType === bookcarsTypes.UserType.Supplier
+        || hasAgencyPermission(req.agency, AgencyPermission.ReadClients))
 
-    if (sessionUserType !== bookcarsTypes.UserType.Admin && !isSelf && !isSupplierUser && !isStaffAgencyCustomer) {
+    if (sessionUserType !== bookcarsTypes.UserType.Admin && !isSelf && !isSupplierUser && !isStaffAgencyCustomer && !hasBookingWithAgency) {
       res.status(403).send('Forbidden')
       return
     }

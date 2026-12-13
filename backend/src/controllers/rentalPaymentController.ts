@@ -1205,7 +1205,26 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       // already refunded; a wire reversal with no bank movement
       // owes exactly the wire remainder still to send.
       const alreadyRefunded = refundedRent + refundedDeposit + refundedCharge
-      const amount = Number.isFinite(pendingRefundAmount)
+      // R18 — a refund debit recorded manually through the Payments
+      // dialog (Posted, rent/deposit, no reversedFrom) since the
+      // cancellation shrinks/clears this row. Reversal debits carry
+      // reversedFrom and are already reflected in refundedRent/
+      // refundedDeposit/wirePending, so they are excluded here.
+      const manualDebitRows = await RentalPayment.aggregate<{ total: number }>([
+        {
+          $match: {
+            booking: booking._id,
+            direction: bookcarsTypes.RentalPaymentDirection.Debit,
+            purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, bookcarsTypes.RentalPaymentPurpose.Deposit] },
+            $or: [{ reversedFrom: { $exists: false } }, { reversedFrom: null }],
+            ...(record.cancelledAt ? { createdAt: { $gte: new Date(record.cancelledAt) } } : {}),
+          },
+        },
+        { $match: { $or: postedStatusOr } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ])
+      const manualDebits = round2(Number(manualDebitRows[0]?.total || 0))
+      const grossAmount = Number.isFinite(pendingRefundAmount)
         ? round2(Math.max(0, pendingRefundAmount + wirePendingAmount))
         : wirePendingAmount > 0 && (record.refundDecision === 'full' || record.refundDecision === 'partial')
           ? round2(wirePendingAmount)
@@ -1213,6 +1232,7 @@ export const pendingRefunds = async (req: Request, res: Response) => {
             ? round2(Math.max(0, Number(record.partialRefundAmount || 0) - alreadyRefunded))
             : round2(Math.max(0, rentPaid + depositPaid - alreadyRefunded
               - Number(record.keptPerD2 || 0) - Number(record.forfeitedAmount || 0)))
+      const amount = round2(Math.max(0, grossAmount - manualDebits))
       if (amount <= 0) {
         continue
       }
@@ -2017,16 +2037,32 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     contractAmount = round2(contractAmount)
     collected = round2(collected)
     remaining = round2(remaining)
-    // F6 / W3 X-1 — net posted payments, agency-wide (the Payments
-    // page's TOTAL card). Same posted rule the page used client-side:
-    // Posted, or legacy status-less rows; debits count negative. Not
-    // limited to the collections universe: a payment on a Void or
-    // Cancelled booking is still recorded money.
-    const netRows = await RentalPayment.aggregate([
-      { $match: { ...getScope(req), $or: postedStatusOr } },
-      { $group: { _id: null, total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
-    ])
-    const postedNetTotal = round2(Number((netRows[0] as { total?: number } | undefined)?.total || 0))
+    // R18 — postedNetTotal honest semantics (dictionary 2026-12-13.1):
+    // net posted RENT only (purpose rent or legacy null), base
+    // currency only, on bookings that are not Void/Cancelled
+    // (trashed included, matching `collected`), all-time, debits
+    // negative. Deposits held are reported separately as
+    // depositsHeldTotal (net posted deposit, same universe) and are
+    // never folded into the rent total. Foreign-currency rows are
+    // excluded rather than summed as if they were MAD.
+    const baseCurrency = env.BASE_CURRENCY.toUpperCase()
+    const netRows = paymentBookingIds.length > 0 ? await RentalPayment.aggregate([
+      {
+        $match: {
+          booking: { $in: paymentBookingIds },
+          currency: baseCurrency,
+          $or: postedStatusOr,
+        },
+      },
+      {
+        $group: {
+          _id: { $ifNull: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Rent] },
+          total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } },
+        },
+      },
+    ]) : []
+    const postedNetTotal = round2(Number((netRows as Array<{ _id: string, total: number }>).find((row) => row._id === bookcarsTypes.RentalPaymentPurpose.Rent)?.total || 0))
+    const depositsHeldTotal = round2(Number((netRows as Array<{ _id: string, total: number }>).find((row) => row._id === bookcarsTypes.RentalPaymentPurpose.Deposit)?.total || 0))
     res.json({
       metricDictionaryVersion: METRIC_DICTIONARY_VERSION,
       currency: env.BASE_CURRENCY.toUpperCase(),
@@ -2036,6 +2072,7 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       collectionRatePct: contractAmount === 0 ? null : round2((liveCollected / contractAmount) * 100),
       bookingsCount: bookings.length,
       postedNetTotal,
+      depositsHeldTotal,
     })
   } catch (err) {
     logger.error(`[rentalPayment.collectionsSummary] ${i18n.t('ERROR')}`, err)

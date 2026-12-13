@@ -62,6 +62,9 @@ export const linkExpensePaymentToBank = async (
   payment: env.MaintenanceExpensePayment,
   dbSession?: mongoose.ClientSession,
   targetSessionId?: mongoose.Types.ObjectId | string,
+  // R18 — 'pending' when the recording actor lacks ManageCash (e.g.
+  // Mechanic): the drawer does not move until ManageCash confirms.
+  movementStatus: 'confirmed' | 'pending' = 'confirmed',
 ): Promise<env.CashMovement | null> => {
   if (payment.method !== bookcarsTypes.RentalPaymentMethod.BankTransfer) {
     return null
@@ -111,7 +114,7 @@ export const linkExpensePaymentToBank = async (
     direction: bookcarsTypes.CashMovementDirection.Out,
     amount: payment.amount,
     source: bookcarsTypes.CashMovementSource.ExpensePayment,
-    status: 'confirmed',
+    status: movementStatus,
     idempotencyKey: `expense-bank-${payment._id.toString()}`,
     expensePayment: payment._id,
     reference: payment.reference,
@@ -128,6 +131,7 @@ export const linkExpensePaymentToCash = async (
   payment: env.MaintenanceExpensePayment,
   dbSession?: mongoose.ClientSession,
   targetSessionId?: mongoose.Types.ObjectId | string,
+  movementStatus: 'confirmed' | 'pending' = 'confirmed',
 ): Promise<env.CashMovement | null> => {
   if (payment.method !== bookcarsTypes.RentalPaymentMethod.Cash) {
     return null
@@ -177,7 +181,7 @@ export const linkExpensePaymentToCash = async (
     direction: bookcarsTypes.CashMovementDirection.Out,
     amount: payment.amount,
     source: bookcarsTypes.CashMovementSource.ExpensePayment,
-    status: 'confirmed',
+    status: movementStatus,
     idempotencyKey: `expense-${payment._id.toString()}`,
     expensePayment: payment._id,
     reference: payment.reference,

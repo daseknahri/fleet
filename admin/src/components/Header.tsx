@@ -67,6 +67,7 @@ import { strings as commonStrings } from '@/lang/common'
 import { strings as globalSearchStrings } from '@/lang/global-search'
 import * as UserService from '@/services/UserService'
 import * as BankDetailsService from '@/services/BankDetailsService'
+import * as RentalPaymentService from '@/services/RentalPaymentService'
 import Avatar from './Avatar'
 import GlobalSearch from './GlobalSearch'
 import QuickCreate from './QuickCreate'
@@ -148,6 +149,7 @@ const Header = ({
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
   // B-C1 (B-A-08): in-drawer filter over the nav items.
   const [drawerFilter, setDrawerFilter] = useState('')
+  const [moneyBadge, setMoneyBadge] = useState(0)
   // B-C1 (B-A-04): collapsed sections, remembered for the session.
   const [collapsedSections, setCollapsedSections] = useState<string[]>(() => {
     try {
@@ -334,6 +336,24 @@ const Header = ({
     setMobileSearchOpen(false)
   }, [location.pathname])
 
+  // R18 — bottom-nav money badge: WhatsApp claims + pending refunds.
+  useEffect(() => {
+    if (!isSignedIn || !showPayments) { setMoneyBadge(0); return undefined }
+    let cancelled = false
+    const load = async () => {
+      try {
+        const [queue, refunds] = await Promise.all([
+          RentalPaymentService.whatsappQueue(1, 1).catch(() => null),
+          RentalPaymentService.pendingRefunds().catch(() => null),
+        ])
+        if (!cancelled) setMoneyBadge((queue?.count || 0) + (refunds?.count || 0))
+      } catch { if (!cancelled) setMoneyBadge(0) }
+    }
+    void load()
+    const timer = globalThis.setInterval(load, 60000)
+    return () => { cancelled = true; globalThis.clearInterval(timer) }
+  }, [isSignedIn, showPayments, location.pathname])
+
   // R17: mobile bottom navigation is rendered only for signed-in
   // staff; the body class reserves space (+ safe area) for it.
   useEffect(() => {
@@ -353,9 +373,9 @@ const Header = ({
       key: 'operations',
       label: strings.SECTION_OPERATIONS,
       items: [
-        { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true },
+        { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
         { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true },
-        { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true },
+        { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true , badge: 0 },
         { path: '/approbations', label: strings.APPROVALS, icon: <ApprovalsIcon />, visible: true },
         { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: showReports },
       ],
@@ -375,7 +395,7 @@ const Header = ({
       key: 'fleet',
       label: strings.SECTION_FLEET,
       items: [
-        { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true },
+        { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true , badge: 0 },
         { path: '/suppliers', label: strings.COMPANIES, icon: <SuppliersIcon />, visible: showPlatformOnly },
         { path: '/countries', label: strings.COUNTRIES, icon: <CountriesIcon />, visible: true },
         { path: '/locations', label: strings.LOCATIONS, icon: <LocationsIcon />, visible: true },
@@ -662,11 +682,10 @@ const Header = ({
       {isSignedIn && (
         <nav className="ga-bottom-nav" aria-label={strings.DASHBOARD}>
           {[
-            { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true },
-            { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true },
-            { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true },
-            { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: showCash },
-            { path: '/payments', label: strings.PAYMENTS, icon: <PaymentsIcon />, visible: !showCash && showPayments },
+            { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
+            { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true , badge: 0 },
+            { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true , badge: 0 },
+            { path: moneyBadge > 0 ? '/payments' : '/caisse', label: moneyBadge > 0 ? strings.PAYMENTS : strings.CASH_JOURNAL, icon: moneyBadge > 0 ? <PaymentsIcon /> : <CashJournalIcon />, visible: showCash || showPayments, badge: moneyBadge },
           ].filter((item) => item.visible).map((item) => {
             const active = item.path === '/'
               ? location.pathname === '/' || location.pathname === '/dashboard'
@@ -679,7 +698,7 @@ const Header = ({
                 aria-current={active ? 'page' : undefined}
                 onClick={() => navigate(item.path)}
               >
-                {item.icon}
+                {item.badge ? <Badge badgeContent={item.badge} color="error">{item.icon}</Badge> : item.icon}
                 <span>{item.label}</span>
               </button>
             )

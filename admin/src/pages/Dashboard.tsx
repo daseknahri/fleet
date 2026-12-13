@@ -901,12 +901,14 @@ const Dashboard = () => {
     return `${confirmed ? strings.CONFIRMED : strings.UNCONFIRMED} · ${paid ? strings.PAID : strings.UNPAID_AMOUNT.replace('{amount}', formatAmount(remaining))}`
   }
 
-  const bookingRow = (booking: Booking, dateField: 'from' | 'to', dateLabel: string, extra?: string, tone?: 'danger' | 'warning') => (
+  const bookingRow = (booking: Booking, dateField: 'from' | 'to', dateLabel: string, extra?: string, tone?: 'danger' | 'warning') => {
+    const phone = typeof booking.driver === 'object' && booking.driver ? (booking.driver as { phone?: string }).phone : undefined
+    return (
     <button type="button" className="agency-dashboard__booking-row" key={`${dateField}-${booking._id}`} onClick={() => navigate(`/update-booking?b=${booking._id}`)}>
       <span className="agency-dashboard__booking-car"><DirectionsCarRoundedIcon /></span>
       <span className="agency-dashboard__booking-info">
         <strong>{getCarName(booking)}</strong>
-        <span>{getCustomerName(booking)}</span>
+        <span>{getCustomerName(booking)}{phone ? <> · <span role="link" tabIndex={0} style={{ textDecoration: 'underline', minHeight: 44, display: 'inline-flex', alignItems: 'center' }} onClick={(event) => { event.stopPropagation(); globalThis.location.href = `tel:${phone.replace(/[^+\d]/g, '')}` }} onKeyDown={(event) => { if (event.key === 'Enter') { event.stopPropagation(); globalThis.location.href = `tel:${phone.replace(/[^+\d]/g, '')}` } }}>{phone}</span></> : null}</span>
       </span>
       <span className="agency-dashboard__booking-date">
         <span>{dateLabel}</span>
@@ -914,7 +916,8 @@ const Dashboard = () => {
       </span>
       <Chip size="small" label={extra || bookingLabel(booking)} className={`agency-dashboard__status${tone ? ` agency-dashboard__status--${tone}` : ''}`} />
     </button>
-  )
+    )
+  }
 
   // ---- widgets ----
   const renderAmountsWidget = () => (
@@ -1382,7 +1385,7 @@ const Dashboard = () => {
                 : (
                   <>
                     <div className="agency-dashboard__booking-list">
-                      {paymentDeadlines.slice(0, 10).map(({ booking, remaining }) => bookingRow(booking, 'from', strings.DEPARTURE, `${new Date(booking.paymentDueBy as Date).getTime() < Date.now() ? strings.PAYMENT_OVERDUE : strings.DUE_BY.replace('{date}', formatDate(booking.paymentDueBy as Date))} · ${formatAmount(remaining)}`, new Date(booking.paymentDueBy as Date).getTime() < Date.now() ? 'danger' : 'warning'))}
+                      {paymentDeadlines.slice(0, 10).map(({ booking, remaining }) => bookingRow(booking, 'from', strings.DEPARTURE, `${new Date(booking.paymentDueBy as Date).getTime() < Date.now() ? strings.PAYMENT_DEADLINE_PASSED : strings.DUE_BY.replace('{date}', formatDate(booking.paymentDueBy as Date))} · ${formatAmount(remaining)}`, new Date(booking.paymentDueBy as Date).getTime() < Date.now() ? 'danger' : 'warning'))}
                     </div>
                     {paymentDeadlines.length > 10 && <Button size="small" onClick={() => navigate('/payments')}>{strings.VIEW_ALL}</Button>}
                   </>

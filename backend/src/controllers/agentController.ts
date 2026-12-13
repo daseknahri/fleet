@@ -229,6 +229,25 @@ export const remove = async (req: Request, res: Response) => {
   }
 }
 
+// R18 — per-agent in-process settle lock: two concurrent settles
+// re-check the outstanding balance serially instead of both passing
+// against the same due figure. (Multi-instance deployments still rely
+// on the idempotency key + the due re-check inside the lock.)
+const settleLocks = new Map<string, Promise<unknown>>()
+const withSettleLock = async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+  const previous = settleLocks.get(key) || Promise.resolve()
+  let release!: () => void
+  const current = new Promise<void>((resolve) => { release = resolve })
+  settleLocks.set(key, previous.then(() => current))
+  await previous
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (settleLocks.get(key) === current) settleLocks.delete(key)
+  }
+}
+
 export const settle = async (req: Request, res: Response) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
@@ -243,23 +262,48 @@ export const settle = async (req: Request, res: Response) => {
     if (!Object.values(bookcarsTypes.AgentSettlementMethod).includes(body.method as bookcarsTypes.AgentSettlementMethod)) {
       res.status(400).send('Invalid settlement method'); return
     }
-    const figures = await getAgentFigures(agent.supplier, agent._id)
-    if (amount > figures.due) {
-      res.status(400).send('Settlement amount exceeds the outstanding balance for this agent'); return
+    const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : ''
+    if (idempotencyKey !== '' && (idempotencyKey.length < 8 || idempotencyKey.length > 200)) {
+      res.status(400).send('Invalid settlement idempotency key'); return
     }
-    const bookingRefs = await fifoBookingRefs(agent.supplier, agent._id, amount, figures.settled)
-    const settlement = await AgentSettlement.create({
-      supplier: agent.supplier,
-      agent: agent._id,
-      amount,
-      method: body.method as bookcarsTypes.AgentSettlementMethod,
-      confirmedBy: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
-      confirmedAt: new Date(),
-      note: cleanText(body.note, 1000),
-      bookingRefs,
+    const outcome = await withSettleLock(agent._id.toString(), async () => {
+      if (idempotencyKey !== '') {
+        const existing = await AgentSettlement.findOne({ idempotencyKey })
+        if (existing) {
+          const samePayload = existing.agent.toString() === agent._id.toString()
+            && Math.abs(Number(existing.amount) - amount) <= 0.005
+            && existing.method === body.method
+          if (!samePayload) {
+            return { status: 409, body: 'AGENT_SETTLE_IDEMPOTENCY_MISMATCH: This idempotency key was already used with a different settlement payload.' }
+          }
+          const figuresNow = await getAgentFigures(agent.supplier, agent._id)
+          await existing.populate({ path: 'confirmedBy', select: 'fullName email' })
+          return { status: 200, body: { settlement: existing, due: figuresNow.due } }
+        }
+      }
+      const figures = await getAgentFigures(agent.supplier, agent._id)
+      if (amount > figures.due) {
+        return { status: 400, body: 'Settlement amount exceeds the outstanding balance for this agent' }
+      }
+      const bookingRefs = await fifoBookingRefs(agent.supplier, agent._id, amount, figures.settled)
+      const settlement = await AgentSettlement.create({
+        supplier: agent.supplier,
+        agent: agent._id,
+        amount,
+        method: body.method as bookcarsTypes.AgentSettlementMethod,
+        confirmedBy: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
+        confirmedAt: new Date(),
+        note: cleanText(body.note, 1000),
+        bookingRefs,
+        ...(idempotencyKey !== '' ? { idempotencyKey } : {}),
+      })
+      await settlement.populate({ path: 'confirmedBy', select: 'fullName email' })
+      return { status: 201, body: { settlement, due: roundMoney(figures.due - amount) } }
     })
-    await settlement.populate({ path: 'confirmedBy', select: 'fullName email' })
-    res.status(201).json({ settlement, due: roundMoney(figures.due - amount) })
+    if (typeof outcome.body === 'string') {
+      res.status(outcome.status).send(outcome.body); return
+    }
+    res.status(outcome.status).json(outcome.body)
   } catch (err) {
     logger.error('[agent.settle]', err); res.status(500).send(i18n.t('ERROR'))
   }

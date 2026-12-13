@@ -7,7 +7,7 @@ import RentalPayment from '../models/RentalPayment'
 import User from '../models/User'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { normalizeLedgerAmount } from '../utils/ledger'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { postedStatusOr } from '../utils/postedStatus'
@@ -17,6 +17,16 @@ import { renderCashSessionPdf } from '../utils/cashSessionPdf'
 import * as env from '../config/env.config'
 
 const currency = () => env.BASE_CURRENCY.toUpperCase()
+
+// R18 — counter (RecordCash without ManageCash) may open only at the
+// chained balance and close only at discrepancy 0. Any opening
+// difference (including a nonzero first-session opening) or closing
+// discrepancy needs ManageCash (Owner/Manager/Accountant/admin).
+const canManageCash = (req: Request): boolean => {
+  if (req.user?.type === bookcarsTypes.UserType.Admin) return true
+  if (req.user?.type === bookcarsTypes.UserType.Supplier) return true
+  return hasAgencyPermission(req.agency, AgencyPermission.ManageCash)
+}
 
 const adminSupplierSelector = (req: Request) => {
   const raw = req.body?.supplier ?? req.query.supplier ?? req.params.supplierId
@@ -119,6 +129,9 @@ export const open = async (req: Request, res: Response) => {
       res.status(400).send('Invalid cash session'); return
     }
     const openingDifferenceReason = String(req.body?.openingDifferenceReason || '').trim()
+    if (!canManageCash(req) && openingBalance !== (chained ?? 0)) {
+      res.status(403).send('CASH_OPENING_DIFFERENCE_FORBIDDEN: Counter staff may open only at the chained opening balance. An opening difference needs ManageCash (Owner/Manager/Accountant).'); return
+    }
     if (hasExplicitOpening && chained !== undefined && openingBalance !== chained && openingDifferenceReason.length < 3) {
       res.status(400).send('Opening balance differs from the previous counted close; an opening difference reason is required'); return
     }
@@ -881,6 +894,9 @@ export const close = async (req: Request, res: Response) => {
       // recorded as the approver. A missing/insufficient/pending
       // request refuses 409 and opens a top-up request (R6-19 shape)
       // so the manager can approve it in /approbations.
+      if (discrepancy !== 0 && !canManageCash(req)) {
+        throw new Error(`CASH_DISCREPANCY_FORBIDDEN: Counter staff may close only with discrepancy 0; this close has a discrepancy of ${discrepancy.toFixed(2)} ${session.currency}. Ask an Owner/Manager/Accountant (ManageCash) to close it.`)
+      }
       const discrepancyApproved = req.body?.discrepancyApproved === true
       const discrepancyReason = String(req.body?.discrepancyReason || '').trim()
       if (discrepancy !== 0 && (!discrepancyApproved || discrepancyReason.length < 3)) {
@@ -958,6 +974,10 @@ export const close = async (req: Request, res: Response) => {
   } catch (err) {
     // The 409s above carry the actionable message; everything else is
     // the generic error, as before.
+    if (err instanceof Error && err.message.startsWith('CASH_DISCREPANCY_FORBIDDEN')) {
+      res.status(403).send(err.message)
+      return
+    }
     if (err instanceof Error && (err.message.startsWith('Cannot close:') || err.message.startsWith('Closing discrepancy'))) {
       res.status(409).send(err.message)
       return

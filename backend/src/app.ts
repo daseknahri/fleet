@@ -171,12 +171,19 @@ app.use((err: unknown, req: express.Request, res: express.Response, next: expres
   const name = (err as { name?: string } | null)?.name
   const type = (err as { type?: string } | null)?.type
   if (name === 'MulterError') {
-    res.status(400).send(i18n.t('ERROR'))
+    // R18 — an oversized upload is 413, other multer errors 400.
+    const code = (err as { code?: string } | null)?.code
+    res.status(code === 'LIMIT_FILE_SIZE' ? 413 : 400).send(i18n.t('ERROR'))
+    return
+  }
+  // R18 — too-large body is 413; malformed body stays 400.
+  if (type === 'entity.too.large') {
+    res.status(413).json({ message: 'Request body too large' })
     return
   }
   // F-10 — a malformed body is a client error with a usable JSON message
   // (not the generic "Internal Error" text).
-  if (type === 'entity.parse.failed' || type === 'entity.too.large') {
+  if (type === 'entity.parse.failed') {
     res.status(400).json({ message: 'Invalid request body' })
     return
   }

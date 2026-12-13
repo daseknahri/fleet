@@ -442,21 +442,66 @@ export const voidInvoice = async (req: Request, res: Response) => {
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Issued || reason.length < 3 || reason.length > 1000) {
  res.status(400).send('Invalid invoice void'); return 
 }
+    // R18 — voiding an invoice at/above the approval threshold needs
+    // its own approved 'invoice-void' request (an issue approval does
+    // not authorise a void). Foreign currency fails closed via
+    // approvalRequiredFor unless a rate is known.
+    const voidBooking = await Booking.findById(invoice.booking).select('financialSnapshot.fxRate').lean()
+    if (approvalRequiredFor(invoice.total, invoice.currency, voidBooking?.financialSnapshot?.fxRate)) {
+      const voidGate = await findLatestApproval(invoice.supplier, 'invoice-void', invoice._id.toString())
+      if (!voidGate || voidGate.status !== bookcarsTypes.ApprovalDecision.Approved || (voidGate.amount || 0) < invoice.total) {
+        if (!voidGate || voidGate.status === bookcarsTypes.ApprovalDecision.Rejected
+          || (voidGate.status === bookcarsTypes.ApprovalDecision.Approved && (voidGate.amount || 0) < invoice.total)) {
+          await produceApprovalRequest({
+            supplier: invoice.supplier,
+            subjectType: 'invoice-void',
+            subject: invoice._id.toString(),
+            amount: invoice.total,
+            currency: invoice.currency,
+            requestedBy: req.user?._id,
+            reason: `Void invoice ${invoice.number || invoice._id.toString()}: total ${invoice.total} ${invoice.currency} — ${reason}`,
+          })
+        }
+        res.status(409).send(voidGate?.status === bookcarsTypes.ApprovalDecision.Rejected
+          ? 'INVOICE_VOID_APPROVAL_REJECTED: Voiding this invoice was rejected in approvals.'
+          : `INVOICE_VOID_APPROVAL_REQUIRED: Voiding an invoice of ${invoice.total} ${invoice.currency} needs an approved invoice-void request first; one has been opened in /approbations.`)
+        return
+      }
+    }
     // F7 / W3 B-2 — a voided invoice keeps no stale paid status: the
     // paid state is snapshotted first (voidedPaidAmount /
     // voidedPaymentStatus), then cleared — paidAmount back to 0,
     // paymentStatus back to unpaid, payment links removed.
-    invoice.voidedPaidAmount = invoice.paidAmount
-    invoice.voidedPaymentStatus = invoice.paymentStatus
-    invoice.paidAmount = 0
-    invoice.paymentStatus = 'unpaid'
-    invoice.payments = []
-    invoice.status = bookcarsTypes.InvoiceStatus.Voided
-    invoice.voidedAt = new Date()
-    invoice.voidedBy = req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined
-    invoice.voidReason = reason
-    await invoice.save()
-    res.json(invoice)
+    // R18 — atomic conditional update: only an invoice still Issued
+    // with the same paidAmount/payments snapshot can void, so a racing
+    // payment link/unlink cannot resurrect links on a voided invoice.
+    const voided = await Invoice.findOneAndUpdate(
+      {
+        _id: invoice._id,
+        status: bookcarsTypes.InvoiceStatus.Issued,
+        paidAmount: invoice.paidAmount,
+        payments: invoice.payments,
+      },
+      {
+        $set: {
+          voidedPaidAmount: invoice.paidAmount,
+          voidedPaymentStatus: invoice.paymentStatus,
+          paidAmount: 0,
+          paymentStatus: 'unpaid',
+          payments: [],
+          status: bookcarsTypes.InvoiceStatus.Voided,
+          voidedAt: new Date(),
+          voidedBy: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
+          voidReason: reason,
+        },
+      },
+      { new: true },
+    )
+    if (!voided) {
+      res.status(409).send('INVOICE_VOID_CONFLICT: This invoice changed while voiding (a payment was linked or unlinked). Reload and retry.')
+      return
+    }
+    res.json(voided)
   } catch (err) {
  logger.error('[invoice.void]', err); res.status(500).send(i18n.t('ERROR')) 
 }
@@ -568,8 +613,17 @@ export const recordPayment = async (req: Request, res: Response) => {
     if (linkedElsewhere) {
  res.status(409).send('Payment is already linked to another invoice'); return 
 }
-    invoice.payments = [...(invoice.payments || []), payment._id]
-    await invoice.save()
+    // R18 — atomic link: only while still Issued and not already linked,
+    // so a racing void cannot be undone by this save.
+    const linkedInvoice = await Invoice.findOneAndUpdate(
+      { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, payments: { $ne: payment._id } },
+      { $addToSet: { payments: payment._id } },
+      { new: true },
+    )
+    if (!linkedInvoice) {
+      res.status(409).send('INVOICE_LINK_CONFLICT: This invoice changed while linking (voided or already linked). Reload and retry.')
+      return
+    }
     const updated = await recomputeInvoicePayment(invoice._id)
     if (!updated) {
  res.status(404).send('Invoice not found'); return 
@@ -604,14 +658,26 @@ export const unlinkPayment = async (req: Request, res: Response) => {
     if (!(invoice.payments || []).some((item) => item.toString() === paymentId)) {
  res.status(409).send('Payment is not linked to this invoice'); return 
 }
-    invoice.payments = (invoice.payments || []).filter((item) => item.toString() !== paymentId)
-    invoice.unlinkLog = [...(invoice.unlinkLog || []), {
-      payment: new mongoose.Types.ObjectId(paymentId),
-      reason,
-      at: new Date(),
-      by: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
-    }]
-    await invoice.save()
+    // R18 — atomic unlink: only while still Issued with the link present.
+    const unlinkedInvoice = await Invoice.findOneAndUpdate(
+      { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, payments: new mongoose.Types.ObjectId(paymentId) },
+      {
+        $pull: { payments: new mongoose.Types.ObjectId(paymentId) },
+        $push: {
+          unlinkLog: {
+            payment: new mongoose.Types.ObjectId(paymentId),
+            reason,
+            at: new Date(),
+            by: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
+          },
+        },
+      },
+      { new: true },
+    )
+    if (!unlinkedInvoice) {
+      res.status(409).send('INVOICE_UNLINK_CONFLICT: This invoice changed while unlinking (voided or link already removed). Reload and retry.')
+      return
+    }
     const updated = await recomputeInvoicePayment(invoice._id)
     if (!updated) {
  res.status(404).send('Invoice not found'); return 
@@ -734,7 +800,10 @@ export const getCustomerInvoiceByBooking = async (req: Request, res: Response) =
 
 export const getCustomerInvoicePdf = async (req: Request, res: Response) => {
   try {
-    const invoice = await Invoice.findById(req.params.id).select('_id booking number status')
+    // R18 — load the FULL invoice (after the ownership check below the
+    // PDF renderer needs total/paid/subtotal/tax/currency/issuedAt;
+    // the old narrow select rendered 0.00 / NaN).
+    const invoice = await Invoice.findById(req.params.id)
     if (!invoice) { res.sendStatus(404); return }
     const booking = await Booking.findById(invoice.booking).select('driver').lean()
     if (!booking || booking.driver?.toString() !== req.user?._id?.toString()) { res.status(403).send('Forbidden'); return }

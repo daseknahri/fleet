@@ -96,7 +96,7 @@ export const resolveOverlapExceptionGate = async (
     if (actor.type === bookcarsTypes.UserType.Supplier) {
       role = bookcarsTypes.AgencyRole.Owner
     } else {
-      const context = await getAgencyContext({ _id: actor._id, type: actor.type }, supplierId)
+      const context = await getAgencyContext({ _id: String(actor._id), type: actor.type }, supplierId)
       role = context?.role
     }
   }
@@ -137,6 +137,30 @@ export const clientBookableRefusal = (driver: {
   return null
 }
 
+
+/**
+ * R18 — DecideRefunds (Owner/Manager/platform admin) gates every refund
+ * outcome that keeps money beyond the D2 policy, completes a manual
+ * refund, or forfeits a paid no-show deposit. Counter agents keep the
+ * full-per-policy ('full') cancel path only.
+ */
+export const canDecideRefunds = async (
+  req: Request,
+  actor: { _id: string | { toString(): string }, type?: bookcarsTypes.UserType } | null | undefined,
+  supplierId: string,
+): Promise<boolean> => {
+  if (!actor) return false
+  if (actor.type === bookcarsTypes.UserType.Admin) return true
+  if (req.agency?.supplierId === supplierId) {
+    return hasAgencyPermission(req.agency, AgencyPermission.DecideRefunds)
+  }
+  if (actor.type === bookcarsTypes.UserType.Supplier) return String(actor._id) === supplierId
+  const context = await getAgencyContext({ _id: String(actor._id), type: actor.type }, supplierId)
+  return hasAgencyPermission(context, AgencyPermission.DecideRefunds)
+}
+
+const DECIDE_REFUNDS_FORBIDDEN = 'DECIDE_REFUNDS_FORBIDDEN: Only an agency Owner or Manager may decide a refund that keeps money beyond policy, complete a manual refund, or forfeit a paid no-show deposit. Use the full-per-policy refund, or ask an Owner/Manager.'
+
 /**
  * Create a Booking.
  *
@@ -170,8 +194,7 @@ export const create = async (req: Request, res: Response) => {
       || !mongoose.isValidObjectId(driverId)
       || !mongoose.isValidObjectId(pickupLocationId)
       || !mongoose.isValidObjectId(dropOffLocationId)
-      || !Number.isFinite(Number(bookingInput.price))
-      || Number(bookingInput.price) < 0
+      || (bookingInput.price !== undefined && bookingInput.price !== null && (!Number.isFinite(Number(bookingInput.price)) || Number(bookingInput.price) < 0))
       || (bookingInput.additionalDriver && !body.additionalDriver)
       || !Object.values(bookcarsTypes.BookingStatus).includes(bookingInput.status)) {
       res.status(400).send('Invalid booking or agency scope')
@@ -193,7 +216,7 @@ export const create = async (req: Request, res: Response) => {
     }
 
     // GA-PAR-22: a trashed car cannot be selected for a new booking.
-    const vehicle = await Car.findOne({ _id: carId, supplier: supplierId, deletedAt: null }).select('_id locations operationalStatus').lean()
+    const vehicle = await Car.findOne({ _id: carId, supplier: supplierId, deletedAt: null }).lean()
     const locationIds = (vehicle?.locations || []).map((locationId: mongoose.Types.ObjectId | string) => locationId.toString())
     if (!vehicle || !locationIds.includes(pickupLocationId) || !locationIds.includes(dropOffLocationId)) {
       res.status(400).send('Vehicle and locations must belong to the booking agency')
@@ -275,6 +298,65 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
+
+    // R18 — staff create is server-repriced exactly like checkout: car
+    // pricing + options + one-way fee. A lower total is only possible as
+    // an explicit discountAmount with a reason; an arbitrary caller
+    // price (including 0) is never stored.
+    const supplierForPricing = await User.findById(supplierId).select('priceChangeRate').lean()
+    const serverBasePrice = bookcarsHelper.calculateTotalPrice(
+      vehicle as unknown as bookcarsTypes.Car,
+      fromDate,
+      toDate,
+      supplierForPricing?.priceChangeRate || 0,
+      {
+        cancellation: bookingInput.cancellation,
+        amendments: bookingInput.amendments,
+        theftProtection: bookingInput.theftProtection,
+        collisionDamageWaiver: bookingInput.collisionDamageWaiver,
+        fullInsurance: bookingInput.fullInsurance,
+        additionalDriver: bookingInput.additionalDriver,
+      },
+    )
+    const createReturnSettings = await AgencyReturnSettings.findOne({ supplier: supplierId }).select('oneWayFee').lean()
+    const createOneWayFee = pickupLocationId !== dropOffLocationId ? Number(createReturnSettings?.oneWayFee || 0) : 0
+    const serverPrice = Number((Number(serverBasePrice || 0) + createOneWayFee).toFixed(2))
+    const discountAmountRaw = (body as { discountAmount?: unknown }).discountAmount
+    const discountReasonRaw = (body as { discountReason?: unknown }).discountReason
+    const discountAmount = discountAmountRaw === undefined || discountAmountRaw === null ? 0 : Number(discountAmountRaw)
+    if (!Number.isFinite(discountAmount) || discountAmount < 0 || discountAmount > serverPrice) {
+      res.status(400).send('DISCOUNT_AMOUNT: A discount must be a number between 0 and the server-computed price.')
+      return
+    }
+    if (discountAmount > 0 && (typeof discountReasonRaw !== 'string' || discountReasonRaw.trim().length < 3 || discountReasonRaw.trim().length > 1000)) {
+      res.status(400).send('DISCOUNT_REASON: A staff discount requires an explicit discount amount and a reason of 3 to 1000 characters.')
+      return
+    }
+    const staffPrice = Number((serverPrice - discountAmount).toFixed(2))
+    // Caller-supplied price is ignored entirely: the stored price is the
+    // server total minus an explicit discount (amount + reason above).
+    // Charging less without those fields is impossible, and a stale
+    // client-side total can never silently become the contract price.
+    if (discountAmount > 0 && approvalRequiredFor(discountAmount, 'MAD')) {
+      const gate = await findLatestApproval(supplierId, 'booking', carId)
+      if (!gate || gate.status !== bookcarsTypes.ApprovalDecision.Approved || (gate.amount || 0) < discountAmount) {
+        // No booking exists yet to anchor an approval subject to; the
+        // threshold rule is retained by refusing until an Owner/Manager
+        // creates the booking at full price and discounts via update
+        // (where the approval queue anchors on the booking), or an
+        // approved discount for this car covers it.
+        if (!(await canDecideRefunds(req, { _id: String(sessionUser._id), type: sessionUser.type }, supplierId))) {
+          res.status(409).send(`DISCOUNT_APPROVAL_REQUIRED: A discount of ${discountAmount} MAD needs Owner/Manager approval first.`)
+          return
+        }
+      }
+    }
+    // R18 — link a platform customer to the booking agency on first use.
+    if (!driver.supplier) {
+      await User.updateOne({ _id: driver._id, supplier: { $exists: false } }, { $set: { supplier: supplierId } })
+      await User.updateOne({ _id: driver._id, supplier: null }, { $set: { supplier: supplierId } })
+    }
+
     // GA-PAR-07: resolve the apporteur snapshot BEFORE persisting. The
     // agent must belong to this agency (a foreign agent id is refused
     // here, never silently accepted); the payload may carry a per-contract
@@ -286,7 +368,7 @@ export const create = async (req: Request, res: Response) => {
       const resolvedAgent = await resolveBookingAgentSnapshot(
         supplierId,
         bookingInput.agent as { agent?: unknown, mode?: unknown, value?: unknown },
-        Number(bookingInput.price),
+        staffPrice,
         helper.daysOrZero(fromDate, toDate),
       )
       if (!resolvedAgent.ok) {
@@ -316,7 +398,9 @@ export const create = async (req: Request, res: Response) => {
     // caller-set; the rest default or are stamped by their flows.
     const booking = new Booking({
       status: bookingInput.status,
-      price: Number(bookingInput.price),
+      price: staffPrice,
+      originalPrice: serverPrice,
+      oneWayFee: createOneWayFee,
       cancellation: !!bookingInput.cancellation,
       amendments: !!bookingInput.amendments,
       theftProtection: !!bookingInput.theftProtection,
@@ -2046,6 +2130,7 @@ export const checkout = async (req: Request, res: Response) => {
           blacklisted: false,
           active: false,
           signupOrigin: 'guest',
+          supplier: carObj.supplier,
         })
         await user.save()
         guestUserCreatedInRequest = true
@@ -2136,6 +2221,10 @@ export const checkout = async (req: Request, res: Response) => {
         res.status(403).send(checkoutRefusal)
         return
       }
+    }
+    if (!user.supplier) {
+      user.supplier = supplier._id
+      await user.save()
     }
     if (supplier.licenseRequired && !user!.license) {
       throw new Error("Driver's license required")
@@ -2897,6 +2986,37 @@ export const update = async (req: Request, res: Response) => {
         const baselinePrice = Number(booking.originalPrice ?? booking.price) || 0
         const newPrice = Number(price)
         const cumulativeReduction = baselinePrice - newPrice
+        // R18 — a reduction below the server-repriced total for the
+        // submitted car/dates/options must be an explicit discount
+        // (amount matching the gap + reason). Shortening dates or
+        // changing car/options reprices legitimately and is not a
+        // discount; charging below that recomputed total is. The >=10k
+        // cumulative approval gate below is retained unchanged.
+        const updateVehicle = await Car.findOne({ _id: submittedCarId, supplier: booking.supplier, deletedAt: null }).lean()
+        const updateSupplier = await User.findById(booking.supplier).select('priceChangeRate').lean()
+        const updateReturnSettings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('oneWayFee').lean()
+        const updateOneWayFee = submittedPickupLocationId !== submittedDropOffLocationId ? Number(updateReturnSettings?.oneWayFee || 0) : 0
+        const expectedPrice = updateVehicle ? Number((Number(bookcarsHelper.calculateTotalPrice(
+          updateVehicle as unknown as bookcarsTypes.Car, fromDate, toDate,
+          updateSupplier?.priceChangeRate || 0,
+          {
+            cancellation: !!body.booking.cancellation, amendments: !!body.booking.amendments,
+            theftProtection: !!body.booking.theftProtection, collisionDamageWaiver: !!body.booking.collisionDamageWaiver,
+            fullInsurance: !!body.booking.fullInsurance, additionalDriver: !!body.booking.additionalDriver,
+          },
+        ) || 0) + updateOneWayFee).toFixed(2)) : priceBeforeUpdate
+        const stepReduction = Number((Math.min(priceBeforeUpdate, expectedPrice) === expectedPrice && expectedPrice < priceBeforeUpdate
+          ? expectedPrice - newPrice
+          : priceBeforeUpdate - newPrice).toFixed(2))
+        if (stepReduction > 0.005) {
+          const dAmount = Number((body as { discountAmount?: unknown }).discountAmount)
+          const dReason = (body as { discountReason?: unknown }).discountReason
+          if (!Number.isFinite(dAmount) || Math.abs(dAmount - stepReduction) > 0.005
+            || typeof dReason !== 'string' || dReason.trim().length < 3 || dReason.trim().length > 1000) {
+            res.status(400).send(`DISCOUNT_REQUIRED: Reducing the price by ${stepReduction} requires an explicit discountAmount equal to the reduction and a discountReason of 3 to 1000 characters.`)
+            return
+          }
+        }
         // R13-ADM-01 — booking prices are base currency (MAD); pass
         // it through so the threshold compares like-for-like.
         if (Number.isFinite(cumulativeReduction) && approvalRequiredFor(cumulativeReduction, 'MAD')) {
@@ -3061,7 +3181,11 @@ export const update = async (req: Request, res: Response) => {
           const flipReason = flipReasonRaw || 'Cancelled via booking edit.'
           const flipDecision = isValidRefundDecision((body as { refundDecision?: unknown }).refundDecision)
             ? (body as { refundDecision: bookcarsTypes.CancelRefundDecision }).refundDecision
-            : 'none'
+            : 'full'
+          if (flipDecision !== 'full' && !(await canDecideRefunds(req, { _id: sessionUser._id.toString(), type: sessionUser.type }, booking.supplier.toString()))) {
+            res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
+            return
+          }
           if (flipDecision === 'partial') {
             const flipPartialReason = typeof (body as { partialRefundReason?: unknown }).partialRefundReason === 'string'
               ? String((body as { partialRefundReason: string }).partialRefundReason).trim()
@@ -5712,6 +5836,10 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
       res.status(scope.status).send(scope.message)
       return
     }
+    if (refundDecision !== 'full' && !(await canDecideRefunds(req, scope.sessionUser, booking.supplier.toString()))) {
+      res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
+      return
+    }
     const result = await executeStaffCancel(booking, scope.sessionUser._id.toString(), reason, refundDecision, refundDecision === 'partial' ? { amount: partialRefundAmount!, reason: partialRefundReason! } : undefined)
     if (!result.ok) {
       res.status(result.status).send(result.message)
@@ -5884,6 +6012,11 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       res.status(409).send(`NO_CANCEL_REQUEST: Booking ${booking._id.toString()} has no pending cancel request.`)
       return
     }
+    if ((decision === 'deny' || refundDecision !== 'full')
+      && !(await canDecideRefunds(req, scope.sessionUser, booking.supplier.toString()))) {
+      res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
+      return
+    }
     if (decision === 'deny') {
       // R13-LIFE-13 - the deny reason was validated above (3-1000
       // chars) and then discarded: persist it on the booking so a
@@ -5963,6 +6096,10 @@ export const markManualRefundDone = async (req: Request, res: Response) => {
       res.status(scope.status).send(scope.message)
       return
     }
+    if (!(await canDecideRefunds(req, scope.sessionUser, booking.supplier.toString()))) {
+      res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
+      return
+    }
     // R13-LIFE-02 — a no-show remainder is a pending manual refund
     // too, even though its refundDecision is 'full' (the rent part
     // was refunded per D2) or 'manual' (remainder only).
@@ -5987,7 +6124,13 @@ export const markManualRefundDone = async (req: Request, res: Response) => {
         return
       }
       const expectedOverpaid = Number(Number(overpaid.amount || 0).toFixed(2))
-      if (Number(refundedAmount.toFixed(2)) !== expectedOverpaid) {
+      const recordedDebitForCheck = await getRentDebitsSince(
+        booking._id,
+        overpaid.recordedAt ? new Date(overpaid.recordedAt) : new Date(0),
+      )
+      const remainingOverpaid = Number(Math.max(0, expectedOverpaid - recordedDebitForCheck).toFixed(2))
+      if (Number(refundedAmount.toFixed(2)) !== expectedOverpaid
+        && Number(refundedAmount.toFixed(2)) !== remainingOverpaid) {
         res.status(409).send(`MANUAL_REFUND_AMOUNT_MISMATCH: The refunded amount (${refundedAmount}) does not match the amount this completion owes back (${expectedOverpaid}). Record the refund for the disposition amount, not a different figure.`)
         return
       }
@@ -6064,15 +6207,33 @@ export const markManualRefundDone = async (req: Request, res: Response) => {
       : owedBack > 0
         ? owedBack
         : round2((record.rentPaid || 0) + (record.depositPaid || 0) - (record.keptPerD2 || 0))
-    if (round2(refundedAmount) !== expectedAmount) {
-      res.status(409).send(`MANUAL_REFUND_AMOUNT_MISMATCH: The refunded amount (${refundedAmount}) does not match the amount this cancellation owes back (${expectedAmount}). Record the refund for the plan amount, not a different figure.`)
+    // R18 — accept either the full plan amount or the remaining amount
+    // after manual refund debits already recorded since cancellation
+    // (the pending-refunds row shows the remaining figure).
+    const manualDebitRows = await RentalPayment.aggregate<{ total: number }>([
+      {
+        $match: {
+          booking: booking._id,
+          direction: bookcarsTypes.RentalPaymentDirection.Debit,
+          purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, bookcarsTypes.RentalPaymentPurpose.Deposit] },
+          $or: [{ reversedFrom: { $exists: false } }, { reversedFrom: null }],
+          ...(record.cancelledAt ? { createdAt: { $gte: new Date(record.cancelledAt) } } : {}),
+        },
+      },
+      { $match: { $or: postedStatusOr } },
+      { $group: { _id: null, total: { $sum: '$amount' } } },
+    ])
+    const manualDebits = round2(Number(manualDebitRows[0]?.total || 0))
+    const remainingAmount = round2(Math.max(0, expectedAmount - manualDebits))
+    if (round2(refundedAmount) !== expectedAmount && round2(refundedAmount) !== remainingAmount) {
+      res.status(409).send(`MANUAL_REFUND_AMOUNT_MISMATCH: The refunded amount (${refundedAmount}) does not match the amount this cancellation owes back (${expectedAmount}, ${remainingAmount} remaining after recorded refund debits). Record the refund for the plan amount, not a different figure.`)
       return
     }
     const references = Array.isArray(refundProviderReferences)
       ? refundProviderReferences.filter((ref): ref is string => typeof ref === 'string' && ref.trim().length > 0)
       : []
     record.refundStatus = 'refunded'
-    record.refundedAmount = round2(refundedAmount)
+    record.refundedAmount = expectedAmount
     if (isNoShowRemainder) {
       // The remainder the no-show owed back is now paid: it joins
       // the refunded deposit (it IS deposit money) and the pending
@@ -7192,6 +7353,12 @@ export const markNoShow = async (req: Request, res: Response) => {
     // handed-over paid booking still answers NO_SHOW_INVALID_STATE.
     if (Date.now() <= new Date(booking.from).getTime()) {
       res.status(409).send('NO_SHOW_TOO_EARLY: The scheduled pickup time has not passed yet.')
+      return
+    }
+    const noShowReceivable = await getContractReceivable(booking)
+    if ((noShowReceivable.postedPayments > 0 || noShowReceivable.depositPayments > 0)
+      && !(await canDecideRefunds(req, scope.sessionUser, booking.supplier.toString()))) {
+      res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
       return
     }
     await applyNoShow(booking, scope.sessionUser._id.toString())

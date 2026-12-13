@@ -155,7 +155,8 @@ const Home = () => {
   // the live fleet proves every car unlimited — never claim unlimited
   // before the data says so.
   const fleetCount = fleetSummary?.totalCars
-  const fleetText = (template: string) => template.replace('{count}', fleetCount === undefined ? '…' : String(fleetCount))
+  const places = [...new Set((locations || []).map((l) => l.name).filter(Boolean))].join(', ') || strings.PLACES_FALLBACK
+  const fleetText = (template: string) => template.replace('{count}', fleetCount === undefined ? '…' : String(fleetCount)).split('{places}').join(places)
   const mileageUnlimited = fleetSummary?.allUnlimitedMileage ?? false
   const mileageText = fleetSummary?.minMileage === undefined || fleetSummary?.minMileage === null
     ? '…'
@@ -190,7 +191,7 @@ const Home = () => {
           </div>
 
           <h1 className="home-title">{strings.TITLE}</h1>
-          <div className="home-cover">{strings.COVER}</div>
+          <div className="home-cover">{fleetText(strings.COVER)}</div>
           {/* <div className="home-subtitle">{strings.SUBTITLE}</div> */}
 
         </div>
@@ -275,7 +276,7 @@ const Home = () => {
               </div>
               <div className="services-text-wrapper">
                 <span className="services-title">{strings.SERVICES_FLEXIBLE_TITLE}</span>
-                <span className="services-text">{strings.SERVICES_FLEXIBLE}</span>
+                <span className="services-text">{fleetText(strings.SERVICES_FLEXIBLE)}</span>
               </div>
             </div>
 

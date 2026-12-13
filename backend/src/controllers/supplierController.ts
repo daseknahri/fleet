@@ -367,6 +367,11 @@ export const deleteSupplier = async (req: Request, res: Response) => {
     }
     // end of security check
 
+    // R18 — malformed id is a client error, not a CastError 500.
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid supplier id')
+      return
+    }
     const supplier = await User.findById(id)
     if (supplier) {
       // NEW-P2-11 — the GA supplier is seed data and is never
@@ -618,6 +623,11 @@ export const getSuppliers = async (req: Request, res: Response) => {
   try {
     const page = Number.parseInt(req.params.page, 10)
     const size = Number.parseInt(req.params.size, 10)
+    // R18 — page/size must be positive integers (unknown/0/negative 400).
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1 || size > 500) {
+      res.status(400).send('Invalid page or size')
+      return
+    }
     const keyword = escapeStringRegexp(String(req.query.s || ''))
     const options = 'i'
 
@@ -725,6 +735,15 @@ export const getAllSuppliers = async (req: Request, res: Response) => {
 export const getFrontendSuppliers = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
+    // R18 — validate payload/dates/location before constructing ids.
+    if (!body || typeof body !== 'object' || !mongoose.isValidObjectId(body.pickupLocation as string)) {
+      res.status(400).send('Invalid pickup location')
+      return
+    }
+    if (!body.from || !body.to || Number.isNaN(new Date(body.from).getTime()) || Number.isNaN(new Date(body.to).getTime())) {
+      res.status(400).send('Invalid rental dates')
+      return
+    }
     const pickupLocation = new mongoose.Types.ObjectId(body.pickupLocation)
     const {
       carType,
@@ -741,13 +760,6 @@ export const getFrontendSuppliers = async (req: Request, res: Response) => {
       to,
     } = body
 
-    if (!from) {
-      throw new Error('from date is required')
-    }
-
-    if (!to) {
-      throw new Error('to date is required')
-    }
 
     if (new Date(from) >= new Date(to)) {
       res.status(400).send('Invalid rental dates')
@@ -1002,6 +1014,18 @@ export const getFrontendSuppliers = async (req: Request, res: Response) => {
 export const getAdminSuppliers = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
+    // R18 — no payload / malformed filter arrays are 400, not 500.
+    if (!body || typeof body !== 'object' || Array.isArray(body)
+      || (body.fuelPolicy !== undefined && !Array.isArray(body.fuelPolicy))
+      || (body.carType !== undefined && !Array.isArray(body.carType))
+      || (body.gearbox !== undefined && !Array.isArray(body.gearbox))
+      || (body.mileage !== undefined && !Array.isArray(body.mileage))
+      || (body.ranges !== undefined && !Array.isArray(body.ranges))
+      || (body.multimedia !== undefined && !Array.isArray(body.multimedia))
+      || (body.carSpecs !== undefined && (typeof body.carSpecs !== 'object' || body.carSpecs === null))) {
+      res.status(400).send('Invalid supplier search payload')
+      return
+    }
     const {
       carType,
       gearbox,
@@ -1021,7 +1045,7 @@ export const getAdminSuppliers = async (req: Request, res: Response) => {
     const $match: mongoose.QueryFilter<bookcarsTypes.Car> = {
       $and: [
         { name: { $regex: keyword, $options: options } },
-        { fuelPolicy: { $in: fuelPolicy } },
+        ...(Array.isArray(fuelPolicy) ? [{ fuelPolicy: { $in: fuelPolicy } }] : []),
         // R11-N18 — same omission as getSuppliers above: a trashed
         // car must not surface through the admin supplier search
         // either (R7-16 did the same for the storefront search).
@@ -1151,13 +1175,13 @@ export const createContract = async (req: Request, res: Response) => {
 
   try {
     if (!req.file) {
-      throw new Error('req.file not found')
+      res.status(400).send('Contract file is required'); return
     }
     if (!req.file.originalname.includes('.')) {
-      throw new Error('File extension not found')
+      res.status(400).send('File extension not found'); return
     }
-    if (language.length !== 2) {
-      throw new Error('Language not valid')
+    if (!helper.validateLanguage(language)) {
+      res.status(400).send('Language not valid'); return
     }
 
     const filename = `${req.user?._id}_${nanoid()}_${language}${path.extname(req.file.originalname)}`
@@ -1198,16 +1222,16 @@ export const updateContract = async (req: Request, res: Response) => {
 
   try {
     if (!file) {
-      throw new Error('req.file not found')
+      res.status(400).send('Contract file is required'); return
     }
     if (!file.originalname.includes('.')) {
-      throw new Error('File extension not found')
+      res.status(400).send('File extension not found'); return
     }
     if (!helper.isValidObjectId(id)) {
-      throw new Error('Supplier Id not valid')
+      res.status(400).send('Supplier Id not valid'); return
     }
-    if (language.length !== 2) {
-      throw new Error('Language not valid')
+    if (!helper.validateLanguage(language)) {
+      res.status(400).send('Language not valid'); return
     }
 
     const sessionUser = req.user?._id ? await User.findById(req.user._id).select('_id type') : null
@@ -1275,10 +1299,10 @@ export const deleteContract = async (req: Request, res: Response) => {
 
   try {
     if (!helper.isValidObjectId(id)) {
-      throw new Error('Supplier Id not valid')
+      res.status(400).send('Supplier Id not valid'); return
     }
-    if (language.length !== 2) {
-      throw new Error('Language not valid')
+    if (!helper.validateLanguage(language)) {
+      res.status(400).send('Language not valid'); return
     }
     const sessionUser = req.user?._id ? await User.findById(req.user._id).select('_id type') : null
     const supplier = await User.findOne({ _id: id, type: bookcarsTypes.UserType.Supplier })

@@ -528,7 +528,7 @@ describe('R10-B-02 + NEW-04 — Reports builder universe and the negative collec
     expect(summary.body.metrics.contracts).toBe(2)
     const builder = await request(app).get(`/api/reports/builder?${range}`).set(env.X_ACCESS_TOKEN, f.supplierToken)
     expect(builder.status).toBe(200)
-    expect(builder.body.metricDictionaryVersion).toBe('2026-12-02.3')
+    expect(builder.body.metricDictionaryVersion).toBe('2026-12-13.1')
     expect(builder.body.totals.collected).toBe(1400)
     expect(builder.body.totals.rentRefunded).toBe(600)
     expect(builder.body.totals.bookingsCount).toBe(2)
@@ -537,7 +537,7 @@ describe('R10-B-02 + NEW-04 — Reports builder universe and the negative collec
     expect(summary.body.metrics.estimatedMargin).toBe(builder.body.totals.net)
     const dashboard = await request(app).get(`/api/dashboard/summary?${range}`).set(env.X_ACCESS_TOKEN, f.supplierToken)
     expect(dashboard.status).toBe(200)
-    expect(dashboard.body.metricDictionaryVersion).toBe('2026-12-02.3')
+    expect(dashboard.body.metricDictionaryVersion).toBe('2026-12-13.1')
     expect(dashboard.body.collected).toBe(summary.body.metrics.revenueCollected)
     expect(dashboard.body.rentRefunded).toBe(600)
     // R2-B18: the dashboard excludes the live pay-later hold (no

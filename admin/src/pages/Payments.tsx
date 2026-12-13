@@ -121,6 +121,9 @@ const Payments = () => {
   const agencyPermissions = useAgencyPermissions()
   const paymentsDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ReadPayments)
   const canRecordPayments = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.RecordPayments)
+  // R18 — completing a manual refund is Owner/Manager (DecideRefunds);
+  // backend enforces regardless of this visibility gate.
+  const canDecideRefunds = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.DecideRefunds)
   // R10-B-03 — the retry-confirmation condition (R4-02 / R3-01),
   // shared by the overflow menu and the row: a Void hold's
   // outstandingBalance is NOT gated on <= 0.
@@ -208,6 +211,7 @@ const Payments = () => {
   const clientIdParam = searchParams.get('clientId')
   const clientIdFilter = clientIdParam && /^[0-9a-fA-F]{24}$/.test(clientIdParam) ? clientIdParam : undefined
   const [pendingRefunds, setPendingRefunds] = useState<RentalPaymentService.PendingRefundsResponse | null>(null)
+  const [markingRefundId, setMarkingRefundId] = useState<string | null>(null)
   const [confirmingId, setConfirmingId] = useState('')
   const [noShowId, setNoShowId] = useState('')
   // R10-B-03 — overflow-menu state for the receivables row actions.
@@ -425,6 +429,7 @@ const Payments = () => {
   // F6 / W3 X-1 — the TOTAL card is the server's net posted total
   // (collections summary): the paged list cannot sum it client-side.
   const postedNetTotal = collections?.postedNetTotal ?? null
+  const depositsHeldTotal = collections?.depositsHeldTotal ?? null
 
   // A booking can take a payment when it still owes rent (it appears
   // in the server receivables table) or still owes a deposit (its
@@ -489,13 +494,29 @@ const Payments = () => {
   // R2-B12 - resolve a pending refund: open the payment dialog
   // prefilled as a debit for the refund amount, on the cancelled
   // booking. The booking is offered even though it is Cancelled
-  // (dialogBookings rule above, same as edit mode). NOTE (5c verify):
-  // the refunds row does NOT disappear after recording yet - the
-  // endpoint reads the cancel-time snapshot (refundedRent /
-  // refundedDeposit) and no payment path stamps it, so the refetch
-  // returns the same row. Backend follow-up filed (recompute the row
-  // from posted debits, or stamp the record on refund); not worked
-  // around here.
+  // (dialogBookings rule above, same as edit mode). R18: the queue
+  // recomputes the row from manual debits posted since cancellation,
+  // so recording the refund shrinks/clears the row; Mark refund done
+  // (Owner/Manager) stamps the record for cash already handed back.
+  // R18 — wire the pending-refund row to markManualRefundDone with the
+  // remaining row amount (backend accepts full or remaining figure).
+  const handleMarkRefundDone = async (refund: RentalPaymentService.PendingRefundRow) => {
+    const bookingId = refund.booking._id
+    if (!bookingId) return
+    if (!globalThis.confirm(strings.MARK_REFUND_DONE_CONFIRM.replace('{amount}', formatAmount(refund.amount)))) return
+    setMarkingRefundId(bookingId)
+    try {
+      await BookingService.markManualRefundDone(bookingId, refund.amount)
+      await refreshPendingRefunds()
+      await refreshCollections()
+      setNotice(strings.REFUND_DONE)
+    } catch (error) {
+      helper.error(error, helper.getErrorMessage(error, strings.SAVE_ERROR))
+    } finally {
+      setMarkingRefundId(null)
+    }
+  }
+
   const openRefund = (refund: RentalPaymentService.PendingRefundRow) => {
     setEditingPayment(null)
     setRefundBooking(refund.booking)
@@ -859,6 +880,7 @@ const Payments = () => {
         )}
         <div className="agency-payments__summary">
           <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.TOTAL}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : postedNetTotal === null ? '—' : formatAmount(postedNetTotal)}</strong></CardContent></Card>
+          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.DEPOSITS_HELD_TOTAL}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : depositsHeldTotal === null ? '—' : formatAmount(depositsHeldTotal)}</strong></CardContent></Card>
           <Card><CardContent><span className="agency-payments__summary-icon"><ReceiptLongRoundedIcon /></span><small>{strings.ENTRIES}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : paymentsTotal}</strong></CardContent></Card>
           <Card><CardContent><span className="agency-payments__summary-icon agency-payments__summary-icon--warning"><WarningAmberRoundedIcon /></span><small>{strings.OVERDUE}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : overdueTotal === null ? '—' : formatAmount(overdueTotal)}</strong></CardContent></Card>
           <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.COLLECTIONS}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : !collections ? '—' : `${formatAmount(collections.collected)} / ${formatAmount(collections.contractAmount)}`}</strong>{collections && <small>{strings.COLLECTION_RATE}: {collections.collectionRatePct === null ? '—' : `${collections.collectionRatePct.toFixed(2)}%`}</small>}</CardContent></Card>
@@ -946,7 +968,12 @@ const Payments = () => {
               <span data-label={strings.REFUND_METHOD}>{refund.method ? methodLabel(refund.method) : '—'}{refund.wireRefundPending ? ` · ${strings.WIRE_PENDING}` : ''}</span>
               <span data-label={strings.REFUND_REASON}>{refund.reason || '—'}</span>
               <span data-label={strings.REFUND_SINCE}>{refund.since ? formatDate(new Date(refund.since)) : '—'}</span>
-              <span data-label={strings.ACTIONS}><Button size="small" variant="outlined" onClick={() => openRefund(refund)}>{strings.RECORD_REFUND}</Button></span>
+              <span data-label={strings.ACTIONS}>
+                <Button size="small" variant="outlined" onClick={() => openRefund(refund)}>{strings.RECORD_REFUND}</Button>
+                {canDecideRefunds && (
+                  <Button size="small" variant="contained" disabled={markingRefundId === refund.booking._id} onClick={() => void handleMarkRefundDone(refund)}>{strings.MARK_REFUND_DONE}</Button>
+                )}
+              </span>
             </div>
           ))}
         </section>

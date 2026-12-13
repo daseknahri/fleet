@@ -1351,6 +1351,11 @@ export interface UpsertBookingPayload {
   refundDecision?: CancelRefundDecision
   partialRefundAmount?: number
   partialRefundReason?: string
+  // R18 — staff price reductions are explicit discounts from the
+  // server-computed price (create) or original/current price (update),
+  // never an arbitrary caller-chosen booking price.
+  discountAmount?: number
+  discountReason?: string
 }
 
 export interface LocationName {
@@ -2176,6 +2181,7 @@ export interface AgentSettlement {
   bookingRefs?: string[]
   createdAt?: Date
   updatedAt?: Date
+  idempotencyKey?: string
 }
 
 export interface SettleAgentPayload {
@@ -2435,11 +2441,11 @@ export interface CollectionsSummary {
   remaining: number
   collectionRatePct: number | null
   bookingsCount: number
-  // F6 / W3 X-1 — net posted payments (rent + deposits, debits
-  // negative), agency-wide. The Payments page's TOTAL card used to
-  // sum this client-side from the full payment list; the list is
-  // server-paginated now, so the server computes it.
+  // R18 — net posted RENT only (purpose rent/legacy null), base
+  // currency only, bookings not Void/Cancelled, debits negative.
   postedNetTotal: number
+  // R18 — net posted deposits held, same universe; never in rent total.
+  depositsHeldTotal: number
 }
 
 export interface DashboardSummary {

@@ -85,6 +85,8 @@ const CreateBooking = () => {
   const [reservedPeriods, setReservedPeriods] = useState<bookcarsTypes.CarReservedPeriod[]>([])
   const [reservedLoading, setReservedLoading] = useState(false)
   const [overlapWarning, setOverlapWarning] = useState(false)
+  const [discountAmount, setDiscountAmount] = useState('')
+  const [discountReason, setDiscountReason] = useState('')
 
   const {
     register,
@@ -285,12 +287,18 @@ const CreateBooking = () => {
     try {
       // use bookcarsHelper.calculatePrice
       const price = await bookcarsHelper.calculateTotalPrice(carObj, from!, to!, carObj.supplier.priceChangeRate || 0, options)
-      booking.price = price
+      // R18 — server reprices; a discount is explicit amount + reason.
+      const discount = discountAmount.trim() === '' ? 0 : Number(discountAmount)
+      if (!Number.isFinite(discount) || discount < 0 || (discount > 0 && discountReason.trim().length < 3)) {
+        helper.error()
+        return
+      }
+      booking.price = Number((price - discount).toFixed(2))
+      const payload = discount > 0
+        ? { booking, additionalDriver: _additionalDriver, discountAmount: discount, discountReason: discountReason.trim() }
+        : { booking, additionalDriver: _additionalDriver }
 
-      const _booking = await BookingService.create({
-        booking,
-        additionalDriver: _additionalDriver,
-      })
+      const _booking = await BookingService.create(payload)
 
       if (_booking && _booking._id) {
         navigate('/')
@@ -750,6 +758,15 @@ const CreateBooking = () => {
             )}
 
             {overlapWarning && <FormHelperText error>{strings.OVERLAP_WARNING}</FormHelperText>}
+
+            <FormControl fullWidth margin="dense">
+              <TextField type="number" label={strings.DISCOUNT_AMOUNT} value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
+            </FormControl>
+            {discountAmount.trim() !== '' && Number(discountAmount) > 0 && (
+              <FormControl fullWidth margin="dense">
+                <TextField label={strings.DISCOUNT_REASON} multiline minRows={2} required value={discountReason} onChange={(e) => setDiscountReason(e.target.value)} inputProps={{ maxLength: 1000 }} />
+              </FormControl>
+            )}
 
             <div>
               <div className="buttons">

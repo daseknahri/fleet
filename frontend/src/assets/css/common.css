@@ -330,3 +330,41 @@ div.content {
     margin-bottom: 5px;
   }
 }
+
+/* R18 frontend token pass — consistent with admin system (ink/green/paper),
+   44px touch targets on customer controls. No new claims, visual only. */
+:root {
+  --ga-ink: #16211d;
+  --ga-bg: #f6f7f5;
+  --ga-primary: #0b6b4f;
+  --ga-header: #10201a;
+  --ga-border: #d9e0db;
+}
+body { background: var(--ga-bg); color: var(--ga-ink); }
+.btn-primary, .btn-checkout, .btn-book {
+  background-color: var(--ga-primary) !important;
+  color: #fff !important;
+  min-height: 44px !important;
+  border-radius: 10px !important;
+  text-transform: none !important;
+}
+.btn-secondary, .btn-cancel { min-height: 44px !important; border-radius: 10px !important; text-transform: none !important; }
+.car-container, .checkout-form, .booking-list .booking, .search .filter {
+  border: 1px solid var(--ga-border);
+  border-radius: 14px;
+  background: #fff;
+}
+.slick-dots li { width: 44px !important; height: 44px !important; margin: 0 !important; }
+.slick-dots li button { width: 44px !important; height: 44px !important; padding: 0 !important; }
+.slick-dots li button::before { line-height: 44px !important; }
+.status-filter .status-list li, .booking-filter li { min-height: 44px; display: flex; align-items: center; }
+input.status-checkbox, .bookings input[type='checkbox'] { width: 44px; height: 44px; min-width: 44px; min-height: 44px; margin: 0; }
+.MuiSwitch-root { width: 58px !important; height: 44px !important; padding: 9px !important; }
+.MuiFormControlLabel-root { min-height: 44px; }
+.MuiCheckbox-root { min-width: 44px; min-height: 44px; }
+.checkout-buttons button { min-height: 48px !important; }
+@media (max-width: 640px) {
+  .car-container, .checkout-form { border-radius: 12px; }
+  .checkout-buttons { display: flex; flex-direction: column; gap: 10px; }
+  .checkout-buttons button { width: 100%; }
+}

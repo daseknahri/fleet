@@ -1523,7 +1523,9 @@ describe('R13-CX-02 — getBooking attaches postedPayments + refundableDeposit',
     expect(res.statusCode).toBe(200)
     expect(res.body.postedPayments).toBe(0)
     expect(res.body.refundableDeposit).toBe(1500)
-    expect(res.body.outstandingBalance).toBe(312)
+    // R18 — staff create is server-repriced: 3 days x 78, options at 0;
+    // the caller-supplied 312 is ignored.
+    expect(res.body.outstandingBalance).toBe(234)
 
     // Pay the rent in full + the deposit, as posted ledger legs
     // (the same shape postRentalPayment writes), and give the booking

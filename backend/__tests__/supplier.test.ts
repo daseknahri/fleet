@@ -221,7 +221,8 @@ describe('POST /api/validate-supplier', () => {
         .post('/api/validate-supplier')
         .set(env.X_ACCESS_TOKEN, newToken)
         .send(payload)
-      expect(res.statusCode).toBe(400)
+      // R18 — a mocked internal throw is a server error (500), not 400.
+      expect(res.statusCode).toBe(500)
       await testHelper.signout(newToken)
       await user?.deleteOne()
       await dbh.close()
@@ -372,7 +373,8 @@ describe('GET /api/all-suppliers', () => {
     try {
       res = await request(app)
         .get('/api/all-suppliers')
-      expect(res.statusCode).toBe(400)
+      // R18 — DB down is a server error (500), not a client error.
+      expect(res.statusCode).toBe(500)
     } finally {
       await databaseHelper.connect(env.DB_URI, false, false)
     }
@@ -788,9 +790,16 @@ describe('DELETE /api/delete-supplier/:id — R13-DATA-01 purge guards', () => {
     expect(res.statusCode).toBe(409)
     expect(res.text).toContain('PURGE_BLOCKED_CASH_SESSION')
 
-    // A closed cash session does not block: the delete succeeds and
-    // the cascade removes the car.
+    // R18 — ANY cash session (open or closed) blocks the purge: the
+    // closed session is money history and is never cascade-deleted.
     await CashSession.updateOne({ _id: cashSession._id }, { status: bookcarsTypes.CashSessionStatus.Closed })
+    res = await request(app)
+      .delete(`/api/delete-supplier/${supplierId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('PURGE_BLOCKED_CASH_SESSION')
+    // Only once the session row itself is gone does the delete succeed.
+    await CashSession.deleteOne({ _id: cashSession._id })
     res = await request(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)

@@ -3,6 +3,8 @@ import * as langHelper from '@/utils/langHelper'
 
 const strings = new LocalizedStrings({
   fr: {
+    DISCOUNT_AMOUNT: 'Remise (MAD, optionnel)',
+    DISCOUNT_REASON: 'Motif de la remise (obligatoire si remise)',
     NEW_BOOKING_HEADING: 'Nouvelle réservation',
     AGENT: 'Apporteur',
     AGENT_NONE: 'Aucun apporteur',

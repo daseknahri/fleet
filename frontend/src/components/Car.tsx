@@ -324,7 +324,7 @@ const Car = ({
                 )}
                 {car.trips >= 10 && <span className="trips">{`(${car.trips} ${strings.TRIPS})`}</span>}
               </div>
-              {car.co2 && (
+              {!!car.co2 && car.co2 > 0 && (
                 <div className="co2">
                   <img
                     alt={strings.CO2}
@@ -370,7 +370,7 @@ const Car = ({
             )}
           </div>
 
-          {(car.year || car.licensePlate) && (
+          {!!(car.year || car.licensePlate) && (
             <div className="car-identity">
               {[car.year, car.licensePlate].filter(Boolean).join(' · ')}
             </div>
@@ -415,7 +415,7 @@ const Car = ({
                 </Tooltip>
               </li>
             )}
-            {car.aircon && (
+            {!!car.aircon && (
               <li className="aircon">
                 <Tooltip title={strings.AIRCON_TOOLTIP} placement="top" enterTouchDelay={0}>
                   <div className="car-info-list-item" role="img">

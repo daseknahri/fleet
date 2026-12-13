@@ -1491,6 +1491,7 @@ export interface AgentSettlement extends Document {
   confirmedAt?: Date
   note?: string
   bookingRefs?: Types.ObjectId[]
+  idempotencyKey?: string
   createdAt?: Date
   updatedAt?: Date
 }

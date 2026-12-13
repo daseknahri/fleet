@@ -16,7 +16,7 @@ import CashSession from '../models/CashSession'
 import { linkExpensePaymentToBank, linkExpensePaymentToCash, recomputeExpensePaid } from '../utils/expensePayment'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import * as helper from '../utils/helper'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
@@ -593,6 +593,18 @@ export const recordPayment = async (req: Request, res: Response) => {
     if (idempotencyKey !== '') {
       const existing = await MaintenanceExpensePayment.findOne({ idempotencyKey })
       if (existing) {
+        // R18 — idempotency replay must match the original payload; the
+        // same key with different money is a conflict, not a replay.
+        const samePayload = existing.expense.toString() === expense._id.toString()
+          && Math.abs(Number(existing.amount) - amount) <= 0.005
+          && existing.method === method
+          && new Date(existing.date).getTime() === date.getTime()
+          && String(existing.reference || '') === reference
+          && String(existing.note || '') === note
+        if (!samePayload) {
+          res.status(409).send('EXPENSE_PAYMENT_IDEMPOTENCY_MISMATCH: This idempotency key was already used with a different expense payment payload.')
+          return
+        }
         const replayExpense = await MaintenanceExpense.findById(expense._id)
           .populate('car', 'name licensePlate')
           .populate('supplier', 'fullName')
@@ -640,10 +652,18 @@ export const recordPayment = async (req: Request, res: Response) => {
       ...(idempotencyKey !== '' ? { idempotencyKey } : {}),
     })
     await payment.save()
+    // R18 — an actor without ManageCash (Mechanic) records the claim;
+    // the cash/bank movement stays pending until ManageCash confirms
+    // it in the cash journal. paidAmount still counts the recorded
+    // payment (the cap prevents double-pay); the drawer moves only on
+    // confirmation.
+    const movementStatus = (req.user?.type === bookcarsTypes.UserType.Admin
+      || req.user?.type === bookcarsTypes.UserType.Supplier
+      || hasAgencyPermission(req.agency, AgencyPermission.ManageCash)) ? 'confirmed' : 'pending'
     if (method === bookcarsTypes.RentalPaymentMethod.BankTransfer) {
-      await linkExpensePaymentToBank(payment)
+      await linkExpensePaymentToBank(payment, undefined, undefined, movementStatus)
     } else {
-      await linkExpensePaymentToCash(payment)
+      await linkExpensePaymentToCash(payment, undefined, undefined, movementStatus)
     }
     await recomputeExpensePaid(expense._id)
     const updated = await MaintenanceExpense.findById(expense._id)
