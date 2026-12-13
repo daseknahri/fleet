@@ -101,3 +101,11 @@ div.search .btn-filters {
     max-width: 340px;
   }
 }
+
+/* R19 customer visual pass */
+.search-sort { padding-inline: 10px; box-sizing: border-box; }
+section.car-list .empty-list {
+  border: 1px solid var(--ga-border); border-radius: 14px; background: #fff;
+  padding: 24px 16px; color: var(--ga-muted); line-height: 1.5;
+}
+div.search .btn-filters { text-transform: none; font-weight: 600; }

@@ -192,7 +192,7 @@ const UserList = ({
         field: 'fullName',
         headerName: commonStrings.USER,
         flex: 1,
-        minWidth: 180,
+        minWidth: 150,
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.User, string>) => {
           const __user = row
           let userAvatar
@@ -305,6 +305,7 @@ const UserList = ({
       {
         field: 'action',
         headerName: commonStrings.ACTIONS,
+        width: 104,
         sortable: false,
         disableColumnMenu: true,
         renderCell: ({ row }: GridRenderCellParams<bookcarsTypes.User>) => {
@@ -365,7 +366,7 @@ const UserList = ({
           field: 'clientStatus',
           headerName: strings.CLIENT_STATUS,
           flex: 1,
-          minWidth: 140,
+          minWidth: 112,
           // F5b (W2-17): the chip shows the EFFECTIVE block state — a
           // blacklisted client reads as blocked whatever its
           // clientStatus says, because booking refuses both. The row

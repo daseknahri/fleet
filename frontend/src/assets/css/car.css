@@ -455,3 +455,17 @@ div.car-container article div.car-info div.car-identity {
 div.car-container article ul.extras-list li.cancellation-policy span.car-info-list-text {
   font-weight: 600;
 }
+
+/* R19 customer visual pass */
+div.car-container article { border-color: var(--ga-border); border-radius: 14px; font-size: 14px; color: var(--ga-ink); }
+div.car-container article span.price-main { color: var(--ga-ink); }
+div.car-container article span.price-days, div.car-container article span.price-day { color: var(--ga-muted); font-size: 14px; }
+div.car-container article span.price-deposit { color: var(--ga-primary-dark); font-weight: 600; }
+div.car-container article span.coming-soon, div.car-container article span.fully-booked { color: var(--ga-danger); font-size: 13px; }
+div.car-container article div.car div.car-supplier, div.car-container article div.car div.car-supplier span.car-supplier-info { color: var(--ga-muted); }
+div.car-container article div.car div.car-supplier span.car-supplier-info { width: auto; white-space: normal; }
+div.car-container article .btn-book { min-height: 48px; padding: 0 24px; font-weight: 600; }
+@media only screen and (width <=960px) {
+  div.car-container article div.car { width: 100%; }
+  div.car-container article div.action, div.car-container article .btn-book { width: 100%; }
+}

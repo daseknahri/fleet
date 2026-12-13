@@ -356,6 +356,9 @@ const Car = ({
                 {isOneWay && oneWayFee > 0 && (
                   <span className="price-day">{`${checkoutStrings.ONE_WAY_FEE}: ${bookcarsHelper.formatPrice(oneWayFee, commonStrings.CURRENCY, language)}`}</span>
                 )}
+                {deposit > 0 && (
+                  <span className="price-day price-deposit">{`${strings.DEPOSIT}: ${bookcarsHelper.formatPrice(deposit, commonStrings.CURRENCY, language)}`}</span>
+                )}
                 {
                   car.comingSoon ? (
                     <span className="coming-soon">{strings.COMING_SOON}</span>

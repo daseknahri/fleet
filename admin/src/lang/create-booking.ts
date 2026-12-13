@@ -22,6 +22,8 @@ const strings = new LocalizedStrings({
     OVERLAP_WARNING: "Ces dates chevauchent une réservation existante. Choisissez d’autres dates.",
   },
   en: {
+    DISCOUNT_AMOUNT: 'Discount (MAD, optional)',
+    DISCOUNT_REASON: 'Discount reason (required with a discount)',
     NEW_BOOKING_HEADING: 'New booking',
     AGENT: 'Referrer (agent)',
     AGENT_NONE: 'No agent',
@@ -39,6 +41,8 @@ const strings = new LocalizedStrings({
     OVERLAP_WARNING: 'These dates overlap an existing booking. Choose different dates.',
   },
   ar: {
+    DISCOUNT_AMOUNT: 'الخصم (درهم، اختياري)',
+    DISCOUNT_REASON: 'سبب الخصم (إلزامي عند وجود خصم)',
     NEW_BOOKING_HEADING: 'حجز جديد',
     AGENT: 'الوسيط',
     AGENT_NONE: 'بدون وسيط',
@@ -56,6 +60,8 @@ const strings = new LocalizedStrings({
     OVERLAP_WARNING: 'هذه التواريخ تتداخل مع حجز موجود. اختر تواريخ أخرى.',
   },
   es: {
+    DISCOUNT_AMOUNT: 'Descuento (MAD, opcional)',
+    DISCOUNT_REASON: 'Motivo del descuento (obligatorio con descuento)',
     NEW_BOOKING_HEADING: 'Nueva reserva',
     AGENT: 'Intermediario',
     AGENT_NONE: 'Sin intermediario',

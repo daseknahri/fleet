@@ -371,3 +371,25 @@ div.checkout div.license-restore-warning {
   color: #7a5c00;
   font-size: 13px;
 }
+
+/* R19 customer visual pass */
+div.checkout .checkout-form { border-radius: 14px; }
+div.checkout .checkout-form-title { color: var(--ga-ink); text-transform: none; }
+div.checkout div.checkout-details-container, div.checkout div.payment-options-container,
+div.checkout div.driver-details, div.checkout div.payment-info {
+  background: #fff; border-color: var(--ga-border); border-radius: 14px;
+}
+div.checkout div.checkout-details div.checkout-detail div.checkout-detail-value { color: var(--ga-muted); }
+div.checkout div.payment-options span.payment-info { color: var(--ga-muted); font-size: 14px; line-height: 1.45; }
+div.checkout div.payment-info div.payment-info-price { font-weight: 700; color: var(--ga-ink); }
+.checkout-help { color: var(--ga-muted); font-size: 14px; line-height: 1.5; }
+div.checkout .btn-checkout, div.checkout .btn-cancel { min-height: 48px; height: auto; border-radius: 10px; }
+div.checkout .btn-cancel { color: var(--ga-ink); }
+@media only screen and (width <=960px) {
+  div.checkout { margin: 12px 0 96px; }
+  div.checkout .map { height: 180px; }
+  div.checkout .checkout-form { padding: 16px 12px; margin: 8px; }
+  div.checkout div.checkout-details-container, div.checkout div.payment-options-container,
+  div.checkout div.driver-details { padding: 16px 12px; }
+  div.checkout .checkout-form-title { text-align: start; margin-bottom: 16px; }
+}

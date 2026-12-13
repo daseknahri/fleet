@@ -44,8 +44,10 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .btn-secondary {
-  background-color: #999 !important;
+  /* #44524c with white text is 7.10:1 (was #999 at 2.85:1). */
+  background-color: #44524c !important;
   color: #fff !important;
+  min-height: 44px;
 }
 
 .btn-primary:hover,
@@ -368,3 +370,28 @@ input.status-checkbox, .bookings input[type='checkbox'] { width: 44px; height: 4
   .checkout-buttons { display: flex; flex-direction: column; gap: 10px; }
   .checkout-buttons button { width: 100%; }
 }
+
+/* R19 customer visual pass — one system with admin (ink/green/paper),
+   AA contrast, 44px targets, tabular money. Visual only. */
+:root {
+  --ga-muted: #4c5a54;
+  --ga-faint: #5d6d66;
+  --ga-primary-dark: #084f3a;
+  --ga-tint: #e3f2ec;
+  --ga-danger: #a61c14;
+  --ga-warning-bg: #fef3d8;
+  --ga-warning: #7a4a00;
+}
+a { color: var(--ga-primary-dark); }
+.MuiButton-root { text-transform: none !important; }
+.price-main, .price-day, .booking-price, .payment-info-price,
+.checkout-sticky-bar-total, .checkout-sticky-bar-deposit {
+  font-variant-numeric: tabular-nums;
+}
+.btn-lnk { min-height: 44px; display: inline-flex; align-items: center; }
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
+/* 16px floor on text-entry fields: no iOS focus zoom anywhere. */
+input:not([type='checkbox']):not([type='radio']):not([type='hidden']),
+select, textarea, .MuiInputBase-input { font-size: 16px !important; }
