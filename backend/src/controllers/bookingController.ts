@@ -4617,6 +4617,35 @@ export const getBookings = async (req: Request, res: Response) => {
       res.status(400).send('Invalid booking statuses')
       return
     }
+    // R21: malformed body fields are a 400, never a 500 (suppliers.map
+    // on a missing/string value, escapeStringRegexp on a non-string
+    // keyword, new ObjectId on a bad car/location id, invalid
+    // dateBetween into casablancaDayBounds).
+    if (!Array.isArray(body.suppliers) || body.suppliers.some((id) => !helper.isValidObjectId(id))) {
+      res.status(400).send('Invalid booking suppliers')
+      return
+    }
+    if (body.filter !== undefined && (typeof body.filter !== 'object' || body.filter === null || Array.isArray(body.filter))) {
+      res.status(400).send('Invalid booking filter')
+      return
+    }
+    if (body.filter?.keyword !== undefined && typeof body.filter.keyword !== 'string') {
+      res.status(400).send('Invalid booking keyword')
+      return
+    }
+    if (body.car !== undefined && body.car !== null && body.car !== '' && !helper.isValidObjectId(body.car)) {
+      res.status(400).send('Invalid booking car')
+      return
+    }
+    if ((body.filter?.pickupLocation && !helper.isValidObjectId(body.filter.pickupLocation))
+      || (body.filter?.dropOffLocation && !helper.isValidObjectId(body.filter.dropOffLocation))) {
+      res.status(400).send('Invalid booking location filter')
+      return
+    }
+    if (body.filter?.dateBetween && Number.isNaN(new Date(body.filter.dateBetween).getTime())) {
+      res.status(400).send('Invalid date filter')
+      return
+    }
     let suppliers = body.suppliers.map((id) => new mongoose.Types.ObjectId(id))
     const {
       statuses,
@@ -7809,6 +7838,15 @@ export const getTrashedBookings = async (req: Request, res: Response) => {
     // specific 400 instead of a Mongoose throw in the catch.
     if (!Number.isInteger(page) || !Number.isInteger(size) || page < 1 || size < 1) {
       res.status(400).send('Invalid page or size')
+      return
+    }
+    // R21: same malformed-body guard as getBookings.
+    if (!Array.isArray(body.suppliers) || body.suppliers.some((id) => !helper.isValidObjectId(id))) {
+      res.status(400).send('Invalid booking suppliers')
+      return
+    }
+    if (body.filter?.keyword !== undefined && typeof body.filter.keyword !== 'string') {
+      res.status(400).send('Invalid booking keyword')
       return
     }
     let suppliers = body.suppliers.map((id) => new mongoose.Types.ObjectId(id))

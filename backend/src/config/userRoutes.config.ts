@@ -33,7 +33,6 @@ const routes = {
   restore: '/api/restore-users',
   getTrashed: '/api/trashed-users/:page/:size/:language',
   trashWarning: '/api/users/:id/trash-warning',
-  checkPassword: '/api/check-password/:id/:password',
   checkPasswordPost: '/api/check-password/:id',
   signout: '/api/sign-out',
   verifyRecaptcha: '/api/verify-recaptcha/:token/:ip',

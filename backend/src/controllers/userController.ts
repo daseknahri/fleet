@@ -988,8 +988,10 @@ export const activate = async (req: Request, res: Response) => {
   const { userId } = body
 
   try {
+    // R21: malformed activation body is a 400, not a 500.
     if (!helper.isValidObjectId(userId)) {
-      throw new Error('body.userId is not valid')
+      res.status(400).send('Invalid user id')
+      return
     }
 
     const user = await User.findById(userId)
@@ -1055,14 +1057,19 @@ export const signin = async (req: Request, res: Response) => {
   const { email: emailFromBody, password, stayConnected, mobile } = body
 
   try {
-    if (!emailFromBody) {
-      throw new Error('body.email not found')
+    // R21: malformed body (non-string email/password, empty body) gets
+    // the same generic 204 as every other sign-in failure — never a
+    // 500, and no oracle about which field was wrong.
+    if (typeof emailFromBody !== 'string' || typeof password !== 'string' || !password) {
+      res.sendStatus(204)
+      return
     }
 
     const email = helper.trim(emailFromBody, ' ').toLowerCase()
 
     if (!helper.isValidEmail(email)) {
-      throw new Error('body.email is not valid')
+      res.sendStatus(204)
+      return
     }
 
     const user = await User.findOne({ email })
@@ -1272,7 +1279,7 @@ export const socialSignin = async (req: Request, res: Response) => {
       throw new Error('body.socialSignInType not found')
     }
 
-    if (!emailFromBody) {
+    if (typeof emailFromBody !== 'string' || !emailFromBody) {
       throw new Error('body.email not found')
     }
 
