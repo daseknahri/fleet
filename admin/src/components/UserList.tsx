@@ -81,7 +81,7 @@ const UserList = ({
 
   useEffect(() => {
     setColumnVisibilityModel(isSmallScreen ? {
-      email: false, phone: false, type: false, balanceDue: false, clientDocuments: false,
+      email: false, phone: false, type: false, balanceDue: false, clientDocuments: false, clientType: false,
     } : {})
   }, [isSmallScreen])
   // MUI X takes a localeText prop as a wholesale replacement of the theme's
@@ -192,6 +192,7 @@ const UserList = ({
         field: 'fullName',
         headerName: commonStrings.USER,
         flex: 1,
+        minWidth: 150,
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.User, string>) => {
           const __user = row
           let userAvatar
@@ -280,6 +281,7 @@ const UserList = ({
         field: 'email',
         headerName: commonStrings.EMAIL,
         flex: 1,
+        minWidth: 200,
         renderCell: ({ value }: GridRenderCellParams<bookcarsTypes.User, string>) => (
           <Tooltip title={value || ''}><span>{value}</span></Tooltip>
         ),
@@ -289,18 +291,21 @@ const UserList = ({
         field: 'phone',
         headerName: commonStrings.PHONE,
         flex: 1,
+        minWidth: 150,
         valueGetter: (value: string) => value,
       },
       {
         field: 'type',
         headerName: commonStrings.TYPE,
         flex: 1,
+        minWidth: 120,
         renderCell: ({ value }: GridRenderCellParams<bookcarsTypes.User, bookcarsTypes.UserType>) => <span className={`bs us-${value?.toLowerCase()}`}>{helper.getUserType(value)}</span>,
         valueGetter: (value: string) => value,
       },
       {
         field: 'action',
         headerName: commonStrings.ACTIONS,
+        width: 104,
         sortable: false,
         disableColumnMenu: true,
         renderCell: ({ row }: GridRenderCellParams<bookcarsTypes.User>) => {
@@ -353,6 +358,7 @@ const UserList = ({
           field: 'clientType',
           headerName: commonStrings.CLIENT_TYPE,
           flex: 1,
+          minWidth: 130,
           renderCell: ({ value }: GridRenderCellParams<bookcarsTypes.User, string>) => <span>{clientTypeLabel(value)}</span>,
           valueGetter: (value: string) => value,
         },
@@ -360,6 +366,7 @@ const UserList = ({
           field: 'clientStatus',
           headerName: strings.CLIENT_STATUS,
           flex: 1,
+          minWidth: 112,
           // F5b (W2-17): the chip shows the EFFECTIVE block state — a
           // blacklisted client reads as blocked whatever its
           // clientStatus says, because booking refuses both. The row
@@ -380,8 +387,11 @@ const UserList = ({
         },
         {
           field: 'balanceDue',
+          align: 'right',
+          headerAlign: 'right',
           headerName: strings.BALANCE_DUE,
           flex: 1,
+          minWidth: 140,
           // GH-04 — a positive balance links to the Payments
           // receivables view filtered to this client (?clientId=<id>,
           // the param the receivables tab accepts). Zero stays plain
@@ -401,6 +411,7 @@ const UserList = ({
           field: 'clientDocuments',
           headerName: strings.DOCUMENTS,
           flex: 1,
+          minWidth: 150,
           // GA-PAR-04-FIX: read the server-computed count (present for
           // every caller); callers without ReadPrivateDocuments no longer
           // receive the documents array. Fall back to the array length
@@ -567,6 +578,7 @@ const UserList = ({
           // clientStatus Blocked) share the blocked row style.
           getRowClassName={(params: any) => ((params.row.blacklisted || params.row.clientStatus === bookcarsTypes.ClientStatus.Blocked) ? 'us-blacklisted' : '')}
           disableRowSelectionOnClick
+          getRowHeight={() => 'auto'}
         />
       )}
 

@@ -180,7 +180,7 @@ describe('F7 / W3 R-2 — summary receivable is the shared definition', () => {
   it('counts out-of-period payments and approved charges; periodReceivable follows the same collected base', async () => {
     const res = await get(ownerToken, '/api/reports/summary?from=2026-11-10&to=2026-11-19')
     expect(res.status).toBe(200)
-    expect(res.body.metricDictionaryVersion).toBe('2026-12-02.3')
+    expect(res.body.metricDictionaryVersion).toBe('2026-12-13.1')
     const m = res.body.metrics
     // Booking A: max(0, 700 + 50 - (300 + 999)) = 0 — the Nov 20
     // payment counts even though it falls outside the window, and the
@@ -737,6 +737,12 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
   // the public checkout pay-later hold (Pending + 48h expireAt reserves
   // the car).
   const bookingPayload = (from: string, to: string) => ({
+    // R15 driver proof: anonymous checkout must carry the driver
+    // object (the owner token is not the driver session).
+    driver: {
+      email: m4driver.email, fullName: m4driver.fullName,
+      phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+    },
     booking: {
       supplier: supplier._id.toString(), car: m4car._id.toString(), driver: m4driver._id.toString(),
       pickupLocation: m4location.toString(), dropOffLocation: m4location.toString(),

@@ -35,6 +35,7 @@ let adminToken: string
 let adminId: string
 let supplierId: string
 let driverId: string
+let driverEmail: string
 let locationId: string
 let carCheckoutId: string
 let carPastId: string
@@ -79,6 +80,7 @@ beforeAll(async () => {
     active: true, verified: true, blacklisted: false,
   })
   driverId = driver._id.toString()
+  driverEmail = driver.email
   fixtureUserIds.push(driver._id)
   const valueEn = await LocationValue.create({ language: 'en', value: 'GH-16 Casablanca Airport' })
   fixtureLocationValueIds.push(valueEn._id)
@@ -143,6 +145,11 @@ afterAll(async () => {
 
 describe('GH-16 past pickup', () => {
   const checkoutPayload = (from: Date, to: Date) => ({
+    // R15 driver proof: send the driver object, as guest checkout does.
+    driver: {
+      email: driverEmail, fullName: 'GH-16 Driver',
+      phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+    },
     booking: {
       supplier: supplierId,
       car: carCheckoutId,

@@ -25,7 +25,11 @@ const LANGUAGES = [
 ]
 
 const env = {
-  isMobile: window.innerWidth <= 960,
+  // Wave D (B13) — live getter: rotation/resize updates layout reads
+  // instead of freezing the boot-time width.
+  get isMobile() {
+    return window.innerWidth <= 960
+  },
   isSafari: /^((?!chrome|android).)*safari/i.test(navigator.userAgent),
 
   WEBSITE_NAME: String(import.meta.env.VITE_BC_WEBSITE_NAME || 'Gestion Auto'),
@@ -34,7 +38,7 @@ const env = {
   API_HOST: String(import.meta.env.VITE_BC_API_HOST),
   LANGUAGES: LANGUAGES.map((l) => l.code),
   _LANGUAGES: LANGUAGES,
-  DEFAULT_LANGUAGE: String(import.meta.env.VITE_BC_DEFAULT_LANGUAGE || 'en'),
+  DEFAULT_LANGUAGE: String(import.meta.env.VITE_BC_DEFAULT_LANGUAGE || 'fr'),
   PAGE_SIZE: Number.parseInt(String(import.meta.env.VITE_BC_PAGE_SIZE), 10) || 30,
   CARS_PAGE_SIZE: Number.parseInt(String(import.meta.env.VITE_BC_CARS_PAGE_SIZE), 10) || 15,
   BOOKINGS_PAGE_SIZE: Number.parseInt(String(import.meta.env.VITE_BC_BOOKINGS_PAGE_SIZE), 10) || 20,
@@ -62,7 +66,7 @@ const env = {
     (import.meta.env.VITE_BC_PAGINATION_MODE && import.meta.env.VITE_BC_PAGINATION_MODE.toUpperCase()) === Const.PAGINATION_MODE.INFINITE_SCROLL
       ? Const.PAGINATION_MODE.INFINITE_SCROLL
       : Const.PAGINATION_MODE.CLASSIC,
-  CURRENCY: import.meta.env.VITE_BC_CURRENCY || '$',
+  CURRENCY: import.meta.env.VITE_BC_CURRENCY || 'MAD',
   DEPOSIT_FILTER_VALUE_1: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_1), 10),
   DEPOSIT_FILTER_VALUE_2: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_2), 10),
   DEPOSIT_FILTER_VALUE_3: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_3), 10),

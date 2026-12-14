@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { sendApiError } from '../utils/apiError'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
@@ -9,15 +10,25 @@ import RentalPayment from '../models/RentalPayment'
 import Counter from '../models/Counter'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { linkPostedRentPaymentToInvoice, recomputeInvoicePayment } from '../utils/invoicePayment'
-import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
+import { APPROVAL_CURRENCY, approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { renderInvoicePdf } from '../utils/invoicePdf'
 import { emailDriver } from '../utils/driverEmail'
 import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceCreation'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 
-const scope = (req: Request) => req.user?.type === bookcarsTypes.UserType.Admin ? {} : { supplier: agencySupplierId(req) || '000000000000000000000000' }
+// R15 (P2-3) — an admin agency selector is honoured: with a
+// selector the scope is that agency only; without one (platform
+// route or single-resource call) admin scope stays platform-wide
+// and the resource access is audit-logged by the handler.
+const scope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
+  if (req.user?.type === bookcarsTypes.UserType.Admin) {
+    return selected ? { supplier: selected } : {}
+  }
+  return { supplier: selected || '000000000000000000000000' }
+}
 // GH-29 - posted rent that exists for the contract but is NOT linked to
 // this invoice (above-threshold: the auto-link guard refused it and the
 // manual link is still pending). Computed, never stored: the link state
@@ -43,6 +54,19 @@ const heldRentFor = async (invoice: env.Invoice): Promise<number> => {
 // explain itself instead of showing an unexplained figure. The amount
 // is signed (a debit nets against the held rent, same rule as
 // heldRentFor) so the rows sum to heldRentAmount.
+// R13-ADM-01 — the threshold is MAD: convert the invoice total at the
+// booking snapshot's stored rate (invoices carry no rate of their own).
+// A MAD invoice needs no lookup; a non-MAD invoice with no usable rate
+// fails closed inside approvalRequiredFor.
+const invoiceTotalNeedsApproval = async (invoice: env.Invoice): Promise<boolean> => {
+  const currency = String(invoice.currency || '').toUpperCase()
+  if (currency === APPROVAL_CURRENCY) {
+    return approvalRequiredFor(invoice.total, currency)
+  }
+  const booking = await Booking.findById(invoice.booking).select('financialSnapshot.fxRate').lean()
+  return approvalRequiredFor(invoice.total, currency, booking?.financialSnapshot?.fxRate)
+}
+
 const heldRentDetailsFor = async (invoice: env.Invoice): Promise<bookcarsTypes.HeldRentPayment[]> => {
   const linkedIds = new Set((invoice.payments || []).map((item) => item.toString()))
   const held = await RentalPayment.find({
@@ -54,20 +78,32 @@ const heldRentDetailsFor = async (invoice: env.Invoice): Promise<bookcarsTypes.H
   if (rows.length === 0) {
     return []
   }
-  // Where did each payment go instead? Another invoice for the same
-  // booking may already hold it.
-  const siblings = await Invoice.find({ booking: invoice.booking, _id: { $ne: invoice._id } }).select('number payments status').lean()
+  // Where did each payment go instead? Another invoice may already
+  // hold it. R15-B14 made a second active invoice for the same
+  // (booking, supplier) impossible, so the lookup is by payment id
+  // across the supplier's invoices (same shape as the auto-link
+  // guard in invoicePayment.ts), not same-booking siblings only.
+  const siblings = await Invoice.find({
+    supplier: invoice.supplier,
+    _id: { $ne: invoice._id },
+    payments: { $in: rows.map((payment) => payment._id) },
+  }).select('number payments status').lean()
   const linkedElsewhere = new Map<string, string>()
   for (const sibling of siblings) {
     for (const paymentId of sibling.payments || []) {
       linkedElsewhere.set(paymentId.toString(), sibling.number || sibling._id.toString())
     }
   }
-  const hasIssued = siblings.some((sibling) => sibling.status === bookcarsTypes.InvoiceStatus.Issued)
-    || invoice.status === bookcarsTypes.InvoiceStatus.Issued
+  const hasIssued = invoice.status === bookcarsTypes.InvoiceStatus.Issued
+    || siblings.some((sibling) => sibling.status === bookcarsTypes.InvoiceStatus.Issued)
+    || !!(await Invoice.exists({
+      booking: invoice.booking,
+      _id: { $ne: invoice._id },
+      status: bookcarsTypes.InvoiceStatus.Issued,
+    }))
   // The auto-link guard (invoicePayment.ts) refuses when the invoice
   // total needs approval — that is the above-threshold reason.
-  const thresholdBlocked = approvalRequiredFor(invoice.total)
+  const thresholdBlocked = await invoiceTotalNeedsApproval(invoice)
   return rows.map((payment) => {
     const linkedInvoice = linkedElsewhere.get(payment._id.toString())
     const reason: bookcarsTypes.HeldRentReason = linkedInvoice
@@ -97,7 +133,7 @@ export const list = async (req: Request, res: Response) => {
     // page/size params keeps the legacy full-array response.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const filter: Record<string, unknown> = { ...scope(req) }
@@ -118,7 +154,7 @@ export const list = async (req: Request, res: Response) => {
     const rows = await Promise.all(invoices.map(async (item) => ({ ...item.toJSON(), heldRentAmount: await heldRentFor(item), heldRentPayments: await heldRentDetailsFor(item) })))
     res.json(pagedResponse(rows, total, parsed.pagination))
 } catch (err) {
- logger.error('[invoice.list]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[invoice.list]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -167,13 +203,14 @@ export const create = async (req: Request, res: Response) => {
     await invoice.populate(populate)
     res.status(201).json({ ...invoice.toJSON(), heldRentAmount: await heldRentFor(invoice), heldRentPayments: await heldRentDetailsFor(invoice) })
   } catch (err) {
- logger.error('[invoice.create]', err); res.status(400).send(i18n.t('ERROR'))
+ logger.error('[invoice.create]', err); res.status(500).send(i18n.t('ERROR'))
 }
 }
 
 export const issue = async (req: Request, res: Response) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice) {
  res.sendStatus(404); return 
 }
@@ -184,7 +221,7 @@ export const issue = async (req: Request, res: Response) => {
     // issued — restore the booking first. (Void stays allowed: it is
     // fiscal close-out, not contract advancement — except for a Void
     // booking that never carried a payment, R8-41 below.)
-    const invoiceBooking = await Booking.findById(invoice.booking).select('_id deletedAt status paymentIntentId paypalOrderId').lean()
+    const invoiceBooking = await Booking.findById(invoice.booking).select('_id deletedAt status paymentIntentId paypalOrderId financialSnapshot.fxRate').lean()
     if (invoiceBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
 }
@@ -227,7 +264,9 @@ export const issue = async (req: Request, res: Response) => {
     // is marked Issued: an above-threshold invoice must never exist
     // without its gate record. A producer failure fails the issue, so
     // the invoice stays Draft (the counter is not consumed either).
-    if (approvalRequiredFor(invoice.total)) {
+    // R13-ADM-01 — the total converts at the booking snapshot's stored
+    // rate (invoices carry no rate of their own); no rate fails closed.
+    if (approvalRequiredFor(invoice.total, invoice.currency, invoiceBooking?.financialSnapshot?.fxRate)) {
       try {
         await produceApprovalRequest({
           supplier: invoice.supplier,
@@ -392,7 +431,7 @@ export const issue = async (req: Request, res: Response) => {
     }
     res.json({ ...fresh.toJSON(), heldRentAmount: await heldRentFor(fresh), heldRentPayments: await heldRentDetailsFor(fresh) })
   } catch (err) {
- logger.error('[invoice.issue]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[invoice.issue]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -400,26 +439,72 @@ export const voidInvoice = async (req: Request, res: Response) => {
   try {
     const reason = String(req.body?.reason || '').trim()
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Issued || reason.length < 3 || reason.length > 1000) {
  res.status(400).send('Invalid invoice void'); return 
 }
+    // R18 — voiding an invoice at/above the approval threshold needs
+    // its own approved 'invoice-void' request (an issue approval does
+    // not authorise a void). Foreign currency fails closed via
+    // approvalRequiredFor unless a rate is known.
+    const voidBooking = await Booking.findById(invoice.booking).select('financialSnapshot.fxRate').lean()
+    if (approvalRequiredFor(invoice.total, invoice.currency, voidBooking?.financialSnapshot?.fxRate)) {
+      const voidGate = await findLatestApproval(invoice.supplier, 'invoice-void', invoice._id.toString())
+      if (!voidGate || voidGate.status !== bookcarsTypes.ApprovalDecision.Approved || (voidGate.amount || 0) < invoice.total) {
+        if (!voidGate || voidGate.status === bookcarsTypes.ApprovalDecision.Rejected
+          || (voidGate.status === bookcarsTypes.ApprovalDecision.Approved && (voidGate.amount || 0) < invoice.total)) {
+          await produceApprovalRequest({
+            supplier: invoice.supplier,
+            subjectType: 'invoice-void',
+            subject: invoice._id.toString(),
+            amount: invoice.total,
+            currency: invoice.currency,
+            requestedBy: req.user?._id,
+            reason: `Void invoice ${invoice.number || invoice._id.toString()}: total ${invoice.total} ${invoice.currency} — ${reason}`,
+          })
+        }
+        res.status(409).send(voidGate?.status === bookcarsTypes.ApprovalDecision.Rejected
+          ? 'INVOICE_VOID_APPROVAL_REJECTED: Voiding this invoice was rejected in approvals.'
+          : `INVOICE_VOID_APPROVAL_REQUIRED: Voiding an invoice of ${invoice.total} ${invoice.currency} needs an approved invoice-void request first; one has been opened in /approbations.`)
+        return
+      }
+    }
     // F7 / W3 B-2 — a voided invoice keeps no stale paid status: the
     // paid state is snapshotted first (voidedPaidAmount /
     // voidedPaymentStatus), then cleared — paidAmount back to 0,
     // paymentStatus back to unpaid, payment links removed.
-    invoice.voidedPaidAmount = invoice.paidAmount
-    invoice.voidedPaymentStatus = invoice.paymentStatus
-    invoice.paidAmount = 0
-    invoice.paymentStatus = 'unpaid'
-    invoice.payments = []
-    invoice.status = bookcarsTypes.InvoiceStatus.Voided
-    invoice.voidedAt = new Date()
-    invoice.voidedBy = req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined
-    invoice.voidReason = reason
-    await invoice.save()
-    res.json(invoice)
+    // R18 — atomic conditional update: only an invoice still Issued
+    // with the same paidAmount/payments snapshot can void, so a racing
+    // payment link/unlink cannot resurrect links on a voided invoice.
+    const voided = await Invoice.findOneAndUpdate(
+      {
+        _id: invoice._id,
+        status: bookcarsTypes.InvoiceStatus.Issued,
+        paidAmount: invoice.paidAmount,
+        payments: invoice.payments,
+      },
+      {
+        $set: {
+          voidedPaidAmount: invoice.paidAmount,
+          voidedPaymentStatus: invoice.paymentStatus,
+          paidAmount: 0,
+          paymentStatus: 'unpaid',
+          payments: [],
+          status: bookcarsTypes.InvoiceStatus.Voided,
+          voidedAt: new Date(),
+          voidedBy: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
+          voidReason: reason,
+        },
+      },
+      { new: true },
+    )
+    if (!voided) {
+      res.status(409).send('INVOICE_VOID_CONFLICT: This invoice changed while voiding (a payment was linked or unlinked). Reload and retry.')
+      return
+    }
+    res.json(voided)
   } catch (err) {
- logger.error('[invoice.void]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[invoice.void]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -436,6 +521,7 @@ export const voidDraftInvoice = async (req: Request, res: Response) => {
   try {
     const reason = String(req.body?.reason || '').trim()
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Draft || reason.length < 3 || reason.length > 1000) {
  res.status(400).send('Invalid draft invoice void'); return 
 }
@@ -446,19 +532,20 @@ export const voidDraftInvoice = async (req: Request, res: Response) => {
     await invoice.save()
     res.json(invoice)
   } catch (err) {
- logger.error('[invoice.voidDraft]', err); res.status(400).send(i18n.t('ERROR'))
+ logger.error('[invoice.voidDraft]', err); res.status(500).send(i18n.t('ERROR'))
 }
 }
 
 export const recordPayment = async (req: Request, res: Response) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Issued) {
  res.status(404).send('Issued invoice not found'); return 
 }
     // GA-PAR-22: no payment may be recorded against an invoice of a
     // trashed booking — restore the booking first.
-    const recordBooking = await Booking.findById(invoice.booking).select('_id deletedAt').lean()
+    const recordBooking = await Booking.findById(invoice.booking).select('_id deletedAt financialSnapshot.fxRate').lean()
     if (recordBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
 }
@@ -476,9 +563,28 @@ export const recordPayment = async (req: Request, res: Response) => {
     // above the threshold with NO gate record at all, the payment is
     // refused. A legacy invoice issued before the producer existed has
     // no request; one must be created for it first.
-    if (approvalRequiredFor(invoice.total) && !gate) {
+    // R13-ADM-01 — the total converts at the booking snapshot's stored
+    // rate (invoices carry no rate of their own); no rate fails closed.
+    if (approvalRequiredFor(invoice.total, invoice.currency, recordBooking?.financialSnapshot?.fxRate) && !gate) {
  res.status(409).send('Invoice approval is required before recording a payment'); return 
 }
+    // R13-PAY-02 — mirror confirm()/reverse() (R7-05): an Approved gate
+    // for less than the invoice total does not unlock the invoice.
+    // Open a top-up request for the full total (produceApprovalRequest
+    // is idempotent over pending requests) and refuse 409.
+    if (gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) < invoice.total) {
+      await produceApprovalRequest({
+        supplier: invoice.supplier,
+        subjectType: 'invoice',
+        subject: invoice._id.toString(),
+        amount: invoice.total,
+        currency: invoice.currency,
+        requestedBy: req.user?._id,
+        reason: `Record payment on invoice ${invoice.number || invoice._id.toString()}: total ${invoice.total} ${invoice.currency} — top-up: approved for ${gate.amount || 0} ${invoice.currency}, shortfall ${invoice.total - (gate.amount || 0)} ${invoice.currency}`,
+      })
+      res.status(409).send(`Invoice approval is insufficient: approved for ${gate.amount || 0} ${invoice.currency}, invoice total ${invoice.total} ${invoice.currency}. A top-up request has been opened in /approbations`)
+      return
+    }
     const paymentId = req.body?.payment
     if (!mongoose.isValidObjectId(paymentId)) {
  res.status(400).send('Invalid payment'); return 
@@ -508,8 +614,17 @@ export const recordPayment = async (req: Request, res: Response) => {
     if (linkedElsewhere) {
  res.status(409).send('Payment is already linked to another invoice'); return 
 }
-    invoice.payments = [...(invoice.payments || []), payment._id]
-    await invoice.save()
+    // R18 — atomic link: only while still Issued and not already linked,
+    // so a racing void cannot be undone by this save.
+    const linkedInvoice = await Invoice.findOneAndUpdate(
+      { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, payments: { $ne: payment._id } },
+      { $addToSet: { payments: payment._id } },
+      { new: true },
+    )
+    if (!linkedInvoice) {
+      res.status(409).send('INVOICE_LINK_CONFLICT: This invoice changed while linking (voided or already linked). Reload and retry.')
+      return
+    }
     const updated = await recomputeInvoicePayment(invoice._id)
     if (!updated) {
  res.status(404).send('Invoice not found'); return 
@@ -518,7 +633,7 @@ export const recordPayment = async (req: Request, res: Response) => {
     res.json({ ...updated.toJSON(), heldRentAmount: await heldRentFor(updated), heldRentPayments: await heldRentDetailsFor(updated) })
   } catch (err) {
     logger.error('[invoice.recordPayment]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -532,6 +647,7 @@ export const recordPayment = async (req: Request, res: Response) => {
 export const unlinkPayment = async (req: Request, res: Response) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Issued) {
  res.status(404).send('Issued invoice not found'); return 
 }
@@ -543,14 +659,26 @@ export const unlinkPayment = async (req: Request, res: Response) => {
     if (!(invoice.payments || []).some((item) => item.toString() === paymentId)) {
  res.status(409).send('Payment is not linked to this invoice'); return 
 }
-    invoice.payments = (invoice.payments || []).filter((item) => item.toString() !== paymentId)
-    invoice.unlinkLog = [...(invoice.unlinkLog || []), {
-      payment: new mongoose.Types.ObjectId(paymentId),
-      reason,
-      at: new Date(),
-      by: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
-    }]
-    await invoice.save()
+    // R18 — atomic unlink: only while still Issued with the link present.
+    const unlinkedInvoice = await Invoice.findOneAndUpdate(
+      { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, payments: new mongoose.Types.ObjectId(paymentId) },
+      {
+        $pull: { payments: new mongoose.Types.ObjectId(paymentId) },
+        $push: {
+          unlinkLog: {
+            payment: new mongoose.Types.ObjectId(paymentId),
+            reason,
+            at: new Date(),
+            by: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
+          },
+        },
+      },
+      { new: true },
+    )
+    if (!unlinkedInvoice) {
+      res.status(409).send('INVOICE_UNLINK_CONFLICT: This invoice changed while unlinking (voided or link already removed). Reload and retry.')
+      return
+    }
     const updated = await recomputeInvoicePayment(invoice._id)
     if (!updated) {
  res.status(404).send('Invoice not found'); return 
@@ -559,7 +687,7 @@ export const unlinkPayment = async (req: Request, res: Response) => {
     res.json(updated)
   } catch (err) {
     logger.error('[invoice.unlinkPayment]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -575,6 +703,7 @@ export const unlinkPayment = async (req: Request, res: Response) => {
 export const recordDelivery = async (req: Request, res: Response) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Issued) {
  res.status(404).send('Issued invoice not found'); return 
 }
@@ -592,7 +721,7 @@ export const recordDelivery = async (req: Request, res: Response) => {
     res.json(invoice)
   } catch (err) {
     logger.error('[invoice.recordDelivery]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -635,19 +764,20 @@ const sendInvoicePdf = async (res: Response, invoice: env.Invoice) => {
       .set('Content-Disposition', `attachment; filename="invoice-${invoice.number || invoice._id}.pdf"`)
       .send(buffer)
   } catch (err) {
-    logger.error('[invoice.sendInvoicePdf]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[invoice.sendInvoicePdf]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
 export const getInvoicePdf = async (req: Request, res: Response) => {
   try {
     const invoice = await Invoice.findOne({ _id: req.params.id, ...scope(req) })
+    if (invoice) await logAdminResourceAccess(req, invoice.supplier?.toString(), 'invoice:access')
     if (!invoice) {
       res.sendStatus(404); return
     }
     await sendInvoicePdf(res, invoice)
   } catch (err) {
-    logger.error('[invoice.getInvoicePdf]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[invoice.getInvoicePdf]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -665,18 +795,21 @@ export const getCustomerInvoiceByBooking = async (req: Request, res: Response) =
     if (!invoice) { res.sendStatus(204); return }
     res.json({ id: invoice._id, number: invoice.number, status: invoice.status, total: invoice.total, currency: invoice.currency, issuedAt: invoice.issuedAt })
   } catch (err) {
-    logger.error('[invoice.getCustomerInvoiceByBooking]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[invoice.getCustomerInvoiceByBooking]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
 export const getCustomerInvoicePdf = async (req: Request, res: Response) => {
   try {
-    const invoice = await Invoice.findById(req.params.id).select('_id booking number status')
+    // R18 — load the FULL invoice (after the ownership check below the
+    // PDF renderer needs total/paid/subtotal/tax/currency/issuedAt;
+    // the old narrow select rendered 0.00 / NaN).
+    const invoice = await Invoice.findById(req.params.id)
     if (!invoice) { res.sendStatus(404); return }
     const booking = await Booking.findById(invoice.booking).select('driver').lean()
     if (!booking || booking.driver?.toString() !== req.user?._id?.toString()) { res.status(403).send('Forbidden'); return }
     await sendInvoicePdf(res, invoice)
   } catch (err) {
-    logger.error('[invoice.getCustomerInvoicePdf]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[invoice.getCustomerInvoicePdf]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }

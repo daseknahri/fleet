@@ -7,7 +7,9 @@ interface SafeImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
 }
 
 // Keep optional CDN media from breaking a whole route when an asset is absent.
-const SafeImage = ({ src, fallbackSrc = MEDIA_FALLBACK, onError, ...props }: SafeImageProps) => {
+// R13-FE-08: images load lazily by default (search car cards,
+// carousels, supplier avatars); pass loading="eager" to opt out.
+const SafeImage = ({ src, fallbackSrc = MEDIA_FALLBACK, onError, loading = 'lazy', ...props }: SafeImageProps) => {
   const initialSrc = src || fallbackSrc
   const [currentSrc, setCurrentSrc] = useState(initialSrc)
 
@@ -28,6 +30,7 @@ const SafeImage = ({ src, fallbackSrc = MEDIA_FALLBACK, onError, ...props }: Saf
   return (
     <img
       {...props}
+      loading={loading}
       src={currentSrc}
       onError={handleError}
     />

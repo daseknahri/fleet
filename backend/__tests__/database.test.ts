@@ -9,6 +9,7 @@ import LocationValue from '../src/models/LocationValue'
 import Location from '../src/models/Location'
 import Country from '../src/models/Country'
 import ParkingSpot from '../src/models/ParkingSpot'
+import Booking from '../src/models/Booking'
 import mongoose from 'mongoose'
 
 beforeAll(() => {
@@ -284,5 +285,48 @@ describe('initialize', () => {
 
       expect(logger.error).toHaveBeenCalledWith('Some parts of the database failed to initialize')
     })
+  })
+})
+
+describe('R13-§35 checkAndUpdateTTL partial filter', () => {
+  it('repairs a plain expireAt index to the schema R9-40 filter; createIndexes() then passes', async () => {
+    const res = await databaseHelper.connect(env.DB_URI, false, false)
+    expect(res).toBeTruthy()
+
+    // Make the test self-contained: the Booking collection + schema
+    // indexes exist (createIndexes builds the filtered expireAt index).
+    await databaseHelper.createCollection(Booking as unknown as Model<any>)
+
+    // Seed the pre-fix state: a plain expireAt TTL index, no filter.
+    const live = await Booking.collection.indexes()
+    if (live.some((index) => index.name === 'expireAt')) {
+      await Booking.collection.dropIndex('expireAt')
+    }
+    await Booking.collection.createIndex(
+      { expireAt: 1 },
+      { name: 'expireAt', expireAfterSeconds: env.BOOKING_EXPIRE_AT, background: true },
+    )
+    const seeded = await Booking.collection.indexes()
+    const seededIndex = seeded.find((index) => index.name === 'expireAt')
+    expect(seededIndex).toBeDefined()
+    expect(seededIndex?.partialFilterExpression).toBeUndefined()
+
+    // The boot TTL step repairs it to the schema filter.
+    await databaseHelper.checkAndUpdateTTL(Booking, 'expireAt', env.BOOKING_EXPIRE_AT)
+    const repaired = await Booking.collection.indexes()
+    const repairedIndex = repaired.find((index) => index.name === 'expireAt')
+    expect(repairedIndex?.partialFilterExpression).toEqual({ reconciliationStatus: { $in: [null, 'refunded'] } })
+
+    // The schema createIndexes() no longer throws a name conflict (F4 #15).
+    // (Mongoose createIndexes() resolves undefined on success, so the
+    // assertion is the call itself: a name conflict would reject.)
+    await Booking.createIndexes()
+
+    // A second run is a no-op: the filter is already correct.
+    await databaseHelper.checkAndUpdateTTL(Booking, 'expireAt', env.BOOKING_EXPIRE_AT)
+    const stable = await Booking.collection.indexes()
+    expect(stable.find((index) => index.name === 'expireAt')?.partialFilterExpression).toEqual({ reconciliationStatus: { $in: [null, 'refunded'] } })
+
+    await databaseHelper.close()
   })
 })

@@ -241,7 +241,7 @@ describe('F3 / W1 #1 — staff cancel of paid/deposit bookings', () => {
     expect(response.body.refund.rentPaid).toBe(1000)
     expect(response.body.refund.refundedRent).toBe(1000)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
-      { payment_intent: 'pi_f3_paid_full' },
+      { payment_intent: 'pi_f3_paid_full', amount: 100000 },
       expect.objectContaining({ idempotencyKey: expect.stringContaining('refund-reversal-') }),
     )
     const payments = await paymentsOf(fixture.booking._id)
@@ -289,7 +289,7 @@ describe('F3 / W1 #1 — staff cancel of paid/deposit bookings', () => {
     expect(response.body.refund.refundedDeposit).toBe(250)
     expect(response.body.refund.refundedRent).toBe(0)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
-      { payment_intent: 'pi_f3_deposit_full' },
+      { payment_intent: 'pi_f3_deposit_full', amount: 25000 },
       expect.anything(),
     )
   })
@@ -356,6 +356,30 @@ describe('F3 / W1 #1 — staff cancel of paid/deposit bookings', () => {
     expect(response.text).toContain('CANCEL_PENDING_CHARGES')
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Paid)
+  })
+
+  it('R12-NEW-03 cancels a booking with an Approved, unsettled charge: the charge is voided, not left Approved forever', async () => {
+    const fixture = await makeFixture('cancel-approved-charge', { status: bookcarsTypes.BookingStatus.Paid })
+    const charge = await ContractCharge.create({
+      supplier: fixture.supplier._id, booking: fixture.booking._id,
+      type: bookcarsTypes.ContractChargeType.Damage, reason: 'Scratch', amount: 100, currency: 'MAD',
+      status: bookcarsTypes.ApprovalDecision.Approved,
+    })
+    // A pending queue record for the charge, so the void is mirrored.
+    await Approval.create({
+      supplier: fixture.supplier._id, subjectType: 'contract-charge', subject: charge._id.toString(),
+      amount: 100, currency: 'MAD', status: bookcarsTypes.ApprovalDecision.Pending, requestedBy: adminId,
+    })
+    const response = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled', refundDecision: 'none' })
+    expect(response.status).toBe(200)
+    const storedCharge = await ContractCharge.findById(charge._id).lean()
+    expect(storedCharge?.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
+    expect(storedCharge?.decisionNote).toContain('Voided by staff cancellation')
+    expect(storedCharge?.decidedBy?.toString()).toBe(adminId)
+    const mirrored = await Approval.findOne({ supplier: fixture.supplier._id, subjectType: 'contract-charge', subject: charge._id.toString() }).lean()
+    expect(mirrored?.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
   })
 
   it('refuses the whole cancel (502) when the provider refund fails: booking stays Paid, money untouched', async () => {
@@ -573,11 +597,30 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
     expect(denied.status).toBe(200)
     expect(denied.body.status).toBe(bookcarsTypes.BookingStatus.Paid)
     expect(denied.body.cancelRequest).toBe(false)
+    // R13-LIFE-13 - the deny reason is persisted on the booking.
+    expect(denied.body.cancelRequestDenyReason).toBe('Outside the cancellation window')
+    expect(denied.body.cancelRequestDeniedAt).toBeTruthy()
     const queue = await queueAsAdmin(fixture.supplier._id.toString())
     expect((queue.body[0].resultData as any[])).toHaveLength(0)
   })
 
-  it('decide without a pending request refuses 409, and approve needs a refund decision', async () => {
+  it('filing a cancel request refuses 409 while a charge is Pending; an Approved charge does not block filing', async () => {
+    const fixture = await makeFixture('queue-pending-charge', { status: bookcarsTypes.BookingStatus.Paid })
+    const charge = await ContractCharge.create({
+      supplier: fixture.supplier._id, booking: fixture.booking._id,
+      type: bookcarsTypes.ContractChargeType.Fee, reason: 'Late fee under review',
+      amount: 100, currency: 'MAD', status: bookcarsTypes.ApprovalDecision.Pending,
+      requestedBy: fixture.supplier._id,
+    })
+    const refused = await requestCancelAsDriver(fixture)
+    expect(refused.status).toBe(409)
+    expect(refused.text).toContain('CANCEL_PENDING_CHARGES')
+    await ContractCharge.updateOne({ _id: charge._id }, { status: bookcarsTypes.ApprovalDecision.Approved, decidedBy: fixture.supplier._id, decidedAt: new Date() })
+    const filed = await requestCancelAsDriver(fixture)
+    expect(filed.status).toBe(200)
+  })
+
+  it('decide without a pending request refuses 409, and approve without a refund decision defaults to D2 full (NEW-P2-05)', async () => {
     const fixture = await makeFixture('queue-no-request', { status: bookcarsTypes.BookingStatus.Paid })
     const noRequest = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
       .set(env.X_ACCESS_TOKEN, adminToken).send({ decision: 'approve', reason: 'Customer cancelled', refundDecision: 'none' })
@@ -586,7 +629,11 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
     await requestCancelAsDriver(fixture)
     const noDecision = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
       .set(env.X_ACCESS_TOKEN, adminToken).send({ decision: 'approve', reason: 'Customer cancelled' })
-    expect(noDecision.status).toBe(400)
+    // NEW-P2-05 (D2): an omitted refund decision defaults to 'full' (full-per-policy) instead of 400ing.
+    expect(noDecision.status).toBe(200)
+    const cancelled = await Booking.findById(fixture.booking._id).lean()
+    expect(cancelled?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(cancelled?.cancellationRecord?.refundDecision).toBe('full')
   })
 
   it('approve with refund full on a PayPal-paid booking refunds the capture (W4 GAP-11)', async () => {
@@ -598,7 +645,7 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
       .set(env.X_ACCESS_TOKEN, adminToken).send({ decision: 'approve', reason: 'Customer cancelled', refundDecision: 'full' })
     expect(decided.status).toBe(200)
     expect(decided.body.refund.status).toBe('refunded')
-    expect(paypalRefundCapture).toHaveBeenCalledWith('cap_f3_paypal_full', expect.stringContaining('refund-reversal-'))
+    expect(paypalRefundCapture).toHaveBeenCalledWith('cap_f3_paypal_full', expect.stringContaining('refund-reversal-'), { value: '1000.00', currency_code: 'MAD' })
     const payments = await paymentsOf(fixture.booking._id)
     expect(payments.filter((p) => p.status === bookcarsTypes.RentalPaymentStatus.Reversed)).toHaveLength(2)
   })
@@ -756,11 +803,11 @@ describe('R8-12 — a staff-cancel refund that fails halfway names the legs alre
     expect(paymentsAfterFail.find((p) => p.status === bookcarsTypes.RentalPaymentStatus.Posted)?.amount).toBe(500)
     expect(stripeRefundCreate).toHaveBeenCalledTimes(2)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
-      { payment_intent: 'pi_r812_first' },
+      { payment_intent: 'pi_r812_first', amount: 100000 },
       expect.anything(),
     )
     expect(stripeRefundCreate).toHaveBeenCalledWith(
-      { payment_intent: 'pi_r812_second' },
+      { payment_intent: 'pi_r812_second', amount: 50000 },
       expect.anything(),
     )
 
@@ -773,7 +820,7 @@ describe('R8-12 — a staff-cancel refund that fails halfway names the legs alre
     expect(retried.body.refund.refundedRent).toBe(1500)
     expect(stripeRefundCreate).toHaveBeenCalledTimes(3)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
-      { payment_intent: 'pi_r812_second' },
+      { payment_intent: 'pi_r812_second', amount: 50000 },
       expect.anything(),
     )
     expect(stripeRefundCreate.mock.calls.filter((call) => (call[0] as { payment_intent?: string }).payment_intent === 'pi_r812_first')).toHaveLength(1)

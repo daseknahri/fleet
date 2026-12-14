@@ -4,7 +4,7 @@ import routeNames from '../config/userRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import * as userController from '../controllers/userController'
-import rateLimiter, { mailRateLimiter } from '../middlewares/rateLimiter'
+import rateLimiter, { licenseRateLimiter, mailRateLimiter } from '../middlewares/rateLimiter'
 const routes = express.Router()
 
 routes.route(routeNames.signup).post(rateLimiter, userController.signup)
@@ -14,7 +14,10 @@ routes.route(routeNames.create).post(authJwt.verifyToken, agencyAuth.requireAgen
 routes.route(routeNames.checkToken).get(userController.checkToken)
 routes.route(routeNames.deleteTokens).delete(userController.deleteTokens)
 routes.route(routeNames.resend).post(rateLimiter, userController.resend)
-routes.route(routeNames.activate).post(userController.activate)
+// R13-SEC-10 — activate joins the auth bucket like resend/signin:
+// consistency, not a guessing risk (tokens are ~126-bit), but an
+// unmetered activation endpoint is free to hammer.
+routes.route(routeNames.activate).post(rateLimiter, userController.activate)
 routes.route(routeNames.signin).post(rateLimiter, userController.signin)
 routes.route(routeNames.socialSignin).post(rateLimiter, userController.socialSignin)
 routes.route(routeNames.signout).post(userController.signout)
@@ -34,10 +37,15 @@ routes.route(routeNames.updateAvatar).post([authJwt.verifyToken, multer({ storag
 routes.route(routeNames.deleteAvatar).post(authJwt.verifyToken, userController.deleteAvatar)
 routes.route(routeNames.deleteTempAvatar).post(authJwt.verifyToken, userController.deleteTempAvatar)
 routes.route(routeNames.changePassword).post(authJwt.verifyToken, rateLimiter, userController.changePassword)
-// H-005: the GET variant (password in the URL path) is DEPRECATED — kept only
-// for unauditable legacy clients; all in-repo callers use the POST variant.
-routes.route(routeNames.checkPassword).get(authJwt.verifyToken, userController.checkPassword)
-routes.route(routeNames.checkPasswordPost).post(authJwt.verifyToken, userController.checkPassword)
+// NEW-P1-01 — unauthenticated on purpose: a flagged account cannot
+// obtain a JWT, so this is the only in-product path that clears the
+// flag without a working mailbox. The controller itself demands the
+// current (one-time) password and the flag; rate-limited like sign-in.
+routes.route(routeNames.changePasswordForced).post(rateLimiter, userController.changePasswordForced)
+// H-005: the GET variant (password in the URL path) was REMOVED
+// 2026-12-07 (R13-SEC-02) — a password must never travel in a URL.
+// All in-repo callers use the POST variant below.
+routes.route(routeNames.checkPasswordPost).post(authJwt.verifyToken, rateLimiter, userController.checkPassword)
 routes.route(routeNames.getUsers).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadClients, { allowPlatformAdminAll: true }), userController.getUsers)
 routes.route(routeNames.delete).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.deleteUsers)
 // GA-PAR-22: trash / restore / trash view are ManageClients work —
@@ -46,7 +54,9 @@ routes.route(routeNames.trash).post(authJwt.verifyToken, agencyAuth.requireAgenc
 routes.route(routeNames.restore).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.restoreUsers)
 routes.route(routeNames.getTrashed).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.getTrashedUsers)
 routes.route(routeNames.trashWarning).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.getUserTrashWarning)
-routes.route(routeNames.verifyRecaptcha).post(userController.verifyRecaptcha)
+routes.route(routeNames.verifyRecaptcha).post(rateLimiter, userController.verifyRecaptcha)
+// Wave D (R14 #23) — body-token form (no token in the URL path).
+routes.route('/api/verify-recaptcha').post(rateLimiter, userController.verifyRecaptcha)
 routes.route(routeNames.sendEmail).post(mailRateLimiter, userController.sendEmail)
 routes.route(routeNames.hasPassword).get(authJwt.verifyToken, userController.hasPassword)
 routes.route(routeNames.uploadClientDocument).post([authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], userController.uploadClientDocument)
@@ -55,7 +65,7 @@ routes.route(routeNames.deleteClientDocument).post(authJwt.verifyToken, agencyAu
 // ManageClients gate as upload/delete (see verifyClientDocument).
 routes.route(routeNames.verifyClientDocument).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.verifyClientDocument)
 routes.route(routeNames.getClientBalance).get(authJwt.verifyToken, userController.getClientBalance)
-routes.route(routeNames.createLicense).post([multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], userController.createLicense)
+routes.route(routeNames.createLicense).post([licenseRateLimiter, multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], userController.createLicense)
 routes.route(routeNames.updateLicense).post([authJwt.verifyToken, multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], userController.updateLicense)
 routes.route(routeNames.deleteLicense).post(authJwt.verifyToken, userController.deleteLicense)
 routes.route(routeNames.deleteTempLicense).post(userController.deleteTempLicense)

@@ -36,12 +36,16 @@ import LocationSelectList from '@/components/LocationSelectList'
 import CarSelectList from '@/components/CarSelectList'
 import StatusList from '@/components/StatusList'
 import DateTimePicker from '@/components/DateTimePicker'
+import WhatsAppPaymentPanel from '@/components/WhatsAppPaymentPanel'
 
 import '@/assets/css/booking.css'
 
 // R10-C02 — make sure to call `loadStripe` outside of a component’s
 // render to avoid recreating the `Stripe` object on every render.
-const stripePromise = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe ? loadStripe(env.STRIPE_PUBLISHABLE_KEY) : null
+// QA 12 Dec — no publishable key configured (local / pay-later-only
+// deployments): loadStripe('') throws a console IntegrationError on
+// every checkout/booking view. Only initialise Stripe with a real key.
+const stripePromise = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe && env.STRIPE_PUBLISHABLE_KEY && env.STRIPE_PUBLISHABLE_KEY !== 'undefined' ? loadStripe(env.STRIPE_PUBLISHABLE_KEY) : null
 
 /**
  * R10-C02 — the card form for an outstanding-balance payment:
@@ -120,6 +124,20 @@ const Booking = () => {
   const [ratingComment, setRatingComment] = useState('')
   const [ratingSubmitting, setRatingSubmitting] = useState(false)
   const [ratingError, setRatingError] = useState(false)
+  // R13-CX-09 — a 409 is not a retryable failure: 'already-rated' (a
+  // rating is saved) vs 'not-rateable' (the rental cannot be rated
+  // yet) get their own message, and a failed rating read is surfaced
+  // instead of swallowed (a 404 just means "no rating yet").
+  const [ratingConflict, setRatingConflict] = useState<'' | 'already-rated' | 'not-rateable'>('')
+  const [ratingLoadError, setRatingLoadError] = useState(false)
+  const [cancelConfirm, setCancelConfirm] = useState(false)
+  const [cancelBusy, setCancelBusy] = useState(false)
+  const [cancelMsg, setCancelMsg] = useState('')
+  const [cancelError, setCancelError] = useState('')
+  const [rentPaid, setRentPaid] = useState(0)
+  const [cautionHeld, setCautionHeld] = useState(0)
+  const [cautionDue, setCautionDue] = useState(0)
+  const [rentDue, setRentDue] = useState(0)
   const edit = false
 
   const handleSupplierChange = (values: bookcarsTypes.Option[]) => {
@@ -328,6 +346,7 @@ const Booking = () => {
     }
     setRatingSubmitting(true)
     setRatingError(false)
+    setRatingConflict('')
     try {
       const result = await BookingService.submitRating(booking._id as string, {
         stars: ratingStars,
@@ -337,8 +356,17 @@ const Booking = () => {
         email: UserService.getCurrentUser()?.email,
       })
       setRating({ stars: result.stars, comment: result.comment || undefined })
-    } catch {
-      setRatingError(true)
+    } catch (err) {
+      // R13-CX-09 — the backend answers 409 with a plain-string body:
+      // 'already been rated' vs 'cannot be rated (yet)'. Either way a
+      // retry can never succeed, so say so instead of "try again".
+      const status = (err as { response?: { status?: number, data?: unknown } })?.response?.status
+      const body = (err as { response?: { data?: unknown } })?.response?.data
+      if (status === 409) {
+        setRatingConflict(typeof body === 'string' && /already been rated/i.test(body) ? 'already-rated' : 'not-rateable')
+      } else {
+        setRatingError(true)
+      }
     } finally {
       setRatingSubmitting(false)
     }
@@ -386,6 +414,22 @@ const Booking = () => {
     }
   }
 
+  const handleCancelRequest = async () => {
+    if (!booking || cancelBusy) return
+    setCancelBusy(true); setCancelError('')
+    try {
+      const status = await BookingService.cancel(booking._id as string, guestSession || undefined)
+      if (status === 200 || status === 204) {
+        setCancelMsg(bookingStrings.CANCEL_SENT)
+        setCancelConfirm(false)
+        setBooking({ ...booking, cancelRequest: true } as bookcarsTypes.Booking)
+      } else setCancelError(commonStrings.GENERIC_ERROR)
+    } catch (err) {
+      const code = (err as { code?: string })?.code
+      setCancelError(code === 'ECONNABORTED' || code === 'ETIMEDOUT' ? bookingStrings.LINK_EXPIRED : commonStrings.GENERIC_ERROR)
+    } finally { setCancelBusy(false) }
+  }
+
   const onLoad = async () => {
     setLoading(true)
     setLanguage(UserService.getLanguage())
@@ -406,8 +450,21 @@ const Booking = () => {
             }).then((r) => {
               setRating(r)
               setRatingStars(r.stars)
-            }).catch(() => {})
+            }).catch((err) => {
+              // R13-CX-09 — a 404 just means no rating was left yet;
+              // any other failure is surfaced so the form is not
+              // shown as if nothing had been rated.
+              const status = (err as { response?: { status?: number } })?.response?.status
+              if (status !== 404) {
+                setRatingLoadError(true)
+              }
+            })
             setPrice(await PaymentService.convertPrice(_booking.price!))
+            const rec = _booking as unknown as Record<string, unknown>
+            setRentPaid(await PaymentService.convertPrice(Number(rec.postedPayments || 0)))
+            setCautionHeld(await PaymentService.convertPrice(Number(_booking.depositHeld || 0)))
+            setCautionDue(await PaymentService.convertPrice(Math.max(0, Number(rec.refundableDeposit || 0) - Number(_booking.depositHeld || 0))))
+            setRentDue(await PaymentService.convertPrice(Number(_booking.outstandingBalance || 0)))
             // R2-A06 - invoice summary for the customer; 401/403/204 -> null (no invoice available).
             InvoiceService.getByBooking(_booking._id as string).then(setInvoice).catch(() => setInvoice(null))
             setLoading(false)
@@ -477,11 +534,27 @@ const Booking = () => {
   // PS-03 (D4) — the rating prompt is live only after the rental ends,
   // only for a booking that was not cancelled/voided, and only for the
   // guest (session token) or the signed-in driver.
+  // R12-NEW-02 — mirror the backend gate (R11-N02): a Confirmed booking
+  // whose return date passed without completion is not rateable (submit
+  // would 409). Active/ReturnReview imply the handover happened.
+  const rateableLifecycle = !booking
+    || !booking.lifecycle
+    || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+    || booking.lifecycle === bookcarsTypes.ContractLifecycle.Active
+    || booking.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview
   const rateable = !!booking
+    && rateableLifecycle
     && new Date(booking.to).getTime() < Date.now()
     && booking.status !== bookcarsTypes.BookingStatus.Cancelled
     && booking.status !== bookcarsTypes.BookingStatus.Void
     && (!!guestSession || UserService.getCurrentUser()?._id === (booking.driver as bookcarsTypes.User)?._id)
+
+  const bookingRec = (booking || {}) as unknown as Record<string, unknown>
+  const paymentDeadline = (bookingRec.paymentDueBy as string) || booking?.expireAt
+  const cancelEligible = !!booking && !booking.cancelRequest && booking.status !== bookcarsTypes.BookingStatus.Cancelled && booking.status !== bookcarsTypes.BookingStatus.Void && new Date(booking.from).getTime() > Date.now() && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Active && booking.lifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Completed
+  const nextStep = !booking ? '' : booking.status === bookcarsTypes.BookingStatus.Pending ? bookingStrings.NEXT_STEP_PENDING : rentDue > 0 ? bookingStrings.NEXT_STEP_CONFIRMED : bookingStrings.NEXT_STEP_PAID
+  const expParam = new URLSearchParams(window.location.search).get('exp')
+  const fmt = (n?: number) => bookcarsHelper.formatPrice(n || 0, commonStrings.CURRENCY, language)
 
   return (
     <Layout onLoad={onLoad} strict={!guestSession}>
@@ -489,184 +562,40 @@ const Booking = () => {
         <div className="booking">
           <h1 className="sr-only">{headerStrings.BOOKINGS}</h1>
           <div className="col-1">
-            <form onSubmit={handleSubmit}>
-              {!env.HIDE_SUPPLIERS && (
-                <FormControl fullWidth margin="dense">
-                  <SupplierSelectList
-                    label={blStrings.SUPPLIER}
-                    required
-                    variant="standard"
-                    onChange={handleSupplierChange}
-                    value={supplier}
-                    readOnly={!edit}
-                  />
-                </FormControl>
+            <section className="booking-receipt" aria-label={bookingStrings.RECEIPT_TITLE}>
+              <h1>{bookingStrings.RECEIPT_TITLE}</h1>
+              <p><strong>{bookingStrings.REFERENCE}:</strong> {booking.reference || booking._id}</p>
+              <p><strong>{bookingStrings.CAR_WORD}:</strong> {(booking.car as bookcarsTypes.Car)?.name}</p>
+              <p><strong>{bookingStrings.STATUS_WORD}:</strong> {helper.getBookingStatus(booking.status)}</p>
+              <p><strong>{bookingStrings.PICKUP_WORD}:</strong> {formatDateTimeCasablanca(booking.from)} ({commonStrings.TIMEZONE_MOROCCO}) — {(booking.pickupLocation as bookcarsTypes.Location)?.name}</p>
+              <p><strong>{bookingStrings.RETURN_WORD}:</strong> {formatDateTimeCasablanca(booking.to)} ({commonStrings.TIMEZONE_MOROCCO}) — {(booking.dropOffLocation as bookcarsTypes.Location)?.name}</p>
+              <div className="booking-money-split">
+                <p>{bookingStrings.RENT_TOTAL}: <strong>{fmt(price)}</strong></p>
+                <p>{bookingStrings.RENT_PAID}: <strong>{fmt(rentPaid)}</strong></p>
+                <p>{bookingStrings.RENT_DUE}: <strong>{fmt(rentDue)}</strong></p>
+                <p>{bookingStrings.CAUTION_HELD}: <strong>{fmt(cautionHeld)}</strong></p>
+                {cautionDue > 0 && <p>{bookingStrings.CAUTION_DUE}: <strong>{fmt(cautionDue)}</strong></p>}
+              </div>
+              <p>{nextStep}</p>
+              <p>{bookingStrings.PICKUP_INFO.replace('{place}', (booking.pickupLocation as bookcarsTypes.Location)?.name || '').replace('{time}', formatDateTimeCasablanca(booking.from))}</p>
+              {rentDue > 0 && booking.status !== bookcarsTypes.BookingStatus.Cancelled && (
+                <p>{paymentDeadline ? bookingStrings.PAY_INSTRUCTION.replace('{amount}', fmt(rentDue)).replace('{deadline}', formatDateTimeCasablanca(paymentDeadline)).replace('{reference}', booking.reference || '') : bookingStrings.PAY_INSTRUCTION_NO_DEADLINE.replace('{amount}', fmt(rentDue)).replace('{reference}', booking.reference || '')}</p>
               )}
-
-              <FormControl fullWidth margin="dense">
-                <LocationSelectList
-                  label={bfStrings.PICK_UP_LOCATION}
-                  required
-                  variant="standard"
-                  onChange={handlePickupLocationChange}
-                  value={pickupLocation}
-                  // init
-                  readOnly={!edit}
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense">
-                <LocationSelectList
-                  label={bfStrings.DROP_OFF_LOCATION}
-                  required
-                  variant="standard"
-                  onChange={handleDropOffLocationChange}
-                  value={dropOffLocation}
-                  // init
-                  readOnly={!edit}
-                />
-              </FormControl>
-
-              <CarSelectList
-                label={blStrings.CAR}
-                supplier={(supplier && supplier._id) || ''}
-                pickupLocation={(pickupLocation && pickupLocation._id) || ''}
-                onChange={handleCarSelectListChange}
-                required
-                value={car}
-                readOnly={!edit}
-              />
-
-              <FormControl fullWidth margin="dense">
-                <DateTimePicker
-                  label={commonStrings.FROM}
-                  value={from}
-                  required
-                  readOnly={!edit}
-                  onChange={(_from) => {
-                    if (_from) {
-                      const _booking = bookcarsHelper.clone(booking) as bookcarsTypes.Booking
-                      _booking.from = _from
-
-                      const _price = bookcarsHelper.calculateTotalPrice(
-                        booking.car as bookcarsTypes.Car,
-                        new Date(booking.from),
-                        new Date(booking.to),
-                        (booking.car as bookcarsTypes.Car).supplier.priceChangeRate || 0,
-                        booking as bookcarsTypes.CarOptions,
-                      )
-                      _booking.price = _price
-                      setBooking(_booking)
-                      setPrice(_price)
-                      setFrom(_from)
-                      setMinDate(_from)
-                    }
-                  }}
-                  language={UserService.getLanguage()}
-                />
-              </FormControl>
-              <FormControl fullWidth margin="dense">
-                <DateTimePicker
-                  label={commonStrings.TO}
-                  value={to}
-                  minDate={minDate}
-                  required
-                  readOnly={!edit}
-                  onChange={(_to) => {
-                    if (_to) {
-                      const _booking = bookcarsHelper.clone(booking) as bookcarsTypes.Booking
-                      _booking.to = _to
-
-                      const _price = bookcarsHelper.calculateTotalPrice(
-                        booking.car as bookcarsTypes.Car,
-                        new Date(booking.from),
-                        new Date(booking.to),
-                        (booking.car as bookcarsTypes.Car).supplier.priceChangeRate || 0,
-                        booking as bookcarsTypes.CarOptions,
-                      )
-                      _booking.price = _price
-                      setBooking(_booking)
-                      setPrice(_price)
-                      setTo(_to)
-                    }
-                  }}
-                  language={UserService.getLanguage()}
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense">
-                <StatusList label={blStrings.STATUS} onChange={handleStatusChange} required disabled value={status} />
-              </FormControl>
-
-              <div className="info">
-                <InfoIcon />
-                <span>{commonStrings.OPTIONAL}</span>
-              </div>
-
-              <FormControl fullWidth margin="dense" className="checkbox-fc">
-                <FormControlLabel
-                  disabled={!edit || (booking.car as bookcarsTypes.Car).cancellation === -1 || (booking.car as bookcarsTypes.Car).cancellation === 0}
-                  control={<Switch checked={cancellation} onChange={handleCancellationChange} color="primary" />}
-                  label={csStrings.CANCELLATION}
-                  className="checkbox-fcl"
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense" className="checkbox-fc">
-                <FormControlLabel
-                  disabled={!edit || (booking.car as bookcarsTypes.Car).amendments === -1 || (booking.car as bookcarsTypes.Car).amendments === 0}
-                  control={<Switch checked={amendments} onChange={handleAmendmentsChange} color="primary" />}
-                  label={csStrings.AMENDMENTS}
-                  className="checkbox-fcl"
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense" className="checkbox-fc">
-                <FormControlLabel
-                  disabled={!edit || (booking.car as bookcarsTypes.Car).collisionDamageWaiver === -1 || (booking.car as bookcarsTypes.Car).collisionDamageWaiver === 0}
-                  control={<Switch checked={collisionDamageWaiver} onChange={handleCollisionDamageWaiverChange} color="primary" />}
-                  label={csStrings.COLLISION_DAMAGE_WAVER}
-                  className="checkbox-fcl"
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense" className="checkbox-fc">
-                <FormControlLabel
-                  disabled={!edit || (booking.car as bookcarsTypes.Car).theftProtection === -1 || (booking.car as bookcarsTypes.Car).theftProtection === 0}
-                  control={<Switch checked={theftProtection} onChange={handleTheftProtectionChange} color="primary" />}
-                  label={csStrings.THEFT_PROTECTION}
-                  className="checkbox-fcl"
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense" className="checkbox-fc">
-                <FormControlLabel
-                  disabled={!edit || (booking.car as bookcarsTypes.Car).fullInsurance === -1 || (booking.car as bookcarsTypes.Car).fullInsurance === 0}
-                  control={<Switch checked={fullInsurance} onChange={handleFullInsuranceChange} color="primary" />}
-                  label={csStrings.FULL_INSURANCE}
-                  className="checkbox-fcl"
-                />
-              </FormControl>
-
-              <FormControl fullWidth margin="dense" className="checkbox-fc">
-                <FormControlLabel
-                  disabled={!edit || (booking.car as bookcarsTypes.Car).additionalDriver === -1 || (booking.car as bookcarsTypes.Car).additionalDriver === 0}
-                  control={<Switch checked={additionalDriver} onChange={handleAdditionalDriverChange} color="primary" />}
-                  label={csStrings.ADDITIONAL_DRIVER}
-                  className="checkbox-fcl"
-                />
-              </FormControl>
-
-              <div>
-                {edit && (
-                  <div className="booking-buttons">
-                    <Button variant="contained" className="btn-primary btn-margin-bottom" type="submit">
-                      {commonStrings.SAVE}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </form>
+              {expParam && guestSession && <p>{bookingStrings.LINK_VALID_UNTIL.replace('{time}', formatDateTimeCasablanca(expParam))}</p>}
+              {booking.cancelRequest && <p>{bookingStrings.CANCEL_ALREADY}</p>}
+              {cancelMsg && <p role="status">{cancelMsg}</p>}
+              {cancelError && <p role="alert">{cancelError}</p>}
+              {cancelEligible && !cancelConfirm && (
+                <Button variant="outlined" color="error" onClick={() => setCancelConfirm(true)}>{bookingStrings.CANCEL_REQUEST}</Button>
+              )}
+              {cancelEligible && cancelConfirm && (
+                <div>
+                  <p>{bookingStrings.CANCEL_CONFIRM}</p>
+                  <Button variant="contained" color="error" disabled={cancelBusy} onClick={handleCancelRequest}>{cancelBusy ? commonStrings.PLEASE_WAIT : bookingStrings.CANCEL_REQUEST}</Button>{' '}
+                  <Button variant="outlined" disabled={cancelBusy} onClick={() => setCancelConfirm(false)}>{commonStrings.CANCEL}</Button>
+                </div>
+              )}
+            </section>
           </div>
           <div className="col-2">
             <div className="col-2-header">
@@ -718,6 +647,7 @@ const Booking = () => {
                     )}
                   </div>
                 )}
+              <WhatsAppPaymentPanel booking={booking} sessionId={guestSession || undefined} />
               {invoice && invoice.status === 'Issued' && (
                 <div className="booking-invoice">
                   <Button variant="text" onClick={() => InvoiceService.downloadPdf(invoice.id, `invoice-${invoice.number || invoice.id}.pdf`)}>{bookingStrings.INVOICE_VIEW}</Button>
@@ -761,7 +691,10 @@ const Booking = () => {
                       margin="dense"
                     />
                     {ratingError && <p className="booking-rating-error">{bookingStrings.RATING_ERROR}</p>}
-                    <Button variant="contained" disabled={ratingStars === 0 || ratingSubmitting} onClick={handleSubmitRating}>
+                    {ratingConflict === 'already-rated' && <p className="booking-rating-error">{bookingStrings.RATING_ALREADY_RATED}</p>}
+                    {ratingConflict === 'not-rateable' && <p className="booking-rating-error">{bookingStrings.RATING_NOT_RATEABLE}</p>}
+                    {ratingLoadError && <p className="booking-rating-error">{bookingStrings.RATING_LOAD_ERROR}</p>}
+                    <Button variant="contained" disabled={ratingStars === 0 || ratingSubmitting || ratingConflict !== ''} onClick={handleSubmitRating}>
                       {bookingStrings.RATING_SUBMIT}
                     </Button>
                   </>
@@ -774,7 +707,10 @@ const Booking = () => {
 
       {loading && <Backdrop text={commonStrings.PLEASE_WAIT} />}
       {noMatch && <NoMatch hideHeader />}
-      {error && <Error />}
+      {error && guestSession && (
+        <div className="booking-receipt"><p>{bookingStrings.LINK_EXPIRED}</p><Button variant="contained" onClick={() => { window.location.href = '/booking-lookup' }}>{bookingStrings.FIND_BOOKING}</Button></div>
+      )}
+      {error && !guestSession && <Error />}
     </Layout>
   )
 }

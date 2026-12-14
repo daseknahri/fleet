@@ -543,6 +543,18 @@ export const saveBookingsWithAvailability = async (bookings: env.Booking[], opti
       // executeLogic (up to 3 times), so a lost update never
       // silently passes. Legacy cars carry no version yet: they
       // match on the $exists leg and the first bump stamps version 1.
+      // R11-N08 — the $exists leg is the legacy first-bump path
+      // only: the Car schema defaults new cars to 0 and the w11c
+      // migration (backend/migrations/w11c-2026-12-04.mjs) seeds 0 on
+      // every car missing the field, so once the migration has run on
+      // live no car matches it. The leg stays until that is
+      // confirmed on live — dropping it first would make a legacy
+      // first bump fail (deploy precedes the migration). The
+      // follow-up then drops it. Note the leg cannot silently
+      // double-bump even now: the conditional update is atomic, a
+      // second concurrent first bump gets a null return, and the
+      // CarVersionConflictError retry above re-reads the fresh
+      // version (pinned by the r11w11c concurrent first-bump test).
       const readQuery = Car.findById(carId).select('bookingReservationVersion').lean()
       if (session) {
         readQuery.session(session)
@@ -668,17 +680,21 @@ export interface DueInWindowSchedule {
  * - date leg: nextDueDate inside [from, to] (inclusive — the same
  *   bounds as the handover check findBlockingScheduleForHandover);
  * - mileage leg: the car's current odometer + the rental's expected
- *   km, where expected km = the supplier's includedKmPerDay x the
- *   rental days (helper.days, floored at 1 — the same day count the
- *   price logic and the settlement preview use). The schedule blocks
+ *   km, where expected km = the effective km/day x the rental days
+ *   (helper.days, floored at 1 — the same day count the price logic
+ *   and the settlement preview use). R13-LIFE-01 (D3): the effective
+ *   km/day is the car's own mileage (-1 = unlimited, so the leg is
+ *   skipped like a null agency rate; a per-car number wins over the
+ *   agency rate in both directions); only a car with no per-car value
+ *   falls back to the supplier's includedKmPerDay. The schedule blocks
  *   when its effective next-due mileage (stored nextDueMileage, else
  *   lastServiceMileage + intervalKm) is reached by the projected
- *   odometer. When includedKmPerDay is null (the agency's km are
- *   unlimited) or the car has no odometer reading, the mileage leg is
- *   SKIPPED — no km/day number is invented. A schedule already overdue
- *   now is caught by findOverdueSchedule first at both call sites, so
- *   in practice this leg only fires for newly-due schedules; the
- *   `<= projected` test still blocks it if called standalone.
+ *   odometer. When the effective km/day is null (unlimited) or the car
+ *   has no odometer reading, the mileage leg is SKIPPED — no km/day
+ *   number is invented. A schedule already overdue now is caught by
+ *   findOverdueSchedule first at both call sites, so in practice this
+ *   leg only fires for newly-due schedules; the `<= projected` test
+ *   still blocks it if called standalone.
  * Candidates are checked earliest-due-date-first so the reported
  * blocker is deterministic.
  */
@@ -701,7 +717,7 @@ export const findDueInWindowSchedule = async (
   if (schedules.length === 0) {
     return null
   }
-  const carQuery = Car.findById(carId).select('odometerKm').lean()
+  const carQuery = Car.findById(carId).select('odometerKm mileage').lean()
   if (dbSession) {
     carQuery.session(dbSession)
   }
@@ -712,7 +728,12 @@ export const findDueInWindowSchedule = async (
   }
   const settings = await settingsQuery
   const rentalDays = Math.max(1, helper.days(from, to))
-  const includedKmPerDay = typeof settings?.includedKmPerDay === 'number' ? settings.includedKmPerDay : null
+  // R13-LIFE-01 (D3) — the car's own mileage governs the projection:
+  // -1 is unlimited (no km/day number is invented, the leg is
+  // skipped); a per-car number wins over the agency rate; only a car
+  // with no per-car value falls back to the agency rate.
+  const carMileage = typeof car?.mileage === 'number' ? car.mileage : null
+  const includedKmPerDay = carMileage === -1 ? null : carMileage ?? (typeof settings?.includedKmPerDay === 'number' ? settings.includedKmPerDay : null)
   const odometerKm = typeof car?.odometerKm === 'number' ? car.odometerKm : null
   const projectedOdometerKm = includedKmPerDay !== null && odometerKm !== null
     ? odometerKm + includedKmPerDay * rentalDays

@@ -88,3 +88,16 @@ div.signin div.forgot-password-wrapper {
     padding: 15px;
   }
 }
+
+/* R19 customer visual pass */
+div.signin .signin-form { border-radius: 14px; border-color: var(--ga-border); background: #fff; }
+div.signin .signin-form-title { color: var(--ga-ink); text-transform: none; }
+div.signin div.stay-connected { min-height: 44px; }
+div.signin div.stay-connected label { color: var(--ga-muted); display: inline-flex; align-items: center; min-height: 44px; }
+div.signin .forgot-password-wrapper button, div.signin .btn-lnk { min-height: 44px; }
+@media only screen and (width <=960px) {
+  div.signin { margin: 16px 0 48px; padding-inline: 12px; }
+  div.signin .signin-form { width: 100%; max-width: 430px; padding: 20px 16px; box-sizing: border-box; }
+  div.signin div.signin-buttons button { width: 100%; }
+}
+div.signin div.stay-connected input[type='checkbox'] { width: 20px; height: 20px; accent-color: var(--ga-primary); flex: 0 0 auto; }

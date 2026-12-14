@@ -38,6 +38,7 @@ let driverId: string
 let locationId: string
 let carId: string
 let car2Id: string
+let driverEmail: string
 
 const suffix = (reference: string) => {
   const parts = reference.split('-')
@@ -67,6 +68,7 @@ beforeAll(async () => {
     active: true, verified: true, blacklisted: false,
   })
   driverId = driver._id.toString()
+  driverEmail = driver.email
   fixtureUserIds.push(driver._id)
   const valueEn = await LocationValue.create({ language: 'en', value: 'GH-15 Casablanca Airport' })
   fixtureLocationValueIds.push(valueEn._id)
@@ -128,6 +130,11 @@ describe('GH-15 reference after validation', () => {
   })
 
   const checkout = (from: Date, to: Date) => request(app).post('/api/checkout').send({
+    // R15 driver proof: send the driver object, as guest checkout does.
+    driver: {
+      email: driverEmail, fullName: 'GH-15 Driver',
+      phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+    },
     booking: bookingFields(from, to),
     paymentMode: bookcarsTypes.CheckoutPaymentMode.PayLater,
     paymentGateway: bookcarsTypes.PaymentGateway.Stripe,
@@ -221,6 +228,10 @@ describe('GH-15 reference after validation', () => {
 
     // Clean checkout on the other car: exactly one higher, no gap.
     const resB = await request(app).post('/api/checkout').send({
+      driver: {
+        email: driverEmail, fullName: 'GH-15 Driver',
+        phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+      },
       booking: { ...bookingFields(new Date(now + 40 * DAY), new Date(now + 42 * DAY)), car: car2Id },
       paymentMode: bookcarsTypes.CheckoutPaymentMode.PayLater,
       paymentGateway: bookcarsTypes.PaymentGateway.Stripe,

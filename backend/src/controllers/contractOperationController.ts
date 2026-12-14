@@ -25,13 +25,13 @@ import { getContractReceivable, syncBookingPaidInFull } from '../utils/contractR
 import { recomputeInvoicePayment } from '../utils/invoicePayment'
 import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/invoiceCreation'
 import { postedStatusOr } from '../utils/postedStatus'
-import { LedgerError, getRecordedPurposeTotal, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions } from '../utils/ledger'
+import { LedgerError, getRecordedPurposeTotal, normalizeLedgerAmount, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions } from '../utils/ledger'
 import * as helper from '../utils/helper'
 import { inspectionTransition, validateInspectionFields } from '../utils/contractLifecycle'
 import { findBlockingScheduleForHandover, findExpiredDocument } from '../utils/maintenanceSchedule'
 import { BookingConflictError, checkBookingAvailability, reservationStatusOr } from '../utils/bookingReservationHelper'
 import { contentMatchesExtension } from '../utils/fileContent'
-import { approvalRequiredFor, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
+import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import { emailCustomer } from '../utils/autoReminders'
 import { isSelfApproval } from '../utils/approvalPolicy'
 import { trashedMessage } from '../utils/trash'
@@ -68,7 +68,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt')
   if (session) {
     query.session(session)
   }
@@ -94,6 +94,29 @@ const isLiveBooking = (booking: env.Booking | null): booking is env.Booking => !
 
 const contractFile = (bookingId: string, filename: string) => path.resolve(env.CDN_CONTRACTS, `inspection_${bookingId}_${filename}`)
 const safeContractFilename = (filename: string) => filename === path.basename(filename) && /^[A-Za-z0-9._-]+$/.test(filename)
+
+// R16 P2-8 — upload kind (and, for signatures, the inspection type)
+// is bound server-side into the stored filename prefix:
+//   photo-<uuid>.<ext>
+//   signature-handover-<uuid>.<ext> / signature-return-<uuid>.<ext>
+// Inspection creation refuses a file whose prefix does not match the
+// role it is referenced in, so a handover signature cannot be
+// attached to the return inspection (or serve as a photo) via the
+// API. Legacy unprefixed files (uploaded before this binding) stay
+// referenceable, but a signature file already referenced by an
+// existing inspection can never be referenced again.
+const contractFileKind = (filename: string): 'photo' | 'signature-handover' | 'signature-return' | 'legacy' => {
+  if (filename.startsWith('signature-handover-')) {
+    return 'signature-handover'
+  }
+  if (filename.startsWith('signature-return-')) {
+    return 'signature-return'
+  }
+  if (filename.startsWith('photo-')) {
+    return 'photo'
+  }
+  return 'legacy'
+}
 
 /**
  * Next pass - early return: when the car comes back before its scheduled
@@ -195,7 +218,7 @@ export const list = async (req: Request, res: Response) => {
       .populate('actor', 'fullName').populate('acknowledgedBy', 'fullName')
     res.json(rows)
   } catch (err) {
- logger.error('[contractOperations.list]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.list]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -220,18 +243,46 @@ export const list = async (req: Request, res: Response) => {
     // handles it. Kept Charge credits (deposit-settlement-charge-
     // keys) have no reversedFrom and are still only deleted.
 export const rollbackDepositSettlement = async (bookingId: mongoose.Types.ObjectId, attemptStart: Date) => {
+  // R15-B16 — scope to THIS attempt's rows: an unscoped rollback
+  // deleted a prior attempt's settlement rows too.
   const reversalRows = await RentalPayment.find({
     booking: bookingId,
     idempotencyKey: { $regex: `^deposit-settlement-(return|return-partial|charge)-${bookingId.toString()}-` },
-  }).select('_id reversedFrom refundProviderReference').lean()
+    createdAt: { $gte: attemptStart },
+  }).select('_id reversedFrom refundProviderReference amount settledAmount').lean()
   const reversalIds = reversalRows.map((row) => row._id)
   const restoredOriginalIds: mongoose.Types.ObjectId[] = []
   for (const row of reversalRows) {
     if (!row.reversedFrom) {
       continue
     }
-    const original = await RentalPayment.findById(row.reversedFrom).select('_id status refundProviderReference note').lean()
-    if (!original || original.status !== bookcarsTypes.RentalPaymentStatus.Reversed) {
+    const original = await RentalPayment.findById(row.reversedFrom).select('_id status refundProviderReference note amount settledAmount').lean()
+    if (!original) {
+      continue
+    }
+    // R15-B16 — a PARTIAL reversal leaves the original Posted with a
+    // shrunk amount (and settled amount): restore both, or the retry
+    // hits HELD_MISMATCH with the deposit total permanently short.
+    if (original.status === bookcarsTypes.RentalPaymentStatus.Posted) {
+      const partialUpdate: { amount: number, settledAmount?: number, refundProviderReference?: string, note?: string } = {
+        amount: Number((Number(original.amount || 0) + Number(row.amount || 0)).toFixed(2)),
+      }
+      if (Number.isFinite(Number(original.settledAmount)) && Number.isFinite(Number(row.settledAmount))) {
+        partialUpdate.settledAmount = Number((Number(original.settledAmount) + Number(row.settledAmount)).toFixed(2))
+      }
+      if (row.refundProviderReference) {
+        partialUpdate.refundProviderReference = row.refundProviderReference
+        const audit = `R15-B16 rollback: partial provider refund ${row.refundProviderReference} already issued; amount restored for retry.`
+        partialUpdate.note = ((original.note ? `${original.note} | ${audit}` : audit)).slice(0, 1000)
+      }
+      await RentalPayment.updateOne(
+        { _id: original._id, status: bookcarsTypes.RentalPaymentStatus.Posted },
+        { $set: partialUpdate },
+      )
+      restoredOriginalIds.push(original._id)
+      continue
+    }
+    if (original.status !== bookcarsTypes.RentalPaymentStatus.Reversed) {
       continue
     }
     const update: { status: string, refundProviderReference?: string, note?: string } = {
@@ -335,6 +386,15 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
       // zero-deposit booking (refundableDeposit 0) passes trivially.
       let paymentConfirmed = false
       if (type === bookcarsTypes.InspectionType.Handover) {
+        // R13-PAY-03 — an open Stripe dispute blocks handover: the
+        // customer charged the payment back, so the car must not leave
+        // until the dispute closes (won) or the leg is reversed
+        // (lost). Precedence: the dispute is reported before the
+        // balance/deposit gates — it is the money that was already
+        // taken, not money still owed.
+        if (booking!.disputeStatus === 'open') {
+          throw new Error(`DISPUTE_OPEN: A Stripe dispute is open on this booking${booking!.disputeReason ? ` (${booking!.disputeReason})` : ''}. Handover is blocked until the dispute is resolved.`)
+        }
         const receivable = await getContractReceivable(booking!)
         const currency = receivable.currency
         const depositCollected = toMinorUnits(receivable.depositPayments, currency) >= toMinorUnits(receivable.refundableDeposit, currency)
@@ -451,6 +511,17 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
       if (payload.occurredAt.getTime() > Date.now() + 5 * 60 * 1000) {
         throw new Error('INVALID_INSPECTION')
       }
+      // R13-LIFE-10 - a handover after the scheduled return `to` is not
+      // a pickup: the Draft booking would go Active days after `to`,
+      // immediately overdue. Refuse 409 unless staff explicitly confirm
+      // the late pickup (latePickupConfirmed: true in the request body).
+      // Handover BEFORE `from` stays allowed (early handover, established
+      // behavior - see the C15 note above).
+      if (type === bookcarsTypes.InspectionType.Handover
+        && payload.occurredAt.getTime() > new Date(booking!.to).getTime()
+        && (req.body as { latePickupConfirmed?: unknown } | undefined)?.latePickupConfirmed !== true) {
+        throw new Error(`HANDOVER_AFTER_SCHEDULED_RETURN: The handover date (${payload.occurredAt.toISOString().slice(0, 10)}) is after the scheduled return (${new Date(booking!.to).toISOString().slice(0, 10)}). Confirm the late pickup to hand over anyway.`)
+      }
       if (type === bookcarsTypes.InspectionType.Return) {
         const handover = await ContractInspection.findOne({ booking: booking!._id, supplier: booking!.supplier, type: bookcarsTypes.InspectionType.Handover }).sort({ occurredAt: -1, createdAt: -1 }).session(session)
         if (handover && payload.occurredAt.getTime() < new Date(handover.occurredAt).getTime()) {
@@ -482,6 +553,27 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
       for (const filename of referencedFiles) {
         if (!safeContractFilename(filename) || !(await helper.pathExists(contractFile(String(booking!._id), filename)))) {
           throw new Error('MISSING_CONTRACT_FILE')
+        }
+      }
+      // R16 P2-8 — kind/type binding + signature reuse refusal.
+      for (const filename of mergedPhotoFiles) {
+        const kind = contractFileKind(filename)
+        if (kind === 'signature-handover' || kind === 'signature-return') {
+          throw new Error('CONTRACT_FILE_KIND_MISMATCH')
+        }
+      }
+      if (payload.signatureFile) {
+        const kind = contractFileKind(payload.signatureFile)
+        const expectedKind = type === bookcarsTypes.InspectionType.Handover ? 'signature-handover' : 'signature-return'
+        if ((kind !== 'legacy' && kind !== expectedKind) || mergedPhotoFiles.includes(payload.signatureFile)) {
+          throw new Error('CONTRACT_FILE_KIND_MISMATCH')
+        }
+        const alreadyReferenced = await ContractInspection.exists({
+          booking: booking!._id,
+          $or: [{ signatureFile: payload.signatureFile }, { photoFiles: payload.signatureFile }, { 'photos.file': payload.signatureFile }],
+        }).session(session)
+        if (alreadyReferenced) {
+          throw new Error('CONTRACT_FILE_KIND_MISMATCH')
         }
       }
       const nextLifecycle = inspectionTransition(booking!.lifecycle, type, booking!.status, paymentConfirmed)
@@ -583,6 +675,9 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     if (code === 'MISSING_CONTRACT_FILE') {
  res.status(400).send('Referenced contract file is missing or invalid'); return 
 }
+    if (code === 'CONTRACT_FILE_KIND_MISMATCH') {
+ res.status(400).send('Referenced contract file does not match the role it is used in (photo vs handover/return signature), or the signature was already used by another inspection'); return
+}
     if (code === 'INVALID_CONTRACT_TRANSITION') {
  res.status(409).send('Invalid contract lifecycle transition'); return 
 }
@@ -594,6 +689,11 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     // Wave 2 remainder — 2.2: deposit not collected, or maintenance
     // blocking the handover; the message names the blocker for the UI.
     if (code.startsWith('DEPOSIT_NOT_COLLECTED')) {
+ res.status(409).send(code); return 
+}
+    // R13-PAY-03 — an open Stripe dispute blocks handover: 409, same
+    // as the other handover blocks; the message names the dispute.
+    if (code.startsWith('DISPUTE_OPEN')) {
  res.status(409).send(code); return 
 }
     if (code.startsWith('MAINTENANCE_BLOCKS_HANDOVER')) {
@@ -613,8 +713,14 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     // same as the other handover blocks; the message names the
     // mismatch so the UI can offer the confirm override.
     if (code.startsWith('CAR_LOCATION_MISMATCH')) {
- res.status(409).send(code); return 
+ res.status(409).send(code); return
 }
+    // R13-LIFE-10 - handover after the scheduled return: 409, same as
+    // the other handover blocks; the message names the dates so the UI
+    // can offer the late-pickup confirm override.
+    if (code.startsWith('HANDOVER_AFTER_SCHEDULED_RETURN')) {
+ res.status(409).send(code); return
+} 
     // R9-03 — early-return re-price refused while an invoice is
     // Issued (mirror amend's AMENDMENT_ISSUED_INVOICE): 409, void +
     // reissue is the remedy.
@@ -627,7 +733,7 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     if (err instanceof BookingConflictError) {
       res.status(409).send(err.message); return
     }
-    logger.error(`[contractOperations.${type}]`, err); res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[contractOperations.${type}]`, err); res.status(500).send(i18n.t('ERROR'))
   } finally {
  await session.endSession() 
 }
@@ -649,9 +755,25 @@ export const uploadFile = async (req: Request, res: Response) => {
     if (!['.jpg', '.jpeg', '.png', '.webp', '.pdf'].includes(ext) || file.size <= 0 || file.size > 5 * 1024 * 1024 || !contentMatchesExtension(file.buffer, ext)) {
  res.status(400).send('Invalid contract file'); return 
 }
-    const filename = `${crypto.randomUUID()}${ext}`
+    // R16 P2-8 — bind kind (+ inspection type for signatures) into
+    // the stored filename; the client echo alone proved nothing.
+    // R16 P3-9 — a signature must be embeddable in the contract PDF
+    // (png/jpg): a WebP/PDF signature was stored but silently absent
+    // from the snapshot, so refuse it at upload with a clear error.
+    const kind = req.body?.kind === 'signature' ? 'signature' : 'photo'
+    const inspectionType = req.body?.inspectionType
+    if (kind === 'signature') {
+      if (inspectionType !== bookcarsTypes.InspectionType.Handover && inspectionType !== bookcarsTypes.InspectionType.Return) {
+ res.status(400).send('A signature upload must declare its inspection type (handover or return)'); return
+}
+      if (!['.jpg', '.jpeg', '.png'].includes(ext)) {
+ res.status(400).send('A signature must be a PNG or JPEG image so it can be embedded in the contract PDF'); return
+}
+    }
+    const prefix = kind === 'signature' ? `signature-${inspectionType}-` : 'photo-'
+    const filename = `${prefix}${crypto.randomUUID()}${ext}`
     await fs.writeFile(contractFile(String(booking._id), filename), file.buffer, { flag: 'wx' })
-    res.status(201).json({ filename, kind: req.body?.kind === 'signature' ? 'signature' : 'photo' })
+    res.status(201).json({ filename, kind, ...(kind === 'signature' ? { inspectionType } : {}) })
   } catch (err) {
  logger.error('[contractOperations.uploadFile]', err); res.status(400).send('Unable to upload contract file') 
 }
@@ -715,7 +837,7 @@ export const listCharges = async (req: Request, res: Response) => {
 }
     res.json(await ContractCharge.find({ booking: booking._id, supplier: booking.supplier }).sort({ createdAt: -1 }).populate('requestedBy decidedBy', 'fullName'))
   } catch (err) {
- logger.error('[contractOperations.listCharges]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.listCharges]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -741,8 +863,12 @@ export const createCharge = async (req: Request, res: Response) => {
     // (ledger.refreshBookingPaymentStatus).
     const type = String(req.body?.type || '')
     const reason = String(req.body?.reason || '').trim()
-    const amount = Number(req.body?.amount)
     const currency = String(req.body?.currency || booking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+    // Wave D B21 — minor-normalise at create: a raw 10.005 MAD charge
+    // could brick settlement kept-equality (compared in minor units).
+    const amount = Number.isFinite(Number(req.body?.amount)) && /^[A-Z]{3}$/.test(currency)
+      ? normalizeLedgerAmount(Number(req.body?.amount), currency)
+      : Number(req.body?.amount)
     const expectedCurrency = String(booking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
     if (!booking || !Object.values(bookcarsTypes.ContractChargeType).includes(type as bookcarsTypes.ContractChargeType)
       || reason.length < 3 || reason.length > 1000 || !Number.isFinite(amount) || amount <= 0 || currency !== expectedCurrency || !/^[A-Z]{3}$/.test(currency)) {
@@ -754,7 +880,9 @@ export const createCharge = async (req: Request, res: Response) => {
     // at or above the threshold also opens a queue request in /approbations.
     // The charge's own decision workflow stays the domain record; decisions
     // are mirrored both ways so the two never diverge.
-    if (approvalRequiredFor(amount)) {
+    // R13-ADM-01 — currency is the booking base here (400 above), so the
+    // gate reads MAD.
+    if (approvalRequiredFor(amount, currency)) {
       try {
         await produceApprovalRequest({
           supplier: booking.supplier,
@@ -771,7 +899,7 @@ export const createCharge = async (req: Request, res: Response) => {
     }
     res.status(201).json(charge)
   } catch (err) {
- logger.error('[contractOperations.createCharge]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.createCharge]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -804,8 +932,18 @@ export const decideCharge = async (req: Request, res: Response) => {
     if (isSelfApproval(charge.requestedBy, actor)) {
       res.status(403).send('The requester cannot decide their own contract charge'); return
     }
-    charge.status = decision as bookcarsTypes.ApprovalDecision; charge.decidedBy = actor; charge.decidedAt = new Date(); charge.decisionNote = note || undefined
-    await charge.save()
+    // Wave D B21 — conditional decide: two deciders racing used to
+    // flip Approved/Rejected last-writer-wins. Only the Pending ->
+    // decided transition wins; the loser gets a 409.
+    const decided = await ContractCharge.findOneAndUpdate(
+      { _id: charge._id, booking: booking._id, supplier: booking.supplier, status: bookcarsTypes.ApprovalDecision.Pending },
+      { $set: { status: decision, decidedBy: actor, decidedAt: new Date(), decisionNote: note || undefined } },
+      { new: true },
+    )
+    if (!decided) {
+      res.status(409).send('CHARGE_ALREADY_DECIDED: This contract charge was already decided.'); return
+    }
+    charge.status = decided.status; charge.decidedBy = decided.decidedBy; charge.decidedAt = decided.decidedAt; charge.decisionNote = decided.decisionNote
     // Mirror the decision onto the queue record (decision 1.6: the
     // Approval record is the single source of truth for the queue).
     try {
@@ -863,7 +1001,7 @@ export const decideCharge = async (req: Request, res: Response) => {
     }
     res.json(charge)
   } catch (err) {
- logger.error('[contractOperations.decideCharge]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.decideCharge]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -934,7 +1072,7 @@ const raiseDispute = async (
     await inspection.save()
     res.status(201).json(inspection)
   } catch (err) {
- logger.error(`[contractOperations.dispute-${kind}]`, err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error(`[contractOperations.dispute-${kind}]`, err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -991,7 +1129,7 @@ const resolveDispute = async (
     await inspection.save()
     res.json(inspection)
   } catch (err) {
- logger.error(`[contractOperations.resolve-dispute-${kind}]`, err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error(`[contractOperations.resolve-dispute-${kind}]`, err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -1084,6 +1222,19 @@ export const createSnapshot = async (req: Request, res: Response) => {
     // at snapshot-creation time. A missing/corrupt file degrades to the
     // timestamp/hash text lines (logged), never to a failed snapshot.
     let signatureImage: Buffer | null = null
+    // Wave D — fall back to the handover inspection signature (drawn
+    // on the staff signature pad or uploaded) when the client did
+    // not sign online, so the contract PDF carries the signature
+    // that was captured at handover. Latest handover wins.
+    // R16 P3-9 residual — latest handover signature of ANY stored
+    // kind: a pre-fix WebP/PDF signature cannot embed via pdf-lib
+    // (PNG/JPG only, no WebP decoder bundled), so it must surface as
+    // an explicit placeholder note in the PDF, never silently absent.
+    // New signature uploads are already restricted to PNG/JPEG.
+    const handoverSignatureInspection = [...inspections].reverse()
+      .find((x) => x.type === bookcarsTypes.InspectionType.Handover && x.signatureFile)
+    const handoverSignatureEmbeddable = !!handoverSignatureInspection?.signatureFile
+      && /\.(png|jpe?g)$/i.test(handoverSignatureInspection.signatureFile)
     if (booking.onlineSignature?.file) {
       try {
         signatureImage = await fs.readFile(path.resolve(env.CDN_CONTRACTS, booking.onlineSignature.file))
@@ -1091,6 +1242,18 @@ export const createSnapshot = async (req: Request, res: Response) => {
         logger.error('[contractOperations.createSnapshot] online signature embed failed', signatureErr)
       }
     }
+    // R16 P3-9 — a missing/corrupt online signature file must not
+    // block the handover-signature fallback.
+    if (!signatureImage && handoverSignatureEmbeddable && handoverSignatureInspection?.signatureFile && safeContractFilename(handoverSignatureInspection.signatureFile)) {
+      try {
+        signatureImage = await fs.readFile(contractFile(String(booking._id), handoverSignatureInspection.signatureFile))
+      } catch (signatureErr) {
+        logger.error('[contractOperations.createSnapshot] handover signature embed failed', signatureErr)
+      }
+    }
+    const signaturePlaceholder = !signatureImage && handoverSignatureInspection?.signatureFile
+      ? `Client signature: on file (${handoverSignatureInspection.signatureFile}) but this format cannot be embedded in the contract PDF - see the contract attachments.`
+      : undefined
     const generatedAt = new Date()
     const bytes = await renderContractSnapshotPdf({
       reference,
@@ -1111,7 +1274,13 @@ export const createSnapshot = async (req: Request, res: Response) => {
       onlineSignature: booking.onlineSignature
         ? { signedAt: booking.onlineSignature.signedAt, contentHash: booking.onlineSignature.contentHash }
         : undefined,
+      handoverSignature: !signatureImage && handoverSignatureInspection
+        ? { signedAt: handoverSignatureInspection.occurredAt }
+        : !booking.onlineSignature?.file && handoverSignatureInspection
+          ? { signedAt: handoverSignatureInspection.occurredAt }
+          : undefined,
       signatureImage,
+      signaturePlaceholder,
       stampImage,
       stampRequested: withStamp,
       qrPng,
@@ -1145,7 +1314,7 @@ export const createSnapshot = async (req: Request, res: Response) => {
 }
     res.status(201).json(snapshot)
   } catch (err) {
- logger.error('[contractOperations.createSnapshot]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.createSnapshot]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -1161,7 +1330,7 @@ export const getSnapshotFile = async (req: Request, res: Response) => {
 }
     res.type('application/pdf').set('Cache-Control', 'private, no-store').sendFile(path.resolve(env.CDN_CONTRACTS, `snapshot_${booking._id}_${filename}`))
   } catch (err) {
- logger.error('[contractOperations.getSnapshotFile]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.getSnapshotFile]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -1177,14 +1346,17 @@ export const listSnapshots = async (req: Request, res: Response) => {
       .lean()
     res.json(snapshots)
   } catch (err) {
- logger.error('[contractOperations.listSnapshots]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.listSnapshots]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
 /**
  * GA-PAR-06 settlement preview: computes PROPOSED charge lines from the
  * handover + return inspections, the agency's AgencyReturnSettings rates
- * and the car's tank capacity. Persists nothing. Amounts are rounded to
+ * and the car's tank capacity. R13-LIFE-01 (D3): the extra-km allowance
+ * comes from the car's own mileage (-1 = unlimited, a number = the daily
+ * allowance, winning over the agency rate in both directions); the agency
+ * rate is only the fallback for a car with no per-car value. Persists nothing. Amounts are rounded to
  * the booking currency's minor unit (the house round2 convention used by
  * charges/invoices). rentalDays is the booking's priced day count:
  * helper.days(from, to) — the same ceil((to-from)/24h) count the price
@@ -1218,7 +1390,7 @@ export const settlementPreview = async (req: Request, res: Response) => {
       ContractInspection.findOne({ booking: booking!._id, supplier: booking!.supplier, type: bookcarsTypes.InspectionType.Handover }).sort({ occurredAt: -1, createdAt: -1 }),
       ContractInspection.findOne({ booking: booking!._id, supplier: booking!.supplier, type: bookcarsTypes.InspectionType.Return }).sort({ occurredAt: -1, createdAt: -1 }),
       AgencyReturnSettings.findOne({ supplier: booking!.supplier }),
-      Car.findById(booking!.car).select('tankCapacityLitres'),
+      Car.findById(booking!.car).select('tankCapacityLitres mileage'),
     ])
     const tankCapacityLitres = typeof car?.tankCapacityLitres === 'number' ? car.tankCapacityLitres : null
     const rates = {
@@ -1237,6 +1409,15 @@ export const settlementPreview = async (req: Request, res: Response) => {
     const lines: bookcarsTypes.SettlementPreviewLine[] = []
     const unavailable: bookcarsTypes.SettlementPreviewOmission[] = []
     const omit = (kind: string, reason: string) => unavailable.push({ kind, reason })
+    // R13-LIFE-01 (D3) — the car's own mileage governs the extra-km
+    // allowance: -1 is unlimited (what the storefront advertises), a
+    // per-car number is a daily allowance that wins over the agency
+    // rate in both directions; only a car with no per-car value falls
+    // back to the agency's includedKmPerDay. `rates` below keeps
+    // reporting the agency's configured rate; the allowance actually
+    // applied is in the extra-km line's inputs.
+    const carMileage = typeof car?.mileage === 'number' ? car.mileage : null
+    const effectiveIncludedKmPerDay = carMileage === -1 ? null : carMileage ?? rates.includedKmPerDay
 
     // extra km
     if (!handover || !returnInsp) {
@@ -1244,7 +1425,7 @@ export const settlementPreview = async (req: Request, res: Response) => {
       omit('fuel', !handover ? 'missingHandoverInspection' : 'missingReturnInspection')
       omit('wash', !returnInsp ? 'missingReturnInspection' : 'missingReturnInspection')
     } else {
-      if (rates.includedKmPerDay === null) {
+      if (effectiveIncludedKmPerDay === null) {
         omit('extraKm', 'unlimitedIncludedKm')
       } else if (rates.extraKmPrice === null) {
         omit('extraKm', 'missingExtraKmPrice')
@@ -1252,7 +1433,7 @@ export const settlementPreview = async (req: Request, res: Response) => {
         omit('extraKm', 'missingOdometer')
       } else {
         const drivenKm = returnInsp.odometer - handover.odometer
-        const allowanceKm = rates.includedKmPerDay * rentalDays
+        const allowanceKm = effectiveIncludedKmPerDay * rentalDays
         const excessKm = drivenKm - allowanceKm
         if (drivenKm < 0) {
           omit('extraKm', 'invalidOdometer')
@@ -1262,7 +1443,7 @@ export const settlementPreview = async (req: Request, res: Response) => {
           lines.push({
             kind: bookcarsTypes.ContractChargeType.ExtraKm,
             amount: roundMoney(excessKm * rates.extraKmPrice),
-            inputs: { handoverOdometer: handover.odometer, returnOdometer: returnInsp.odometer, drivenKm, includedKmPerDay: rates.includedKmPerDay, rentalDays, allowanceKm, excessKm, extraKmPrice: rates.extraKmPrice },
+            inputs: { handoverOdometer: handover.odometer, returnOdometer: returnInsp.odometer, drivenKm, includedKmPerDay: effectiveIncludedKmPerDay, rentalDays, allowanceKm, excessKm, extraKmPrice: rates.extraKmPrice, ...(typeof carMileage === 'number' ? { carMileage } : {}) },
           })
         }
       }
@@ -1380,7 +1561,7 @@ export const settlementPreview = async (req: Request, res: Response) => {
     }
     res.json(preview)
   } catch (err) {
-    logger.error('[contractOperations.settlementPreview]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[contractOperations.settlementPreview]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1458,6 +1639,17 @@ const postDepositSettlement = async (
   if (toMinor(keptAmount) !== toMinor(approvedTotal)) {
     throw new Error(`DEPOSIT_SETTLEMENT_KEPT_MISMATCH: The settlement kept amount (${keptAmount} ${currency}) does not match the approved unsettled charges (${approvedTotal} ${currency}). Decide or settle the charges first.`)
   }
+  // Wave D B23 — staff may already have settled part/all of these
+  // charges with manual Charge credits (the payment-dialog path).
+  // Posting a second credit per charge here double-settled (or hit
+  // the Charge cap and bricked completion). Existing posted Charge
+  // net is allocated oldest-first below; only the uncovered
+  // remainder posts. Excess credits are a books error, named.
+  const existingChargeNet = await getRecordedPurposeTotal(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge, session)
+  if (toMinor(existingChargeNet) > toMinor(approvedTotal) && unsettledCharges.length > 0) {
+    throw new Error(`DEPOSIT_SETTLEMENT_CHARGE_CREDIT_EXCESS: Posted charge credits (${existingChargeNet} ${currency}) exceed the approved unsettled charges (${approvedTotal} ${currency}). Reverse the excess charge credit first.`)
+  }
+  let existingChargeRemainingMinor = Math.max(0, toMinor(existingChargeNet))
 
   // Plan the return leg before posting anything: which payments are
   // reversed whole, which one carries a partial remainder, and which
@@ -1486,9 +1678,9 @@ const postDepositSettlement = async (
     throw new Error(`DEPOSIT_SETTLEMENT_RETURN_SHORTFALL: The returned amount (${returnedAmount} ${currency}) exceeds the posted deposits that can be returned.`)
   }
   const partialLeg = legs.find((leg) => !leg.whole)
-  if (partialLeg && (partialLeg.payment.source === bookcarsTypes.RentalPaymentSource.Stripe || partialLeg.payment.source === bookcarsTypes.RentalPaymentSource.PayPal)) {
-    throw new Error('DEPOSIT_SETTLEMENT_PARTIAL_CARD: Part of a card deposit cannot be returned here — a provider refund covers the whole payment. Return the full payment or settle the remainder another way.')
-  }
+  // R13-PAY-01 — a partial card leg no longer bricks completion: it
+  // reverses through the provider in the posting loop below (the
+  // DEPOSIT_SETTLEMENT_PARTIAL_CARD throw stood here).
   // A cash return needs an open Cash session to hand the money back
   // through, a wire return an open Bank session (design §5.3 refusal
   // case — the same rule as the cancel refund).
@@ -1514,9 +1706,11 @@ const postDepositSettlement = async (
   const now = new Date()
   const bookingId = booking._id.toString()
   // Whole reversals first (the provider refund, where one applies, is
-  // part of the reversal), then the partial remainder debit: the debit
-  // validates against the recorded deposit total, which the reversals
-  // have just lowered — posting in this order always fits.
+  // part of the reversal), then the partial remainder: a provider
+  // reversal for a card leg (R13-PAY-01), the manual debit for a
+  // cash/wire leg. The debit validates against the recorded deposit
+  // total, which the reversals have just lowered — posting in this
+  // order always fits.
   for (const leg of legs) {
     if (leg.whole) {
       const reversal = await reverseRentalPayment({
@@ -1531,23 +1725,44 @@ const postDepositSettlement = async (
     }
   }
   if (partialLeg) {
-    const debit = await postRentalPayment({
-      bookingId: booking._id,
-      supplierId: booking.supplier,
-      date: now,
-      amount: partialLeg.amount,
-      currency,
-      method: partialLeg.payment.method,
-      purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
-      direction: bookcarsTypes.RentalPaymentDirection.Debit,
-      source: bookcarsTypes.RentalPaymentSource.Manual,
-      status: bookcarsTypes.RentalPaymentStatus.Posted,
-      idempotencyKey: `deposit-settlement-return-partial-${bookingId}-${partialLeg.payment._id.toString()}`,
-      actorId: actor,
-      note: `deposit-return-partial:${partialLeg.payment._id.toString()}`,
-      session,
-    })
-    returnedPaymentIds.push(debit._id.toString())
+    // R13-PAY-01 — a partial card leg reverses through the provider
+    // (ledger R11-N01 semantics: the original leg's amount shrinks by
+    // the refunded part, the remainder stays Posted, the reversal row
+    // carries reversedFrom + prorated settledAmount). The cancel flow
+    // already does exactly this for the D2 straddle
+    // (bookingController.ts:4438-4450). A provider refusal throws
+    // LedgerError REFUND_FAILED, which complete() maps to 409.
+    if (partialLeg.payment.source === bookcarsTypes.RentalPaymentSource.Stripe
+      || partialLeg.payment.source === bookcarsTypes.RentalPaymentSource.PayPal) {
+      const reversal = await reverseRentalPayment({
+        paymentId: partialLeg.payment._id,
+        actorId: actor,
+        amount: partialLeg.amount,
+        idempotencyKey: `deposit-settlement-return-partial-${bookingId}-${partialLeg.payment._id.toString()}`,
+        date: now,
+        note: `deposit-return-partial:${partialLeg.payment._id.toString()}`,
+        session,
+      })
+      returnedPaymentIds.push(reversal._id.toString())
+    } else {
+      const debit = await postRentalPayment({
+        bookingId: booking._id,
+        supplierId: booking.supplier,
+        date: now,
+        amount: partialLeg.amount,
+        currency,
+        method: partialLeg.payment.method,
+        purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+        direction: bookcarsTypes.RentalPaymentDirection.Debit,
+        source: bookcarsTypes.RentalPaymentSource.Manual,
+        status: bookcarsTypes.RentalPaymentStatus.Posted,
+        idempotencyKey: `deposit-settlement-return-partial-${bookingId}-${partialLeg.payment._id.toString()}`,
+        actorId: actor,
+        note: `deposit-return-partial:${partialLeg.payment._id.toString()}`,
+        session,
+      })
+      returnedPaymentIds.push(debit._id.toString())
+    }
   }
   // Kept leg: one Charge credit per approved unsettled charge, in the
   // method of the first posted deposit (the drawer the money sits in).
@@ -1555,11 +1770,24 @@ const postDepositSettlement = async (
   // functions return early for purpose Charge).
   const keptMethod = depositCredits[0]?.method || bookcarsTypes.RentalPaymentMethod.Cash
   for (const charge of unsettledCharges) {
+    const chargeMinor = toMinor(Number(charge.amount || 0))
+    const coveredMinor = Math.min(chargeMinor, existingChargeRemainingMinor)
+    existingChargeRemainingMinor -= coveredMinor
+    if (coveredMinor >= chargeMinor) {
+      // Already settled by a manual Charge credit: stamp only.
+      charge.settledAt = now
+      if (session) {
+        await charge.save({ session })
+      } else {
+        await charge.save()
+      }
+      continue
+    }
     const credit = await postRentalPayment({
       bookingId: booking._id,
       supplierId: booking.supplier,
       date: now,
-      amount: Number(charge.amount || 0),
+      amount: (chargeMinor - coveredMinor) / (10 ** exponent),
       currency,
       method: keptMethod,
       purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
@@ -1654,7 +1882,7 @@ export const complete = async (req: Request, res: Response) => {
       ContractInspection.findOne({ booking: booking!._id, supplier: booking!.supplier, type: bookcarsTypes.InspectionType.Handover }).sort({ occurredAt: -1, createdAt: -1 }),
       ContractInspection.findOne({ booking: booking!._id, supplier: booking!.supplier, type: bookcarsTypes.InspectionType.Return }).sort({ occurredAt: -1, createdAt: -1 }),
       AgencyReturnSettings.findOne({ supplier: booking!.supplier }),
-      Car.findById(booking!.car).select('tankCapacityLitres'),
+      Car.findById(booking!.car).select('tankCapacityLitres mileage'),
     ])
     // Next pass - the return odometer is required to complete, always:
     // the reading is the arrival record (it keeps the maintenance chain
@@ -1725,6 +1953,39 @@ export const complete = async (req: Request, res: Response) => {
         note: note || undefined,
       }
     }
+    // R13-LIFE-07 — explicit deposit disposition: when the deposit
+    // was collected and no settlement is supplied, the operator may
+    // still complete — but only by recording what happened to the
+    // deposit: returned outside the system (money moved in the
+    // provider dashboard / cash, outside the ledger) or waived (the
+    // agency keeps the posted deposit, with a recorded reason). The
+    // disposition is recorded next to the settlement, never silently
+    // defaulted. It cannot ride with a settlement (one terminal
+    // record or the other), and it does not satisfy the
+    // never-collected case below (nothing was collected to dispose).
+    const rawDisposition = (req.body as Record<string, unknown> | undefined)?.depositDisposition
+    let dispositionInput: { kind: 'returned-outside-system' | 'waived', reason: string, amount?: number } | undefined
+    if (rawDisposition !== undefined && rawDisposition !== null) {
+      if (typeof rawDisposition !== 'object' || Array.isArray(rawDisposition)) {
+        res.status(400).send('Invalid deposit disposition')
+        return
+      }
+      const dd = rawDisposition as Record<string, unknown>
+      const kind = dd.kind
+      const dispositionReason = typeof dd.reason === 'string' ? dd.reason.trim() : ''
+      const dispositionAmount = dd.amount === undefined || dd.amount === null ? undefined : Number(dd.amount)
+      if ((kind !== 'returned-outside-system' && kind !== 'waived')
+        || dispositionReason.length < 3 || dispositionReason.length > 1000
+        || (dispositionAmount !== undefined && (!Number.isFinite(dispositionAmount) || dispositionAmount < 0))) {
+        res.status(400).send('Invalid deposit disposition: kind must be returned-outside-system or waived, with a reason of 3 to 1000 characters')
+        return
+      }
+      if (settlementInput) {
+        res.status(400).send('DEPOSIT_DISPOSITION_CONFLICT: A deposit settlement was supplied; a disposition is only for completing without a settlement.')
+        return
+      }
+      dispositionInput = { kind: kind as 'returned-outside-system' | 'waived', reason: dispositionReason, amount: dispositionAmount }
+    }
     // Wave 2 remainder — 2.2 (C3): the balance gate at completion.
     // No Q14 exception here — rent is due at return. The kept leg of
     // a deposit settlement settles approved unsettled charges, so it
@@ -1742,6 +2003,223 @@ export const complete = async (req: Request, res: Response) => {
       res.status(409).send(`DEPOSIT_NOT_COLLECTED: Deposit was never collected and no deposit settlement was supplied. Deposit due: ${receivableBefore.refundableDeposit} ${currency}; collected: ${receivableBefore.depositPayments} ${currency}.`)
       return
     }
+    // R13-LIFE-07 — a collected deposit with no settlement and no
+    // disposition blocks completion: the deposit would otherwise
+    // complete with no return/keep record anywhere. The disposition
+    // covers the posted deposit total (a supplied amount must equal
+    // it, the same kept+returned=held arithmetic the settlement
+    // enforces — a waived deposit keeps the whole posted total).
+    if (depositCollected && !settlementInput && !dispositionInput) {
+      res.status(409).send(`DEPOSIT_SETTLEMENT_REQUIRED: The deposit was collected (${receivableBefore.depositPayments} ${currency}) and no deposit settlement was supplied. Settle the deposit, or record an explicit disposition (depositDisposition: returned-outside-system or waived, with a reason of 3 to 1000 characters).`)
+      return
+    }
+    if (dispositionInput) {
+      const postedDepositTotal = Number(receivableBefore.depositPayments.toFixed(2))
+      if (dispositionInput.amount !== undefined && Number(dispositionInput.amount.toFixed(2)) !== postedDepositTotal) {
+        res.status(409).send(`DEPOSIT_DISPOSITION_AMOUNT_MISMATCH: The disposition amount (${dispositionInput.amount} ${currency}) does not match the posted deposit total (${postedDepositTotal} ${currency}). A disposition covers the whole posted deposit.`)
+        return
+      }
+      dispositionInput.amount = postedDepositTotal
+    }
+    // R13-LIFE-11 - the settlement preview's late-fee line is only a
+    // proposal until a charge exists for it: a late return that
+    // completes with no late-fee charge leaks the fee silently. The fee
+    // is recomputed here with the preview's own formula (per-day
+    // preferred, else per-hour, from the configured rates) and set
+    // against the Approved Fee charges already created (less any
+    // one-way fee line the preview also proposes as Fee, when the
+    // one-way fee was not already charged at checkout). A shortfall
+    // blocks completion unless the operator confirms it explicitly
+    // (confirmUnchargedLateFee: true) - the confirmation step, not a
+    // silent default. Pending charges already block completion above,
+    // so only Approved charges count as created.
+    // NEW-P2-04 - extra-km / fuel / wash preview lines ARE gated now,
+    // the same way: each proposed line is recomputed below with the
+    // preview's own formulas and set against the Approved charges of
+    // its kind; a shortfall blocks completion unless the operator
+    // confirms it explicitly (confirmUnchargedExtras: true). The C9
+    // gates above already enforce the readings these lines need.
+    const lateFeePerDay = returnSettings?.lateFeePerDay ?? null
+    const lateFeePerHour = returnSettings?.lateFeePerHour ?? null
+    const lateFeeMinor = (() => {
+      if (!returnInsp?.occurredAt || new Date(returnInsp.occurredAt).getTime() <= new Date(booking!.to).getTime()) {
+        return 0
+      }
+      const lateHours = bookcarsHelper.hours(booking!.to, returnInsp.occurredAt)
+      if (lateFeePerDay !== null && lateFeePerDay > 0) {
+        return toMinorUnits(Math.ceil(lateHours / 24) * lateFeePerDay, currency)
+      }
+      if (lateFeePerHour !== null && lateFeePerHour > 0) {
+        return toMinorUnits(Math.ceil(lateHours) * lateFeePerHour, currency)
+      }
+      return 0
+    })()
+    let unchargedLateFeeMinor = 0
+    if (lateFeeMinor > 0) {
+      const approvedFeeRows = await ContractCharge.aggregate<{ total: number }>([
+        { $match: { booking: new mongoose.Types.ObjectId(booking!._id), status: bookcarsTypes.ApprovalDecision.Approved, type: bookcarsTypes.ContractChargeType.Fee, currency } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ])
+      const approvedFeeMinor = toMinorUnits(Number(approvedFeeRows[0]?.total || 0), currency)
+      const pickupId = booking!.pickupLocation?.toString()
+      const dropOffId = booking!.dropOffLocation?.toString()
+      const oneWayFeeRate = returnSettings?.oneWayFee ?? null
+      const oneWayLineMinor = Number(booking!.oneWayFee || 0) > 0
+        ? 0
+        : (!!pickupId && !!dropOffId && pickupId !== dropOffId && oneWayFeeRate !== null && oneWayFeeRate > 0
+          ? toMinorUnits(oneWayFeeRate, currency) : 0)
+      unchargedLateFeeMinor = Math.max(0, lateFeeMinor - Math.max(0, approvedFeeMinor - oneWayLineMinor))
+      if (unchargedLateFeeMinor > 0 && (req.body as Record<string, unknown> | undefined)?.confirmUnchargedLateFee !== true) {
+        const lateFeeMajor = lateFeeMinor / (10 ** currencyExponent(currency))
+        const unchargedMajor = unchargedLateFeeMinor / (10 ** currencyExponent(currency))
+        res.status(409).send(`LATE_FEE_UNCHARGED: This return is late and the settlement preview proposes a late fee of ${lateFeeMajor} ${currency} (${unchargedMajor} ${currency} not covered by a charge). Create the late-fee charge first, or confirm completing without it (confirmUnchargedLateFee: true).`)
+        return
+      }
+    }
+    // NEW-P2-04 - the settlement preview's extra-km / fuel / wash
+    // lines are proposals until a charge exists for each: a return that
+    // completes with no extra-km charge leaks the fee silently (a
+    // limited car driven far over allowance, a tank returned low, an
+    // unwashed car). Each line is recomputed here with the preview's
+    // own formulas (LIFE-01: the car's own mileage governs the extra-km
+    // allowance, -1 = unlimited; rentalDays is the preview's count)
+    // and set against the Approved charges already created of its kind.
+    // A shortfall blocks completion unless the operator confirms it
+    // explicitly (confirmUnchargedExtras: true) - the confirmation step,
+    // not a silent default. The confirmed amounts are recorded on the
+    // booking as unchargedExtrasAcknowledgement (mirror of the late-fee
+    // acknowledgement below).
+    const extraKmPrice = returnSettings?.extraKmPrice ?? null
+    const fuelPricePerLitre = returnSettings?.fuelPricePerLitre ?? null
+    const washFeeRate = returnSettings?.washFee ?? null
+    const tankCapacityLitres = typeof carForComplete?.tankCapacityLitres === 'number' ? carForComplete.tankCapacityLitres : null
+    const carMileage = typeof carForComplete?.mileage === 'number' ? carForComplete.mileage : null
+    const effectiveIncludedKmPerDay = carMileage === -1 ? null : carMileage ?? returnSettings?.includedKmPerDay ?? null
+    const earlyReturnDays = booking!.earlyReturn?.actualDays
+    const extrasRentalDays = typeof earlyReturnDays === 'number' && Number.isFinite(earlyReturnDays)
+      ? Math.max(1, earlyReturnDays)
+      : Math.max(1, helper.daysOrZero(booking!.from, booking!.to))
+    const extrasRoundMoney = (value: number) => toMinorUnits(value, currency) / (10 ** currencyExponent(currency))
+    const proposedExtras: Array<{ key: 'extraKm' | 'fuel' | 'wash', label: string, chargeType: bookcarsTypes.ContractChargeType, amountMinor: number }> = []
+    // R15-A2 — a missing handover baseline makes priced extras
+    // unpriceable, not free: extra-km/fuel with no handover reading
+    // gate exactly like an uncharged proposed line. Wash needs no
+    // baseline, so it is proposed from the return inspection alone.
+    const unpriceableExtras: string[] = []
+    if (returnInsp) {
+      if (effectiveIncludedKmPerDay !== null && extraKmPrice !== null && extraKmPrice > 0) {
+        if (handoverInsp?.odometer === undefined || handoverInsp?.odometer === null) {
+          unpriceableExtras.push('extra-km')
+        } else if (returnInsp.odometer !== undefined && returnInsp.odometer !== null) {
+          const drivenKm = returnInsp.odometer - handoverInsp.odometer
+          const excessKm = drivenKm - effectiveIncludedKmPerDay * extrasRentalDays
+          if (drivenKm >= 0 && excessKm > 0) {
+            proposedExtras.push({ key: 'extraKm', label: 'extra-km', chargeType: bookcarsTypes.ContractChargeType.ExtraKm, amountMinor: toMinorUnits(extrasRoundMoney(excessKm * extraKmPrice), currency) })
+          }
+        }
+      }
+      if (tankCapacityLitres !== null && fuelPricePerLitre !== null && fuelPricePerLitre > 0) {
+        if (handoverInsp?.fuelLevel === undefined || handoverInsp?.fuelLevel === null) {
+          unpriceableExtras.push('fuel')
+        } else if (returnInsp.fuelLevel !== undefined && returnInsp.fuelLevel !== null) {
+          const shortfallPercent = handoverInsp.fuelLevel - returnInsp.fuelLevel
+          if (shortfallPercent > 0) {
+            const litres = (shortfallPercent / 100) * tankCapacityLitres
+            proposedExtras.push({ key: 'fuel', label: 'fuel', chargeType: bookcarsTypes.ContractChargeType.Fuel, amountMinor: toMinorUnits(extrasRoundMoney(litres * fuelPricePerLitre), currency) })
+          }
+        }
+      }
+      const washedAtReturn = returnInsp.checklist?.washed
+      if (washedAtReturn === false && washFeeRate !== null && washFeeRate > 0) {
+        proposedExtras.push({ key: 'wash', label: 'wash', chargeType: bookcarsTypes.ContractChargeType.Wash, amountMinor: toMinorUnits(extrasRoundMoney(washFeeRate), currency) })
+      }
+    }
+    if (unpriceableExtras.length > 0 && (req.body as Record<string, unknown> | undefined)?.confirmUnchargedExtras !== true) {
+      res.status(409).send(`EXTRA_CHARGES_UNCHARGED: The handover inspection readings needed to price ${unpriceableExtras.join(', ')} are missing, so those extras cannot be priced. Record the handover readings first, or confirm completing without them (confirmUnchargedExtras: true).`)
+      return
+    }
+    const unchargedExtrasMinor: { extraKm: number, fuel: number, wash: number } = { extraKm: 0, fuel: 0, wash: 0 }
+    if (proposedExtras.length > 0) {
+      const approvedExtraRows = await ContractCharge.aggregate<{ _id: string, total: number }>([
+        { $match: { booking: new mongoose.Types.ObjectId(booking!._id), status: bookcarsTypes.ApprovalDecision.Approved, type: { $in: [bookcarsTypes.ContractChargeType.ExtraKm, bookcarsTypes.ContractChargeType.Fuel, bookcarsTypes.ContractChargeType.Wash] }, currency } },
+        { $group: { _id: '$type', total: { $sum: '$amount' } } },
+      ])
+      const approvedExtraMinorByType = new Map<string, number>()
+      for (const row of approvedExtraRows) {
+        approvedExtraMinorByType.set(row._id, toMinorUnits(Number(row.total || 0), currency))
+      }
+      for (const line of proposedExtras) {
+        const approvedMinor = approvedExtraMinorByType.get(line.chargeType) || 0
+        unchargedExtrasMinor[line.key] = Math.max(0, line.amountMinor - approvedMinor)
+      }
+      const unchargedExtraLines = proposedExtras.filter((line) => unchargedExtrasMinor[line.key] > 0)
+      if (unchargedExtraLines.length > 0 && (req.body as Record<string, unknown> | undefined)?.confirmUnchargedExtras !== true) {
+        const detail = unchargedExtraLines.map((line) => `${line.label} ${unchargedExtrasMinor[line.key] / (10 ** currencyExponent(currency))} ${currency}`).join(', ')
+        res.status(409).send(`EXTRA_CHARGES_UNCHARGED: The settlement preview proposes ${detail} not covered by a charge. Create the charges first, or confirm completing without them (confirmUnchargedExtras: true).`)
+        return
+      }
+    }
+    // R13-LIFE-12 - an early return / shortening amendment leaves the
+    // customer overpaid (receivable.overpaidAmount): without a
+    // disposition the overpayment completes as a report figure only -
+    // never refunded, credited, or recorded as kept. A positive
+    // overpayment blocks completion until the operator records a
+    // disposition (overpaidDisposition: { action: refund | credit |
+    // keep, reason 3-1000 chars }). The disposition is recorded on the
+    // booking; the ledger is untouched here (exactly as the amend path
+    // notes). NEW-P2-03 - refund / credit are no longer record-only:
+    // they sit at refundStatus 'pending' and are chased by the
+    // pending-refunds list + daily reminder until the money is back
+    // with the customer (a Rent debit recorded for it, or
+    // mark-manual-refund-done); keep is final with its reason
+    // (refundStatus 'none').
+    let overpaidDispositionInput: { action: 'refund' | 'credit' | 'keep', reason: string, amount: number, refundStatus: 'none' | 'pending' } | undefined
+    if (receivableBefore.overpaidAmount > 0) {
+      const rawOverpaid = (req.body as Record<string, unknown> | undefined)?.overpaidDisposition
+      if (rawOverpaid === undefined || rawOverpaid === null) {
+        res.status(409).send(`OVERPAID_DISPOSITION_REQUIRED: This contract is overpaid by ${receivableBefore.overpaidAmount} ${currency} (early return / shortening amendment). Record a disposition to complete: overpaidDisposition { action: refund, credit or keep, reason: 3 to 1000 characters }.`)
+        return
+      }
+      if (typeof rawOverpaid !== 'object' || Array.isArray(rawOverpaid)) {
+        res.status(400).send('Invalid overpaid disposition: action must be refund, credit or keep, with a reason of 3 to 1000 characters')
+        return
+      }
+      const odBody = rawOverpaid as Record<string, unknown>
+      const overpaidAction = odBody.action
+      const overpaidReason = typeof odBody.reason === 'string' ? odBody.reason.trim() : ''
+      if ((overpaidAction !== 'refund' && overpaidAction !== 'credit' && overpaidAction !== 'keep')
+        || overpaidReason.length < 3 || overpaidReason.length > 1000) {
+        res.status(400).send('Invalid overpaid disposition: action must be refund, credit or keep, with a reason of 3 to 1000 characters')
+        return
+      }
+      overpaidDispositionInput = { action: overpaidAction, reason: overpaidReason, amount: receivableBefore.overpaidAmount, refundStatus: overpaidAction === 'keep' ? 'none' : 'pending' }
+      // Wave D B24 — keeping an overpayment at/above the threshold
+      // needs the same second person as refunding/closing it (mirror
+      // of the close-with-balance gate below). refund/credit stay
+      // pending-chased, so only keep is gated here.
+      if (overpaidAction === 'keep' && approvalRequiredFor(receivableBefore.overpaidAmount, currency)) {
+        const keepGate = await findLatestApproval(booking!.supplier, 'contract-overpaid-keep', booking!._id.toString())
+        const keepApproved = !!keepGate && keepGate.status === bookcarsTypes.ApprovalDecision.Approved && (keepGate.amount || 0) >= receivableBefore.overpaidAmount
+        if (!keepApproved) {
+          const insufficient = !!keepGate && keepGate.status === bookcarsTypes.ApprovalDecision.Approved
+          if (!keepGate || keepGate.status === bookcarsTypes.ApprovalDecision.Rejected || insufficient) {
+            await produceApprovalRequest({
+              supplier: booking!.supplier,
+              subjectType: 'contract-overpaid-keep',
+              subject: booking!._id.toString(),
+              amount: receivableBefore.overpaidAmount,
+              currency,
+              requestedBy: req.user?._id,
+              reason: `Keep overpayment of ${receivableBefore.overpaidAmount} ${currency} on contract ${booking!.reference || booking!._id.toString()} (reason: ${overpaidReason})`,
+            })
+          }
+          res.status(409).send(keepGate?.status === bookcarsTypes.ApprovalDecision.Rejected
+            ? `OVERPAID_KEEP_APPROVAL_REJECTED: Keeping an overpayment of ${receivableBefore.overpaidAmount} ${currency} was rejected in approvals. Refund or credit it instead, or ask for a new approval.`
+            : `OVERPAID_KEEP_APPROVAL_REQUIRED: Keeping an overpayment of ${receivableBefore.overpaidAmount} ${currency} needs approval by the agency manager/owner first; an approval request has been opened.`)
+          return
+        }
+      }
+    }
     const keptMinor = settlementInput ? toMinorUnits(settlementInput.keptAmount, currency) : 0
     const effectiveOutstandingMinor = Math.max(0, toMinorUnits(receivableBefore.outstandingBalance, currency) - keptMinor)
     if (effectiveOutstandingMinor > 0) {
@@ -1752,10 +2230,55 @@ export const complete = async (req: Request, res: Response) => {
         res.status(409).send(`BALANCE_OUTSTANDING: Outstanding balance: ${effectiveOutstandingMinor / (10 ** currencyExponent(currency))} ${currency}. Record the payment first, or close with a reason (closeWithBalanceReason, 1–1000 chars).`)
         return
       }
+      // R13-LIFE-06 — closing a balance at/above the approvals
+      // threshold needs the same second person as refunding it: any
+      // 1–1000-char reason used to close any balance at any amount.
+      // Mirror of the cancel gate (booking-cancel): an Approved gate
+      // for less than the balance opens a top-up request and refuses
+      // 409; below the threshold the existing reason behaviour is
+      // unchanged. The gate id is recorded on closeWithBalance.
+      const outstandingMajor = effectiveOutstandingMinor / (10 ** currencyExponent(currency))
+      let closeBalanceApprovalId: mongoose.Types.ObjectId | undefined
+      if (approvalRequiredFor(outstandingMajor, currency)) {
+        const gate = await findLatestApproval(booking!.supplier, 'contract-close-balance', booking!._id.toString())
+        const gateApproved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= outstandingMajor
+        if (!gateApproved) {
+          const insufficient = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved
+          if (!gate || gate.status === bookcarsTypes.ApprovalDecision.Rejected || insufficient) {
+            await produceApprovalRequest({
+              supplier: booking!.supplier,
+              subjectType: 'contract-close-balance',
+              subject: booking!._id.toString(),
+              amount: outstandingMajor,
+              currency,
+              requestedBy: req.user?._id,
+              reason: insufficient
+                ? `Close contract ${booking!.reference || booking!._id.toString()} with outstanding balance ${outstandingMajor} ${currency} (reason: ${reason}) — top-up: approved for ${gate.amount || 0} ${currency}, shortfall ${outstandingMajor - (gate.amount || 0)} ${currency}`
+                : `Close contract ${booking!.reference || booking!._id.toString()} with outstanding balance ${outstandingMajor} ${currency} (reason: ${reason})`,
+            })
+          }
+          if (gate?.status === bookcarsTypes.ApprovalDecision.Rejected) {
+            res.status(409).send(`CLOSE_BALANCE_APPROVAL_REJECTED: Closing with an outstanding balance of ${outstandingMajor} ${currency} was rejected in approvals. Record the payment first, or ask for a new approval.`)
+            return
+          }
+          if (gate?.status === bookcarsTypes.ApprovalDecision.Pending) {
+            res.status(409).send(`CLOSE_BALANCE_APPROVAL_PENDING: Closing with an outstanding balance of ${outstandingMajor} ${currency} needs approval by the agency manager/owner first; the approval request is still pending.`)
+            return
+          }
+          if (insufficient) {
+            res.status(409).send(`CLOSE_BALANCE_APPROVAL_REQUIRED: This contract was approved for closing with ${gate.amount || 0} ${currency} outstanding, but the balance is ${outstandingMajor} ${currency} — a top-up approval request for ${outstandingMajor} ${currency} has been opened.`)
+            return
+          }
+          res.status(409).send(`CLOSE_BALANCE_APPROVAL_REQUIRED: Closing with an outstanding balance of ${outstandingMajor} ${currency} needs approval by the agency manager/owner first; an approval request has been opened.`)
+          return
+        }
+        closeBalanceApprovalId = gate._id
+      }
       booking!.closeWithBalance = {
         reason,
         recordedBy: req.user?._id && mongoose.isValidObjectId(req.user._id) ? new mongoose.Types.ObjectId(req.user._id) : undefined,
         recordedAt: new Date(),
+        ...(closeBalanceApprovalId ? { approvalId: closeBalanceApprovalId } : {}),
       }
     }
     const completedAt = new Date()
@@ -1764,6 +2287,37 @@ export const complete = async (req: Request, res: Response) => {
     if (settlementInput) {
       booking!.depositSettlement = {
         ...settlementInput,
+        recordedBy: actor,
+        recordedAt: new Date(),
+      }
+    }
+    if (dispositionInput) {
+      booking!.depositDisposition = {
+        ...dispositionInput,
+        recordedBy: actor,
+        recordedAt: new Date(),
+      }
+    }
+    if (overpaidDispositionInput) {
+      booking!.overpaidDisposition = {
+        ...overpaidDispositionInput,
+        recordedBy: actor,
+        recordedAt: new Date(),
+      }
+    }
+    if (unchargedLateFeeMinor > 0) {
+      booking!.lateFeeAcknowledgement = {
+        amount: unchargedLateFeeMinor / (10 ** currencyExponent(currency)),
+        recordedBy: actor,
+        recordedAt: new Date(),
+      }
+    }
+    if (unchargedExtrasMinor.extraKm > 0 || unchargedExtrasMinor.fuel > 0 || unchargedExtrasMinor.wash > 0 || unpriceableExtras.length > 0) {
+      booking!.unchargedExtrasAcknowledgement = {
+        ...(unchargedExtrasMinor.extraKm > 0 ? { extraKm: unchargedExtrasMinor.extraKm / (10 ** currencyExponent(currency)) } : {}),
+        ...(unchargedExtrasMinor.fuel > 0 ? { fuel: unchargedExtrasMinor.fuel / (10 ** currencyExponent(currency)) } : {}),
+        ...(unchargedExtrasMinor.wash > 0 ? { wash: unchargedExtrasMinor.wash / (10 ** currencyExponent(currency)) } : {}),
+        ...(unpriceableExtras.length > 0 ? { missingBaseline: unpriceableExtras } : {}),
         recordedBy: actor,
         recordedAt: new Date(),
       }
@@ -1862,7 +2416,7 @@ export const complete = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
- logger.error('[contractOperations.complete]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[contractOperations.complete]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 

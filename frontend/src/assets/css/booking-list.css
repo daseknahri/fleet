@@ -172,3 +172,23 @@ div.bs-list div.bs-buttons button {
     margin-top: 15px;
   }
 }
+
+/* R19 customer visual pass — status pills aligned to the AA palette
+   already used by booking-status.css (text + tint, never colour alone). */
+div.bs-list div.booking-details { border-color: var(--ga-border); border-radius: 14px; padding: 16px; }
+div.bs-list div.booking-details div.booking-detail div.booking-detail-value { color: var(--ga-muted); font-size: 14px; }
+div.bs-list div.booking-details div.bs { height: auto; min-height: 28px; padding: 4px 10px; font-size: 13px; font-weight: 600; width: auto; }
+div.bs-list div.booking-details div.bs-void { background: #ecefee; color: #44524c; }
+div.bs-list div.booking-details div.bs-pending { background: #fdeeda; color: #8a4b00; }
+div.bs-list div.booking-details div.bs-deposit { background: #dcf2e4; color: #0e5c38; }
+div.bs-list div.booking-details div.bs-paid { background: #dcf2e4; color: #0e5c38; }
+div.bs-list div.booking-details div.bs-paidinfull { background: #0b6b4f; color: #fff; }
+div.bs-list div.booking-details div.bs-reserved { background: #e3edfb; color: #144f9e; }
+div.bs-list div.booking-details div.bs-cancelled { background: #fdecea; color: #a61c14; }
+div.bs-list div.booking-details div.booking-detail div.booking-detail-value div.car-supplier { width: auto; height: auto; }
+div.bs-list div.booking-details div.booking-detail div.booking-detail-value span.car-supplier-name { color: var(--ga-muted); font-size: 14px; white-space: normal; }
+div.bs-list div.bs-buttons { gap: 8px; }
+div.bs-list div.bs-buttons button { min-height: 48px; margin-bottom: 0; }
+div.bs-list .empty-list { border: 1px solid var(--ga-border); border-radius: 14px; background: #fff; padding: 24px 16px; color: var(--ga-muted); line-height: 1.5; }
+div.bs-list div.booking-details div.booking-detail div.booking-detail-value div.car-supplier { display: flex; align-items: center; gap: 8px; }
+div.bs-list div.booking-details div.booking-detail div.booking-detail-value div.car-supplier img { max-width: 60px; max-height: 30px; width: auto; height: auto; }

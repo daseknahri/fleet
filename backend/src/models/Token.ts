@@ -16,6 +16,16 @@ const tokenSchema = new Schema<env.Token>(
       required: [true, "can't be blank"],
       index: true,
     },
+    // R15 — purpose binding: a confirm-email token can no longer be
+    // replayed as a password-reset credential. `token` holds the
+    // SHA-256 hash of the emailed value for new rows; legacy rows
+    // (plaintext, no purpose) are accepted once and consumed — see
+    // utils/accountToken.ts.
+    purpose: {
+      type: String,
+      enum: ['confirm-email', 'activate', 'password-reset'],
+      index: true,
+    },
     expireAt: {
       //
       // Tokens are temporary and are deleted automatically after a certain period of time

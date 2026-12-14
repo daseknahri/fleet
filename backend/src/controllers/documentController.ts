@@ -9,7 +9,7 @@ import User from '../models/User'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import { canReadSupplierContract, canReadUserLicense } from '../utils/authorization'
-import { agencySupplierId, AgencyPermission, hasAgencyPermission, getAgencyContext } from '../utils/agencyAuthorization'
+import { AgencyPermission, hasAgencyPermission, getAgencyContext } from '../utils/agencyAuthorization'
 
 const isSafeFilename = (filename: string) => (
   !!filename
@@ -69,9 +69,14 @@ export const downloadContract = async (req: Request, res: Response) => {
     const hasBookingAtSupplier = caller.type === bookcarsTypes.UserType.User
       && !!(await Booking.exists({ supplier: supplier._id, driver: caller._id }))
 
-    const canReadStaffContract = caller.type === bookcarsTypes.UserType.Staff
-      && agencySupplierId(req) === supplier._id.toString()
-      && hasAgencyPermission(req.agency, AgencyPermission.ReadPrivateDocuments)
+    // QA 12 Dec — no agency middleware on document routes: resolve the
+    // staff membership explicitly (req.agency was always unset, so
+    // staff downloads always 403'd).
+    const staffContext = caller.type === bookcarsTypes.UserType.Staff
+      ? await getAgencyContext({ _id: String(caller._id), type: caller.type }, supplier._id.toString())
+      : null
+    const canReadStaffContract = !!staffContext
+      && hasAgencyPermission(staffContext, AgencyPermission.ReadPrivateDocuments)
 
     if (!canReadSupplierContract(caller, supplier._id, hasBookingAtSupplier) && !canReadStaffContract) {
       res.status(403).send('Forbidden')
@@ -131,10 +136,11 @@ export const downloadLicense = async (req: Request, res: Response) => {
       return
     }
 
-    const canReadStaffLicense = caller.type === bookcarsTypes.UserType.Staff
-      && !!user.supplier
-      && agencySupplierId(req) === user.supplier.toString()
-      && hasAgencyPermission(req.agency, AgencyPermission.ReadPrivateDocuments)
+    const staffContext = caller.type === bookcarsTypes.UserType.Staff && user.supplier
+      ? await getAgencyContext({ _id: String(caller._id), type: caller.type }, user.supplier.toString())
+      : null
+    const canReadStaffLicense = !!staffContext
+      && hasAgencyPermission(staffContext, AgencyPermission.ReadPrivateDocuments)
 
     if (!canReadUserLicense(caller, user._id, user.supplier) && !canReadStaffLicense) {
       res.status(403).send('Forbidden')
@@ -188,7 +194,7 @@ export const downloadMaintenanceReceipt = async (req: Request, res: Response) =>
       ? { supplierId: expense.supplier.toString(), role: bookcarsTypes.AgencyRole.Owner }
       : await getAgencyContext(req.user!, expense.supplier.toString())
     const canRead = caller.type === bookcarsTypes.UserType.Admin
-      || (!!context && agencySupplierId(req) === expense.supplier.toString() && hasAgencyPermission(context, AgencyPermission.ReadPrivateDocuments))
+      || (!!context && hasAgencyPermission(context, AgencyPermission.ReadPrivateDocuments))
     if (!canRead) {
  res.status(403).send('Forbidden'); return 
 }
@@ -241,10 +247,11 @@ export const downloadClientDocument = async (req: Request, res: Response) => {
       return
     }
 
-    const canReadStaffDocument = caller.type === bookcarsTypes.UserType.Staff
-      && !!client.supplier
-      && agencySupplierId(req) === client.supplier.toString()
-      && hasAgencyPermission(req.agency, AgencyPermission.ReadPrivateDocuments)
+    const staffContext = caller.type === bookcarsTypes.UserType.Staff && client.supplier
+      ? await getAgencyContext({ _id: String(caller._id), type: caller.type }, client.supplier.toString())
+      : null
+    const canReadStaffDocument = !!staffContext
+      && hasAgencyPermission(staffContext, AgencyPermission.ReadPrivateDocuments)
 
     const canRead = caller.type === bookcarsTypes.UserType.Admin
       || caller._id.toString() === client._id.toString()
@@ -314,10 +321,11 @@ export const downloadCarDocument = async (req: Request, res: Response) => {
       return
     }
 
-    const canReadStaffDocument = caller.type === bookcarsTypes.UserType.Staff
-      && !!car.supplier
-      && agencySupplierId(req) === car.supplier.toString()
-      && hasAgencyPermission(req.agency, AgencyPermission.ReadPrivateDocuments)
+    const staffContext = caller.type === bookcarsTypes.UserType.Staff && car.supplier
+      ? await getAgencyContext({ _id: String(caller._id), type: caller.type }, car.supplier.toString())
+      : null
+    const canReadStaffDocument = !!staffContext
+      && hasAgencyPermission(staffContext, AgencyPermission.ReadPrivateDocuments)
 
     const canRead = caller.type === bookcarsTypes.UserType.Admin
       || (caller.type === bookcarsTypes.UserType.Supplier && car.supplier?.toString() === caller._id.toString())

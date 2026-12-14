@@ -13,8 +13,9 @@
  *    re-prices from the snapshot basis and is NOT a discretionary
  *    discount, so it is not a trigger.
  * 2. Threshold - 10,000 MAD. Approval is required at or above it.
- *    Amounts are compared in the record's own currency; the deployment
- *    currency is MAD.
+ *    Amounts are compared in MAD: the gate converts the record's own
+ *    currency at its stored rate (see toMad below); a non-MAD amount
+ *    with no usable rate fails closed (requires approval).
  * 3. Approver - the agency manager / owner, never the requester. That
  *    is the DecideInvoices permission: Owner holds every permission
  *    and Manager holds DecideInvoices; Accountant and CounterAgent do
@@ -43,10 +44,36 @@ export const APPROVAL_SUBJECT_TRIGGERS: Record<ApprovalSubjectType, string> = {
   booking: 'price-override',
 }
 
+/**
+ * R13-ADM-01 — convert an amount to MAD for the threshold comparison.
+ * fxRate is the record's stored rate in the repo-wide convention
+ * (foreign units per 1 MAD: MAD * fxRate = foreign, see the checkout
+ * pricing in bookingController.ts), so foreign -> MAD divides.
+ * MAD/undefined -> the amount unchanged. A non-MAD amount with no
+ * usable rate fails CLOSED: it converts to +Infinity, so the gate
+ * always requires approval instead of silently comparing foreign
+ * units against a MAD threshold.
+ */
+export const toMad = (amount: number, currency?: string, fxRate?: number): number => {
+  const code = typeof currency === 'string' ? currency.trim().toUpperCase() : ''
+  if (!code || code === APPROVAL_CURRENCY) {
+    return amount
+  }
+  if (typeof fxRate === 'number' && Number.isFinite(fxRate) && fxRate > 0) {
+    return amount / fxRate
+  }
+  return Number.POSITIVE_INFINITY
+}
+
 /** True when an amount needs approval: at or above 10,000 MAD. */
-export const approvalRequiredFor = (amount: number) => (
-  Number.isFinite(amount) && amount >= APPROVAL_THRESHOLD_MAD
-)
+export const approvalRequiredFor = (amount: number, currency?: string, fxRate?: number) => {
+  const mad = toMad(amount, currency, fxRate)
+  // +Infinity is the fail-closed conversion above (non-MAD, no rate):
+  // it always needs approval. NaN keeps the old behaviour (no gate).
+  return mad === Number.POSITIVE_INFINITY
+    ? true
+    : Number.isFinite(mad) && mad >= APPROVAL_THRESHOLD_MAD
+}
 
 /** True when the decider is the same person who requested approval. */
 export const isSelfApproval = (requestedBy: unknown, deciderId: unknown) => (

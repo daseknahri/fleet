@@ -1,5 +1,5 @@
 import { Request } from 'express'
-import axios from 'axios'
+import { http } from './httpClient'
 import * as jose from 'jose'
 import bcrypt from 'bcrypt'
 import { OAuth2Client } from 'google-auth-library'
@@ -22,6 +22,14 @@ export type SessionData = {
 }
 
 /**
+ * R13-SEC-07 — stay-connected sessions are capped at 30 days: a stolen
+ * token must not stay valid indefinitely (previously a stay-connected
+ * JWT carried no exp at all and its cookie ran 400 days). H-007
+ * revocation (sign-out / password change) still applies on top.
+ */
+export const STAY_CONNECTED_JWT_EXPIRE_SECONDS = 30 * 24 * 60 * 60
+
+/**
  * Sign and return the JWT.
  *
  * @async
@@ -34,7 +42,9 @@ export const encryptJWT = async (payload: SessionData, stayConnected?: boolean) 
     .setProtectedHeader({ alg: jwtAlg })
     .setIssuedAt()
 
-  if (!stayConnected) {
+  if (stayConnected) {
+    jwt.setExpirationTime(`${STAY_CONNECTED_JWT_EXPIRE_SECONDS} seconds`)
+  } else {
     jwt.setExpirationTime(`${env.JWT_EXPIRE_AT} seconds`)
   }
 
@@ -198,8 +208,12 @@ export async function verifyGoogleToken(token: string, email: string): Promise<b
   }
 
   const emailMatches = payload.email?.toLowerCase() === email.toLowerCase()
+  // Wave D (auth P3-4) — account linking by email rests on the
+  // provider having verified that email; Google sends email_verified
+  // as boolean (occasionally stringified, like Apple above).
+  const isVerified = payload.email_verified === true || (payload.email_verified as unknown) === 'true'
 
-  return emailMatches
+  return emailMatches && isVerified
 }
 
 /**
@@ -209,7 +223,7 @@ export async function verifyFacebookToken(token: string, email: string): Promise
   // Use the Graph API (Standard Opaque Token)
   const appToken = `${env.FACEBOOK_APP_ID}|${env.FACEBOOK_APP_SECRET}`
 
-  const debugRes = await axios.get('https://graph.facebook.com/debug_token', {
+  const debugRes = await http.get('https://graph.facebook.com/debug_token', {
     params: {
       input_token: token,
       access_token: appToken
@@ -220,7 +234,7 @@ export async function verifyFacebookToken(token: string, email: string): Promise
     return false
   }
 
-  const userRes = await axios.get('https://graph.facebook.com/me', {
+  const userRes = await http.get('https://graph.facebook.com/me', {
     params: { fields: 'email', access_token: token }
   })
 

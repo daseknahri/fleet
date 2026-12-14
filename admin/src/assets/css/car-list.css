@@ -341,3 +341,121 @@ section.car-list article div.action {
     padding: 0;
   }
 }
+
+/* R17 — fluid fleet cards (was fixed 800px article + 510px info). */
+section.car-list {
+  align-items: stretch;
+  width: 100%;
+  gap: 12px;
+  padding-top: 0;
+}
+
+section.car-list .empty-list {
+  width: 100%;
+  padding: 28px 18px;
+  border-radius: var(--ga-radius);
+  color: var(--ga-muted);
+}
+
+section.car-list div.fleet-status-counts {
+  justify-content: flex-start;
+  gap: 8px;
+  margin-bottom: 0;
+}
+
+section.car-list div.fleet-status-counts span {
+  padding: 6px 12px;
+  border: 1px solid var(--ga-border);
+  border-radius: 999px;
+  background: var(--ga-surface);
+  color: var(--ga-ink-2);
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+section.car-list article {
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+  margin-bottom: 0;
+  padding: 16px;
+  gap: 16px;
+  border: 1px solid var(--ga-border);
+  border-radius: var(--ga-radius);
+  background: var(--ga-surface);
+  box-shadow: var(--ga-shadow);
+  color: var(--ga-ink-2);
+  font-size: .92rem;
+}
+
+section.car-list article div.car {
+  flex: 0 1 260px;
+  width: auto;
+  min-width: 0;
+  padding: 0;
+}
+
+section.car-list article div.car .car-img {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  margin: 0;
+  border-radius: var(--ga-radius-s);
+  background: var(--ga-surface-muted);
+}
+
+section.car-list article div.car-info {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+section.car-list article div.car-info div.car-info-header div.name {
+  padding: 0;
+  font-size: 1.08rem;
+  font-weight: 750;
+  color: var(--ga-ink);
+}
+
+section.car-list article div.price {
+  color: var(--ga-ink);
+  font-size: 1.25rem;
+  font-weight: 800;
+  text-align: end;
+}
+
+section.car-list article div.license-plate {
+  padding: 0;
+  color: var(--ga-muted);
+  font-weight: 650;
+}
+
+section.car-list article div.car-info ul.car-info-list {
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+section.car-list article div.car-info ul.car-info-list li {
+  margin: 0 !important;
+  padding: 6px 10px !important;
+  border-radius: 999px !important;
+  background: var(--ga-surface-muted);
+  box-shadow: none !important;
+  font-size: .85rem;
+  font-weight: 600;
+}
+
+@media only screen and (width <=700px) {
+  section.car-list article {
+    flex-direction: column;
+  }
+
+  section.car-list article div.car {
+    flex: none;
+    width: 100%;
+  }
+
+  section.car-list article div.car .car-img {
+    aspect-ratio: 16 / 9;
+  }
+}

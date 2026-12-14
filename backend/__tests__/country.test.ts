@@ -86,7 +86,7 @@ describe('POST /api/validate-country', () => {
       .post('/api/validate-country')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (no payload)
     res = await request(app)
@@ -173,7 +173,7 @@ describe('PUT /api/update-country/:id', () => {
     res = await request(app)
       .put(`/api/update-country/${COUNTRY_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -201,7 +201,7 @@ describe('GET /api/country/:id/:language', () => {
     res = await request(app)
       .get(`/api/country/${COUNTRY_ID}/zh`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -223,7 +223,7 @@ describe('GET /api/countries/:page/:size/:language', () => {
     res = await request(app)
       .get(`/api/countries/unknown/${testHelper.SIZE}/${language}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -297,7 +297,7 @@ describe('GET /api/countries-with-locations/:language/:imageRequired/:minLocatio
     await databaseHelper.close()
     res = await request(app)
       .get(`/api/countries-with-locations/${language}/false/1`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     const connRes = await databaseHelper.connect(env.DB_URI, false, false)
     expect(connRes).toBeTruthy()
   })
@@ -325,7 +325,7 @@ describe('GET /api/country-id/:name/:language', () => {
     res = await request(app)
       .get('/api/country-id/unknown/english')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -356,6 +356,45 @@ describe('DELETE /api/delete-country/:id', () => {
       .delete('/api/delete-country/0')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
+
+    await testHelper.signout(token)
+  })
+})
+
+//
+// R13-DATA-05 — deleteCountry refuses a country with locations
+// (409 COUNTRY_IN_USE with the count); a country with none deletes.
+//
+describe('R13-DATA-05 delete-country usage guard', () => {
+  it('should refuse a country with locations, then delete it once they are gone', async () => {
+    const token = await testHelper.signinAsAdmin()
+    const valueEn = new LocationValue({ language: 'en', value: 'R13 DATA-05 country en' })
+    await valueEn.save()
+    const valueFr = new LocationValue({ language: 'fr', value: 'R13 DATA-05 country fr' })
+    await valueFr.save()
+    const country = new Country({ values: [valueEn._id, valueFr._id] })
+    await country.save()
+    const locValue = new LocationValue({ language: 'en', value: 'R13 DATA-05 location' })
+    await locValue.save()
+    const location = new Location({ country: country._id, values: [locValue._id] })
+    await location.save()
+
+    // a location references the country -> 409, nothing deleted
+    let res = await request(app)
+      .delete(`/api/delete-country/${country._id}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('COUNTRY_IN_USE')
+    expect(await Country.findById(country._id)).not.toBeNull()
+
+    // no locations left -> 200
+    await location.deleteOne()
+    await locValue.deleteOne()
+    res = await request(app)
+      .delete(`/api/delete-country/${country._id}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(200)
+    expect(await Country.findById(country._id)).toBeNull()
 
     await testHelper.signout(token)
   })

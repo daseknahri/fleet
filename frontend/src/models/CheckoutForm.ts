@@ -26,9 +26,9 @@ const baseSchema = z.object({
         message: commonStrings.PHONE_NOT_VALID,
     }).optional(),
     birthDate: z.date().optional(),
-    tos: z.boolean().refine((val) => val, {
+    tos: z.boolean({ message: commonStrings.TOS_ERROR }).refine((val) => val === true, {
         message: commonStrings.TOS_ERROR,
-    }).optional(),
+    }),
 
     // Payment options
     payLater: z.boolean().default(false).optional(),
@@ -58,7 +58,7 @@ const baseSchema = z.object({
     additionalDriverBirthDate: z.date().optional(),
 })
 
-export const createSchema = (car?: bookcarsTypes.Car, requireDriver = false) => {
+const createBaseSchema = (car?: bookcarsTypes.Car, requireDriver = false) => {
     if (requireDriver) {
         // Guest checkout creates an account from the driver details, so they
         // are required and validated in-app instead of relying on native
@@ -106,3 +106,11 @@ export const createSchema = (car?: bookcarsTypes.Car, requireDriver = false) => 
 }
 
 export type FormFields = z.infer<ReturnType<typeof createSchema>>
+
+export const createSchema = (car?: bookcarsTypes.Car, requireDriver = false) => createBaseSchema(car, requireDriver).superRefine((data, ctx) => {
+    if (!data.additionalDriver) return
+    if (!data.additionalDriverFullName?.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverFullName'], message: commonStrings.REQUIRED_FIELD })
+    if (!data.additionalDriverEmail || !isEmail(data.additionalDriverEmail)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverEmail'], message: commonStrings.EMAIL_NOT_VALID })
+    if (!data.additionalDriverPhone || !isMobilePhone(data.additionalDriverPhone)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverPhone'], message: commonStrings.PHONE_NOT_VALID })
+    if (!data.additionalDriverBirthDate || (car && !validateBirthDate(car, data.additionalDriverBirthDate))) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverBirthDate'], message: car?.minimumAge ? helper.getBirthDateError(car.minimumAge) : commonStrings.REQUIRED_FIELD })
+})

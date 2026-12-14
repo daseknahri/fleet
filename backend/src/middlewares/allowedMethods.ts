@@ -5,7 +5,9 @@ import { NextFunction, Request, Response } from 'express'
  *
  * @type {string[]}
  */
-const ALLOWED_METHODS = ['OPTIONS', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+// R18 — HEAD is a safe read (Express serves it from GET handlers);
+// TRACE stays blocked.
+const ALLOWED_METHODS = ['OPTIONS', 'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']
 
 /**
  * Allowed methods middleware.

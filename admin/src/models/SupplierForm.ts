@@ -10,6 +10,11 @@ export const schema = z.object({
     bio: z.string().optional(),
     blacklisted: z.boolean().optional(),
     payLater: z.boolean().optional(),
+    // R16 P2-7 — mirror the backend normalisation: international
+    // (+212...) or Moroccan local (06...); stored canonical E.164.
+    whatsappNumber: z.string().max(32, { message: commonStrings.FIELD_NOT_VALID })
+        .refine((val) => !val.trim() || /^\+?[0-9][0-9 .()-]*$/.test(val.trim()), { message: commonStrings.FIELD_NOT_VALID })
+        .optional(),
     licenseRequired: z.boolean().optional(),
     minimumRentalDays: z.string().refine((val) => !val || /^\d+$/.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
     priceChangeRate: z.string().refine((val) => !val || /^-?\d+(\.\d+)?$/.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),

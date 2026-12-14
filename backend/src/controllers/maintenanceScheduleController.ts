@@ -10,11 +10,19 @@ import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import { resolveScheduleDue } from '../utils/maintenanceSchedule'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
+import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 
-const scope = (req: Request): Record<string, unknown> => req.user?.type === bookcarsTypes.UserType.Admin
-  ? {}
-  : { supplier: agencySupplierId(req) || '000000000000000000000000' }
+// R15 (P2-3) — an admin agency selector is honoured: with a
+// selector the scope is that agency only; without one (platform
+// route or single-resource call) admin scope stays platform-wide
+// and the resource access is audit-logged by the handler.
+const scope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
+  if (req.user?.type === bookcarsTypes.UserType.Admin) {
+    return selected ? { supplier: selected } : {}
+  }
+  return { supplier: selected || '000000000000000000000000' }
+}
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate())
 const dueStatus = (date: Date | undefined, completed?: boolean) => {
@@ -113,7 +121,7 @@ export const list = async (req: Request, res: Response) => {
     const presented = rows.map(present)
     res.json(validStatus ? presented.filter((row) => row.status === validStatus) : presented)
   } catch (err) {
- logger.error('[maintenanceSchedule.list]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.list]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -160,7 +168,7 @@ export const create = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color' }])
     res.status(201).json(present(row))
   } catch (err) {
- logger.error('[maintenanceSchedule.create]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.create]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -171,6 +179,7 @@ export const update = async (req: Request, res: Response) => {
 }
     const payload = normalize(req.body as bookcarsTypes.UpsertMaintenanceSchedulePayload)
     const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) })
+    if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:access')
     if (!row || !payload) {
  res.status(row ? 400 : 404).send(row ? 'Invalid maintenance schedule' : 'Not found'); return 
 }
@@ -209,7 +218,7 @@ export const update = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color' }])
     res.json(present(row))
   } catch (err) {
- logger.error('[maintenanceSchedule.update]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.update]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -260,6 +269,7 @@ export const completeService = async (req: Request, res: Response) => {
 }
 
     const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) })
+    if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:access')
     if (!row) {
  res.status(404).send('Not found'); return 
 }
@@ -339,7 +349,7 @@ export const completeService = async (req: Request, res: Response) => {
 }
     res.json({ schedule: present(result.schedule), nextSchedule: result.nextSchedule ? present(result.nextSchedule) : null })
   } catch (err) {
- logger.error('[maintenanceSchedule.completeService]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.completeService]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -361,6 +371,7 @@ export const remove = async (req: Request, res: Response) => {
       return
     }
     const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier')
+    if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:remove')
     if (!row) {
  res.sendStatus(404); return 
 }
@@ -374,6 +385,6 @@ export const remove = async (req: Request, res: Response) => {
     await MaintenanceSchedule.deleteOne({ _id: row._id })
     res.sendStatus(200)
   } catch (err) {
- logger.error('[maintenanceSchedule.remove]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.remove]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }

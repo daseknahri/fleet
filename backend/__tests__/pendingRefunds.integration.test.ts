@@ -66,6 +66,12 @@ const makeCancelled = async (
     reason: string, refundDecision: bookcarsTypes.CancelRefundDecision, refundStatus: bookcarsTypes.CancelRefundStatus,
     rentPaid: number, depositPaid: number, refundedRent: number, refundedDeposit: number,
     refundedCharge?: number,
+    // R13-LIFE-02 — a no-show remainder: when present, the row amount
+    // is this figure (plus any wire rent still to send), not the
+    // generic rent + deposit − refunded math.
+    pendingRefundAmount?: number,
+    keptPerD2?: number,
+    forfeitedAmount?: number,
     cancelledAt?: Date,
   },
 ) => {
@@ -93,6 +99,9 @@ const makeCancelled = async (
       refundedDeposit: record.refundedDeposit,
       refundedCharge: record.refundedCharge || 0,
       refundProviderReferences: [],
+      ...(record.pendingRefundAmount !== undefined ? { pendingRefundAmount: record.pendingRefundAmount } : {}),
+      ...(record.keptPerD2 !== undefined ? { keptPerD2: record.keptPerD2 } : {}),
+      ...(record.forfeitedAmount !== undefined ? { forfeitedAmount: record.forfeitedAmount } : {}),
     },
   } as any)
   fixtureBookingIds.push(booking._id)
@@ -295,6 +304,29 @@ describe('GH-11 — pending wire/manual refunds list', () => {
     expect(row!.methods[0]).toEqual({ method: bookcarsTypes.RentalPaymentMethod.Cash, amount: 1500 })
     expect(row!.method).toBe(bookcarsTypes.RentalPaymentMethod.Cash)
     expect(row!.amount).toBe(2000)
+  })
+
+  it('R13-LIFE-02 a no-show remainder row shows only the remainder, not the kept day + forfeited deposit', async () => {
+    // Rent 1000, first day kept 333.33, 666.67 refunded; deposit 250,
+    // fee 100 forfeited, 150 still owed. The generic figure would
+    // read 1000 + 250 − 666.67 = 583.33 as owed; the row must read 150.
+    await makeCancelled('life02-remainder', {
+      reason: 'No-show: the customer did not collect the car.', refundDecision: 'full', refundStatus: 'pending',
+      rentPaid: 1000, depositPaid: 250, refundedRent: 666.67, refundedDeposit: 0,
+      pendingRefundAmount: 150, keptPerD2: 333.33, forfeitedAmount: 100,
+      cancelledAt: new Date('2026-11-23T10:00:00.000Z'),
+    })
+    const res = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    expect(res.status).toBe(200)
+    const rows = res.body.rows as PendingRow[]
+    const row = rows.find((r) => r.booking._id === B['life02-remainder'].toString())
+    expect(row).toBeDefined()
+    expect(row!.amount).toBe(150)
+    expect(row!.wireRefundPending).toBe(false)
+    expect(row!.rentPaid).toBe(1000)
+    expect(row!.depositPaid).toBe(250)
+    expect(row!.refundedRent).toBe(666.67)
+    expect(row!.refundedDeposit).toBe(0)
   })
 
   it('R8-18 a reversed Charge credit is subtracted from the pending-refunds amount', async () => {

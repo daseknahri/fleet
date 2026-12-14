@@ -17,6 +17,10 @@ import Car from '../src/models/Car'
 import Booking from '../src/models/Booking'
 import AdditionalDriver from '../src/models/AdditionalDriver'
 import DateBasedPrice from '../src/models/DateBasedPrice'
+import RentalPayment from '../src/models/RentalPayment'
+import Invoice from '../src/models/Invoice'
+import CashSession from '../src/models/CashSession'
+import { supportsTransactions } from '../src/utils/ledger'
 
 const __filename = url.fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -174,6 +178,19 @@ describe('POST /api/validate-supplier', () => {
       },
     }))
 
+    // Jest 30 ESM loader race ("Module cache already has entry
+    // .../helper.ts. This is a bug in Jest"): loadEsmModule guards
+    // parallel loads with a _fileTransformsMutex keyed only by path,
+    // shared across the main and isolated registries, and entries are
+    // never deleted. A stale RESOLVED entry from an earlier registry
+    // generation lets two parallel vm-linker calls for a diamond
+    // dependency both wake, both miss the current registry, and the
+    // second throws the invariant. resetModules() is the only thing
+    // that clears that mutex, so it is required BEFORE the isolate
+    // (main graph already loaded above) and again AFTER it, or the
+    // next main-registry dynamic import (setupTests teardown import
+    // of redis, lazy imports in src) re-loads the graph against stale
+    // entries from the isolate generation and kills the suite.
     jest.resetModules()
 
     await jest.isolateModulesAsync(async () => {
@@ -204,10 +221,15 @@ describe('POST /api/validate-supplier', () => {
         .post('/api/validate-supplier')
         .set(env.X_ACCESS_TOKEN, newToken)
         .send(payload)
-      expect(res.statusCode).toBe(400)
+      // R18 — a mocked internal throw is a server error (500), not 400.
+      expect(res.statusCode).toBe(500)
       await testHelper.signout(newToken)
       await user?.deleteOne()
       await dbh.close()
+    }).finally(() => {
+      // Clear stale transform-mutex entries from the isolate
+      // generation (see comment above).
+      jest.resetModules()
     })
   })
 })
@@ -344,11 +366,18 @@ describe('GET /api/all-suppliers', () => {
     expect(res.body.length).toBeGreaterThan(1)
 
     // test failure (lost db connection)
+    // Reconnect in finally: if the status expectation fails, the
+    // database must still come back or every later test in this
+    // suite cascades on "Client must be connected".
     await databaseHelper.close()
-    res = await request(app)
-      .get('/api/all-suppliers')
-    expect(res.statusCode).toBe(400)
-    expect(await databaseHelper.connect(env.DB_URI, false, false)).toBeTruthy()
+    try {
+      res = await request(app)
+        .get('/api/all-suppliers')
+      // R18 — DB down is a server error (500), not a client error.
+      expect(res.statusCode).toBe(500)
+    } finally {
+      await databaseHelper.connect(env.DB_URI, false, false)
+    }
   })
 })
 
@@ -500,6 +529,20 @@ describe('DELETE /api/delete-supplier/:id', () => {
       _additionalDriver: additionalDriver._id,
     })
     await booking.save()
+    // R13-DATA-01 — a supplier with a booking cannot be deleted: the
+    // guard answers 409 naming the blocker and nothing is deleted.
+    res = await request(app)
+      .delete(`/api/delete-supplier/${supplierId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('PURGE_BLOCKED_BOOKING')
+    supplier = await User.findById(supplierId)
+    expect(supplier).not.toBeNull()
+    expect(await Booking.findById(booking._id)).not.toBeNull()
+    expect(await Car.findById(car._id)).not.toBeNull()
+    // Once the booking is gone the delete succeeds and the cascade
+    // runs as before (cars, date-based prices, avatar, contract file).
+    await Booking.deleteOne({ _id: booking._id })
     res = await request(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
@@ -511,6 +554,10 @@ describe('DELETE /api/delete-supplier/:id', () => {
     await testHelper.deleteLocation(locationId)
     const dateBasedPrices = await DateBasedPrice.find({ _id: { $in: [dbp1._id.toString(), dbp2._id.toString()] } })
     expect(dateBasedPrices.length).toBe(0)
+    // The additional-driver row was orphaned by the direct booking
+    // delete above (the cascade finds it through the booking), so
+    // remove it here to leave the test DB clean.
+    await AdditionalDriver.deleteOne({ _id: additionalDriver._id })
 
     // test success (supplier not found)
     res = await request(app)
@@ -623,6 +670,208 @@ describe('DELETE /api/delete-supplier/:id', () => {
     expect(res.statusCode).toBe(200)
     supplier = await User.findById(supplierId)
     expect(supplier).toBeNull()
+    await testHelper.deleteLocation(locationId)
+
+    await testHelper.signout(token)
+  })
+})
+
+describe('DELETE /api/delete-supplier/:id — R13-DATA-01 purge guards', () => {
+  it('blocks a supplier with bookings, payments, invoices or an open cash session, and deletes once they are gone', async () => {
+    const token = await testHelper.signinAsAdmin()
+    const locationId = await testHelper.createLocation('Location 1 EN', 'Location 1 FR')
+
+    const supplierName = testHelper.getSupplierName()
+    const supplierId = await testHelper.createSupplier(`${supplierName}@test.bookcars.ma`, supplierName)
+    const car = new Car({
+      name: 'BMW X1',
+      supplier: supplierId,
+      minimumAge: 21,
+      locations: [locationId],
+      dailyPrice: 78,
+      deposit: 950,
+      available: true,
+      type: bookcarsTypes.CarType.Diesel,
+      gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true,
+      image: undefined,
+      seats: 6,
+      doors: 5,
+      fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: 1000,
+      cancellation: 0,
+      amendments: 0,
+      theftProtection: 9,
+      collisionDamageWaiver: 12,
+      fullInsurance: 20,
+      additionalDriver: 20,
+      range: bookcarsTypes.CarRange.Midi,
+    })
+    await car.save()
+    const booking = new Booking({
+      supplier: supplierId,
+      car: car._id,
+      driver: testHelper.getUserId(),
+      pickupLocation: locationId,
+      dropOffLocation: locationId,
+      from: new Date(2024, 2, 1),
+      to: new Date(1990, 2, 4),
+      status: bookcarsTypes.BookingStatus.Pending,
+      cancellation: true,
+      amendments: true,
+      theftProtection: false,
+      collisionDamageWaiver: false,
+      fullInsurance: false,
+      price: 312,
+    })
+    await booking.save()
+    const payment = new RentalPayment({
+      supplier: supplierId,
+      booking: booking._id,
+      date: new Date(),
+      amount: 100,
+      currency: 'MAD',
+      method: bookcarsTypes.RentalPaymentMethod.Card,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+      direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source: bookcarsTypes.RentalPaymentSource.Manual,
+      status: bookcarsTypes.RentalPaymentStatus.Posted,
+    })
+    await payment.save()
+    const invoice = new Invoice({
+      supplier: supplierId,
+      booking: booking._id,
+      currency: 'MAD',
+      subtotal: 100,
+      taxAmount: 20,
+      total: 120,
+    })
+    await invoice.save()
+    const cashSession = new CashSession({
+      supplier: supplierId,
+      account: bookcarsTypes.CashAccountType.Cash,
+      currency: 'MAD',
+      openedAt: new Date(),
+      openingBalance: 0,
+    })
+    await cashSession.save()
+
+    // The booking is the first blocker in guard order.
+    let res = await request(app)
+      .delete(`/api/delete-supplier/${supplierId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('PURGE_BLOCKED_BOOKING')
+    expect(await User.findById(supplierId)).not.toBeNull()
+    expect(await Booking.findById(booking._id)).not.toBeNull()
+
+    // With the booking gone the rental payment blocks next.
+    await Booking.deleteOne({ _id: booking._id })
+    res = await request(app)
+      .delete(`/api/delete-supplier/${supplierId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('PURGE_BLOCKED_RENTAL_PAYMENT')
+    expect(await RentalPayment.findById(payment._id)).not.toBeNull()
+
+    // With the payment gone the invoice blocks.
+    await RentalPayment.deleteOne({ _id: payment._id })
+    res = await request(app)
+      .delete(`/api/delete-supplier/${supplierId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('PURGE_BLOCKED_INVOICE')
+
+    // With the invoice gone the open cash session blocks.
+    await Invoice.deleteOne({ _id: invoice._id })
+    res = await request(app)
+      .delete(`/api/delete-supplier/${supplierId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('PURGE_BLOCKED_CASH_SESSION')
+
+    // R18 — ANY cash session (open or closed) blocks the purge: the
+    // closed session is money history and is never cascade-deleted.
+    await CashSession.updateOne({ _id: cashSession._id }, { status: bookcarsTypes.CashSessionStatus.Closed })
+    res = await request(app)
+      .delete(`/api/delete-supplier/${supplierId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('PURGE_BLOCKED_CASH_SESSION')
+    // Only once the session row itself is gone does the delete succeed.
+    await CashSession.deleteOne({ _id: cashSession._id })
+    res = await request(app)
+      .delete(`/api/delete-supplier/${supplierId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(200)
+    expect(await User.findById(supplierId)).toBeNull()
+    expect(await Car.findById(car._id)).toBeNull()
+    await CashSession.deleteOne({ _id: cashSession._id })
+    await testHelper.deleteLocation(locationId)
+
+    await testHelper.signout(token)
+  })
+
+  it('rolls back the whole agency delete when a mid-cascade write fails', async () => {
+    // Requires the replica-set test database: without transaction
+    // support the deletes run unbatched and a mid-cascade failure
+    // would half-delete the agency (see supportsTransactions()).
+    // The gate runs a standalone mongod, where transactions cannot
+    // exist — skip there (the replica-set run verifies this test).
+    if (!supportsTransactions()) {
+      return
+    }
+    const token = await testHelper.signinAsAdmin()
+    const locationId = await testHelper.createLocation('Location 1 EN', 'Location 1 FR')
+
+    const supplierName = testHelper.getSupplierName()
+    const supplierId = await testHelper.createSupplier(`${supplierName}@test.bookcars.ma`, supplierName)
+    const car = new Car({
+      name: 'BMW X1',
+      supplier: supplierId,
+      minimumAge: 21,
+      locations: [locationId],
+      dailyPrice: 78,
+      deposit: 950,
+      available: true,
+      type: bookcarsTypes.CarType.Diesel,
+      gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true,
+      image: undefined,
+      seats: 6,
+      doors: 5,
+      fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: 1000,
+      cancellation: 0,
+      amendments: 0,
+      theftProtection: 9,
+      collisionDamageWaiver: 12,
+      fullInsurance: 20,
+      additionalDriver: 20,
+      range: bookcarsTypes.CarRange.Midi,
+    })
+    await car.save()
+
+    const spy = jest.spyOn(Car, 'deleteMany').mockImplementationOnce(() => {
+      throw new Error('R13-DATA-01 forced mid-cascade failure')
+    })
+    const res = await request(app)
+      .delete(`/api/delete-supplier/${supplierId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(400)
+    spy.mockRestore()
+
+    // The transaction rolled back: supplier and car both survive.
+    expect(await User.findById(supplierId)).not.toBeNull()
+    expect(await Car.findById(car._id)).not.toBeNull()
+
+    // Retry without the fault: the delete succeeds.
+    const res2 = await request(app)
+      .delete(`/api/delete-supplier/${supplierId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res2.statusCode).toBe(200)
+    expect(await User.findById(supplierId)).toBeNull()
+    expect(await Car.findById(car._id)).toBeNull()
     await testHelper.deleteLocation(locationId)
 
     await testHelper.signout(token)

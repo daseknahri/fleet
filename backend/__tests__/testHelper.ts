@@ -66,6 +66,8 @@ export const initialize = async () => {
     language: LANGUAGE,
     password: passwordHash,
     type: bookcarsTypes.UserType.Admin,
+    active: true,
+    verified: true,
   })
   await admin.save()
   expect(admin._id.toString()).toBeTruthy()
@@ -78,6 +80,8 @@ export const initialize = async () => {
     language: LANGUAGE,
     password: passwordHash,
     type: bookcarsTypes.UserType.User,
+    active: true,
+    verified: true,
   })
   await user.save()
   expect(user._id.toString()).toBeTruthy()
@@ -202,6 +206,8 @@ export const createSupplier = async (email: string, fullName: string) => {
     minimumRentalDays: 2,
     notifyAdminOnNewCar: true,
     blacklisted: false,
+    active: true,
+    verified: true,
   }
   const supplier = new User(body)
   await supplier.save()

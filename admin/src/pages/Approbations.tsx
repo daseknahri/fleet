@@ -1,5 +1,6 @@
 import React, { useCallback, useId, useState } from 'react'
 import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, FormControl, InputLabel, Link, MenuItem, Select, TextField, Typography } from '@mui/material'
+import { useSearchParams } from 'react-router-dom'
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded'
 import Layout from '@/components/Layout'
 import * as ApprovalService from '@/services/ApprovalService'
@@ -8,24 +9,20 @@ import * as SupplierService from '@/services/SupplierService'
 import * as helper from '@/utils/helper'
 import * as bookcarsTypes from ':bookcars-types'
 import { strings } from '@/lang/approvals'
+import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
 import env from '@/config/env.config'
+import { formatAmount as formatSharedAmount, formatDateTime as formatAgencyDateTime } from '@/utils/format'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 
 import '@/assets/css/dashboard.css'
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
-
-const formatDateTime = (date?: string) => (date
-  ? new Intl.DateTimeFormat(uiLocale(), { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(date))
-  : '—')
+const formatDateTime = (date?: string) => formatAgencyDateTime(date)
 
 const formatAmount = (approval: ApprovalService.Approval) => (approval.amount === undefined
   ? '—'
-  : `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(approval.amount)} ${approval.currency || env.CURRENCY}`)
+  : formatSharedAmount(approval.amount, approval.currency || env.CURRENCY))
 
 const statusLabel = (status: bookcarsTypes.ApprovalDecision) => (status === bookcarsTypes.ApprovalDecision.Approved
   ? strings.APPROVED
@@ -39,7 +36,9 @@ const subjectTypeLabel = (subjectType: string) => (subjectType === 'invoice'
   ? strings.TYPE_INVOICE
   : subjectType === 'contract-charge' ? strings.TYPE_CONTRACT_CHARGE
     : subjectType === 'rental-payment' ? strings.TYPE_RENTAL_PAYMENT
-      : subjectType === 'booking' ? strings.TYPE_BOOKING : subjectType)
+      : subjectType === 'booking' ? strings.TYPE_BOOKING
+        : subjectType === 'cash-session-close' ? strings.TYPE_CASH_SESSION_CLOSE
+          : subjectType === 'booking-cancel' ? strings.TYPE_BOOKING_CANCEL : subjectType)
 
 // R9-22 — the stored subject IS the record id; a bare ObjectId must
 // never headline the queue. The backend resolves subjectLabel
@@ -63,7 +62,11 @@ const Approbations = () => {
   // rule. (Wave 1.4 / S11: approvals are produced by the system when a
   // gated action happens — there is no manual create form anymore.)
   const agencyPermissions = useAgencyPermissions()
-  const canDecide = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.DecideInvoices)
+  // R13-ADM-05: fail CLOSED while permissions load - the old fail-open
+  // expression (!loaded || ...) briefly showed Approve/Reject to
+  // requesters, whose click then 403d at the backend. Buttons appear
+  // only once loaded AND the decider permission is present.
+  const canDecide = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.DecideInvoices)
   const [approvals, setApprovals] = useState<ApprovalService.Approval[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -72,17 +75,38 @@ const Approbations = () => {
   const [suppliers, setSuppliers] = useState<bookcarsTypes.User[]>([])
   const [supplierNames, setSupplierNames] = useState<Record<string, string>>({})
   const [userNames, setUserNames] = useState<Record<string, string>>({})
-  const [agencyFilter, setAgencyFilter] = useState('')
+  // Wave D — filters/page live in the URL query (shareable, back
+  // button restores them, opening an approval subject and coming
+  // back keeps the queue view). No params = the defaults, and the
+  // Pending default survives: ?status=all is the explicit All.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const agencyFilter = searchParams.get('agency') || ''
   const agencyFilterLabelId = useId()
-  // F8 / W5 A6 — status/type filters + client-side pagination (page size
-  // 10). The page resets whenever a filter changes so the list never
-  // lands on an empty page.
-  const [statusFilter, setStatusFilter] = useState('')
-  const [typeFilter, setTypeFilter] = useState('')
-  const [page, setPage] = useState(0)
+  const statusParam = searchParams.get('status')
+  const statusFilter = statusParam === 'all' ? '' : (statusParam || bookcarsTypes.ApprovalDecision.Pending)
+  const typeFilter = searchParams.get('type') || ''
+  const page = Math.max(0, (Number.parseInt(searchParams.get('page') || '1', 10) || 1) - 1)
+  const updateParams = (updates: Record<string, string | null>) => {
+    const next = new URLSearchParams(searchParams)
+    Object.entries(updates).forEach(([key, value]) => {
+      if (value === null || value === '') {
+        next.delete(key)
+      } else {
+        next.set(key, value)
+      }
+    })
+    setSearchParams(next)
+  }
+  const setAgencyFilter = (value: string) => updateParams({ agency: value || null, page: null })
+  const setStatusFilter = (value: string) => updateParams({ status: value === '' ? 'all' : value === bookcarsTypes.ApprovalDecision.Pending ? null : value, page: null })
+  const setTypeFilter = (value: string) => updateParams({ type: value || null, page: null })
+  const setPage = (value: number) => updateParams({ page: value > 0 ? String(value + 1) : null })
   const statusFilterLabelId = useId()
   const typeFilterLabelId = useId()
   const [decisionReasons, setDecisionReasons] = useState<Record<string, string>>({})
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null)
+  const [confirmSuccess, setConfirmSuccess] = useState('')
+  const [success, setSuccess] = useState('')
 
   const load = useCallback(async (currentUser?: bookcarsTypes.User) => {
     if (!currentUser) {
@@ -163,17 +187,30 @@ const Approbations = () => {
 
   const agencyName = (id: string) => supplierNames[id] || id.slice(-8).toUpperCase()
 
-  const decide = async (approval: ApprovalService.Approval, decision: bookcarsTypes.ApprovalDecision.Approved | bookcarsTypes.ApprovalDecision.Rejected) => {
-    setBusy(true)
-    setActionError('')
-    try {
-      await ApprovalService.decide(approval._id, decision, decisionReasons[approval._id]?.trim() || undefined)
-      await load(user || undefined)
-    } catch (err) {
-      setActionError(helper.getErrorMessage(err, strings.ACTION_ERROR))
-    } finally {
-      setBusy(false)
-    }
+  const decide = (approval: ApprovalService.Approval, decision: bookcarsTypes.ApprovalDecision.Approved | bookcarsTypes.ApprovalDecision.Rejected) => {
+    const isApprove = decision === bookcarsTypes.ApprovalDecision.Approved
+    setConfirmSuccess(isApprove ? strings.APPROVED_OK : strings.REJECTED_OK)
+    setConfirmRequest({
+      title: isApprove ? strings.APPROVE : strings.REJECT,
+      body: (isApprove ? strings.CONFIRM_APPROVE_BODY : strings.CONFIRM_REJECT_BODY)
+        .replace('{subject}', subjectHeading(approval)).replace('{amount}', formatAmount(approval)),
+      confirmLabel: isApprove ? strings.APPROVE : strings.REJECT,
+      danger: !isApprove,
+      requireReason: !isApprove,
+      onConfirm: async (reason) => {
+        setBusy(true)
+        setActionError('')
+        try {
+          await ApprovalService.decide(approval._id, decision, reason || decisionReasons[approval._id]?.trim() || undefined)
+          await load(user || undefined)
+        } catch (err) {
+          setActionError(helper.getErrorMessage(err, strings.ACTION_ERROR))
+          throw err
+        } finally {
+          setBusy(false)
+        }
+      },
+    })
   }
 
   const filtered = (helper.admin(user) && agencyFilter
@@ -188,17 +225,17 @@ const Approbations = () => {
 
   return (
     <Layout strict onLoad={load}>
-      <div className="agency-dashboard">
+      <div className="agency-dashboard approbations">
         <Box className="agency-dashboard__heading">
           <div>
-            <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}</Typography>
+            <Typography component="h1" className="agency-dashboard__title">{`${strings.TITLE} (${approvals.filter((a) => a.status === bookcarsTypes.ApprovalDecision.Pending).length})`}</Typography>
             <Typography>{strings.SUBTITLE}</Typography>
           </div>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             {helper.admin(user) && (
               <FormControl size="small" sx={{ minWidth: 220 }}>
                 <InputLabel id={agencyFilterLabelId}>{strings.AGENCY}</InputLabel>
-                <Select label={strings.AGENCY} labelId={agencyFilterLabelId} value={agencyFilter} onChange={(e) => { setAgencyFilter(e.target.value); setPage(0) }}>
+                <Select label={strings.AGENCY} labelId={agencyFilterLabelId} value={agencyFilter} onChange={(e) => setAgencyFilter(e.target.value)}>
                   <MenuItem value="">{strings.ALL_AGENCIES}</MenuItem>
                   {suppliers.map((supplier) => <MenuItem key={supplier._id} value={supplier._id}>{supplier.fullName}</MenuItem>)}
                 </Select>
@@ -206,7 +243,7 @@ const Approbations = () => {
             )}
             <FormControl size="small" sx={{ minWidth: 160 }}>
               <InputLabel id={statusFilterLabelId}>{strings.STATUS}</InputLabel>
-              <Select label={strings.STATUS} labelId={statusFilterLabelId} value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(0) }}>
+              <Select label={strings.STATUS} labelId={statusFilterLabelId} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                 <MenuItem value="">{strings.ALL}</MenuItem>
                 <MenuItem value={bookcarsTypes.ApprovalDecision.Pending}>{strings.PENDING}</MenuItem>
                 <MenuItem value={bookcarsTypes.ApprovalDecision.Approved}>{strings.APPROVED}</MenuItem>
@@ -215,21 +252,27 @@ const Approbations = () => {
             </FormControl>
             <FormControl size="small" sx={{ minWidth: 180 }}>
               <InputLabel id={typeFilterLabelId}>{strings.SUBJECT_TYPE}</InputLabel>
-              <Select label={strings.SUBJECT_TYPE} labelId={typeFilterLabelId} value={typeFilter} onChange={(e) => { setTypeFilter(e.target.value); setPage(0) }}>
+              <Select label={strings.SUBJECT_TYPE} labelId={typeFilterLabelId} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
                 <MenuItem value="">{strings.ALL}</MenuItem>
                 <MenuItem value="invoice">{strings.TYPE_INVOICE}</MenuItem>
                 <MenuItem value="contract-charge">{strings.TYPE_CONTRACT_CHARGE}</MenuItem>
+                <MenuItem value="rental-payment">{strings.TYPE_RENTAL_PAYMENT}</MenuItem>
+                <MenuItem value="booking">{strings.TYPE_BOOKING}</MenuItem>
+                <MenuItem value="cash-session-close">{strings.TYPE_CASH_SESSION_CLOSE}</MenuItem>
+                <MenuItem value="booking-cancel">{strings.TYPE_BOOKING_CANCEL}</MenuItem>
               </Select>
             </FormControl>
             <Button variant="outlined" startIcon={<RefreshRoundedIcon />} onClick={() => load(user || undefined)}>{strings.REFRESH}</Button>
           </Box>
         </Box>
-        {error && <Alert severity="error">{error}</Alert>}
+        {error && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => load(user || undefined)}>{feedbackStrings.RETRY}</Button>}>{error}</Alert>}
         {actionError && <Alert severity="error">{actionError}</Alert>}
+        {success && <Alert severity="success" onClose={() => setSuccess('')}>{success}</Alert>}
+        <ConfirmActionDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} onSuccess={(m) => setSuccess(m)} successMessage={confirmSuccess} />
         {loading ? (
           <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /><Typography>{strings.LOADING}</Typography></Box>
         ) : !error && visible.length === 0 ? (
-          <Typography sx={{ p: 3 }}>{strings.EMPTY}</Typography>
+          <Typography sx={{ p: 3 }}>{statusFilter === bookcarsTypes.ApprovalDecision.Pending ? strings.EMPTY_PENDING : strings.EMPTY}</Typography>
         ) : (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {visible.map((approval) => (
@@ -256,7 +299,11 @@ const Approbations = () => {
                     </Typography>
                   )}
                   {approval.reason && <Typography variant="body2">{`${strings.REASON}: ${scrubIds(approval.reason)}`}</Typography>}
-                  {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && (
+                  {approval.decisionReason && <Typography variant="body2">{`${strings.DECISION_REASON}: ${scrubIds(approval.decisionReason)}`}</Typography>}
+                  {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && approval.requestedBy && user?._id && approval.requestedBy === user._id && (
+                    <Alert severity="info" sx={{ mt: 1 }}>{strings.SELF_APPROVE}</Alert>
+                  )}
+                  {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && !(approval.requestedBy && user?._id && approval.requestedBy === user._id) && (
                     <Box sx={{ display: 'flex', gap: 1, mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
                       <TextField
                         size="small"

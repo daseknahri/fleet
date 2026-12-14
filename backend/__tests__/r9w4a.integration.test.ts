@@ -295,7 +295,7 @@ describe('R9-31 — rollback clears the stale shortfall flag', () => {
       rentalPayment: reversal._id,
     })
     fixtureMovementIds.push(movement._id)
-    await rollbackDepositSettlement(booking._id, new Date())
+    await rollbackDepositSettlement(booking._id, new Date(Date.now() - 60000)) // R15-B16: attempt start precedes its rows
     expect(await RentalPayment.findById(reversal._id)).toBeNull()
     expect(await CashMovement.findById(movement._id)).toBeNull()
     const after = await CashSession.findById(session._id).lean()
@@ -338,7 +338,7 @@ describe('R9-31 — rollback clears the stale shortfall flag', () => {
       rentalPayment: live._id,
     })
     fixtureMovementIds.push(liveMovement._id)
-    await rollbackDepositSettlement(booking._id, new Date())
+    await rollbackDepositSettlement(booking._id, new Date(Date.now() - 60000)) // R15-B16: attempt start precedes its rows
     expect(await CashMovement.findById(liveMovement._id)).not.toBeNull()
     const after = await CashSession.findById(session._id).lean()
     expect(after?.reversalShortfall).toBe(900)

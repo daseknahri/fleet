@@ -12,6 +12,7 @@ import * as env from '../src/config/env.config'
 import * as testHelper from './testHelper'
 import * as helper from '../src/utils/helper'
 import Car from '../src/models/Car'
+import AgencyReturnSettings from '../src/models/AgencyReturnSettings'
 import Booking from '../src/models/Booking'
 import DateBasedPrice from '../src/models/DateBasedPrice'
 import User from '../src/models/User'
@@ -168,7 +169,7 @@ describe('POST /api/create-car', () => {
     expect(car.additionalDriver).toBe(payload.additionalDriver)
     expect(car.range).toBe(payload.range)
     expect(car.multimedia).toStrictEqual(payload.multimedia)
-    expect(car.rating).toBe(payload.rating)
+    expect(car.rating).toBeUndefined() // R15: rating is server-maintained, payload value ignored
     expect(car.blockOnPay).toBe(true)
     CAR1_ID = res.body._id
     await testHelper.deleteCarNotifications(CAR1_ID)
@@ -214,6 +215,9 @@ describe('POST /api/create-car', () => {
     expect(res.statusCode).toBe(200)
     expect(res.body._id).toBeDefined()
     CAR2_ID = res.body._id
+    // R15: rating aggregate is server-maintained; seed it directly
+    // (as recomputeCarRating would) for the rating-filter cases below.
+    await Car.updateOne({ _id: CAR2_ID }, { $set: { rating: 5, ratingCount: 3, trips: 3 } })
     expect(res.body.isDateBasedPrice).toBeTruthy()
     expect(res.body.dateBasedPrices.length).toBe(2)
     for (const dbp of res.body.dateBasedPrices) {
@@ -244,7 +248,7 @@ describe('POST /api/create-car', () => {
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (image not found)
     payload.image = 'unknown.jpg'
@@ -252,7 +256,7 @@ describe('POST /api/create-car', () => {
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -382,7 +386,7 @@ describe('PUT /api/update-car', () => {
     expect(car.additionalDriver).toBe(payload.additionalDriver)
     expect(car.range).toBe(payload.range)
     expect(car.multimedia).toStrictEqual(payload.multimedia)
-    expect(car.rating).toBe(payload.rating)
+    expect(car.rating).toBe(5) // R15: stored aggregate preserved, payload rating ignored
     expect(car.comingSoon).toBe(payload.comingSoon)
     expect(car.fullyBooked).toBe(payload.fullyBooked)
     expect(car.isDateBasedPrice).toBe(payload.isDateBasedPrice)
@@ -450,7 +454,7 @@ describe('PUT /api/update-car', () => {
       .put('/api/update-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (no payload)
     // Wave 2.11 fix — the agency gate refuses an admin call with no
@@ -533,7 +537,7 @@ describe('POST /api/create-car-image', () => {
     res = await request(app)
       .post('/api/create-car-image')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -618,7 +622,7 @@ describe('POST /api/delete-temp-car-image/:image', () => {
     res = await request(app)
       .post('/api/delete-temp-car-image/unknown.jpg')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -645,7 +649,7 @@ describe('GET /api/car/:id/:language', () => {
     // test failure (wrong car id)
     res = await request(app)
       .get(`/api/car/0/${testHelper.LANGUAGE}`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -821,6 +825,203 @@ describe('POST /api/cars/:page/:size', () => {
   })
 })
 
+// R13-CX-01 — the list endpoint must attach the agency's flat one-way
+// fee per car (same value getCar attaches), so the search card can
+// price it. A supplier with no return settings reads as 0.
+describe('R13-CX-01 — getCars attaches oneWayFee per car', () => {
+  it('should attach oneWayFee from the agency return settings', async () => {
+    const token = await testHelper.signinAsAdmin()
+
+    // Remember the pre-existing settings so the suite is left as found
+    // (the seed writes km/fuel/wash on the same document).
+    const previousSettings = await AgencyReturnSettings.findOne({ supplier: SUPPLIER1_ID }).lean()
+    await AgencyReturnSettings.findOneAndUpdate(
+      { supplier: SUPPLIER1_ID },
+      { supplier: SUPPLIER1_ID, oneWayFee: 150 },
+      { upsert: true, new: true },
+    )
+
+    const payload: bookcarsTypes.GetCarsPayload = {
+      suppliers: [SUPPLIER1_ID],
+    }
+    let res = await request(app)
+      .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .set(env.X_ACCESS_TOKEN, token)
+      .send(payload)
+    expect(res.statusCode).toBe(200)
+    expect(res.body[0].resultData.length).toBeGreaterThan(0)
+    for (const car of res.body[0].resultData) {
+      expect(car.oneWayFee).toBe(150)
+    }
+
+    // supplier with no fee configured -> 0, never undefined
+    payload.suppliers = [SUPPLIER2_ID]
+    res = await request(app)
+      .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .set(env.X_ACCESS_TOKEN, token)
+      .send(payload)
+    expect(res.statusCode).toBe(200)
+    expect(res.body[0].resultData.length).toBeGreaterThan(0)
+    for (const car of res.body[0].resultData) {
+      expect(car.oneWayFee).toBe(0)
+    }
+
+    if (previousSettings) {
+      await AgencyReturnSettings.findOneAndUpdate(
+        { supplier: SUPPLIER1_ID },
+        { oneWayFee: previousSettings.oneWayFee },
+      )
+    } else {
+      await AgencyReturnSettings.deleteOne({ supplier: SUPPLIER1_ID })
+    }
+    await testHelper.signout(token)
+  })
+})
+
+// R13-CX-01 — same attach on the endpoint the customer search actually
+// calls (/api/frontend-cars -> getFrontendCars). The first CX-01 fix
+// landed on getCars (admin list) only, so the search card never saw the
+// fee while checkout (getCar) did — caught by the visual gate. Uses the
+// SUPPLIER2_ID + LOCATION2_ID pairing the frontend-cars test below
+// proves returns cars; the no-fee leg re-queries the same pairing with
+// the fee cleared instead of assuming a second pairing.
+describe('R13-CX-01 — getFrontendCars attaches oneWayFee per car', () => {
+  it('should attach oneWayFee from the agency return settings', async () => {
+    // Remember the pre-existing settings so the suite is left as found.
+    const previousSettings = await AgencyReturnSettings.findOne({ supplier: SUPPLIER2_ID }).lean()
+    await AgencyReturnSettings.findOneAndUpdate(
+      { supplier: SUPPLIER2_ID },
+      { supplier: SUPPLIER2_ID, oneWayFee: 150 },
+      { upsert: true, new: true },
+    )
+
+    const payload: bookcarsTypes.GetCarsPayload = {
+      suppliers: [SUPPLIER2_ID],
+      pickupLocation: LOCATION2_ID,
+      from: new Date(2027, 0, 1),
+      to: new Date(2027, 1, 1),
+    }
+    let res = await request(app)
+      .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .send(payload)
+    expect(res.statusCode).toBe(200)
+    expect(res.body[0].resultData.length).toBeGreaterThan(0)
+    for (const car of res.body[0].resultData) {
+      expect(car.oneWayFee).toBe(150)
+    }
+
+    // supplier with no fee configured -> 0, never undefined
+    await AgencyReturnSettings.findOneAndUpdate(
+      { supplier: SUPPLIER2_ID },
+      { oneWayFee: 0 },
+    )
+    res = await request(app)
+      .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .send(payload)
+    expect(res.statusCode).toBe(200)
+    expect(res.body[0].resultData.length).toBeGreaterThan(0)
+    for (const car of res.body[0].resultData) {
+      expect(car.oneWayFee).toBe(0)
+    }
+
+    if (previousSettings) {
+      await AgencyReturnSettings.findOneAndUpdate(
+        { supplier: SUPPLIER2_ID },
+        { oneWayFee: previousSettings.oneWayFee },
+      )
+    } else {
+      await AgencyReturnSettings.deleteOne({ supplier: SUPPLIER2_ID })
+    }
+  })
+})
+
+// R13-CX-07 — the sort the customer picks is applied server-side,
+// before pagination: price-desc comes back in descending dailyPrice
+// order, rating best-first. The two probe cars are made in-test and
+// deleted after, and the assertions compare their relative order
+// (never exact positions), so other cars in the list cannot break
+// them. The invalid-sort leg casts, like the unfinished-draft-row
+// cast above — 'newest' is not a CarSortKey by design.
+describe('R13-CX-07 — getFrontendCars sorts server-side', () => {
+  const basePayload = (): bookcarsTypes.GetCarsPayload => ({
+    suppliers: [SUPPLIER2_ID],
+    pickupLocation: LOCATION2_ID,
+    from: new Date(2027, 0, 1),
+    to: new Date(2027, 1, 1),
+  })
+  const mkProbe = (overrides: object) => new Car({
+    name: 'Sort Probe',
+    supplier: SUPPLIER2_ID,
+    minimumAge: 21,
+    locations: [LOCATION2_ID],
+    dailyPrice: 100,
+    deposit: 100,
+    available: true,
+    type: bookcarsTypes.CarType.Diesel,
+    gearbox: bookcarsTypes.GearboxType.Automatic,
+    aircon: true,
+    seats: 5,
+    doors: 4,
+    fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+    mileage: 100,
+    cancellation: 0,
+    amendments: 0,
+    theftProtection: 0,
+    collisionDamageWaiver: 0,
+    fullInsurance: 0,
+    additionalDriver: 0,
+    range: bookcarsTypes.CarRange.Midi,
+    ...overrides,
+  })
+  let probeHighId: string
+  let probeLowId: string
+
+  beforeAll(async () => {
+    const probeHigh = mkProbe({ name: 'Sort Probe High', dailyPrice: 500, rating: 2 })
+    await probeHigh.save()
+    probeHighId = String(probeHigh._id)
+    const probeLow = mkProbe({ name: 'Sort Probe Low', dailyPrice: 100, rating: 5 })
+    await probeLow.save()
+    probeLowId = String(probeLow._id)
+  })
+
+  afterAll(async () => {
+    await Car.deleteOne({ _id: probeHighId })
+    await Car.deleteOne({ _id: probeLowId })
+  })
+
+  it('should return price-desc with the dearer probe car first', async () => {
+    const res = await request(app)
+      .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .send({ ...basePayload(), sort: 'price-desc' })
+    expect(res.statusCode).toBe(200)
+    const rows = res.body[0].resultData as { _id: string, dailyPrice: number }[]
+    const names = rows.map((row) => String(row._id))
+    expect(names).toContain(probeHighId)
+    expect(names).toContain(probeLowId)
+    expect(names.indexOf(probeHighId)).toBeLessThan(names.indexOf(probeLowId))
+  })
+
+  it('should return rating with the better-rated probe car first', async () => {
+    const res = await request(app)
+      .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .send({ ...basePayload(), sort: 'rating' })
+    expect(res.statusCode).toBe(200)
+    const rows = res.body[0].resultData as { _id: string, rating?: number | null }[]
+    const names = rows.map((row) => String(row._id))
+    expect(names).toContain(probeHighId)
+    expect(names).toContain(probeLowId)
+    expect(names.indexOf(probeLowId)).toBeLessThan(names.indexOf(probeHighId))
+  })
+
+  it('should refuse an unknown sort with 400', async () => {
+    const res = await request(app)
+      .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
+      .send({ ...basePayload(), sort: 'newest' as bookcarsTypes.CarSortKey })
+    expect(res.statusCode).toBe(400)
+  })
+})
+
 describe('POST /api/booking-cars/:page/:size', () => {
   it('should return booking cars', async () => {
     const token = await testHelper.signinAsAdmin()
@@ -842,7 +1043,7 @@ describe('POST /api/booking-cars/:page/:size', () => {
       .post(`/api/booking-cars/unknown/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -955,7 +1156,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
     res = await request(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     payload.from = new Date(2027, 0, 1)
 
     // test failure (to missing)
@@ -963,13 +1164,13 @@ describe('POST /api/frontend-cars/:page/:size', () => {
     res = await request(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     payload.to = new Date(2027, 1, 1)
 
     // test failure (no payload)
     res = await request(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test success (mileage)
     payload.mileage = [bookcarsTypes.Mileage.Unlimited]
@@ -1039,6 +1240,14 @@ describe('GET /api/check-car/:id', () => {
       .get(`/api/check-car/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
+
+    // R13-DATA-08 - a trashed booking does not count: the car is free
+    booking.deletedAt = new Date()
+    await booking.save()
+    res = await request(app)
+      .get(`/api/check-car/${CAR1_ID}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(204)
     await Booking.deleteOne({ _id: booking._id })
 
     // test failure (wrong car id)
@@ -1048,6 +1257,57 @@ describe('GET /api/check-car/:id', () => {
     expect(res.statusCode).toBe(400)
 
     await testHelper.signout(token)
+  })
+})
+
+describe('GET /api/frontend-fleet-summary', () => {
+  it('should exclude fully-booked and coming-soon cars (R13-CX-06)', async () => {
+    const base = await request(app).get('/api/frontend-fleet-summary')
+    expect(base.statusCode).toBe(200)
+    const before = base.body.totalCars
+
+    const mkCar = (overrides: object) => new Car({
+      name: 'Fleet Summary Probe',
+      supplier: SUPPLIER1_ID,
+      minimumAge: 21,
+      locations: [LOCATION1_ID],
+      dailyPrice: 50,
+      deposit: 100,
+      available: true,
+      type: bookcarsTypes.CarType.Diesel,
+      gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true,
+      seats: 5,
+      doors: 4,
+      fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: 100,
+      cancellation: 0,
+      amendments: 0,
+      theftProtection: 0,
+      collisionDamageWaiver: 0,
+      fullInsurance: 0,
+      additionalDriver: 0,
+      range: bookcarsTypes.CarRange.Midi,
+      ...overrides,
+    })
+
+    // a bookable car counts
+    const bookable = mkCar({})
+    await bookable.save()
+    let res = await request(app).get('/api/frontend-fleet-summary')
+    expect(res.statusCode).toBe(200)
+    expect(res.body.totalCars).toBe(before + 1)
+
+    // fully-booked and coming-soon cars do not count
+    const fullyBooked = mkCar({ name: 'Fleet Summary Probe FB', fullyBooked: true })
+    await fullyBooked.save()
+    const comingSoon = mkCar({ name: 'Fleet Summary Probe CS', comingSoon: true })
+    await comingSoon.save()
+    res = await request(app).get('/api/frontend-fleet-summary')
+    expect(res.statusCode).toBe(200)
+    expect(res.body.totalCars).toBe(before + 1)
+
+    await Car.deleteMany({ _id: { $in: [bookable._id, fullyBooked._id, comingSoon._id] } })
   })
 })
 
@@ -1082,7 +1342,9 @@ describe('GET /api/validate-license-plate/:licensePlate', () => {
       .get(`/api/validate-license-plate/${`LP-${nanoid()}`}`)
       .set(env.X_ACCESS_TOKEN, token)
 
-    expect(res.statusCode).toBe(400)
+    // R13-ROB-06 — a DB failure is a server error now (500), not a
+    // client error; the body is still the generic i18n.t('ERROR').
+    expect(res.statusCode).toBe(500)
     // Catches send the generic i18n.t('ERROR') ('Internal Error: ') —
     // never DB_ERROR or the thrown message — so assert that string.
     expect(res.text).toContain('Internal Error')
@@ -1125,7 +1387,9 @@ describe('GET /api/validate-license-plate/:id/:licensePlate', () => {
       .get(`/api/validate-license-plate/${CAR1_ID}/${`LP-${nanoid()}`}`)
       .set(env.X_ACCESS_TOKEN, token)
 
-    expect(res.statusCode).toBe(400)
+    // R13-ROB-06 — a DB failure is a server error now (500), not a
+    // client error; the body is still the generic i18n.t('ERROR').
+    expect(res.statusCode).toBe(500)
     // Catches send the generic i18n.t('ERROR') ('Internal Error: ') —
     // never DB_ERROR or the thrown message — so assert that string.
     expect(res.text).toContain('Internal Error')

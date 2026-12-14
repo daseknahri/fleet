@@ -14,11 +14,13 @@ import * as logger from '../utils/logger'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { BookingConflictError, saveBookingWithAvailability } from '../utils/bookingReservationHelper'
 import { casablancaTodayStart } from '../utils/casablancaDate'
-import { refreshBookingPaymentStatus } from '../utils/ledger'
+import { defaultPaymentDueBy, refreshBookingPaymentStatus } from '../utils/ledger'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
+import { clampDeposit } from '../utils/depositDefaults'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/invoiceCreation'
-import { populateBookingForDetail, resolveOverlapExceptionGate } from './bookingController'
+import { clientBookableRefusal, populateBookingForDetail, resolveOverlapExceptionGate } from './bookingController'
 import { trashedMessage } from '../utils/trash'
 
 /**
@@ -146,6 +148,28 @@ export const amend = async (req: Request, res: Response) => {
     const newPickupLocationId = idInput(body.pickupLocation) || booking.pickupLocation.toString()
     const newDropOffLocationId = idInput(body.dropOffLocation) || booking.dropOffLocation.toString()
     const newCarId = idInput(body.car) || booking.car.toString()
+    // R13-LIFE-09 — contract-driver change. The amendment workflow is
+    // the ONLY route for a driver change once the contract is active
+    // (update() locks it): the new driver must be a real, bookable
+    // client, and the change is recorded in the history correction.
+    const newDriverId = idInput(body.driver) || booking.driver.toString()
+    const driverChanged = newDriverId !== booking.driver.toString()
+    if (driverChanged) {
+      if (!mongoose.isValidObjectId(newDriverId)) {
+        res.status(400).send('AMENDMENT_DRIVER: The replacement driver is invalid.')
+        return
+      }
+      const newDriver = await User.findOne({ _id: newDriverId, type: bookcarsTypes.UserType.User }).select('_id clientStatus blacklisted deletedAt').lean()
+      if (!newDriver) {
+        res.status(400).send('Booking customer not found')
+        return
+      }
+      const driverRefusal = clientBookableRefusal(newDriver)
+      if (driverRefusal) {
+        res.status(403).send(driverRefusal)
+        return
+      }
+    }
     const OPTION_KEYS = ['cancellation', 'amendments', 'theftProtection', 'collisionDamageWaiver', 'fullInsurance', 'additionalDriver'] as const
     type OptionKey = typeof OPTION_KEYS[number]
     const oldOptions: Record<OptionKey, boolean> = {
@@ -208,7 +232,7 @@ export const amend = async (req: Request, res: Response) => {
     // stored row, so they count as a change even when the flag does not move.
     const driverDetailsChanged = driverDetailsProvided && newOptions.additionalDriver === true
     const correctionsChanged = locationsChanged || carChanged || optionsChanged || driverDetailsChanged
-    if (!datesChanged && !correctionsChanged) {
+    if (!datesChanged && !correctionsChanged && !driverChanged) {
       res.status(400).send('AMENDMENT_NO_CHANGE: The amendment does not change the rental dates or any contract term.')
       return
     }
@@ -273,6 +297,10 @@ export const amend = async (req: Request, res: Response) => {
     // add-ons are contract terms that are settled at handover. Date-only
     // amendments keep their existing rule (allowed on Active); a
     // correction on an Active/ReturnReview contract is refused.
+    // R13-LIFE-09 — a DRIVER change is exempt from that refusal: the
+    // amendment workflow is the sanctioned route for a post-handover
+    // driver change (reason + history row), since update() locks it.
+    // Completed contracts stay refused by the terminal guard above.
     if (correctionsChanged) {
       const correctionLifecycle = booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft
       if (correctionLifecycle === bookcarsTypes.ContractLifecycle.Active
@@ -373,7 +401,25 @@ export const amend = async (req: Request, res: Response) => {
       res.status(400).send('AMENDMENT_PRICING: The booking has no price basis to amend from.')
       return
     }
-    const basisDailyRate = basisTotal / originalDays
+    // R15-B12 — the one-way fee is FLAT, folded into rentalTotal at
+    // checkout: spreading it into the daily basis re-charged a
+    // fraction per added day, and a car-change reprice dropped it
+    // entirely. Price from the basis EXCLUDING the old fee, then
+    // re-add the flat fee for the (possibly corrected) locations:
+    // unchanged locations keep the charged fee; corrected locations
+    // recompute it from the agency settings (same rule as checkout).
+    const oldOneWayFee = Math.max(0, Number(booking.oneWayFee || 0))
+    const basisExOneWay = Math.max(0, basisTotal - oldOneWayFee)
+    let newOneWayFee = oldOneWayFee
+    if (locationsChanged) {
+      if (newPickupLocationId === newDropOffLocationId) {
+        newOneWayFee = 0
+      } else {
+        const returnSettings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('oneWayFee').lean()
+        newOneWayFee = Math.max(0, Number(returnSettings?.oneWayFee || 0))
+      }
+    }
+    const basisDailyRate = basisExOneWay / originalDays
     // F4 / W1 #6 — correction re-pricing. A vehicle change has no
     // original basis for the new car: the whole rental is re-priced
     // from the new car's CURRENT pricing (calculateTotalPrice,
@@ -395,10 +441,11 @@ export const amend = async (req: Request, res: Response) => {
     let newTotal: number
     let newDepositAmount: number | undefined
     if (carChanged && targetCar) {
-      newTotal = bookcarsHelper.calculateTotalPrice(targetCar as unknown as bookcarsTypes.Car, newFrom, newTo, priceChangeRate, newOptions)
-      newDepositAmount = Number((Number(targetCar.deposit || 0) * (1 + priceChangeRate / 100)).toFixed(2))
+      newTotal = Number((bookcarsHelper.calculateTotalPrice(targetCar as unknown as bookcarsTypes.Car, newFrom, newTo, priceChangeRate, newOptions) + newOneWayFee).toFixed(exponent))
+      // NEW-P2-01 — clamp the deposit the amended snapshot carries into the [1,500–5,000] MAD cap (0 stays 0: deposit-free stays deposit-free), same as checkout.
+      newDepositAmount = clampDeposit(Number((Number(targetCar.deposit || 0) * (1 + priceChangeRate / 100)).toFixed(2)))
     } else {
-      const baseMinor = datesChanged ? toMinorUnits(basisDailyRate * newDays, currency) : toMinorUnits(basisTotal, currency)
+      const baseMinor = datesChanged ? toMinorUnits(basisDailyRate * newDays, currency) : toMinorUnits(basisExOneWay, currency)
       let optionDeltaMinor = 0
       if (optionsChanged && targetCar) {
         const carOptionRates: Record<OptionKey, number> = {
@@ -424,7 +471,14 @@ export const amend = async (req: Request, res: Response) => {
         }
         optionDeltaMinor = toMinorUnits(optionDeltaRaw, currency)
       }
-      newTotal = (baseMinor + optionDeltaMinor) / (10 ** exponent)
+      newTotal = (baseMinor + optionDeltaMinor + toMinorUnits(newOneWayFee, currency)) / (10 ** exponent)
+    }
+    // R15-B11 — removing per-day options priced at current rates
+    // from a low manual basis could price the rental negative;
+    // receivable/invoice math inverts on a negative total.
+    if (!Number.isFinite(newTotal) || newTotal < 0) {
+      res.status(400).send('AMENDMENT_PRICING: The amended rental total cannot be negative.')
+      return
     }
     const priceDelta = toMinorUnits(newTotal - basisTotal, currency) / (10 ** exponent)
 
@@ -449,6 +503,8 @@ export const amend = async (req: Request, res: Response) => {
       dropOffLocationAfter?: string
       carBefore?: string
       carAfter?: string
+      driverBefore?: string
+      driverAfter?: string
       optionsBefore?: Record<OptionKey, boolean>
       optionsAfter?: Record<OptionKey, boolean>
       // R6-35 — the deposit kept on a vehicle change despite a
@@ -464,6 +520,10 @@ export const amend = async (req: Request, res: Response) => {
     if (carChanged) {
       correctionRecord.carBefore = booking.car.toString()
       correctionRecord.carAfter = newCarId
+    }
+    if (driverChanged) {
+      correctionRecord.driverBefore = booking.driver.toString()
+      correctionRecord.driverAfter = newDriverId
     }
     // R6-35 — surface the kept deposit when a vehicle change keeps
     // it despite a different new-car deposit (the admin history
@@ -489,12 +549,21 @@ export const amend = async (req: Request, res: Response) => {
       priceDelta,
       basisDailyRate,
       basisDays: originalDays,
-      ...(correctionsChanged ? { correction: correctionRecord } : {}),
+      ...(correctionsChanged || driverChanged ? { correction: correctionRecord } : {}),
     }
 
     booking.from = newFrom
     booking.to = newTo
     booking.price = newTotal
+    booking.oneWayFee = newOneWayFee
+    // R15-A3 — LIFE-08: the payment deadline follows the pickup.
+    // A stale deadline after an earlier pickup never escalates; a
+    // later pickup false-chases. No explicit-override flag is
+    // recorded on the booking, so a set deadline recomputes from
+    // the new pickup (7 days before, immediate inside 7 days).
+    if (fromChanged && booking.paymentDueBy) {
+      booking.paymentDueBy = defaultPaymentDueBy(newFrom)
+    }
     // F4 / W1 #6 — apply the corrected terms. The deposit follows a
     // vehicle change (new car's deposit) — R6-35: unless something
     // is already held, in which case the original deposit is kept
@@ -509,6 +578,9 @@ export const amend = async (req: Request, res: Response) => {
     }
     if (carChanged) {
       booking.car = new mongoose.Types.ObjectId(newCarId)
+    }
+    if (driverChanged) {
+      booking.driver = new mongoose.Types.ObjectId(newDriverId)
     }
     if (optionsChanged) {
       booking.cancellation = newOptions.cancellation
@@ -552,6 +624,7 @@ export const amend = async (req: Request, res: Response) => {
         ...snapshot,
         version: (typeof snapshot.version === 'number' ? snapshot.version : 1) + 1,
         rentalTotal: newTotal,
+        oneWayFee: newOneWayFee,
         // R6-35 — a kept deposit stays: the snapshot deposit is the
         // money actually held, not the new car's deposit.
         ...(keepOriginalDeposit ? {} : (newDepositAmount !== undefined ? { depositAmount: newDepositAmount } : {})),
@@ -564,6 +637,7 @@ export const amend = async (req: Request, res: Response) => {
         paymentCurrency: currency,
         mode: bookcarsTypes.CheckoutPaymentMode.PayLater,
         rentalTotal: newTotal,
+        oneWayFee: newOneWayFee,
         // R6-35 — no snapshot to keep from: the posted total is the
         // deposit actually held.
         depositAmount: keepOriginalDeposit ? depositPaymentsBefore : (newDepositAmount ?? 0),
@@ -653,7 +727,7 @@ export const amend = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.amend] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 

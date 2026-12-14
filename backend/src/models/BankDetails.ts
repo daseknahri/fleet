@@ -30,6 +30,16 @@ const settingSchema = new Schema<env.BankDetails>({
   collection: 'BankDetails',
 })
 
+// Wave D (auth P3-11) — one RIB per agency, enforced: concurrent
+// upserts used to create duplicates and findOne returned an
+// arbitrary row. Partial (supplier present) so the platform-global
+// row (no supplier) is untouched; if duplicates already exist the
+// index build fails loudly at boot instead of silently picking one.
+settingSchema.index(
+  { supplier: 1 },
+  { unique: true, partialFilterExpression: { supplier: { $type: 'objectId' } }, name: 'bankdetails_supplier_unique' },
+)
+
 const BankDetails = model<env.BankDetails>('BankDetails', settingSchema)
 
 export default BankDetails

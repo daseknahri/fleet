@@ -41,8 +41,9 @@ const BookingLookup = () => {
   const onSubmit = async ({ reference, email }: FormFields) => {
     try {
       setNotFound(false)
-      const { bookingId, sessionId } = await BookingService.lookupGuest(reference, email)
-      navigate(`/booking?b=${bookingId}&session=${sessionId}`)
+      const result = await BookingService.lookupGuest(reference, email)
+      const expires = result.guestAccessExpiresAt || result.expiresAt
+      navigate(`/booking?b=${result.bookingId}&session=${encodeURIComponent(result.guestToken || result.sessionId)}${expires ? `&exp=${encodeURIComponent(expires)}` : ''}`)
     } catch (err) {
       if ((err as any)?.response?.status === 404) {
         setNotFound(true)
@@ -58,13 +59,16 @@ const BookingLookup = () => {
         <div className="booking-lookup">
           <Paper className="form">
             <h1>{strings.TITLE}</h1>
+            {/* R13-FE-11: no margin="dense" here - dense inputs measured
+                32px tall, below the 44px bar; the padding in
+                booking-lookup.css carries the height instead. */}
             <form onSubmit={handleSubmit(onSubmit)}>
-              <FormControl fullWidth margin="dense">
+              <FormControl fullWidth>
                 <InputLabel>{strings.REFERENCE}</InputLabel>
                 <Input {...register('reference')} autoComplete="off" />
                 {errors.reference && <FormHelperText error>{errors.reference.message}</FormHelperText>}
               </FormControl>
-              <FormControl fullWidth margin="dense">
+              <FormControl fullWidth>
                 <InputLabel>{strings.EMAIL}</InputLabel>
                 <Input {...register('email')} type="email" autoComplete="email" />
                 {errors.email && <FormHelperText error>{errors.email.message}</FormHelperText>}

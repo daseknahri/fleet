@@ -15,12 +15,21 @@ jest.unstable_mockModule('jose', () => ({
   jwtVerify: jest.fn(),
 }))
 
-jest.unstable_mockModule('axios', () => ({
-  __esModule: true,
-  default: {
-    get: jest.fn(),
-  },
-}))
+jest.unstable_mockModule('axios', () => {
+  const get = jest.fn()
+  return {
+    __esModule: true,
+    default: {
+      get,
+      // R13-ROB-03 — authHelper now calls the shared `http` client
+      // (utils/httpClient.ts), which is built with axios.create at
+      // import time. The created instance shares this same `get`
+      // mock, so the verifyFacebookToken expectations below still
+      // drive the HTTP layer.
+      create: jest.fn(() => ({ get })),
+    },
+  }
+})
 
 // 2. DYNAMIC IMPORTS - ORDER MATTERS
 await import('../src/config/env.config')

@@ -87,6 +87,11 @@ const record = (step: string, data: any) => { evidence.steps.push({ step, ...dat
 const tryCheckoutHold = (from: string, to: string) => request(app)
   .post('/api/checkout')
   .send({
+    // R15 driver proof: send the driver object, as guest checkout does.
+    driver: {
+      email: driver.email, fullName: driver.fullName,
+      phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+    },
     booking: {
       supplier: supplier._id.toString(),
       car: car._id.toString(),

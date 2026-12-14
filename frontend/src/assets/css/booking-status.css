@@ -86,3 +86,6 @@ div.booking-status span.bs-cancelled {
 div.booking-status .bs-icon-cancelled {
   color: #B72E2A;
 }
+
+/* R19 customer visual pass — pill grows with its label, never clips. */
+div.booking-status span.bs { width: auto; min-width: 108px; height: auto; min-height: 28px; padding: 4px 10px; font-size: 13px; font-weight: 600; }

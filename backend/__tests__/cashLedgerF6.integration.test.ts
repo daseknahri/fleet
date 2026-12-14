@@ -446,7 +446,7 @@ describe('F6 / W3 P-3 — one shared outstanding / receivable definition', () =>
   it('overdue endpoint uses the shared charges-included definition', async () => {
     const res = await get(ownerToken, '/api/rental-payments/overdue')
     expect(res.status).toBe(200)
-    expect(res.body.metricDictionaryVersion).toBe('2026-12-02.3')
+    expect(res.body.metricDictionaryVersion).toBe('2026-12-13.1')
     // F7 — the pin tracks the dictionary version (bumped for the shared
     // receivable + cash-basis net; R9-23 bumped it again when summary
     // collected joined the contract universe). The outstanding figures
@@ -489,8 +489,9 @@ describe('F6 / W3 P-7 — deposit on snapshot-less legacy bookings', () => {
   })
 
   it('refuses a deposit above the car deposit', async () => {
-    // 150 already recorded above; the car cap is 200, so 100 more overpays.
-    const res = await createPayment({ booking: bookingLegacy._id.toString(), amount: 100, purpose: 'deposit' })
+    // 150 already recorded above; R15-A1 clamps the car deposit cap
+    // to the 1500 floor, so 1400 more overpays.
+    const res = await createPayment({ booking: bookingLegacy._id.toString(), amount: 1400, purpose: 'deposit' })
     expect(res.status).toBe(400)
     expect(String(res.text)).toContain('refundable deposit allowance')
   })

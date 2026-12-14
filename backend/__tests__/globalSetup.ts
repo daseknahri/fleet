@@ -25,8 +25,14 @@ export default async function globalSetup() {
       // is (re)created. Refused under NODE_ENV=production so a test run
       // can never wipe a live database; a drop failure is logged and the
       // run continues (admin creation must not be skipped because of it).
+      // R18 — never drop a database whose name does not look like a
+      // test database, whatever NODE_ENV says.
       if (process.env.NODE_ENV === 'production') {
         logger.error('globalSetup: refusing to drop the database under NODE_ENV=production')
+      } else if (!/test|jest/i.test(mongoose.connection.name || '')) {
+        logger.error(`globalSetup: refusing to drop database "${mongoose.connection.name}" — name must match /test|jest/i`)
+        await databaseHelper.close()
+        return
       } else {
         try {
           await mongoose.connection.dropDatabase()
@@ -60,6 +66,8 @@ export default async function globalSetup() {
           language: 'en',
           password: passwordHash,
           type: 'admin',
+          active: true,
+          verified: true,
         })
         await admin.save()
         logger.info('globalSetup: Admin user created:', admin._id.toString())

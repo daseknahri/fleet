@@ -38,13 +38,19 @@ div.search .btn-filters {
     flex-direction: column;
   }
 
-  div.search div.col-1 {
-    padding: 5px;
-    margin-bottom: 5px;
+  /* Wave D — results first on phones: the results column (sort +
+     cars) renders before the map/date/filter column, whose extra
+     filters are already behind the collapsible Show-filters button.
+     Visual order only; DOM/tab order is unchanged. */
+  div.search div.col-2 {
+    order: 1;
+    padding: 1px;
   }
 
-  div.search div.col-2 {
-    padding: 1px;
+  div.search div.col-1 {
+    order: 2;
+    padding: 5px;
+    margin-bottom: 5px;
   }
 }
 
@@ -95,3 +101,11 @@ div.search .btn-filters {
     max-width: 340px;
   }
 }
+
+/* R19 customer visual pass */
+.search-sort { padding-inline: 10px; box-sizing: border-box; }
+section.car-list .empty-list {
+  border: 1px solid var(--ga-border); border-radius: 14px; background: #fff;
+  padding: 24px 16px; color: var(--ga-muted); line-height: 1.5;
+}
+div.search .btn-filters { text-transform: none; font-weight: 600; }

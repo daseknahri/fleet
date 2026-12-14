@@ -34,6 +34,11 @@ const createTransporter = async (): Promise<Transporter> => {
           user: testAccount.user,
           pass: testAccount.pass,
         },
+        // R13-ROB-01 - bound the SMTP handshake so a hung server fails
+        // fast instead of hanging the request forever.
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 30000,
       }
     } else {
       transporterOptions = {
@@ -47,6 +52,11 @@ const createTransporter = async (): Promise<Transporter> => {
         pool: true, 
         maxConnections: 5, // Max simultaneous connections to the server
         maxMessages: 100, // Max messages to send per connection
+        // R13-ROB-01 - bound the SMTP handshake so a hung server fails
+        // fast instead of hanging the request forever.
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 30000,
       }
     }
 
@@ -57,6 +67,16 @@ const createTransporter = async (): Promise<Transporter> => {
     
     return transporter
   })()
+
+  // R13-ROB-01 - a rejected cached promise used to be replayed forever:
+  // a transient SMTP outage at first mail (e.g. a verify() ECONNREFUSED)
+  // poisoned every later sendMail for the process lifetime. Reset the
+  // cache on rejection so the next sendMail retries createTransporter()
+  // (and verify()) instead of replaying the stale rejection.
+  transporterPromise = transporterPromise.catch((err) => {
+    transporterPromise = null
+    throw err
+  })
 
   return transporterPromise
 }

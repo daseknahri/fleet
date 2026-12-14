@@ -88,6 +88,8 @@ beforeAll(async () => {
     email: testHelper.GetRandomEmail(),
     language: testHelper.LANGUAGE,
     type: bookcarsTypes.UserType.User,
+    active: true,
+    verified: true,
   })
   await driver1.save()
   DRIVER1_ID = driver1._id.toString()
@@ -361,6 +363,7 @@ describe('POST /api/checkout', () => {
     }
     let res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     bookings = await Booking.find({ driver: DRIVER1_ID })
@@ -373,6 +376,7 @@ describe('POST /api/checkout', () => {
     await driver!.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     driver!.enableEmailNotifications = true
@@ -385,6 +389,7 @@ describe('POST /api/checkout', () => {
     await supplier!.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     supplier!.enableEmailNotifications = true
@@ -398,6 +403,7 @@ describe('POST /api/checkout', () => {
     await driver!.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     supplier!.contracts = contracts
@@ -412,6 +418,7 @@ describe('POST /api/checkout', () => {
     await driver!.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     supplier!.contracts = contracts
@@ -426,6 +433,7 @@ describe('POST /api/checkout', () => {
     await driver!.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     supplier!.contracts = contracts
@@ -438,6 +446,7 @@ describe('POST /api/checkout', () => {
     await driver!.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     driver!.language = 'en'
@@ -467,6 +476,7 @@ describe('POST /api/checkout', () => {
     payload.customerId = customerId
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
     // Regression check: verify that no booking document was saved when payment fails
@@ -482,6 +492,7 @@ describe('POST /api/checkout', () => {
     await driver?.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     try {
       expect(res.statusCode).toBe(200)
@@ -516,6 +527,7 @@ describe('POST /api/checkout', () => {
     payload.sessionId = undefined
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
 
@@ -526,6 +538,7 @@ describe('POST /api/checkout', () => {
     payload.sessionId = 'xxxxxxxxxxxxxx'
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     const { bookingId } = res.body
@@ -542,6 +555,7 @@ describe('POST /api/checkout', () => {
     await driver!.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     expect(res.body.bookingId).toBeTruthy()
@@ -554,6 +568,7 @@ describe('POST /api/checkout', () => {
     payload.booking!.additionalDriver = false
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     expect(res.body.bookingId).toBeTruthy()
@@ -568,6 +583,7 @@ describe('POST /api/checkout', () => {
     payload.booking!.supplier = testHelper.GetRandromObjectIdAsString()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
     payload.booking!.supplier = supplierId
@@ -576,6 +592,7 @@ describe('POST /api/checkout', () => {
     payload.booking!.driver = testHelper.GetRandromObjectIdAsString()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
     payload.booking!.driver = undefined
@@ -589,6 +606,7 @@ describe('POST /api/checkout', () => {
     }
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     const driver2 = await User.findOne({ email: payload.driver.email })
@@ -610,6 +628,7 @@ describe('POST /api/checkout', () => {
     }
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     expect(res.body.bookingId).toBeTruthy()
@@ -621,6 +640,7 @@ describe('POST /api/checkout', () => {
     await supplier?.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
 
@@ -628,6 +648,7 @@ describe('POST /api/checkout', () => {
     payload.driver.license = LICENSE
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
 
@@ -640,6 +661,7 @@ describe('POST /api/checkout', () => {
     payload.driver.license = LICENSE
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     const driver3 = await User.findOne({ email: payload.driver.email })
@@ -672,6 +694,7 @@ describe('POST /api/checkout', () => {
     }
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
     const additionalDrivers = await AdditionalDriver.find({ email: payload.additionalDriver.email })
@@ -684,6 +707,7 @@ describe('POST /api/checkout', () => {
     payload.booking!.car = testHelper.GetRandromObjectIdAsString()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
     payload.booking!.car = CAR1_ID
@@ -693,6 +717,7 @@ describe('POST /api/checkout', () => {
     await supplier?.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
 
@@ -702,6 +727,7 @@ describe('POST /api/checkout', () => {
     await driver!.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
 
@@ -714,6 +740,7 @@ describe('POST /api/checkout', () => {
     await driver!.save()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(200)
 
@@ -725,6 +752,7 @@ describe('POST /api/checkout', () => {
     payload.booking!.pickupLocation = testHelper.GetRandromObjectIdAsString()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
 
@@ -733,6 +761,7 @@ describe('POST /api/checkout', () => {
     payload.booking!.dropOffLocation = testHelper.GetRandromObjectIdAsString()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
 
@@ -741,6 +770,7 @@ describe('POST /api/checkout', () => {
     payload.booking!.supplier = testHelper.GetRandromObjectIdAsString()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
 
@@ -749,6 +779,7 @@ describe('POST /api/checkout', () => {
     payload.booking!.driver = testHelper.GetRandromObjectIdAsString()
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
 
@@ -756,12 +787,14 @@ describe('POST /api/checkout', () => {
     payload.booking = undefined
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(res.statusCode).toBe(400)
 
     // test failure (no payload)
     res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send({ booking: { driver: DRIVER1_ID } })
     expect(res.statusCode).toBe(400)
 
@@ -806,12 +839,12 @@ describe('R7-12 — checkout refuses a non-bookable car', () => {
     let createdBookingId: string | undefined
     try {
       await Car.updateOne({ _id: CAR1_ID }, { operationalStatus: bookcarsTypes.CarOperationalStatus.Maintenance })
-      let res = await request(app).post('/api/checkout').send(checkoutPayload())
+      let res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
       expect(res.statusCode).toBe(403)
       expect(String(res.text)).toContain('CAR_NOT_BOOKABLE')
       await Car.updateOne({ _id: CAR1_ID }, { operationalStatus: bookcarsTypes.CarOperationalStatus.InService })
       await Car.updateOne({ _id: CAR1_ID }, { available: false })
-      res = await request(app).post('/api/checkout').send(checkoutPayload())
+      res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
       expect(res.statusCode).toBe(409)
       expect(String(res.text)).toContain('CAR_NOT_BOOKABLE')
     } finally {
@@ -819,7 +852,7 @@ describe('R7-12 — checkout refuses a non-bookable car', () => {
     }
     // Neither refused checkout created a hold: the window is still
     // free for a normal checkout.
-    const res = await request(app).post('/api/checkout').send(checkoutPayload())
+    const res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
     expect(res.statusCode).toBe(200)
     expect(res.body.bookingId).toBeTruthy()
     createdBookingId = res.body.bookingId as string
@@ -862,7 +895,7 @@ describe('R7-27 — checkout refuses a car with an expired document', () => {
     let createdBookingId: string | undefined
     try {
       await Car.updateOne({ _id: CAR1_ID }, { insuranceExpiryDate: new Date(Date.now() - 24 * 60 * 60 * 1000), available: true })
-      const res = await request(app).post('/api/checkout').send(checkoutPayload())
+      const res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
       expect(res.statusCode).toBe(409)
       expect(String(res.text)).toContain('expired document')
       expect(String(res.text)).toContain('Insurance')
@@ -870,7 +903,7 @@ describe('R7-27 — checkout refuses a car with an expired document', () => {
       await Car.updateOne({ _id: CAR1_ID }, { $unset: { insuranceExpiryDate: 1 } })
     }
     // Renewed: the window re-books (same TEMP_BOOKING hygiene as R7-12).
-    const res = await request(app).post('/api/checkout').send(checkoutPayload())
+    const res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
     expect(res.statusCode).toBe(200)
     expect(res.body.bookingId).toBeTruthy()
     createdBookingId = res.body.bookingId as string
@@ -903,6 +936,7 @@ describe('Security Regression Tests - Issue #28 Checkout Payment Binding', () =>
 
     const res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
 
     expect(res.statusCode).toBe(200)
@@ -960,6 +994,7 @@ describe('Security Regression Tests - Issue #28 Checkout Payment Binding', () =>
 
     const res = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
 
     expect(res.statusCode).toBe(400)
@@ -1033,12 +1068,14 @@ describe('Security Regression Tests - Issue #28 Checkout Payment Binding', () =>
     // First checkout succeeds
     const firstRes = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(firstRes.statusCode).toBe(200)
 
     // Replay attack attempt with same paymentIntentId fails
     const secondRes = await request(app)
       .post('/api/checkout')
+      .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
     expect(secondRes.statusCode).toBe(200)
     expect(secondRes.body.bookingId).toBe(firstRes.body.bookingId)
@@ -1441,6 +1478,104 @@ describe('GET /api/booking/:id/:language', () => {
   })
 })
 
+// R13-CX-02 — getBooking attaches the receipt split: rent already
+// paid (postedPayments) and the refundable deposit, from the same
+// ledger receivable that already feeds outstandingBalance.
+describe('R13-CX-02 — getBooking attaches postedPayments + refundableDeposit', () => {
+  it('should attach the paid / refundable figures to the booking', async () => {
+    const adminToken = await testHelper.signinAsAdmin()
+
+    // A fresh booking on its own window (far from every other
+    // fixture in this file) so no overlap check can refuse it.
+    const payload: bookcarsTypes.UpsertBookingPayload = {
+      booking: {
+        supplier: SUPPLIER_ID,
+        car: CAR1_ID,
+        driver: DRIVER1_ID,
+        pickupLocation: LOCATION_ID,
+        dropOffLocation: LOCATION_ID,
+        from: new Date(Date.now() + 400 * 24 * 60 * 60 * 1000),
+        to: new Date(Date.now() + 403 * 24 * 60 * 60 * 1000),
+        status: bookcarsTypes.BookingStatus.Pending,
+        cancellation: true,
+        amendments: true,
+        theftProtection: false,
+        collisionDamageWaiver: false,
+        fullInsurance: false,
+        price: 312,
+        additionalDriver: false,
+      },
+    }
+    let res = await request(app)
+      .post('/api/create-booking')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send(payload)
+    expect(res.statusCode).toBe(200)
+    const bookingId = res.body._id as string
+
+    // Unpaid: nothing posted. R15-B5: without a snapshot the
+    // refundable deposit falls back to the car's deposit clamped
+    // into [1,500-5,000] (the fixture car's deposit is below the
+    // floor, so the clamped figure is 1,500).
+    res = await request(app)
+      .get(`/api/booking/${bookingId}/${testHelper.LANGUAGE}`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.postedPayments).toBe(0)
+    expect(res.body.refundableDeposit).toBe(1500)
+    // R18 — staff create is server-repriced: 3 days x 78, options at 0;
+    // the caller-supplied 312 is ignored.
+    expect(res.body.outstandingBalance).toBe(234)
+
+    // Pay the rent in full + the deposit, as posted ledger legs
+    // (the same shape postRentalPayment writes), and give the booking
+    // the checkout snapshot the deposit figure comes from.
+    await Booking.findByIdAndUpdate(bookingId, {
+      financialSnapshot: {
+        version: 1,
+        baseCurrency: env.BASE_CURRENCY,
+        paymentCurrency: env.BASE_CURRENCY,
+        mode: bookcarsTypes.CheckoutPaymentMode.Full,
+        rentalTotal: 312,
+        depositAmount: 950,
+        amountDueNow: 312,
+        amountDueNowInPaymentCurrency: 312,
+        quotedAt: new Date(),
+      },
+    })
+    const rentPayment = await new RentalPayment({
+      supplier: SUPPLIER_ID, booking: bookingId, date: new Date(), amount: 312,
+      currency: env.BASE_CURRENCY, method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent, direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source: bookcarsTypes.RentalPaymentSource.Manual, status: bookcarsTypes.RentalPaymentStatus.Posted,
+      idempotencyKey: `r13-cx-02-rent-${bookingId}`,
+    }).save()
+    const depositPayment = await new RentalPayment({
+      supplier: SUPPLIER_ID, booking: bookingId, date: new Date(), amount: 950,
+      currency: env.BASE_CURRENCY, method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Deposit, direction: bookcarsTypes.RentalPaymentDirection.Credit,
+      source: bookcarsTypes.RentalPaymentSource.Manual, status: bookcarsTypes.RentalPaymentStatus.Posted,
+      idempotencyKey: `r13-cx-02-deposit-${bookingId}`,
+    }).save()
+
+    // Paid in full: rent posted, deposit held, nothing outstanding.
+    // The receipt composes Paid = postedPayments + depositHeld.
+    res = await request(app)
+      .get(`/api/booking/${bookingId}/${testHelper.LANGUAGE}`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.postedPayments).toBe(312)
+    expect(res.body.refundableDeposit).toBe(950)
+    expect(res.body.depositHeld).toBe(950)
+    expect(res.body.outstandingBalance).toBe(0)
+    expect(res.body.postedPayments + res.body.depositHeld).toBe(1262)
+
+    await RentalPayment.deleteMany({ _id: { $in: [rentPayment._id, depositPayment._id] } })
+    await Booking.deleteOne({ _id: bookingId })
+    await testHelper.signout(adminToken)
+  })
+})
+
 describe('GET /api/booking-id/:sessionId', () => {
   it('should get a booking id from session id', async () => {
     // test success
@@ -1462,7 +1597,7 @@ describe('GET /api/booking-id/:sessionId', () => {
     await databaseHelper.close()
     res = await request(app)
       .get(`/api/booking-id/${nanoid()}`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
     const connRes = await databaseHelper.connect(env.DB_URI, false, false)
     expect(connRes).toBeTruthy()
   })
@@ -1910,7 +2045,7 @@ describe('R7-18 — deleteTempBooking releases an unpaid Pending pay-later hold'
       currency: 'MAD',
       paymentGateway: bookcarsTypes.PaymentGateway.Stripe,
     }
-    const rebook = await request(app).post('/api/checkout').send(payload)
+    const rebook = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(payload)
     expect(rebook.statusCode).toBe(200)
     expect(rebook.body.bookingId).toBeTruthy()
     // Same TEMP_BOOKING hygiene as the R7-12 test: do not leave a
@@ -1963,7 +2098,7 @@ describe('R7-33 — a checkout that fails after the guest is created leaves no o
     // not); restore in finally.
     await Car.updateOne({ _id: CAR1_ID }, { operationalStatus: bookcarsTypes.CarOperationalStatus.InService, available: true })
     try {
-      const res = await request(app).post('/api/checkout').send(payload)
+      const res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(payload)
       expect(res.statusCode).toBe(400)
       expect(await User.findOne({ email: guestEmail })).toBeNull()
     } finally {

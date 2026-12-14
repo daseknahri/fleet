@@ -106,7 +106,12 @@ describe('R2-A15 - guest booking lookup', () => {
     const { statusCode, payload } = get()
     expect(statusCode).toBe(200)
     expect(String(payload.bookingId)).toBe(String(booking._id))
-    expect(payload.sessionId).toBe(sessionId)
+    // R15 P2-7: lookup mints a fresh expiring guest token; the
+    // stored checkout session id is never handed back.
+    expect(payload.sessionId).toBeTruthy()
+    expect(payload.sessionId).not.toBe(sessionId)
+    expect(payload.guestToken).toBe(payload.sessionId)
+    expect(payload.guestAccessExpiresAt).toBeTruthy()
   })
 
   it('email match is case-insensitive', async () => {

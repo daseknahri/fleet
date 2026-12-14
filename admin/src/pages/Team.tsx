@@ -10,6 +10,7 @@ import * as AgencyMembershipService from '@/services/AgencyMembershipService'
 import Layout from '@/components/Layout'
 import * as helper from '@/utils/helper'
 import * as UserService from '@/services/UserService'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { strings } from '@/lang/team'
 
 import '@/assets/css/team.css'
@@ -137,7 +138,10 @@ const Team = () => {
     if ((isAdmin || isAgencyOwner) && selectedAgencyId) {
       void loadMemberships(selectedAgencyId)
     } else if (!isAdmin && !isAgencyOwner) {
-      void loadMemberships('')
+      // QA 12 Dec — team administration is owner/manager only; other
+      // staff get the unauthorized state without a 403 request.
+      setLoading(false)
+      setUnauthorized(true)
     }
   }, [selectedAgencyId, isAdmin, isAgencyOwner, isRtl, loadMemberships, userKnown])
 
@@ -226,7 +230,6 @@ const Team = () => {
         <div className="agency-team">
           <div className="agency-team__heading">
             <div>
-              <Typography component="p" className="agency-team__eyebrow">{strings.EYEBROW}</Typography>
               <Typography component="h1" className="agency-team__title">{strings.TITLE}</Typography>
               <Typography className="agency-team__subtitle">{strings.SUBTITLE}</Typography>
             </div>
@@ -242,8 +245,27 @@ const Team = () => {
             )}
           </div>
 
-          {loadError && <Alert severity="error">{strings.LOAD_ERROR}</Alert>}
-          {networkError && <Alert severity="error">{strings.NETWORK_ERROR}</Alert>}
+          {(loadError || networkError) && (
+            <Alert
+              severity="error"
+              action={(
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    void loadAgencies()
+                    if (selectedAgencyId) {
+                      void loadMemberships(selectedAgencyId)
+                    }
+                  }}
+                >
+                  {feedbackStrings.RETRY}
+                </Button>
+              )}
+            >
+              {networkError ? strings.NETWORK_ERROR : strings.LOAD_ERROR}
+            </Alert>
+          )}
           {unauthorized && <Alert severity="warning">{strings.UNAUTHORIZED}</Alert>}
 
           {isAdmin && (

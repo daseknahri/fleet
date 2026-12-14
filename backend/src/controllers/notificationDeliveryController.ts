@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { sendApiError } from '../utils/apiError'
 import mongoose from 'mongoose'
 import type { SendMailOptions } from 'nodemailer'
 import * as bookcarsTypes from ':bookcars-types'
@@ -48,7 +49,7 @@ export const list = async (req: Request, res: Response) => {
     }
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const total = await NotificationDelivery.countDocuments(query)
@@ -64,7 +65,7 @@ export const list = async (req: Request, res: Response) => {
     res.json(rows)
   } catch (err) {
     logger.error('[notificationDelivery.list]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -129,6 +130,6 @@ export const retry = async (req: Request, res: Response) => {
     res.json(updated)
   } catch (err) {
     logger.error('[notificationDelivery.retry]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

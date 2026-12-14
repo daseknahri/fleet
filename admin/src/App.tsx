@@ -59,6 +59,7 @@ const Reminders = lazy(() => import('@/pages/Reminders'))
 const Imports = lazy(() => import('@/pages/Imports'))
 const Trash = lazy(() => import('@/pages/Trash'))
 const CancelRequests = lazy(() => import('@/pages/CancelRequests'))
+const WhatsAppPayments = lazy(() => import('@/pages/WhatsAppPayments'))
 const AmendRequests = lazy(() => import('@/pages/AmendRequests'))
 const AdminAccessLog = lazy(() => import('@/pages/AdminAccessLog'))
 
@@ -104,6 +105,7 @@ const router = createBrowserRouter([
       { path: 'calendar', element: <Scheduler /> },
       { path: 'maintenance', element: <Maintenance /> },
       { path: 'payments', element: <Payments /> },
+      { path: 'whatsapp-payments', element: <WhatsAppPayments /> },
       { path: 'caisse', element: <CashJournal /> },
       { path: 'team', element: <Team /> },
       { path: 'reports', element: <Reports /> },

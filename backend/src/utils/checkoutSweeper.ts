@@ -11,9 +11,12 @@ import RentalPayment from '../models/RentalPayment'
 import NotificationCounter from '../models/NotificationCounter'
 import User from '../models/User'
 import * as logger from './logger'
+import { createNonOverlappingTick } from './nonOverlappingTick'
 import * as mailHelper from './mailHelper'
 import { createInAppNotification, deliverNotification, resolveReminderRecipients } from './reminderNotify'
+import { sweepExpiredTempLicenses } from './tempLicenseSweep'
 import { getContractReceivable } from './contractReceivable'
+import { flagWhatsAppClaimsRefundOwed } from './ledger'
 import { voidDraftInvoicesForBooking } from './invoiceCreation'
 import { postedStatusOr } from './postedStatus'
 import { applyTrash } from './trash'
@@ -87,6 +90,8 @@ export interface CheckoutSweepSummary {
   providerErrors: number
   /** R9-41 — abandoned admin drafts trashed (untouched 7+ days, money-less) this pass. */
   abandonedDraftsTrashed: number
+  /** R13-SEC-04 — expired temp-license files deleted this pass. */
+  tempLicensesSwept: number
 }
 
 /**
@@ -510,6 +515,7 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
     held: 0,
     providerErrors: 0,
     abandonedDraftsTrashed: 0,
+    tempLicensesSwept: 0,
   }
   try {
     const bookings = await Booking.find({
@@ -645,6 +651,9 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
         }
         summary.expiredHolds += 1
         logger.info(`[checkoutSweeper] Pay-later hold expired, booking ${hold._id} voided`)
+        // R16 P2-3 — a WhatsApp claim declared against the expired
+        // hold may be money already transferred: refund-owed.
+        await flagWhatsAppClaimsRefundOwed(hold._id, 'Pay-later hold expired before the WhatsApp transfer was confirmed; refund owed / needs review')
         await notifyHoldExpired(hold)
         // R8-41 (D8) — void the hold's Draft invoice on exit (the
         // rental never happened) and start the guest's TTL cleanup.
@@ -762,7 +771,16 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
       heldAlreadyLogged.delete(key)
     }
   }
-  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.errors > 0) {
+  // R13-SEC-04 — sweep expired temp-license uploads on the same
+  // 15-minute tick. The sweep is best-effort and never fails the
+  // pass: it logs its own errors and returns 0 on failure.
+  try {
+    summary.tempLicensesSwept = await sweepExpiredTempLicenses()
+  } catch (err) {
+    logger.error('[checkoutSweeper] temp-license sweep failed', err)
+    summary.errors += 1
+  }
+  if (summary.checked > 0 || summary.expiredHolds > 0 || summary.abandonedDraftsTrashed > 0 || summary.tempLicensesSwept > 0 || summary.errors > 0) {
     logger.info(`[checkoutSweeper] sweep finished: ${JSON.stringify(summary)}`)
   }
   return summary
@@ -1018,6 +1036,16 @@ const notifyHoldExpired = async (hold: { _id: mongoose.Types.ObjectId, driver: m
 
 let timer: NodeJS.Timeout | null = null
 
+// R13-ROB-08 - a sweep can outlast the 15-minute tick (slow provider
+// calls), so a bare setInterval could run two sweeps concurrently and
+// reconcile the same booking twice. The tick is skipped while one is
+// running; the per-booking idempotency keys remain the second line of
+// defence. The same guard wraps the reminder scheduler 60 s tick.
+const guardedCheckoutSweep = createNonOverlappingTick(
+  () => runCheckoutSweep(),
+  () => logger.warn('[checkoutSweeper] Tick skipped: previous sweep still running'),
+)
+
 export const startCheckoutSweeper = (): NodeJS.Timeout | null => {
   if (process.env.BC_CHECKOUT_SWEEPER === 'off') {
     logger.info('[checkoutSweeper] disabled via BC_CHECKOUT_SWEEPER=off')
@@ -1029,8 +1057,10 @@ export const startCheckoutSweeper = (): NodeJS.Timeout | null => {
   // One immediate tick so paid-but-unfinalised bookings left behind by a
   // restart (or from before this release) reconcile without waiting a
   // full interval; then the steady 15-minute cadence.
-  void runCheckoutSweep()
-  timer = setInterval(() => { void runCheckoutSweep() }, CHECKOUT_SWEEPER_TICK_MS)
+  void guardedCheckoutSweep()
+  timer = setInterval(() => {
+    void guardedCheckoutSweep()
+  }, CHECKOUT_SWEEPER_TICK_MS)
   timer.unref()
   logger.info('[checkoutSweeper] started (15m tick)')
   return timer

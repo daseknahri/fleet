@@ -8,6 +8,7 @@ import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
 import { getContractReceivable, isOverdue } from './contractReceivable'
+import { getPendingWireRefundAmount, getRentDebitsSince } from './ledger'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { resolveScheduleDue } from './maintenanceSchedule'
@@ -540,6 +541,14 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     // a booking confirmed at 23:30Z reads 1 day old at 00:30Z the
     // next wall day, not 0 (same R6-18 idiom as daysOverdue above).
     const days = Math.max(0, Math.floor((new Date(`${wallDay(now)}T00:00:00Z`).getTime() - new Date(`${wallDay(confirmedAt)}T00:00:00Z`).getTime()) / 86400000))
+    // R13-LIFE-08 — the payment deadline rides in the nag when set,
+    // and a passed deadline is flagged: the hold is now in the
+    // staff queue (no auto-release, no auto-no-show) — it stays on
+    // the confirmed-unpaid list until a human decides, and this
+    // daily nag is the queue's voice.
+    const paymentDueBy = (booking as { paymentDueBy?: Date | string | null }).paymentDueBy
+      ? new Date((booking as { paymentDueBy: Date | string }).paymentDueBy)
+      : undefined
     counts.confirmedUnpaid += await fanoutEvent(supplierId, recipients, owner, {
       templateKey: 'auto.confirmedUnpaid',
       kind: 'confirmedUnpaid',
@@ -553,6 +562,8 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         currency: receivable.currency,
         days,
         date: dateKey(booking.from),
+        paymentDue: paymentDueBy ? dateKey(paymentDueBy) : undefined,
+        pastDue: paymentDueBy && paymentDueBy.getTime() <= now.getTime() ? 1 : undefined,
       },
     })
   }
@@ -625,6 +636,45 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     counts.paymentDue += await fanoutEvent(supplierId, recipients, owner, event) + (await emailCustomer(supplierId, owner, booking.driver, event, `payment-due-customer:${booking._id}:${dateKey(booking.from)}`) ? 1 : 0)
   }
 
+  // R13-LIFE-08 — payment-deadline escalation (notify only): a
+  // confirmed hold whose payment deadline falls within the next 48 h
+  // gets the payment-due nag with the deadline named, so staff chase
+  // it before the deadline. A passed deadline is NOT escalated here
+  // (the confirmed-unpaid nag above already flags it daily, and the
+  // hold stays on the confirmed-unpaid list — the staff queue — for
+  // a human to decide; no auto-release, no auto-no-show). One notice
+  // per deadline date (the dedupe key carries the deadline date, so
+  // the wider window cannot double-fire).
+  const deadlineApproaching = await Booking.find({
+    ...LIVE_BOOKING_FILTER,
+    supplier: supplierId,
+    lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+    status: bookcarsTypes.BookingStatus.Pending,
+    paymentDueBy: { $gt: now, $lte: new Date(now.getTime() + 48 * 60 * 60 * 1000) },
+  }).populate('car', 'name licensePlate').populate('driver', 'fullName email language enableEmailNotifications').lean()
+  for (const booking of deadlineApproaching) {
+    const receivable = await getContractReceivable(booking as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
+    if (receivable.outstandingBalance <= 0) {
+      continue
+    }
+    const deadlineEvent: AutoEvent = {
+      templateKey: 'auto.paymentDue' as bookcarsTypes.NotificationTemplateKey,
+      kind: 'paymentDue',
+      subjectType: 'booking',
+      subjectId: String(booking._id),
+      dedupeKey: `payment-due:${booking._id}:${dateKey(booking.paymentDueBy as Date)}`,
+      vars: {
+        date: dateKey(booking.from),
+        deadline: dateKey(booking.paymentDueBy as Date),
+        car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
+        driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
+        amount: receivable.outstandingBalance,
+        currency: receivable.currency,
+      },
+    }
+    counts.paymentDue += await fanoutEvent(supplierId, recipients, owner, deadlineEvent) + (await emailCustomer(supplierId, owner, booking.driver, deadlineEvent, `payment-due-customer:${booking._id}:${dateKey(booking.paymentDueBy as Date)}`) ? 1 : 0)
+  }
+
   // -- Missed pickup (GH-03 / GH-14 / Wave 3.2): the pickup day
   // passed with no handover (lifecycle still Draft/Confirmed) and no
   // no-show marked. Staff only, DAILY key - re-fires every day for
@@ -682,8 +732,17 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
       if (!staleBooking) {
         continue
       }
-      const { applyNoShow } = await import('../controllers/bookingController')
+      // R13-LIFE-02 (common to all options) — the auto path notifies
+      // like markNoShow: the driver is told the booking was
+      // no-showed. Best-effort (a failing mailer never fails the
+      // marking, F1 / W4 GAP-06 lesson).
+      const { applyNoShow, notifyDriver } = await import('../controllers/bookingController.js')
       await applyNoShow(staleBooking, supplierId)
+      try {
+        await notifyDriver(staleBooking)
+      } catch (notifyErr) {
+        logger.error(`[autoReminders] driver notification failed for auto-no-show booking ${stale._id}`, notifyErr)
+      }
       counts.autoNoShow += 1
     } catch (err) {
       logger.error(`[autoReminders] auto-no-show failed for booking ${stale._id}`, err)
@@ -909,8 +968,16 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     // R9-13 — the chase amount must agree with the pending-refunds
     // row (rentalPaymentController.ts): a reversed Charge credit is
     // money already back, so it comes off the amount chased.
-    const amount = Math.max(0, Number(record.rentPaid || 0) + Number(record.depositPaid || 0)
-      - Number(record.refundedRent || 0) - Number(record.refundedDeposit || 0) - Number(record.refundedCharge || 0))
+    // R13-LIFE-02 — a no-show record carries pendingRefundAmount
+    // (the deposit remainder still owed): the generic figure would
+    // count the kept first day + the forfeited deposit as owed. When
+    // present, the chased amount is the remainder plus any wire rent
+    // still to send — the same figure as the pending-refunds row.
+    const pendingRefundAmount = Number(record.pendingRefundAmount)
+    const amount = Number.isFinite(pendingRefundAmount)
+      ? Math.max(0, pendingRefundAmount + (await getPendingWireRefundAmount(booking._id)))
+      : Math.max(0, Number(record.rentPaid || 0) + Number(record.depositPaid || 0)
+        - Number(record.refundedRent || 0) - Number(record.refundedDeposit || 0) - Number(record.refundedCharge || 0))
     if (amount <= 0) {
       continue
     }
@@ -923,6 +990,49 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
       vars: {
         date: record.cancelledAt ? dateKey(record.cancelledAt) : dateKey(now),
         reason: record.reason || (record.refundDecision === 'manual' ? 'manual refund' : 'wire refund'),
+        car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
+        driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
+        amount,
+        currency: env.BASE_CURRENCY.toUpperCase(),
+      },
+    })
+  }
+
+  // NEW-P2-03 — overpaid completions: a Completed contract whose
+  // overpaidDisposition sits at refundStatus 'pending' owes the
+  // disposition amount back, same chase as a pending cancel refund
+  // (owner only, once per day per booking). The chased amount is the
+  // disposition amount less Rent debits recorded since completion —
+  // the same figure as the pending-refunds row — so the chase stops
+  // once the refund is recorded. A 'credit' disposition has no debit
+  // to record, so it chases until staff mark it done.
+  const overpaidBookings = await Booking.find({
+    supplier: supplierId,
+    lifecycle: bookcarsTypes.ContractLifecycle.Completed,
+    'overpaidDisposition.refundStatus': 'pending',
+    deletedAt: null,
+  }).populate('car', 'name licensePlate').populate('driver', 'fullName').lean()
+  for (const booking of overpaidBookings) {
+    const disposition = booking.overpaidDisposition
+    if (!disposition || !owner
+      || (disposition.action !== 'refund' && disposition.action !== 'credit')
+      || !(Number(disposition.amount || 0) > 0)) {
+      continue
+    }
+    const recordedAt = disposition.recordedAt ? new Date(disposition.recordedAt) : new Date(0)
+    const amount = Math.max(0, Number(disposition.amount || 0) - (await getRentDebitsSince(booking._id, recordedAt)))
+    if (amount <= 0) {
+      continue
+    }
+    counts.pendingRefunds += await fanoutEvent(supplierId, [owner], owner, {
+      templateKey: 'auto.pendingRefund' as bookcarsTypes.NotificationTemplateKey,
+      kind: 'pendingRefund',
+      subjectType: 'booking',
+      subjectId: String(booking._id),
+      dedupeKey: `pending-refund-overpaid:${booking._id}:${dateKey(now)}`,
+      vars: {
+        date: disposition.recordedAt ? dateKey(disposition.recordedAt) : dateKey(now),
+        reason: `Overpaid at completion (${disposition.action}): ${disposition.reason || ''}`.trim(),
         car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
         driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
         amount,

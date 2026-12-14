@@ -72,13 +72,18 @@ app.use(compression({ threshold: 0 }))
 // F-10 — CORS headers must be set before the body parsers run, so a
 // malformed body rejected by the parser still carries them.
 app.use(cors())
-app.use(express.urlencoded({ limit: '50mb', extended: true }))
+app.use(express.urlencoded({ limit: '1mb', extended: true }))
 // F2 / W4 GAP-04: Stripe webhook signature verification needs the raw
 // request body — mount it BEFORE the global JSON parser consumes the
 // stream, with its own raw parser. stripeRoutes keeps the JSON-parsed
 // check endpoints; only the webhook lives here.
 app.use(stripeRoutesConfig.webhook, express.raw({ type: 'application/json', limit: '1mb' }), stripeController.handleStripeWebhook)
-app.use(express.json({ limit: '50mb' }))
+// Wave D (R14 #22) — JSON bodies cap at 1 MB (uploads are multipart).
+// The one legitimate larger JSON body is the signing PNG (1 MB
+// decoded = ~1.37 MB base64), which gets its own 2 MB parser first;
+// body-parser skips re-parsing once req._body is set.
+app.use('/api/sign', express.json({ limit: '2mb' }))
+app.use(express.json({ limit: '1mb' }))
 
 // app.options('*', cors())
 app.use(cookieParser(env.COOKIE_SECRET))
@@ -159,16 +164,26 @@ app.use((err: unknown, req: express.Request, res: express.Response, next: expres
     next(err)
     return
   }
-  logger.error(`[app] Unhandled error on ${req.method} ${req.originalUrl}`, err)
+  // R15 — route pattern only: originalUrl carries confirm-email /
+  // check-token credentials and emails in the path.
+  const routePattern = (req as { route?: { path?: string } }).route?.path || 'unmatched-route'
+  logger.error(`[app] Unhandled error on ${req.method} ${routePattern}`, err)
   const name = (err as { name?: string } | null)?.name
   const type = (err as { type?: string } | null)?.type
   if (name === 'MulterError') {
-    res.status(400).send(i18n.t('ERROR'))
+    // R18 — an oversized upload is 413, other multer errors 400.
+    const code = (err as { code?: string } | null)?.code
+    res.status(code === 'LIMIT_FILE_SIZE' ? 413 : 400).send(i18n.t('ERROR'))
+    return
+  }
+  // R18 — too-large body is 413; malformed body stays 400.
+  if (type === 'entity.too.large') {
+    res.status(413).json({ message: 'Request body too large' })
     return
   }
   // F-10 — a malformed body is a client error with a usable JSON message
   // (not the generic "Internal Error" text).
-  if (type === 'entity.parse.failed' || type === 'entity.too.large') {
+  if (type === 'entity.parse.failed') {
     res.status(400).json({ message: 'Invalid request body' })
     return
   }

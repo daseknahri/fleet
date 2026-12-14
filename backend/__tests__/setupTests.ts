@@ -12,10 +12,20 @@ afterAll(async () => {
   // would see 0x429. Lazy import keeps this teardown identical for
   // every suite (real client elsewhere, mock in f4) while letting
   // the mock win where it is registered.
-  const { default: redis } = await import('../src/config/redis.js')
   try {
-    await redis.quit()
+    const { default: redis } = await import('../src/config/redis.js')
+    try {
+      await redis.quit()
+    } catch {
+      redis.disconnect()
+    }
   } catch {
-    redis.disconnect()
+    // Best-effort teardown only. Suites that called
+    // jest.resetModules() leave the main ESM registry empty, so this
+    // import re-loads the redis -> logger -> helper/@sentry graph and
+    // can hit Jest 30's ESM loader race ("Module cache already has
+    // entry ... This is a bug in Jest"). That must not fail an
+    // otherwise-finished suite; the socket is closed by process exit
+    // (--forceExit in the gate) in that case.
   }
 })

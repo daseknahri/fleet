@@ -43,7 +43,7 @@ const strings = new LocalizedStrings({
     TO: 'To', TIMEZONE_MOROCCO: 'Morocco time',
     CLIENT: 'Client',
     RENTAL_TOTAL: 'Rental total',
-    DEPOSIT: 'Deposit',
+    DEPOSIT: 'Refundable deposit',
     PAID: 'Already paid',
     DUE_AT_PICKUP: 'Due at pickup',
     PICKUP_LOCATION: 'Pickup location',

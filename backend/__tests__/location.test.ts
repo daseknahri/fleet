@@ -122,7 +122,7 @@ describe('POST /api/validate-location', () => {
       .post('/api/validate-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test failure (no payload)
     res = await request(app)
@@ -151,7 +151,7 @@ describe('POST /api/create-location', () => {
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     // test success (no image)
     payload.image = undefined
@@ -336,7 +336,7 @@ describe('PUT /api/update-location/:id', () => {
     res = await request(app)
       .put(`/api/update-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -361,7 +361,7 @@ describe('GET /api/location-id/:name/:language', () => {
     // test failure (wrong language)
     res = await request(app)
       .get('/api/location-id/unknown/english')
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -385,7 +385,7 @@ describe('POST /api/create-location-image', () => {
     res = await request(app)
       .post('/api/create-location-image')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
 
     await testHelper.signout(token)
   })
@@ -583,7 +583,7 @@ describe('GET /api/location/:id/:language', () => {
     // test failure (language not found)
     res = await request(app)
       .get(`/api/location/${LOCATION_ID}/zh`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -600,7 +600,7 @@ describe('GET /api/locations/:page/:size/:language', () => {
     // test failure (wrong page number)
     res = await request(app)
       .get(`/api/locations/unknown/${testHelper.SIZE}/${language}`)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -623,7 +623,7 @@ describe('GET /api/locations-with-position/:language', () => {
     // test failure (wrong language)
     res = await request(app)
       .get('/api/locations-with-position/english')
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -662,6 +662,14 @@ describe('GET /api/check-location/:id', () => {
       .get(`/api/check-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
+
+    // R13-DATA-08 - a trashed car does not count: the location is free
+    car.deletedAt = new Date()
+    await car.save()
+    res = await request(app)
+      .get(`/api/check-location/${LOCATION_ID}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(204)
 
     // test success (location not related to a car)
     await Car.deleteOne({ _id: car._id })
@@ -1102,6 +1110,64 @@ describe('F5b (W2-20) coordinate range validation', () => {
 
     await deleteLocationAndValues(locationId)
 
+    await testHelper.signout(token)
+  })
+})
+
+//
+// R13-DATA-05 — deleteLocation refuses a location a live car references
+// (409 LOCATION_IN_USE with the count); a location referenced only by
+// trashed cars deletes.
+//
+describe('R13-DATA-05 delete-location usage guard', () => {
+  it('should refuse a location referenced by a live car, then delete it once the car is trashed', async () => {
+    const token = await testHelper.signinAsAdmin()
+    const supplierName = testHelper.getSupplierName()
+    const supplierId = await testHelper.createSupplier(`${supplierName}@test.bookcars.ma`, supplierName)
+    const locationId = await testHelper.createLocation('r13-data05-loc-en', 'r13-data05-loc-fr')
+    const car = new Car({
+      name: 'R13 DATA-05 car',
+      supplier: supplierId,
+      minimumAge: 21,
+      locations: [locationId],
+      dailyPrice: 78,
+      deposit: 950,
+      available: true,
+      type: bookcarsTypes.CarType.Diesel,
+      gearbox: bookcarsTypes.GearboxType.Automatic,
+      aircon: true,
+      seats: 5,
+      doors: 4,
+      fuelPolicy: bookcarsTypes.FuelPolicy.FreeTank,
+      mileage: -1,
+      cancellation: 0,
+      amendments: 0,
+      theftProtection: 0,
+      collisionDamageWaiver: 0,
+      fullInsurance: 0,
+      additionalDriver: 0,
+      range: bookcarsTypes.CarRange.Midi,
+    })
+    await car.save()
+
+    // live car references the location -> 409, nothing deleted
+    let res = await request(app)
+      .delete(`/api/delete-location/${locationId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(409)
+    expect(res.text).toContain('LOCATION_IN_USE')
+    expect(await Location.findById(locationId)).not.toBeNull()
+
+    // trashed car does not block -> 200
+    await Car.updateOne({ _id: car._id }, { $set: { deletedAt: new Date() } })
+    res = await request(app)
+      .delete(`/api/delete-location/${locationId}`)
+      .set(env.X_ACCESS_TOKEN, token)
+    expect(res.statusCode).toBe(200)
+    expect(await Location.findById(locationId)).toBeNull()
+
+    await Car.deleteOne({ _id: car._id })
+    await testHelper.deleteSupplier(supplierId)
     await testHelper.signout(token)
   })
 })

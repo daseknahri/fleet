@@ -10,14 +10,19 @@ import User from '../models/User'
 import LocationValue from '../models/LocationValue'
 import Location from '../models/Location'
 import * as logger from '../utils/logger'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { valuesIncludeSeedCountry } from '../utils/seedGuard'
 
 const canAccessAgencyCountry = (req: Request, supplierId?: string | mongoose.Types.ObjectId) => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
     return true
   }
   const agencyId = agencySupplierId(req)
-  return !!agencyId && (!supplierId || supplierId.toString() === agencyId)
+  // R15 (P2-4) — shared (supplier null) countries are admin-write-only;
+  // agency callers may read/use them but never update/delete them.
+  return !!agencyId && !!supplierId && supplierId.toString() === agencyId
 }
 
 const agencyCountryMatch = (req: Request): mongoose.QueryFilter<env.Country> => {
@@ -85,7 +90,7 @@ export const validate = async (req: Request, res: Response) => {
     }
   } catch (err) {
     logger.error(`[country.validate]  ${i18n.t('ERROR')} ${name}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -128,8 +133,8 @@ export const create = async (req: Request, res: Response) => {
     await country.save()
     res.send(country)
   } catch (err) {
-    logger.error(`[country.create] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[country.create] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -192,8 +197,8 @@ export const update = async (req: Request, res: Response) => {
     logger.error('[country.update] Country not found:', id)
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[country.update] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[country.update] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -235,13 +240,32 @@ export const deleteCountry = async (req: Request, res: Response) => {
     }
     // end of security check
 
+    // NEW-P2-11 — the Morocco country is seed data and is never
+    // hard-deleted, even with zero locations. (No booking hole here:
+    // bookings reference locations, not countries, and the location
+    // guard above blocks while any location exists.)
+    const countryValues = await LocationValue.find({ _id: { $in: country.values } }).select('value').lean()
+    if (valuesIncludeSeedCountry(countryValues)) {
+      res.status(409).send(`SEED_PROTECTED: Country ${id} is seed data and cannot be deleted`)
+      return
+    }
+
+    // R13-DATA-05 — a country that still has locations cannot be deleted:
+    // Location.country is a required ref, so the locations would dangle.
+    // Locations have no deletedAt, so any location blocks. No soft-delete
+    // on Country (Wave C scope — see deleteLocation).
+    const locationCount = await Location.countDocuments({ country: id })
+    if (locationCount > 0) {
+      res.status(409).send(`COUNTRY_IN_USE: ${locationCount} location(s) reference this country`)
+      return
+    }
 
     await Country.deleteOne({ _id: id })
     await LocationValue.deleteMany({ _id: { $in: country.values } })
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[country.delete] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -258,6 +282,11 @@ export const getCountry = async (req: Request, res: Response) => {
   const { id } = req.params
 
   try {
+    // R20 — a malformed id is a 400, never a CastError 500.
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      sendApiError(req, res, 400, 'INVALID_COUNTRY_ID')
+      return
+    }
     // GH-07 — a platform admin reached this country without a selector;
     // audit with the country's agency (the middleware deferred to this
     // controller because the path carries the country id).
@@ -286,7 +315,7 @@ export const getCountry = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[country.getCountry] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -301,8 +330,13 @@ export const getCountry = async (req: Request, res: Response) => {
  */
 export const getCountries = async (req: Request, res: Response) => {
   try {
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
     const { language } = req.params
     const keyword = escapeStringRegexp(String(req.query.s || ''))
     const options = 'i'
@@ -370,7 +404,7 @@ export const getCountries = async (req: Request, res: Response) => {
     res.json(countries)
   } catch (err) {
     logger.error(`[country.getCountries] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -477,7 +511,7 @@ export const getCountriesWithLocations = async (req: Request, res: Response) => 
     res.json(countries)
   } catch (err) {
     logger.error(`[country.getCountries] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -516,7 +550,7 @@ export const checkCountry = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[country.checkCountry] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -544,6 +578,6 @@ export const getCountryId = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[country.getCountryId] ${i18n.t('ERROR')} ${name}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

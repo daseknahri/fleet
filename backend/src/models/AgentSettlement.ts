@@ -26,7 +26,10 @@ const schema = new Schema<env.AgentSettlement>({
   confirmedAt: { type: Date },
   note: { type: String, trim: true, maxlength: 1000 },
   bookingRefs: [{ type: Schema.Types.ObjectId, ref: 'Booking' }],
+  // R18 — optional client idempotency key (double-click / retry safe).
+  idempotencyKey: { type: String, trim: true, maxlength: 200 },
 }, { timestamps: true, strict: true, collection: 'AgentSettlement' })
 
 schema.index({ supplier: 1, agent: 1, createdAt: -1 })
+schema.index({ idempotencyKey: 1 }, { unique: true, sparse: true })
 export default model<env.AgentSettlement>('AgentSettlement', schema)

@@ -195,7 +195,7 @@ describe('F8 / W5 D2 — dashboard summary serves Admin and agency from the same
   it('agency A sees its own exact figures, charges included', async () => {
     const res = await get(tokenA, `/api/dashboard/summary?${window}`)
     expect(res.status).toBe(200)
-    expect(res.body.metricDictionaryVersion).toBe('2026-12-02.3')
+    expect(res.body.metricDictionaryVersion).toBe('2026-12-13.1')
     // R9-23 — the pin bumped with the dictionary; the figures below are
     // unchanged (every F8 payment is in-window, every booking intersects).
     // A1: 500 + 100 charge, 200 collected → remaining 400. A2: 400, 0 → 400.
@@ -355,7 +355,8 @@ describe('F8 / W5 A5 — queue subjects navigate; manual create uses a typed sub
 
   it('creating an approval for an existing charge returns its booking URL', async () => {
     const res = await post(tokenA, '/api/approvals', {
-      subject: String(charge._id), subjectType: 'contract-charge', amount: 5000, currency: env.BASE_CURRENCY,
+      // Wave D auth P3-14: manual amount capped at the subject amount (50)
+      subject: String(charge._id), subjectType: 'contract-charge', amount: 50, currency: env.BASE_CURRENCY,
     })
     expect(res.status).toBe(201)
     approvalIds.push(res.body._id)
@@ -364,7 +365,7 @@ describe('F8 / W5 A5 — queue subjects navigate; manual create uses a typed sub
 
   it('creating an approval for an existing invoice returns its invoice URL', async () => {
     const res = await post(tokenA, '/api/approvals', {
-      subject: String(invoice._id), subjectType: 'invoice', amount: 40000, currency: env.BASE_CURRENCY,
+      subject: String(invoice._id), subjectType: 'invoice', amount: 400, currency: env.BASE_CURRENCY,
     })
     expect(res.status).toBe(201)
     approvalIds.push(res.body._id)

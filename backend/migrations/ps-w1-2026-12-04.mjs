@@ -12,16 +12,27 @@
  *     Mileage" claim is true car-for-car.
  *
  * Usage (from the repo root):
- *   node backend/migrations/ps-w1-2026-12-04.mjs [--apply]
+ *   node backend/migrations/ps-w1-2026-12-04.mjs [--apply] [--confirm <db>]
  *   BC_DB_URI must point at the target database.
+ *   R13-DATA-07: --apply refuses to run unless --confirm names the
+ *   database the URI actually points at (printed as "Target database"
+ *   by the dry run) - a typo'd URI must not retire/seed in the wrong
+ *   database.
  *
  * Without --apply this is a DRY RUN: it prints exactly what it would
  * change and exits 0 without writing anything. With --apply it writes,
  * then re-reads and prints the after-state as verification.
  *
+ * R13-DATA-04: the migration is safe to re-run — an already-retired
+ * Centre Logan with the expected reason logs and continues (a different
+ * reason still aborts), and both writes run in one transaction when the
+ * topology supports it (standalone mongod: sequential writes + warning;
+ * the re-run completes a half-applied state).
+ *
  * Live-DB instructions (deploy step): run the dry run against the
  * production database first, confirm the counts (1 car to retire,
- * 8 cars to unlimit — TEST-006 is already -1), then run with --apply,
+ * 8 cars to unlimit - TEST-006 is already -1), then run with
+ * --apply --confirm <db> (the database name the dry run printed),
  * then verify with:
  *   db.Car.countDocuments({ _id: ObjectId('6af25966b7e6b4f5b6a897d9'), deletedAt: { $ne: null } }) // 1
  *   db.Car.countDocuments({ name: /^TEST - /, deletedAt: null, mileage: -1 })                 // 9
@@ -53,6 +64,18 @@ const client = new MongoClient(uri)
 
 try {
   await client.connect()
+  // R13-DATA-07 - target-database identity check: print the database
+  // the URI actually points at, and refuse --apply unless the operator
+  // confirms it by name. A typo'd BC_DB_URI used to retire/seed in
+  // whatever database it pointed at; the dry-run printout was the
+  // only check.
+  const dbName = client.db().databaseName
+  console.log(`Target database: ${dbName}`)
+  const confirmIndex = process.argv.indexOf('--confirm')
+  const confirmDb = confirmIndex >= 0 ? process.argv[confirmIndex + 1] : undefined
+  if (apply && confirmDb !== dbName) {
+    fail(`--apply requires --confirm <database> matching the target database "${dbName}" - re-run with --apply --confirm ${dbName} after checking the dry-run printout`)
+  }
   const cars = client.db().collection('Car')
   const now = new Date()
 
@@ -65,7 +88,15 @@ try {
     fail(`Centre Logan identity mismatch: name=${centre.name} plate=${centre.licensePlate} — refusing to touch it`)
   }
   if (centre.deletedAt) {
-    fail('Centre Logan is already trashed — nothing to retire')
+    // R13-DATA-04 — an already-trashed Centre Logan with the expected
+    // reason is OK: log and continue to the mileage step, so a re-run
+    // after a partial apply exits 0. A different reason still aborts
+    // (refusing to guess what trashed it).
+    if (centre.deleteReason === RETIRE_REASON) {
+      console.log('Centre Logan is already retired (PS-01 reason matches) — continuing with the mileage step')
+    } else {
+      fail(`Centre Logan is already trashed with a different reason (${centre.deleteReason}) — refusing to guess`)
+    }
   }
 
   // Airport TEST-001 must exist and be live, or the whole run aborts.
@@ -87,7 +118,7 @@ try {
     .toArray()
   const toUnlimit = testCars.filter((car) => car.mileage !== -1)
 
-  console.log(`Centre Logan to retire: 1 (${centre.name}, plate ${centre.licensePlate})`)
+  console.log(`Centre Logan to retire: ${centre.deletedAt ? '0 (already retired)' : `1 (${centre.name}, plate ${centre.licensePlate})`}`)
   console.log(`Airport TEST-001 kept: ${airport.name} (mileage ${airport.mileage})`)
   console.log(`TEST fleet live: ${testCars.length}, already unlimited: ${testCars.length - toUnlimit.length}, to set mileage=-1: ${toUnlimit.length}`)
   for (const car of toUnlimit) {
@@ -99,18 +130,46 @@ try {
     process.exit(0)
   }
 
-  await cars.updateOne(
+  // R13-DATA-04 — both writes run in one transaction when the topology
+  // supports it (same supportsTransactions rule as the ledger: anything
+  // but a standalone mongod). On a standalone topology the writes run in
+  // order with a loud warning, and the idempotent re-run above is the
+  // recovery path: the retire step is skipped when already retired, the
+  // mileage step only touches cars that are not -1 yet.
+  const alreadyRetired = !!centre.deletedAt
+  const retireCentre = (session) => cars.updateOne(
     { _id: centre._id },
     {
       $set: { deletedAt: now, deleteReason: RETIRE_REASON },
       $push: { trashHistory: { at: now, action: 'trashed', reason: RETIRE_REASON } },
     },
+    { session },
   )
-  if (toUnlimit.length > 0) {
-    await cars.updateMany(
+  const unlimitFleet = (session) => (toUnlimit.length > 0
+    ? cars.updateMany(
       { _id: { $in: toUnlimit.map((car) => car._id) } },
       { $set: { mileage: -1 } },
+      { session },
     )
+    : Promise.resolve())
+  const applyWrites = async (session) => {
+    if (!alreadyRetired) {
+      await retireCentre(session)
+    }
+    await unlimitFleet(session)
+  }
+  const topologyType = client.topology?.description?.type
+  const supportsTransactions = !!topologyType && topologyType !== 'Single' && topologyType !== 'Unknown'
+  const session = client.startSession()
+  try {
+    if (supportsTransactions) {
+      await session.withTransaction(() => applyWrites(session))
+    } else {
+      console.warn('WARNING: database topology does not support transactions (standalone mongod) — the migration runs non-atomically; a failure between the two writes leaves a half-applied state that the idempotent re-run completes')
+      await applyWrites(session)
+    }
+  } finally {
+    await session.endSession()
   }
 
   // Verification — re-read, never trust the write result alone.

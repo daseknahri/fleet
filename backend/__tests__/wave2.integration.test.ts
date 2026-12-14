@@ -624,6 +624,7 @@ describe('W2 2.4 â€” deposit settlement posts in complete()', () => {
     await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250, bookcarsTypes.RentalPaymentMethod.Cash)
     await openSession(fixture.supplierToken, bookcarsTypes.CashAccountType.Cash, 0)
     const api = await toReturnReview(fixture)
+    // R13-LIFE-12: the return lands before from, so the early-return re-price leaves an overpayment; completes below carry the disposition.
     const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.ExtraKm, amount: 100, currency: 'MAD', reason: 'Extra kilometres driven' })
     expect(charge.status).toBe(201)
     const decided = await api.decideCharge(charge.body._id, { decision: bookcarsTypes.ApprovalDecision.Approved, note: 'Confirmed at return' })
@@ -636,7 +637,7 @@ describe('W2 2.4 â€” deposit settlement posts in complete()', () => {
 
   it('posts the return reversal and the kept Charge credit, stamps settledAt and the settlement payment ids', async () => {
     const { fixture, api, chargeId } = await settleFixture('settle-ok')
-    const res = await api.complete({ depositSettlement: { heldAmount: 250, keptAmount: 100, returnedAmount: 150, method: 'cash', note: 'W2 settlement' } })
+    const res = await api.complete({ depositSettlement: { heldAmount: 250, keptAmount: 100, returnedAmount: 150, method: 'cash', note: 'W2 settlement' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
     expect(res.status).toBe(200)
     expect(res.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
     const payments = await RentalPayment.find({ booking: fixture.booking._id }).lean()
@@ -691,7 +692,7 @@ describe('W2 2.4 â€” deposit settlement posts in complete()', () => {
     // Net held is now 2000 - 500 = 1500. Pre-fix the gross-credit walk
     // (2000) never matched the signed held total (1500) and complete()
     // refused with DEPOSIT_SETTLEMENT_UNRECONCILED forever.
-    const res = await api.complete({ depositSettlement: { heldAmount: 1500, keptAmount: 0, returnedAmount: 1500, method: 'cash' } })
+    const res = await api.complete({ depositSettlement: { heldAmount: 1500, keptAmount: 0, returnedAmount: 1500, method: 'cash' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
     expect(res.status).toBe(200)
     expect(res.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
   })
@@ -705,7 +706,7 @@ describe('W2 2.4 â€” deposit settlement posts in complete()', () => {
     const snapshot = await api.snapshot()
     expect(snapshot.status).toBe(201)
     fixtureSnapshotFiles.push(snapshot.body.pdfFile)
-    const res = await api.complete({ depositSettlement: { heldAmount: 2000, keptAmount: 0, returnedAmount: 2000, method: 'cash' } })
+    const res = await api.complete({ depositSettlement: { heldAmount: 2000, keptAmount: 0, returnedAmount: 2000, method: 'cash' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
     expect(res.status).toBe(200)
     expect(res.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
   })
@@ -742,7 +743,7 @@ describe('W2 2.4 â€” deposit settlement posts in complete()', () => {
     const snapshot = await api.snapshot()
     expect(snapshot.status).toBe(201)
     fixtureSnapshotFiles.push(snapshot.body.pdfFile)
-    const res = await api.complete({ depositSettlement: { keptAmount: 0, returnedAmount: 2000, method: 'cash' } })
+    const res = await api.complete({ depositSettlement: { keptAmount: 0, returnedAmount: 2000, method: 'cash' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
     expect(res.status).toBe(200)
     expect(res.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
   })
@@ -833,7 +834,9 @@ describe('W2 2.8 â€” contract guards', () => {
     const snapshot = await api.snapshot()
     expect(snapshot.status).toBe(201)
     fixtureSnapshotFiles.push(snapshot.body.pdfFile)
-    const res = await api.complete()
+    // R13-LIFE-07 — the deposit was collected: complete with an
+    // explicit disposition (no settlement in this test).
+    const res = await api.complete({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
     expect(res.status).toBe(200)
   })
 
@@ -855,12 +858,14 @@ describe('W2 2.8 â€” contract guards', () => {
 })
 
 describe('W2 2.9 â€” windows + customer cancel + PayPal order reuse', () => {
-  it('a customer cancel on a booking that cannot be cancelled online returns 409 with a plain message', async () => {
+  it('a customer cancel request is accepted on every booking; the paid cancellation option only affects refund terms (R15)', async () => {
     const fixture = await makeFixture('cust-cancel', { cancellation: false })
     const res = await request(app).post(`/api/cancel-booking/${fixture.booking._id.toString()}`).set(env.X_ACCESS_TOKEN, fixture.driverToken).send({})
-    expect(res.status).toBe(409)
-    expect(String(res.text)).toContain('cannot be cancelled online')
+    expect(res.status).toBe(200)
     const booking = await Booking.findById(fixture.booking._id).lean()
+    // A request, not a cancellation: staff still decide (D2 terms
+    // apply at refund time); the booking itself stays Pending.
+    expect(booking?.cancelRequest).toBe(true)
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Pending)
   })
 
@@ -1198,17 +1203,20 @@ describe('W2 remainder — 2.2 balance-based handover + completion gates (M5/C2/
     await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250, bookcarsTypes.RentalPaymentMethod.Cash)
     const api = ops(fixture)
     // Q14 gets the car out with rent outstanding; return it.
-    const handed = await api.handover()
+    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, photoFiles: ['handover.jpg'] })
     expect(handed.status).toBe(201)
     const returned = await api.return()
     expect(returned.status).toBe(201)
     const snapshot = await api.snapshot()
     expect(snapshot.status).toBe(201)
     fixtureSnapshotFiles.push(snapshot.body.pdfFile)
-    const refused = await api.complete()
+    // R13-LIFE-07 — the deposit was collected: a disposition is
+    // supplied so the close reaches the balance gate (the test's
+    // intent), instead of stopping at the deposit check.
+    const refused = await api.complete({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
     expect(refused.status).toBe(409)
     expect(String(refused.text)).toContain('BALANCE_OUTSTANDING')
-    const closed = await api.complete({ closeWithBalanceReason: 'Customer will wire the balance tomorrow; manager approved the close.' })
+    const closed = await api.complete({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, closeWithBalanceReason: 'Customer will wire the balance tomorrow; manager approved the close.' })
     expect(closed.status).toBe(200)
     expect(closed.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
     expect(closed.body.booking.closeWithBalance?.reason).toContain('wire the balance')

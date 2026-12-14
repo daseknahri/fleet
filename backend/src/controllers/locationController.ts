@@ -8,6 +8,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as helper from '../utils/helper'
 import * as env from '../config/env.config'
 import i18n from '../lang/i18n'
+import Booking from '../models/Booking'
 import Location from '../models/Location'
 import LocationValue from '../models/LocationValue'
 import Car from '../models/Car'
@@ -15,17 +16,61 @@ import Country from '../models/Country'
 import User from '../models/User'
 import ParkingSpot from '../models/ParkingSpot'
 import * as logger from '../utils/logger'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 import { invalidCoordinateField } from '../utils/locationHelper'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { unlinkStoredFile } from '../utils/storedFile'
+import { valuesIncludeTestName } from '../utils/seedGuard'
 
 const canAccessAgencyLocation = (req: Request, supplierId?: string | mongoose.Types.ObjectId) => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
     return true
   }
   const agencyId = agencySupplierId(req)
-  return !!agencyId && (!supplierId || supplierId.toString() === agencyId)
+  // R15 (P2-4) — shared (supplier null) locations are
+  // admin-write-only; agency callers read/use but never mutate.
+  return !!agencyId && !!supplierId && supplierId.toString() === agencyId
+}
+
+/**
+ * R15 (P2-4) — parentLocation must exist, belong to the same agency
+ * or be shared, not be the location itself, and not form a cycle.
+ */
+const validateParentLocation = async (
+  parentLocation: unknown,
+  supplierId: string,
+  selfId?: string,
+): Promise<boolean> => {
+  if (parentLocation === undefined || parentLocation === null || parentLocation === '') {
+    return true
+  }
+  if (!mongoose.isValidObjectId(parentLocation)) {
+    return false
+  }
+  const parentId = String(parentLocation)
+  if (selfId && parentId === selfId) {
+    return false
+  }
+  const seen = new Set<string>()
+  let currentId: string | undefined = parentId
+  for (let depth = 0; depth < 50 && currentId; depth += 1) {
+    if (seen.has(currentId) || (selfId && currentId === selfId)) {
+      return false
+    }
+    seen.add(currentId)
+    const doc: { supplier?: mongoose.Types.ObjectId | null, parentLocation?: mongoose.Types.ObjectId | null } | null = await Location.findById(currentId).select('supplier parentLocation').lean()
+    if (!doc) {
+      return false
+    }
+    if (depth === 0 && doc.supplier && doc.supplier.toString() !== supplierId) {
+      return false
+    }
+    currentId = doc.parentLocation ? doc.parentLocation.toString() : undefined
+  }
+  return !currentId
 }
 
 const canManageLocation = (user: { _id: mongoose.Types.ObjectId | string, type?: bookcarsTypes.UserType } | undefined, supplierId?: string) =>
@@ -117,7 +162,7 @@ export const validate = async (req: Request, res: Response) => {
     }
   } catch (err) {
     logger.error(`[location.validate]  ${i18n.t('ERROR')} ${name}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -190,6 +235,11 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
+    if (!(await validateParentLocation(parentLocation, supplier))) {
+      res.status(400).send('Invalid parentLocation')
+      return
+    }
+
     // F5b (W2-20): coordinates must be in range (latitude -90..90,
     // longitude -180..180); absent means "no coordinates". Validated
     // before ANY persistence — parking spots and values are created
@@ -215,14 +265,14 @@ export const create = async (req: Request, res: Response) => {
       // its values were already stored, leaving orphaned locations behind.
       const safeImagePreCheck = path.basename(image)
       if (safeImagePreCheck !== image) {
-        logger.warn(`[location.create] Directory traversal attempt (image): ${image}`)
+        logger.warn('[location.create] image path rejected')
         res.status(400).send('Invalid image filename')
         return
       }
       const tempDirPreCheck = path.resolve(env.CDN_TEMP_LOCATIONS)
       const sourcePathPreCheck = path.resolve(tempDirPreCheck, safeImagePreCheck)
       if (!sourcePathPreCheck.startsWith(tempDirPreCheck + path.sep)) {
-        logger.warn(`[location.create] Image source path escape attempt: ${sourcePathPreCheck}`)
+        logger.warn('[location.create] image path rejected')
         res.status(400).send('Invalid image path')
         return
       }
@@ -280,7 +330,7 @@ export const create = async (req: Request, res: Response) => {
 
       // If basename changed it, it's a traversal attempt
       if (safeImage !== image) {
-        logger.warn(`[location.create] Directory traversal attempt (image): ${image}`)
+        logger.warn('[location.create] image path rejected')
         res.status(400).send('Invalid image filename')
         return
       }
@@ -294,7 +344,7 @@ export const create = async (req: Request, res: Response) => {
       // 2. Ensure source stays inside temp directory
       // -----------------------------
       if (!sourcePath.startsWith(tempDir + path.sep)) {
-        logger.warn(`[location.create] Image source path escape attempt: ${sourcePath}`)
+        logger.warn('[location.create] image path rejected')
         res.status(400).send('Invalid image path')
         return
       }
@@ -317,7 +367,7 @@ export const create = async (req: Request, res: Response) => {
         // 4. Ensure destination stays inside locations directory
         // -----------------------------
         if (!newPath.startsWith(locationsDir + path.sep)) {
-          logger.warn(`[location.create] Image destination path escape attempt: ${newPath}`)
+          logger.warn('[location.create] image path rejected')
           res.status(400).send('Invalid image destination')
           return
         }
@@ -331,8 +381,8 @@ export const create = async (req: Request, res: Response) => {
 
     res.send(location)
   } catch (err) {
-    logger.error(`[location.create] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[location.create] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -403,6 +453,38 @@ export const update = async (req: Request, res: Response) => {
           if (badSpotCoordinate) {
             res.status(400).send(`Invalid parking spot ${badSpotCoordinate} at index ${index}`)
             return
+          }
+        }
+      }
+
+      if (!(await validateParentLocation(parentLocation, location.supplier?.toString() || '', location._id.toString()))) {
+        res.status(400).send('Invalid parentLocation')
+        return
+      }
+
+      // R15 (P2-4) — parking-spot nested ids must belong to this
+      // location (and value ids to their spot); foreign ids were
+      // previously updated/deleted by bare _id.
+      if (parkingSpots) {
+        const ownedSpotIds = new Set((location.parkingSpots || []).map((ps) => ps.toString()))
+        const submittedSpotIds = parkingSpots.filter((ps) => !!ps._id).map((ps) => String(ps._id))
+        if (submittedSpotIds.some((spotId) => !ownedSpotIds.has(spotId))) {
+          res.status(400).send('Invalid parkingSpots')
+          return
+        }
+        if (submittedSpotIds.length > 0) {
+          const ownedSpots = await ParkingSpot.find({ _id: { $in: submittedSpotIds } }).select('_id values').lean()
+          const valuesBySpot = new Map(ownedSpots.map((spot) => [
+            spot._id.toString(),
+            new Set((spot.values || []).map((valueId) => valueId.toString())),
+          ]))
+          for (const spot of parkingSpots.filter((ps) => !!ps._id)) {
+            const ownedValues = valuesBySpot.get(String(spot._id)) || new Set<string>()
+            const foreignValue = (spot.values || []).some((value) => !!value._id && !ownedValues.has(String(value._id)))
+            if (foreignValue) {
+              res.status(400).send('Invalid parkingSpots values')
+              return
+            }
           }
         }
       }
@@ -505,8 +587,8 @@ export const update = async (req: Request, res: Response) => {
     logger.error('[location.update] Location not found:', id)
     res.sendStatus(204)
   } catch (err) {
-    logger.error(`[location.update] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[location.update] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -550,6 +632,37 @@ export const deleteLocation = async (req: Request, res: Response) => {
     }
     // end of security check
 
+    // NEW-P2-11 — a TEST location (name starts with 'TEST -') is seed
+    // data and is never hard-deleted, even with zero linked rows.
+    const locationValues = await LocationValue.find({ _id: { $in: location.values } }).select('value').lean()
+    if (valuesIncludeTestName(locationValues)) {
+      res.status(409).send(`SEED_PROTECTED: Location ${id} is seed data and cannot be deleted`)
+      return
+    }
+
+    // R13-DATA-05 — a location a live car still references cannot be
+    // deleted: the car would silently lose its pickup location (restoreCar
+    // 409s LOCATION_MISSING only for trashed cars). Trashed cars do not
+    // block (same deletedAt: null predicate as the fleet summary). There
+    // is no soft-delete on Location/Country — that is a model + index +
+    // query-predicate change across the app (Wave C scope); the 409 guard
+    // is the fix.
+    const liveCarCount = await Car.countDocuments({ locations: id, deletedAt: null })
+    if (liveCarCount > 0) {
+      res.status(409).send(`LOCATION_IN_USE: ${liveCarCount} live car(s) reference this location`)
+      return
+    }
+
+    // NEW-P2-10 — a location referenced by ANY booking (live, past or
+    // cancelled) cannot be deleted either: Booking.pickupLocation /
+    // dropOffLocation are ObjectId refs, and deleting the location
+    // would leave them dangling (populate -> null). Same 409 shape
+    // as the car guard above.
+    const bookingCount = await Booking.countDocuments({ $or: [{ pickupLocation: id }, { dropOffLocation: id }] })
+    if (bookingCount > 0) {
+      res.status(409).send(`LOCATION_IN_USE: ${bookingCount} booking(s) reference this location`)
+      return
+    }
 
     await LocationValue.deleteMany({ _id: { $in: location.values } })
     await Location.deleteOne({ _id: id })
@@ -562,16 +675,13 @@ export const deleteLocation = async (req: Request, res: Response) => {
     }
 
     if (location.image) {
-      const image = path.join(env.CDN_LOCATIONS, location.image)
-      if (await helper.pathExists(image)) {
-        await asyncFs.unlink(image)
-      }
+      await unlinkStoredFile(env.CDN_LOCATIONS, location.image)
     }
 
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[location.delete] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -588,6 +698,11 @@ export const getLocation = async (req: Request, res: Response) => {
   const { id } = req.params
 
   try {
+    // R20 — a malformed id is a 400, never a CastError 500.
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      sendApiError(req, res, 400, 'INVALID_LOCATION_ID')
+      return
+    }
     const location = await Location
       .findById(id)
       .populate<{ country: env.CountryInfo }>({
@@ -648,7 +763,7 @@ export const getLocation = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[location.getLocation] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -663,8 +778,13 @@ export const getLocation = async (req: Request, res: Response) => {
  */
 export const getLocations = async (req: Request, res: Response) => {
   try {
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
     const { language } = req.params
     const keyword = escapeStringRegexp(String(req.query.s || ''))
     const options = 'i'
@@ -772,7 +892,7 @@ export const getLocations = async (req: Request, res: Response) => {
     res.json(locations)
   } catch (err) {
     logger.error(`[location.getLocations] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -836,7 +956,7 @@ export const getLocationsWithPosition = async (req: Request, res: Response) => {
     res.json(locations)
   } catch (err) {
     logger.error(`[location.getLocationsWithPosition] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -863,7 +983,7 @@ export const checkLocation = async (req: Request, res: Response) => {
     }
 
     const carCount = await Car
-      .find({ locations: _id } as any).find(agencyLocationMatch(req) as any)
+      .find({ locations: _id, deletedAt: null } as any).find(agencyLocationMatch(req) as any)
       .limit(1)
       .countDocuments()
 
@@ -880,7 +1000,7 @@ export const checkLocation = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[location.checkLocation] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -908,7 +1028,7 @@ export const getLocationId = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[location.getLocationId] ${i18n.t('ERROR')} ${name}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -946,7 +1066,7 @@ export const createImage = async (req: Request, res: Response) => {
     res.json(filename)
   } catch (err) {
     logger.error(`[location.createImage] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -999,10 +1119,7 @@ export const updateImage = async (req: Request, res: Response) => {
 
     if (location) {
       if (location.image) {
-        const image = path.join(env.CDN_LOCATIONS, location.image)
-        if (await helper.pathExists(image)) {
-          await asyncFs.unlink(image)
-        }
+        await unlinkStoredFile(env.CDN_LOCATIONS, location.image)
       }
 
       const filename = `${location._id}_${Date.now()}${path.extname(file.originalname)}`
@@ -1029,7 +1146,7 @@ export const updateImage = async (req: Request, res: Response) => {
 
   } catch (err) {
     logger.error(`[location.updateImage] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1073,10 +1190,7 @@ export const deleteImage = async (req: Request, res: Response) => {
 
     if (location) {
       if (location.image) {
-        const image = path.join(env.CDN_LOCATIONS, location.image)
-        if (await helper.pathExists(image)) {
-          await asyncFs.unlink(image)
-        }
+        await unlinkStoredFile(env.CDN_LOCATIONS, location.image)
       }
       location.image = null
 
@@ -1086,7 +1200,7 @@ export const deleteImage = async (req: Request, res: Response) => {
     }
   } catch (err) {
     logger.error(`[location.deleteImage] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1132,6 +1246,6 @@ export const deleteTempImage = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[location.deleteTempImage] ${i18n.t('ERROR')} ${image}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

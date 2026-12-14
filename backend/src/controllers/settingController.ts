@@ -41,7 +41,7 @@ export const getSettings = async (req: Request, res: Response) => {
     res.json(settings)
   } catch (err) {
     logger.error(`[setting.getSettings] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -58,15 +58,22 @@ export const getSettings = async (req: Request, res: Response) => {
  */
 export const getConnections = async (req: Request, res: Response) => {
   try {
+    // Wave D (R14 #20) — placeholder literals report as
+    // unconfigured, not configured (auth is verifyToken+authAdmin
+    // on the route, already in place).
+    const configured = (value: string | undefined, placeholder: string) => Boolean(value) && value !== placeholder
     res.json({
-      stripe: Boolean(env.STRIPE_SECRET_KEY),
-      paypal: Boolean(env.PAYPAL_CLIENT_ID),
+      // Provider-disabled mode: report the resolved enabled state,
+      // not mere credential presence (a baked placeholder is present
+      // but the provider is off).
+      stripe: env.STRIPE_ENABLED,
+      paypal: env.PAYPAL_ENABLED,
       smtp: Boolean(env.SMTP_HOST),
-      push: Boolean(env.EXPO_ACCESS_TOKEN),
+      push: configured(env.EXPO_ACCESS_TOKEN, 'EXPO_ACCESS_TOKEN'),
     } satisfies bookcarsTypes.SettingsConnections)
   } catch (err) {
     logger.error(`[setting.getConnections] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -134,6 +141,6 @@ export const updateSettings = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[setting.updateSettings] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

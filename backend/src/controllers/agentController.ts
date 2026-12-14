@@ -3,9 +3,10 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import Agent from '../models/Agent'
 import AgentSettlement from '../models/AgentSettlement'
+import Booking from '../models/Booking'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import {
   getAgentFigures, getAgentKpis, fifoBookingRefs, isValidCommission, roundMoney,
 } from '../utils/agentCommission'
@@ -27,12 +28,16 @@ import {
  * confirmedAt are stamped server-side from the session.
  */
 
-const scope = (req: Request) => {
+// R15 (P2-3) — an admin agency selector is honoured: with a
+// selector the scope is that agency only; without one (platform
+// route or single-resource call) admin scope stays platform-wide
+// and the resource access is audit-logged by the handler.
+const scope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
-    const requested = typeof req.query.supplier === 'string' ? req.query.supplier : undefined
-    return requested && mongoose.isValidObjectId(requested) ? { supplier: requested } : {}
+    return selected ? { supplier: selected } : {}
   }
-  return { supplier: agencySupplierId(req) || '000000000000000000000000' }
+  return { supplier: selected || '000000000000000000000000' }
 }
 
 const supplierForWrite = (req: Request): string | undefined => {
@@ -120,18 +125,17 @@ export const list = async (req: Request, res: Response) => {
     }))
     res.json(enriched)
   } catch (err) {
-    logger.error('[agent.list]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.list]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
 export const kpis = async (req: Request, res: Response) => {
   try {
-    const supplierId = req.user?.type === bookcarsTypes.UserType.Admin
-      ? (typeof req.query.supplier === 'string' && mongoose.isValidObjectId(req.query.supplier) ? req.query.supplier : undefined)
-      : agencySupplierId(req)
+    const supplierId = agencySupplierId(req)
+      || (req.user?.type === bookcarsTypes.UserType.Admin && typeof req.query.supplier === 'string' && mongoose.isValidObjectId(req.query.supplier) ? req.query.supplier : undefined)
     res.json(await getAgentKpis(supplierId))
   } catch (err) {
-    logger.error('[agent.kpis]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.kpis]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -140,6 +144,7 @@ export const getOne = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const agent = await Agent.findOne({ _id: req.params.id, ...scope(req) }).lean()
     if (!agent) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (agent.supplier as { _id?: unknown } | undefined)?._id?.toString() || agent.supplier?.toString(), 'agent:access')
     const figures = await getAgentFigures(agent.supplier, agent._id)
     const settlements = await AgentSettlement.find({ supplier: agent.supplier, agent: agent._id })
       .sort({ createdAt: -1 })
@@ -147,7 +152,7 @@ export const getOne = async (req: Request, res: Response) => {
       .lean()
     res.json({ ...agent, due: figures.due, rentalBrought: figures.rentalBrought, settlements })
   } catch (err) {
-    logger.error('[agent.getOne]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.getOne]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -172,7 +177,7 @@ export const create = async (req: Request, res: Response) => {
     const figures = await getAgentFigures(agent.supplier, agent._id)
     res.status(201).json({ ...agent.toObject(), due: figures.due, rentalBrought: figures.rentalBrought })
   } catch (err) {
-    logger.error('[agent.create]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.create]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -181,6 +186,7 @@ export const update = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const agent = await Agent.findOne({ _id: req.params.id, ...scope(req) })
     if (!agent) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (agent.supplier as { _id?: unknown } | undefined)?._id?.toString() || agent.supplier?.toString(), 'agent:access')
     const validated = validateAgentInput((req.body || {}) as Record<string, unknown>, true)
     if ('error' in validated) { res.status(400).send(validated.error); return }
     // Cross-field rule on partial updates: a percent commission above 100
@@ -195,18 +201,50 @@ export const update = async (req: Request, res: Response) => {
     const figures = await getAgentFigures(agent.supplier, agent._id)
     res.json({ ...agent.toObject(), due: figures.due, rentalBrought: figures.rentalBrought })
   } catch (err) {
-    logger.error('[agent.update]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.update]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
 export const remove = async (req: Request, res: Response) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
-    const deleted = await Agent.deleteOne({ _id: req.params.id, ...scope(req) })
+    const agent = await Agent.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier').lean()
+    if (!agent) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, agent.supplier?.toString(), 'agent:remove')
+    // Wave D (auth P3-6) — an agent with settlements or bookings is
+    // history: deleting it orphaned both. Block, do not cascade.
+    const [settlement, booking] = await Promise.all([
+      AgentSettlement.findOne({ agent: agent._id }).select('_id').lean(),
+      Booking.findOne({ 'agent.agent': agent._id }).select('_id').lean(),
+    ])
+    if (settlement || booking) {
+      res.status(409).send(`AGENT_IN_USE: This agent has ${settlement ? 'settlements' : 'bookings'} and cannot be deleted. Deactivate it instead.`)
+      return
+    }
+    const deleted = await Agent.deleteOne({ _id: agent._id })
     if (!deleted.deletedCount) { res.sendStatus(404); return }
     res.sendStatus(200)
   } catch (err) {
-    logger.error('[agent.remove]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.remove]', err); res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+// R18 — per-agent in-process settle lock: two concurrent settles
+// re-check the outstanding balance serially instead of both passing
+// against the same due figure. (Multi-instance deployments still rely
+// on the idempotency key + the due re-check inside the lock.)
+const settleLocks = new Map<string, Promise<unknown>>()
+const withSettleLock = async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+  const previous = settleLocks.get(key) || Promise.resolve()
+  let release!: () => void
+  const current = new Promise<void>((resolve) => { release = resolve })
+  settleLocks.set(key, previous.then(() => current))
+  await previous
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (settleLocks.get(key) === current) settleLocks.delete(key)
   }
 }
 
@@ -215,32 +253,58 @@ export const settle = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) { res.sendStatus(404); return }
     const agent = await Agent.findOne({ _id: req.params.id, ...scope(req) }).lean()
     if (!agent) { res.sendStatus(404); return }
+    await logAdminResourceAccess(req, (agent.supplier as { _id?: unknown } | undefined)?._id?.toString() || agent.supplier?.toString(), 'agent:access')
     const body = (req.body || {}) as Record<string, unknown>
-    const amount = roundMoney(Number(body.amount))
+    const amount = typeof body.amount === 'number' ? roundMoney(body.amount) : Number.NaN
     if (!Number.isFinite(amount) || amount <= 0) {
       res.status(400).send('Settlement amount must be greater than zero'); return
     }
     if (!Object.values(bookcarsTypes.AgentSettlementMethod).includes(body.method as bookcarsTypes.AgentSettlementMethod)) {
       res.status(400).send('Invalid settlement method'); return
     }
-    const figures = await getAgentFigures(agent.supplier, agent._id)
-    if (amount > figures.due) {
-      res.status(400).send('Settlement amount exceeds the outstanding balance for this agent'); return
+    const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : ''
+    if (idempotencyKey !== '' && (idempotencyKey.length < 8 || idempotencyKey.length > 200)) {
+      res.status(400).send('Invalid settlement idempotency key'); return
     }
-    const bookingRefs = await fifoBookingRefs(agent.supplier, agent._id, amount, figures.settled)
-    const settlement = await AgentSettlement.create({
-      supplier: agent.supplier,
-      agent: agent._id,
-      amount,
-      method: body.method as bookcarsTypes.AgentSettlementMethod,
-      confirmedBy: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
-      confirmedAt: new Date(),
-      note: cleanText(body.note, 1000),
-      bookingRefs,
+    const outcome = await withSettleLock(agent._id.toString(), async () => {
+      if (idempotencyKey !== '') {
+        const existing = await AgentSettlement.findOne({ idempotencyKey })
+        if (existing) {
+          const samePayload = existing.agent.toString() === agent._id.toString()
+            && Math.abs(Number(existing.amount) - amount) <= 0.005
+            && existing.method === body.method
+          if (!samePayload) {
+            return { status: 409, body: 'AGENT_SETTLE_IDEMPOTENCY_MISMATCH: This idempotency key was already used with a different settlement payload.' }
+          }
+          const figuresNow = await getAgentFigures(agent.supplier, agent._id)
+          await existing.populate({ path: 'confirmedBy', select: 'fullName email' })
+          return { status: 200, body: { settlement: existing, due: figuresNow.due } }
+        }
+      }
+      const figures = await getAgentFigures(agent.supplier, agent._id)
+      if (amount > figures.due) {
+        return { status: 400, body: 'Settlement amount exceeds the outstanding balance for this agent' }
+      }
+      const bookingRefs = await fifoBookingRefs(agent.supplier, agent._id, amount, figures.settled)
+      const settlement = await AgentSettlement.create({
+        supplier: agent.supplier,
+        agent: agent._id,
+        amount,
+        method: body.method as bookcarsTypes.AgentSettlementMethod,
+        confirmedBy: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
+        confirmedAt: new Date(),
+        note: cleanText(body.note, 1000),
+        bookingRefs,
+        ...(idempotencyKey !== '' ? { idempotencyKey } : {}),
+      })
+      await settlement.populate({ path: 'confirmedBy', select: 'fullName email' })
+      return { status: 201, body: { settlement, due: roundMoney(figures.due - amount) } }
     })
-    await settlement.populate({ path: 'confirmedBy', select: 'fullName email' })
-    res.status(201).json({ settlement, due: roundMoney(figures.due - amount) })
+    if (typeof outcome.body === 'string') {
+      res.status(outcome.status).send(outcome.body); return
+    }
+    res.status(outcome.status).json(outcome.body)
   } catch (err) {
-    logger.error('[agent.settle]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[agent.settle]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }

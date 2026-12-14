@@ -263,7 +263,7 @@ const settle = async (fixture: any) => {
   const base = `/api/contract-operations/${fixture.booking._id.toString()}`
   const header = { [env.X_ACCESS_TOKEN]: fixture.supplierToken }
   const handed = await request(app).post(`${base}/handover`).set(header)
-    .send({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    .send({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'], latePickupConfirmed: true }) // R13 final gate: LIFE-10 escape hatch — settle fixtures hand over "now" with to today/past; their intent is return/late-fee/location, not handover timing
   expect(handed.status).toBe(201)
   fixtureInspectionIds.push(handed.body.inspection._id)
   const returned = await request(app).post(`${base}/return`).set(header)
@@ -528,7 +528,7 @@ describe('R10-B-02 + NEW-04 — Reports builder universe and the negative collec
     expect(summary.body.metrics.contracts).toBe(2)
     const builder = await request(app).get(`/api/reports/builder?${range}`).set(env.X_ACCESS_TOKEN, f.supplierToken)
     expect(builder.status).toBe(200)
-    expect(builder.body.metricDictionaryVersion).toBe('2026-12-02.3')
+    expect(builder.body.metricDictionaryVersion).toBe('2026-12-13.1')
     expect(builder.body.totals.collected).toBe(1400)
     expect(builder.body.totals.rentRefunded).toBe(600)
     expect(builder.body.totals.bookingsCount).toBe(2)
@@ -537,7 +537,7 @@ describe('R10-B-02 + NEW-04 — Reports builder universe and the negative collec
     expect(summary.body.metrics.estimatedMargin).toBe(builder.body.totals.net)
     const dashboard = await request(app).get(`/api/dashboard/summary?${range}`).set(env.X_ACCESS_TOKEN, f.supplierToken)
     expect(dashboard.status).toBe(200)
-    expect(dashboard.body.metricDictionaryVersion).toBe('2026-12-02.3')
+    expect(dashboard.body.metricDictionaryVersion).toBe('2026-12-13.1')
     expect(dashboard.body.collected).toBe(summary.body.metrics.revenueCollected)
     expect(dashboard.body.rentRefunded).toBe(600)
     // R2-B18: the dashboard excludes the live pay-later hold (no
@@ -730,6 +730,11 @@ describe('R10-C06 — booking settings are enforced server-side', () => {
       expect(searched.status).toBe(400)
       expect(String(searched.text)).toContain('BOOKING_TOO_SOON')
       const checkedOut = await request(app).post('/api/checkout').send({
+        // R15 driver proof: send the driver object, as guest checkout does.
+        driver: {
+          email: f.driver.email, fullName: f.driver.fullName,
+          phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+        },
         booking: {
           car: f.car._id.toString(), driver: f.driver._id.toString(),
           pickupLocation: f.locationA._id.toString(), dropOffLocation: f.locationA._id.toString(),
@@ -867,6 +872,11 @@ describe('R10-C11 — a flat one-way fee shows at checkout and in the settlement
     expect(car.status).toBe(200)
     expect(car.body.oneWayFee).toBe(500)
     const checkedOut = await request(app).post('/api/checkout').send({
+      // R15 driver proof: send the driver object, as guest checkout does.
+      driver: {
+        email: f.driver.email, fullName: f.driver.fullName,
+        phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+      },
       booking: {
         car: f.car._id.toString(), driver: f.driver._id.toString(),
         pickupLocation: f.locationA._id.toString(), dropOffLocation: f.locationB._id.toString(),
@@ -973,7 +983,7 @@ describe('R10-C13 — staff cancel with a partial refund, and marking a manual r
     expect(cancelled.status).toBe(200)
     expect((await Booking.findById(f.booking._id).lean())?.cancellationRecord?.refundStatus).toBe('pending')
     const done = await request(app).post(`/api/bookings/${f.booking._id.toString()}/mark-manual-refund-done`)
-      .set(env.X_ACCESS_TOKEN, admin2Token).send()
+      .set(env.X_ACCESS_TOKEN, admin2Token).send({ refundedAmount: 1000 })
     expect(done.status).toBe(200)
     const stored = await Booking.findById(f.booking._id).lean()
     expect(stored?.cancellationRecord?.refundStatus).toBe('refunded')

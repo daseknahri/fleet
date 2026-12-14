@@ -72,7 +72,10 @@ import '@/assets/css/checkout.css'
 // Make sure to call `loadStripe` outside of a component’s render to avoid
 // recreating the `Stripe` object on every render.
 //
-const stripePromise = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe ? loadStripe(env.STRIPE_PUBLISHABLE_KEY) : null
+// QA 12 Dec — no publishable key configured (local / pay-later-only
+// deployments): loadStripe('') throws a console IntegrationError on
+// every checkout/booking view. Only initialise Stripe with a real key.
+const stripePromise = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe && env.STRIPE_PUBLISHABLE_KEY && env.STRIPE_PUBLISHABLE_KEY !== 'undefined' ? loadStripe(env.STRIPE_PUBLISHABLE_KEY) : null
 
 const Checkout = () => {
   const location = useLocation()
@@ -99,6 +102,10 @@ const Checkout = () => {
   const [success, setSuccess] = useState(false)
   const [loadingPage, setLoadingPage] = useState(true)
   const [loadError, setLoadError] = useState(false)
+  // R13-CX-04 — FX fallback flag (mirrors Car.tsx R2-A14): when the
+  // currency conversion fails, prices render in the base currency
+  // with a notice instead of the bare load error.
+  const [conversionFallback, setConversionFallback] = useState(false)
   const [recaptchaError, setRecaptchaError] = useState(false)
   const adRequired = true
   const [adManuallyChecked, setAdManuallyChecked] = useState(false)
@@ -114,6 +121,10 @@ const Checkout = () => {
   // const [distance, setDistance] = useState('')
   const [licenseRequired, setLicenseRequired] = useState(false)
   const [license, setLicense] = useState<string | null>(null)
+  // R13-CX-10 — the licence file is never stored in the draft, so a
+  // restored draft can silently leave the licence missing until the
+  // submit gate. Warn as soon as a draft is restored without one.
+  const [licenseRestoreWarning, setLicenseRestoreWarning] = useState(false)
   const [openMapDialog, setOpenMapDialog] = useState(false)
   const [payPalLoaded, setPayPalLoaded] = useState(false)
   const [payPalInit, setPayPalInit] = useState(false)
@@ -162,7 +173,8 @@ const Checkout = () => {
   // restores it. Driver PII (email/phone/birthDate) lives in
   // sessionStorage only, never the URL or localStorage. Written
   // debounced while the form is visible; the licence file is separate
-  // state and is never stored.
+  // state and is never stored (R13-CX-10: a restored draft with no
+  // licence on file warns the guest to re-upload before submit).
   useEffect(() => {
     if (!visible) {
       return undefined
@@ -198,6 +210,23 @@ const Checkout = () => {
   // the local computation; after submit the backend's financial snapshot
   // (amountDueNow) wins, exactly as the summary did.
   const totalAmount = payLater ? price : amountDueNow ?? (payDeposit ? depositPrice : payInFull ? price + depositPrice : price)
+  const dueNowAmount = payLater ? 0 : totalAmount
+  const rentDueAtPickup = payLater || payDeposit ? price : 0
+  const cautionDueAtPickup = payInFull || payDeposit ? 0 : depositPrice
+  const dueAtPickupAmount = rentDueAtPickup + cautionDueAtPickup
+  const paymentModeValue = payLater ? 'payLater' : payDeposit ? 'payDeposit' : payInFull ? 'payInFull' : 'payOnline'
+  const bookLabel = payLater ? strings.BOOK_PAY_LATER : strings.BOOK_ONLINE
+
+  // QA 12 Dec — depositPrice starts at 0 before the car loads, so the
+  // old effect fired on mount and silently preselected pay-in-full
+  // online (rent + deposit due now) even for pay-later agencies.
+  // Wait for the car, then default pay-later agencies to pay at
+  // pickup; pay-in-full is only the no-deposit fallback.
+  useEffect(() => {
+    if (!car || payInFull || payLater || payDeposit) return
+    if (car.supplier.payLater) setValue('payLater', true)
+    else if (depositPrice === 0) setValue('payInFull', true)
+  }, [car, depositPrice, payInFull, payLater, payDeposit, setValue])
 
   const validatePhone = (phone: string) => {
     return isMobilePhone(phone)
@@ -249,6 +278,7 @@ const Checkout = () => {
         ?? (err as { response?: { status?: number } })?.response?.status
       const body = (err as { response?: { data?: unknown } })?.response?.data
       const message = typeof body === 'string' ? body : ''
+      if ((err as { code?: string })?.code === 'ECONNABORTED' || (err as { code?: string })?.code === 'ETIMEDOUT') { helper.error(err, strings.TIMEOUT_CHECK); return }
       // R2-A09 - the backend's plain-string body names the problem; map it.
       // Never claim "email already registered" unless the body says so (it
       // never does on this funnel - the guest branch reuses an existing user).
@@ -337,7 +367,7 @@ const Checkout = () => {
         price: 0,
       }
 
-      if (adRequired && additionalDriver && data.additionalDriverBirthDate) {
+      if (additionalDriver && data.additionalDriverBirthDate) {
         _additionalDriver = {
           fullName: data.additionalDriverFullName!,
           email: data.additionalDriverEmail!,
@@ -413,7 +443,17 @@ const Checkout = () => {
     }
   }
 
-  const onLoad = async (_user?: bookcarsTypes.User) => {
+  // R13-CX-04 — Retry for a failed load: clears the error and
+  // re-runs the same load the Layout effect ran.
+  const handleRetryLoad = () => {
+    setLoadError(false)
+    setConversionFallback(false)
+    setLoadingPage(true)
+    void loadCheckout(user)
+  }
+
+  const loadCheckout = async (_user?: bookcarsTypes.User) => {
+    setConversionFallback(false)
     setUser(_user)
     setAuthenticated(_user !== undefined)
     setLanguage(UserService.getLanguage())
@@ -483,9 +523,27 @@ const Checkout = () => {
       }
 
       const priceChangeRate = _car.supplier.priceChangeRate || 0
-      const _price = await PaymentService.convertPrice(bookcarsHelper.calculateTotalPrice(_car, _from, _to, priceChangeRate))
-      const _oneWayFee = _car.oneWayFee ? await PaymentService.convertPrice(_car.oneWayFee) : 0
-      let _depositPrice = _car.deposit > 0 ? await PaymentService.convertPrice(_car.deposit) : 0
+      // R13-CX-04 — FX fallback, mirroring Car.tsx R2-A14: a failed
+      // conversion falls back to raw base-currency amounts with a
+      // notice, instead of the bare load error. Only car/location
+      // fetch failures still reach the error branch below.
+      let _price: number
+      let _oneWayFee = 0
+      let _depositPrice = 0
+      try {
+        _price = await PaymentService.convertPrice(bookcarsHelper.calculateTotalPrice(_car, _from, _to, priceChangeRate))
+        // R13-CX-01 — the fee applies only when drop-off differs from
+        // pickup (the comparison already exists at :474); a
+        // same-location guest previously saw an inflated total plus a
+        // spurious fee row.
+        _oneWayFee = (dropOffLocationId !== pickupLocationId && _car.oneWayFee) ? await PaymentService.convertPrice(_car.oneWayFee) : 0
+        _depositPrice = _car.deposit > 0 ? await PaymentService.convertPrice(_car.deposit) : 0
+      } catch {
+        _price = bookcarsHelper.calculateTotalPrice(_car, _from, _to, priceChangeRate)
+        _oneWayFee = (dropOffLocationId !== pickupLocationId && _car.oneWayFee) ? _car.oneWayFee : 0
+        _depositPrice = _car.deposit > 0 ? _car.deposit : 0
+        setConversionFallback(true)
+      }
       _depositPrice += _depositPrice * (priceChangeRate / 100)
 
       const included = (val: number) => val === 0
@@ -507,6 +565,10 @@ const Checkout = () => {
       // R2-A03 - restore the saved form draft, but only when it belongs
       // to this same car: a draft from an earlier booking must not leak
       // its option choices into a different car's form.
+      // R13-CX-10 - the licence file is never stored in the draft: when
+      // a draft is restored and this supplier requires a licence the
+      // guest has none on file for, warn now instead of at submit.
+      let draftRestored = false
       try {
         const storedState = readCheckoutBackup()
         const draftRaw = sessionStorage.getItem('bc-checkout-form')
@@ -517,9 +579,13 @@ const Checkout = () => {
             birthDate: draft.birthDate ? new Date(draft.birthDate) : undefined,
             additionalDriverBirthDate: draft.additionalDriverBirthDate ? new Date(draft.additionalDriverBirthDate) : undefined,
           })
+          draftRestored = true
         }
       } catch {
         // Corrupted storage counts as no draft.
+      }
+      if (draftRestored && _car.supplier.licenseRequired && !_user?.license) {
+        setLicenseRestoreWarning(true)
       }
       setVisible(true)
     } catch (err) {
@@ -531,7 +597,7 @@ const Checkout = () => {
 
   return (
     <>
-      <Layout onLoad={onLoad} strict={false}>
+      <Layout onLoad={loadCheckout} strict={false}>
         {!user?.blacklisted && visible && car && from && to && pickupLocation && dropOffLocation && (
           <>
             <div className="checkout">
@@ -676,6 +742,7 @@ const Checkout = () => {
                               {(errors.email && errors.email.message) || ''}
                               {(emailInfo && !errors.email && strings.EMAIL_INFO) || ''}
                             </FormHelperText>
+                            <FormHelperText>{strings.ACCOUNT_DISCLOSURE}</FormHelperText>
                           </FormControl>
                           <FormControl fullWidth margin="dense">
                             <InputLabel className="required" htmlFor="checkout-phone">{commonStrings.PHONE}</InputLabel>
@@ -768,6 +835,7 @@ const Checkout = () => {
                             onUpload={(filename) => {
                               if (filename) {
                                 setLicenseRequired(false)
+                                setLicenseRestoreWarning(false)
                               } else {
                                 setLicenseRequired(true)
                               }
@@ -779,6 +847,9 @@ const Checkout = () => {
                             }}
                             hideDelete={!!clientSecret || payPalLoaded}
                           />
+                          {licenseRestoreWarning && (
+                            <div className="license-restore-warning">{strings.LICENSE_REUPLOAD_WARNING}</div>
+                          )}
                         </div>
                       </div>
                     )}
@@ -884,7 +955,7 @@ const Checkout = () => {
                       <div className="payment-options">
                         <FormControl>
                           <RadioGroup
-                            defaultValue={depositPrice > 0 ? 'payOnline' : 'payInFull'}
+                            value={depositPrice > 0 ? paymentModeValue : 'payInFull'}
                             onChange={(e) => {
                               setValue('payLater', e.target.value === 'payLater')
                               setValue('payDeposit', e.target.value === 'payDeposit')
@@ -1011,45 +1082,38 @@ const Checkout = () => {
                           }
                         </div>
                       </div>
-                      {payLater && (
+                      {/* R13-CX-03 — one explicit "Total due now" row in every
+                          payment mode, using the already-computed
+                          totalAmount (payLater still shows 0). The
+                          payLater-only DUE_NOW-0 row is subsumed. */}
+                      <div className="payment-info-row">
+                        <div className="payment-info-title">{strings.DUE_NOW}</div>
+                        <div className="payment-info-price">
+                          {bookcarsHelper.formatPrice(payLater ? 0 : totalAmount, commonStrings.CURRENCY, language)}
+                        </div>
+                      </div>
+                      <div className="payment-info-row">
+                        <div className="payment-info-title">{strings.RENT_DUE_AT_PICKUP}</div>
+                        <div className="payment-info-price">{bookcarsHelper.formatPrice(rentDueAtPickup, commonStrings.CURRENCY, language)}</div>
+                      </div>
+                      {depositPrice > 0 && (
                         <div className="payment-info-row">
-                          <div className="payment-info-title">{strings.DUE_NOW}</div>
-                          <div className="payment-info-price">
-                            {bookcarsHelper.formatPrice(0, commonStrings.CURRENCY, language)}
-                          </div>
+                          <div className="payment-info-title">{payInFull || payDeposit ? strings.DEPOSIT_INCLUDED : strings.DEPOSIT_DUE_AT_PICKUP}</div>
+                          <div className="payment-info-price">{bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}</div>
                         </div>
                       )}
-                      {payDeposit && depositPrice > 0 && (
-                        <div className="payment-info-row">
-                          <div className="payment-info-title">{strings.DEPOSIT}</div>
-                          <div className="payment-info-price">
-                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
-                          </div>
-                        </div>
-                      )}
-                      {payDeposit && (
-                        <div className="payment-info-row">
-                          <div className="payment-info-title">{strings.DUE_AT_PICKUP}</div>
-                          <div className="payment-info-price">
-                            {bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}
-                          </div>
-                        </div>
-                      )}
-                      {payInFull && depositPrice > 0 && (
-                        <div className="payment-info-row">
-                          <div className="payment-info-title">{strings.DEPOSIT_INCLUDED}</div>
-                          <div className="payment-info-price">
-                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
-                          </div>
-                        </div>
-                      )}
-                      {depositPrice > 0 && !payDeposit && !payInFull && (
-                        <div className="payment-info-row">
-                          <div className="payment-info-title">{strings.DEPOSIT_DUE_AT_PICKUP}</div>
-                          <div className="payment-info-price">
-                            {bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}
-                          </div>
-                        </div>
+                      <div className="payment-info-row">
+                        <div className="payment-info-title">{strings.DUE_AT_PICKUP}</div>
+                        <div className="payment-info-price">{bookcarsHelper.formatPrice(dueAtPickupAmount, commonStrings.CURRENCY, language)}</div>
+                      </div>
+                      {/* R12-NEW-04 — the D2 rule was on car cards only
+                          (UX-07); a customer landing directly on checkout
+                          never saw the cancellation terms. */}
+                      <div className="payment-info-row">
+                        <div className="payment-info-title">{strings.CANCELLATION_POLICY}</div>
+                      </div>
+                      {conversionFallback && (
+                        <div className="price-conversion-fallback">{csStrings.PRICES_IN_BASE_CURRENCY}</div>
                       )}
                     </div>
 
@@ -1150,7 +1214,7 @@ const Checkout = () => {
                             {
                               (isSubmitting || (payPalLoaded && !payPalInit))
                                 ? <CircularProgress color="inherit" size={24} />
-                                : strings.BOOK
+                                : bookLabel
                             }
                           </Button>
                         )}
@@ -1205,11 +1269,11 @@ const Checkout = () => {
               <div className="checkout-sticky-bar">
                 <div className="checkout-sticky-bar-info">
                   <span className="checkout-sticky-bar-total">
-                    {`${strings.COST}: ${bookcarsHelper.formatPrice(totalAmount, commonStrings.CURRENCY, language)}`}
+                    {`${strings.DUE_NOW}: ${bookcarsHelper.formatPrice(dueNowAmount, commonStrings.CURRENCY, language)} · ${strings.DUE_AT_PICKUP}: ${bookcarsHelper.formatPrice(dueAtPickupAmount, commonStrings.CURRENCY, language)}`}
                   </span>
                   {depositPrice > 0 && (
                     <span className="checkout-sticky-bar-deposit">
-                      {`${strings.DEPOSIT}: ${bookcarsHelper.formatPrice(depositPrice, commonStrings.CURRENCY, language)}`}
+                      {`(${strings.CAUTION_AT_PICKUP}: ${bookcarsHelper.formatPrice(cautionDueAtPickup, commonStrings.CURRENCY, language)})`}
                     </span>
                   )}
                 </div>
@@ -1220,7 +1284,7 @@ const Checkout = () => {
                   className="btn-checkout"
                   disabled={isSubmitting || (payPalLoaded && !payPalInit)}
                 >
-                  {strings.BOOK}
+                  {bookLabel}
                 </Button>
               </div>
             )}
@@ -1233,7 +1297,7 @@ const Checkout = () => {
 
         {noMatch && <NoMatch hideHeader variant="lost-search" />}
 
-        {loadError && <Error message={commonStrings.GENERIC_ERROR} />}
+        {loadError && <Error message={commonStrings.GENERIC_ERROR} onRetry={handleRetryLoad} homeLink />}
 
         {success && bookingId && (
           <CheckoutStatus

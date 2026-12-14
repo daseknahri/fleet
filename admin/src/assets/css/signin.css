@@ -72,3 +72,35 @@ div.signin div.forgot-password {
     padding: 15px;
   }
 }
+
+/* R17 */
+div.signin {
+  margin: 0;
+  padding: 32px 16px 48px;
+  align-items: flex-start;
+}
+
+.signin-form-title {
+  margin-top: 0;
+  color: var(--ga-ink);
+  font-size: 1.5rem;
+  font-weight: 750;
+  text-transform: none;
+}
+
+.signin-form {
+  width: min(430px, 100%);
+  box-sizing: border-box;
+  padding: 28px !important;
+  border: 1px solid var(--ga-border);
+  border-radius: var(--ga-radius) !important;
+  box-shadow: var(--ga-shadow) !important;
+}
+
+.signin-buttons {
+  float: none;
+}
+
+.signin-buttons .MuiButton-root {
+  width: 100%;
+}

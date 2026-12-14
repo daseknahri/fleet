@@ -56,15 +56,17 @@ describe('F-10 / malformed request body', () => {
     expect(res.headers['access-control-allow-origin']).toBeTruthy()
   })
 
-  test('a well-formed empty body still reaches the route (403, no token)', async () => {
+  test('a well-formed empty body still reaches the route (204, missing booking)', async () => {
     const res = await request(app)
       .post(CANCEL_URL)
       .set('Origin', ORIGIN)
       .set('Content-Type', 'application/json')
       .send('{}')
-    // Not a parser 400: the body parsed, the request reached auth
-    // (verifyToken refuses a missing token with 403).
-    expect(res.statusCode).toBe(403)
+    // Not a parser 400: the body parsed and the request reached the
+    // handler. R15 made customer-cancel guest-capable
+    // (verifyTokenOptional + guest token), so no token no longer
+    // 403s; a missing booking answers the no-oracle 204.
+    expect(res.statusCode).toBe(204)
     expect(res.headers['access-control-allow-origin']).toBeTruthy()
   })
 })

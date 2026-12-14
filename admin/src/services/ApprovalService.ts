@@ -21,6 +21,9 @@ export interface Approval {
   decidedByName?: string
   decidedAt?: string
   reason?: string
+  // R13-ADM-03 — the decider's note; `reason` keeps the requester's
+  // justification forever.
+  decisionReason?: string
   createdAt?: string
   updatedAt?: string
 }

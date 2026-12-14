@@ -37,3 +37,23 @@
 .agency-cash__session-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .agency-cash__session-balances{display:block;color:#617478;font-size:12px;line-height:1.5;text-align:end}
 @media(max-width:850px){.agency-cash__session{align-items:flex-start;flex-direction:column}.agency-cash__session-balances{text-align:start}}
+
+/* R14-P2-08 — MUI Dialogs render in a portal outside .agency-cash, so the
+   FE-01 root rule cannot reach the dialog SAVE/CANCEL buttons; the
+   dialog-root class on the Dialog carries the same 44px bar. */
+.agency-cash__dialog-root .MuiButton-root { min-height: 44px; }
+
+/* R17 */
+.agency-cash__summary .MuiCard-root { border-radius: var(--ga-radius); box-shadow: var(--ga-shadow); }
+.agency-cash__summary strong { font-size: 1.3rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.agency-cash__panel { border-radius: var(--ga-radius); box-shadow: var(--ga-shadow); }
+.agency-cash__row { font-variant-numeric: tabular-nums; }
+.agency-cash__row:hover { background: #f4f8f6; }
+.agency-cash__session { border-radius: var(--ga-radius); box-shadow: var(--ga-shadow); }
+@media(max-width:850px){
+  .agency-cash__summary{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .agency-cash__summary .MuiCardContent-root{grid-template-columns:1fr;padding:14px}
+  .agency-cash__summary-icon{display:none}
+  .agency-cash__session-actions .MuiButton-root{flex:1 1 auto}
+}
+@media(max-width:560px){.agency-cash__summary{grid-template-columns:1fr 1fr}}

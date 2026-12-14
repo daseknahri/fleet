@@ -71,6 +71,7 @@ const UpdateSupplier = () => {
       bio: '',
       blacklisted: false,
       payLater: false,
+      whatsappNumber: '',
       licenseRequired: false,
       minimumRentalDays: '',
       priceChangeRate: '',
@@ -212,6 +213,7 @@ const UpdateSupplier = () => {
               setValue('location', _supplier.location || '')
               setValue('bio', _supplier.bio || '')
               setValue('payLater', !!_supplier.payLater)
+              setValue('whatsappNumber', _supplier.whatsappNumber || '')
               setValue('licenseRequired', !!_supplier.licenseRequired)
               setValue('minimumRentalDays', _supplier.minimumRentalDays?.toString() || '')
               setValue('priceChangeRate', _supplier.priceChangeRate?.toString() || '')
@@ -286,6 +288,7 @@ const UpdateSupplier = () => {
         location: data.location!,
         bio: data.bio!,
         payLater: !!data.payLater,
+        whatsappNumber: data.whatsappNumber?.trim() ?? '',
         licenseRequired: !!data.licenseRequired,
         minimumRentalDays: data.minimumRentalDays ? Number(data.minimumRentalDays) : undefined,
         priceChangeRate: data.priceChangeRate ? Number(data.priceChangeRate) : undefined,
@@ -526,6 +529,26 @@ const UpdateSupplier = () => {
                 />
                 <FormHelperText error={!!errors.phone}>
                   {errors.phone?.message || ''}
+                </FormHelperText>
+              </FormControl>
+
+              <FormControl fullWidth margin="dense">
+                <InputLabel htmlFor="us-whatsapp-number">{commonStrings.WHATSAPP_NUMBER}</InputLabel>
+                <Input
+                  id="us-whatsapp-number"
+                  {...register('whatsappNumber')}
+                  type="text"
+                  autoComplete="off"
+                  placeholder="+212 6 00 00 00 00"
+                  error={!!errors.whatsappNumber}
+                  onChange={() => {
+                    if (errors.whatsappNumber) {
+                      clearErrors('whatsappNumber')
+                    }
+                  }}
+                />
+                <FormHelperText error={!!errors.whatsappNumber}>
+                  {errors.whatsappNumber?.message || commonStrings.WHATSAPP_NUMBER_HINT}
                 </FormHelperText>
               </FormControl>
 

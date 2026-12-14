@@ -252,3 +252,154 @@ div.bs-list span.booking-date-warning {
 .booking-detail-value-strong {
   font-weight: 700;
 }
+
+/* R17 — mobile booking card + grid scanability. */
+div.bs-list {
+  align-items: stretch;
+  gap: 12px;
+  width: 100%;
+}
+
+div.bs-list .empty-list {
+  width: 100%;
+  margin-top: 0;
+  padding: 28px 18px;
+  border-radius: var(--ga-radius);
+  color: var(--ga-muted);
+}
+
+.booking-card {
+  padding: 16px;
+  border: 1px solid var(--ga-border);
+  border-radius: var(--ga-radius);
+  background: var(--ga-surface);
+  box-shadow: var(--ga-shadow);
+}
+
+.booking-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.booking-card__car {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.booking-card__car a {
+  color: var(--ga-ink);
+  font-size: 1.02rem;
+  font-weight: 750;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.booking-card__ref {
+  color: var(--ga-muted);
+  font-size: .82rem;
+  font-weight: 650;
+  letter-spacing: .02em;
+}
+
+.booking-card__status {
+  flex: 0 1 auto;
+  text-align: center;
+}
+
+.booking-card__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  color: var(--ga-ink-2);
+  font-size: .92rem;
+  line-height: 1.45;
+}
+
+.booking-card__meta a {
+  color: var(--ga-primary-dark);
+  font-weight: 650;
+}
+
+.booking-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ga-border);
+}
+
+.booking-card__price {
+  color: var(--ga-ink);
+  font-size: 1.15rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.booking-card__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.booking-card .extras {
+  margin-top: 10px;
+}
+
+/* Grid: price right/tabular, actions reachable, links readable. */
+div.bs-list span.bp {
+  font-weight: 750;
+  color: var(--ga-ink);
+}
+
+.booking-grid .MuiDataGrid-cell[data-field='price'] {
+  justify-content: flex-end;
+  text-align: end;
+}
+
+.booking-grid a {
+  color: var(--ga-ink);
+  font-weight: 600;
+  text-decoration-color: var(--ga-border-strong);
+  text-underline-offset: 3px;
+}
+
+.booking-grid a:hover {
+  color: var(--ga-primary-dark);
+}
+
+.booking-status-cell {
+  flex-wrap: wrap;
+  padding-block: 6px;
+}
+
+@media only screen and (width <=960px) {
+  div.bs-list {
+    width: 100%;
+    max-width: none;
+  }
+}
+
+@media only screen and (width >=960px) {
+  div.bs-list {
+    position: static;
+    overflow: visible;
+  }
+}
+
+.booking-grid .MuiDataGrid-cell[data-field='reference'] { white-space: nowrap; font-weight: 650; }
+.booking-card__status { flex: 0 0 auto; }
+
+.booking-card__car a,
+.booking-card__meta a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.booking-card__meta { gap: 0; }

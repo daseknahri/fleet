@@ -64,8 +64,8 @@ const Bookings = () => {
             <h1 className="sr-only">{headerStrings.BOOKINGS}</h1>
             {balance && balance.outstanding > 0 && (
               <div className="bookings__balance">
-                {strings.BALANCE_OUTSTANDING.replace('{count}', String(balance.bookings)).replace('{amount}', String(balance.outstanding)).replace('{currency}', balance.currency)}
-                {balance.overdue > 0 && ` ${strings.BALANCE_OVERDUE.replace('{amount}', String(balance.overdue)).replace('{currency}', balance.currency)}`}
+                {strings.BALANCE_OUTSTANDING.replace('{count}', String(balance.bookings)).replace('{amount}', bookcarsHelper.formatNumber(balance.outstanding, user.language || env.DEFAULT_LANGUAGE)).replace('{currency}', balance.currency)}
+                {balance.overdue > 0 && ` ${strings.BALANCE_OVERDUE.replace('{amount}', bookcarsHelper.formatNumber(balance.overdue, user.language || env.DEFAULT_LANGUAGE)).replace('{currency}', balance.currency)}`}
               </div>
             )}
             <div className="col-1">

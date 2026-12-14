@@ -89,6 +89,17 @@ describe('synthetic two-agency authorization policy', () => {
     expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.CounterAgent), AgencyPermission.ManageBookings)).toBe(true)
     expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.CounterAgent), AgencyPermission.ManageClients)).toBe(true)
     expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.CounterAgent), AgencyPermission.ManageFleet)).toBe(false)
+    // QA 12 Dec — counter reads payments/invoices/agency profile for
+    // daily work, but not revenue reports/exports (ReadReports).
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.CounterAgent), AgencyPermission.ReadPayments)).toBe(true)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.CounterAgent), AgencyPermission.ReadInvoices)).toBe(true)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.CounterAgent), AgencyPermission.ReadAgencyProfile)).toBe(true)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.CounterAgent), AgencyPermission.ReadReports)).toBe(false)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.CounterAgent), AgencyPermission.ManageInvoices)).toBe(false)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.Manager), AgencyPermission.ReadReports)).toBe(true)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.Accountant), AgencyPermission.ReadReports)).toBe(true)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.Mechanic), AgencyPermission.ReadReports)).toBe(false)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.Mechanic), AgencyPermission.ReadPayments)).toBe(false)
     expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.Accountant), AgencyPermission.ReadAgencyProfile)).toBe(true)
     expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.Accountant), AgencyPermission.RecordPayments)).toBe(true)
     expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.Accountant), AgencyPermission.ManageBookings)).toBe(false)

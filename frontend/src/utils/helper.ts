@@ -34,7 +34,10 @@ export const error = (err?: unknown, message?: string) => {
   if (err && console?.log) {
     console.log(err)
   }
-  if (message) {
+  const code = (err as { code?: string })?.code
+  if (!message && (code === 'ECONNABORTED' || code === 'ETIMEDOUT')) {
+    toast.error(commonStrings.TIMEOUT_CHECK || commonStrings.GENERIC_ERROR)
+  } else if (message) {
     toast.error(message)
   } else {
     toast.error(commonStrings.GENERIC_ERROR)
@@ -430,10 +433,6 @@ export const getBookingStatus = (status?: bookcarsTypes.BookingStatus) => {
  */
 export const getBookingStatuses = (): bookcarsTypes.StatusFilterItem[] => [
   {
-    value: bookcarsTypes.BookingStatus.Void,
-    label: commonStrings.BOOKING_STATUS_VOID,
-  },
-  {
     value: bookcarsTypes.BookingStatus.Pending,
     label: commonStrings.BOOKING_STATUS_PENDING,
   },
@@ -448,10 +447,6 @@ export const getBookingStatuses = (): bookcarsTypes.StatusFilterItem[] => [
   {
     value: bookcarsTypes.BookingStatus.PaidInFull,
     label: commonStrings.BOOKING_STATUS_PAID_IN_FULL,
-  },
-  {
-    value: bookcarsTypes.BookingStatus.Reserved,
-    label: commonStrings.BOOKING_STATUS_RESERVED,
   },
   {
     value: bookcarsTypes.BookingStatus.Cancelled,

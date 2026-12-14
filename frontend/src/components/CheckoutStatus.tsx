@@ -15,6 +15,7 @@ import { strings as masterStrings } from '@/lang/master'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as checkoutStrings } from '@/lang/checkout'
 import Toast from '@/components/Toast'
+import WhatsAppPaymentPanel from '@/components/WhatsAppPaymentPanel'
 import Error from '@/components/Error'
 import Progress from '@/components/Progress'
 
@@ -42,6 +43,14 @@ const CheckoutStatus = (
   const [booking, setBooking] = useState<bookcarsTypes.Booking>()
   const [invoice, setInvoice] = useState<InvoiceService.CustomerInvoiceSummary | null>()
   const [price, setPrice] = useState(0)
+  // R13-CX-02 — converted receipt-split figures (base currency on
+  // the wire, same conversion as the COST row).
+  const [paid, setPaid] = useState(0)
+  const [rentPaid, setRentPaid] = useState(0)
+  const [cautionHeld, setCautionHeld] = useState(0)
+  const [outstanding, setOutstanding] = useState(0)
+  const [depositDue, setDepositDue] = useState(0)
+  const [oneWayFee, setOneWayFee] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const { sessionId: sessionIdFromUrl } = useParams<{ sessionId: string }>()
@@ -62,6 +71,18 @@ const CheckoutStatus = (
         const _booking = await BookingService.getBooking(bookingId, sessionId)
         setBooking(_booking)
         setPrice(await PaymentService.convertPrice(_booking.price!))
+        // R13-CX-02 — receipt split, converted like the COST row:
+        // paid = rent paid + deposit held; outstanding = ledger
+        // balance; deposit due = refundable deposit still to collect.
+        const _postedPayments = Number((_booking as unknown as Record<string, unknown>).postedPayments || 0)
+        const _depositHeld = Number(_booking.depositHeld || 0)
+        const _refundableDeposit = Number((_booking as unknown as Record<string, unknown>).refundableDeposit || 0)
+        setPaid(await PaymentService.convertPrice(_postedPayments + _depositHeld))
+        setRentPaid(await PaymentService.convertPrice(_postedPayments))
+        setCautionHeld(await PaymentService.convertPrice(_depositHeld))
+        setOutstanding(await PaymentService.convertPrice(Number(_booking.outstandingBalance || 0)))
+        setDepositDue(await PaymentService.convertPrice(Math.max(0, _refundableDeposit - _depositHeld)))
+        setOneWayFee(await PaymentService.convertPrice(Number(_booking.oneWayFee || 0)))
         // R2-A06 - invoice summary, only for a signed-in customer (a guest
         // has no session; the invoice becomes available after activation
         // via the Booking page). 401/403/204 -> null, render nothing.
@@ -105,8 +126,18 @@ const CheckoutStatus = (
     return <Progress />
   }
 
+  // R13-CX-11 — a guest who just paid but whose receipt fetch fails
+  // gets a way back on screen: home, plus find-booking by reference
+  // (the same recovery the success branch offers).
   if (error) {
-    return <Error message={commonStrings.GENERIC_ERROR} />
+    return (
+      <div className={`checkout-status ${className || ''}`}>
+        <Error message={commonStrings.GENERIC_ERROR} homeLink />
+        <p>
+          <Button variant="text" onClick={() => navigate('/booking-lookup')}>{strings.FIND_BOOKING}</Button>
+        </p>
+      </div>
+    )
   }
 
   if (sessionIdMismatch) {
@@ -121,6 +152,14 @@ const CheckoutStatus = (
 
   const days = (booking && bookcarsHelper.days(new Date(booking.from), new Date(booking.to))) || 0
   const success = status === 'success'
+
+  // R13-CX-02 — base-currency gates for the receipt rows (the
+  // displayed figures are the converted states above).
+  const postedPayments = Number((booking as unknown as Record<string, unknown>)?.postedPayments || 0)
+  const refundableDeposit = Number((booking as unknown as Record<string, unknown>)?.refundableDeposit || 0)
+  const depositHeld = Number(booking?.depositHeld || 0)
+  const paidBase = postedPayments + depositHeld
+  const depositDueBase = Math.max(0, refundableDeposit - depositHeld)
 
   return booking && (
     <div className={`checkout-status ${className || ''}`}>
@@ -170,6 +209,38 @@ const CheckoutStatus = (
                 <span className="status-detail-title">{checkoutStrings.COST}</span>
                 <div className="status-detail-value status-price">{bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}</div>
               </div>
+              {/* Round14 #4 — the one-way fee is inside COST; name it
+                  so the total reconciles, and always show the Paid
+                  row (pay-later read as if nothing was recorded). */}
+              {Number(booking.oneWayFee || 0) > 0 && (
+                <div className="status-detail"><span className="status-detail-title">{checkoutStrings.ONE_WAY_FEE}</span><div className="status-detail-value status-price">{bookcarsHelper.formatPrice(oneWayFee, commonStrings.CURRENCY, language)}</div></div>
+              )}
+              <div className="status-detail"><span className="status-detail-title">{strings.RENT_PAID}</span><div className="status-detail-value status-price">{bookcarsHelper.formatPrice(rentPaid, commonStrings.CURRENCY, language)}</div></div>
+              {depositHeld > 0 && (
+                <div className="status-detail"><span className="status-detail-title">{strings.CAUTION_HELD}</span><div className="status-detail-value status-price">{bookcarsHelper.formatPrice(cautionHeld, commonStrings.CURRENCY, language)}</div></div>
+              )}
+              {booking.status === bookcarsTypes.BookingStatus.Pending && (
+                <div className="status-detail"><div className="status-detail-value">{strings.NEXT_PENDING}</div></div>
+              )}
+              {depositDueBase > 0 && (
+                <div className="status-detail">
+                  <span className="status-detail-title">{strings.DEPOSIT_DUE_AT_PICKUP}</span>
+                  <div className="status-detail-value status-price">{bookcarsHelper.formatPrice(depositDue, commonStrings.CURRENCY, language)}</div>
+                </div>
+              )}
+              {typeof booking.outstandingBalance === 'number' && (
+                <div className="status-detail">
+                  <span className="status-detail-title">{strings.DUE_AT_PICKUP}</span>
+                  <div className="status-detail-value status-price">
+                    {booking.outstandingBalance > 0
+                      ? bookcarsHelper.formatPrice(outstanding, commonStrings.CURRENCY, language)
+                      : strings.NOTHING_DUE}
+                  </div>
+                </div>
+              )}
+              <div className="status-detail">
+                <div className="status-detail-value">{strings.PICKUP_INSTRUCTIONS}</div>
+              </div>
               <div className="status-detail">
                 <div className="status-detail-value">{strings.CANCELLATION_POLICY}</div>
               </div>
@@ -205,6 +276,10 @@ const CheckoutStatus = (
                 <Button variant="text" onClick={() => navigate('/booking-lookup')}>{strings.FIND_BOOKING}</Button>
               </p>
             </div>
+          )}
+
+          {payLater && (
+            <WhatsAppPaymentPanel booking={booking} sessionId={sessionId} />
           )}
 
           <div className="status-actions">

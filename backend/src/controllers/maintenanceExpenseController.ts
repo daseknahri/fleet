@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { sendApiError } from '../utils/apiError'
 import path from 'node:path'
 import asyncFs from 'node:fs/promises'
 import { nanoid } from 'nanoid'
@@ -16,7 +17,7 @@ import CashSession from '../models/CashSession'
 import { linkExpensePaymentToBank, linkExpensePaymentToCash, recomputeExpensePaid } from '../utils/expensePayment'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import * as helper from '../utils/helper'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
@@ -223,7 +224,7 @@ export const list = async (req: Request, res: Response) => {
     // No page/size params keeps the legacy full-array response.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const filter: Record<string, unknown> = { ...getScope(req) }
@@ -284,7 +285,7 @@ export const list = async (req: Request, res: Response) => {
     res.json(pagedResponse(expenses.map((expense) => withPaymentState(expense)), total, parsed.pagination))
   } catch (err) {
     logger.error(`[maintenanceExpense.list] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -376,7 +377,7 @@ export const create = async (req: Request, res: Response) => {
     res.status(201).json(withPaymentState(expense))
   } catch (err) {
     logger.error(`[maintenanceExpense.create] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -513,7 +514,7 @@ await removePrivateReceipt(previousReceipt)
     res.json(withPaymentState(expense))
   } catch (err) {
     logger.error(`[maintenanceExpense.update] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -552,7 +553,7 @@ export const remove = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[maintenanceExpense.remove] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -593,6 +594,18 @@ export const recordPayment = async (req: Request, res: Response) => {
     if (idempotencyKey !== '') {
       const existing = await MaintenanceExpensePayment.findOne({ idempotencyKey })
       if (existing) {
+        // R18 — idempotency replay must match the original payload; the
+        // same key with different money is a conflict, not a replay.
+        const samePayload = existing.expense.toString() === expense._id.toString()
+          && Math.abs(Number(existing.amount) - amount) <= 0.005
+          && existing.method === method
+          && new Date(existing.date).getTime() === date.getTime()
+          && String(existing.reference || '') === reference
+          && String(existing.note || '') === note
+        if (!samePayload) {
+          res.status(409).send('EXPENSE_PAYMENT_IDEMPOTENCY_MISMATCH: This idempotency key was already used with a different expense payment payload.')
+          return
+        }
         const replayExpense = await MaintenanceExpense.findById(expense._id)
           .populate('car', 'name licensePlate')
           .populate('supplier', 'fullName')
@@ -640,10 +653,18 @@ export const recordPayment = async (req: Request, res: Response) => {
       ...(idempotencyKey !== '' ? { idempotencyKey } : {}),
     })
     await payment.save()
+    // R18 — an actor without ManageCash (Mechanic) records the claim;
+    // the cash/bank movement stays pending until ManageCash confirms
+    // it in the cash journal. paidAmount still counts the recorded
+    // payment (the cap prevents double-pay); the drawer moves only on
+    // confirmation.
+    const movementStatus = (req.user?.type === bookcarsTypes.UserType.Admin
+      || req.user?.type === bookcarsTypes.UserType.Supplier
+      || hasAgencyPermission(req.agency, AgencyPermission.ManageCash)) ? 'confirmed' : 'pending'
     if (method === bookcarsTypes.RentalPaymentMethod.BankTransfer) {
-      await linkExpensePaymentToBank(payment)
+      await linkExpensePaymentToBank(payment, undefined, undefined, movementStatus)
     } else {
-      await linkExpensePaymentToCash(payment)
+      await linkExpensePaymentToCash(payment, undefined, undefined, movementStatus)
     }
     await recomputeExpensePaid(expense._id)
     const updated = await MaintenanceExpense.findById(expense._id)
@@ -654,7 +675,7 @@ export const recordPayment = async (req: Request, res: Response) => {
     res.status(201).json({ payment, expense: updated ? withPaymentState(updated) : null })
   } catch (err) {
     logger.error(`[maintenanceExpense.recordPayment] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -741,7 +762,7 @@ export const linkExpenseBankSession = async (req: Request, res: Response) => {
       }
     }
     logger.error(`[maintenanceExpense.linkExpenseBankSession] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -804,7 +825,7 @@ export const linkExpenseCashSession = async (req: Request, res: Response) => {
       }
     }
     logger.error(`[maintenanceExpense.linkExpenseCashSession] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -830,7 +851,7 @@ export const listUnlinkedPayments = async (req: Request, res: Response) => {
     res.json(rows)
   } catch (err) {
     logger.error(`[maintenanceExpense.listUnlinkedPayments] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -849,7 +870,7 @@ export const listPayments = async (req: Request, res: Response) => {
     res.json(payments)
   } catch (err) {
     logger.error(`[maintenanceExpense.listPayments] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -870,7 +891,7 @@ export const listAudit = async (req: Request, res: Response) => {
     res.json(rows)
   } catch (err) {
     logger.error(`[maintenanceExpense.listAudit] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -901,7 +922,7 @@ export const uploadReceipt = async (req: Request, res: Response) => {
     await asyncFs.writeFile(path.resolve(env.CDN_TEMP_MAINTENANCE, filename), file.buffer)
     res.status(201).json({ filename })
   } catch (err) {
- logger.error('[maintenanceExpense.uploadReceipt]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceExpense.uploadReceipt]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -922,7 +943,7 @@ await asyncFs.unlink(target)
 }
     res.sendStatus(200)
   } catch (err) {
- logger.error('[maintenanceExpense.deleteTempReceipt]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceExpense.deleteTempReceipt]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -965,7 +986,7 @@ match.car = new mongoose.Types.ObjectId(String(req.query.car))
     const categories = rows.map((row) => ({ category: row._id, count: row.count, total: Number(Number(row.total).toFixed(2)), paidTotal: Number(Number(row.paidTotal || 0).toFixed(2)), untracked: row.untracked, receipts: row.receipts }))
     res.json({ currency: env.BASE_CURRENCY.toUpperCase(), from, to, total: Number(categories.reduce((sum, row) => sum + row.total, 0).toFixed(2)), paidTotal: Number(categories.reduce((sum, row) => sum + row.paidTotal, 0).toFixed(2)), untrackedCount: categories.reduce((sum, row) => sum + row.untracked, 0), categories, byCategory })
   } catch (err) {
- logger.error('[maintenanceExpense.report]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceExpense.report]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 

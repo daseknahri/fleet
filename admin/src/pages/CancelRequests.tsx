@@ -12,6 +12,7 @@ import {
   Select,
   TextField,
   Typography,
+  Alert,
 } from '@mui/material'
 import {
   DataGrid,
@@ -27,6 +28,7 @@ import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissi
 import env from '@/config/env.config'
 import { strings } from '@/lang/cancel-requests'
 import { strings as commonStrings } from '@/lang/common'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
 import * as helper from '@/utils/helper'
 
 import '@/assets/css/dashboard.css'
@@ -40,9 +42,11 @@ import * as SupplierService from '@/services/SupplierService'
  * Lists pending customer cancel requests with the amounts at stake
  * (rent collected, deposit collected, outstanding balance) so staff can
  * decide each request with the money in view. Approve executes the staff
- * cancel (reason + explicit refund decision — never auto-decided);
- * deny clears the flag and leaves the booking untouched. The queue is
- * the executable outcome the write-only `cancelRequest` flag never had.
+ * cancel (reason + refund decision, defaulting to the D2 rule — 'full',
+ * full-per-policy — unless staff explicitly choose otherwise;
+ * NEW-P2-05); deny clears the flag and leaves the booking untouched.
+ * The queue is the executable outcome the write-only `cancelRequest`
+ * flag never had.
  */
 const CancelRequests = () => {
   const navigate = useNavigate()
@@ -55,6 +59,7 @@ const CancelRequests = () => {
   const [rowCount, setRowCount] = useState(0)
   const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({ page: 0, pageSize: env.PAGE_SIZE })
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
 
   const [openDialog, setOpenDialog] = useState(false)
   const [pendingRow, setPendingRow] = useState<bookcarsTypes.CancelRequestRow | null>(null)
@@ -85,11 +90,13 @@ const CancelRequests = () => {
   const fetchData = async () => {
     try {
       setLoading(true)
+      setLoadError(false)
       const data = await BookingService.getCancelRequests(suppliers || [], paginationModel.page + 1, paginationModel.pageSize)
       const _data = data?.[0] ?? { pageInfo: { totalRecord: 0 }, resultData: [] }
       setRows(_data.resultData || [])
       setRowCount(Array.isArray(_data.pageInfo) && _data.pageInfo.length > 0 ? _data.pageInfo[0].totalRecords : 0)
     } catch (err) {
+      setLoadError(true)
       helper.error(err, helper.getErrorMessage(err))
     } finally {
       setLoading(false)
@@ -108,7 +115,11 @@ const CancelRequests = () => {
     setDecision(_decision)
     setReason('')
     setReasonTouched(false)
-    setRefundDecision('')
+    // NEW-P2-05 (D2) — approving preselects the D2 default ('full',
+    // full-per-policy: everything refunded outside 24h, first day's
+    // rent kept inside it). Staff change it explicitly to decide
+    // otherwise; the backend defaults the same way when omitted.
+    setRefundDecision(_decision === 'approve' ? 'full' : '')
     setOpenDialog(true)
   }
 
@@ -192,7 +203,7 @@ const CancelRequests = () => {
       field: 'outstandingBalance',
       headerName: strings.OUTSTANDING,
       flex: 0.8,
-      valueGetter: (_value, row) => `${row.outstandingBalance} ${row.currency}`,
+      valueGetter: (_value, row) => bookcarsHelper.formatPrice(row.outstandingBalance, row.currency, language),
     },
     {
       field: 'actions',
@@ -226,7 +237,9 @@ const CancelRequests = () => {
             <AccessDenied />
           ) : (
             <>
-              {rows.length === 0 && !loading ? (
+              {loadError && !loading ? (
+                <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void fetchData()}>{feedbackStrings.RETRY}</Button>}>{feedbackStrings.LOAD_FAILED_RETRY}</Alert>
+              ) : rows.length === 0 && !loading ? (
                 <Typography>{strings.EMPTY}</Typography>
               ) : (
                 <DataGrid

@@ -100,6 +100,8 @@ const bookingSchema = new Schema<env.Booking>(
     price: {
       type: Number,
       required: [true, "can't be blank"],
+      // R15-B11 — a negative rental total inverts receivable math.
+      min: 0,
     },
     // R8-07 — the fixed baseline price reductions are measured against
     // (coordinator decision D2): captured lazily on the first
@@ -124,6 +126,21 @@ const bookingSchema = new Schema<env.Booking>(
     },
     // F3 / W1 #9 — who filed the cancel request (server-stamped).
     cancelRequestBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    // R13-LIFE-13 - why a cancel request was denied (validated 3-1000
+    // chars by decideCancelRequest; cleared when a new request is
+    // filed). Without it a denied request leaves no audit trail.
+    cancelRequestDenyReason: {
+      type: String,
+      trim: true,
+      maxlength: 1000,
+    },
+    cancelRequestDeniedAt: {
+      type: Date,
+    },
+    cancelRequestDeniedBy: {
       type: Schema.Types.ObjectId,
       ref: 'User',
     },
@@ -192,9 +209,21 @@ const bookingSchema = new Schema<env.Booking>(
       partialRefundReason: { type: String, maxlength: 1000 },
       // R10-C14 — deposit forfeited on a no-show.
       forfeitedAmount: { type: Number, min: 0 },
+      // R13-LIFE-02 — the deposit remainder owed back when a configured
+      // no-show fee is below the deposit paid (depositPaid −
+      // forfeitedAmount). 0 when the full deposit is forfeited. The
+      // pending-refunds list + chase read this figure (plus any wire
+      // rent still to send); it is cleared by mark-manual-refund-done.
+      pendingRefundAmount: { type: Number, min: 0 },
       // R11-N01 — first day's rent kept per D2 (cancel inside 24h of
       // pickup). 0 when D2 does not apply.
       keptPerD2: { type: Number, min: 0 },
+      // R13-LIFE-04 — charges voided by the shared terminal-cancel
+      // cleanup (staff cancel / status flip / no-show).
+      voidedChargeIds: [{ type: Schema.Types.ObjectId, ref: 'ContractCharge' }],
+      // R13-LIFE-05 — amount actually refunded by a manual refund, as
+      // validated against the cancel plan by markManualRefundDone.
+      refundedAmount: { type: Number, min: 0 },
       requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       requestedAt: { type: Date },
     },
@@ -218,6 +247,13 @@ const bookingSchema = new Schema<env.Booking>(
       type: String,
       index: true,
     },
+    // R15 (P2-7) — guest-lookup capability: reference+email mints a
+    // short-lived token whose SHA-256 hash lives here (never the raw
+    // value, never returned). Rotated on every lookup, so a leaked
+    // guest link dies at expiry or at the next lookup — unlike the
+    // permanent checkout sessionId it used to hand out.
+    guestAccessTokenHash: { type: String, select: false },
+    guestAccessExpiresAt: { type: Date },
     // F4 / W1 #15 — restores upstream's sparse-unique backstop against
     // one PaymentIntent finalising two bookings (removed in GA without
     // a cited decision; the finalisation guard was the only backstop).
@@ -259,6 +295,55 @@ const bookingSchema = new Schema<env.Booking>(
     // confirmed it and when (expireAt is cleared at the same time).
     confirmedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     confirmedAt: { type: Date },
+    // R13-LIFE-08 — payment deadline for a confirmed pay-later hold
+    // (user decision 7 Dec 2026: default 7 days before pickup,
+    // immediate when pickup is within 7 days; at the deadline the
+    // hold moves to a staff queue — no auto-release, no auto-no-show).
+    // Reversible defaults; change them in confirmReservation.
+    paymentDueBy: { type: Date },
+    // R16 P3-7 — audit of explicit payment-deadline overrides (confirm
+    // / re-confirm): count (bounded), who/when last, the deadline it
+    // replaced, and how it was expressed. The default deadline leaves
+    // this unset; the old log-only audit is now on the booking.
+    paymentDueOverride: {
+      count: { type: Number, min: 0, default: 0 },
+      lastBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      lastAt: { type: Date },
+      previousDueBy: { type: Date },
+      source: { type: String, enum: ['date', 'days'] },
+      days: { type: Number, min: 1 },
+    },
+    // R13-LIFE-07 — explicit deposit disposition recorded at
+    // complete() when no deposit settlement is supplied: the deposit
+    // was returned outside the system, or waived with a reason.
+    depositDisposition: {
+      kind: { type: String, enum: ['returned-outside-system', 'waived'] },
+      reason: { type: String, trim: true, maxlength: 1000 },
+      amount: { type: Number, min: 0 },
+      recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      recordedAt: { type: Date },
+    },
+    // R13-LIFE-12 - disposition of an overpayment recorded at
+    // complete(): refund / credit or keep (final, with a reason). The
+    // amount is the receivable's overpaidAmount at completion.
+    // NEW-P2-03 - refund / credit are no longer record-only: the
+    // disposition sits at refundStatus 'pending' and is chased by the
+    // pending-refunds list + daily reminder (rentalPaymentController
+    // .pendingRefunds, autoReminders) until the money is back with the
+    // customer (a Rent debit recorded for it, or mark-manual-refund-done
+    // confirming the provider-dashboard refund / the credit). 'keep'
+    // is final by itself (refundStatus 'none'). The ledger is untouched
+    // at completion; the chase is what executes the instruction.
+    overpaidDisposition: {
+      action: { type: String, enum: ['refund', 'credit', 'keep'] },
+      reason: { type: String, trim: true, maxlength: 1000 },
+      amount: { type: Number, min: 0 },
+      recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      recordedAt: { type: Date },
+      refundStatus: { type: String, enum: ['none', 'pending', 'refunded'] },
+      refundedAt: { type: Date },
+      refundProviderReferences: [{ type: String }],
+    },
     depositSettlement: {
       heldAmount: { type: Number, min: 0 },
       keptAmount: { type: Number, min: 0 },
@@ -278,6 +363,31 @@ const bookingSchema = new Schema<env.Booking>(
     // why the contract was closed with money still due.
     closeWithBalance: {
       reason: { type: String, trim: true, maxlength: 1000 },
+      recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      recordedAt: { type: Date },
+      // R13-LIFE-06 — the approvals-queue record that authorised
+      // closing a balance at/above the threshold, when one was required.
+      approvalId: { type: Schema.Types.ObjectId, ref: 'Approval' },
+    },
+    // R13-LIFE-11 - a late return completed with part of the preview's
+    // late fee uncharged: the amount the operator explicitly confirmed
+    // completing without, stamped server-side.
+    lateFeeAcknowledgement: {
+      amount: { type: Number, min: 0 },
+      recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      recordedAt: { type: Date },
+    },
+    // NEW-P2-04 - extra-km / fuel / wash preview lines completed with
+    // part uncharged: the amounts the operator explicitly confirmed
+    // completing without (confirmUnchargedExtras: true), stamped
+    // server-side. Mirror of lateFeeAcknowledgement, per kind.
+    unchargedExtrasAcknowledgement: {
+      extraKm: { type: Number, min: 0 },
+      fuel: { type: Number, min: 0 },
+      wash: { type: Number, min: 0 },
+      // R15-A2 — extras that could not be priced because the
+      // handover baseline reading is missing, confirmed uncharged.
+      missingBaseline: [{ type: String, maxlength: 40 }],
       recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       recordedAt: { type: Date },
     },
@@ -322,6 +432,9 @@ const bookingSchema = new Schema<env.Booking>(
         dropOffLocationAfter: { type: String },
         carBefore: { type: String },
         carAfter: { type: String },
+        // R13-LIFE-09 — contract-driver change recorded by an amendment.
+        driverBefore: { type: String },
+        driverAfter: { type: String },
         optionsBefore: {
           cancellation: { type: Boolean },
           amendments: { type: Boolean },
@@ -483,6 +596,17 @@ const bookingSchema = new Schema<env.Booking>(
     // re-issued.
     reconciliationStatus: { type: String, enum: ['held', 'refund-failed', 'provider-error', 'refunded'] },
     holdDetail: { type: String },
+    // R13-PAY-03 — Stripe dispute state for this booking. Set by the
+    // webhook on charge.dispute.created ('open'), cleared when the
+    // dispute is won, and 'lost' once the ledger leg is reversed.
+    // While 'open', handover refuses 409 DISPUTE_OPEN and
+    // refreshBookingPaymentStatus treats the booking as unpaid (the
+    // money is clawed back at Stripe even though the ledger leg is
+    // still Posted until the dispute closes). No index; legacy rows
+    // read as unset (no dispute).
+    disputeStatus: { type: String, enum: ['open', 'won', 'lost'] },
+    disputeReason: { type: String },
+    disputeAt: { type: Date },
   },
   {
     timestamps: true,

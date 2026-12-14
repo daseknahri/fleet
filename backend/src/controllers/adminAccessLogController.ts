@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { sendApiError } from '../utils/apiError'
 import { Request, Response } from 'express'
 import escapeStringRegexp from 'escape-string-regexp'
 import AdminAccessLog from '../models/AdminAccessLog'
@@ -23,7 +24,7 @@ export const list = async (req: Request, res: Response) => {
   try {
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const filter: Record<string, unknown> = {}
@@ -60,6 +61,6 @@ export const list = async (req: Request, res: Response) => {
     res.json(pagedResponse(rows, total, parsed.pagination))
   } catch (err) {
     logger.error(`[adminAccessLog.list] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

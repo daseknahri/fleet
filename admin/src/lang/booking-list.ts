@@ -28,6 +28,12 @@ const strings = new LocalizedStrings({
     LIFECYCLE_RETURN_REVIEW: 'Retour à vérifier',
     LIFECYCLE_COMPLETED: 'Terminée',
     LIFECYCLE_CANCELLED: 'Annulée',
+
+    OPEN_BOOKING: 'Ouvrir',
+
+    LOAD_ERROR_RETRY: 'Les réservations n’ont pas pu être chargées.',
+
+    RETRY: 'Réessayer',
   },
   ar: {
     REFERENCE: 'المرجع',
@@ -55,6 +61,12 @@ const strings = new LocalizedStrings({
     LIFECYCLE_RETURN_REVIEW: 'عودة للمراجعة',
     LIFECYCLE_COMPLETED: 'مكتملة',
     LIFECYCLE_CANCELLED: 'ملغاة',
+
+    OPEN_BOOKING: 'فتح',
+
+    LOAD_ERROR_RETRY: 'تعذر تحميل الحجوزات.',
+
+    RETRY: 'إعادة المحاولة',
   },
   en: {
     REFERENCE: 'Reference',
@@ -82,6 +94,12 @@ const strings = new LocalizedStrings({
     LIFECYCLE_RETURN_REVIEW: 'Return review',
     LIFECYCLE_COMPLETED: 'Completed',
     LIFECYCLE_CANCELLED: 'Cancelled',
+
+    OPEN_BOOKING: 'Open',
+
+    LOAD_ERROR_RETRY: 'Bookings could not be loaded.',
+
+    RETRY: 'Retry',
   },
   es: {
     REFERENCE: 'Referencia',
@@ -109,6 +127,12 @@ const strings = new LocalizedStrings({
     LIFECYCLE_RETURN_REVIEW: 'Devolución por revisar',
     LIFECYCLE_COMPLETED: 'Completada',
     LIFECYCLE_CANCELLED: 'Cancelada',
+
+    OPEN_BOOKING: 'Abrir',
+
+    LOAD_ERROR_RETRY: 'No se pudieron cargar las reservas.',
+
+    RETRY: 'Reintentar',
   },
 })
 

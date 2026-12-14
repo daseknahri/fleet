@@ -7,6 +7,7 @@ const strings = new LocalizedStrings({
     SCHEDULER: 'Planning',
     BOOKINGS: 'Contrats',
     PAYMENTS: 'Paiements',
+    WHATSAPP_PAYMENTS: 'Paiements WhatsApp',
     INVOICES: 'Factures',
     AGENTS: 'Apporteurs',
     REMINDERS: 'Rappels', IMPORTS: 'Imports Excel',
@@ -41,6 +42,7 @@ const strings = new LocalizedStrings({
     FILTER_NAV: 'Filtrer le menu…',
     OPEN_MENU: 'Ouvrir le menu',
     ACCOUNT: 'Compte',
+    MORE: 'Plus',
     SHOW_MORE: 'Afficher plus',
   },
   ar: {
@@ -48,6 +50,7 @@ const strings = new LocalizedStrings({
     SCHEDULER: 'التخطيط',
     BOOKINGS: 'العقود',
     PAYMENTS: 'المدفوعات',
+    WHATSAPP_PAYMENTS: 'مدفوعات واتساب',
     INVOICES: 'الفواتير',
     AGENTS: 'الوسطاء',
     REMINDERS: 'التذكيرات', IMPORTS: 'استيراد Excel',
@@ -82,6 +85,7 @@ const strings = new LocalizedStrings({
     FILTER_NAV: 'تصفية القائمة…',
     OPEN_MENU: 'فتح القائمة',
     ACCOUNT: 'الحساب',
+    MORE: 'المزيد',
     SHOW_MORE: 'عرض المزيد',
   },
   en: {
@@ -89,6 +93,7 @@ const strings = new LocalizedStrings({
     SCHEDULER: 'Planning',
     BOOKINGS: 'Bookings',
     PAYMENTS: 'Payments',
+    WHATSAPP_PAYMENTS: 'WhatsApp payments',
     INVOICES: 'Invoices',
     AGENTS: 'Agents',
     REMINDERS: 'Reminders', IMPORTS: 'Excel imports',
@@ -123,6 +128,7 @@ const strings = new LocalizedStrings({
     FILTER_NAV: 'Filter menu…',
     OPEN_MENU: 'Open menu',
     ACCOUNT: 'Account',
+    MORE: 'More',
     SHOW_MORE: 'Show more',
   },
   es: {
@@ -130,6 +136,7 @@ const strings = new LocalizedStrings({
     SCHEDULER: 'Planificación',
     BOOKINGS: 'Reservas',
     PAYMENTS: 'Pagos',
+    WHATSAPP_PAYMENTS: 'Pagos WhatsApp',
     INVOICES: 'Facturas',
     AGENTS: 'Intermediarios',
     REMINDERS: 'Recordatorios', IMPORTS: 'Importaciones Excel',
@@ -164,6 +171,7 @@ const strings = new LocalizedStrings({
     FILTER_NAV: 'Filtrar el menú…',
     OPEN_MENU: 'Abrir el menú',
     ACCOUNT: 'Cuenta',
+    MORE: 'Más',
     SHOW_MORE: 'Mostrar más',
   },
 })

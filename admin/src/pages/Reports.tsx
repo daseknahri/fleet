@@ -5,6 +5,8 @@ import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded'
 import Layout from '@/components/Layout'
 import * as ReportService from '@/services/ReportService'
 import * as UserService from '@/services/UserService'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
+import { formatAmount as formatSharedAmount } from '@/utils/format'
 import * as SupplierService from '@/services/SupplierService'
 import * as CarService from '@/services/CarService'
 import * as helper from '@/utils/helper'
@@ -12,6 +14,8 @@ import * as bookcarsTypes from ':bookcars-types'
 import strings from '@/lang/reports'
 import env from '@/config/env.config'
 import { useUserContext, UserContextType } from '@/context/UserContext'
+import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
+import AccessDenied from '@/components/AccessDenied'
 
 import '@/assets/css/dashboard.css'
 
@@ -34,6 +38,10 @@ const rangeForPreset = (preset: Preset, customFrom: string, customTo: string) =>
 
 const Reports = () => {
   const { user } = useUserContext() as UserContextType
+  const agencyPermissions = useAgencyPermissions()
+  // QA 12 Dec — reports need ReadReports; denied roles get AccessDenied
+  // without firing 403 report requests.
+  const reportsDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ReadReports)
   const [from, setFrom] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10))
   const [to, setTo] = useState(new Date().toISOString().slice(0, 10))
   const [report, setReport] = useState<ReportService.ReportSummary | null>(null)
@@ -105,8 +113,17 @@ const Reports = () => {
     }
   }, [])
 
+  const userRef = React.useRef<bookcarsTypes.User | undefined>(undefined)
   const load = useCallback(async (u?: bookcarsTypes.User) => {
     if (!u) {
+      return
+    }
+    userRef.current = u
+    if (u.type === bookcarsTypes.UserType.Staff && !agencyPermissions?.loaded) {
+      return
+    }
+    if (reportsDenied) {
+      setLoading(false)
       return
     }
     setLoading(true)
@@ -140,7 +157,14 @@ const Reports = () => {
     } finally {
       setLoading(false)
     }
-  }, [from, to, supplierId, loadViews, runBuilder])
+  }, [from, to, supplierId, loadViews, runBuilder, agencyPermissions?.loaded, reportsDenied])
+
+  React.useEffect(() => {
+    if (agencyPermissions?.loaded && userRef.current) {
+      void load(userRef.current)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agencyPermissions?.loaded])
 
   const exportReport = async () => {
     try {
@@ -262,8 +286,8 @@ const Reports = () => {
   const lang = UserService.getLanguage()
   strings.setLanguage(lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : lang === 'es' ? 'es' : 'en')
   const value = (key: string) => report?.metrics[key] || 0
-  const money = (n: number) => `${new Intl.NumberFormat(lang === 'ar' ? 'ar-MA' : lang === 'fr' ? 'fr-MA' : lang === 'es' ? 'es-ES' : 'en-GB', { maximumFractionDigits: 2 }).format(n)} ${report?.currency || env.CURRENCY}`
-  const bMoney = (n: number) => `${new Intl.NumberFormat(lang === 'ar' ? 'ar-MA' : lang === 'fr' ? 'fr-MA' : lang === 'es' ? 'es-ES' : 'en-GB', { maximumFractionDigits: 2 }).format(n)} ${builderResult?.currency || env.CURRENCY}`
+  const money = (n: number) => formatSharedAmount(n, report?.currency || env.CURRENCY)
+  const bMoney = (n: number) => formatSharedAmount(n, builderResult?.currency || env.CURRENCY)
   const cards = [['revenueCollected', strings.REVENUE], ['depositsCollected', strings.DEPOSITS], ['receivable', strings.RECEIVABLE], ['expenses', strings.EXPENSES], ['estimatedMargin', strings.MARGIN]]
   const carName = (id?: string) => {
     const car = cars.find((c) => c._id === id)
@@ -282,6 +306,7 @@ const Reports = () => {
   ]
   return (
     <Layout strict onLoad={load}>
+      {reportsDenied ? <AccessDenied /> : (
       <div className="agency-dashboard">
         <Box className="agency-dashboard__heading">
           <div>
@@ -303,17 +328,17 @@ const Reports = () => {
             <Button variant="contained" startIcon={<DownloadRoundedIcon />} onClick={exportReport} disabled={!report}>{strings.EXPORT}</Button>
           </Box>
         </Box>
-        {error && <Alert severity="error">{strings.ERROR}</Alert>}
+        {error && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load(user || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.ERROR}</Alert>}
         {loading ? (
           <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /><Typography>{strings.LOADING}</Typography></Box>
         ) : !report ? <Typography sx={{ p: 3 }}>{strings.EMPTY}</Typography> : (
           <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
             {cards.map(([key, label]) => (
-              <Box sx={{ flex: '1 1 220px', minWidth: 220 }} key={key}>
+              <Box sx={{ flex: '1 1 160px', minWidth: 150 }} key={key}>
                 <Card><CardContent><Typography color="text.secondary">{label}</Typography><Typography variant="h5" component="h2">{money(value(key))}</Typography>{key === 'revenueCollected' && value('rentRefunded') > 0 && (<Typography color="text.secondary">{strings.REFUNDED_INCL.replace('{amount}', money(value('rentRefunded')))}</Typography>)}</CardContent></Card>
               </Box>
             ))}
-            <Box sx={{ flex: '1 1 220px', minWidth: 220 }}>
+            <Box sx={{ flex: '1 1 160px', minWidth: 150 }}>
               <Card><CardContent><Typography color="text.secondary">{strings.UTILIZATION}</Typography><Typography variant="h5" component="h2">{value('utilizationPercent').toFixed(2)}%</Typography></CardContent></Card>
             </Box>
             <Box sx={{ width: '100%' }}>
@@ -466,6 +491,7 @@ const Reports = () => {
           )}
         </Box>
       </div>
+      )}
     </Layout>
   )
 }

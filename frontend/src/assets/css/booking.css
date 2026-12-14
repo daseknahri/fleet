@@ -55,7 +55,7 @@ div.booking div.col-2 div.col-2-header span.price-day {
 
 @media only screen and (width <=1270px) {
   div.booking div.col-2 .car {
-    display: none;
+    display: block;
   }
 }
 
@@ -115,3 +115,12 @@ div.booking-balance {
 .booking-rating-error {
   color: #b3261e;
 }
+
+.booking-receipt{padding:20px;line-height:1.5}.booking-receipt button{min-height:44px}.booking-money-split{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}
+
+/* R19 customer visual pass */
+.booking-receipt { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; color: var(--ga-ink); }
+.booking-receipt h1 { font-size: clamp(26px, 6vw, 36px); line-height: 1.15; }
+.booking-money-split { border-color: var(--ga-border); border-radius: 14px; background: #fff; padding: 16px; font-variant-numeric: tabular-nums; }
+.booking-money-split p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin: 8px 0; }
+div.booking-balance { background: var(--ga-warning-bg); border-color: #e8cf8f; color: var(--ga-warning); border-radius: 12px; }

@@ -223,6 +223,12 @@ export const cancelBookingStaff = (id: string, data: bookcarsTypes.CancelBooking
  * @param {number} size
  * @returns {Promise<bookcarsTypes.Result<bookcarsTypes.CancelRequestRow>>}
  */
+/** R18 — mark a pending manual refund done (Owner/Manager, DecideRefunds). */
+export const markManualRefundDone = (id: string, refundedAmount: number): Promise<bookcarsTypes.Booking> =>
+  axiosInstance
+    .post(`/api/bookings/${encodeURIComponent(id)}/mark-manual-refund-done`, { refundedAmount }, { withCredentials: true })
+    .then((res) => res.data)
+
 export const getCancelRequests = (suppliers: string[], page: number, size: number): Promise<bookcarsTypes.Result<bookcarsTypes.CancelRequestRow>> =>
   axiosInstance
     .post(

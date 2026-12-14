@@ -101,3 +101,19 @@
   .agency-maintenance__schedule-row > :nth-child(4) { grid-column: 1; }
   .agency-maintenance__report-row strong { text-align: end; }
 }
+
+/* R17 */
+.agency-maintenance { padding-top: 28px; }
+.agency-maintenance__summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.agency-maintenance__summary .MuiCard-root,
+.agency-maintenance__panel { border-color: var(--ga-border); border-radius: var(--ga-radius); box-shadow: var(--ga-shadow); }
+.agency-maintenance__summary strong { font-size: 1.3rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.agency-maintenance__row { color: var(--ga-ink-2); font-size: .92rem; font-variant-numeric: tabular-nums; }
+.agency-maintenance__row:hover { background: #f4f8f6; }
+.agency-maintenance__empty { min-height: 140px; color: var(--ga-muted); }
+@media (max-width: 700px) {
+  .agency-maintenance__summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .agency-maintenance__summary .MuiCardContent-root { grid-template-columns: 1fr; padding: 14px; }
+  .agency-maintenance__summary-icon { display: none; }
+}
+@media (max-width: 520px) { .agency-maintenance__summary { grid-template-columns: 1fr 1fr; } }

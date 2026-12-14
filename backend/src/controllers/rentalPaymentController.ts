@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { sendApiError } from '../utils/apiError'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
@@ -10,12 +11,13 @@ import CashMovement from '../models/CashMovement'
 import ContractCharge from '../models/ContractCharge'
 import NotificationDelivery from '../models/NotificationDelivery'
 import User from '../models/User'
-import { LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
-import { getContractReceivable } from '../utils/contractReceivable'
+import { getPendingWireRefundAmount, getRentDebitsSince, LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, isDuplicateKeyError, isReplayOf, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
+import { getContractReceivable, getContractReceivables } from '../utils/contractReceivable'
+import { isWhatsAppClaimStale } from '../utils/whatsappClaim'
 import { postedStatusOr } from '../utils/postedStatus'
 import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
-import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
-import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
+import { APPROVAL_CURRENCY, approvalRequiredFor, findLatestApproval, produceApprovalRequest, toMad } from '../utils/approvalProducer'
+import { DEFAULT_PAGE_SIZE, parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { resolveVatRatePercent, vatAmountMinor } from '../utils/fiscal'
 import { METRIC_DICTIONARY_VERSION } from './reportController'
@@ -42,7 +44,7 @@ export const list = async (req: Request, res: Response) => {
     // the legacy full-array response.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const filter: Record<string, unknown> = { ...getScope(req) }
@@ -89,7 +91,7 @@ export const list = async (req: Request, res: Response) => {
     res.json(pagedResponse(payments, total, parsed.pagination))
   } catch (err) {
     logger.error(`[rentalPayment.list] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -126,16 +128,20 @@ export const purposeRemaining = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[rentalPayment.purposeRemaining] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
 export const create = async (req: Request, res: Response) => {
+  // R13-DATA-02 — the post input, hoisted so the catch below can compare
+  // a duplicate-key collision against the winner's row (consts declared
+  // inside try are out of scope in catch).
+  let replayInput: Parameters<typeof postRentalPayment>[0] | undefined
   try {
     const user = req.user
     const payload = req.body as bookcarsTypes.CreateRentalPaymentPayload
     const date = new Date(payload?.date)
-    const amount = Number(payload?.amount)
+    const amount = typeof payload?.amount === 'number' ? payload.amount : Number.NaN
     const reference = String(payload?.reference || '').trim()
     const note = String(payload?.note || '').trim()
     const reason = String(payload?.reason || '').trim()
@@ -177,6 +183,33 @@ export const create = async (req: Request, res: Response) => {
       }
     }
 
+    // R13-ADM-01 — a manual payment posts only in the booking's base
+    // currency (the charge rule, and postRentalPayment's own
+    // INVALID_CURRENCY below): a foreign-currency amount must never
+    // reach the approval gate, where it would be compared raw against
+    // the 10,000 MAD threshold. An absent currency defaults to base,
+    // as postRentalPayment does; a missing booking is left for
+    // postRentalPayment to refuse (BOOKING_NOT_FOUND).
+    const createBooking = await Booking.findById(payload.booking).select('financialSnapshot createdAt').lean()
+    // Wave D B26 — payment date is bounded: future-dating counted as
+    // collected now (handover gate passed on money not yet received),
+    // and absurd backdating rewrote journal attribution. Future cap
+    // is now + 24h clock skew; backdate floor is booking creation
+    // minus a year (imported historical bookings stay recordable).
+    if (date.getTime() > Date.now() + 24 * 60 * 60 * 1000
+      || ((createBooking as { createdAt?: Date } | null)?.createdAt && date.getTime() < new Date((createBooking as { createdAt?: Date }).createdAt as Date).getTime() - 366 * 24 * 60 * 60 * 1000)) {
+      res.status(400).send('Invalid rental payment date: expected a date no more than 24 hours in the future and not long before the booking was created')
+      return
+    }
+    const createBaseCurrency = String(createBooking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+    const payloadCurrency = typeof payload.currency === 'string' && payload.currency.trim()
+      ? payload.currency.trim().toUpperCase()
+      : createBaseCurrency
+    if (payloadCurrency !== createBaseCurrency) {
+      res.status(400).send(`Manual payments post in the booking currency (${createBaseCurrency})`)
+      return
+    }
+
     const supplierId = agencySupplierId(req)
     // Approvals policy (owner-approved defaults 2026-11-17): a manual
     // refund (a debit) at or above 10,000 MAD needs approval first, so
@@ -196,14 +229,20 @@ export const create = async (req: Request, res: Response) => {
       ? await getCumulativeRefundTotal(payload.booking)
       : 0
     const cumulativeRefundAfter = cumulativeRefundBefore + (direction === bookcarsTypes.RentalPaymentDirection.Debit ? amount : 0)
-    const approvalGatedRefund = direction === bookcarsTypes.RentalPaymentDirection.Debit && approvalRequiredFor(cumulativeRefundAfter)
+    // R13-ADM-01 — cumulativeRefundAfter is MAD (getCumulativeRefundTotal
+    // converts per leg; this entry is base currency, and base is MAD),
+    // so the gate reads it as MAD.
+    const approvalGatedRefund = direction === bookcarsTypes.RentalPaymentDirection.Debit && approvalRequiredFor(cumulativeRefundAfter, APPROVAL_CURRENCY)
     const pendingEntry = approvalGatedRefund
-    const payment = await postRentalPayment({
+    // R13-DATA-02 — the post input is kept (not inlined) so the catch
+    // below can compare a duplicate-key collision against the winner's
+    // row; consts declared inside try are out of scope in catch.
+    replayInput = {
       bookingId: payload.booking,
       supplierId: user.type === bookcarsTypes.UserType.Admin ? undefined : supplierId,
       date,
       amount,
-      currency: payload.currency,
+      currency: payloadCurrency,
       method: payload.method,
       status: pendingEntry ? bookcarsTypes.RentalPaymentStatus.Pending : undefined,
       purpose: payload.purpose || bookcarsTypes.RentalPaymentPurpose.Rent,
@@ -218,7 +257,8 @@ export const create = async (req: Request, res: Response) => {
       // The debit reason is the audit trail: it leads the note when both
       // are given, and is the note when no separate note is given.
       note: reason ? (note ? `${reason} — ${note}` : reason) : note,
-    })
+    }
+    const payment = await postRentalPayment(replayInput)
     // Approvals policy: the gated refund opens its queue request now,
     // so the refund waits in /approbations instead of posting silently.
     // A producer failure must not lose the ledger entry, so it is
@@ -297,6 +337,9 @@ export const create = async (req: Request, res: Response) => {
   } catch (err) {
     if (err instanceof LedgerError) {
       // GA-PAR-22: a payment against a trashed booking refuses 409.
+      // R11-N11 — DUPLICATE_IDEMPOTENCY_KEY is a MUTATED retry under
+      // a used key; an identical replay returns the existing payment
+      // with 201 from postRentalPayment and never reaches this catch.
       const status = err.code === 'BOOKING_NOT_FOUND' ? 404
         : err.code === 'DUPLICATE_IDEMPOTENCY_KEY' ? 409
           : err.code === 'TRASHED' ? 409
@@ -304,8 +347,28 @@ export const create = async (req: Request, res: Response) => {
       res.status(status).send(err.message)
       return
     }
+    // R13-DATA-02 — a duplicate-key error that escaped postRentalPayment
+    // (a concurrent post whose save collided after the winner's row
+    // landed, on a path the ledger rescue could not re-read): re-read
+    // by key and answer like the link-endpoint rescue — 201 with the
+    // winner when the payload matches, 409 on a mutated retry.
+    // Otherwise the client gets a raw 400 and cannot tell replay from
+    // conflict.
+    if (isDuplicateKeyError(err) && replayInput?.idempotencyKey) {
+      const raced = await RentalPayment.findOne({ idempotencyKey: replayInput.idempotencyKey })
+      if (raced) {
+        const bookingId = new mongoose.Types.ObjectId(replayInput.bookingId)
+        if (isReplayOf(raced, replayInput, bookingId, replayInput.currency || env.BASE_CURRENCY, Number(replayInput.amount), replayInput.purpose || bookcarsTypes.RentalPaymentPurpose.Rent)) {
+          await raced.populate(populatedPaths)
+          res.status(201).json(raced)
+          return
+        }
+        res.status(409).send('Idempotency key is already used for another payment')
+        return
+      }
+    }
     logger.error(`[rentalPayment.create] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -326,7 +389,7 @@ export const confirm = async (req: Request, res: Response) => {
       res.status(403).send('Counter agents cannot confirm payment entries')
       return
     }
-    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction amount currency supplier booking')
+    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status direction amount currency fxRate supplier booking source')
     if (!payment) {
       res.sendStatus(404)
       return
@@ -347,6 +410,9 @@ export const confirm = async (req: Request, res: Response) => {
     const cumulativeRefund = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit
       ? await getCumulativeRefundTotal(payment.booking)
       : 0
+    // R13-ADM-01 — cumulativeRefund is already MAD (getCumulativeRefundTotal
+    // converts per leg), so no currency conversion here: passing the
+    // payment's currency would convert the MAD total a second time.
     if (payment.direction === bookcarsTypes.RentalPaymentDirection.Debit && approvalRequiredFor(cumulativeRefund)) {
       const gate = await findLatestApproval(payment.supplier, 'rental-payment', payment._id.toString())
       if (!gate) {
@@ -363,20 +429,33 @@ export const confirm = async (req: Request, res: Response) => {
       // (update() used to allow it). An Approved-but-insufficient
       // gate refuses like R6-19's staff-cancel top-up: open a top-up
       // request for the full current amount and refuse 409.
-      if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) < cumulativeRefund) {
+      // R13-ADM-01 — the gate amount is recorded in the payment's
+      // currency (see create()); compare it in MAD like the cumulative
+      // figure, at the payment's stored rate. A legacy non-MAD gate
+      // with no rate cannot be converted, so it never counts as
+      // sufficient (fail closed).
+      const gateAmountMad = toMad(gate.amount || 0, gate.currency ?? payment.currency, payment.fxRate)
+      if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (!Number.isFinite(gateAmountMad) || gateAmountMad < cumulativeRefund)) {
         await produceApprovalRequest({
           supplier: payment.supplier,
           subjectType: 'rental-payment',
           subject: payment._id.toString(),
           amount: cumulativeRefund,
-          currency: payment.currency,
+          currency: APPROVAL_CURRENCY,
           requestedBy: user._id,
-          reason: `Manual refund ${payment.amount} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${payment.currency}, shortfall ${cumulativeRefund - (gate.amount || 0)} ${payment.currency} against cumulative refunds of ${cumulativeRefund} ${payment.currency}`,
+          reason: `Manual refund ${payment.amount} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${gate.currency || payment.currency} (${Number.isFinite(gateAmountMad) ? `${gateAmountMad} MAD` : 'unconvertible, no rate'}), shortfall ${Number.isFinite(gateAmountMad) ? `${cumulativeRefund - gateAmountMad} MAD` : `${cumulativeRefund} MAD`} against cumulative refunds of ${cumulativeRefund} MAD`,
         })
-        res.status(409).send(`Refund approval is insufficient: approved for ${gate.amount || 0} ${payment.currency} but the cumulative refund is ${cumulativeRefund} ${payment.currency} — a top-up approval request has been opened.`); return
+        res.status(409).send(`Refund approval is insufficient: approved for ${gate.amount || 0} ${gate.currency || payment.currency} but the cumulative refund is ${cumulativeRefund} MAD — a top-up approval request has been opened.`); return
       }
     }
-    const confirmed = await confirmRentalPayment({ paymentId: payment._id, actorId: user._id })
+    // R16 P2-6 — optional received-amount correction for WhatsApp
+    // claims (ledger enforces source + positivity + cap).
+    const confirmAmount = req.body?.amount !== undefined ? (typeof req.body.amount === 'number' ? req.body.amount : Number.NaN) : undefined
+    if (confirmAmount !== undefined && (!Number.isFinite(confirmAmount) || confirmAmount <= 0)) {
+      res.status(400).send('Invalid received amount')
+      return
+    }
+    const confirmed = await confirmRentalPayment({ paymentId: payment._id, actorId: user._id, amount: confirmAmount })
     await confirmed.populate(populatedPaths)
     res.json(confirmed)
   } catch (err) {
@@ -385,7 +464,7 @@ export const confirm = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[rentalPayment.confirm] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -401,7 +480,7 @@ export const reverse = async (req: Request, res: Response) => {
     }
 
     const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) })
-      .select('_id status direction purpose amount currency supplier booking')
+      .select('_id status direction purpose amount currency fxRate supplier booking')
     if (!payment) {
       res.sendStatus(404)
       return
@@ -426,7 +505,11 @@ export const reverse = async (req: Request, res: Response) => {
         res.status(403).send('Counter agents cannot reverse credit entries')
         return
       }
-      const cumulativeRefund = await getCumulativeRefundTotal(payment.booking) + Number(payment.amount || 0)
+      // R13-ADM-01 — the cumulative figure is MAD: the stored total
+      // converts per leg, and this leg converts at its own stored
+      // rate. A non-MAD leg with no rate converts to +Infinity, so
+      // the gate below requires approval (fail closed).
+      const cumulativeRefund = await getCumulativeRefundTotal(payment.booking) + toMad(Number(payment.amount || 0), payment.currency, payment.fxRate)
       if (approvalRequiredFor(cumulativeRefund)) {
         const gate = await findLatestApproval(payment.supplier, 'rental-payment', payment._id.toString())
         if (!gate) {
@@ -438,9 +521,9 @@ export const reverse = async (req: Request, res: Response) => {
             subjectType: 'rental-payment',
             subject: payment._id.toString(),
             amount: cumulativeRefund,
-            currency: payment.currency,
+            currency: APPROVAL_CURRENCY,
             requestedBy: user._id,
-            reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} ${payment.purpose || ''} credit on booking ${payment.booking} (cumulative refunds ${cumulativeRefund} ${payment.currency})${note ? `: ${note}` : ''}`,
+            reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} ${payment.purpose || ''} credit on booking ${payment.booking} (cumulative refunds ${cumulativeRefund} MAD)${note ? `: ${note}` : ''}`,
           })
           res.status(409).send('This reversal needs an approval request first — a request has been opened in /approbations')
           return
@@ -457,17 +540,23 @@ export const reverse = async (req: Request, res: Response) => {
         // refuses and opens a top-up request for the full cumulative
         // figure — an approval for a smaller amount cannot be
         // stretched over this reversal.
-        if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) < cumulativeRefund) {
+        // R13-ADM-01 — the gate amount is recorded in the payment's
+        // currency (see create()); compare it in MAD like the
+        // cumulative figure, at the payment's stored rate. A legacy
+        // non-MAD gate with no rate cannot be converted, so it never
+        // counts as sufficient (fail closed).
+        const gateAmountMad = toMad(gate.amount || 0, gate.currency ?? payment.currency, payment.fxRate)
+        if (gate.status === bookcarsTypes.ApprovalDecision.Approved && (!Number.isFinite(gateAmountMad) || gateAmountMad < cumulativeRefund)) {
           await produceApprovalRequest({
             supplier: payment.supplier,
             subjectType: 'rental-payment',
             subject: payment._id.toString(),
             amount: cumulativeRefund,
-            currency: payment.currency,
+            currency: APPROVAL_CURRENCY,
             requestedBy: user._id,
-            reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${payment.currency}, shortfall ${cumulativeRefund - (gate.amount || 0)} ${payment.currency} against cumulative refunds of ${cumulativeRefund} ${payment.currency}`,
+            reason: `Reversal of ${Number(payment.amount || 0)} ${payment.currency} on booking ${payment.booking}: top-up — approved for ${gate.amount || 0} ${gate.currency || payment.currency} (${Number.isFinite(gateAmountMad) ? `${gateAmountMad} MAD` : 'unconvertible, no rate'}), shortfall ${Number.isFinite(gateAmountMad) ? `${cumulativeRefund - gateAmountMad} MAD` : `${cumulativeRefund} MAD`} against cumulative refunds of ${cumulativeRefund} MAD`,
           })
-          res.status(409).send(`Reversal approval is insufficient: approved for ${gate.amount || 0} ${payment.currency} but the cumulative refund is ${cumulativeRefund} ${payment.currency} — a top-up approval request has been opened.`)
+          res.status(409).send(`Reversal approval is insufficient: approved for ${gate.amount || 0} ${gate.currency || payment.currency} but the cumulative refund is ${cumulativeRefund} MAD — a top-up approval request has been opened.`)
           return
         }
       }
@@ -522,7 +611,7 @@ export const reverse = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[rentalPayment.reverse] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -674,7 +763,7 @@ export const overdue = async (req: Request, res: Response) => {
       // can surface it on the live-bookings row (a paid-but-
       // unconfirmed Pending hold triages from this queue, not the
       // Void loop).
-      .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail')
+      .select('_id reference price financialSnapshot from to lifecycle status expireAt confirmedAt noShowAt car driver supplier reconciliationStatus holdDetail closeWithBalance')
       .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
       .sort({ to: 1 })
       .lean()
@@ -730,7 +819,16 @@ export const overdue = async (req: Request, res: Response) => {
       booking: (typeof bookings)[number],
       reminders: { lastRemindedAt?: Date, reminderCount: number },
     ): Promise<ReceivableRow> => {
-      const receivable = await getContractReceivable(booking as unknown as Parameters<typeof getContractReceivable>[0])
+      // R11-N04 — a Completed row ages from its completion date, not
+      // from `now` (same shape as getOverdueBookings): the
+      // closeWithBalance.recordedAt when the contract was closed
+      // with a balance, else the rental end. Without it daysOverdue
+      // reads 0 for a balance closed days ago.
+      const closeWithBalance = (booking as unknown as { closeWithBalance?: { recordedAt?: Date | string } }).closeWithBalance
+      const completionAt = booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+        ? (closeWithBalance?.recordedAt ? new Date(closeWithBalance.recordedAt) : new Date(booking.to))
+        : undefined
+      const receivable = await getContractReceivable(booking as unknown as Parameters<typeof getContractReceivable>[0], completionAt)
       const depositDue = Math.max(0, round2(receivable.refundableDeposit - receivable.depositPayments))
       const depositHeld = round2(receivable.depositPayments)
       const dueAt = receivable.dueAt ? new Date(receivable.dueAt) : undefined
@@ -1018,7 +1116,7 @@ export const overdue = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[rentalPayment.overdue] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1027,6 +1125,10 @@ export const overdue = async (req: Request, res: Response) => {
 // 'pending' (a wire refund with no bank movement, or a `manual`
 // refund decision). Amounts come from the cancellation record — the
 // audit trail of the cancel — never recomputed from live payments.
+// NEW-P2-03 — plus one row per Completed contract whose
+// overpaidDisposition sits at refundStatus 'pending' (refund / credit
+// disposition from complete()): the amount is the disposition amount
+// less Rent debits recorded since completion.
 // The reminder until resolved is the auto pass's pending-refund event
 // (autoReminders.ts), owner-only. Q20 (a configurable/different
 // owner) stays open; the owner here is the agency owner.
@@ -1048,6 +1150,13 @@ export interface PendingRefundRow {
   // rentPaid nor depositPaid (R7-25 bucket); subtracted from the row
   // amount like refundedRent/refundedDeposit.
   refundedCharge: number
+  // NEW-P2-03 — which chase the row comes from: 'cancel' (a cancelled
+  // booking's cancellationRecord, the default) or 'overpaid' (a
+  // completed contract's overpaidDisposition at refundStatus
+  // 'pending'). dispositionAction names the overpaid instruction
+  // ('refund' | 'credit') for overpaid rows.
+  kind?: 'cancel' | 'overpaid'
+  dispositionAction?: 'refund' | 'credit'
 }
 
 export const pendingRefunds = async (req: Request, res: Response) => {
@@ -1067,7 +1176,8 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       const record = (booking as unknown as { cancellationRecord?: {
         reason?: string, cancelledAt?: Date, refundDecision?: bookcarsTypes.CancelRefundDecision,
         rentPaid?: number, depositPaid?: number, refundedRent?: number, refundedDeposit?: number,
-        refundedCharge?: number,
+        refundedCharge?: number, pendingRefundAmount?: number, keptPerD2?: number,
+        partialRefundAmount?: number, forfeitedAmount?: number,
       } }).cancellationRecord
       if (!record) {
         continue
@@ -1081,7 +1191,49 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       // inside refundedRent, after R7-25 it was counted nowhere and
       // the row overstated the amount owed by exactly the credit.
       const refundedCharge = Number(record.refundedCharge || 0)
-      const amount = round2(Math.max(0, rentPaid + depositPaid - refundedRent - refundedDeposit - refundedCharge))
+      // R13-LIFE-02 — a no-show record carries pendingRefundAmount
+      // (the deposit remainder still owed): the generic figure would
+      // count the kept first day + the forfeited deposit as owed, so
+      // when the figure is present it replaces the generic math, plus
+      // any wire rent still to send (a wire reversal with no bank
+      // movement). Records without the figure keep the generic math.
+      const pendingRefundAmount = Number(record.pendingRefundAmount)
+      const wirePendingAmount = await getPendingWireRefundAmount(booking._id)
+      // R15-B8 — the row amount is what is still owed back, matching
+      // markManualRefundDone's expected figure: keptPerD2 (and a
+      // forfeited deposit) is money the agency keeps, never owed;
+      // a partial decision owes its partial amount less what was
+      // already refunded; a wire reversal with no bank movement
+      // owes exactly the wire remainder still to send.
+      const alreadyRefunded = refundedRent + refundedDeposit + refundedCharge
+      // R18 — a refund debit recorded manually through the Payments
+      // dialog (Posted, rent/deposit, no reversedFrom) since the
+      // cancellation shrinks/clears this row. Reversal debits carry
+      // reversedFrom and are already reflected in refundedRent/
+      // refundedDeposit/wirePending, so they are excluded here.
+      const manualDebitRows = await RentalPayment.aggregate<{ total: number }>([
+        {
+          $match: {
+            booking: booking._id,
+            direction: bookcarsTypes.RentalPaymentDirection.Debit,
+            purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, bookcarsTypes.RentalPaymentPurpose.Deposit] },
+            $or: [{ reversedFrom: { $exists: false } }, { reversedFrom: null }],
+            ...(record.cancelledAt ? { createdAt: { $gte: new Date(record.cancelledAt) } } : {}),
+          },
+        },
+        { $match: { $or: postedStatusOr } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ])
+      const manualDebits = round2(Number(manualDebitRows[0]?.total || 0))
+      const grossAmount = Number.isFinite(pendingRefundAmount)
+        ? round2(Math.max(0, pendingRefundAmount + wirePendingAmount))
+        : wirePendingAmount > 0 && (record.refundDecision === 'full' || record.refundDecision === 'partial')
+          ? round2(wirePendingAmount)
+          : record.refundDecision === 'partial'
+            ? round2(Math.max(0, Number(record.partialRefundAmount || 0) - alreadyRefunded))
+            : round2(Math.max(0, rentPaid + depositPaid - alreadyRefunded
+              - Number(record.keptPerD2 || 0) - Number(record.forfeitedAmount || 0)))
+      const amount = round2(Math.max(0, grossAmount - manualDebits))
       if (amount <= 0) {
         continue
       }
@@ -1111,8 +1263,17 @@ export const pendingRefunds = async (req: Request, res: Response) => {
         .sort((a, b) => b.amount - a.amount)
       // Wire-pending, exactly as executeStaffCancel flags it: a
       // `full`-decision wire reversal with no bank movement.
-      let wireRefundPending = false
-      if (record.refundDecision === 'full') {
+      // R13-LIFE-02 — a no-show record's wire rent still to send is
+      // the reversal-debit figure (real reversals carry status
+      // Reversed, which the Posted-only query below would miss), so
+      // when the record carries pendingRefundAmount the flag comes
+      // from that figure instead.
+      // R15-B8 — the wire figure itself is the flag (real reversal
+      // rows carry status Reversed, so a Posted-only query missed
+      // them); the legacy Posted-debit check stays as an OR for
+      // rows recorded before reversal rows carried that status.
+      let wireRefundPending = wirePendingAmount > 0
+      if (!wireRefundPending && record.refundDecision === 'full') {
         const reversals = await RentalPayment.find({
           booking: booking._id,
           $or: postedStatusOr,
@@ -1143,6 +1304,78 @@ export const pendingRefunds = async (req: Request, res: Response) => {
         refundedCharge,
       })
     }
+    // NEW-P2-03 — overpaid completions: a Completed contract whose
+    // overpaidDisposition sits at refundStatus 'pending' (action refund
+    // or credit) owes the disposition amount back to the customer. The
+    // row amount is the disposition amount less Rent debits recorded
+    // since completion (staff recording the refund through the Payments
+    // dialog shrinks the row; it drops out once the full amount is
+    // back). A 'credit' disposition is never cleared by a debit — it
+    // stays until staff mark it done (mark-manual-refund-done). The
+    // refund decision reads 'manual': the money goes back in the
+    // provider dashboard / as an applied credit, chased like a manual
+    // cancel refund.
+    const overpaidBookings = await Booking.find({
+      ...getScope(req),
+      status: { $ne: bookcarsTypes.BookingStatus.Cancelled },
+      lifecycle: bookcarsTypes.ContractLifecycle.Completed,
+      'overpaidDisposition.refundStatus': 'pending',
+      deletedAt: null,
+    })
+      .select('_id reference price financialSnapshot to lifecycle status car driver supplier overpaidDisposition')
+      .populate([{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }])
+      .sort({ 'overpaidDisposition.recordedAt': 1 })
+      .lean()
+    for (const booking of overpaidBookings) {
+      const disposition = (booking as unknown as { overpaidDisposition?: {
+        action?: 'refund' | 'credit' | 'keep', reason?: string, amount?: number, recordedAt?: Date,
+      } }).overpaidDisposition
+      if (!disposition || (disposition.action !== 'refund' && disposition.action !== 'credit')) {
+        continue
+      }
+      const owedAmount = Number(disposition.amount || 0)
+      if (owedAmount <= 0) {
+        continue
+      }
+      const recordedAt = disposition.recordedAt ? new Date(disposition.recordedAt) : new Date(0)
+      const refundedRent = round2(await getRentDebitsSince(booking._id, recordedAt))
+      const amount = round2(Math.max(0, owedAmount - refundedRent))
+      if (amount <= 0) {
+        continue
+      }
+      const receivable = await getContractReceivable(booking as unknown as Parameters<typeof getContractReceivable>[0])
+      const posted = await RentalPayment.find({
+        booking: booking._id,
+        $or: postedStatusOr,
+      }).select('method amount direction').lean()
+      const byMethod = new Map<bookcarsTypes.RentalPaymentMethod, number>()
+      for (const payment of posted) {
+        const method = payment.method as bookcarsTypes.RentalPaymentMethod
+        const signed = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -Number(payment.amount || 0) : Number(payment.amount || 0)
+        byMethod.set(method, (byMethod.get(method) || 0) + signed)
+      }
+      const methods = [...byMethod.entries()]
+        .map(([method, total]) => ({ method, amount: round2(total) }))
+        .sort((a, b) => b.amount - a.amount)
+      rows.push({
+        booking: booking as unknown as bookcarsTypes.Booking,
+        amount,
+        currency: receivable.currency,
+        method: methods[0]?.method ?? null,
+        methods,
+        reason: `Overpaid at completion (${disposition.action}): ${disposition.reason || ''}`.trim(),
+        since: disposition.recordedAt,
+        refundDecision: 'manual',
+        wireRefundPending: false,
+        rentPaid: receivable.postedPayments,
+        depositPaid: receivable.depositPayments,
+        refundedRent,
+        refundedDeposit: 0,
+        refundedCharge: 0,
+        kind: 'overpaid',
+        dispositionAction: disposition.action,
+      })
+    }
     res.json({
       rows,
       count: rows.length,
@@ -1151,29 +1384,179 @@ export const pendingRefunds = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[rentalPayment.pendingRefunds] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
-// R3-12 — true when err is a duplicate-key error from the idempotencyKey
-// unique index (a concurrent double-link whose save collided after the
-// winner's movement landed). Mirrors carController's isDuplicatePlateError.
-const isDuplicateKeyError = (err: unknown): boolean => {
-  if (typeof err !== 'object' || err === null || !('code' in err)) {
-    return false
-  }
-  const { code, keyPattern } = err as { code?: number, keyPattern?: Record<string, unknown> }
-  if (code !== 11000) {
-    return false
-  }
-  return !keyPattern || 'idempotencyKey' in keyPattern
-}
+// R13-DATA-02 — isDuplicateKeyError moved to utils/ledger.ts (exported):
+// the create catch below and the ledger's own E11000 rescues share it.
+// The local const used to live here, defined AFTER create — referencing
+// it from create's catch would TDZ-error.
 
 // F6 / W3 C-7 — manually link a posted cash payment into a chosen open
 // cash session: the repair path for payments posted while no session
 // was open, or before the linkage existed. A payment that already has
 // a drawer movement is refused (409) — the link is single, never
 // duplicated. Non-cash or non-posted payments cannot link (409).
+
+/**
+ * WhatsApp payment flow — the staff queue: customer-declared bank
+ * transfers (Pending, source WhatsApp) awaiting confirmation, oldest
+ * first, with the booking/driver/car and the live outstanding balance
+ * so staff decide with the money in view. ReadPayments, agency-scoped
+ * like the list. Confirm reuses POST /:id/confirm (RecordPayments,
+ * counter agents never confirm); reject is rejectWhatsApp below.
+ */
+export const whatsappQueue = async (req: Request, res: Response) => {
+  try {
+    // R16 P3-2 — paginated (default page 1, size 50, max 100 via the
+    // shared pagination parser) with the total count, instead of an
+    // unbounded find. The response stays backward-compatible: `rows`
+    // and `count` (now the TOTAL queue size, as before when the whole
+    // queue was returned) plus `total`/`page`/`size`. Receivables for
+    // the page are computed in ONE batched pass
+    // (getContractReceivables), not one aggregate set per claim.
+    const parsed = parsePagination(req)
+    if ('error' in parsed) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
+    const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }
+    const filter = {
+      ...getScope(req),
+      source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+      // R16 P2-3 — refund-owed claims stay in the queue until cleared.
+      status: { $in: [bookcarsTypes.RentalPaymentStatus.Pending, bookcarsTypes.RentalPaymentStatus.RefundOwed] },
+      direction: bookcarsTypes.RentalPaymentDirection.Credit,
+    }
+    const total = await RentalPayment.countDocuments(filter)
+    const claims = await RentalPayment.find(filter)
+      .sort({ createdAt: 1, _id: 1 })
+      .skip(paginationSkip(pagination))
+      .limit(pagination.size)
+      .populate(populatedPaths)
+    type QueueBooking = {
+      _id: mongoose.Types.ObjectId, reference?: string, from?: Date, price?: number,
+      financialSnapshot?: env.Booking['financialSnapshot'], to?: Date, lifecycle?: bookcarsTypes.ContractLifecycle,
+      status?: bookcarsTypes.BookingStatus, supplier?: mongoose.Types.ObjectId,
+      car?: { _id?: mongoose.Types.ObjectId, name?: string }, driver?: { fullName?: string, phone?: string },
+    }
+    const receivables = await getContractReceivables(claims.map((claim) => {
+      const booking = claim.booking as unknown as QueueBooking
+      return {
+        _id: booking._id, price: booking.price, financialSnapshot: booking.financialSnapshot,
+        to: booking.to, lifecycle: booking.lifecycle, supplier: booking.supplier, car: booking.car,
+      }
+    }))
+    const now = new Date()
+    const rows: bookcarsTypes.WhatsAppPaymentQueueRow[] = []
+    for (const claim of claims) {
+      const booking = claim.booking as unknown as QueueBooking
+      const receivable = receivables.get(String(booking._id))
+      if (!receivable) {
+        continue
+      }
+      // R16 P2-3 — surface claims that cannot simply confirm, even
+      // when a terminal path missed the refund-owed flip.
+      const terminalBooking = booking.status === bookcarsTypes.BookingStatus.Cancelled
+        || booking.status === bookcarsTypes.BookingStatus.Void
+        || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
+      const exceedsOutstanding = claim.status === bookcarsTypes.RentalPaymentStatus.Pending
+        && Number(claim.amount || 0) > receivable.outstandingBalance + 0.005
+      // R16 P3-3 — a Pending claim undecided past the expiry window is
+      // flagged stale for staff (the customer may redeclare; that
+      // moves this claim to refund-owed review, never a silent reject).
+      const declaredAt = (claim as { createdAt?: Date }).createdAt
+      const stale = claim.status === bookcarsTypes.RentalPaymentStatus.Pending
+        && isWhatsAppClaimStale(declaredAt, now, env.WHATSAPP_CLAIM_EXPIRY_DAYS)
+      const needsReview = claim.status === bookcarsTypes.RentalPaymentStatus.RefundOwed || terminalBooking || exceedsOutstanding || stale
+      rows.push({
+        payment: claim.toJSON() as unknown as bookcarsTypes.RentalPayment,
+        bookingReference: booking.reference,
+        driverName: booking.driver?.fullName,
+        driverPhone: booking.driver?.phone,
+        carName: booking.car?.name,
+        pickupAt: booking.from,
+        outstandingBalance: receivable.outstandingBalance,
+        currency: receivable.currency,
+        bookingStatus: booking.status,
+        needsReview,
+        reviewReason: claim.status === bookcarsTypes.RentalPaymentStatus.RefundOwed
+          ? (claim.refundOwedReason || 'Refund owed / needs review')
+          : terminalBooking
+            ? 'Booking is cancelled/void; refund owed / needs review'
+            : exceedsOutstanding
+              ? 'Declared amount exceeds the outstanding balance; confirm the received amount or reject the excess'
+              : stale
+                ? `Declared more than ${env.WHATSAPP_CLAIM_EXPIRY_DAYS} day(s) ago and still undecided; the customer may declare again`
+                : undefined,
+        stale,
+        declaredAt,
+      })
+    }
+    res.json({ rows, count: total, total, page: pagination.page, size: pagination.size })
+  } catch (err) {
+    logger.error(`[rentalPayment.whatsappQueue] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * WhatsApp payment flow — staff mark a declared transfer not received.
+ * The claim flips Pending -> Rejected atomically (a concurrent confirm
+ * wins or loses cleanly, never both), with who/when/why recorded; the
+ * reason is shown back to the customer, who may declare again. No
+ * money moves: a Pending entry never counted toward totals.
+ * RecordPayments; counter agents never decide, same as confirm.
+ */
+export const rejectWhatsApp = async (req: Request, res: Response) => {
+  try {
+    const user = req.user
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
+    if (!user || !mongoose.isValidObjectId(req.params.id) || reason.length < 3 || reason.length > 1000) {
+      res.status(400).send('A reason (3-1000 characters) is required to reject a WhatsApp payment declaration')
+      return
+    }
+    if (req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent) {
+      res.status(403).send('Counter agents cannot reject payment entries')
+      return
+    }
+    const rejected = await RentalPayment.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        ...getScope(req),
+        source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+        // R16 P2-3 — a refund-owed claim is cleared the same way, with
+        // a reason (refund sent / transfer never arrived).
+        status: { $in: [bookcarsTypes.RentalPaymentStatus.Pending, bookcarsTypes.RentalPaymentStatus.RefundOwed] },
+      },
+      {
+        $set: {
+          status: bookcarsTypes.RentalPaymentStatus.Rejected,
+          rejectedBy: user._id,
+          rejectedAt: new Date(),
+          rejectionReason: reason,
+        },
+      },
+      { new: true },
+    )
+    if (!rejected) {
+      const existing = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status source')
+      if (!existing || existing.source !== bookcarsTypes.RentalPaymentSource.WhatsApp) {
+        res.sendStatus(404)
+        return
+      }
+      res.status(409).send('Only a pending or refund-owed WhatsApp payment declaration can be rejected')
+      return
+    }
+    await rejected.populate(populatedPaths)
+    res.json(rejected)
+  } catch (err) {
+    logger.error(`[rentalPayment.rejectWhatsApp] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
 export const linkCashSession = async (req: Request, res: Response) => {
   try {
     const user = req.user
@@ -1239,7 +1622,7 @@ export const linkCashSession = async (req: Request, res: Response) => {
       }
     }
     logger.error(`[rentalPayment.linkCashSession] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1311,7 +1694,7 @@ export const linkBankSession = async (req: Request, res: Response) => {
       }
     }
     logger.error(`[rentalPayment.linkBankSession] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1340,11 +1723,26 @@ export const update = async (req: Request, res: Response) => {
       res.status(409).send('Only a pending payment entry can be edited')
       return
     }
+    // R16 P2-5 — a WhatsApp claim is a customer declaration: editing
+    // its amount/purpose/method here would silently break the
+    // declaration audit. Decide it in the WhatsApp queue (confirm
+    // with a received-amount correction, or reject with a reason).
+    if (payment.source === bookcarsTypes.RentalPaymentSource.WhatsApp) {
+      res.status(409).send('WhatsApp payment declarations cannot be edited here; confirm or reject them in the WhatsApp queue')
+      return
+    }
+    // R16 P2-5 — counter agents cannot record or confirm debits, so
+    // they cannot edit a pending debit either.
+    if (req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent
+      && payment.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
+      res.status(403).send('Counter agents cannot edit debit entries')
+      return
+    }
     const date = payload.date !== undefined ? new Date(payload.date) : undefined
     const amount = payload.amount !== undefined ? Number(payload.amount) : undefined
     const reference = payload.reference !== undefined ? String(payload.reference).trim() : undefined
     const note = payload.note !== undefined ? String(payload.note).trim() : undefined
-    if ((date !== undefined && Number.isNaN(date.getTime()))
+    if ((date !== undefined && (Number.isNaN(date.getTime()) || date.getTime() > Date.now() + 24 * 60 * 60 * 1000))
       || (amount !== undefined && (!Number.isFinite(amount) || amount <= 0))
       || (payload.method !== undefined && !Object.values(bookcarsTypes.RentalPaymentMethod).includes(payload.method))
       || (payload.purpose !== undefined && !Object.values(bookcarsTypes.RentalPaymentPurpose).includes(payload.purpose))
@@ -1369,6 +1767,26 @@ export const update = async (req: Request, res: Response) => {
         return
       }
     }
+    // R16 P2-5 — mirror the B26 create bounds on edit: no unbounded
+    // backdating (floor = booking creation − 366 days).
+    if (date !== undefined) {
+      const editBooking = await Booking.findById(payment.booking).select('createdAt').lean() as { createdAt?: Date } | null
+      if (editBooking?.createdAt && date.getTime() < new Date(editBooking.createdAt).getTime() - 366 * 24 * 60 * 60 * 1000) {
+        res.status(400).send('Invalid payment entry date: not long before the booking was created')
+        return
+      }
+    }
+    // R16 P2-5 — a purpose change without an amount change still has
+    // to fit the new purpose's cap.
+    if (amount === undefined && payload.purpose !== undefined && payload.purpose !== payment.purpose) {
+      const { remaining, recorded, currency } = await getPurposeRemaining(payment.booking, payload.purpose)
+      const isDebit = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit
+      const cap = isDebit ? recorded : remaining
+      if (toMinorUnits(payment.amount, currency) > toMinorUnits(cap, currency)) {
+        res.status(409).send('Edited purpose exceeds the allowance for that purpose')
+        return
+      }
+    }
     // R7-05 — an amount increase on a pending entry with a Pending or
     // Approved approval request must not silently outgrow the
     // approval: the approver decided on the old figure. Refuse it
@@ -1384,34 +1802,46 @@ export const update = async (req: Request, res: Response) => {
         return
       }
     }
+    // R15-B15 — conditional update on status Pending: a confirm
+    // landing between the read above and this write must not have
+    // its Posted amount/purpose edited in place.
+    const updateSet: Record<string, unknown> = {}
     if (date !== undefined) {
-      payment.date = date
+      updateSet.date = date
     }
     if (amount !== undefined) {
-      payment.amount = amount
+      updateSet.amount = amount
     }
     if (payload.method !== undefined) {
-      payment.method = payload.method
+      updateSet.method = payload.method
     }
     if (payload.purpose !== undefined) {
-      payment.purpose = payload.purpose
+      updateSet.purpose = payload.purpose
     }
     if (reference !== undefined) {
-      payment.reference = reference
+      updateSet.reference = reference
     }
     if (note !== undefined) {
-      payment.note = note
+      updateSet.note = note
     }
-    await payment.save()
-    await payment.populate(populatedPaths)
-    res.json(payment)
+    const updated = await RentalPayment.findOneAndUpdate(
+      { _id: payment._id, ...getScope(req), status: bookcarsTypes.RentalPaymentStatus.Pending },
+      { $set: updateSet },
+      { new: true },
+    )
+    if (!updated) {
+      res.status(409).send('Only a pending payment entry can be edited')
+      return
+    }
+    await updated.populate(populatedPaths)
+    res.json(updated)
   } catch (err) {
     if (err instanceof LedgerError) {
       res.status(err.code === 'BOOKING_NOT_FOUND' ? 404 : 409).send(err.message)
       return
     }
     logger.error(`[rentalPayment.update] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1426,13 +1856,25 @@ export const remove = async (req: Request, res: Response) => {
       res.status(400).send('Invalid payment entry')
       return
     }
-    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status supplier')
+    const payment = await RentalPayment.findOne({ _id: req.params.id, ...getScope(req) }).select('_id status supplier source direction')
     if (!payment) {
       res.sendStatus(404)
       return
     }
     if (payment.status !== bookcarsTypes.RentalPaymentStatus.Pending) {
       res.status(409).send('Only a pending payment entry can be deleted')
+      return
+    }
+    // R16 P2-5 — WhatsApp declarations are decided in the WhatsApp
+    // queue (reject with a reason), never hard-deleted here; counter
+    // agents cannot delete pending debits (see update).
+    if (payment.source === bookcarsTypes.RentalPaymentSource.WhatsApp) {
+      res.status(409).send('WhatsApp payment declarations cannot be deleted here; reject them in the WhatsApp queue')
+      return
+    }
+    if (req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent
+      && payment.direction === bookcarsTypes.RentalPaymentDirection.Debit) {
+      res.status(403).send('Counter agents cannot delete debit entries')
       return
     }
     // R8-28 — deleting a Pending entry used to orphan its approval
@@ -1452,6 +1894,18 @@ export const remove = async (req: Request, res: Response) => {
       res.status(409).send('An approved approval request exists for this payment entry; withdraw it before deleting the entry')
       return
     }
+    // R15-B15 — conditional delete on status Pending FIRST: a
+    // confirm landing between the read and the delete must not lose
+    // its Posted row (or orphan its cash movement), and the approval
+    // withdrawal must not run for a row that survived.
+    const deleted = await RentalPayment.deleteOne({
+      _id: payment._id,
+      status: bookcarsTypes.RentalPaymentStatus.Pending,
+    })
+    if (!deleted.deletedCount) {
+      res.status(409).send('Only a pending payment entry can be deleted')
+      return
+    }
     await Approval.updateMany(
       {
         supplier: payment.supplier, subject: payment._id.toString(),
@@ -1465,11 +1919,10 @@ export const remove = async (req: Request, res: Response) => {
         },
       },
     )
-    await RentalPayment.deleteOne({ _id: payment._id })
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[rentalPayment.remove] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1585,16 +2038,32 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     contractAmount = round2(contractAmount)
     collected = round2(collected)
     remaining = round2(remaining)
-    // F6 / W3 X-1 — net posted payments, agency-wide (the Payments
-    // page's TOTAL card). Same posted rule the page used client-side:
-    // Posted, or legacy status-less rows; debits count negative. Not
-    // limited to the collections universe: a payment on a Void or
-    // Cancelled booking is still recorded money.
-    const netRows = await RentalPayment.aggregate([
-      { $match: { ...getScope(req), $or: postedStatusOr } },
-      { $group: { _id: null, total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
-    ])
-    const postedNetTotal = round2(Number((netRows[0] as { total?: number } | undefined)?.total || 0))
+    // R18 — postedNetTotal honest semantics (dictionary 2026-12-13.1):
+    // net posted RENT only (purpose rent or legacy null), base
+    // currency only, on bookings that are not Void/Cancelled
+    // (trashed included, matching `collected`), all-time, debits
+    // negative. Deposits held are reported separately as
+    // depositsHeldTotal (net posted deposit, same universe) and are
+    // never folded into the rent total. Foreign-currency rows are
+    // excluded rather than summed as if they were MAD.
+    const baseCurrency = env.BASE_CURRENCY.toUpperCase()
+    const netRows = paymentBookingIds.length > 0 ? await RentalPayment.aggregate([
+      {
+        $match: {
+          booking: { $in: paymentBookingIds },
+          currency: baseCurrency,
+          $or: postedStatusOr,
+        },
+      },
+      {
+        $group: {
+          _id: { $ifNull: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Rent] },
+          total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } },
+        },
+      },
+    ]) : []
+    const postedNetTotal = round2(Number((netRows as Array<{ _id: string, total: number }>).find((row) => row._id === bookcarsTypes.RentalPaymentPurpose.Rent)?.total || 0))
+    const depositsHeldTotal = round2(Number((netRows as Array<{ _id: string, total: number }>).find((row) => row._id === bookcarsTypes.RentalPaymentPurpose.Deposit)?.total || 0))
     res.json({
       metricDictionaryVersion: METRIC_DICTIONARY_VERSION,
       currency: env.BASE_CURRENCY.toUpperCase(),
@@ -1604,10 +2073,11 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       collectionRatePct: contractAmount === 0 ? null : round2((liveCollected / contractAmount) * 100),
       bookingsCount: bookings.length,
       postedNetTotal,
+      depositsHeldTotal,
     })
   } catch (err) {
     logger.error(`[rentalPayment.collectionsSummary] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1669,6 +2139,6 @@ export const exportPaymentsCsv = async (req: Request, res: Response) => {
     res.type('text/csv').set('Content-Disposition', 'attachment; filename="gestion-auto-payments.csv"').send([header, ...lines].join('\r\n') + '\r\n')
   } catch (err) {
     logger.error(`[rentalPayment.exportPaymentsCsv] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

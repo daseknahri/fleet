@@ -217,6 +217,15 @@ async function main(): Promise<void> {
   console.log('[e2e setup] creating admin user (setup script)...')
   await run('node', [path.join('dist', 'src', 'setup', 'setup.js')], backendDir, env)
 
+  // 6b. R13-INF-02 — setup.js now seeds a missing admin with a RANDOM
+  // one-time password + mustChangePassword, so the E2E suite (which signs
+  // in as admin with the documented dev-seed password B00kC4r5) could not
+  // log in at all ("Incorrect email or password", setup step failed, 13
+  // specs never ran). Reset the E2E admin to the known test credentials
+  // (test database only — no production behavior changes).
+  console.log('[e2e setup] resetting E2E admin to dev-seed credentials...')
+  await run('node', [path.join('e2e', 'setup', 'reset-e2e-admin.mjs')], repoRoot, env)
+
   // 7. Late-return fixture for spec (d) — an Active booking past `to` on
   // the Camry (see e2e/setup/seed-late-return.mjs for why it is seeded
   // directly instead of through the API).

@@ -235,6 +235,12 @@ describe('R9-01 — reverse() goes through the refund approval gate', () => {
   it('a small Posted credit reverses and the booking status falls from Paid', async () => {
     const { booking } = await makeBooking('r901-small', { price: 1000, status: bookcarsTypes.BookingStatus.Paid })
     const credit = await makePostedCredit(booking._id, 1000)
+    // R13-PAY-04 — the Deposit landing is earned only by a fully-paid
+    // deposit (snapshot depositAmount 250): post it, so this test still
+    // verifies the fall to Deposit; the deposit-unpaid fall to Pending
+    // is covered by receivablesDowngrade.
+    const deposit = await makePostedCredit(booking._id, 250, bookcarsTypes.RentalPaymentPurpose.Deposit)
+    ids.payments.push(deposit._id)
     const res = await reversePayment(credit._id.toString(), tokenA, `r9w1-small-${suffix}`)
     expect(res.status).toBe(201)
     expect(res.body.direction).toBe(bookcarsTypes.RentalPaymentDirection.Debit)

@@ -200,6 +200,17 @@ const Search = () => {
     setDropOffLocation(filter.dropOffLocation)
     setFrom(filter.from)
     setTo(filter.to)
+    try {
+      sessionStorage.setItem('bc-search-state', JSON.stringify({ pickupLocationId: filter.pickupLocation._id, dropOffLocationId: filter.dropOffLocation._id, from: filter.from.toISOString(), to: filter.to.toISOString(), ranges }))
+    } catch { /* storage unavailable */ }
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.set('pickupLocationId', filter.pickupLocation._id)
+      next.set('dropOffLocationId', filter.dropOffLocation._id)
+      next.set('from', filter.from.toISOString())
+      next.set('to', filter.to.toISOString())
+      return next
+    }, { replace: true })
   }
 
   const handleSupplierFilterChange = (newSuppliers: string[]) => {
@@ -255,6 +266,19 @@ const Search = () => {
     }
 
     const { pickupLocationId, dropOffLocationId, from: _from, to: _to } = resolved
+    // R18 search refresh recovery: canonicalise URL + session backup so a
+    // refresh (or reopened tab) restores the same search instead of NoMatch.
+    try {
+      sessionStorage.setItem('bc-search-state', JSON.stringify({ pickupLocationId, dropOffLocationId, from: _from.toISOString(), to: _to.toISOString(), ranges: resolved.ranges }))
+    } catch { /* storage unavailable */ }
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.set('pickupLocationId', pickupLocationId)
+      next.set('dropOffLocationId', dropOffLocationId)
+      next.set('from', _from.toISOString())
+      next.set('to', _to.toISOString())
+      return next
+    }, { replace: true })
 
     let _pickupLocation
     let _dropOffLocation

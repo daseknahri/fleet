@@ -9,6 +9,8 @@ import { currencyExponent, toMinorUnits } from './paymentAmount'
 import * as logger from './logger'
 import { resolveVatRatePercent, vatAmountMinor } from './fiscal'
 import { postedStatusOr } from './postedStatus'
+import Car from '../models/Car'
+import { clampDeposit } from './depositDefaults'
 
 export interface ContractReceivable {
   currency: string
@@ -99,7 +101,7 @@ export const isOverdue = (outstandingBalance: number, dueAt: Date | undefined, n
   outstandingBalance > 0 && !!dueAt && dueAt.getTime() <= now.getTime()
 
 export const getContractReceivable = async (
-  booking: Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'> & { supplier?: env.Booking['supplier'], status?: bookcarsTypes.BookingStatus | string },
+  booking: Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'> & { supplier?: env.Booking['supplier'], status?: bookcarsTypes.BookingStatus | string, car?: env.Booking['car'] },
   completionAt?: Date,
   // R8-32 — the `now` the due date is resolved against. Callers that
   // run a pass over a fixed instant (autoReminders) pass it, so a
@@ -113,7 +115,35 @@ export const getContractReceivable = async (
   const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
   const exponent = currencyExponent(currency)
   const rentalTotal = Number(booking.financialSnapshot?.rentalTotal || booking.price || 0)
-  const refundableDeposit = Number(booking.financialSnapshot?.depositAmount || 0)
+  // R15-B5/A1 — a snapshot-less (staff-created) booking carries no
+  // depositAmount, so the handover/complete gates read 0 >= 0 and
+  // the car left with no deposit held. Fall back to the car's
+  // deposit (clamped to the [1,500-5,000] cap, 0 stays 0), the same
+  // source legacyDepositCap uses for the collection cap. A real
+  // snapshot (numeric rental total or deposit) governs as before —
+  // a snapshot deposit of 0 is deposit-free, never overridden by
+  // the car. Callers that did not select `car` are threaded by
+  // loading it here, only on the snapshot-less path.
+  const snapshotRentalTotal = Number(booking.financialSnapshot?.rentalTotal || 0)
+  const snapshotDepositAmount = Number(booking.financialSnapshot?.depositAmount || 0)
+  const hasFinancialSnapshot = snapshotRentalTotal > 0 || snapshotDepositAmount > 0
+  // A quoted snapshot deposit is the contract figure and is
+  // respected as-is (the clamp governs quote creation and the
+  // ledger collection cap, not a deposit already quoted).
+  let refundableDeposit = snapshotDepositAmount
+  if (!hasFinancialSnapshot) {
+    let carId = booking.car
+    if (!carId) {
+      const stored = await Booking.findById(booking._id).select('car').lean()
+      carId = stored?.car
+    }
+    if (carId) {
+      const car = await Car.findById(carId).select('deposit').lean()
+      refundableDeposit = clampDeposit(Number(car?.deposit || 0))
+    } else {
+      refundableDeposit = 0
+    }
+  }
   // Wave 2 remainder — 2.7 (Q11 = HT): the rent the customer owes is
   // the HT rental total PLUS the supplier's VAT when VAT is on. A
   // booking without a supplier (legacy callers that select without
@@ -431,5 +461,207 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
     result.set(driverId, row)
   }
 
+  return result
+}
+
+/**
+ * R16 P3-2 — batched getContractReceivable for list surfaces (the
+ * WhatsApp staff queue computed one receivable per claim: a payments
+ * aggregate + a charges aggregate + a VAT lookup + possibly a car
+ * lookup PER ROW). This computes the EXACT same per-booking figures
+ * with a constant number of queries: one VAT lookup per supplier set,
+ * one car-deposit lookup for the snapshot-less bookings, one payments
+ * aggregate and one charges aggregate for the whole set. Duplicate
+ * booking ids in the input collapse to one entry in the result map.
+ */
+export interface ReceivableBookingInput {
+  _id: mongoose.Types.ObjectId | string
+  price?: number
+  financialSnapshot?: env.Booking['financialSnapshot']
+  to?: Date | string
+  lifecycle?: bookcarsTypes.ContractLifecycle | string
+  supplier?: env.Booking['supplier'] | string | { _id?: mongoose.Types.ObjectId | string } | null
+  status?: bookcarsTypes.BookingStatus | string
+  car?: env.Booking['car'] | string | { _id?: mongoose.Types.ObjectId | string } | null
+}
+
+const idString = (value: unknown): string | undefined => {
+  if (!value) {
+    return undefined
+  }
+  if (typeof value === 'object' && '_id' in (value as Record<string, unknown>)) {
+    return String((value as { _id?: unknown })._id || '') || undefined
+  }
+  return String(value)
+}
+
+export const getContractReceivables = async (
+  bookings: ReceivableBookingInput[],
+  now = new Date(),
+): Promise<Map<string, ContractReceivable>> => {
+  const result = new Map<string, ContractReceivable>()
+  const unique = new Map<string, ReceivableBookingInput>()
+  for (const booking of bookings) {
+    if (booking?._id) {
+      unique.set(String(booking._id), booking)
+    }
+  }
+  if (unique.size === 0) {
+    return result
+  }
+  const rows = [...unique.values()]
+  const bookingIds = rows.map((booking) => new mongoose.Types.ObjectId(booking._id))
+
+  // One VAT-rate lookup for the whole supplier set (same rule as
+  // getClientBalances / getSupplierVatRatePercent).
+  const supplierIds = [...new Set(rows.map((booking) => idString(booking.supplier)).filter(Boolean))] as string[]
+  const vatRateBySupplier = new Map<string, number>()
+  if (supplierIds.length > 0) {
+    const suppliers = await User.find({ _id: { $in: supplierIds.map((id) => new mongoose.Types.ObjectId(id)) } })
+      .select('vatEnabled vatRate').lean()
+    for (const supplier of suppliers) {
+      vatRateBySupplier.set(supplier._id.toString(), resolveVatRatePercent(supplier))
+    }
+  }
+
+  // Snapshot-less bookings fall back to the car's clamped deposit
+  // (R15-B5/A1 in getContractReceivable); resolve the car ids for
+  // those rows only — from the input when present, else one batched
+  // booking read — then one batched car read.
+  const snapshotless = rows.filter((booking) => {
+    const rental = Number(booking.financialSnapshot?.rentalTotal || 0)
+    const deposit = Number(booking.financialSnapshot?.depositAmount || 0)
+    return !(rental > 0 || deposit > 0)
+  })
+  const carIdByBooking = new Map<string, string>()
+  for (const booking of snapshotless) {
+    const carId = idString(booking.car)
+    if (carId) {
+      carIdByBooking.set(String(booking._id), carId)
+    }
+  }
+  const missingCarBookingIds = snapshotless
+    .filter((booking) => !carIdByBooking.has(String(booking._id)))
+    .map((booking) => new mongoose.Types.ObjectId(booking._id))
+  if (missingCarBookingIds.length > 0) {
+    const stored = await Booking.find({ _id: { $in: missingCarBookingIds } }).select('car').lean()
+    for (const row of stored) {
+      if (row.car) {
+        carIdByBooking.set(row._id.toString(), row.car.toString())
+      }
+    }
+  }
+  const depositByCar = new Map<string, number>()
+  const carIds = [...new Set(carIdByBooking.values())]
+  if (carIds.length > 0) {
+    const cars = await Car.find({ _id: { $in: carIds.map((id) => new mongoose.Types.ObjectId(id)) } }).select('deposit').lean()
+    for (const car of cars) {
+      depositByCar.set(car._id.toString(), clampDeposit(Number(car.deposit || 0)))
+    }
+  }
+
+  const paymentRows = await RentalPayment.aggregate<{
+    _id: { booking: mongoose.Types.ObjectId, purpose: bookcarsTypes.RentalPaymentPurpose }
+    total: number
+  }>([
+    {
+      $match: {
+        booking: { $in: bookingIds },
+        $or: postedStatusOr,
+      },
+    },
+    {
+      $group: {
+        _id: {
+          booking: '$booking',
+          purpose: { $ifNull: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Rent] },
+        },
+        total: {
+          $sum: {
+            $cond: [
+              { $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] },
+              { $multiply: ['$amount', -1] },
+              '$amount',
+            ],
+          },
+        },
+      },
+    },
+  ])
+  const totalsByBooking = new Map<string, Partial<Record<bookcarsTypes.RentalPaymentPurpose, number>>>()
+  for (const row of paymentRows) {
+    const key = row._id.booking.toString()
+    const entry = totalsByBooking.get(key) || {}
+    entry[row._id.purpose] = Number(row.total || 0)
+    totalsByBooking.set(key, entry)
+  }
+
+  const chargeRows = await ContractCharge.aggregate<{
+    _id: { booking: mongoose.Types.ObjectId, currency: string }
+    total: number
+  }>([
+    { $match: { booking: { $in: bookingIds }, status: bookcarsTypes.ApprovalDecision.Approved } },
+    { $group: { _id: { booking: '$booking', currency: '$currency' }, total: { $sum: '$amount' } } },
+  ])
+  const chargesByBooking = new Map<string, { currency: string, total: number }[]>()
+  for (const row of chargeRows) {
+    const key = row._id.booking.toString()
+    const list = chargesByBooking.get(key) || []
+    list.push({ currency: row._id.currency, total: Number(row.total || 0) })
+    chargesByBooking.set(key, list)
+  }
+
+  for (const booking of rows) {
+    const key = String(booking._id)
+    const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+    const exponent = currencyExponent(currency)
+    const rentalTotal = Number(booking.financialSnapshot?.rentalTotal || booking.price || 0)
+    const snapshotDepositAmount = Number(booking.financialSnapshot?.depositAmount || 0)
+    const hasFinancialSnapshot = Number(booking.financialSnapshot?.rentalTotal || 0) > 0 || snapshotDepositAmount > 0
+    const refundableDeposit = hasFinancialSnapshot
+      ? snapshotDepositAmount
+      : (depositByCar.get(carIdByBooking.get(key) || '') || 0)
+    const vatRate = vatRateBySupplier.get(idString(booking.supplier) || '') || 0
+    const vatMinor = vatAmountMinor(rentalTotal, currency, vatRate)
+    const vatAmount = vatMinor / (10 ** exponent)
+    const totals = totalsByBooking.get(key) || {}
+    const postedPayments = Number(totals[bookcarsTypes.RentalPaymentPurpose.Rent] || 0)
+    const depositPayments = Number(totals[bookcarsTypes.RentalPaymentPurpose.Deposit] || 0)
+    const chargeCredits = Number(totals[bookcarsTypes.RentalPaymentPurpose.Charge] || 0)
+    const approvedCharges = Number(
+      (chargesByBooking.get(key) || [])
+        .filter((row) => row.currency === currency)
+        .reduce((sum, row) => sum + row.total, 0),
+    )
+    const outstandingMinor = Math.max(
+      0,
+      toMinorUnits(rentalTotal + approvedCharges, currency) + vatMinor - toMinorUnits(postedPayments, currency) - toMinorUnits(chargeCredits, currency),
+    )
+    const terminalNoReceivable = booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
+    const outstandingBalance = terminalNoReceivable ? 0 : outstandingMinor / (10 ** exponent)
+    const overpaidMinor = Math.max(
+      0,
+      toMinorUnits(postedPayments, currency) + toMinorUnits(chargeCredits, currency)
+        - toMinorUnits(rentalTotal + approvedCharges, currency) - vatMinor,
+    )
+    const overpaidAmount = terminalNoReceivable ? 0 : overpaidMinor / (10 ** exponent)
+    const dueAt = outstandingBalance > 0 ? resolveDueAt(booking, undefined, now) : undefined
+    result.set(key, {
+      currency,
+      rentalTotal: Number(rentalTotal.toFixed(exponent)),
+      refundableDeposit: Number(refundableDeposit.toFixed(exponent)),
+      approvedCharges: Number(approvedCharges.toFixed(exponent)),
+      postedPayments: Number(postedPayments.toFixed(exponent)),
+      depositPayments: Number(depositPayments.toFixed(exponent)),
+      chargeCredits: Number(chargeCredits.toFixed(exponent)),
+      vatRate,
+      vatAmount: Number(vatAmount.toFixed(exponent)),
+      rentalTotalInclVat: Number((rentalTotal + vatAmount).toFixed(exponent)),
+      outstandingBalance,
+      overpaidAmount,
+      dueAt,
+      overdue: isOverdue(outstandingBalance, dueAt, now),
+    })
+  }
   return result
 }

@@ -246,11 +246,26 @@ const theme = createTheme(
     // plugin via the emotion cache below (B-F-18 RTL completion).
     direction: isAr ? 'rtl' : 'ltr',
     palette: {
+      // R19 — same tokens as the admin system (ga_ui_ux_standards):
+      // green primary, ink text, paper background. White on #0b6b4f
+      // is 6.50:1; muted #4c5a54 on white is 7.25:1.
       primary: {
-        main: '#1a1a1a',
-        // contrastText: '#003B95',
-        // dark: '#003B95',
+        main: '#0b6b4f',
+        dark: '#084f3a',
+        contrastText: '#ffffff',
       },
+      text: {
+        primary: '#16211d',
+        secondary: '#4c5a54',
+      },
+      background: {
+        default: '#f6f7f5',
+        paper: '#ffffff',
+      },
+      divider: '#dde4df',
+    },
+    shape: {
+      borderRadius: 10,
     },
     typography: {
       fontFamily: [
@@ -270,7 +285,45 @@ const theme = createTheme(
       MuiCssBaseline: {
         styleOverrides: {
           body: {
-            backgroundColor: '#FAFAFA',
+            backgroundColor: '#f6f7f5',
+          },
+        },
+      },
+      MuiButton: {
+        styleOverrides: {
+          root: {
+            // Sentence case, 44px target, no shouty ALL-CAPS labels.
+            textTransform: 'none',
+            minHeight: 44,
+            borderRadius: 10,
+            boxShadow: 'none',
+            fontWeight: 600,
+          },
+        },
+      },
+      MuiIconButton: {
+        styleOverrides: {
+          root: {
+            minWidth: 44,
+            minHeight: 44,
+          },
+        },
+      },
+      MuiInputBase: {
+        styleOverrides: {
+          root: {
+            // 16px stops iOS zooming the page on focus.
+            fontSize: 16,
+          },
+          input: {
+            fontSize: 16,
+          },
+        },
+      },
+      MuiCheckbox: {
+        styleOverrides: {
+          root: {
+            padding: 11,
           },
         },
       },

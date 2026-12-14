@@ -33,6 +33,7 @@ import * as bookcarsHelper from ':bookcars-helper'
 import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import * as BookingService from '@/services/BookingService'
+import * as ApprovalService from '@/services/ApprovalService'
 import * as CarService from '@/services/CarService'
 import * as CashService from '@/services/CashService'
 import * as MaintenanceScheduleService from '@/services/MaintenanceScheduleService'
@@ -42,6 +43,7 @@ import * as SupplierService from '@/services/SupplierService'
 import * as UserService from '@/services/UserService'
 import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
+import { formatAmount as formatSharedAmount, uiLocale, AGENCY_TIME_ZONE, agencyDayStartMs, agencyDayEndMs, agencyDateParts, agencyDateInputBoundsMs } from '@/utils/format'
 import { strings } from '@/lang/dashboard'
 import HelpIcon from '@/components/HelpIcon'
 
@@ -108,21 +110,19 @@ interface CashBlock {
 
 const emptyListBlock = <T, >(): ListBlock<T> => ({ status: 'loading', data: [], partial: false })
 
-const startOfDay = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x }
-const endOfDay = (d: Date) => { const x = new Date(d); x.setHours(23, 59, 59, 999); return x }
-const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x }
-
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-  return language === 'ar' ? 'ar-MA' : language === 'fr' ? 'fr-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
+// Wave D (B10) — agency (Africa/Casablanca) day bounds, not the
+// browser's, so "today"/period buckets match the agency day when
+// the owner is travelling.
+const startOfDay = (d: Date) => new Date(agencyDayStartMs(d))
+const endOfDay = (d: Date) => new Date(agencyDayEndMs(d))
+const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 24 * 60 * 60 * 1000)
 
 const formatDate = (value: Date | string) => new Intl.DateTimeFormat(uiLocale(), {
-  day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+  timeZone: AGENCY_TIME_ZONE, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
 }).format(new Date(value))
 
 const formatDay = (value: Date | string) => new Intl.DateTimeFormat(uiLocale(), {
-  day: '2-digit', month: 'short', year: 'numeric',
+  timeZone: AGENCY_TIME_ZONE, day: '2-digit', month: 'short', year: 'numeric',
 }).format(new Date(value))
 
 // F-06 — a return-before-from booking (an early return moved `to` before
@@ -133,7 +133,7 @@ const formatRange = (from: Date | string, to: Date | string) => {
   return `${formatDay(start)} → ${formatDay(end)}`
 }
 
-const formatAmount = (amount: number) => `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(amount)} ${env.CURRENCY}`
+const formatAmount = (amount: number) => formatSharedAmount(amount)
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 
@@ -173,17 +173,19 @@ const periodRangeFor = (kind: PeriodKind, customFrom: string, customTo: string):
     case 'all': return null
     case 'today': return { start: startOfDay(now).getTime(), end: endOfDay(now).getTime() }
     case 'month': {
-      const first = new Date(now.getFullYear(), now.getMonth(), 1)
-      const last = new Date(now.getFullYear(), now.getMonth() + 1, 0)
-      return { start: startOfDay(first).getTime(), end: endOfDay(last).getTime() }
+      const { year, month } = agencyDateParts(now)
+      const pad = (n: number) => String(n).padStart(2, '0')
+      const first = agencyDateInputBoundsMs(`${year}-${pad(month + 1)}-01`)
+      const nextMonth = agencyDateInputBoundsMs(`${month === 11 ? year + 1 : year}-${pad(month === 11 ? 1 : month + 2)}-01`)
+      return { start: first.start, end: nextMonth.start - 1 }
     }
     case '7': return { start: startOfDay(addDays(now, -6)).getTime(), end: endOfDay(now).getTime() }
     case '14': return { start: startOfDay(addDays(now, -13)).getTime(), end: endOfDay(now).getTime() }
     case '28': return { start: startOfDay(addDays(now, -27)).getTime(), end: endOfDay(now).getTime() }
     case 'custom': {
       if (!customFrom || !customTo) return null
-      const start = startOfDay(new Date(`${customFrom}T00:00:00`)).getTime()
-      const end = endOfDay(new Date(`${customTo}T00:00:00`)).getTime()
+      const start = agencyDateInputBoundsMs(customFrom).start
+      const end = agencyDateInputBoundsMs(customTo).end
       if (Number.isNaN(start) || Number.isNaN(end) || start > end) return null
       return { start, end }
     }
@@ -236,10 +238,22 @@ const Dashboard = () => {
   const supplierIdsRef = useRef<string[]>([])
   const isAdminRef = useRef(false)
   const agencySupplierRef = useRef<string | null>(null)
+  // QA 12 Dec — permission-aware widget loads: a role that cannot read
+  // payments/cash/schedules must not fire those requests (403 console
+  // errors + false "Unpaid" rows). Staff loads wait for the permission
+  // list; the effect below runs them once it lands.
+  const permissionsRef = useRef(agencyPermissions)
+  const permLoadsDoneRef = useRef(false)
 
   useEffect(() => {
     agencySupplierRef.current = agencyPermissions?.supplier || null
+    permissionsRef.current = agencyPermissions
   }, [agencyPermissions])
+
+  const widgetDenied = (permission: (typeof AgencyPermission)[keyof typeof AgencyPermission]) => {
+    const perms = permissionsRef.current
+    return !isAdminRef.current && !!perms?.loaded && !perms.can(permission)
+  }
 
   const [bookingsBlock, setBookingsBlock] = useState<ListBlock<Booking>>(emptyListBlock)
   const [carsBlock, setCarsBlock] = useState<ListBlock<Car>>(emptyListBlock)
@@ -258,6 +272,10 @@ const Dashboard = () => {
   const [customTo, setCustomTo] = useState('')
 
   const [customizeMode, setCustomizeMode] = useState(false)
+  // R15 — action-queue counts (approvals / cancel / amend / refunds).
+  // null = that count could not be loaded (permission or error): the
+  // chip shows a dash, never a false zero.
+  const [queue, setQueue] = useState<{ status: BlockStatus, approvals: number | null, cancels: number | null, amends: number | null, refunds: number | null }>({ status: 'loading', approvals: null, cancels: null, amends: null, refunds: null })
   const [widgetPrefs, setWidgetPrefs] = useState<WidgetPrefs>(defaultPrefs)
   const prefsLoadedForRef = useRef<string>('')
 
@@ -290,6 +308,10 @@ const Dashboard = () => {
   }, [])
 
   const loadPayments = useCallback(async () => {
+    if (widgetDenied(AgencyPermission.ReadPayments)) {
+      setPaymentsBlock({ status: 'ready', data: [], partial: false })
+      return
+    }
     setPaymentsBlock((b) => ({ ...b, status: 'loading' }))
     try {
       const rows = await RentalPaymentService.list()
@@ -301,6 +323,10 @@ const Dashboard = () => {
   }, [])
 
   const loadSchedules = useCallback(async () => {
+    if (widgetDenied(AgencyPermission.ReadExpenses) && widgetDenied(AgencyPermission.ReadFleet)) {
+      setSchedulesBlock({ status: 'ready', data: [], partial: false })
+      return
+    }
     setSchedulesBlock((b) => ({ ...b, status: 'loading' }))
     try {
       const rows = await MaintenanceScheduleService.list()
@@ -312,6 +338,10 @@ const Dashboard = () => {
   }, [])
 
   const loadCash = useCallback(async () => {
+    if (widgetDenied(AgencyPermission.ReadCash)) {
+      setCashBlock({ status: 'ready', sessions: [], movements: {}, movementErrors: {} })
+      return
+    }
     setCashBlock((b) => ({ ...b, status: 'loading' }))
     try {
       // Backend agency scoping decides the supplier for agency users;
@@ -341,6 +371,10 @@ const Dashboard = () => {
   // definition). On failure the section shows its own inline error with
   // retry; it never falls back to a client-side rent-only computation.
   const loadOverdue = useCallback(async () => {
+    if (widgetDenied(AgencyPermission.ReadPayments)) {
+      setOverdueBlock({ status: 'ready', data: null })
+      return
+    }
     setOverdueBlock((b) => ({ ...b, status: 'loading' }))
     try {
       const data = await RentalPaymentService.overdue()
@@ -386,6 +420,31 @@ const Dashboard = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, period, customFrom, customTo, agencyPermissions])
 
+  const loadQueue = useCallback(async (supplierIds: string[]) => {
+    setQueue((q) => ({ ...q, status: 'loading' }))
+    const totalOf = (data: unknown) => {
+      const row = (data as { 0?: { pageInfo?: unknown, resultData?: unknown[] } })?.[0]
+      const info = row?.pageInfo as { totalRecords?: number }[] | { totalRecord?: number } | undefined
+      if (Array.isArray(info)) return info[0]?.totalRecords ?? row?.resultData?.length ?? 0
+      return info?.totalRecord ?? row?.resultData?.length ?? 0
+    }
+    const [approvals, cancels, amends, refunds] = await Promise.allSettled([
+      ApprovalService.list(),
+      BookingService.getCancelRequests(supplierIds, 1, 1),
+      BookingService.getAmendRequests(supplierIds, 1, 1),
+      widgetDenied(AgencyPermission.ReadPayments)
+        ? Promise.reject(new Error('no-read-payments'))
+        : RentalPaymentService.pendingRefunds(),
+    ])
+    setQueue({
+      status: [approvals, cancels, amends, refunds].every((r) => r.status === 'rejected') ? 'error' : 'ready',
+      approvals: approvals.status === 'fulfilled' ? approvals.value.filter((a) => a.status === bookcarsTypes.ApprovalDecision.Pending).length : null,
+      cancels: cancels.status === 'fulfilled' ? totalOf(cancels.value) : null,
+      amends: amends.status === 'fulfilled' ? totalOf(amends.value) : null,
+      refunds: refunds.status === 'fulfilled' ? refunds.value.count : null,
+    })
+  }, [])
+
   const onLoad = useCallback(async (u?: User) => {
     if (!u) {
       setBookingsBlock((b) => ({ ...b, status: 'error' }))
@@ -399,10 +458,15 @@ const Dashboard = () => {
     setUser(u)
     userRef.current = u
     isAdminRef.current = helper.admin(u)
-    void loadPayments()
-    void loadSchedules()
-    void loadCash()
-    void loadOverdue()
+    // Staff: wait for the permission list before widget loads (the
+    // effect below fires them); owner/admin hold every permission.
+    if (u.type !== bookcarsTypes.UserType.Staff || permissionsRef.current?.loaded) {
+      permLoadsDoneRef.current = true
+      void loadPayments()
+      void loadSchedules()
+      void loadCash()
+      void loadOverdue()
+    }
     try {
       // F8 / W5 D6 — the supplier filter is the AGENCY id, never the
       // viewer's own _id: a staff member's _id is not an agency. The
@@ -415,12 +479,13 @@ const Dashboard = () => {
       supplierIdsRef.current = supplierIds
       void loadBookings(supplierIds)
       void loadCars(supplierIds)
+      void loadQueue(supplierIds)
     } catch (error) {
       setBookingsBlock((b) => ({ ...b, status: 'error' }))
       setCarsBlock((b) => ({ ...b, status: 'error' }))
       helper.error(error)
     }
-  }, [loadBookings, loadCars, loadPayments, loadSchedules, loadCash, loadOverdue])
+  }, [loadBookings, loadCars, loadPayments, loadSchedules, loadCash, loadOverdue, loadQueue])
 
   // F8 / W5 D6 — when the agency permissions land after the first
   // load and carry a supplier id different from the ids the first
@@ -438,6 +503,20 @@ const Dashboard = () => {
     supplierIdsRef.current = [supplier]
     void loadBookings([supplier])
     void loadCars([supplier])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agencyPermissions, user])
+
+  // QA 12 Dec — staff widget loads deferred until permissions land.
+  useEffect(() => {
+    if (!user || permLoadsDoneRef.current || !agencyPermissions?.loaded) {
+      return
+    }
+    permLoadsDoneRef.current = true
+    void loadPayments()
+    void loadSchedules()
+    void loadCash()
+    void loadOverdue()
+    void loadQueue(supplierIdsRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agencyPermissions, user])
 
@@ -674,6 +753,22 @@ const Dashboard = () => {
     return [...overdue, ...upcoming]
   }, [liveBookings])
 
+  // R15 — LIFE-08 staff queue: payment deadlines passed or due
+  // today with rent still outstanding (posted-rent math, same
+  // definition as the departure chip; the overdue endpoint remains
+  // the money authority on Payments).
+  const paymentDeadlines = useMemo(() => {
+    const end = endOfDay(new Date()).getTime()
+    return liveBookings
+      .filter((b) => !isCompleted(b) && b.paymentDueBy && new Date(b.paymentDueBy).getTime() <= end)
+      .map((booking) => ({
+        booking,
+        remaining: Math.max(0, rentalTotalOf(booking) - (postedRentByBooking.get(booking._id || '') || 0)),
+      }))
+      .filter((row) => row.remaining > 0.005)
+      .sort((a, b) => new Date(a.booking.paymentDueBy as Date).getTime() - new Date(b.booking.paymentDueBy as Date).getTime())
+  }, [liveBookings, postedRentByBooking])
+
   const latestBookings = useMemo(() => {
     const createdMs = (b: Booking) => {
       const created = (b as unknown as { createdAt?: string }).createdAt
@@ -794,20 +889,35 @@ const Dashboard = () => {
     return ready
   }
 
-  const bookingRow = (booking: Booking, dateField: 'from' | 'to', dateLabel: string, extra?: string) => (
+  // R15 — departure state in words: confirmed/unconfirmed + paid or
+  // the unpaid amount, so an unpaid hold never looks like a ready
+  // pickup.
+  const departureChip = (booking: Booking) => {
+    const confirmed = booking.lifecycle !== bookcarsTypes.ContractLifecycle.Draft
+      && booking.status !== bookcarsTypes.BookingStatus.Pending
+      && booking.status !== bookcarsTypes.BookingStatus.Reserved
+    const remaining = Math.max(0, rentalTotalOf(booking) - (postedRentByBooking.get(booking._id || '') || 0))
+    const paid = remaining <= 0.005 || booking.status === bookcarsTypes.BookingStatus.PaidInFull
+    return `${confirmed ? strings.CONFIRMED : strings.UNCONFIRMED} · ${paid ? strings.PAID : strings.UNPAID_AMOUNT.replace('{amount}', formatAmount(remaining))}`
+  }
+
+  const bookingRow = (booking: Booking, dateField: 'from' | 'to', dateLabel: string, extra?: string, tone?: 'danger' | 'warning') => {
+    const phone = typeof booking.driver === 'object' && booking.driver ? (booking.driver as { phone?: string }).phone : undefined
+    return (
     <button type="button" className="agency-dashboard__booking-row" key={`${dateField}-${booking._id}`} onClick={() => navigate(`/update-booking?b=${booking._id}`)}>
       <span className="agency-dashboard__booking-car"><DirectionsCarRoundedIcon /></span>
       <span className="agency-dashboard__booking-info">
         <strong>{getCarName(booking)}</strong>
-        <span>{getCustomerName(booking)}</span>
+        <span>{getCustomerName(booking)}{phone ? <> · <span role="link" tabIndex={0} style={{ textDecoration: 'underline', minHeight: 44, display: 'inline-flex', alignItems: 'center' }} onClick={(event) => { event.stopPropagation(); globalThis.location.href = `tel:${phone.replace(/[^+\d]/g, '')}` }} onKeyDown={(event) => { if (event.key === 'Enter') { event.stopPropagation(); globalThis.location.href = `tel:${phone.replace(/[^+\d]/g, '')}` } }}>{phone}</span></> : null}</span>
       </span>
       <span className="agency-dashboard__booking-date">
         <span>{dateLabel}</span>
         <strong>{formatDate(booking[dateField])}</strong>
       </span>
-      <Chip size="small" label={extra || bookingLabel(booking)} className="agency-dashboard__status" />
+      <Chip size="small" label={extra || bookingLabel(booking)} className={`agency-dashboard__status${tone ? ` agency-dashboard__status--${tone}` : ''}`} />
     </button>
-  )
+    )
+  }
 
   // ---- widgets ----
   const renderAmountsWidget = () => (
@@ -1008,7 +1118,7 @@ const Dashboard = () => {
     <Card className="agency-dashboard__panel" key="documents">
       <CardContent>
         <div className="agency-dashboard__panel-heading">
-          <Typography component="h2" className="agency-dashboard__panel-title">{strings.EXPIRING_DOCUMENTS}</Typography>
+          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.EXPIRING_DOCUMENTS} (${documentsData.rows.length})`}</Typography>
           {summaryMode && summaryBlock.status === 'ready' && (
             <Typography className="agency-dashboard__metric-detail">{`${summaryBlock.data?.documentsExpiring ?? 0} ${strings.EXPIRING_TOTAL}`}</Typography>
           )}
@@ -1050,7 +1160,7 @@ const Dashboard = () => {
         </div>
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
           upcomingBookings.length === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_UPCOMING}</Typography></div> : (
-            <div className="agency-dashboard__booking-list">{upcomingBookings.slice(0, 5).map((b) => bookingRow(b, 'from', strings.DEPARTURE))}</div>
+            <><div className="agency-dashboard__booking-list">{upcomingBookings.slice(0, 5).map((b) => bookingRow(b, 'from', strings.DEPARTURE, departureChip(b)))}</div>{upcomingBookings.length > 5 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}</>
           )
         ))}
       </CardContent>
@@ -1070,16 +1180,17 @@ const Dashboard = () => {
               <>
                 {overdueBlock.status === 'ready' && overdueRows.length > 0 && (
                   <>
-                    <Typography className="agency-dashboard__panel-copy">{`${strings.OVERDUE_CONTRACTS}: ${overdueRows.length}`}</Typography>
+                    <Typography className="agency-dashboard__panel-copy">{`${strings.PAYMENT_OVERDUE}: ${overdueRows.length}`}{overdueRows.length > 5 && <Button size="small" onClick={() => navigate('/payments')}>{strings.VIEW_ALL}</Button>}</Typography>
                     <div className="agency-dashboard__booking-list">
-                      {overdueRows.slice(0, 5).map((row) => bookingRow(row.booking, 'to', strings.RETURN_LABEL, `${strings.OVERDUE_CONTRACTS} · ${formatAmount(row.outstandingBalance)}`))}
+                      {overdueRows.slice(0, 5).map((row) => bookingRow(row.booking, 'to', strings.RETURN_LABEL, `${strings.PAYMENT_OVERDUE} · ${formatAmount(row.outstandingBalance)}`, 'danger'))}
                     </div>
                   </>
                 )}
                 {overdueBlock.status === 'error' && (
                   <span className="agency-dashboard__inline-error">{strings.BLOCK_ERROR} <Button size="small" onClick={() => void loadOverdue()}>{strings.RETRY}</Button></span>
                 )}
-                <div className="agency-dashboard__booking-list">{activeBookings.slice(0, 5).map((b) => bookingRow(b, 'to', strings.RETURN_LABEL))}</div>
+                <div className="agency-dashboard__booking-list">{activeBookings.slice(0, 5).map((b) => bookingRow(b, 'to', strings.RETURN_LABEL, departureChip(b)))}</div>
+                {activeBookings.length > 5 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}
               </>
             )
         ))}
@@ -1091,12 +1202,12 @@ const Dashboard = () => {
     <Card className="agency-dashboard__panel" key="departures">
       <CardContent>
         <div className="agency-dashboard__panel-heading">
-          <Typography component="h2" className="agency-dashboard__panel-title">{strings.DEPARTURES_TODAY}</Typography>
-          <span>{partialChip(bookingsBlock.partial)}{renderCustomControls('lists', 'departures')}</span>
+          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.DEPARTURES_TODAY} (${bookingsBlock.status === 'ready' ? departuresToday.length : '…'})`}</Typography>
+          <span>{partialChip(bookingsBlock.partial)}{departuresToday.length > 10 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}{renderCustomControls('lists', 'departures')}</span>
         </div>
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
           departuresToday.length === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_DEPARTURES}</Typography></div> : (
-            <div className="agency-dashboard__booking-list">{departuresToday.slice(0, 10).map((b) => bookingRow(b, 'from', strings.DEPARTURE))}</div>
+            <div className="agency-dashboard__booking-list">{departuresToday.slice(0, 10).map((b) => bookingRow(b, 'from', strings.DEPARTURE, departureChip(b)))}</div>
           )
         ))}
       </CardContent>
@@ -1107,13 +1218,13 @@ const Dashboard = () => {
     <Card className="agency-dashboard__panel" key="returns">
       <CardContent>
         <div className="agency-dashboard__panel-heading">
-          <Typography component="h2" className="agency-dashboard__panel-title">{strings.RETURNS_TITLE}</Typography>
-          <span>{partialChip(bookingsBlock.partial)}{renderCustomControls('lists', 'returns')}</span>
+          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.RETURNS_TITLE} (${bookingsBlock.status === 'ready' ? returnsList.length : '…'})`}</Typography>
+          <span>{partialChip(bookingsBlock.partial)}{returnsList.length > 10 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}{renderCustomControls('lists', 'returns')}</span>
         </div>
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
           returnsList.length === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_RETURNS}</Typography></div> : (
             <div className="agency-dashboard__booking-list">
-              {returnsList.slice(0, 10).map(({ booking, overdue }) => bookingRow(booking, 'to', strings.RETURN_LABEL, overdue ? strings.OVERDUE_CONTRACTS : bookingLabel(booking)))}
+              {returnsList.slice(0, 10).map(({ booking, overdue }) => bookingRow(booking, 'to', strings.RETURN_LABEL, overdue ? `${strings.RETURN_OVERDUE} · ${formatDate(booking.to)}` : departureChip(booking), overdue ? 'danger' : undefined))}
             </div>
           )
         ))}
@@ -1187,12 +1298,12 @@ const Dashboard = () => {
                 <tbody>
                   {latestBookings.map((booking) => (
                     <tr key={booking._id} onClick={() => navigate(`/update-booking?b=${booking._id}`)}>
-                      <td><strong>{bookingLabel(booking)}</strong></td>
-                      <td>{getCustomerName(booking)}</td>
-                      <td>{getCarName(booking)}</td>
-                      <td>{formatRange(booking.from, booking.to)}</td>
-                      <td>{formatAmount(rentalTotalOf(booking))}</td>
-                      <td>{paymentChipFor(booking)}</td>
+                      <td data-label={strings.TABLE_CONTRACT}><strong>{bookingLabel(booking)}</strong></td>
+                      <td data-label={strings.TABLE_CLIENT}>{getCustomerName(booking)}</td>
+                      <td data-label={strings.TABLE_CAR}>{getCarName(booking)}</td>
+                      <td data-label={strings.TABLE_DATES}>{formatRange(booking.from, booking.to)}</td>
+                      <td data-label={strings.TABLE_AMOUNT}>{formatAmount(rentalTotalOf(booking))}</td>
+                      <td data-label={strings.TABLE_PAYMENT}>{paymentChipFor(booking)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1236,7 +1347,6 @@ const Dashboard = () => {
       <div className="agency-dashboard">
         <Box className="agency-dashboard__heading">
           <div>
-            <Typography component="p" className="agency-dashboard__eyebrow">{strings.EYEBROW}</Typography>
             <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}</Typography>
             <Typography className="agency-dashboard__subtitle">{strings.SUBTITLE}</Typography>
           </div>
@@ -1252,8 +1362,53 @@ const Dashboard = () => {
           </Stack>
         </Box>
 
+        {/* R15 — action queue FIRST: counts with deep links, payment
+            deadlines, then departures/returns. KPIs below. */}
+        <Card className="agency-dashboard__panel">
+          <CardContent>
+            <div className="agency-dashboard__panel-heading">
+              <Typography component="h2" className="agency-dashboard__panel-title">{strings.ACTION_QUEUE}</Typography>
+              {queue.status === 'error' && (
+                <span className="agency-dashboard__inline-error">{strings.QUEUE_LOAD_ERROR} <Button size="small" onClick={() => void loadQueue(supplierIdsRef.current)}>{strings.RETRY}</Button></span>
+              )}
+            </div>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              <Button variant={queue.approvals ? 'contained' : 'outlined'} color={queue.approvals ? 'warning' : 'inherit'} onClick={() => navigate('/approbations')}>{`${strings.PENDING_APPROVALS}: ${queue.status === 'loading' ? '…' : queue.approvals ?? '—'}`}</Button>
+              <Button variant={queue.cancels ? 'contained' : 'outlined'} color={queue.cancels ? 'warning' : 'inherit'} onClick={() => navigate('/cancel-requests')}>{`${strings.CANCEL_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.cancels ?? '—'}`}</Button>
+              <Button variant={queue.amends ? 'contained' : 'outlined'} color={queue.amends ? 'warning' : 'inherit'} onClick={() => navigate('/amend-requests')}>{`${strings.AMEND_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.amends ?? '—'}`}</Button>
+              <Button variant={queue.refunds ? 'contained' : 'outlined'} color={queue.refunds ? 'error' : 'inherit'} onClick={() => navigate('/payments')}>{`${strings.PENDING_REFUNDS}: ${queue.status === 'loading' ? '…' : queue.refunds ?? '—'}`}</Button>
+            </Stack>
+            <Typography component="h3" className="agency-dashboard__panel-title" sx={{ mt: 2 }}>{`${strings.PAYMENT_DEADLINES} (${bookingsBlock.status === 'ready' ? paymentDeadlines.length : '…'})`}</Typography>
+            {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
+              paymentDeadlines.length === 0
+                ? <div className="agency-dashboard__empty"><Typography>{strings.NO_PAYMENT_DEADLINES}</Typography></div>
+                : (
+                  <>
+                    <div className="agency-dashboard__booking-list">
+                      {paymentDeadlines.slice(0, 10).map(({ booking, remaining }) => bookingRow(booking, 'from', strings.DEPARTURE, `${new Date(booking.paymentDueBy as Date).getTime() < Date.now() ? strings.PAYMENT_DEADLINE_PASSED : strings.DUE_BY.replace('{date}', formatDate(booking.paymentDueBy as Date))} · ${formatAmount(remaining)}`, new Date(booking.paymentDueBy as Date).getTime() < Date.now() ? 'danger' : 'warning'))}
+                    </div>
+                    {paymentDeadlines.length > 10 && <Button size="small" onClick={() => navigate('/payments')}>{strings.VIEW_ALL}</Button>}
+                  </>
+                )
+            ))}
+          </CardContent>
+        </Card>
+
+        <Box className="agency-dashboard__content">
+          <div className="agency-dashboard__lists">
+            {orderedVisible('lists').filter((id) => id !== 'latest').map((id) => widgetRenderers[id]())}
+          </div>
+        </Box>
+
+        {hiddenExisting.length > 0 && !customizeMode && (
+          <Box className="agency-dashboard__customize-bar">
+            <Typography className="agency-dashboard__period-label">{strings.SECTIONS_HIDDEN.replace('{count}', String(hiddenExisting.length))}</Typography>
+            <Button size="small" startIcon={<VisibilityRoundedIcon />} onClick={() => setWidgetPrefs((prefs) => ({ ...prefs, hidden: [] }))}>{strings.SHOW_ALL}</Button>
+          </Box>
+        )}
+
         <Box className="agency-dashboard__period-bar">
-          <Typography className="agency-dashboard__period-label">{strings.PERIOD_LABEL}</Typography>
+          <Typography className="agency-dashboard__period-label">{strings.PERIOD_FIGURES_ONLY}</Typography>
           <Stack direction="row" spacing={0.75} flexWrap="wrap" className="agency-dashboard__period-buttons">
             {periodButtons.map(({ kind, label }) => (
               <Button key={kind} size="small" variant={period === kind ? 'contained' : 'outlined'} onClick={() => setPeriod(kind)}>{label}</Button>
@@ -1292,7 +1447,7 @@ const Dashboard = () => {
 
         <Box className="agency-dashboard__content">
           <div className="agency-dashboard__lists">
-            {orderedVisible('lists').map((id) => widgetRenderers[id]())}
+            {orderedVisible('lists').filter((id) => id === 'latest').map((id) => widgetRenderers[id]())}
           </div>
           <Card className="agency-dashboard__panel agency-dashboard__shortcuts">
             <CardContent>

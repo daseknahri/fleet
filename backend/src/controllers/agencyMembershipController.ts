@@ -246,6 +246,20 @@ export const create = async (req: Request, res: Response) => {
     })
     await membership.save()
     membershipSaved = true
+    // R15 gate repair — membership state drives explicit staff
+    // deactivation: an Active link (re)activates the staff account
+    // (clearing any deactivation stamp); a Pending link stamps it.
+    if (requestedStatus === bookcarsTypes.AgencyMembershipStatus.Active) {
+      if (staffUser.deactivatedAt || staffUser.active === false) {
+        staffUser.active = true
+        staffUser.deactivatedAt = undefined
+        await staffUser.save()
+      }
+    } else if (!staffUser.deactivatedAt) {
+      staffUser.deactivatedAt = new Date()
+      staffUser.tokenVersion = (staffUser.tokenVersion ?? 0) + 1
+      await staffUser.save()
+    }
 
     res.status(201).json({
       _id: membership._id,
@@ -305,7 +319,7 @@ export const update = async (req: Request, res: Response) => {
       return
     }
 
-    const staffUser = await User.findOne({ _id: membership.user, type: bookcarsTypes.UserType.Staff }).select('_id active')
+    const staffUser = await User.findOne({ _id: membership.user, type: bookcarsTypes.UserType.Staff }).select('_id active deactivatedAt tokenVersion')
     if (!staffUser) {
       sendError(res, 409, 'Membership target is not a staff account')
       return
@@ -347,6 +361,21 @@ export const update = async (req: Request, res: Response) => {
     }
     await membership.save()
 
+    // R15 gate repair — suspend/pending stamps explicit staff
+    // deactivation (live sessions die via tokenVersion bump);
+    // reactivation clears it and restores active.
+    if (body.status === bookcarsTypes.AgencyMembershipStatus.Active) {
+      if (staffUser.deactivatedAt || staffUser.active === false) {
+        staffUser.active = true
+        staffUser.deactivatedAt = undefined
+        await staffUser.save()
+      }
+    } else if (body.status !== undefined && !staffUser.deactivatedAt) {
+      staffUser.deactivatedAt = new Date()
+      staffUser.tokenVersion = (staffUser.tokenVersion ?? 0) + 1
+      await staffUser.save()
+    }
+
     const publicStaffUser = await User.findById(membership.user).select(publicUserFields).lean()
     res.json({ ...membership.toObject(), user: publicStaffUser })
   } catch (err) {
@@ -385,6 +414,12 @@ export const remove = async (req: Request, res: Response) => {
       return
     }
     await AgencyMembership.deleteOne({ _id: membership._id })
+    // R15 gate repair — removing the link explicitly deactivates
+    // the staff account until it is re-linked (create clears it).
+    await User.updateOne(
+      { _id: membership.user, type: bookcarsTypes.UserType.Staff, $or: [{ deactivatedAt: { $exists: false } }, { deactivatedAt: null }] },
+      { $set: { deactivatedAt: new Date() }, $inc: { tokenVersion: 1 } },
+    )
     res.sendStatus(204)
   } catch (err) {
     logger.error('[agencyMembership.remove] Failed to remove membership', err)

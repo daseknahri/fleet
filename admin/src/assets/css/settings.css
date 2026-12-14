@@ -58,3 +58,49 @@ div.settings {
     padding: 30px;
   }
 }
+
+/* R17 — settings as one readable column of cards. */
+div.settings {
+  width: min(760px, 100%);
+  margin: 0 auto;
+  padding: 28px 16px calc(40px + var(--ga-bottom-nav-h));
+  box-sizing: border-box;
+  align-items: stretch;
+  gap: 16px;
+}
+
+.settings-form-wrapper,
+.settings-net-wrapper {
+  margin: 0;
+}
+
+.settings-form,
+.settings-net {
+  width: 100% !important;
+  box-sizing: border-box;
+  padding: 22px !important;
+  border: 1px solid var(--ga-border);
+  border-radius: var(--ga-radius) !important;
+  box-shadow: var(--ga-shadow) !important;
+}
+
+.settings-form-title {
+  margin: 0 0 16px;
+  text-align: start;
+  text-transform: none;
+  color: var(--ga-ink);
+  font-size: 1.25rem;
+  font-weight: 750;
+}
+
+div.settings .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-start;
+}
+
+div.settings .buttons button {
+  flex: 1 1 auto;
+  margin: 0 !important;
+}

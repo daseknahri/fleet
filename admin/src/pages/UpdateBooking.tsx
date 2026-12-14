@@ -31,6 +31,7 @@ import { strings as commonStrings } from '@/lang/common'
 import { strings as blStrings } from '@/lang/booking-list'
 import { strings as bfStrings } from '@/lang/booking-filter'
 import { strings as csStrings } from '@/lang/cars'
+import coStrings from '@/lang/contract-operations'
 import { strings } from '@/lang/booking'
 import { strings as trashStrings } from '@/lang/trash'
 import { visuallyHidden } from '@mui/utils'
@@ -49,6 +50,10 @@ import NoMatch from './NoMatch'
 import Error from './Error'
 import CarList from '@/components/CarList'
 import ContractOperations from '@/components/ContractOperations'
+import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
+import RecordPaymentDialog from '@/components/RecordPaymentDialog'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
+import useDirtyFormWarning from '@/hooks/useDirtyFormWarning'
 import SupplierSelectList from '@/components/SupplierSelectList'
 import UserSelectList from '@/components/UserSelectList'
 import LocationSelectList from '@/components/LocationSelectList'
@@ -58,6 +63,8 @@ import DateTimePicker from '@/components/DateTimePicker'
 import DatePicker from '@/components/DatePicker'
 import { Option } from '@/models/common'
 import { schema, FormFields } from '@/models/BookingForm'
+
+import { formatDateTime as formatAgencyDateTime } from '@/utils/format'
 
 import '@/assets/css/booking.css'
 
@@ -167,7 +174,14 @@ const AdditionalDriverForm = ({ control, register, errors, clearErrors, trigger,
 const UpdateBooking = () => {
   const navigate = useNavigate()
   const agencyPermissions = useAgencyPermissions()
-  const accessDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ManageBookings)
+  // R11-N05 (C18) — a Mechanic holds RecordInspections, not
+  // ManageBookings: admit them to the booking detail in a read-only
+  // inspection mode (the ContractOperations section below stays live;
+  // the edit form is disabled and the mutation buttons hidden).
+  const canManageBookings = !!agencyPermissions?.can(AgencyPermission.ManageBookings)
+  const canRecordInspections = !!agencyPermissions?.can(AgencyPermission.RecordInspections)
+  const accessDenied = !!agencyPermissions?.loaded && !canManageBookings && !canRecordInspections
+  const readOnlyInspection = !!agencyPermissions?.loaded && !canManageBookings && canRecordInspections
 
   const [user, setUser] = useState<bookcarsTypes.User>()
   const [loading, setLoading] = useState(false)
@@ -177,6 +191,12 @@ const UpdateBooking = () => {
   // F-04 — the shared outstanding figure for the completed banner
   // (same source as the Payments page overdue list).
   const [completedOutstanding, setCompletedOutstanding] = useState<{ amount: number, currency: string } | null>(null)
+  // R15 — money figures for the state strip (paid / remaining /
+  // deposit held), from the same receivables source as Payments.
+  const [moneyRow, setMoneyRow] = useState<{ outstanding: number, paidRent: number, depositHeld: number, contractTotal: number, currency: string } | null>(null)
+  const [recordPaymentOpen, setRecordPaymentOpen] = useState(false)
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null)
+  const [actionSuccess, setActionSuccess] = useState('')
   const [visible, setVisible] = useState(false)
   const [carObj, setCarObj] = useState<bookcarsTypes.Car>()
   const [isSupplier, setIsSupplier] = useState(false)
@@ -239,7 +259,7 @@ const UpdateBooking = () => {
     control,
     handleSubmit,
     setValue,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
     clearErrors,
     trigger,
   } = useForm<FormFields>({
@@ -402,21 +422,45 @@ const UpdateBooking = () => {
   // Wave 2.1 — confirm a pay-later hold (Owner/Manager only; the
   // button is gated the same way). The backend clears the hold window,
   // stamps confirmedBy/confirmedAt and notifies the customer.
-  const handleConfirmReservation = async () => {
+  const handleConfirmReservation = () => {
     if (!booking?._id) {
       return
     }
-    setConfirmBusy(true)
-    try {
-      const confirmed = await BookingService.confirmReservation(booking._id)
-      setBooking(confirmed)
-      setValue('status', confirmed.status)
-      helper.info(strings.CONFIRM_DONE)
-    } catch (err) {
-      helper.error(err, helper.getErrorMessage(err))
-    } finally {
-      setConfirmBusy(false)
-    }
+    const total = moneyRow?.contractTotal ?? Number(booking.financialSnapshot?.rentalTotal || booking.price || 0)
+    const paid = moneyRow?.paidRent ?? Math.max(0, total - (moneyRow?.outstanding ?? total))
+    setConfirmRequest({
+      title: strings.CONFIRM_RESERVATION,
+      body: strings.CONFIRM_CONTEXT
+        .replace('{paid}', bookcarsHelper.formatPrice(paid, commonStrings.CURRENCY, language))
+        .replace('{total}', bookcarsHelper.formatPrice(total, commonStrings.CURRENCY, language)),
+      confirmLabel: strings.CONFIRM_RESERVATION,
+      onConfirm: async () => {
+        setConfirmBusy(true)
+        try {
+          const confirmed = await BookingService.confirmReservation(booking._id as string)
+          setBooking(confirmed)
+          setValue('status', confirmed.status)
+        } finally {
+          setConfirmBusy(false)
+        }
+      },
+    })
+  }
+
+  // R15 — no-show on the booking detail (was Payments-menu only).
+  const handleMarkNoShow = () => {
+    if (!booking?._id) return
+    setConfirmRequest({
+      title: strings.NO_SHOW,
+      body: strings.NO_SHOW_BODY,
+      confirmLabel: strings.NO_SHOW,
+      danger: true,
+      onConfirm: async () => {
+        const updated = await BookingService.markNoShow(booking._id as string)
+        setBooking(updated)
+        setValue('status', updated.status)
+      },
+    })
   }
 
   // R2-B02 - re-send the confirmation email for this booking.
@@ -626,7 +670,14 @@ const UpdateBooking = () => {
             const _booking = await BookingService.getBooking(id)
 
             if (_booking) {
-              if (!helper.admin(_user) && (_booking.supplier as bookcarsTypes.User)._id !== _user._id) {
+              // QA 12 Dec — staff belong to the agency, they are not the
+              // supplier: comparing supplier._id to the staff _id showed
+              // "Nothing to see here" on every staff booking open. The
+              // backend already authorized this read; here only a
+              // supplier account must own the booking's agency.
+              if (!helper.admin(_user)
+                && _user.type !== bookcarsTypes.UserType.Staff
+                && (_booking.supplier as bookcarsTypes.User)._id !== _user._id) {
                 setLoading(false)
                 setNoMatch(true)
                 return
@@ -642,10 +693,18 @@ const UpdateBooking = () => {
               // F-04 — load the shared outstanding figure for the completed banner.
               RentalPaymentService.overdue()
                 .then((res) => {
-                  const row = res.rows?.find((r) => (typeof r.booking === 'string' ? r.booking : r.booking._id) === id)
+                  const allRows = [...(res.rows || []), ...(((res as unknown as { paidInFullRows?: unknown[] }).paidInFullRows || []) as typeof res.rows)]
+                  const row = allRows.find((r) => (typeof r.booking === 'string' ? r.booking : r.booking._id) === id) as (typeof res.rows[number] & { paidRent?: number, depositHeld?: number, contractTotal?: number }) | undefined
                   setCompletedOutstanding(row ? { amount: row.outstandingBalance, currency: row.currency } : { amount: 0, currency: commonStrings.CURRENCY })
+                  setMoneyRow(row ? {
+                    outstanding: row.outstandingBalance,
+                    paidRent: Number(row.paidRent || 0),
+                    depositHeld: Number(row.depositHeld || 0),
+                    contractTotal: Number(row.contractTotal || _booking.financialSnapshot?.rentalTotal || _booking.price || 0),
+                    currency: row.currency,
+                  } : null)
                 })
-                .catch(() => setCompletedOutstanding(null))
+                .catch(() => { setCompletedOutstanding(null); setMoneyRow(null) })
               setPrice(_booking.price)
               // GA-PAR-07: initialise the apporteur picker from the stored
               // snapshot and load the agency's active agents.
@@ -724,6 +783,7 @@ const UpdateBooking = () => {
     }
   }
 
+  useDirtyFormWarning(isDirty && visible)
   const days = bookcarsHelper.days(from, to)
 
 
@@ -735,14 +795,115 @@ const UpdateBooking = () => {
     )
   }
 
+  // R13-FE-05 — the one next action for the current lifecycle,
+  // mirroring ContractOperations (Draft → Confirm, Confirmed →
+  // Handover, Active → Return, ReturnReview → Complete). Draft's
+  // Confirm calls the stack's own handler; Handover/Return/Complete
+  // live inside ContractOperations with their own form state
+  // (odometer/fuel/photos), so the strip jumps to that card instead
+  // of duplicating their handlers.
+  const nextAction: 'confirm' | 'handover' | 'return' | 'complete' | null = booking?.lifecycle === bookcarsTypes.ContractLifecycle.Draft
+    ? 'confirm'
+    : booking?.lifecycle === bookcarsTypes.ContractLifecycle.Confirmed
+      ? 'handover'
+      : booking?.lifecycle === bookcarsTypes.ContractLifecycle.Active
+        ? 'return'
+        : booking?.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview
+          ? 'complete'
+          : null
+  const nextActionLabel = nextAction === 'confirm' ? strings.CONFIRM_RESERVATION
+    : nextAction === 'handover' ? coStrings.HANDOVER
+    : nextAction === 'return' ? coStrings.RETURN
+    : nextAction === 'complete' ? coStrings.COMPLETE
+    : ''
+  const scrollToContractOperations = () => {
+    const target = document.getElementById('contract-operations')
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    // Round14 #8 — move keyboard/screen-reader focus with the scroll
+    // (tabIndex -1 makes the card programmatically focusable only).
+    if (target) {
+      target.setAttribute('tabindex', '-1')
+      target.focus({ preventScroll: true })
+    }
+  }
+
   return (
     <Layout onLoad={onLoad} strict>
       {visible && booking && (
         <div className="booking">
           <h1 style={visuallyHidden}>{strings.UPDATE_BOOKING_HEADING}</h1>
+          <div className="booking-head">
           <div className="booking-reference">
             {`${blStrings.REFERENCE} : ${booking.reference || (booking._id || '').slice(-8).toUpperCase()}`}
           </div>
+          {/* R11-N15 — the guest email the find-booking lookup keys
+              on, surfaced on the booking detail (getBooking already
+              populates driver.email). */}
+          {typeof booking.driver !== 'string' && booking.driver?.email && (
+            <p style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 0' }}>{`${commonStrings.EMAIL} : ${booking.driver.email}`}</p>
+          )}
+          {/* R13-LIFE-08 — the payment deadline (7 days before pickup
+              by default, immediate if pickup is within 7 days): shown
+              on the booking detail so staff see the staff-queue
+              deadline at a glance. */}
+          {booking.paymentDueBy && (
+            <p style={{ fontSize: 14, margin: '4px 0 0', fontWeight: new Date(booking.paymentDueBy).getTime() < Date.now() && (moneyRow?.outstanding ?? 0) > 0 ? 700 : 400 }}>
+              {`${strings.PAYMENT_DUE_BY} : ${formatAgencyDateTime(booking.paymentDueBy)}`}
+              {moneyRow && moneyRow.outstanding > 0 ? ` — ${strings.MONEY_REMAINING.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language))}` : ''}
+              {new Date(booking.paymentDueBy).getTime() < Date.now() && (moneyRow?.outstanding ?? 0) > 0 ? ` (${strings.PAYMENT_OVERDUE_WORD})` : ''}
+            </p>
+          )}
+          {/* R13-FE-05 — state strip above the edit form: lifecycle +
+              payment status + the one next action for the current
+              lifecycle, so staff reach it without scrolling past the
+              form. */}
+          <div className="booking-state-strip" data-testid="booking-state-strip">
+            <span className="booking-state-strip__chip">{({
+              [bookcarsTypes.ContractLifecycle.Draft]: strings.LIFECYCLE_DRAFT,
+              [bookcarsTypes.ContractLifecycle.Confirmed]: strings.LIFECYCLE_CONFIRMED,
+              [bookcarsTypes.ContractLifecycle.Active]: strings.LIFECYCLE_ACTIVE,
+              [bookcarsTypes.ContractLifecycle.ReturnReview]: strings.LIFECYCLE_RETURN_REVIEW,
+              [bookcarsTypes.ContractLifecycle.Completed]: strings.LIFECYCLE_COMPLETED,
+              [bookcarsTypes.ContractLifecycle.Cancelled]: strings.LIFECYCLE_CANCELLED,
+            } as Record<string, string>)[booking.lifecycle as string] || booking.lifecycle}</span>
+            <span className="booking-state-strip__chip">{({
+              [bookcarsTypes.BookingStatus.Void]: commonStrings.BOOKING_STATUS_VOID,
+              [bookcarsTypes.BookingStatus.Pending]: commonStrings.BOOKING_STATUS_PENDING,
+              [bookcarsTypes.BookingStatus.Deposit]: commonStrings.BOOKING_STATUS_DEPOSIT,
+              [bookcarsTypes.BookingStatus.Paid]: commonStrings.BOOKING_STATUS_PAID,
+              [bookcarsTypes.BookingStatus.PaidInFull]: commonStrings.BOOKING_STATUS_PAID_IN_FULL,
+              [bookcarsTypes.BookingStatus.Reserved]: commonStrings.BOOKING_STATUS_RESERVED,
+              [bookcarsTypes.BookingStatus.Cancelled]: commonStrings.BOOKING_STATUS_CANCELLED,
+            } as Record<string, string>)[booking.status as string] || booking.status}</span>
+            {moneyRow && (
+              <span className="booking-state-strip__chip">
+                {`${strings.MONEY_PAID.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.paidRent, moneyRow.currency, language))} · ${strings.MONEY_REMAINING.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language))} · ${strings.MONEY_DEPOSIT_HELD.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.depositHeld, moneyRow.currency, language))}`}
+              </span>
+            )}
+            {!readOnlyInspection && booking.status !== bookcarsTypes.BookingStatus.Cancelled && booking.status !== bookcarsTypes.BookingStatus.Void && (
+              <Button variant="contained" className="btn-primary" size="small" onClick={() => setRecordPaymentOpen(true)}>
+                {feedbackStrings.RECORD_PAYMENT}
+              </Button>
+            )}
+            {nextAction && (
+              <>
+                <span className="booking-state-strip__next">{strings.NEXT_ACTION}</span>
+                {nextAction === 'confirm' ? (
+                  <Button variant="contained" className="btn-primary" size="small" onClick={handleConfirmReservation} disabled={confirmBusy || readOnlyInspection || !canConfirmReservation || ![bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved].includes(booking.status)}>
+                    {strings.CONFIRM_RESERVATION}
+                  </Button>
+                ) : (
+                  <Button variant="contained" className="btn-primary" size="small" onClick={scrollToContractOperations}>
+                    {nextActionLabel}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+          {actionSuccess && <Alert severity="success" sx={{ mt: 1 }} onClose={() => setActionSuccess('')}>{actionSuccess}</Alert>}
+          {readOnlyInspection && (
+            <Alert severity="info" sx={{ mt: 1 }}>{strings.READ_ONLY_NOTICE}</Alert>
+          )}
           <p style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 0' }}>{strings.AFTER_SUBMIT_HELP}</p>
           {booking.overlapException && (
             <div className="overlap-exception-record">
@@ -750,14 +911,14 @@ const UpdateBooking = () => {
               {': '}
               <span>{booking.overlapException.reason}</span>
               {booking.overlapException.authorisedAt && (
-                <span>{` — ${new Date(booking.overlapException.authorisedAt).toLocaleString()}`}</span>
+                <span>{` — ${formatAgencyDateTime(booking.overlapException.authorisedAt)}`}</span>
               )}
             </div>
           )}
           {booking.onlineSignature?.signedAt && (
             <div className="signed-online-notice">
               <span>{strings.CLIENT_SIGNED_ONLINE}</span>
-              <span>{` — ${new Date(booking.onlineSignature.signedAt).toLocaleString()}`}</span>
+              <span>{` — ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</span>
             </div>
           )}
           {booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed && (
@@ -774,8 +935,56 @@ const UpdateBooking = () => {
               )}
             </div>
           )}
+          </div>
+          <div className="booking-grid">
+          <div className="booking-main">
           <div className="col-1">
             <form onSubmit={handleSubmit(onSubmit)}>
+              {/* R13-FE-05 — the full action stack moved above the form fields (was below the fieldset): staff reach SAVE / DELETE / CONFIRM without scrolling past the form. The SAVE submit button stays inside the form, so submit wiring is unchanged. */}
+              <div>
+                <div className="buttons">
+                  <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" type="submit" disabled={isSubmitting || readOnlyInspection}>
+                    {commonStrings.SAVE}
+                  </Button>
+
+                  {!readOnlyInspection && (
+                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleOpenAmend}>
+                      {strings.AMEND_BOOKING}
+                    </Button>
+                  )}
+                  {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
+                    && ![bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview, bookcarsTypes.ContractLifecycle.Completed].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle) && (
+                    <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleOpenCancel}>
+                      {strings.CANCEL_BOOKING}
+                    </Button>
+                  )}
+                  {/* R15 — Confirm lives once, in the state strip. */}
+                  {!readOnlyInspection && booking && [bookcarsTypes.ContractLifecycle.Draft, bookcarsTypes.ContractLifecycle.Confirmed].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle)
+                    && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
+                    && new Date(booking.from).getTime() < Date.now() && (
+                    <Button variant="outlined" className="btn-margin-bottom" color="error" size="small" onClick={handleMarkNoShow}>
+                      {strings.NO_SHOW}
+                    </Button>
+                  )}
+                  {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status) && (
+                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleResendConfirmation}>
+                      {strings.RESEND_CONFIRMATION}
+                    </Button>
+                  )}
+                  <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/')}>
+                    {strings.BACK_TO_DASHBOARD}
+                  </Button>
+                  {!readOnlyInspection && canConfirmReservation && (
+                    <Button variant="text" className="btn-margin-bottom" color="error" size="small" onClick={handleDelete}>
+                      {commonStrings.DELETE}
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {/* R11-N05 — read-only inspection mode: the fieldset
+                  disables the edit fields; the ContractOperations
+                  section below the form stays live. */}
+              <fieldset disabled={readOnlyInspection} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
               {!isSupplier && (
                 <FormControl fullWidth margin="dense">
                   <SupplierSelectList
@@ -975,6 +1184,7 @@ const UpdateBooking = () => {
 
               <FormControl fullWidth margin="dense">
                 <StatusList
+                  disabled={readOnlyInspection}
                   disablePaymentStatuses
                   // F3 / W1 #18 — a paid/deposit booking cannot be
                   // cancelled by a status change; the cancel action
@@ -995,6 +1205,7 @@ const UpdateBooking = () => {
               <FormControl fullWidth margin="dense">
                 <InputLabel>{strings.AGENT}</InputLabel>
                 <Select
+                  disabled={readOnlyInspection}
                   label={strings.AGENT}
                   value={agentId}
                   onChange={(e) => {
@@ -1035,6 +1246,7 @@ const UpdateBooking = () => {
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{strings.AGENT_MODE}</InputLabel>
                     <Select
+                      disabled={readOnlyInspection}
                       label={strings.AGENT_MODE}
                       value={agentMode}
                       onChange={(e) => setAgentMode(e.target.value as bookcarsTypes.CommissionMode | '')}
@@ -1324,50 +1536,18 @@ const UpdateBooking = () => {
                   </FormControl>
                 </div>
               )}
+              </fieldset>
 
-              <div>
-                <div className="buttons">
-                  <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" type="submit" disabled={isSubmitting}>
-                    {commonStrings.SAVE}
-                  </Button>
-                  <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleDelete}>
-                    {commonStrings.DELETE}
-                  </Button>
-                  <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleOpenAmend}>
-                    {strings.AMEND_BOOKING}
-                  </Button>
-                  {booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
-                    && ![bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview, bookcarsTypes.ContractLifecycle.Completed].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle) && (
-                    <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleOpenCancel}>
-                      {strings.CANCEL_BOOKING}
-                    </Button>
-                  )}
-                  {/* Wave 2.1 — confirm an unconfirmed hold (Draft +
-                  Pending/Reserved), Owner/Manager only. */}
-                  {booking && canConfirmReservation && booking.lifecycle === bookcarsTypes.ContractLifecycle.Draft
-                    && [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved].includes(booking.status) && (
-                    <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" onClick={handleConfirmReservation} disabled={confirmBusy}>
-                      {strings.CONFIRM_RESERVATION}
-                    </Button>
-                  )}
-                  {booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status) && (
-                    <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleResendConfirmation} disabled={resendBusy}>
-                      {strings.RESEND_CONFIRMATION}
-                    </Button>
-                  )}
-                  <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/')}>
-                    {commonStrings.CANCEL}
-                  </Button>
-                </div>
-              </div>
             </form>
           </div>
+          </div>
+          <aside className="booking-aside">
           {agencyPermissions?.can(AgencyPermission.ManageBookings) && (
             <div className="col-1">
               <div className="signing-panel">
                 <h3>{strings.SIGNING_TITLE}</h3>
                 {booking.onlineSignature?.signedAt ? (
-                  <p>{`${strings.SIGNING_SIGNED} — ${new Date(booking.onlineSignature.signedAt).toLocaleString()}`}</p>
+                  <p>{`${strings.SIGNING_SIGNED} — ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</p>
                 ) : (
                   <>
                     <p>{strings.SIGNING_UNSIGNED}</p>
@@ -1402,7 +1582,7 @@ const UpdateBooking = () => {
             </div>
           )}
           <div className="col-1">
-            <ContractOperations bookingId={booking._id!} supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id} lifecycle={booking.lifecycle} depositAmount={booking.financialSnapshot?.depositAmount} amendmentHistory={booking.amendmentHistory} earlyReturn={booking.earlyReturn} whatsApp={{
+            <ContractOperations bookingId={booking._id!} supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id} lifecycle={booking.lifecycle} depositAmount={moneyRow?.depositHeld} amendmentHistory={booking.amendmentHistory} earlyReturn={booking.earlyReturn} whatsApp={{
               // GA-PAR-23: contract send — driver phone arrives via getBooking
               // (backend populates driver with phone since this item).
               phone: typeof booking.driver !== 'string' ? booking.driver?.phone : undefined,
@@ -1412,7 +1592,8 @@ const UpdateBooking = () => {
               from: booking.from,
               to: booking.to,
               agencyName: typeof booking.supplier !== 'string' ? booking.supplier?.fullName || '' : '',
-            }} onCompleted={() => setBooking({ ...booking, lifecycle: bookcarsTypes.ContractLifecycle.Completed })} />
+            }} onCompleted={() => setBooking({ ...booking, lifecycle: bookcarsTypes.ContractLifecycle.Completed })}
+            onLifecycleChange={(l) => setBooking((b) => (b ? { ...b, lifecycle: l } : b))} />
           </div>
           <div className="col-2">
             {
@@ -1436,6 +1617,8 @@ const UpdateBooking = () => {
               language={language}
               hidePrice
             />
+          </div>
+          </aside>
           </div>
 
           <Dialog maxWidth="sm" fullWidth open={openAmendDialog} onClose={() => setOpenAmendDialog(false)}>
@@ -1494,7 +1677,7 @@ const UpdateBooking = () => {
               {/* Wave 2.3 — the refund plan, shown BEFORE confirm. */}
               {refundPlan && (
                 <div>
-                  <p>{strings.CANCEL_REFUND_PLAN}: {strings.CANCEL_REFUND_PLAN_RENT} {refundPlan.rentPaid} {refundPlan.currency} · {strings.CANCEL_REFUND_PLAN_DEPOSIT} {refundPlan.depositPaid} {refundPlan.currency} · {strings.CANCEL_REFUND_PLAN_OUTSTANDING} {refundPlan.outstandingBalance} {refundPlan.currency}</p>
+                  <p>{strings.CANCEL_REFUND_PLAN}: {strings.CANCEL_REFUND_PLAN_RENT} {bookcarsHelper.formatPrice(refundPlan.rentPaid, refundPlan.currency, language)} · {strings.CANCEL_REFUND_PLAN_DEPOSIT} {bookcarsHelper.formatPrice(refundPlan.depositPaid, refundPlan.currency, language)} · {strings.CANCEL_REFUND_PLAN_OUTSTANDING} {bookcarsHelper.formatPrice(refundPlan.outstandingBalance, refundPlan.currency, language)}</p>
                   <p>{strings.CANCEL_REFUND_PLAN_TOTAL}: {refundPlan.totalRefund} {refundPlan.currency}{refundPlan.byMethod.map((split) => ` · ${split.method} ${split.amount}`).join('')}</p>
                   {(refundPlan.keptPerD2 ?? 0) > 0 && <p>{strings.CANCEL_REFUND_PLAN_KEPT_D2}: {refundPlan.keptPerD2} {refundPlan.currency}</p>}
                   {refundPlan.approvalRequired && <p>{strings.CANCEL_REFUND_PLAN_APPROVAL}</p>}
@@ -1544,6 +1727,22 @@ const UpdateBooking = () => {
         </div>
       )}
 
+      {booking?._id && (
+        <RecordPaymentDialog
+          open={recordPaymentOpen}
+          bookingId={booking._id}
+          bookingReference={booking.reference || booking._id.slice(-8).toUpperCase()}
+          initialAmount={moneyRow?.outstanding}
+          onClose={() => setRecordPaymentOpen(false)}
+          onRecorded={(message) => { setActionSuccess(message); void onLoad(user) }}
+        />
+      )}
+      <ConfirmActionDialog
+        request={confirmRequest}
+        onClose={() => setConfirmRequest(null)}
+        onSuccess={(message) => setActionSuccess(message)}
+        successMessage={confirmRequest?.title === strings.NO_SHOW ? strings.NO_SHOW_DONE : strings.CONFIRM_DONE}
+      />
       {loading && !visible && <Backdrop text={commonStrings.PLEASE_WAIT} />}
       {noMatch && <NoMatch hideHeader />}
       {formError && <Error />}

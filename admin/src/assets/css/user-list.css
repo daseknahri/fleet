@@ -71,3 +71,8 @@ div.us-list span.us-client-status-underreview {
 div.us-list span.us-client-status-blocked {
   background: #B3261E;
 }
+
+/* R19 customer visual pass (admin clients) — status chip wraps instead
+   of clipping; name link is a 44px target. */
+div.us-list span.bs { width: auto; min-width: 80px; padding: 4px 10px; border-radius: 999px; font-weight: 600; }
+div.us-list a.us-user { align-items: center; min-height: 44px; }

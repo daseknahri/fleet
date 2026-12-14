@@ -64,3 +64,16 @@ li.ms-option:hover {
   max-width: 100%;
   max-height: 100%;
 }
+
+/* R11-N16 — mobile tap targets: the autocomplete input and its
+   clear / popup buttons (28px) reach the 44px minimum. */
+@media (max-width: 600px) {
+  .multiple-select .MuiAutocomplete-root .MuiInputBase-root {
+    min-height: 44px;
+  }
+
+  .multiple-select .MuiAutocomplete-root .MuiAutocomplete-endAdornment .MuiIconButton-root {
+    width: 44px;
+    height: 44px;
+  }
+}

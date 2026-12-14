@@ -25,3 +25,13 @@
 }
 .agency-invoices__tabs { margin-bottom: 16px; }
 .agency-invoices__grid--quotes { grid-template-columns: 1.1fr 1.2fr 1.2fr .8fr 1.3fr 1.7fr; }
+
+/* R17 */
+.agency-invoices__panel { border-radius: var(--ga-radius); box-shadow: var(--ga-shadow); }
+.agency-invoices__row { font-variant-numeric: tabular-nums; }
+.agency-invoices__row:hover { background: #f4f8f6; }
+.agency-invoices__toolbar .MuiTextField-root { flex: 1 1 220px; }
+@media (max-width: 800px) {
+  .agency-invoices__heading .MuiButton-root { flex: 1 1 auto; }
+  .agency-invoices__actions .MuiButton-root { flex: 1 1 auto; }
+}

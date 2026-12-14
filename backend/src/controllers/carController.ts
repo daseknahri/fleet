@@ -13,6 +13,8 @@ import i18n from '../lang/i18n'
 import * as env from '../config/env.config'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatusOr, reservationStatusOrExpr, validateBookingWindow } from '../utils/bookingReservationHelper'
@@ -27,6 +29,14 @@ import NotificationCounter from '../models/NotificationCounter'
 import * as mailHelper from '../utils/mailHelper'
 import Location from '../models/Location'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
+import { isTestName } from '../utils/seedGuard'
+import MaintenanceExpense from '../models/MaintenanceExpense'
+import MaintenanceSchedule from '../models/MaintenanceSchedule'
+import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
+import Reminder from '../models/Reminder'
+import Rating from '../models/Rating'
+import Quote from '../models/Quote'
+import { resolveStoredFilePath } from '../utils/storedFile'
 
 const canManageAgency = (user: { _id: mongoose.Types.ObjectId | string, type?: bookcarsTypes.UserType } | undefined, supplierId: string) =>
   !!user && (user.type === bookcarsTypes.UserType.Admin || (user.type === bookcarsTypes.UserType.Supplier && user._id.toString() === supplierId))
@@ -755,12 +765,32 @@ export const create = async (req: Request, res: Response) => {
     }
 
     // date based price
-    const { dateBasedPrices, ...carFields } = body
-    // F5b (W2-14): the gallery and the car documents are managed through
-    // their own endpoints only — a payload carrying them must not store
-    // forged entries (e.g. filenames pointing at arbitrary files).
-    delete (carFields as Record<string, unknown>).images
-    delete (carFields as Record<string, unknown>).documents
+    const { dateBasedPrices } = body
+    // R15 (car P3-5) — create allowlist. The old `...carFields`
+    // spread persisted caller-chosen _id, rating/ratingCount/trips
+    // (forged social proof), trash fields, bookingReservationVersion,
+    // lastKnownLocation and raw image/documents. Image is a temp
+    // reference handled below, never stored raw; rating aggregates
+    // are recomputed from real ratings only.
+    const carFieldNames = [
+      'name', 'make', 'model', 'year', 'odometerKm', 'minimumAge',
+      'available', 'fullyBooked', 'comingSoon', 'operationalStatus',
+      'type', 'dailyPrice', 'discountedDailyPrice', 'hourlyPrice',
+      'discountedHourlyPrice', 'biWeeklyPrice', 'discountedBiWeeklyPrice',
+      'weeklyPrice', 'discountedWeeklyPrice', 'monthlyPrice',
+      'discountedMonthlyPrice', 'seats', 'doors', 'aircon', 'gearbox',
+      'fuelPolicy', 'mileage', 'cancellation', 'amendments',
+      'theftProtection', 'collisionDamageWaiver', 'fullInsurance',
+      'additionalDriver', 'range', 'multimedia', 'co2',
+      'tankCapacityLitres', 'isDateBasedPrice', 'blockOnPay',
+      'insuranceProvider', 'insurancePolicyNumber',
+    ] as const
+    const carFields: Record<string, unknown> = {}
+    for (const field of carFieldNames) {
+      if ((body as unknown as Record<string, unknown>)[field] !== undefined) {
+        carFields[field] = (body as unknown as Record<string, unknown>)[field]
+      }
+    }
     if (body.isDateBasedPrice) {
       for (const dateBasePrice of validDateBasedPrices(dateBasedPrices)) {
         const dbp = new DateBasedPrice(dateBasePrice)
@@ -804,7 +834,7 @@ export const create = async (req: Request, res: Response) => {
       // behind either — deleteCreatedCarAndRows removes the car AND any
       // rows saved for it (same in the four branches below).
       await deleteCreatedCarAndRows(car._id)
-      logger.warn(`[car.create] Directory traversal attempt (image): ${body.image}`)
+      logger.warn('[car.create] Directory traversal attempt (image)')
       throw new Error('Invalid image filename')
     }
 
@@ -816,7 +846,7 @@ export const create = async (req: Request, res: Response) => {
     // 2. Ensure source stays inside temp directory
     if (!sourcePath.startsWith(tempDir + path.sep)) {
       await deleteCreatedCarAndRows(car._id)
-      logger.warn(`[car.create] Source path escape attempt: ${sourcePath}`)
+      logger.warn('[car.create] Source path escape attempt')
       throw new Error('Invalid image path')
     }
 
@@ -835,7 +865,7 @@ export const create = async (req: Request, res: Response) => {
       // 4. Ensure destination stays inside cars directory
       if (!newPath.startsWith(carsDir + path.sep)) {
         await deleteCreatedCarAndRows(car._id)
-        logger.warn(`[car.create] Destination path escape attempt: ${newPath}`)
+        logger.warn('[car.create] Destination path escape attempt')
         throw new Error('Invalid image destination')
       }
 
@@ -932,8 +962,8 @@ ${i18n.t('REGARDS')}<br>
       res.status(409).send(`PLATE_IN_USE: Another live car of this agency already uses license plate ${plate}.`)
       return
     }
-    logger.error(`[car.create] ${i18n.t('ERROR')} ${JSON.stringify(body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[car.create] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1090,7 +1120,6 @@ export const update = async (req: Request, res: Response) => {
         additionalDriver,
         range,
         multimedia,
-        rating,
         co2,
         tankCapacityLitres,
         financing,
@@ -1281,7 +1310,8 @@ export const update = async (req: Request, res: Response) => {
       car.additionalDriver = additionalDriver
       car.range = range
       car.multimedia = multimedia
-      car.rating = rating
+      // R15 — rating/ratingCount/trips are server-maintained
+      // aggregates; an echoed payload value is ignored.
       car.co2 = co2
       if (tankCapacityLitres !== undefined) {
         // Assign the raw value and let the schema's min: 0 validation
@@ -1531,7 +1561,7 @@ export const update = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[car.update] ${i18n.t('ERROR')} ${_id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1569,7 +1599,7 @@ export const checkCar = async (req: Request, res: Response) => {
       await logAdminResourceAccess(req, targetCar?.supplier?.toString(), 'car:check-car')
     }
     const count = await Booking
-      .find({ car: _id })
+      .find({ car: _id, deletedAt: null })
       .limit(1)
       .countDocuments()
 
@@ -1581,7 +1611,7 @@ export const checkCar = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[car.check] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1629,7 +1659,7 @@ export const validateLicensePlate = async (req: Request, res: Response) => {
     }
   } catch (err) {
     logger.error(`[car.validateLicensePlate] ${i18n.t('ERROR')} ${licensePlate}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1680,7 +1710,7 @@ export const validateCarLicensePlate = async (req: Request, res: Response) => {
     }
   } catch (err) {
     logger.error(`[car.validateLicensePlate] ${i18n.t('ERROR')} ${licensePlate}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1731,6 +1761,14 @@ export const deleteCar = async (req: Request, res: Response) => {
       // end of security check
 
 
+      // NEW-P2-11 — a TEST car (name starts with 'TEST -') is seed
+      // data and is never purged, even trashed and with no booking
+      // history.
+      if (isTestName(car.name)) {
+        res.status(409).send(`SEED_PROTECTED: Car ${car._id.toString()} is seed data and cannot be deleted.`)
+        return
+      }
+
       if (!car.deletedAt) {
         res.status(409).send(`NOT_TRASHED: Car ${car._id.toString()} is not trashed. Trash it before purging.`)
         return
@@ -1742,6 +1780,26 @@ export const deleteCar = async (req: Request, res: Response) => {
         res.status(409).send('Conflict: This car has booking history and cannot be deleted. Mark it unavailable instead.')
         return
       }
+      // Wave D (auth P3-7) — maintenance/reminder/rating/quote rows
+      // referencing the car block the purge instead of orphaning.
+      const [maintExpense, maintSchedule, maintWorkOrder, reminder, rating, quote] = await Promise.all([
+        MaintenanceExpense.findOne({ car: car._id }).select('_id').lean(),
+        MaintenanceSchedule.findOne({ car: car._id }).select('_id').lean(),
+        MaintenanceWorkOrder.findOne({ car: car._id }).select('_id').lean(),
+        Reminder.findOne({ car: car._id }).select('_id').lean(),
+        Rating.findOne({ car: car._id }).select('_id').lean(),
+        Quote.findOne({ car: car._id }).select('_id').lean(),
+      ])
+      const carBlocker = maintExpense ? 'maintenance expenses'
+        : maintSchedule ? 'maintenance schedules'
+          : maintWorkOrder ? 'maintenance work orders'
+            : reminder ? 'reminders'
+              : rating ? 'ratings'
+                : quote ? 'quotes' : null
+      if (carBlocker) {
+        res.status(409).send(`PURGE_BLOCKED_CAR_HISTORY: This car has ${carBlocker} and cannot be deleted. Mark it unavailable instead.`)
+        return
+      }
 
       await Car.deleteOne({ _id: id })
       // D-22.8: exactly one server-log line per purged id.
@@ -1751,10 +1809,16 @@ export const deleteCar = async (req: Request, res: Response) => {
         await DateBasedPrice.deleteMany({ _id: { $in: car.dateBasedPrices } })
       }
 
-      if (car.image) {
-        const image = path.join(env.CDN_CARS, car.image)
-        if (await helper.pathExists(image)) {
-          await asyncFs.unlink(image)
+      // Wave D (auth P3-7) — cover, gallery and private documents
+      // all go, containment-checked like every stored filename.
+      const carFiles = [
+        ...(car.image ? [resolveStoredFilePath(env.CDN_CARS, car.image)] : []),
+        ...(car.images || []).map((image) => resolveStoredFilePath(env.CDN_CARS, image)),
+        ...(car.documents || []).map((doc) => resolveStoredFilePath(env.CDN_CAR_DOCUMENTS, doc.file)),
+      ].filter(Boolean) as string[]
+      for (const file of carFiles) {
+        if (await helper.pathExists(file)) {
+          await asyncFs.unlink(file)
         }
       }
     } else {
@@ -1764,7 +1828,7 @@ export const deleteCar = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[car.delete] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1802,7 +1866,7 @@ export const createImage = async (req: Request, res: Response) => {
     res.json(filename)
   } catch (err) {
     logger.error(`[car.createImage] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1889,7 +1953,7 @@ export const updateImage = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[car.updateImage] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1950,7 +2014,7 @@ export const deleteImage = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[car.deleteImage] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1998,7 +2062,7 @@ export const deleteTempImage = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[car.deleteTempImage] ${i18n.t('ERROR')} ${image}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2084,7 +2148,7 @@ export const uploadCarImage = async (req: Request, res: Response) => {
     res.json(filename)
   } catch (err) {
     logger.error(`[car.uploadCarImage] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2146,7 +2210,7 @@ export const deleteCarImage = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[car.deleteCarImage] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2248,7 +2312,7 @@ export const uploadCarDocument = async (req: Request, res: Response) => {
     res.json(document)
   } catch (err) {
     logger.error(`[car.uploadCarDocument] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2310,7 +2374,7 @@ export const deleteCarDocument = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[car.deleteCarDocument] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2327,6 +2391,11 @@ export const getCar = async (req: Request, res: Response) => {
   const { id, language } = req.params
 
   try {
+    // R20 — a malformed id is a 400, never a CastError 500.
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      sendApiError(req, res, 400, 'INVALID_CAR_ID')
+      return
+    }
     const car = await Car.findById(id)
       .populate<{ supplier: env.UserInfo }>('supplier')
       .populate<{ dateBasedPrices: env.DateBasedPrice[] }>('dateBasedPrices')
@@ -2390,7 +2459,7 @@ export const getCar = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[car.getCar] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2444,7 +2513,7 @@ export const getCarReservedPeriods = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[car.getCarReservedPeriods] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2460,8 +2529,17 @@ export const getCarReservedPeriods = async (req: Request, res: Response) => {
 export const getCars = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 2000)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
+    if (!body || typeof body !== 'object' || (body.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((id) => !mongoose.Types.ObjectId.isValid(id))))) {
+      sendApiError(req, res, 400, 'INVALID_CAR_FILTERS')
+      return
+    }
     const agencyId = agencySupplierId(req)
     const suppliers = req.user?.type !== bookcarsTypes.UserType.Admin && agencyId
       ? [new mongoose.Types.ObjectId(agencyId)]
@@ -2483,7 +2561,7 @@ export const getCars = async (req: Request, res: Response) => {
     // Fleet statuses (scorecard #15): the status filter takes one of the
     // four derived statuses; anything else is a 400.
     if (fleetStatus !== undefined && !isFleetStatus(fleetStatus)) {
-      res.status(400).send('Invalid fleet status')
+      sendApiError(req, res, 400, 'INVALID_FLEET_STATUS')
       return
     }
     const keyword = escapeStringRegexp(String(req.query.s || ''))
@@ -2695,9 +2773,23 @@ export const getCars = async (req: Request, res: Response) => {
     //   { collation: { locale: env.DEFAULT_LANGUAGE, strength: 2 } },
     // )
 
+    // R13-CX-01 — the card prices the one-way fee from the list row,
+    // so getCars attaches the agency's flat fee per car the same way
+    // getCar does (R10-C11); the card only adds it when the search's
+    // drop-off differs from pickup. One query for the whole page,
+    // not one per car. (Aggregate rows are untyped, so the supplier
+    // ids are cast; the lean() rows are cast too — mongoose's
+    // inferred lean union exposes no properties.)
+    const supplierIds: mongoose.Types.ObjectId[] = [...new Set<mongoose.Types.ObjectId>(data[0].resultData.map((car) => car.supplier._id as mongoose.Types.ObjectId))]
+    const settingsRows = (await AgencyReturnSettings.find({ supplier: { $in: supplierIds } }).lean()) as unknown as { supplier: mongoose.Types.ObjectId; oneWayFee: number }[]
+    const oneWayFeeBySupplier = new Map(
+      settingsRows.map((settings): [string, number] => [settings.supplier.toString(), Number(settings.oneWayFee || 0)]),
+    )
+
     for (const car of data[0].resultData) {
       const { _id, fullName, avatar } = car.supplier
       car.supplier = { _id, fullName, avatar }
+      car.oneWayFee = oneWayFeeBySupplier.get(car.supplier._id?.toString()) || 0
       // GA-PAR-22: lists carry the trash scalars but never the history (§3).
       delete (car as Record<string, unknown>).trashHistory
       // Fleet statuses (scorecard #15): derived display status of the
@@ -2713,7 +2805,7 @@ export const getCars = async (req: Request, res: Response) => {
     res.json(data)
   } catch (err) {
     logger.error(`[car.getCars] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2729,13 +2821,23 @@ export const getCars = async (req: Request, res: Response) => {
 export const getBookingCars = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingCarsPayload } = req
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
     const agencyId = agencySupplierId(req)
-    const supplier = new mongoose.Types.ObjectId(req.user?.type !== bookcarsTypes.UserType.Admin && agencyId ? agencyId : body.supplier)
+    const supplierId = req.user?.type !== bookcarsTypes.UserType.Admin && agencyId ? agencyId : body?.supplier
+    if (!supplierId || !mongoose.Types.ObjectId.isValid(supplierId) || !body?.pickupLocation || !mongoose.Types.ObjectId.isValid(body.pickupLocation)) {
+      sendApiError(req, res, 400, 'INVALID_SUPPLIER_OR_PICKUP_LOCATION')
+      return
+    }
+    const supplier = new mongoose.Types.ObjectId(supplierId)
     const pickupLocation = new mongoose.Types.ObjectId(body.pickupLocation)
     const keyword = escapeStringRegexp(String(req.query.s || ''))
     const options = 'i'
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
 
     const cars = await Car.aggregate(
       [
@@ -2786,18 +2888,21 @@ export const getBookingCars = async (req: Request, res: Response) => {
     res.json(cars)
   } catch (err) {
     logger.error(`[car.getBookingCars] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
 /**
  * Get the live fleet summary for the homepage claims (UX-02 / UX-04).
  * Public, no auth: only aggregate counts, no per-car data. Same
- * visibility as the storefront search — bookable cars only (available,
- * in service, not trashed). fullyBooked is NOT filtered: a car out on
- * a booking is still part of the fleet. mileage -1 is unlimited
- * (helper.getMileage); minMileage is the smallest limited allowance,
- * null when every car is unlimited.
+ * visibility as the storefront search - bookable cars only (available,
+ * in service, not trashed, not fully-booked, not coming-soon).
+ * R13-CX-06: fullyBooked / comingSoon are excluded like
+ * getFrontendCars - a car out on a booking or not yet bookable is
+ * still part of the fleet, but it is not a bookable car for the
+ * "N cars" claim. mileage -1 is unlimited (helper.getMileage);
+ * minMileage is the smallest limited allowance, null when every car
+ * is unlimited.
  *
  * @export
  * @async
@@ -2811,6 +2916,11 @@ export const getFrontendFleetSummary = async (req: Request, res: Response) => {
       available: true,
       operationalStatus: { $in: [bookcarsTypes.CarOperationalStatus.InService, null] },
       deletedAt: null,
+      // R13-CX-06 - same bookability exclusions as getFrontendCars:
+      // a fully-booked or coming-soon car is not bookable, so it must
+      // not count toward the homepage "N cars" trust-strip claim.
+      fullyBooked: { $in: [false, null] },
+      comingSoon: { $in: [false, null] },
     }).select('mileage').lean()
 
     const totalCars = cars.length
@@ -2826,7 +2936,7 @@ export const getFrontendFleetSummary = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[car.getFrontendFleetSummary] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2842,18 +2952,33 @@ export const getFrontendFleetSummary = async (req: Request, res: Response) => {
 export const getFrontendCars = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
     // R10-C20 / C NEW-07 — validated BEFORE the mapping below: a
     // non-array suppliers (or an invalid pickupLocation) used to throw
     // inside the mapping and come back as a bare 400 'Internal Error: '.
     if (!Array.isArray(body.suppliers) || body.suppliers.length === 0
       || !body.suppliers.every((id) => mongoose.isValidObjectId(id))) {
-      res.status(400).send('Invalid suppliers filter')
+      sendApiError(req, res, 400, 'INVALID_SUPPLIERS_FILTER')
       return
     }
     if (!mongoose.isValidObjectId(body.pickupLocation)) {
-      res.status(400).send('Invalid pickup location')
+      sendApiError(req, res, 400, 'INVALID_PICKUP_LOCATION')
+      return
+    }
+    // R13-CX-07 — server-side sort: the client used to sort only the
+    // loaded page, which is wrong once the fleet exceeds one page.
+    // '' (or absent) keeps the historical default (dailyPrice asc).
+    // Anything else is a named 400, like the other filters above.
+    // (body.sort: the destructure below has not run yet, so the bare
+    // name would throw a TDZ ReferenceError on every call.)
+    if (body.sort !== undefined && body.sort !== '' && body.sort !== 'price-asc' && body.sort !== 'price-desc' && body.sort !== 'rating') {
+      sendApiError(req, res, 400, 'INVALID_SORT')
       return
     }
     const suppliers = body.suppliers!.map((id) => new mongoose.Types.ObjectId(id))
@@ -2869,6 +2994,7 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       multimedia,
       rating,
       seats,
+      sort,
       from,
       to,
       includeAlreadyBookedCars,
@@ -3247,8 +3373,17 @@ export const getFrontendCars = async (req: Request, res: Response) => {
           $replaceRoot: { newRoot: '$car' }, // Replace the root document with the unique car object
         },
         {
-          // Sort the cars before pagination
-          $sort: { dailyPrice: 1, _id: 1 },
+          // R13-CX-07 — sort the cars before pagination, by the
+          // requested sort key. price-asc/price-desc order by the
+          // per-day rate (the card's total price is derived from it);
+          // rating orders best-rated first, unrated cars last
+          // (MongoDB sorts null/missing last on a descending key).
+          // '' (or absent) keeps the historical dailyPrice-asc order.
+          $sort: sort === 'price-desc'
+            ? { dailyPrice: -1, _id: 1 }
+            : sort === 'rating'
+              ? { rating: -1, _id: 1 }
+              : { dailyPrice: 1, _id: 1 },
         },
         {
           $facet: {
@@ -3287,10 +3422,28 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       { collation: { locale: env.DEFAULT_LANGUAGE, strength: 2 } },
     )
 
+    // R13-CX-01 — the search card prices the one-way fee from the list
+    // row, so getFrontendCars attaches the agency's flat fee per car the
+    // same way getCar/getCars do (R10-C11). The CX-01 fix landed on
+    // getCars first, but the customer search calls THIS endpoint
+    // (/api/frontend-cars), so the card never saw the fee: checkout
+    // (getCar) showed it, the card did not — caught by the visual gate.
+    // One query for the whole page, not one per car. (Aggregate rows are
+    // untyped, so the supplier ids are cast — same shape as the getCars
+    // block above.)
+    const supplierIds: mongoose.Types.ObjectId[] = [...new Set<mongoose.Types.ObjectId>(data[0].resultData.map((car) => car.supplier._id as mongoose.Types.ObjectId))]
+    const settingsRows = (await AgencyReturnSettings.find({ supplier: { $in: supplierIds } }).lean()) as unknown as { supplier: mongoose.Types.ObjectId; oneWayFee: number }[]
+    const oneWayFeeBySupplier = new Map(
+      settingsRows.map((settings): [string, number] => [settings.supplier.toString(), Number(settings.oneWayFee || 0)]),
+    )
+    for (const car of data[0].resultData) {
+      car.oneWayFee = oneWayFeeBySupplier.get(car.supplier._id?.toString()) || 0
+    }
+
     res.json(data)
   } catch (err) {
     logger.error(`[car.getFrontendCars] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3355,7 +3508,7 @@ export const trashCar = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[car.trashCar] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3459,7 +3612,7 @@ export const restoreCar = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[car.restoreCar] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3481,8 +3634,13 @@ export const restoreCar = async (req: Request, res: Response) => {
  */
 export const getTrashedCars = async (req: Request, res: Response) => {
   try {
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
     const agencyId = agencySupplierId(req)
     const suppliers = req.user?.type !== bookcarsTypes.UserType.Admin && agencyId
       ? [new mongoose.Types.ObjectId(agencyId)]
@@ -3552,7 +3710,7 @@ export const getTrashedCars = async (req: Request, res: Response) => {
     res.json(data)
   } catch (err) {
     logger.error(`[car.getTrashedCars] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3609,6 +3767,6 @@ export const getCarTrashWarning = async (req: Request, res: Response) => {
     res.json(warning)
   } catch (err) {
     logger.error(`[car.getCarTrashWarning] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

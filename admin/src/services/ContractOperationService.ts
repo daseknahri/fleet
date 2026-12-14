@@ -15,10 +15,13 @@ export const decideCharge = (bookingId: string, chargeId: string, decision: book
 // (explicit opt-in per generation; absent = without stamp).
 export const createSnapshot = (bookingId: string, supplierId?: string, withStamp?: boolean) => axiosInstance.post(withSupplier(`${base}/${bookingId}/snapshots`, supplierId), withStamp === undefined ? null : { withStamp }, config()).then((res) => res.data as bookcarsTypes.ContractSnapshot)
 export const listSnapshots = (bookingId: string, supplierId?: string) => axiosInstance.get(withSupplier(`${base}/${bookingId}/snapshots`, supplierId), config()).then((res) => res.data as bookcarsTypes.ContractSnapshot[])
-export const complete = (bookingId: string, supplierId?: string, depositSettlement?: bookcarsTypes.DepositSettlement, closeWithBalanceReason?: string) => {
+export const complete = (bookingId: string, supplierId?: string, depositSettlement?: bookcarsTypes.DepositSettlement, closeWithBalanceReason?: string, depositDisposition?: { kind: string, reason: string }) => {
   // GH-06 — the close-with-balance reason rides in the same POST body
   // the backend's complete() already reads (closeWithBalanceReason,
   // 1–1000 chars when a balance remains). Sent only when non-empty.
+  // R13-LIFE-07 — the explicit deposit disposition rides the same way
+  // (returned-outside-system or waived, with a reason); only sent when
+  // the operator chose one — never a silent default.
   const body: Record<string, unknown> = {}
   if (depositSettlement) {
     body.depositSettlement = depositSettlement
@@ -26,18 +29,30 @@ export const complete = (bookingId: string, supplierId?: string, depositSettleme
   if (closeWithBalanceReason) {
     body.closeWithBalanceReason = closeWithBalanceReason
   }
+  if (depositDisposition) {
+    body.depositDisposition = depositDisposition
+  }
   return axiosInstance.post(withSupplier(`${base}/${bookingId}/complete`, supplierId), Object.keys(body).length > 0 ? body : null, config()).then((res) => res.data as { booking: bookcarsTypes.Booking; receivable: { approvedCharges: number; outstandingBalance: number; overdue: boolean } })
 }
 export const settlementPreview = (bookingId: string, supplierId?: string) => axiosInstance.get(withSupplier(`${base}/${bookingId}/settlement-preview`, supplierId), config()).then((res) => res.data as bookcarsTypes.SettlementPreview)
 
 const filePath = (bookingId: string, filename: string, supplierId?: string) => withSupplier(`${base}/${bookingId}/files/${encodeURIComponent(filename)}`, supplierId)
 
-export const uploadFile = (bookingId: string, file: File, kind: 'photo' | 'signature' = 'photo', supplierId?: string) => {
+export const uploadFile = (bookingId: string, file: File, kind: 'photo' | 'signature' = 'photo', supplierId?: string, inspectionType?: 'handover' | 'return') => {
   const data = new FormData()
   data.append('file', file)
   data.append('kind', kind)
-  return axiosInstance.post(withSupplier(`${base}/${bookingId}/files`, supplierId), data, { ...config(), headers: { 'Content-Type': 'multipart/form-data' } }).then((res) => res.data as { filename: string; kind: string })
+  // R16 P2-8 — signatures are bound to their inspection type server-side.
+  if (inspectionType) {
+    data.append('inspectionType', inspectionType)
+  }
+  return axiosInstance.post(withSupplier(`${base}/${bookingId}/files`, supplierId), data, { ...config(), headers: { 'Content-Type': 'multipart/form-data' } }).then((res) => res.data as { filename: string; kind: string; inspectionType?: string })
 }
+
+// R16 P2-8 — delete a still-unreferenced upload (orphan cleanup for a
+// replaced/abandoned pending signature or photo).
+export const deleteFile = (bookingId: string, filename: string, supplierId?: string) =>
+  axiosInstance.delete(filePath(bookingId, filename, supplierId), config()).then((res) => res.data)
 
 export const getFileUrl = (bookingId: string, filename: string, supplierId?: string) => `${axiosInstance.defaults.baseURL}${filePath(bookingId, filename, supplierId)}`
 

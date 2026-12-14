@@ -19,3 +19,13 @@ div.booking-lookup h1 {
   color: #232323;
   margin-top: 0;
 }
+
+/* R13-FE-11: the reference/email inputs must clear the 44px bar.
+   Dropping margin="dense" alone does not do it in MUI v7 - dense only
+   changes the FormControl spacing, the standard Input stays 32px tall
+   (4px + 23px line-height + 5px) - so this padding carries the bar:
+   10 + 23 + 11 = 44px. */
+div.booking-lookup .MuiInputBase-input {
+  padding-top: 10px;
+  padding-bottom: 11px;
+}

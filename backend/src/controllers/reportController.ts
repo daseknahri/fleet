@@ -233,7 +233,9 @@ import * as logger from '../utils/logger'
  * disagree on contractAmount/contracts by exactly the live holds.
  */
 
-export const METRIC_DICTIONARY_VERSION = '2026-12-02.3'
+// R18 (2026-12-13.1): postedNetTotal = net posted rent only, base
+// currency, non-Void/non-Cancelled bookings; deposits held separate.
+export const METRIC_DICTIONARY_VERSION = '2026-12-13.1'
 
 const round = (n: number) => Number(n.toFixed(2))
 const date = (value: unknown, fallback: Date) => {

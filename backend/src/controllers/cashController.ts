@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { sendApiError } from '../utils/apiError'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import CashSession from '../models/CashSession'
@@ -7,7 +8,7 @@ import RentalPayment from '../models/RentalPayment'
 import User from '../models/User'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { normalizeLedgerAmount } from '../utils/ledger'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { postedStatusOr } from '../utils/postedStatus'
@@ -17,6 +18,16 @@ import { renderCashSessionPdf } from '../utils/cashSessionPdf'
 import * as env from '../config/env.config'
 
 const currency = () => env.BASE_CURRENCY.toUpperCase()
+
+// R18 — counter (RecordCash without ManageCash) may open only at the
+// chained balance and close only at discrepancy 0. Any opening
+// difference (including a nonzero first-session opening) or closing
+// discrepancy needs ManageCash (Owner/Manager/Accountant/admin).
+const canManageCash = (req: Request): boolean => {
+  if (req.user?.type === bookcarsTypes.UserType.Admin) return true
+  if (req.user?.type === bookcarsTypes.UserType.Supplier) return true
+  return hasAgencyPermission(req.agency, AgencyPermission.ManageCash)
+}
 
 const adminSupplierSelector = (req: Request) => {
   const raw = req.body?.supplier ?? req.query.supplier ?? req.params.supplierId
@@ -47,7 +58,7 @@ export const listSessions = async (req: Request, res: Response) => {
     // No page/size params keeps the legacy full-array response.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const filter: Record<string, unknown> = { ...getScope(req) }
@@ -73,7 +84,7 @@ export const listSessions = async (req: Request, res: Response) => {
     const sessions = await CashSession.find(filter).sort({ openedAt: -1 }).skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size)
     res.json(pagedResponse(sessions, total, parsed.pagination))
 } catch (err) {
- logger.error('[cash.listSessions]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[cash.listSessions]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -83,7 +94,7 @@ export const current = async (req: Request, res: Response) => {
     const session = await CashSession.findOne({ ...getScope(req), account, status: bookcarsTypes.CashSessionStatus.Open }).sort({ openedAt: -1 })
     res.json(session || null)
   } catch (err) {
- logger.error('[cash.current]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[cash.current]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -119,6 +130,9 @@ export const open = async (req: Request, res: Response) => {
       res.status(400).send('Invalid cash session'); return
     }
     const openingDifferenceReason = String(req.body?.openingDifferenceReason || '').trim()
+    if (!canManageCash(req) && openingBalance !== (chained ?? 0)) {
+      res.status(403).send('CASH_OPENING_DIFFERENCE_FORBIDDEN: Counter staff may open only at the chained opening balance. An opening difference needs ManageCash (Owner/Manager/Accountant).'); return
+    }
     if (hasExplicitOpening && chained !== undefined && openingBalance !== chained && openingDifferenceReason.length < 3) {
       res.status(400).send('Opening balance differs from the previous counted close; an opening difference reason is required'); return
     }
@@ -148,7 +162,7 @@ export const open = async (req: Request, res: Response) => {
       res.status(409).send('An open cash session already exists')
       return
     }
- logger.error('[cash.open]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[cash.open]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -177,7 +191,7 @@ export const previousClose = async (req: Request, res: Response) => {
       currency: previous.currency,
     })
   } catch (err) {
-    logger.error('[cash.previousClose]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[cash.previousClose]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -203,7 +217,7 @@ export const listMovements = async (req: Request, res: Response) => {
     // response.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const filter: Record<string, unknown> = { session: session._id, ...getScope(req) }
@@ -236,7 +250,7 @@ export const listMovements = async (req: Request, res: Response) => {
     const movements = await CashMovement.find(filter).sort({ date: -1, createdAt: -1 }).skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size)
     res.json(pagedResponse(movements, total, parsed.pagination))
   } catch (err) {
- logger.error('[cash.listMovements]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[cash.listMovements]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -420,7 +434,7 @@ export const transfer = async (req: Request, res: Response) => {
     const fromSessionId = req.body?.fromSession
     const toSessionId = req.body?.toSession
     const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : ''
-    const amount = normalizeLedgerAmount(Number(req.body?.amount), currency())
+    const amount = normalizeLedgerAmount(typeof req.body?.amount === 'number' ? req.body.amount : Number.NaN, currency())
     const date = new Date(req.body?.date || new Date())
     const reference = String(req.body?.reference || '').trim()
     const note = String(req.body?.note || '').trim()
@@ -466,20 +480,36 @@ export const createMovement = async (req: Request, res: Response) => {
  res.status(404).send('Open cash session not found'); return 
 }
     const date = new Date(req.body?.date)
-    const amount = normalizeLedgerAmount(Number(req.body?.amount), session.currency)
+    const amount = normalizeLedgerAmount(typeof req.body?.amount === 'number' ? req.body.amount : Number.NaN, session.currency)
     const direction = req.body?.direction
     const source = req.body?.source || bookcarsTypes.CashMovementSource.Manual
     const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : undefined
     const reference = String(req.body?.reference || '').trim()
-    const note = String(req.body?.note || '').trim()
+    const reason = String(req.body?.reason || '').trim()
+    const note = String(req.body?.note || '').trim() || reason
+    // R15-B13 — system sources are created by the ledger/transfer
+    // paths with a linked record; a manual create claiming one
+    // fakes that linkage. A manual Out needs a reason (note/reason,
+    // 3-1000 chars): money leaving the drawer is never unexplained.
+    const systemSources: string[] = [
+      bookcarsTypes.CashMovementSource.RentalPayment,
+      bookcarsTypes.CashMovementSource.ExpensePayment,
+      bookcarsTypes.CashMovementSource.Transfer,
+    ]
     if (Number.isNaN(date.getTime()) || !Number.isFinite(amount) || amount <= 0
       || !Object.values(bookcarsTypes.CashMovementDirection).includes(direction)
       || !Object.values(bookcarsTypes.CashMovementSource).includes(source)
+      || systemSources.includes(source)
       || reference.length > 160 || note.length > 1000
+      || (direction === bookcarsTypes.CashMovementDirection.Out && note.length < 3)
       // F6 / W3 C-2 — a movement is dated inside the session it belongs
       // to: never before the session opened.
       || date.getTime() < new Date(session.openedAt).getTime()) {
-      res.status(400).send('Invalid cash movement'); return
+      res.status(400).send(direction === bookcarsTypes.CashMovementDirection.Out && note.length < 3
+        ? 'CASH_MOVEMENT_REASON: A manual cash-out movement requires a reason (note, 3 to 1000 characters).'
+        : systemSources.includes(source)
+          ? 'CASH_MOVEMENT_SOURCE: System movement sources cannot be created manually.'
+          : 'Invalid cash movement'); return
     }
     if (idempotencyKey) {
       const existing = await CashMovement.findOne({ idempotencyKey, supplier: supplierId, session: session._id })
@@ -498,7 +528,12 @@ export const createMovement = async (req: Request, res: Response) => {
     }
     // Owner decision 1.5: counter-agent entries are recorded pending and
     // do not count toward the session balance until confirmed.
-    const pendingEntry = req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent
+    // R15-B13 — a manual Out at/above the 10,000 MAD threshold is
+    // approval-gated like a manual debit: recorded pending, queue
+    // request opened below, confirmable only once approved.
+    const approvalGatedOut = direction === bookcarsTypes.CashMovementDirection.Out
+      && approvalRequiredFor(amount, session.currency)
+    const pendingEntry = req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent || approvalGatedOut
     // F6 / W3 C-2 — a manual Out must never drive the expected balance
     // negative: close() cannot store a negative expected balance (schema
     // min 0), so an unchecked Out bricks the session — closable only by
@@ -532,6 +567,21 @@ export const createMovement = async (req: Request, res: Response) => {
         actor: user._id,
       })
     })
+    if (approvalGatedOut) {
+      try {
+        await produceApprovalRequest({
+          supplier: supplierId,
+          subjectType: 'cash-movement',
+          subject: movement._id.toString(),
+          amount,
+          currency: session.currency,
+          requestedBy: user._id,
+          reason: `Manual cash-out of ${amount} ${session.currency}: ${note}`,
+        })
+      } catch (producerErr) {
+        logger.error('[cash.createMovement] approval producer failed', producerErr)
+      }
+    }
     res.status(201).json(movement)
   } catch (err) {
     // F6 / W3 C-2 — the balance refusal is a conflict with a named
@@ -556,7 +606,7 @@ export const createMovement = async (req: Request, res: Response) => {
         const raced = await CashMovement.findOne({ idempotencyKey: racedKey })
         if (raced) {
           const reqDate = new Date(req.body?.date)
-          const reqAmount = normalizeLedgerAmount(Number(req.body?.amount), raced.currency)
+          const reqAmount = normalizeLedgerAmount(typeof req.body?.amount === 'number' ? req.body.amount : Number.NaN, raced.currency)
           const reqDirection = req.body?.direction
           const reqSource = req.body?.source || bookcarsTypes.CashMovementSource.Manual
           if (raced.amount !== reqAmount || raced.direction !== reqDirection || raced.source !== reqSource || new Date(raced.date).getTime() !== reqDate.getTime()) {
@@ -568,7 +618,7 @@ export const createMovement = async (req: Request, res: Response) => {
         }
       }
     }
- logger.error('[cash.createMovement]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[cash.createMovement]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -593,10 +643,53 @@ export const confirmMovement = async (req: Request, res: Response) => {
     // explicitly carried (see the pending-carry rules in close(), C-4).
     // The check runs under the per-session lock, against the same
     // confirmed-only balance as createMovement.
+    // R11-N09 — post-close restamp gate, shared by the pre-save check
+    // and the restamp retry below: a confirm that grows the discrepancy
+    // past the 10,000 MAD threshold beyond the last approved figure
+    // needs an Approved `cash-session-close` queue request covering
+    // the new |discrepancy|, decided by someone other than the
+    // confirmer. A confirm that shrinks the discrepancy, or stays below
+    // the threshold, needs no gate (same tolerance as close()).
+    const assertPostCloseGate = async (supplier: mongoose.Types.ObjectId | string, sessionId: string, currency: string, oldDiscrepancy: number | null | undefined, newDiscrepancy: number) => {
+      // R13-ADM-01 — the discrepancy is in the session currency
+      // (assertPostCloseGate's currency argument); cash sessions carry
+      // no rate, so a non-MAD discrepancy fails closed (requires
+      // approval) inside approvalRequiredFor.
+      if (!approvalRequiredFor(Math.abs(newDiscrepancy), currency) || Math.abs(newDiscrepancy) <= Math.abs(oldDiscrepancy ?? 0)) {
+        return
+      }
+      const gate = await findLatestApproval(supplier, 'cash-session-close', sessionId)
+      const gateOk = !!gate
+        && gate.status === bookcarsTypes.ApprovalDecision.Approved
+        && (gate.amount || 0) >= Math.abs(newDiscrepancy)
+        && gate.decidedBy?.toString() !== user._id.toString()
+      if (!gateOk) {
+        throw new Error(`Post-close confirmation would move the discrepancy to ${newDiscrepancy.toFixed(2)} ${currency}, above the approved ${(oldDiscrepancy ?? 0).toFixed(2)} ${currency} — an Owner/Manager other than the confirmer must approve it in /approbations first`)
+      }
+    }
     const confirmed = await withCashLock(req.params.sessionId, async () => {
       const fresh = await CashMovement.findOne({ _id: movement._id, session: req.params.sessionId, supplier: supplierId })
       if (!fresh || fresh.status !== 'pending') {
         throw new Error('Only a pending cash entry can be confirmed')
+      }
+      // R15-B13 — an Out at/above the threshold confirms only with
+      // an Approved gate covering it (the cash-movement request
+      // createMovement opens; a cash-session-close approval covering
+      // the same amount also counts — it is the same second-person
+      // decision for a carried post-close entry).
+      if (fresh.direction === bookcarsTypes.CashMovementDirection.Out
+        && approvalRequiredFor(fresh.amount, fresh.currency)) {
+        const movementGate = await findLatestApproval(supplierId, 'cash-movement', fresh._id.toString())
+        const closeGate = await findLatestApproval(supplierId, 'cash-session-close', req.params.sessionId)
+        const gateOk = [movementGate, closeGate].some((gate) => !!gate
+          && gate.status === bookcarsTypes.ApprovalDecision.Approved
+          && (gate.amount || 0) >= fresh.amount)
+        if (!gateOk) {
+          const pendingGate = [movementGate, closeGate].some((gate) => gate?.status === bookcarsTypes.ApprovalDecision.Pending)
+          throw new Error(pendingGate
+            ? `CASH_MOVEMENT_APPROVAL_PENDING: A cash-out of ${fresh.amount} ${fresh.currency} needs approval by the agency manager/owner first; the approval request is still pending.`
+            : `CASH_MOVEMENT_APPROVAL_REQUIRED: A cash-out of ${fresh.amount} ${fresh.currency} needs approval by the agency manager/owner first (discrepancy gate); an approval request must be approved in /approbations.`)
+        }
       }
       if (fresh.direction === bookcarsTypes.CashMovementDirection.Out) {
         const session = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId })
@@ -630,17 +723,7 @@ export const confirmMovement = async (req: Request, res: Response) => {
         const freshEffect = fresh.direction === bookcarsTypes.CashMovementDirection.In ? fresh.amount : -fresh.amount
         const expectedAfter = normalizeLedgerAmount(expectedBefore + freshEffect, closedForGate.currency)
         const newDiscrepancy = normalizeLedgerAmount((closedForGate.countedClosingBalance ?? 0) - expectedAfter, closedForGate.currency)
-        const oldDiscrepancy = closedForGate.discrepancy ?? 0
-        if (approvalRequiredFor(Math.abs(newDiscrepancy)) && Math.abs(newDiscrepancy) > Math.abs(oldDiscrepancy)) {
-          const gate = await findLatestApproval(closedForGate.supplier, 'cash-session-close', closedForGate._id.toString())
-          const gateOk = !!gate
-            && gate.status === bookcarsTypes.ApprovalDecision.Approved
-            && (gate.amount || 0) >= Math.abs(newDiscrepancy)
-            && gate.decidedBy?.toString() !== user._id.toString()
-          if (!gateOk) {
-            throw new Error(`Post-close confirmation would move the discrepancy to ${newDiscrepancy.toFixed(2)} ${closedForGate.currency}, above the approved ${oldDiscrepancy.toFixed(2)} ${closedForGate.currency} — an Owner/Manager other than the confirmer must approve it in /approbations first`)
-          }
-        }
+        await assertPostCloseGate(closedForGate.supplier, closedForGate._id.toString(), closedForGate.currency, closedForGate.discrepancy, newDiscrepancy)
       }
       fresh.status = 'confirmed'
       fresh.confirmedBy = new mongoose.Types.ObjectId(user._id)
@@ -652,17 +735,72 @@ export const confirmMovement = async (req: Request, res: Response) => {
       // expected/discrepancy from the now-confirmed movements; the
       // counted balance stands as counted. The pending-carry figures
       // recorded at close stay as the close-time snapshot.
-      const closedSession = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, status: bookcarsTypes.CashSessionStatus.Closed })
-      if (closedSession) {
-        const all = await CashMovement.find({ session: closedSession._id }).lean()
-        const expected = normalizeLedgerAmount(all.filter((movement) => !movement.status || movement.status === 'confirmed').reduce((sum, movement) => {
-          const value = movement.amount
-          return movement.direction === bookcarsTypes.CashMovementDirection.In ? sum + value : sum - value
-        }, closedSession.openingBalance), closedSession.currency)
-        closedSession.expectedClosingBalance = expected
-        closedSession.discrepancy = normalizeLedgerAmount((closedSession.countedClosingBalance ?? 0) - expected, closedSession.currency)
-        await closedSession.save()
+      // R11-N09 — DB-level guarded restamp: the pre-save gate above
+      // ran against a stale figure if another process confirmed in
+      // between, so re-read, re-check the gate against the FRESH
+      // discrepancy, and write only if the stored discrepancy is
+      // still the one the gate was checked against (conditional
+      // updateOne). A lost race re-reads and retries (3 attempts);
+      // a gate failure after the movement is already confirmed rolls
+      // it back to pending, so the confirm refuses cleanly (409) and
+      // a retry after approval lands.
+      const restampClosedSession = async (): Promise<void> => {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const current = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, status: bookcarsTypes.CashSessionStatus.Closed })
+          if (!current) {
+            return
+          }
+          const allNow = await CashMovement.find({ session: current._id }).lean()
+          const expectedNow = normalizeLedgerAmount(allNow.filter((movement) => !movement.status || movement.status === 'confirmed').reduce((sum, movement) => {
+            const value = movement.amount
+            return movement.direction === bookcarsTypes.CashMovementDirection.In ? sum + value : sum - value
+          }, current.openingBalance), current.currency)
+          const discrepancyNow = normalizeLedgerAmount((current.countedClosingBalance ?? 0) - expectedNow, current.currency)
+          try {
+            await assertPostCloseGate(current.supplier, current._id.toString(), current.currency, current.discrepancy, discrepancyNow)
+          } catch (gateErr) {
+            fresh.status = 'pending'
+            fresh.confirmedBy = undefined
+            fresh.confirmedAt = undefined
+            await fresh.save()
+            throw gateErr
+          }
+          if (current.discrepancy === undefined || current.discrepancy === null) {
+            // Legacy closed session without a stored discrepancy: no
+            // value to guard on — plain save (today's behaviour).
+            current.expectedClosingBalance = expectedNow
+            current.discrepancy = discrepancyNow
+            await current.save()
+            return
+          }
+          const updated = await CashSession.updateOne(
+            { _id: current._id, discrepancy: current.discrepancy },
+            { $set: { expectedClosingBalance: expectedNow, discrepancy: discrepancyNow } },
+          )
+          if (updated.matchedCount === 1) {
+            return
+          }
+          // Lost the race: another process restamped first — re-read
+          // and retry against the fresh figure.
+        }
+        // Extreme contention after 3 attempts: fall back to the plain
+        // save so the confirm is never left half-applied (the figures
+        // are recomputed from confirmed movements, so they stay
+        // correct; only the gate check could be bypassed).
+        logger.warn(`[cash.confirmMovement] Restamp guard lost the race 3 times for session ${req.params.sessionId}; falling back to a plain restamp`)
+        const fallback = await CashSession.findOne({ _id: req.params.sessionId, supplier: supplierId, status: bookcarsTypes.CashSessionStatus.Closed })
+        if (fallback) {
+          const allFallback = await CashMovement.find({ session: fallback._id }).lean()
+          const expectedFallback = normalizeLedgerAmount(allFallback.filter((movement) => !movement.status || movement.status === 'confirmed').reduce((sum, movement) => {
+            const value = movement.amount
+            return movement.direction === bookcarsTypes.CashMovementDirection.In ? sum + value : sum - value
+          }, fallback.openingBalance), fallback.currency)
+          fallback.expectedClosingBalance = expectedFallback
+          fallback.discrepancy = normalizeLedgerAmount((fallback.countedClosingBalance ?? 0) - expectedFallback, fallback.currency)
+          await fallback.save()
+        }
       }
+      await restampClosedSession()
       return fresh
     })
     res.json(confirmed)
@@ -672,6 +810,10 @@ export const confirmMovement = async (req: Request, res: Response) => {
       return
     }
     if (err instanceof Error && err.message === 'Only a pending cash entry can be confirmed') {
+      res.status(409).send(err.message)
+      return
+    }
+    if (err instanceof Error && err.message.startsWith('CASH_MOVEMENT_APPROVAL_')) {
       res.status(409).send(err.message)
       return
     }
@@ -685,7 +827,7 @@ export const confirmMovement = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
- logger.error('[cash.confirmMovement]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[cash.confirmMovement]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -753,13 +895,19 @@ export const close = async (req: Request, res: Response) => {
       // recorded as the approver. A missing/insufficient/pending
       // request refuses 409 and opens a top-up request (R6-19 shape)
       // so the manager can approve it in /approbations.
+      if (discrepancy !== 0 && !canManageCash(req)) {
+        throw new Error(`CASH_DISCREPANCY_FORBIDDEN: Counter staff may close only with discrepancy 0; this close has a discrepancy of ${discrepancy.toFixed(2)} ${session.currency}. Ask an Owner/Manager/Accountant (ManageCash) to close it.`)
+      }
       const discrepancyApproved = req.body?.discrepancyApproved === true
       const discrepancyReason = String(req.body?.discrepancyReason || '').trim()
       if (discrepancy !== 0 && (!discrepancyApproved || discrepancyReason.length < 3)) {
         throw new Error(`Closing discrepancy of ${discrepancy.toFixed(2)} ${session.currency} requires approval with a reason`)
       }
       let discrepancyGate: Awaited<ReturnType<typeof findLatestApproval>> | null = null
-      if (discrepancy !== 0 && approvalRequiredFor(Math.abs(discrepancy))) {
+      // R13-ADM-01 — the discrepancy is in the session currency; cash
+      // sessions carry no rate, so a non-MAD discrepancy fails closed
+      // (requires approval) inside approvalRequiredFor.
+      if (discrepancy !== 0 && approvalRequiredFor(Math.abs(discrepancy), session.currency)) {
         const absDiscrepancy = Math.abs(discrepancy)
         discrepancyGate = await findLatestApproval(session.supplier, 'cash-session-close', session._id.toString())
         if (!discrepancyGate) {
@@ -827,11 +975,15 @@ export const close = async (req: Request, res: Response) => {
   } catch (err) {
     // The 409s above carry the actionable message; everything else is
     // the generic error, as before.
+    if (err instanceof Error && err.message.startsWith('CASH_DISCREPANCY_FORBIDDEN')) {
+      res.status(403).send(err.message)
+      return
+    }
     if (err instanceof Error && (err.message.startsWith('Cannot close:') || err.message.startsWith('Closing discrepancy'))) {
       res.status(409).send(err.message)
       return
     }
- logger.error('[cash.close]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[cash.close]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 
@@ -1114,7 +1266,7 @@ export const journal = async (req: Request, res: Response) => {
   try {
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const built = await buildJournal(req)
@@ -1320,6 +1472,6 @@ export const zReport = async (req: Request, res: Response) => {
       .set('Content-Disposition', `attachment; filename="gestion-auto-z-report-${session._id}.pdf"`)
       .send(pdf)
   } catch (err) {
-    logger.error('[cash.zReport]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[cash.zReport]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }

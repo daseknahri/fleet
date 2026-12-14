@@ -1,6 +1,7 @@
 import 'dotenv/config'
 import fs from 'node:fs'
 import asyncFs from 'node:fs/promises'
+import crypto from 'node:crypto'
 import path from 'node:path'
 import url from 'node:url'
 import * as bookcarsTypes from ':bookcars-types'
@@ -64,8 +65,23 @@ try {
   // create admin user if it doesn't exist
   const adminUser = await User.findOne({ email: env.ADMIN_EMAIL })
 
-  if (!adminUser) {
-    const password = 'B00kC4r5'
+  // Wave D (B13) — setup runs every boot: if BC_ADMIN_EMAIL changed,
+  // seeding a second admin would leave the old one active forever
+  // (two platform admins, one forgotten). When any admin already
+  // exists under a different email, refuse to seed another and say
+  // so loudly; rotating the admin email is a deliberate manual act
+  // (update the existing admin's email, or delete it first).
+  const existingAdmin = adminUser ? null : await User.findOne({ type: bookcarsTypes.UserType.Admin })
+
+  if (!adminUser && existingAdmin) {
+    logger.warn('Admin user already exists under a different email - not seeding a second admin. Update the existing admin email manually if BC_ADMIN_EMAIL was changed on purpose.')
+  } else if (!adminUser) {
+    // R13-INF-02 — the seeded admin gets a random one-time password,
+    // never a public default. It is printed to stdout once here (see
+    // NEW-P2-06 below) and the account is flagged mustChangePassword,
+    // so sign-in refuses it until the password has been changed
+    // (userController.signin).
+    const password = crypto.randomBytes(16).toString('hex')
     const passwordHash = await authHelper.hashPassword(password)
 
     const newAdmin = new User({
@@ -77,8 +93,17 @@ try {
       active: true,
       verified: true,
     })
+    newAdmin.set('mustChangePassword', true)
     await newAdmin.save()
-    logger.info('Admin user created successfully')
+    // NEW-P2-06 — the one-time password goes to STDOUT ONLY, never
+    // through logger.info: the logger also writes logs/all.log, which
+    // is rotated but never purged and is now included in the backup
+    // store. Stdout reaches only the process output (terminal /
+    // container log stream) and no persisted file. The account cannot
+    // sign in until the password is changed (mustChangePassword), so
+    // the value is useless after first use.
+    process.stdout.write(`Admin user created successfully - one-time password: ${password} (change it at first sign-in)\n`)
+    logger.info('Admin user created successfully (one-time password printed to stdout only)')
   } else {
     logger.info('Admin user already exists')
   }

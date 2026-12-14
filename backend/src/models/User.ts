@@ -14,10 +14,8 @@ const userSchema = new Schema<env.User>(
     email: {
       type: String,
       lowercase: true,
-      unique: true,
       required: [true, "can't be blank"],
       validate: [validator.isEmail, 'is not valid'],
-      index: true,
       trim: true,
     },
     phone: {
@@ -62,7 +60,7 @@ const userSchema = new Schema<env.User>(
     // is locked out retroactively (decision F-SEC-7, GA-P10-DECISIONS-01).
     signupOrigin: {
       type: String,
-      enum: ['self', 'admin'],
+      enum: ['self', 'admin', 'guest'],
       default: 'admin',
     },
     // Server-side session revocation (H-007): bumped whenever the password
@@ -72,9 +70,40 @@ const userSchema = new Schema<env.User>(
       type: Number,
       default: 0,
     },
+    // R13-INF-02 — forced password change on first login. Set for the
+    // seeded admin (setup.ts); signin refuses the account while it is
+    // set and changePassword, activate, or changePasswordForced clears
+    // it. Legacy rows read as false.
+    mustChangePassword: {
+      type: Boolean,
+      default: false,
+    },
+    // R13-SEC-03 — per-account sign-in throttling: consecutive failed
+    // password attempts, and the lockout deadline once the threshold is
+    // reached (5 failures / 15 min). Stored in Mongo, not Redis, so the
+    // counter holds even when the IP limiter fails open. Legacy rows
+    // read as 0 / unset (never locked).
+    failedSignInAttempts: {
+      type: Number,
+      default: 0,
+    },
+    signInLockedUntil: {
+      type: Date,
+    },
     active: {
       type: Boolean,
       default: false,
+    },
+    // R15 gate repair — explicit deactivation instant. `active`
+    // defaults false, so legacy rows (customer/supplier/admin) can
+    // carry active:false without ever having been deactivated;
+    // rejecting on active alone would lock them out. Only an
+    // admin/owner deactivation stamps deactivatedAt (user update
+    // active toggle, membership suspend/remove), and only that
+    // stamp (plus active:false for Staff, as before) walls an
+    // account. Cleared on reactivation / activate.
+    deactivatedAt: {
+      type: Date,
     },
     language: {
       // ISO 639-1 (alpha-2 code)
@@ -127,6 +156,15 @@ const userSchema = new Schema<env.User>(
     payLater: {
       type: Boolean,
       default: true,
+    },
+    // WhatsApp payment flow: the agency number customers send bank
+    // transfer proof to. Empty/absent = feature hidden for this
+    // agency; never defaulted to an invented number.
+    whatsappNumber: {
+      type: String,
+      trim: true,
+      maxlength: 32,
+      default: '',
     },
     customerId: {
       type: String,
@@ -429,6 +467,19 @@ userSchema.index({ supplier: 1, deletedAt: 1 })
 userSchema.index({ type: 1, expireAt: 1, email: 1 })
 userSchema.index({ type: 1, expireAt: 1, fullName: 1, _id: 1 })
 userSchema.index({ type: 1, expireAt: 1, email: 1, _id: 1 })
+// R13-DATA-06: the email unique index is partial on live rows only
+// (deletedAt: null), so a trashed client's email is reusable -
+// re-registration no longer 409s on a trashed row, and the only
+// release is no longer purge (itself blocked while bookings exist).
+// Same shape as the Car plate index (Car.ts). The pre-fix global
+// unique index (same name, `email_1`) is dropped at boot by
+// prepareUserEmailIndex() in databaseHelper.ts BEFORE createIndexes()
+// runs - a schema-only edit would hit an IndexOptionsConflict on the
+// old index and change nothing.
+userSchema.index(
+  { email: 1 },
+  { unique: true, name: 'email_1', partialFilterExpression: { deletedAt: null } },
+)
 
 const User = model<env.User>('User', userSchema)
 

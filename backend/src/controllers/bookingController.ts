@@ -1,5 +1,5 @@
 import mongoose from 'mongoose'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto'
 import escapeStringRegexp from 'escape-string-regexp'
 import { Expo, ExpoPushMessage, ExpoPushTicket } from 'expo-server-sdk'
 import { Request, Response } from 'express'
@@ -18,6 +18,7 @@ import Car from '../models/Car'
 import Rating from '../models/Rating'
 import Location from '../models/Location'
 import { isValidLicenseCapabilityFilename } from '../utils/tempFileCapability'
+import { issueAccountToken } from '../utils/accountToken'
 import Notification from '../models/Notification'
 import NotificationCounter from '../models/NotificationCounter'
 import PushToken from '../models/PushToken'
@@ -27,10 +28,13 @@ import * as mailHelper from '../utils/mailHelper'
 import { deliverNotification } from '../utils/reminderNotify'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, overlaps, reservesCar, saveBookingWithAvailability, saveBookingsWithAvailability, validateBookingWindow, withCarLock } from '../utils/bookingReservationHelper'
 import { casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
+import BankDetails from '../models/BankDetails'
 import Invoice from '../models/Invoice'
 import ContractCharge from '../models/ContractCharge'
 import Quote from '../models/Quote'
@@ -39,17 +43,20 @@ import ContractInspection from '../models/ContractInspection'
 import * as bookingAmendmentController from './bookingAmendmentController'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
-import { getPurposeRemaining, postProviderPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, LedgerError } from '../utils/ledger'
-import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
+import { defaultPaymentDueBy, flagWhatsAppClaimsRefundOwed, getPendingWireRefundAmount, getPurposeRemaining, getRentDebitsSince, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
+import { clampDeposit } from '../utils/depositDefaults'
+import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
-import { getContractReceivable, isOverdue } from '../utils/contractReceivable'
+import { getContractReceivable, isOverdue, syncBookingPaidInFull } from '../utils/contractReceivable'
+import { recomputeInvoicePayment } from '../utils/invoicePayment'
 import { postedStatusOr } from '../utils/postedStatus'
+import { isWhatsAppClaimStale } from '../utils/whatsappClaim'
 import stripeAPI from '../payment/stripe'
 import { toMinorUnits } from '../utils/paymentAmount'
 import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededIntent } from '../utils/providerRefundState'
 import type { ChargeRefundState } from '../utils/providerRefundState'
-import { agencySupplierId, getAgencyContext, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, getAgencyContext, hasAgencyPermission, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { newSigningNonce, publicOnlineSignature } from '../utils/bookingSigning'
 import { ensureDraftInvoice, findActiveInvoice, refreshDraftInvoiceAfterAmendment, voidDraftInvoicesForBooking } from '../utils/invoiceCreation'
 import { expiredDocumentOf } from '../utils/maintenanceSchedule'
@@ -91,7 +98,7 @@ export const resolveOverlapExceptionGate = async (
     if (actor.type === bookcarsTypes.UserType.Supplier) {
       role = bookcarsTypes.AgencyRole.Owner
     } else {
-      const context = await getAgencyContext({ _id: actor._id, type: actor.type }, supplierId)
+      const context = await getAgencyContext({ _id: String(actor._id), type: actor.type }, supplierId)
       role = context?.role
     }
   }
@@ -115,7 +122,7 @@ export const resolveOverlapExceptionGate = async (
  * null when the driver is bookable. A missing driver is not a refusal
  * here — the caller answers its own not-found 400.
  */
-const clientBookableRefusal = (driver: {
+export const clientBookableRefusal = (driver: {
   clientStatus?: bookcarsTypes.ClientStatus | string | null,
   blacklisted?: boolean | null,
   deletedAt?: Date | string | null,
@@ -131,6 +138,30 @@ const clientBookableRefusal = (driver: {
   }
   return null
 }
+
+
+/**
+ * R18 — DecideRefunds (Owner/Manager/platform admin) gates every refund
+ * outcome that keeps money beyond the D2 policy, completes a manual
+ * refund, or forfeits a paid no-show deposit. Counter agents keep the
+ * full-per-policy ('full') cancel path only.
+ */
+export const canDecideRefunds = async (
+  req: Request,
+  actor: { _id: string | { toString(): string }, type?: bookcarsTypes.UserType } | null | undefined,
+  supplierId: string,
+): Promise<boolean> => {
+  if (!actor) return false
+  if (actor.type === bookcarsTypes.UserType.Admin) return true
+  if (req.agency?.supplierId === supplierId) {
+    return hasAgencyPermission(req.agency, AgencyPermission.DecideRefunds)
+  }
+  if (actor.type === bookcarsTypes.UserType.Supplier) return String(actor._id) === supplierId
+  const context = await getAgencyContext({ _id: String(actor._id), type: actor.type }, supplierId)
+  return hasAgencyPermission(context, AgencyPermission.DecideRefunds)
+}
+
+const DECIDE_REFUNDS_FORBIDDEN = 'DECIDE_REFUNDS_FORBIDDEN: Only an agency Owner or Manager may decide a refund that keeps money beyond policy, complete a manual refund, or forfeit a paid no-show deposit. Use the full-per-policy refund, or ask an Owner/Manager.'
 
 /**
  * Create a Booking.
@@ -165,8 +196,7 @@ export const create = async (req: Request, res: Response) => {
       || !mongoose.isValidObjectId(driverId)
       || !mongoose.isValidObjectId(pickupLocationId)
       || !mongoose.isValidObjectId(dropOffLocationId)
-      || !Number.isFinite(Number(bookingInput.price))
-      || Number(bookingInput.price) < 0
+      || (bookingInput.price !== undefined && bookingInput.price !== null && (!Number.isFinite(Number(bookingInput.price)) || Number(bookingInput.price) < 0))
       || (bookingInput.additionalDriver && !body.additionalDriver)
       || !Object.values(bookcarsTypes.BookingStatus).includes(bookingInput.status)) {
       res.status(400).send('Invalid booking or agency scope')
@@ -188,7 +218,7 @@ export const create = async (req: Request, res: Response) => {
     }
 
     // GA-PAR-22: a trashed car cannot be selected for a new booking.
-    const vehicle = await Car.findOne({ _id: carId, supplier: supplierId, deletedAt: null }).select('_id locations operationalStatus').lean()
+    const vehicle = await Car.findOne({ _id: carId, supplier: supplierId, deletedAt: null }).lean()
     const locationIds = (vehicle?.locations || []).map((locationId: mongoose.Types.ObjectId | string) => locationId.toString())
     if (!vehicle || !locationIds.includes(pickupLocationId) || !locationIds.includes(dropOffLocationId)) {
       res.status(400).send('Vehicle and locations must belong to the booking agency')
@@ -207,8 +237,11 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
-    const driver = await User.findOne({ _id: driverId, type: bookcarsTypes.UserType.User }).select('_id clientStatus blacklisted deletedAt')
-    if (!driver) {
+    const driver = await User.findOne({ _id: driverId, type: bookcarsTypes.UserType.User }).select('_id supplier clientStatus blacklisted deletedAt')
+    // R15 (P2-2) — driver agency scope: the agency's own client or
+    // a platform customer (supplier null, the reminder rule), never
+    // another agency's client.
+    if (!driver || (driver.supplier && driver.supplier.toString() !== supplierId)) {
       res.status(400).send('Booking customer not found')
       return
     }
@@ -267,6 +300,65 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
+
+    // R18 — staff create is server-repriced exactly like checkout: car
+    // pricing + options + one-way fee. A lower total is only possible as
+    // an explicit discountAmount with a reason; an arbitrary caller
+    // price (including 0) is never stored.
+    const supplierForPricing = await User.findById(supplierId).select('priceChangeRate').lean()
+    const serverBasePrice = bookcarsHelper.calculateTotalPrice(
+      vehicle as unknown as bookcarsTypes.Car,
+      fromDate,
+      toDate,
+      supplierForPricing?.priceChangeRate || 0,
+      {
+        cancellation: bookingInput.cancellation,
+        amendments: bookingInput.amendments,
+        theftProtection: bookingInput.theftProtection,
+        collisionDamageWaiver: bookingInput.collisionDamageWaiver,
+        fullInsurance: bookingInput.fullInsurance,
+        additionalDriver: bookingInput.additionalDriver,
+      },
+    )
+    const createReturnSettings = await AgencyReturnSettings.findOne({ supplier: supplierId }).select('oneWayFee').lean()
+    const createOneWayFee = pickupLocationId !== dropOffLocationId ? Number(createReturnSettings?.oneWayFee || 0) : 0
+    const serverPrice = Number((Number(serverBasePrice || 0) + createOneWayFee).toFixed(2))
+    const discountAmountRaw = (body as { discountAmount?: unknown }).discountAmount
+    const discountReasonRaw = (body as { discountReason?: unknown }).discountReason
+    const discountAmount = discountAmountRaw === undefined || discountAmountRaw === null ? 0 : Number(discountAmountRaw)
+    if (!Number.isFinite(discountAmount) || discountAmount < 0 || discountAmount > serverPrice) {
+      res.status(400).send('DISCOUNT_AMOUNT: A discount must be a number between 0 and the server-computed price.')
+      return
+    }
+    if (discountAmount > 0 && (typeof discountReasonRaw !== 'string' || discountReasonRaw.trim().length < 3 || discountReasonRaw.trim().length > 1000)) {
+      res.status(400).send('DISCOUNT_REASON: A staff discount requires an explicit discount amount and a reason of 3 to 1000 characters.')
+      return
+    }
+    const staffPrice = Number((serverPrice - discountAmount).toFixed(2))
+    // Caller-supplied price is ignored entirely: the stored price is the
+    // server total minus an explicit discount (amount + reason above).
+    // Charging less without those fields is impossible, and a stale
+    // client-side total can never silently become the contract price.
+    if (discountAmount > 0 && approvalRequiredFor(discountAmount, 'MAD')) {
+      const gate = await findLatestApproval(supplierId, 'booking', carId)
+      if (!gate || gate.status !== bookcarsTypes.ApprovalDecision.Approved || (gate.amount || 0) < discountAmount) {
+        // No booking exists yet to anchor an approval subject to; the
+        // threshold rule is retained by refusing until an Owner/Manager
+        // creates the booking at full price and discounts via update
+        // (where the approval queue anchors on the booking), or an
+        // approved discount for this car covers it.
+        if (!(await canDecideRefunds(req, { _id: String(sessionUser._id), type: sessionUser.type }, supplierId))) {
+          res.status(409).send(`DISCOUNT_APPROVAL_REQUIRED: A discount of ${discountAmount} MAD needs Owner/Manager approval first.`)
+          return
+        }
+      }
+    }
+    // R18 — link a platform customer to the booking agency on first use.
+    if (!driver.supplier) {
+      await User.updateOne({ _id: driver._id, supplier: { $exists: false } }, { $set: { supplier: supplierId } })
+      await User.updateOne({ _id: driver._id, supplier: null }, { $set: { supplier: supplierId } })
+    }
+
     // GA-PAR-07: resolve the apporteur snapshot BEFORE persisting. The
     // agent must belong to this agency (a foreign agent id is refused
     // here, never silently accepted); the payload may carry a per-contract
@@ -278,7 +370,7 @@ export const create = async (req: Request, res: Response) => {
       const resolvedAgent = await resolveBookingAgentSnapshot(
         supplierId,
         bookingInput.agent as { agent?: unknown, mode?: unknown, value?: unknown },
-        Number(bookingInput.price),
+        staffPrice,
         helper.daysOrZero(fromDate, toDate),
       )
       if (!resolvedAgent.ok) {
@@ -290,13 +382,33 @@ export const create = async (req: Request, res: Response) => {
 
     let additionalDriverId: string | undefined
     if (bookingInput.additionalDriver && body.additionalDriver) {
-      const additionalDriver = new AdditionalDriver(body.additionalDriver)
+      // R15 — additional-driver allowlist (no caller-chosen _id).
+      const { fullName, email, phone, birthDate } = body.additionalDriver as {
+        fullName?: string, email?: string, phone?: string, birthDate?: Date | string
+      }
+      const additionalDriver = new AdditionalDriver({ fullName, email, phone, birthDate })
       await additionalDriver.save()
       additionalDriverId = additionalDriver._id.toString()
     }
 
+    // R15 (auth P1-2) — booking-create allowlist. The old
+    // `...bookingInput` spread let staff forge _id, reference,
+    // lifecycle, onlineSignature, cancellationRecord,
+    // depositSettlement, closeWithBalance, signingNonce, trash,
+    // payBalancePaymentIntentId, dispute state and every other
+    // server-owned field. Only the staff-create fields below are
+    // caller-set; the rest default or are stamped by their flows.
     const booking = new Booking({
-      ...bookingInput,
+      status: bookingInput.status,
+      price: staffPrice,
+      originalPrice: serverPrice,
+      oneWayFee: createOneWayFee,
+      cancellation: !!bookingInput.cancellation,
+      amendments: !!bookingInput.amendments,
+      theftProtection: !!bookingInput.theftProtection,
+      collisionDamageWaiver: !!bookingInput.collisionDamageWaiver,
+      fullInsurance: !!bookingInput.fullInsurance,
+      additionalDriver: !!bookingInput.additionalDriver,
       supplier: supplierId,
       car: carId,
       driver: driver._id,
@@ -388,8 +500,8 @@ export const create = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
-    logger.error(`[booking.create] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.create] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -659,6 +771,14 @@ export const finalizePaidCheckoutBooking = async (
     // approvals-queue producer half stays GATED (#41, GAPS.md §5).
     if (!booking.lifecycle || booking.lifecycle === bookcarsTypes.ContractLifecycle.Draft) {
       booking.lifecycle = bookcarsTypes.ContractLifecycle.Confirmed
+      // NEW-P2-02 (LIFE-08) — the common online case: a Deposit-mode
+      // checkout pays the deposit, leaves the rent owed, and confirms
+      // here. Without a deadline the booking never gets the 48h
+      // escalation or the past-due flag. Stamp the default (7 days
+      // before pickup / immediate inside 7 days) when none is set.
+      if (!booking.paymentDueBy) {
+        booking.paymentDueBy = defaultPaymentDueBy(booking.from)
+      }
     }
     booking.status = snapshot.mode === bookcarsTypes.CheckoutPaymentMode.Deposit
       ? bookcarsTypes.BookingStatus.Deposit
@@ -1118,7 +1238,53 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
         return
       }
     }
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R13-DATA-03 — retrieve the stored pay-balance intent and reuse it
+ * when it is still open for the same balance (same amount/currency,
+ * same booking in its metadata, client_secret present). Shared by the
+ * first-read path and the lost-race path in createPayBalanceIntent,
+ * so the reuse logic exists once.
+ *
+ * NEW-P1-02 — three outcomes, because "not reusable" and "could not
+ * tell" must not be confused: 'reused' (open for this balance),
+ * 'stale' (Stripe positively returned an intent that can never be
+ * reused — succeeded / cancelled / wrong amount, currency or
+ * booking, or no client_secret — so the atomic claim may overwrite
+ * exactly this id), 'unknown' (no stored id, or the retrieve failed
+ * — the stored id must NOT be overwritten, the claim keeps its
+ * null-only filter and the caller 503s for a retry).
+ */
+type StoredPayBalanceIntentResult =
+  | { kind: 'reused', clientSecret: string, paymentIntentId: string }
+  | { kind: 'stale' }
+  | { kind: 'unknown' }
+
+const reuseStoredPayBalanceIntent = async (
+  payBalancePaymentIntentId: string | undefined | null,
+  bookingId: mongoose.Types.ObjectId | string,
+  paymentCurrency: string,
+  expectedMinor: number,
+): Promise<StoredPayBalanceIntentResult> => {
+  if (!payBalancePaymentIntentId) {
+    return { kind: 'unknown' }
+  }
+  try {
+    const existing = await stripeAPI.paymentIntents.retrieve(payBalancePaymentIntentId)
+    const reusable = ['requires_payment_method', 'requires_confirmation', 'requires_action', 'processing'].includes(existing.status)
+      && existing.currency.toUpperCase() === paymentCurrency
+      && existing.amount === expectedMinor
+      && existing.metadata?.bookingId === bookingId.toString()
+    if (reusable && existing.client_secret) {
+      return { kind: 'reused', clientSecret: existing.client_secret, paymentIntentId: existing.id }
+    }
+    return { kind: 'stale' }
+  } catch (err) {
+    logger.error('[booking.createPayBalanceIntent] Could not retrieve stored pay-balance intent, opening a new one', err)
+    return { kind: 'unknown' }
   }
 }
 
@@ -1144,6 +1310,10 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const createPayBalanceIntent = async (req: Request, res: Response) => {
+  if (!env.STRIPE_ENABLED) {
+    res.status(503).send('Stripe is not configured')
+    return
+  }
   try {
     const { id } = req.params
     if (!mongoose.isValidObjectId(id)) {
@@ -1198,26 +1368,26 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
     // returned as-is (its client_secret still completes the same
     // payment); a succeeded / cancelled / mismatched one is not
     // reused — a fresh intent is opened below.
-    if (booking.payBalancePaymentIntentId) {
-      try {
-        const existing = await stripeAPI.paymentIntents.retrieve(booking.payBalancePaymentIntentId)
-        const reusable = ['requires_payment_method', 'requires_confirmation', 'requires_action', 'processing'].includes(existing.status)
-          && existing.currency.toUpperCase() === paymentCurrency
-          && existing.amount === expectedMinor
-          && existing.metadata?.bookingId === booking._id.toString()
-        if (reusable && existing.client_secret) {
-          res.json({
-            clientSecret: existing.client_secret,
-            paymentIntentId: existing.id,
-            amount: amountInPaymentCurrency,
-            currency: paymentCurrency,
-          })
-          return
-        }
-      } catch (err) {
-        logger.error('[booking.createPayBalanceIntent] Could not retrieve stored pay-balance intent, opening a new one', err)
-      }
+    const stored = await reuseStoredPayBalanceIntent(booking.payBalancePaymentIntentId, booking._id, paymentCurrency, expectedMinor)
+    if (stored.kind === 'reused') {
+      res.json({
+        clientSecret: stored.clientSecret,
+        paymentIntentId: stored.paymentIntentId,
+        amount: amountInPaymentCurrency,
+        currency: paymentCurrency,
+      })
+      return
     }
+    // NEW-P1-02 — a stored intent Stripe positively says is stale
+    // is the exact id the claim below may overwrite (see the claim
+    // filter). 'unknown' keeps the old null-only claim: the stored
+    // id may still be live, so it is never blindly replaced.
+    const staleStoredIntentId = stored.kind === 'stale' ? booking.payBalancePaymentIntentId : null
+    // R13-DATA-03 — the customer id is resolved below and stored on
+    // the booking together with the intent id by the atomic claim;
+    // remember the pre-existing value so the claim only writes it
+    // when it actually changed.
+    const customerIdBefore = booking.customerId
     const driver = await User.findById(booking.driver)
     if (!driver) {
       res.status(404).send('Driver not found')
@@ -1242,8 +1412,67 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
       metadata: { bookingId: booking._id.toString(), kind: 'pay-balance' },
       automatic_payment_methods: { enabled: true, allow_redirects: 'never' },
     })
-    booking.payBalancePaymentIntentId = intent.id
-    await booking.save()
+    // R13-DATA-03 — claim the field atomically instead of
+    // booking.save(): two concurrent creates both see no stored
+    // intent and both open one; the last write used to win and the
+    // first intent stayed open and payable. The conditional update
+    // lets exactly one caller store its intent; the loser re-reads
+    // and reuses the winner's intent (same helper as the first-read
+    // path) and never returns its own. withBookingLock alone is
+    // process-local and does not close the cross-process race. No
+    // unique index on the field (a unique index on a nullable String
+    // would need a partial filter and a migration — out of scope for
+    // this P2).
+    const claimSet: Record<string, unknown> = { payBalancePaymentIntentId: intent.id }
+    if (booking.customerId && booking.customerId !== customerIdBefore) {
+      claimSet.customerId = booking.customerId
+    }
+    // NEW-P1-02 — the claim also matches the provably-stale stored
+    // id (equality on that one id, never a blanket overwrite): the
+    // old claim failed forever once the field was non-null, so a
+    // stale intent dead-ended every retry at 503. The race guard
+    // still holds — two concurrent creates both name the same stale
+    // id, the first claim replaces it, the second no longer matches
+    // and falls into the loser path, which reuses the winner.
+    const claimOr: Record<string, unknown>[] = [
+      { payBalancePaymentIntentId: null },
+      { payBalancePaymentIntentId: { $exists: false } },
+    ]
+    if (staleStoredIntentId) {
+      claimOr.push({ payBalancePaymentIntentId: staleStoredIntentId })
+    }
+    const claimed = await Booking.findOneAndUpdate(
+      { _id: booking._id, $or: claimOr },
+      { $set: claimSet },
+      { new: true },
+    )
+    if (!claimed) {
+      // Lost the race: another caller stored its intent first. Re-read
+      // and reuse the winner's intent (same helper as the first-read
+      // path); never return the loser's intent.
+      const fresh = await Booking.findById(booking._id).select('payBalancePaymentIntentId').lean()
+      const winnerReused = fresh?.payBalancePaymentIntentId
+        ? await reuseStoredPayBalanceIntent(fresh.payBalancePaymentIntentId, booking._id, paymentCurrency, expectedMinor)
+        : null
+      if (winnerReused?.kind === 'reused') {
+        res.json({
+          clientSecret: winnerReused.clientSecret,
+          paymentIntentId: winnerReused.paymentIntentId,
+          amount: amountInPaymentCurrency,
+          currency: paymentCurrency,
+        })
+        return
+      }
+      // Winner's intent unretrievable (Stripe error): the loser's
+      // intent must not be returned (it would be a second payable
+      // intent), so refuse 503 and let the client retry — the retry
+      // re-enters through the first-read reuse path and returns the
+      // winner's intent. (Deviation from the spec's "fall through to
+      // the existing create path once", which would return the loser's
+      // intent and break the one-intent invariant; see the wave record.)
+      res.status(503).send('Pay-balance intent could not be confirmed; please retry')
+      return
+    }
     res.json({
       clientSecret: intent.client_secret,
       paymentIntentId: intent.id,
@@ -1252,8 +1481,332 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[booking.createPayBalanceIntent] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
+}
+
+/**
+ * R15-B1/B6 — the shared pay-balance settlement: verify a succeeded
+ * pay-balance intent against the booking and post it, or refund it
+ * when it cannot post (expired hold, unlinked intent, balance
+ * already settled elsewhere, Void/Cancelled booking, amount
+ * mismatch, unpostable charge remainder, ledger refusal). Shared by
+ * confirmPayBalance (browser confirm) and reconcilePayBalanceIntent
+ * (Stripe webhook / sweeper, via checkoutReconciliation) so the two
+ * paths can never diverge: before this, the webhook treated a
+ * pay-balance intent as a checkout intent and refunded it as a
+ * snapshot mismatch, and the browser confirm kept the money when
+ * the balance had been settled at the counter meanwhile.
+ * The caller owns driver authorisation and the already-posted
+ * replay check.
+ */
+export interface PayBalanceSettleResult {
+  kind: 'posted' | 'held' | 'refunded' | 'refund-failed' | 'not-paid'
+  httpStatus: number
+  message: string
+  payments?: unknown[]
+  statusRefresh?: Awaited<ReturnType<typeof refreshBookingPaymentStatus>>
+}
+
+const settlePayBalanceIntent = async (
+  booking: env.Booking,
+  paymentIntentId: string,
+): Promise<PayBalanceSettleResult> => {
+  const refundSucceeded = async (key?: string): Promise<'refunded' | 'not-paid' | 'failed'> =>
+    refundSucceededIntent(stripeAPI, paymentIntentId, key)
+  // R15-B6 — a Void/Cancelled booking cannot take a balance payment
+  // (createPayBalanceIntent refuses to open one); a succeeded intent
+  // against it is refunded, never kept.
+  if ([bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled].includes(booking.status)) {
+    const intent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (intent.status === 'succeeded') {
+      const refund = await refundSucceeded(`refund-${paymentIntentId}-pay-balance-mismatch`)
+      if (refund === 'refunded') {
+        return { kind: 'refunded', httpStatus: 409, message: 'Booking is not awaiting payment; the payment was refunded. Support review is required.' }
+      }
+      if (refund === 'failed') {
+        return { kind: 'refund-failed', httpStatus: 500, message: 'Booking is not awaiting payment. Payment refund requires support review.' }
+      }
+    }
+    return { kind: 'not-paid', httpStatus: 409, message: 'Booking is not awaiting payment' }
+  }
+  if (booking.expireAt && new Date(booking.expireAt) <= new Date()) {
+    const expiredIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (expiredIntent.status === 'succeeded') {
+      const expiredRefund = await refundSucceeded(`expired-pay-balance-${expiredIntent.id}`)
+      if (expiredRefund === 'refunded') {
+        return { kind: 'refunded', httpStatus: 410, message: 'Booking hold expired; the payment was refunded' }
+      }
+      if (expiredRefund === 'failed') {
+        return { kind: 'refund-failed', httpStatus: 500, message: 'Booking hold expired. Payment refund requires support review.' }
+      }
+      return { kind: 'not-paid', httpStatus: 410, message: 'Booking hold expired; the payment can no longer be taken online' }
+    }
+    return { kind: 'not-paid', httpStatus: 410, message: 'Booking hold expired; the payment can no longer be taken online' }
+  }
+  const snapshot = booking.financialSnapshot
+  const hasRealSnapshot = !!snapshot && typeof snapshot.rentalTotal === 'number'
+  if (!hasRealSnapshot || booking.payBalancePaymentIntentId !== paymentIntentId) {
+    // Unlinked intent: a succeeded one took money that is not this
+    // booking's pay-balance intent — refund it before the 409
+    // (confirmPaymentIntent discipline).
+    try {
+      const unlinkedIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+      if (unlinkedIntent.status === 'succeeded') {
+        const unlinkedRefund = await refundSucceeded(`refund-${unlinkedIntent.id}-pay-balance-mismatch`)
+        if (unlinkedRefund === 'refunded') {
+          return { kind: 'refunded', httpStatus: 409, message: 'Payment intent is not linked to this booking; the payment was refunded. Support review is required.' }
+        }
+        if (unlinkedRefund === 'failed') {
+          logger.error('[booking.settlePayBalanceIntent] Failed to refund unlinked payment intent', new Error(`refund result: ${unlinkedRefund}`))
+          return { kind: 'refund-failed', httpStatus: 500, message: 'Payment intent is not linked to this booking. Payment refund requires support review.' }
+        }
+      }
+    } catch (err) {
+      logger.error(`[booking.settlePayBalanceIntent] Could not retrieve unlinked payment intent ${paymentIntentId}`, err)
+    }
+    return { kind: 'not-paid', httpStatus: 409, message: 'Payment intent is not linked to this booking' }
+  }
+  const receivable = await getContractReceivable(booking)
+  if (receivable.outstandingBalance <= 0) {
+    // R15-B6 — the balance was settled elsewhere (counter cash)
+    // while the intent was open: a succeeded intent is refunded
+    // before answering, never kept with no ledger leg.
+    const settledIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (settledIntent.status === 'succeeded'
+      && settledIntent.metadata.bookingId === booking._id.toString()
+      && settledIntent.metadata.kind === 'pay-balance') {
+      const settledRefund = await refundSucceeded(`refund-${settledIntent.id}-pay-balance-mismatch`)
+      if (settledRefund === 'refunded') {
+        return { kind: 'refunded', httpStatus: 409, message: 'No outstanding balance on this booking; the payment was refunded. Support review is required.' }
+      }
+      if (settledRefund === 'failed') {
+        return { kind: 'refund-failed', httpStatus: 500, message: 'No outstanding balance on this booking. Payment refund requires support review.' }
+      }
+    }
+    return { kind: 'not-paid', httpStatus: 409, message: 'No outstanding balance on this booking' }
+  }
+  const paymentCurrency = (snapshot.paymentCurrency || snapshot.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+  const fxRate = snapshot.fxRate && snapshot.fxRate > 0
+    ? snapshot.fxRate
+    : (snapshot.amountDueNow > 0 ? snapshot.amountDueNowInPaymentCurrency / snapshot.amountDueNow : 1)
+  const amountInPaymentCurrency = Number((receivable.outstandingBalance * fxRate).toFixed(2))
+  const paymentIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+  if (paymentIntent.status !== 'succeeded'
+    || paymentIntent.metadata.bookingId !== booking._id.toString()
+    || paymentIntent.metadata.kind !== 'pay-balance'
+    || paymentIntent.currency.toUpperCase() !== paymentCurrency
+    || paymentIntent.amount_received !== toMinorUnits(amountInPaymentCurrency, paymentCurrency)) {
+    // A succeeded intent that disagrees with the booking is
+    // refunded, never kept (confirmPaymentIntent discipline).
+    if (paymentIntent.status === 'succeeded') {
+      const mismatchRefund = await refundSucceeded(`refund-${paymentIntent.id}-pay-balance-mismatch`)
+      if (mismatchRefund === 'refunded') {
+        logger.error(`[booking.settlePayBalanceIntent] Payment verification failed for booking ${booking._id}: expected ${amountInPaymentCurrency} ${paymentCurrency}, got ${paymentIntent.amount_received} ${paymentIntent.currency}; payment refunded`)
+        return { kind: 'refunded', httpStatus: 409, message: 'Payment verification failed; the payment was refunded. Support review is required.' }
+      }
+      logger.error('[booking.settlePayBalanceIntent] Failed to refund payment after verification mismatch')
+      return { kind: 'refund-failed', httpStatus: 500, message: 'Payment verification failed. Payment refund requires support review.' }
+    }
+    return { kind: 'not-paid', httpStatus: 400, message: 'Payment verification failed' }
+  }
+  // The refund-state gate, shared with the checkout confirm path: a
+  // dashboard refund while the intent was open must never post into
+  // a paid booking.
+  let refundState: ChargeRefundState
+  try {
+    refundState = await getChargeRefundState(stripeAPI, paymentIntent)
+  } catch (err) {
+    logger.error('[booking.settlePayBalanceIntent] Failed to read charge refund state', err)
+    return { kind: 'refund-failed', httpStatus: 503, message: 'Payment provider unavailable; support review is required' }
+  }
+  if (refundState === 'full') {
+    return { kind: 'not-paid', httpStatus: 409, message: 'Payment was already refunded; the balance was not paid. Support review is required.' }
+  }
+  if (refundState === 'partial') {
+    const remainder = await refundSucceeded()
+    if (remainder === 'refunded') {
+      return { kind: 'refunded', httpStatus: 409, message: 'Payment was partially refunded; the remaining balance was refunded. Support review is required.' }
+    }
+    if (remainder === 'failed') {
+      return { kind: 'refund-failed', httpStatus: 500, message: 'Payment was partially refunded. Payment refund requires support review.' }
+    }
+    return { kind: 'not-paid', httpStatus: 409, message: 'Payment was partially refunded; the remaining balance refund requires support review.' }
+  }
+  // Post the money: the rent leg first (capped by the remaining
+  // rent allowance); a remainder is an approved charge the customer
+  // is settling, posted as Charge when the Charge cap allows it. A
+  // remainder that fits neither cap cannot be posted honestly —
+  // refund the intent instead of keeping money the ledger cannot
+  // record.
+  const baseCurrency = receivable.currency.toUpperCase()
+  const rentRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Rent)).remaining
+  const rentLeg = Math.min(receivable.outstandingBalance, rentRemaining)
+  const chargeLeg = Number((receivable.outstandingBalance - rentLeg).toFixed(2))
+  if (chargeLeg > 0) {
+    const chargeRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge)).remaining
+    if (chargeLeg > chargeRemaining) {
+      const unpostable = await refundSucceeded()
+      if (unpostable === 'refunded') {
+        return { kind: 'refunded', httpStatus: 409, message: 'Balance includes charges that must be settled at the counter; the payment was refunded. Support review is required.' }
+      }
+      return { kind: 'refund-failed', httpStatus: 500, message: 'Balance includes charges that must be settled at the counter. Payment refund requires support review.' }
+    }
+  }
+  // Settled legs mirror the checkout finalisation split: a lone leg
+  // takes the FULL provider total, so no cent is lost to rounding;
+  // two legs split it with the remainder on Charge.
+  const settledRentAmount = rentLeg > 0
+    ? (chargeLeg > 0 ? Number((rentLeg * fxRate).toFixed(2)) : amountInPaymentCurrency)
+    : 0
+  const settledChargeAmount = chargeLeg > 0
+    ? Number((amountInPaymentCurrency - settledRentAmount).toFixed(2))
+    : 0
+  const posted: unknown[] = []
+  try {
+    if (rentLeg > 0) {
+      posted.push(await postProviderPayment({
+        bookingId: booking._id.toString(),
+        date: new Date(),
+        amount: rentLeg,
+        currency: baseCurrency,
+        provider: 'stripe',
+        providerReference: paymentIntent.id,
+        actorId: booking.driver?.toString(),
+        note: 'Online balance payment',
+        idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-rent`,
+        purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+        settledAmount: settledRentAmount,
+        settledCurrency: paymentCurrency,
+        fxRate,
+        fxSource: snapshot.fxSource,
+        fxAt: snapshot.fxAt,
+      }))
+    }
+    if (chargeLeg > 0) {
+      posted.push(await postProviderPayment({
+        bookingId: booking._id.toString(),
+        date: new Date(),
+        amount: chargeLeg,
+        currency: baseCurrency,
+        provider: 'stripe',
+        providerReference: paymentIntent.id,
+        actorId: booking.driver?.toString(),
+        note: 'Online balance payment (approved charge)',
+        idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-charge`,
+        purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+        settledAmount: settledChargeAmount,
+        settledCurrency: paymentCurrency,
+        fxRate,
+        fxSource: snapshot.fxSource,
+        fxAt: snapshot.fxAt,
+      }))
+    }
+  } catch (postErr) {
+    // The provider took the money but the ledger refused it: refund
+    // first, then answer (never a bare 400 with the money kept).
+    logger.error('[booking.settlePayBalanceIntent] Ledger refused the online balance payment', postErr)
+    const postRefund = await refundSucceeded()
+    if (postRefund === 'refunded') {
+      // R16 P1-2 — compensate any leg that DID post before the
+      // failure (rent leg first, Charge leg second): the customer
+      // was refunded in full, so a surviving Posted leg would read
+      // Paid on money the agency no longer holds. Mirror the
+      // checkout rollback (delete by idempotency key), and unlink
+      // the legs from any invoice the posting joined so paidAmount
+      // follows. Only after a successful refund: if the refund
+      // failed the money is still held and the leg stays truthful.
+      // Best-effort — a cleanup failure logs for support review,
+      // it never masks the refund answer.
+      try {
+        const legKeys = [`stripe-pay-balance-${paymentIntent.id}-rent`, `stripe-pay-balance-${paymentIntent.id}-charge`]
+        const legs = await RentalPayment.find({ idempotencyKey: { $in: legKeys } }).select('_id').lean()
+        if (legs.length > 0) {
+          const legIds = legs.map((leg) => leg._id)
+          const linkedInvoices = await Invoice.find({ payments: { $in: legIds } }).select('_id').lean()
+          await Invoice.updateMany({ payments: { $in: legIds } }, { $pull: { payments: { $in: legIds } } })
+          const deleted = await RentalPayment.deleteMany({ _id: { $in: legIds } })
+          for (const invoice of linkedInvoices) {
+            await recomputeInvoicePayment(invoice._id)
+          }
+          await syncBookingPaidInFull(booking._id.toString())
+          logger.info(`[booking.settlePayBalanceIntent] Refund compensation deleted ${deleted.deletedCount} posted leg(s) for booking ${booking._id}`)
+        }
+      } catch (cleanupErr) {
+        logger.error(`[booking.settlePayBalanceIntent] Refund compensation cleanup failed for booking ${booking._id}; posted legs may survive a full refund — support review required`, cleanupErr)
+      }
+      return { kind: 'refunded', httpStatus: 409, message: 'Payment could not be recorded; the payment was refunded. Support review is required.' }
+    }
+    return { kind: 'refund-failed', httpStatus: 500, message: 'Payment could not be recorded. Payment refund requires support review.' }
+  }
+  // The stored intent is spent: clear it now that its money is
+  // posted, so a later balance opens a fresh intent instead of
+  // tripping over this succeeded one. Guarded to this intent id and
+  // best-effort: a clear failure must not fail a confirm whose
+  // money is already posted (the already-posted replay check still
+  // answers for a retry).
+  try {
+    await Booking.updateOne(
+      { _id: booking._id, payBalancePaymentIntentId: paymentIntent.id },
+      { $set: { payBalancePaymentIntentId: null } },
+    )
+  } catch (clearErr) {
+    logger.error('[booking.settlePayBalanceIntent] Failed to clear spent pay-balance intent', clearErr)
+  }
+  // The booking status follows the ledger (Pending -> Paid with the
+  // hold window cleared, Deposit -> PaidInFull). A conflict here
+  // flags the posted payment for reversal — the money movement is
+  // real and stays on the ledger, the booking stays unconfirmed.
+  const statusRefresh = await refreshBookingPaymentStatus(booking._id)
+  if (statusRefresh.conflict) {
+    return { kind: 'held', httpStatus: 409, message: 'Booking could not be confirmed; the posted payment is flagged for reversal.', payments: posted, statusRefresh }
+  }
+  return { kind: 'posted', httpStatus: 200, message: 'Balance payment posted', payments: posted, statusRefresh }
+}
+
+/**
+ * R15-B1 — server-side pay-balance reconciliation for the Stripe
+ * webhook / sweeper (checkoutReconciliation): the same settlement
+ * the browser confirm runs, without a browser. An already-posted
+ * intent is a replay (already-posted), never a second posting.
+ */
+export const reconcilePayBalanceIntent = async (
+  bookingId: string,
+  paymentIntentId: string,
+): Promise<PayBalanceSettleResult | { kind: 'already-posted', httpStatus: 200, message: string, payments: unknown[], statusRefresh: Awaited<ReturnType<typeof refreshBookingPaymentStatus>> }> => {
+  const booking = await Booking.findById(bookingId)
+  if (!booking) {
+    const orphanIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (orphanIntent.status === 'succeeded' && orphanIntent.metadata.bookingId === bookingId) {
+      const orphanRefund = await refundSucceededIntent(stripeAPI, orphanIntent.id, `orphan-pay-balance-${orphanIntent.id}`)
+      if (orphanRefund === 'refunded') {
+        return { kind: 'refunded', httpStatus: 410, message: 'Booking expired; the payment was refunded' }
+      }
+      return { kind: 'refund-failed', httpStatus: 500, message: 'Booking expired. Payment refund requires support review.' }
+    }
+    return { kind: 'not-paid', httpStatus: 404, message: 'Booking not found' }
+  }
+  const alreadyPosted = await RentalPayment.findOne({
+    booking: booking._id,
+    providerReference: paymentIntentId,
+    status: bookcarsTypes.RentalPaymentStatus.Posted,
+  }).lean()
+  if (alreadyPosted) {
+    const statusRefresh = await refreshBookingPaymentStatus(booking._id)
+    return { kind: 'already-posted', httpStatus: 200, message: 'Balance payment already posted', payments: [alreadyPosted], statusRefresh }
+  }
+  if (booking.deletedAt) {
+    const intent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
+    if (intent.status === 'succeeded' && intent.metadata.bookingId === bookingId) {
+      const refund = await refundSucceededIntent(stripeAPI, intent.id, `orphan-pay-balance-${intent.id}`)
+      if (refund === 'refunded') {
+        return { kind: 'refunded', httpStatus: 410, message: 'Booking expired; the payment was refunded' }
+      }
+      return { kind: 'refund-failed', httpStatus: 500, message: 'Booking expired. Payment refund requires support review.' }
+    }
+    return { kind: 'not-paid', httpStatus: 404, message: 'Booking not found' }
+  }
+  return settlePayBalanceIntent(booking, paymentIntentId)
 }
 
 /**
@@ -1322,208 +1875,20 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
       res.json({ payment: alreadyPosted, statusRefresh: refresh })
       return
     }
-    if (booking.expireAt && new Date(booking.expireAt) <= new Date()) {
-      const expiredIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
-      if (expiredIntent.status === 'succeeded') {
-        verifiedPaymentIntentId = expiredIntent.id
-        await stripeAPI.refunds.create(
-          { payment_intent: expiredIntent.id },
-          { idempotencyKey: `expired-pay-balance-${expiredIntent.id}` },
-        )
-        res.status(410).send('Booking hold expired; the payment was refunded')
-        return
-      }
-      res.status(410).send('Booking hold expired; the payment can no longer be taken online')
+    // R15-B1/B6 — verify + post (or refund) through the shared
+    // settlement the webhook reconciliation also runs.
+    verifiedPaymentIntentId = paymentIntentId
+    const settled = await settlePayBalanceIntent(booking, paymentIntentId)
+    if (settled.kind === 'posted') {
+      res.json({ payments: settled.payments, statusRefresh: settled.statusRefresh })
       return
     }
-    const snapshot = booking.financialSnapshot
-    const hasRealSnapshot = !!snapshot && typeof snapshot.rentalTotal === 'number'
-    if (!hasRealSnapshot || booking.payBalancePaymentIntentId !== paymentIntentId) {
-      // Unlinked intent: a succeeded one took money that is not
-      // this booking’s pay-balance intent — refund it before
-      // the 409 (confirmPaymentIntent discipline).
-      try {
-        const unlinkedIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
-        if (unlinkedIntent.status === 'succeeded') {
-          try {
-            await stripeAPI.refunds.create(
-              { payment_intent: unlinkedIntent.id },
-              { idempotencyKey: `refund-${unlinkedIntent.id}-pay-balance-mismatch` },
-            )
-          } catch (refundError) {
-            logger.error('[booking.confirmPayBalance] Failed to refund unlinked payment intent', refundError)
-            res.status(500).send('Payment intent is not linked to this booking. Payment refund requires support review.')
-            return
-          }
-          res.status(409).send('Payment intent is not linked to this booking; the payment was refunded. Support review is required.')
-          return
-        }
-      } catch (err) {
-        logger.error(`[booking.confirmPayBalance] Could not retrieve unlinked payment intent ${paymentIntentId}`, err)
-      }
-      res.status(409).send('Payment intent is not linked to this booking')
+    if (settled.kind === 'held') {
+      res.status(409).json({ payments: settled.payments, statusRefresh: settled.statusRefresh, reversalRequired: true })
       return
     }
-    const receivable = await getContractReceivable(booking)
-    if (receivable.outstandingBalance <= 0) {
-      res.status(409).send('No outstanding balance on this booking')
-      return
-    }
-    const paymentCurrency = (snapshot.paymentCurrency || snapshot.baseCurrency || env.BASE_CURRENCY).toUpperCase()
-    const fxRate = snapshot.fxRate && snapshot.fxRate > 0
-      ? snapshot.fxRate
-      : (snapshot.amountDueNow > 0 ? snapshot.amountDueNowInPaymentCurrency / snapshot.amountDueNow : 1)
-    const amountInPaymentCurrency = Number((receivable.outstandingBalance * fxRate).toFixed(2))
-    const paymentIntent = await stripeAPI.paymentIntents.retrieve(paymentIntentId)
-    if (paymentIntent.status !== 'succeeded'
-      || paymentIntent.metadata.bookingId !== booking._id.toString()
-      || paymentIntent.metadata.kind !== 'pay-balance'
-      || paymentIntent.currency.toUpperCase() !== paymentCurrency
-      || paymentIntent.amount_received !== toMinorUnits(amountInPaymentCurrency, paymentCurrency)) {
-      // A succeeded intent that disagrees with the booking is
-      // refunded, never kept (confirmPaymentIntent discipline).
-      if (paymentIntent.status === 'succeeded') {
-        try {
-          await stripeAPI.refunds.create(
-            { payment_intent: paymentIntent.id },
-            { idempotencyKey: `refund-${paymentIntent.id}-pay-balance-mismatch` },
-          )
-          logger.error(`[booking.confirmPayBalance] Payment verification failed for booking ${booking._id}: expected ${amountInPaymentCurrency} ${paymentCurrency}, got ${paymentIntent.amount_received} ${paymentIntent.currency}; payment refunded`)
-          res.status(409).send('Payment verification failed; the payment was refunded. Support review is required.')
-          return
-        } catch (refundError) {
-          logger.error('[booking.confirmPayBalance] Failed to refund payment after verification mismatch', refundError)
-          res.status(500).send('Payment verification failed. Payment refund requires support review.')
-          return
-        }
-      }
-      res.status(400).send('Payment verification failed')
-      return
-    }
-    verifiedPaymentIntentId = paymentIntent.id
-    // R8-01 (D1) — the refund-state gate, shared with the checkout
-    // confirm path: a dashboard refund while the intent was open
-    // must never post into a paid booking.
-    let refundState: ChargeRefundState
-    try {
-      refundState = await getChargeRefundState(stripeAPI, paymentIntent)
-    } catch (err) {
-      logger.error('[booking.confirmPayBalance] Failed to read charge refund state', err)
-      res.status(503).send('Payment provider unavailable; support review is required')
-      return
-    }
-    if (refundState === 'full') {
-      res.status(409).send('Payment was already refunded; the balance was not paid. Support review is required.')
-      return
-    }
-    if (refundState === 'partial') {
-      const remainder = await refundSucceededIntent(stripeAPI, paymentIntent.id)
-      if (remainder === 'refunded') {
-        res.status(409).send('Payment was partially refunded; the remaining balance was refunded. Support review is required.')
-        return
-      }
-      if (remainder === 'failed') {
-        res.status(500).send('Payment was partially refunded. Payment refund requires support review.')
-        return
-      }
-      res.status(409).send('Payment was partially refunded; the remaining balance refund requires support review.')
-      return
-    }
-    // Post the money: the rent leg first (capped by the remaining
-    // rent allowance); a remainder is an approved charge the
-    // customer is settling, posted as Charge when the Charge cap
-    // allows it. A remainder that fits neither cap cannot be
-    // posted honestly — refund the intent instead of keeping money
-    // the ledger cannot record.
-    const baseCurrency = receivable.currency.toUpperCase()
-    const rentRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Rent)).remaining
-    const rentLeg = Math.min(receivable.outstandingBalance, rentRemaining)
-    const chargeLeg = Number((receivable.outstandingBalance - rentLeg).toFixed(2))
-    if (chargeLeg > 0) {
-      const chargeRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge)).remaining
-      if (chargeLeg > chargeRemaining) {
-        const unpostable = await refundSucceededIntent(stripeAPI, paymentIntent.id)
-        if (unpostable === 'refunded') {
-          res.status(409).send('Balance includes charges that must be settled at the counter; the payment was refunded. Support review is required.')
-          return
-        }
-        res.status(500).send('Balance includes charges that must be settled at the counter. Payment refund requires support review.')
-        return
-      }
-    }
-    // Settled legs mirror the checkout finalisation split (R6-25):
-    // a lone leg takes the FULL provider total, so no cent is lost
-    // to rounding; two legs split it with the remainder on Charge.
-    const settledRentAmount = rentLeg > 0
-      ? (chargeLeg > 0 ? Number((rentLeg * fxRate).toFixed(2)) : amountInPaymentCurrency)
-      : 0
-    const settledChargeAmount = chargeLeg > 0
-      ? Number((amountInPaymentCurrency - settledRentAmount).toFixed(2))
-      : 0
-    const posted: unknown[] = []
-    try {
-      if (rentLeg > 0) {
-        posted.push(await postProviderPayment({
-          bookingId: booking._id.toString(),
-          date: new Date(),
-          amount: rentLeg,
-          currency: baseCurrency,
-          provider: 'stripe',
-          providerReference: paymentIntent.id,
-          actorId: booking.driver?.toString(),
-          note: 'Online balance payment',
-          idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-rent`,
-          purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
-          settledAmount: settledRentAmount,
-          settledCurrency: paymentCurrency,
-          fxRate,
-          fxSource: snapshot.fxSource,
-          fxAt: snapshot.fxAt,
-        }))
-      }
-      if (chargeLeg > 0) {
-        posted.push(await postProviderPayment({
-          bookingId: booking._id.toString(),
-          date: new Date(),
-          amount: chargeLeg,
-          currency: baseCurrency,
-          provider: 'stripe',
-          providerReference: paymentIntent.id,
-          actorId: booking.driver?.toString(),
-          note: 'Online balance payment (approved charge)',
-          idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-charge`,
-          purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
-          settledAmount: settledChargeAmount,
-          settledCurrency: paymentCurrency,
-          fxRate,
-          fxSource: snapshot.fxSource,
-          fxAt: snapshot.fxAt,
-        }))
-      }
-    } catch (postErr) {
-      // The provider took the money but the ledger refused it:
-      // refund first, then answer (never a bare 400 with the
-      // money kept).
-      logger.error('[booking.confirmPayBalance] Ledger refused the online balance payment', postErr)
-      const postRefund = await refundSucceededIntent(stripeAPI, paymentIntent.id)
-      if (postRefund === 'refunded') {
-        res.status(409).send('Payment could not be recorded; the payment was refunded. Support review is required.')
-        return
-      }
-      res.status(500).send('Payment could not be recorded. Payment refund requires support review.')
-      return
-    }
-    // The booking status follows the ledger (Pending -> Paid with
-    // the hold window cleared, Deposit -> PaidInFull). A conflict
-    // here answers 409 with the posted payment flagged for
-    // reversal (R10-A02 (b) precedent) — the money movement is
-    // real and stays on the ledger, the booking stays unconfirmed.
-    const statusRefresh = await refreshBookingPaymentStatus(booking._id)
-    if (statusRefresh.conflict) {
-      res.status(409).json({ payments: posted, statusRefresh, reversalRequired: true })
-      return
-    }
-    res.json({ payments: posted, statusRefresh })
+    res.status(settled.httpStatus).send(settled.message)
+    return
   } catch (err) {
     if (err instanceof BookingConflictError) {
       if (verifiedPaymentIntentId) {
@@ -1557,12 +1922,18 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
           return
         }
         const failedIntent = await stripeAPI.paymentIntents.retrieve(verifiedPaymentIntentId)
-        if (failedIntent.status === 'succeeded') {
-          await stripeAPI.refunds.create(
-            { payment_intent: verifiedPaymentIntentId },
-            { idempotencyKey: `refund-${verifiedPaymentIntentId}-pay-balance-mismatch` },
-          )
-          res.status(409).send('Booking payment failed; the payment was refunded. Support review is required.')
+        if (failedIntent.status === 'succeeded' && failedIntent.metadata.bookingId === req.params.id) {
+          // R11-N03 — route through refundSucceededIntent: an
+          // already-refunded charge is 'refunded' (409, money already
+          // back), not a 500. The helper re-retrieves the intent, so
+          // a 'not-paid' here means it stopped being payable between
+          // the two reads — the 500 below still applies.
+          const failedRefund = await refundSucceededIntent(stripeAPI, verifiedPaymentIntentId, `refund-${verifiedPaymentIntentId}-pay-balance-mismatch`)
+          if (failedRefund === 'refunded') {
+            res.status(409).send('Booking payment failed; the payment was refunded. Support review is required.')
+            return
+          }
+          res.status(500).send('Booking payment failed. Payment refund requires support review.')
           return
         }
       } catch (refundError) {
@@ -1571,7 +1942,7 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
         return
       }
     }
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1619,6 +1990,19 @@ export const checkout = async (req: Request, res: Response) => {
     if (!['embedded', 'paymentSheet'].includes(paymentFlow)
       || (paymentFlow === 'paymentSheet' && paymentGateway !== bookcarsTypes.PaymentGateway.Stripe)) {
       res.status(400).send('Unsupported checkout payment flow')
+      return
+    }
+    // Provider-disabled mode: a paid checkout through a disabled
+    // gateway fails closed before any booking/guest row is created.
+    // Pay-later (cash / wire / WhatsApp-confirm) is unaffected.
+    if (paymentMode !== bookcarsTypes.CheckoutPaymentMode.PayLater
+      && paymentGateway === bookcarsTypes.PaymentGateway.Stripe && !env.STRIPE_ENABLED) {
+      res.status(503).send('Stripe is not configured')
+      return
+    }
+    if (paymentMode !== bookcarsTypes.CheckoutPaymentMode.PayLater
+      && paymentGateway === bookcarsTypes.PaymentGateway.PayPal && !env.PAYPAL_ENABLED) {
+      res.status(503).send('PayPal is not configured')
       return
     }
 
@@ -1699,6 +2083,13 @@ export const checkout = async (req: Request, res: Response) => {
 
       const existingUser = await User.findOne({ email: driver.email?.toLowerCase() })
 
+      // R15 (P2-1) — a supplier/admin/staff account can never be
+      // attached as the checkout driver by email.
+      if (existingUser && existingUser.type !== bookcarsTypes.UserType.User) {
+        res.status(409).send('CHECKOUT_ACCOUNT_MISMATCH: This email belongs to an existing account. Sign in to that account, or correct the email address.')
+        return
+      }
+
       if (existingUser) {
         // GH-37 — an exact email match attaches the booking to that
         // account with no confirm step. A typo'd email that belongs to
@@ -1748,7 +2139,7 @@ export const checkout = async (req: Request, res: Response) => {
         }
         user = new User({
           fullName: driver.fullName,
-          email: driver.email,
+          email: typeof driver.email === 'string' ? driver.email.trim().toLowerCase() : driver.email,
           phone: driver.phone,
           birthDate: driver.birthDate,
           language: driver.language,
@@ -1756,6 +2147,9 @@ export const checkout = async (req: Request, res: Response) => {
           license: null,
           verified: false,
           blacklisted: false,
+          active: false,
+          signupOrigin: 'guest',
+          supplier: carObj.supplier,
         })
         await user.save()
         guestUserCreatedInRequest = true
@@ -1784,8 +2178,7 @@ export const checkout = async (req: Request, res: Response) => {
           await user.save()
         }
 
-        const token = new Token({ user: user._id, token: helper.generateToken() })
-        await token.save()
+        const rawToken = await issueAccountToken(user._id, 'activate')
 
         i18n.locale = user.language
 
@@ -1796,20 +2189,39 @@ export const checkout = async (req: Request, res: Response) => {
           html: `<p>
           ${i18n.t('HELLO')}${user.fullName},<br><br>
           ${i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
-          ${helper.joinURL(env.FRONTEND_HOST, 'activate')}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(token.token)}<br><br>
+          ${helper.joinURL(env.FRONTEND_HOST, 'activate')}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(rawToken)}<br><br>
           ${i18n.t('REGARDS')}<br>
           </p>`,
         }
-        await mailHelper.sendMail(mailOptions)
+        // R13-CX-05 - a failing activation mail must not fail checkout:
+        // the guest account + token already exist, and the outer catch
+        // would delete them (forcing a clean retry for a mail outage).
+        // The activation link is re-sendable; log and continue like
+        // confirm().
+        try {
+          await mailHelper.sendMail(mailOptions)
+        } catch (mailErr) {
+          logger.error(`[booking.checkout] Activation email failed for new guest ${user._id}; checkout continues, activation is re-sendable`, mailErr)
+        }
       }
 
       body.booking.driver = user._id.toString()
     } else {
-      user = await User.findById(body.booking.driver)
+      // R15 (P2-1) — the driver-id branch used to attach ANY user
+      // id (including supplier/admin) with no proof. It now
+      // requires an authenticated session for that same driver
+      // (verifyTokenOptional on the route); anonymous callers must
+      // use the driver-object proof path above.
+      const driverId = typeof body.booking.driver === 'string' ? body.booking.driver : String(body.booking.driver || '')
+      if (!req.user?._id || req.user._id !== driverId) {
+        res.status(403).send('CHECKOUT_DRIVER_PROOF_REQUIRED: Sign in as the driver, or provide the driver details to check out.')
+        return
+      }
+      user = await User.findOne({ _id: driverId, type: bookcarsTypes.UserType.User })
     }
 
-    if (!user) {
-      throw new Error(`User ${body.booking.driver} not found`)
+    if (!user || user.type !== bookcarsTypes.UserType.User) {
+      throw new Error('Booking driver not found')
     }
     // GA-PAR-22: a trashed client cannot be booked from the public
     // funnel (covers both the existing-account-by-email branch and the
@@ -1828,6 +2240,10 @@ export const checkout = async (req: Request, res: Response) => {
         res.status(403).send(checkoutRefusal)
         return
       }
+    }
+    if (!user.supplier) {
+      user.supplier = supplier._id
+      await user.save()
     }
     if (supplier.licenseRequired && !user!.license) {
       throw new Error("Driver's license required")
@@ -1863,7 +2279,11 @@ export const checkout = async (req: Request, res: Response) => {
       : 0
     const rentalTotalInBaseCurrency = Number((expectedBasePriceInBaseCurrency + oneWayFeeAmount).toFixed(2))
 
-    const depositAmount = Number((Number(carObj.deposit || 0) * (1 + (supplier.priceChangeRate || 0) / 100)).toFixed(2))
+    // NEW-P2-01 — clamp the deposit actually charged into the
+    // [1,500–5,000] MAD cap (0 stays 0: a deposit-free car stays
+    // deposit-free). The stored car.deposit is the manager's override
+    // and may sit outside the cap; the money taken never does.
+    const depositAmount = clampDeposit(Number((Number(carObj.deposit || 0) * (1 + (supplier.priceChangeRate || 0) / 100)).toFixed(2)))
     if (paymentMode === bookcarsTypes.CheckoutPaymentMode.Deposit && depositAmount <= 0) {
       res.status(400).send('The selected deposit payment is not available')
       return
@@ -1920,7 +2340,10 @@ export const checkout = async (req: Request, res: Response) => {
 
     let additionalDriverId: string | undefined
     if (body.booking.additionalDriver && body.additionalDriver) {
-      const additionalDriver = new AdditionalDriver(body.additionalDriver)
+      const { fullName, email, phone, birthDate } = body.additionalDriver as {
+        fullName?: string, email?: string, phone?: string, birthDate?: Date | string
+      }
+      const additionalDriver = new AdditionalDriver({ fullName, email, phone, birthDate })
       await additionalDriver.save()
       additionalDriverId = additionalDriver._id.toString()
       guestAdditionalDriverId = additionalDriver._id.toString()
@@ -2198,7 +2621,7 @@ export const checkout = async (req: Request, res: Response) => {
  * @param {env.Booking} booking
  * @returns {void}
  */
-const notifyDriver = async (booking: env.Booking) => {
+export const notifyDriver = async (booking: env.Booking) => {
   const driver = await User.findById(booking.driver)
   if (!driver) {
     logger.info(`Driver ${booking.driver} not found`)
@@ -2247,7 +2670,7 @@ const notifyDriver = async (booking: env.Booking) => {
     const expo = new Expo({ accessToken: env.EXPO_ACCESS_TOKEN })
 
     if (!Expo.isExpoPushToken(token)) {
-      logger.info(`Push token ${token} is not a valid Expo push token.`)
+      logger.info(`[booking.notifyDriver] Stored push token for driver ${driver._id} is not a valid Expo push token.`)
       return
     }
 
@@ -2401,8 +2824,11 @@ export const update = async (req: Request, res: Response) => {
       // 403 CLIENT_TRASHED (same rule as create/checkout).
       const submittedDriverId = bookingId(body.booking.driver as string | { _id?: string })
       if (submittedDriverId && submittedDriverId !== booking.driver.toString()) {
-        const newDriver = await User.findOne({ _id: submittedDriverId, type: bookcarsTypes.UserType.User }).select('_id clientStatus blacklisted deletedAt').lean()
-        if (!newDriver) {
+        const newDriver = await User.findOne({ _id: submittedDriverId, type: bookcarsTypes.UserType.User }).select('_id supplier clientStatus blacklisted deletedAt').lean()
+        // R15 (P2-2) — reassignment only to own-agency or platform
+        // (supplier null) clients; only when the driver changes, so
+        // legacy rows do not break unrelated edits.
+        if (!newDriver || (newDriver.supplier && newDriver.supplier.toString() !== booking.supplier.toString())) {
           res.status(400).send('Booking customer not found')
           return
         }
@@ -2480,6 +2906,27 @@ export const update = async (req: Request, res: Response) => {
       // R9-03 — the pre-edit price: a price change on a snapshot-less
       // booking must move the Draft invoice too (below).
       const priceBeforeUpdate = Number(booking.price || 0)
+      // R15-B11 — a negative (or non-finite) price inverts the
+      // receivable/overpaid math and the invoice subtotal; create
+      // already refuses it, update must too.
+      if (price !== undefined && price !== null && (!Number.isFinite(Number(price)) || Number(price) < 0)) {
+        res.status(400).send('Booking price cannot be negative')
+        return
+      }
+      // R15-B10 — flipping to Void with posted money strands it: no
+      // cancellation record, no pending-refund row, receivable
+      // excluded as Void. Void requires zero posted payments;
+      // collected money leaves through the cancel workflow.
+      if (status === bookcarsTypes.BookingStatus.Void && previousStatus !== bookcarsTypes.BookingStatus.Void) {
+        const postedPayment = await RentalPayment.exists({
+          booking: booking._id,
+          $or: postedStatusOr,
+        })
+        if (postedPayment) {
+          res.status(409).send('VOID_WITH_PAYMENTS: This booking has posted payments and cannot be voided; cancel it through the cancel workflow so the money is refunded or recorded.')
+          return
+        }
+      }
 
       // Mongoose hydrates a missing financialSnapshot as {} (truthy), so the
       // lock must only apply when a real snapshot with a rental total exists;
@@ -2511,6 +2958,13 @@ export const update = async (req: Request, res: Response) => {
       // dates, car and locations are history once the car is out (or
       // the contract is done). Route through a contract amendment
       // instead, like snapshot bookings do.
+      // R13-LIFE-09 — the contract party is a rental term too:
+      // the driver (and the supplier) join the dates/car/locations
+      // lock, so neither can be swapped after handover outside the
+      // amendment workflow. The supplier leg is belt-and-braces (a
+      // supplier change is already refused 400 above); the driver
+      // leg is the live one (a submitted driver is only present
+      // when the edit form sends one).
       const lifecycleTermsChanged = [
         bookcarsTypes.ContractLifecycle.Active,
         bookcarsTypes.ContractLifecycle.ReturnReview,
@@ -2520,9 +2974,11 @@ export const update = async (req: Request, res: Response) => {
           || toDate.getTime() !== booking.to.getTime()
           || submittedCarId !== booking.car.toString()
           || submittedPickupLocationId !== booking.pickupLocation.toString()
-          || submittedDropOffLocationId !== booking.dropOffLocation.toString())
+          || submittedDropOffLocationId !== booking.dropOffLocation.toString()
+          || (submittedDriverId !== '' && submittedDriverId !== booking.driver.toString())
+          || (submittedSupplierId !== '' && submittedSupplierId !== booking.supplier.toString()))
       if (lifecycleTermsChanged) {
-        res.status(409).send('Rental terms are locked once the contract is active; use a contract amendment workflow')
+        res.status(409).send('Rental terms (including driver and supplier) are locked once the contract is active; use a contract amendment workflow')
         return
       }
 
@@ -2549,7 +3005,40 @@ export const update = async (req: Request, res: Response) => {
         const baselinePrice = Number(booking.originalPrice ?? booking.price) || 0
         const newPrice = Number(price)
         const cumulativeReduction = baselinePrice - newPrice
-        if (Number.isFinite(cumulativeReduction) && approvalRequiredFor(cumulativeReduction)) {
+        // R18 — a reduction below the server-repriced total for the
+        // submitted car/dates/options must be an explicit discount
+        // (amount matching the gap + reason). Shortening dates or
+        // changing car/options reprices legitimately and is not a
+        // discount; charging below that recomputed total is. The >=10k
+        // cumulative approval gate below is retained unchanged.
+        const updateVehicle = await Car.findOne({ _id: submittedCarId, supplier: booking.supplier, deletedAt: null }).lean()
+        const updateSupplier = await User.findById(booking.supplier).select('priceChangeRate').lean()
+        const updateReturnSettings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('oneWayFee').lean()
+        const updateOneWayFee = submittedPickupLocationId !== submittedDropOffLocationId ? Number(updateReturnSettings?.oneWayFee || 0) : 0
+        const expectedPrice = updateVehicle ? Number((Number(bookcarsHelper.calculateTotalPrice(
+          updateVehicle as unknown as bookcarsTypes.Car, fromDate, toDate,
+          updateSupplier?.priceChangeRate || 0,
+          {
+            cancellation: !!body.booking.cancellation, amendments: !!body.booking.amendments,
+            theftProtection: !!body.booking.theftProtection, collisionDamageWaiver: !!body.booking.collisionDamageWaiver,
+            fullInsurance: !!body.booking.fullInsurance, additionalDriver: !!body.booking.additionalDriver,
+          },
+        ) || 0) + updateOneWayFee).toFixed(2)) : priceBeforeUpdate
+        const stepReduction = Number((Math.min(priceBeforeUpdate, expectedPrice) === expectedPrice && expectedPrice < priceBeforeUpdate
+          ? expectedPrice - newPrice
+          : priceBeforeUpdate - newPrice).toFixed(2))
+        if (stepReduction > 0.005) {
+          const dAmount = Number((body as { discountAmount?: unknown }).discountAmount)
+          const dReason = (body as { discountReason?: unknown }).discountReason
+          if (!Number.isFinite(dAmount) || Math.abs(dAmount - stepReduction) > 0.005
+            || typeof dReason !== 'string' || dReason.trim().length < 3 || dReason.trim().length > 1000) {
+            res.status(400).send(`DISCOUNT_REQUIRED: Reducing the price by ${stepReduction} requires an explicit discountAmount equal to the reduction and a discountReason of 3 to 1000 characters.`)
+            return
+          }
+        }
+        // R13-ADM-01 — booking prices are base currency (MAD); pass
+        // it through so the threshold compares like-for-like.
+        if (Number.isFinite(cumulativeReduction) && approvalRequiredFor(cumulativeReduction, 'MAD')) {
           const gate = await findLatestApproval(booking.supplier, 'booking', booking._id.toString())
           if (!gate || gate.status !== bookcarsTypes.ApprovalDecision.Approved || (gate.amount || 0) < cumulativeReduction) {
             res.status(409).send('Cumulative price reduction of ' + cumulativeReduction + ' MAD (from the original price of ' + baselinePrice + ' MAD) needs approval by the agency manager/owner first'); return
@@ -2634,7 +3123,7 @@ export const update = async (req: Request, res: Response) => {
       // booking must not come back with no trace of why. Only a LIVE
       // target status reactivates — moving Cancelled to Void is
       // terminal-to-terminal, needs no reason and forces nothing.
-      const liveTargetStatuses = [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull]
+      const liveTargetStatuses = [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved, bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull]
       const isReactivation = previousStatus === bookcarsTypes.BookingStatus.Cancelled && liveTargetStatuses.includes(status as bookcarsTypes.BookingStatus)
       const reactivationReason = typeof body.reason === 'string' ? body.reason.trim() : ''
       if (isReactivation && (reactivationReason.length < 3 || reactivationReason.length > 1000)) {
@@ -2670,12 +3159,82 @@ export const update = async (req: Request, res: Response) => {
       // cancellations). Reactivating a cancelled booking returns the
       // lifecycle to Draft.
       if (status === bookcarsTypes.BookingStatus.Cancelled && previousStatus !== bookcarsTypes.BookingStatus.Cancelled) {
-        booking.lifecycle = bookcarsTypes.ContractLifecycle.Cancelled
-        // Wave 2.8 (C14) — a cancelled booking keeps no signature:
-        // clear it and rotate the signing nonce so any outstanding
-        // signing link dies.
-        booking.onlineSignature = undefined
-        booking.signingNonce = newSigningNonce()
+        // R13-LIFE-03 — a status flip to Cancelled routes through the
+        // staff-cancel workflow (executeStaffCancel): a Pending charge
+        // refuses, an Approved charge is voided, the D2/approval gates
+        // apply, and a cancellationRecord is written — the flip can no
+        // longer strand a charge or cancel with no trace. The
+        // assignments above already ran on the in-memory doc, so the
+        // cancel saves them too (driver/car/dates as submitted).
+        // A Void booking is a temp checkout row with no cancel
+        // workflow: it keeps the old inline flip so the edit form can
+        // still release it (with a minimal cancellation record).
+        if (previousStatus === bookcarsTypes.BookingStatus.Void) {
+          booking.lifecycle = bookcarsTypes.ContractLifecycle.Cancelled
+          booking.onlineSignature = undefined
+          booking.signingNonce = newSigningNonce()
+          booking.cancellationRecord = {
+            reason: 'Cancelled via booking edit (temporary checkout booking).',
+            cancelledBy: new mongoose.Types.ObjectId(sessionUser._id.toString()),
+            cancelledAt: new Date(),
+            refundDecision: 'none',
+            refundStatus: 'none',
+            rentPaid: 0,
+            depositPaid: 0,
+            refundedRent: 0,
+            refundedDeposit: 0,
+            refundedCharge: 0,
+          }
+        } else {
+          // executeStaffCancel refuses an already-Cancelled doc, so
+          // the live previous status goes back on the in-memory doc
+          // before the call; the cancel sets Cancelled itself and
+          // saves (status, lifecycle, record, availability, driver
+          // notification).
+          booking.status = previousStatus
+          const flipReasonRaw = typeof body.reason === 'string' ? body.reason.trim() : ''
+          if (flipReasonRaw.length > 0 && (flipReasonRaw.length < 3 || flipReasonRaw.length > 1000)) {
+            res.status(400).send('CANCEL_REASON: Cancelling a booking requires a reason of 3 to 1000 characters.')
+            return
+          }
+          const flipReason = flipReasonRaw || 'Cancelled via booking edit.'
+          const flipDecision = isValidRefundDecision((body as { refundDecision?: unknown }).refundDecision)
+            ? (body as { refundDecision: bookcarsTypes.CancelRefundDecision }).refundDecision
+            : 'full'
+          if (flipDecision !== 'full' && !(await canDecideRefunds(req, { _id: sessionUser._id.toString(), type: sessionUser.type }, booking.supplier.toString()))) {
+            res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
+            return
+          }
+          if (flipDecision === 'partial') {
+            const flipPartialReason = typeof (body as { partialRefundReason?: unknown }).partialRefundReason === 'string'
+              ? String((body as { partialRefundReason: string }).partialRefundReason).trim()
+              : ''
+            if (flipPartialReason.length < 3 || flipPartialReason.length > 1000) {
+              res.status(400).send('CANCEL_PARTIAL_REFUND_REASON: A partial refund requires a reason of 3 to 1000 characters.')
+              return
+            }
+          }
+          const flipResult = await executeStaffCancel(
+            booking,
+            sessionUser._id.toString(),
+            flipReason,
+            flipDecision,
+            flipDecision === 'partial'
+              ? { amount: Number((body as { partialRefundAmount?: unknown }).partialRefundAmount || 0), reason: String((body as { partialRefundReason: string }).partialRefundReason).trim() }
+              : undefined,
+          )
+          if (!flipResult.ok) {
+            res.status(flipResult.status).send(flipResult.message)
+            return
+          }
+          // The cancel is saved. The rest of this edit (options /
+          // price / agent) does not apply to a cancelled booking, so
+          // answer here instead of falling through to the normal save
+          // — which would re-notify the driver and refresh a
+          // cancelled booking's payment status.
+          res.json(await populateBookingForDetail(booking._id))
+          return
+        }
       } else if (previousStatus === bookcarsTypes.BookingStatus.Cancelled && liveTargetStatuses.includes(status as bookcarsTypes.BookingStatus) && booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled) {
         // R7-13 — mirror the R6-20 updateStatus guard: reactivating a
         // Cancelled booking with a past pickup would resurrect a stale
@@ -2802,8 +3361,14 @@ export const update = async (req: Request, res: Response) => {
       }
 
       if (previousStatus !== status) {
-        // notify driver
-        await notifyDriver(booking)
+        // notify driver - R13-CX-12: a failing notification must not
+        // fail an update that already saved (same log-and-continue as
+        // the cancel / confirm-reservation / no-show paths).
+        try {
+          await notifyDriver(booking)
+        } catch (notifyErr) {
+          logger.error(`[booking.update] Driver notification failed for booking ${booking._id.toString()}; booking stays updated`, notifyErr)
+        }
       }
 
       // Wave 1.6 — a price/date change can leave money owed on a
@@ -2858,8 +3423,8 @@ export const update = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
-    logger.error(`[booking.update] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.update] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -2930,6 +3495,48 @@ export const updateStatus = async (req: Request, res: Response) => {
       return
     }
 
+    // R13-LIFE-03 — a bulk flip to Cancelled runs the staff-cancel
+    // guards (guardTerminalCancel) for every target BEFORE the
+    // mutation loop: one blocked booking refuses the whole batch
+    // (same shape as the reactivation refusals below), nothing is
+    // cancelled. Void bookings are temp checkout rows with no cancel
+    // workflow and are exempt; already-Cancelled rows keep their
+    // record. The plans are kept for the cancellation records the
+    // mutation loop writes.
+    let bulkCancelPlans: Map<string, bookcarsTypes.RefundPlan> | undefined
+    let bulkCancelReason = 'Cancelled via bulk status change.'
+    if (status === bookcarsTypes.BookingStatus.Cancelled) {
+      const bulkReasonRaw = typeof body.reason === 'string' ? body.reason.trim() : ''
+      if (bulkReasonRaw.length > 0 && (bulkReasonRaw.length < 3 || bulkReasonRaw.length > 1000)) {
+        res.status(400).send('CANCEL_REASON: Cancelling a booking requires a reason of 3 to 1000 characters.')
+        return
+      }
+      if (bulkReasonRaw) {
+        bulkCancelReason = bulkReasonRaw
+      }
+      bulkCancelPlans = new Map()
+      for (const booking of bookings) {
+        if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
+          continue
+        }
+        const guard = await guardTerminalCancel(booking, sessionUser._id.toString(), 'none')
+        if (!guard.ok) {
+          res.status(guard.status).send(guard.message)
+          return
+        }
+        // Wave D (R14 #5) — bulk cancel records refundDecision 'none'
+        // and executes no refund. A booking with posted money (e.g. a
+        // partially-paid Pending) must go through the cancel workflow
+        // so the refund is computed/executed/recorded; refuse the
+        // whole batch, nothing mutates.
+        if (guard.plan.rentPaid > 0 || guard.plan.depositPaid > 0) {
+          res.status(409).send(`BULK_CANCEL_PAID: Booking ${booking._id.toString()} has posted payments (rent ${guard.plan.rentPaid}, deposit ${guard.plan.depositPaid} ${guard.plan.currency}) and cannot be bulk-cancelled; cancel it through the cancel workflow so the refund is recorded.`)
+          return
+        }
+        bulkCancelPlans.set(booking._id.toString(), guard.plan)
+      }
+    }
+
     if (paymentStatuses.has(status) || bookings.some((booking) => paymentStatuses.has(booking.status) && booking.status !== status)) {
       res.status(400).send('Payment statuses can only be changed through a verified payment workflow')
       return
@@ -2942,11 +3549,29 @@ export const updateStatus = async (req: Request, res: Response) => {
       return
     }
 
+    // R15-B10 — bulk Void with posted money strands it (see update):
+    // the whole request refuses, nothing mutates.
+    if (status === bookcarsTypes.BookingStatus.Void) {
+      for (const booking of bookings) {
+        if (booking.status === bookcarsTypes.BookingStatus.Void) {
+          continue
+        }
+        const postedPayment = await RentalPayment.exists({
+          booking: booking._id,
+          $or: postedStatusOr,
+        })
+        if (postedPayment) {
+          res.status(409).send(`VOID_WITH_PAYMENTS: Booking ${booking._id.toString()} has posted payments and cannot be voided; cancel it through the cancel workflow so the money is refunded or recorded.`)
+          return
+        }
+      }
+    }
+
     // Wave 2.8 (C13) — reactivating a Cancelled booking needs a reason
     // (3-1000 chars, recorded in the server log). Only a LIVE target
     // status reactivates — moving Cancelled to Void is
     // terminal-to-terminal and needs no reason.
-    const liveTargetStatuses = [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull]
+    const liveTargetStatuses = [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved, bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull]
     const reactivating = bookings.some((booking) => booking.status === bookcarsTypes.BookingStatus.Cancelled && liveTargetStatuses.includes(status as bookcarsTypes.BookingStatus))
     const reactivationReason = typeof body.reason === 'string' ? body.reason.trim() : ''
     if (reactivating && (reactivationReason.length < 3 || reactivationReason.length > 1000)) {
@@ -2995,6 +3620,31 @@ export const updateStatus = async (req: Request, res: Response) => {
         // signing link dies.
         booking.onlineSignature = undefined
         booking.signingNonce = newSigningNonce()
+        if (previousStatuses[index] !== bookcarsTypes.BookingStatus.Cancelled) {
+          // R13-LIFE-03 — the flip writes the same cancellation
+          // record the staff-cancel workflow writes (the guards ran
+          // in the pre-validation pass above, so this cannot refuse).
+          // Approved charges are voided here, like the workflow
+          // voids them; a Void booking keeps the bare flip.
+          const bulkPlan = bulkCancelPlans?.get(booking._id.toString())
+          const bulkVoided = previousStatuses[index] === bookcarsTypes.BookingStatus.Void
+            ? []
+            : await voidUnsettledChargesForTerminalCancel(booking, sessionUser._id.toString(), { voidPending: false, context: 'status flip' })
+          booking.cancellationRecord = {
+            reason: bulkCancelReason,
+            cancelledBy: new mongoose.Types.ObjectId(sessionUser._id.toString()),
+            cancelledAt: new Date(),
+            refundDecision: 'none',
+            refundStatus: 'none',
+            rentPaid: bulkPlan?.rentPaid ?? 0,
+            depositPaid: bulkPlan?.depositPaid ?? 0,
+            refundedRent: 0,
+            refundedDeposit: 0,
+            refundedCharge: 0,
+            keptPerD2: bulkPlan?.keptPerD2 ?? 0,
+            ...(bulkVoided.length > 0 ? { voidedChargeIds: bulkVoided } : {}),
+          }
+        }
       } else if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled) {
         // Wave 2.8 (C13) — reactivation clears the cancellation record
         // and re-enters as a Pending hold with a fresh 48h window. Only
@@ -3016,10 +3666,25 @@ export const updateStatus = async (req: Request, res: Response) => {
       }
     }
     await saveBookingsWithAvailability(bookings)
+    // R16 P2-3 — bulk flip to Cancelled: pending WhatsApp claims on
+    // the flipped bookings become refund-owed, like the staff cancel.
+    if (status === bookcarsTypes.BookingStatus.Cancelled) {
+      for (const [index, booking] of bookings.entries()) {
+        if (previousStatuses[index] !== bookcarsTypes.BookingStatus.Cancelled) {
+          await flagWhatsAppClaimsRefundOwed(booking._id, 'Booking cancelled before the WhatsApp transfer was confirmed; refund owed / needs review')
+        }
+      }
+    }
 
     for (const [index, booking] of bookings.entries()) {
       if (previousStatuses[index] !== status) {
-        await notifyDriver(booking)
+        // Wave D (R14 #3) — notify is best-effort: a mail/push
+        // failure must not turn a saved bulk update into a 500.
+        try {
+          await notifyDriver(booking)
+        } catch (notifyErr) {
+          logger.error(`[booking.updateStatus] Driver notification failed for booking ${booking._id.toString()}; status stays saved`, notifyErr)
+        }
       }
     }
 
@@ -3029,8 +3694,8 @@ export const updateStatus = async (req: Request, res: Response) => {
       res.status(409).send(err.message)
       return
     }
-    logger.error(`[booking.updateStatus] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.updateStatus] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3143,8 +3808,8 @@ export const deleteBookings = async (req: Request, res: Response) => {
 
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[booking.deleteBookings] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.deleteBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3209,10 +3874,30 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
     await booking?.deleteOne()
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[booking.deleteTempBooking] ${i18n.t('ERROR')} ${JSON.stringify({ bookingId, sessionId })}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.deleteTempBooking] ${i18n.t('ERROR')} booking ${bookingId}`, err)
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
+
+// R15 (P2-7) — guest capability: lookup mints a 2-hour token,
+// stored only as SHA-256 hash, rotated on every lookup. The
+// checkout sessionId (Stripe cs_... / pay-later UUID) is no longer
+// handed out by lookup and no longer a permanent guest key.
+export const GUEST_ACCESS_TTL_MS = 2 * 60 * 60 * 1000
+const hashGuestToken = (raw: string) => createHash('sha256').update(raw).digest('hex')
+const guestTokenMatches = (booking: { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date | string }, raw?: string) => {
+  if (!raw || !booking.guestAccessTokenHash || !booking.guestAccessExpiresAt) return false
+  if (new Date(booking.guestAccessExpiresAt).getTime() <= Date.now()) return false
+  const presented = Buffer.from(hashGuestToken(raw))
+  const stored = Buffer.from(booking.guestAccessTokenHash)
+  return presented.length === stored.length && timingSafeEqual(presented, stored)
+}
+const maskEmail = (email?: string) => {
+  if (!email || !email.includes('@')) return undefined
+  const [local, domain] = email.split('@')
+  return `${local.slice(0, 1)}***@${domain}`
+}
+const maskPhone = (phone?: string) => (phone ? `***${phone.replace(/\D/g, '').slice(-2)}` : undefined)
 
 /**
  * Get Booking by ID.
@@ -3225,7 +3910,7 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
  */
 export const getBooking = async (req: Request, res: Response) => {
   const { id } = req.params
-  const sessionId = req.query.sessionId as string | undefined
+  const sessionId = (req.query.sessionId as string | undefined) || (req.query.guestToken as string | undefined)
 
   try {
     // R-1: a malformed id must fail fast with a specific 400, not as
@@ -3266,18 +3951,32 @@ export const getBooking = async (req: Request, res: Response) => {
         },
       })
       .populate<{ _additionalDriver: env.AdditionalDriver }>('_additionalDriver')
+      .select('+guestAccessTokenHash')
       .lean()
 
     if (booking) {
-      // 1. SessionId Token Check (for unauthenticated checkout session confirmation)
-      const isValidSession = !!sessionId && booking.sessionId === sessionId
+      // 1. Capability checks: checkout session (CheckoutStatus) or
+      // short-lived guest token from lookup (R15 P2-7). The guest
+      // token arrives in the same ?sessionId= param the current
+      // frontend already forwards, or as ?guestToken=.
+      const isCheckoutSession = !!sessionId && !!booking.sessionId && booking.sessionId === sessionId
+      const isGuestToken = guestTokenMatches(booking as { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date }, sessionId)
+      const isValidSession = isCheckoutSession || isGuestToken
 
       // 2. Role-Based Authorization Check
       const isOwner = !!sessionUserId && booking.driver._id?.toString() === sessionUserId
       const sessionAgencyId = agencySupplierId(req)
+      // QA 12 Dec — this route has no agency middleware, so req.agency
+      // is unset and agencySupplierId() fell back to the staff member's
+      // own _id: staff booking-detail opens 403'd. Resolve the
+      // membership against the booking's agency instead.
+      const staffContext = sessionUser?.type === bookcarsTypes.UserType.Staff
+        ? await getAgencyContext({ _id: String(sessionUser._id), type: sessionUser.type }, booking.supplier._id?.toString())
+        : null
       const isSupplier = !!sessionUser
         && [bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)
-        && booking.supplier._id?.toString() === sessionAgencyId
+        && (booking.supplier._id?.toString() === sessionAgencyId
+          || (!!staffContext && hasAgencyPermission(staffContext, AgencyPermission.ReadBookings)))
       const isAdmin = !!sessionUser && sessionUser.type === bookcarsTypes.UserType.Admin
 
       if (!isValidSession && !isOwner && !isSupplier && !isAdmin) {
@@ -3312,6 +4011,13 @@ export const getBooking = async (req: Request, res: Response) => {
       booking.depositHeld = receivable.depositPayments
       booking.balanceDueAt = receivable.dueAt
       booking.balanceOverdue = receivable.overdue
+      // R13-CX-02 — the receipt's "already paid" row (rent paid +
+      // deposit held) and the refundable-deposit figure it compares
+      // against. Cast: env.Booking declares only the fields the
+      // receipt had before (outstandingBalance / depositHeld); the
+      // lean object serialises as-is, same as getCar's oneWayFee.
+      ;(booking as unknown as Record<string, unknown>).postedPayments = receivable.postedPayments
+      ;(booking as unknown as Record<string, unknown>).refundableDeposit = receivable.refundableDeposit
 
       const { language } = req.params
 
@@ -3320,6 +4026,8 @@ export const getBooking = async (req: Request, res: Response) => {
         fullName: booking.supplier.fullName,
         avatar: booking.supplier.avatar,
         payLater: booking.supplier.payLater,
+        whatsappNumber: booking.supplier.whatsappNumber,
+        rib: booking.supplier.rib,
         priceChangeRate: booking.supplier.priceChangeRate,
       }
 
@@ -3354,9 +4062,165 @@ export const getBooking = async (req: Request, res: Response) => {
       // defensively; the signature record is reduced to its derived
       // state — presence + signedAt — so the stored file name and
       // content hash stay server-side.
+      // WhatsApp payment flow: everything the customer needs to pay
+      // by bank transfer and send the proof over WhatsApp, plus the
+      // state of their declaration. Enabled only when the agency set
+      // a WhatsApp number (never invented). Bank details are the
+      // agency's own RIB row (Wave 2.6), falling back to the supplier
+      // rib field. Attached after the ownership check above.
+      const whatsappNumber = String((booking.supplier as env.UserInfo)?.whatsappNumber || '').trim()
+      const whatsappEnabled = whatsappNumber.length > 0
+      // R16 P2-1 — a WhatsApp declaration posts Rent-purpose only, so
+      // the amount the panel asks the customer to transfer is capped
+      // at the Rent remaining; approved-charge balances ride along as
+      // chargeAmountDue (counter-only: a Charge credit reclassifies
+      // kept deposit, it is not new bank-transfer money). Asking for
+      // the full outstanding stranded transfers the declare then
+      // refused OVERPAYMENT with no queue row.
+      const rentRemaining = whatsappEnabled && receivable.outstandingBalance > 0
+        ? Math.max(0, (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Rent)).remaining)
+        : 0
+      const whatsappAmountDue = Math.min(receivable.outstandingBalance, rentRemaining)
+      const whatsappChargeAmountDue = Number(Math.max(0, receivable.outstandingBalance - whatsappAmountDue).toFixed(2))
+      // R16 P3-1 — bank details (IBAN/RIB) are attached only when the
+      // customer can actually pay by transfer right now: feature on,
+      // a Rent amount due, and a non-terminal booking. (A Completed
+      // booking with rent still outstanding stays payable — the
+      // balance is live; paid/cancelled/void attach nothing.)
+      const whatsappPayable = whatsappEnabled
+        && whatsappAmountDue > 0
+        && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
+        && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled
+      const [agencyBankDetails, pendingWhatsAppClaim, lastWhatsAppRejection] = await Promise.all([
+        whatsappPayable
+          ? BankDetails.findOne({ supplier: booking.supplier._id }).select('accountHolder bankName iban swiftBic').lean()
+          : Promise.resolve(null),
+        RentalPayment.findOne({
+          booking: booking._id,
+          source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+          status: { $in: [bookcarsTypes.RentalPaymentStatus.Pending, bookcarsTypes.RentalPaymentStatus.RefundOwed] },
+        }).sort({ createdAt: -1 }).lean(),
+        RentalPayment.findOne({
+          booking: booking._id,
+          source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+          status: bookcarsTypes.RentalPaymentStatus.Rejected,
+        }).sort({ rejectedAt: -1, createdAt: -1 }).lean(),
+      ])
+      if (!whatsappPayable) {
+        delete (booking.supplier as unknown as Record<string, unknown>).rib
+      }
+      // R16 P3-3 — a rejection is only CURRENT while nothing newer has
+      // happened on the booking: a posted payment after the rejection
+      // (the customer paid another way / a later claim confirmed) or a
+      // newer WhatsApp declaration supersedes it, and the old reason
+      // must not reappear as if it were the latest word.
+      let currentWhatsAppRejection = lastWhatsAppRejection
+      if (currentWhatsAppRejection?.rejectedAt) {
+        const rejectedAt = new Date(currentWhatsAppRejection.rejectedAt)
+        const superseded = await RentalPayment.exists({
+          booking: booking._id,
+          _id: { $ne: currentWhatsAppRejection._id },
+          $or: [
+            // A newer declaration (any state) replaces the rejection.
+            { source: bookcarsTypes.RentalPaymentSource.WhatsApp, createdAt: { $gt: rejectedAt } },
+            // Money posted after the rejection (created, confirmed or
+            // settled after it) makes the rejection history.
+            {
+              $and: [
+                { $or: postedStatusOr },
+                {
+                  $or: [
+                    { createdAt: { $gt: rejectedAt } },
+                    { confirmedAt: { $gt: rejectedAt } },
+                    { settledAt: { $gt: rejectedAt } },
+                  ],
+                },
+              ],
+            },
+          ],
+        })
+        if (superseded) {
+          currentWhatsAppRejection = null
+        }
+      }
+      ;(booking as unknown as Record<string, unknown>).whatsappPayment = {
+        enabled: whatsappEnabled,
+        whatsappNumber: whatsappNumber || undefined,
+        bankDetails: agencyBankDetails
+          ? {
+            accountHolder: agencyBankDetails.accountHolder,
+            bankName: agencyBankDetails.bankName,
+            iban: agencyBankDetails.iban,
+            swiftBic: agencyBankDetails.swiftBic,
+          }
+          : null,
+        rib: whatsappPayable ? ((booking.supplier as env.UserInfo)?.rib || undefined) : undefined,
+        amountDue: whatsappAmountDue,
+        chargeAmountDue: whatsappChargeAmountDue,
+        currency: receivable.currency,
+        pendingClaim: pendingWhatsAppClaim
+          ? {
+            _id: pendingWhatsAppClaim._id.toString(),
+            amount: pendingWhatsAppClaim.amount,
+            currency: pendingWhatsAppClaim.currency,
+            declaredAt: (pendingWhatsAppClaim as { createdAt?: Date }).createdAt,
+            reference: pendingWhatsAppClaim.reference,
+            status: pendingWhatsAppClaim.status,
+            // R16 P3-3 — undecided past the expiry window: the panel
+            // offers redeclaration instead of a dead-end pending note.
+            stale: pendingWhatsAppClaim.status === bookcarsTypes.RentalPaymentStatus.Pending
+              && isWhatsAppClaimStale((pendingWhatsAppClaim as { createdAt?: Date }).createdAt, new Date(), env.WHATSAPP_CLAIM_EXPIRY_DAYS),
+          }
+          : null,
+        lastRejection: currentWhatsAppRejection
+          ? {
+            reason: currentWhatsAppRejection.rejectionReason || '',
+            rejectedAt: currentWhatsAppRejection.rejectedAt,
+          }
+          : null,
+      } satisfies bookcarsTypes.WhatsAppPaymentInfo
+
       delete booking.signingNonce
       if (booking.onlineSignature) {
         booking.onlineSignature = publicOnlineSignature(booking.onlineSignature) as env.Booking['onlineSignature']
+      }
+      // R15 (P2-7) — capability-only reads are masked: reference,
+      // status, car, dates and amounts stay (the receipt page),
+      // contact PII and payment/session identifiers go. A checkout
+      // session keeps driverEmail (CheckoutStatus resend flow);
+      // a guest token does not. Owner/supplier/admin unchanged.
+      delete (booking as unknown as Record<string, unknown>).guestAccessTokenHash
+      // Wave D (auth P3-14) — the checkout sessionId is a bearer
+      // capability; supplier/staff/admin readers never need it.
+      if (isSupplier || isAdmin) {
+        delete (booking as unknown as Record<string, unknown>).sessionId
+      }
+      if (!isOwner && !isSupplier && !isAdmin) {
+        const view = booking as unknown as Record<string, any>
+        delete view.sessionId
+        delete view.paymentIntentId
+        delete view.payBalancePaymentIntentId
+        delete view.paypalOrderId
+        delete view.customerId
+        delete view.disputeReason
+        if (view.driver && typeof view.driver === 'object') {
+          view.driver = {
+            ...view.driver,
+            email: isCheckoutSession ? view.driver.email : maskEmail(view.driver.email),
+            phone: maskPhone(view.driver.phone),
+          }
+        }
+        if (!isCheckoutSession) {
+          view.driverEmail = maskEmail(view.driverEmail)
+        }
+        if (view._additionalDriver && typeof view._additionalDriver === 'object') {
+          view._additionalDriver = {
+            ...view._additionalDriver,
+            email: maskEmail(view._additionalDriver.email),
+            phone: maskPhone(view._additionalDriver.phone),
+            birthDate: undefined,
+          }
+        }
       }
 
       res.json(booking)
@@ -3371,7 +4235,181 @@ export const getBooking = async (req: Request, res: Response) => {
     res.sendStatus(404)
   } catch (err) {
     logger.error(`[booking.getBooking] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+
+/**
+ * WhatsApp payment flow (user decision 10 Dec 2026) — the customer
+ * declares "I sent the bank transfer and the proof over WhatsApp".
+ * This creates ONE Pending ledger entry (method BankTransfer, source
+ * WhatsApp, purpose Rent): no money is posted until staff confirm
+ * receipt from the WhatsApp queue, which runs the same confirm path
+ * (cap re-validation, bank-session link, booking status refresh,
+ * LIFE-08 deadline) as every other pending entry. Identity is the
+ * owner token or the checkout sessionId capability, exactly like
+ * getBooking. The amount defaults to the outstanding balance; the
+ * deposit stays due at pickup, as the checkout already shows.
+ * One pending claim per booking: a retry returns the existing claim,
+ * a different amount while one is pending is a 409 (staff decide the
+ * first claim, then the customer may declare again).
+ */
+export const declareWhatsAppPayment = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid booking id')
+      return
+    }
+    const { amount: rawAmount, reference: rawReference, sessionId } = (req.body || {}) as bookcarsTypes.DeclareWhatsAppPaymentPayload
+    const reference = typeof rawReference === 'string' ? rawReference.trim() : ''
+    if (reference.length > 160) {
+      res.status(400).send('Invalid reference')
+      return
+    }
+    // R16 P1-3 — select the guest-token hash + expiry: a customer who
+    // arrived via reference + email lookup holds the round-15 guest
+    // token (forwarded as sessionId by the panel), not the checkout
+    // session. Declare accepts it exactly like getBooking does.
+    const booking = await Booking.findById(id).select('_id supplier driver status lifecycle deletedAt sessionId reference price financialSnapshot to +guestAccessTokenHash guestAccessExpiresAt')
+    if (!booking || booking.deletedAt) {
+      res.sendStatus(404)
+      return
+    }
+    const isOwner = !!req.user?._id && booking.driver.toString() === req.user._id.toString()
+    const isValidSession = (!!sessionId && booking.sessionId === sessionId)
+      || guestTokenMatches(booking as { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date }, sessionId)
+    if (!isOwner && !isValidSession) {
+      res.status(403).send('Forbidden: Access denied')
+      return
+    }
+    if ([bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)) {
+      res.status(409).send('A cancelled or void booking cannot receive a WhatsApp payment declaration')
+      return
+    }
+    const supplier = await User.findById(booking.supplier).select('whatsappNumber').lean()
+    if (!String(supplier?.whatsappNumber || '').trim()) {
+      res.status(409).send('WhatsApp payment is not enabled for this agency')
+      return
+    }
+    // R16 P2-2 — the existing-claim check and the post run inside the
+    // per-booking lock (reentrant for postRentalPayment), so two
+    // concurrent declares cannot both pass the check; the partial
+    // unique index on (booking) for Pending WhatsApp claims is the
+    // cross-process backstop, recovered below as the existing claim.
+    const outcome = await withBookingLock(booking._id.toString(), async (): Promise<{ status: number, body: unknown }> => {
+      const fresh = await Booking.findById(booking._id).select('_id status lifecycle').lean()
+      if (!fresh || [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(fresh.status)) {
+        return { status: 409, body: 'A cancelled or void booking cannot receive a WhatsApp payment declaration' }
+      }
+      const receivable = await getContractReceivable(booking as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
+      if (receivable.outstandingBalance <= 0) {
+        return { status: 409, body: 'Nothing is outstanding on this booking' }
+      }
+      // R16 P2-1 — the declaration posts Rent-purpose only: cap the
+      // declarable amount at the Rent remaining (the panel's
+      // amountDue). Approved-charge balances settle at the counter.
+      const rentRemaining = Math.max(0, (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Rent)).remaining)
+      if (rentRemaining <= 0) {
+        return { status: 409, body: 'Only approved charges are outstanding on this booking; they must be settled at the counter' }
+      }
+      const amount = rawAmount === undefined ? Math.min(receivable.outstandingBalance, rentRemaining) : (typeof rawAmount === 'number' ? rawAmount : Number.NaN)
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return { status: 400, body: 'Invalid amount' }
+      }
+      if (amount > rentRemaining + 0.005) {
+        return { status: 409, body: 'The declared amount exceeds the remaining rental balance; approved charges must be settled at the counter' }
+      }
+      const existingClaim = await RentalPayment.findOne({
+        booking: booking._id,
+        source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+        status: bookcarsTypes.RentalPaymentStatus.Pending,
+      }).sort({ createdAt: -1 })
+      if (existingClaim) {
+        if (Math.abs(existingClaim.amount - amount) < 0.005) {
+          return { status: 200, body: existingClaim }
+        }
+        // R16 P3-3 — expiry: a Pending claim undecided past
+        // BC_WHATSAPP_CLAIM_EXPIRY_DAYS (default 7) no longer blocks a
+        // different-amount redeclaration forever. The stale claim is
+        // NOT silently rejected (its transfer may have arrived): it
+        // moves to the explicit refund-owed / needs-review state for
+        // staff to verify, and the new declaration below becomes the
+        // single Pending claim. The flip is conditional on the claim
+        // still being Pending, inside the booking lock.
+        const stale = isWhatsAppClaimStale(
+          (existingClaim as { createdAt?: Date }).createdAt,
+          new Date(),
+          env.WHATSAPP_CLAIM_EXPIRY_DAYS,
+        )
+        if (!stale) {
+          return { status: 409, body: 'A WhatsApp payment declaration is already awaiting confirmation for this booking' }
+        }
+        const superseded = await RentalPayment.findOneAndUpdate(
+          { _id: existingClaim._id, status: bookcarsTypes.RentalPaymentStatus.Pending },
+          {
+            $set: {
+              status: bookcarsTypes.RentalPaymentStatus.RefundOwed,
+              refundOwedAt: new Date(),
+              refundOwedReason: `Superseded by a customer redeclaration after ${env.WHATSAPP_CLAIM_EXPIRY_DAYS} day(s) without a decision; verify whether the original transfer arrived and refund if owed`,
+            },
+          },
+          { new: true },
+        )
+        if (!superseded) {
+          return { status: 409, body: 'A WhatsApp payment declaration is already awaiting confirmation for this booking' }
+        }
+        logger.info(`[booking.declareWhatsAppPayment] Stale WhatsApp claim ${existingClaim._id.toString()} on booking ${booking._id.toString()} moved to refund-owed review; customer redeclared ${amount} ${receivable.currency}`)
+      }
+      try {
+        const payment = await postRentalPayment({
+          bookingId: booking._id,
+          supplierId: booking.supplier,
+          date: new Date(),
+          amount,
+          currency: receivable.currency,
+          method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
+          purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+          direction: bookcarsTypes.RentalPaymentDirection.Credit,
+          source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+          status: bookcarsTypes.RentalPaymentStatus.Pending,
+          idempotencyKey: `whatsapp-claim-${booking._id.toString()}-${Date.now()}`,
+          actorId: booking.driver,
+          reference: reference || booking.reference || undefined,
+          note: 'WhatsApp bank-transfer declaration awaiting staff confirmation',
+        })
+        return { status: 201, body: payment }
+      } catch (postErr) {
+        // Cross-process duplicate-claim race: the partial unique index
+        // refused the second Pending claim — answer with the winner.
+        if (typeof postErr === 'object' && postErr !== null && (postErr as { code?: number }).code === 11000) {
+          const winner = await RentalPayment.findOne({
+            booking: booking._id,
+            source: bookcarsTypes.RentalPaymentSource.WhatsApp,
+            status: bookcarsTypes.RentalPaymentStatus.Pending,
+          }).sort({ createdAt: -1 })
+          if (winner) {
+            return Math.abs(winner.amount - amount) < 0.005
+              ? { status: 200, body: winner }
+              : { status: 409, body: 'A WhatsApp payment declaration is already awaiting confirmation for this booking' }
+          }
+        }
+        throw postErr
+      }
+    })
+    if (typeof outcome.body === 'string') {
+      res.status(outcome.status).send(outcome.body)
+    } else {
+      res.status(outcome.status).json(outcome.body)
+    }
+  } catch (err) {
+    if (err instanceof LedgerError) {
+      res.status(err.code === 'BOOKING_NOT_FOUND' ? 404 : 409).send(err.message)
+      return
+    }
+    logger.error(`[booking.declareWhatsAppPayment] ${i18n.t('ERROR')} ${req.params.id}`, err)
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3391,30 +4429,47 @@ export const getBookingId = async (req: Request, res: Response) => {
     const booking = await Booking.findOne({ sessionId })
 
     if (!booking) {
-      logger.error('[booking.getBookingId] Booking not found (sessionId):', sessionId)
+      logger.error('[booking.getBookingId] Booking not found for presented session')
       res.sendStatus(204)
       return
     }
     res.json(booking?._id.toString())
   } catch (err) {
-    logger.error(`[booking.getBookingId] (sessionId) ${i18n.t('ERROR')} ${sessionId}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.getBookingId] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
 // R2-A15 - guest booking lookup by reference + email. No oracle: a wrong
-// reference OR a wrong email answers the same generic 404. The returned
-// sessionId is the same capability token getBooking already accepts via
-// ?sessionId= - no new credential is minted.
+// reference OR a wrong email answers the same generic 404.
+// R15 (P2-7) — lookup no longer returns the permanent checkout
+// sessionId. It mints a short-lived guest token (2h, hash stored,
+// rotated every lookup) and returns it as both `guestToken` and
+// `sessionId` so the current frontend navigation
+// (/booking?b=..&session=..) keeps working; getBooking accepts it
+// via ?sessionId= or ?guestToken= and masks PII on that read.
+// CONTRACT: sessionId in THIS response is the guest token, not
+// booking.sessionId; on expiry the guest re-runs lookup.
 export const lookupGuestBooking = async (req: Request, res: Response) => {
   const { reference, email } = (req.body || {}) as { reference?: string, email?: string }
   if (!reference || !email) { res.status(400).send('Reference and email are required'); return }
-  const booking = await Booking.findOne({ reference: String(reference).trim() }).populate<{ driver: env.UserInfo }>('driver', 'email').lean()
-  if (!booking || (booking.driver as env.UserInfo)?.email?.toLowerCase() !== String(email).trim().toLowerCase()) {
+  const booking = await Booking.findOne({ reference: String(reference).trim() }).populate<{ driver: env.UserInfo }>('driver', 'email')
+  if (!booking || booking.deletedAt || (booking.driver as env.UserInfo)?.email?.toLowerCase() !== String(email).trim().toLowerCase()) {
     res.status(404).send('No booking found for this reference and email')
     return
   }
-  res.json({ bookingId: booking._id, sessionId: booking.sessionId })
+  const guestToken = randomBytes(32).toString('base64url')
+  const guestAccessExpiresAt = new Date(Date.now() + GUEST_ACCESS_TTL_MS)
+  booking.guestAccessTokenHash = hashGuestToken(guestToken)
+  booking.guestAccessExpiresAt = guestAccessExpiresAt
+  await booking.save()
+  res.json({
+    bookingId: booking._id,
+    sessionId: guestToken,
+    guestToken,
+    guestAccessExpiresAt,
+    expiresAt: guestAccessExpiresAt,
+  })
 }
 
 /**
@@ -3438,8 +4493,10 @@ const recomputeCarRating = async (carId: mongoose.Types.ObjectId | string) => {
  * the checkout session token (the same check getBooking uses) OR the
  * booking reference + driver email (the same check lookupGuestBooking
  * uses): a wrong reference/email answers 404, never an oracle. Only a
- * rental whose return date has passed and which was not cancelled or
- * voided can be rated; a second rating for the same booking is a 409.
+ * completed rental can be rated — lifecycle Completed, or Active /
+ * ReturnReview with a handover inspection on file — and whose return
+ * date has passed; cancelled or voided bookings cannot be rated; a
+ * second rating for the same booking is a 409.
  */
 export const submitRating = async (req: Request, res: Response) => {
   try {
@@ -3455,12 +4512,12 @@ export const submitRating = async (req: Request, res: Response) => {
       res.status(400).send('Comment must be at most 1000 characters')
       return
     }
-    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').lean()
+    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').select('+guestAccessTokenHash').lean()
     if (!booking || booking.deletedAt) {
       res.status(404).send('Booking not found')
       return
     }
-    const sessionOk = !!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)
+    const sessionOk = (!!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)) || guestTokenMatches(booking as { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date }, sessionId)
     const referenceOk = !!reference && !!email && !!booking.reference
       && String(reference).trim() === booking.reference
       && (booking.driver as env.UserInfo)?.email?.toLowerCase() === String(email).trim().toLowerCase()
@@ -3471,6 +4528,19 @@ export const submitRating = async (req: Request, res: Response) => {
     if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
       res.status(409).send('This booking cannot be rated')
       return
+    }
+    // R11-N02 — a rating is a completed-rental verdict, not a date
+    // check: require lifecycle Completed, or Active / ReturnReview
+    // with a handover inspection on file (the car was actually
+    // handed over). A Confirmed booking whose return date passed
+    // without completion is not rateable.
+    if (booking.lifecycle !== bookcarsTypes.ContractLifecycle.Completed) {
+      const rateableInProgress = [bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle)
+        && await ContractInspection.exists({ booking: booking._id, type: bookcarsTypes.InspectionType.Handover })
+      if (!rateableInProgress) {
+        res.status(409).send('This booking cannot be rated yet')
+        return
+      }
     }
     if (new Date(booking.to).getTime() > Date.now()) {
       res.status(409).send('This booking cannot be rated yet')
@@ -3499,7 +4569,7 @@ export const submitRating = async (req: Request, res: Response) => {
       return
     }
     logger.error('[booking.submitRating]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3513,12 +4583,12 @@ export const getRating = async (req: Request, res: Response) => {
     const sessionId = req.query.sessionId as string | undefined
     const reference = req.query.reference as string | undefined
     const email = req.query.email as string | undefined
-    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').lean()
+    const booking = await Booking.findById(id).populate<{ driver: env.UserInfo }>('driver', 'email').select('+guestAccessTokenHash').lean()
     if (!booking || booking.deletedAt) {
       res.status(404).send('Booking not found')
       return
     }
-    const sessionOk = !!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)
+    const sessionOk = (!!sessionId && !!booking.sessionId && String(sessionId) === String(booking.sessionId)) || guestTokenMatches(booking as { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date }, sessionId)
     const referenceOk = !!reference && !!email && !!booking.reference
       && String(reference).trim() === booking.reference
       && (booking.driver as env.UserInfo)?.email?.toLowerCase() === String(email).trim().toLowerCase()
@@ -3534,7 +4604,7 @@ export const getRating = async (req: Request, res: Response) => {
     res.json({ stars: rating.stars, comment: rating.comment || null, createdAt: rating.createdAt })
   } catch (err) {
     logger.error('[booking.getRating]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3550,20 +4620,49 @@ export const getRating = async (req: Request, res: Response) => {
 export const getBookings = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 10000)
     // R-1: validate before the query so a bad page/size or a missing
     // `statuses` fails fast with a specific 400 instead of a Mongoose
     // throw in the catch (opaque "Internal Error: "). Same message as
-    // the finance lists (`parsePagination`) for page/size. No size cap
-    // here — R-3 is deferred (admin callers legitimately request
-    // size 200-10000; a cap would 400 them).
+    // the finance lists (`parsePagination`) for page/size. R22: size
+    // is capped at 10000 — the vehicle scheduler legitimately
+    // requests exactly that; anything larger is refused.
     if (!Number.isInteger(page) || !Number.isInteger(size) || page < 1 || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     if (!Array.isArray(body.statuses)) {
-      res.status(400).send('Invalid booking statuses')
+      sendApiError(req, res, 400, 'INVALID_BOOKING_STATUSES')
+      return
+    }
+    // R21: malformed body fields are a 400, never a 500 (suppliers.map
+    // on a missing/string value, escapeStringRegexp on a non-string
+    // keyword, new ObjectId on a bad car/location id, invalid
+    // dateBetween into casablancaDayBounds).
+    if (!Array.isArray(body.suppliers) || body.suppliers.some((id) => !helper.isValidObjectId(id))) {
+      sendApiError(req, res, 400, 'INVALID_BOOKING_SUPPLIERS')
+      return
+    }
+    if (body.filter !== undefined && (typeof body.filter !== 'object' || body.filter === null || Array.isArray(body.filter))) {
+      sendApiError(req, res, 400, 'INVALID_BOOKING_FILTER')
+      return
+    }
+    if (body.filter?.keyword !== undefined && typeof body.filter.keyword !== 'string') {
+      sendApiError(req, res, 400, 'INVALID_BOOKING_KEYWORD')
+      return
+    }
+    if (body.car !== undefined && body.car !== null && body.car !== '' && !helper.isValidObjectId(body.car)) {
+      sendApiError(req, res, 400, 'INVALID_BOOKING_CAR')
+      return
+    }
+    if ((body.filter?.pickupLocation && !helper.isValidObjectId(body.filter.pickupLocation))
+      || (body.filter?.dropOffLocation && !helper.isValidObjectId(body.filter.dropOffLocation))) {
+      sendApiError(req, res, 400, 'INVALID_BOOKING_LOCATION_FILTER')
+      return
+    }
+    if (body.filter?.dateBetween && Number.isNaN(new Date(body.filter.dateBetween).getTime())) {
+      sendApiError(req, res, 400, 'INVALID_DATE_FILTER')
       return
     }
     let suppliers = body.suppliers.map((id) => new mongoose.Types.ObjectId(id))
@@ -3582,7 +4681,7 @@ export const getBookings = async (req: Request, res: Response) => {
       body.filter?.to ? String(body.filter.to) : undefined,
     )
     if (rangeInvalid) {
-      res.status(400).send('Invalid date filter')
+      sendApiError(req, res, 400, 'INVALID_DATE_FILTER')
       return
     }
     const dateBetween = (body.filter && body.filter.dateBetween && new Date(body.filter.dateBetween)) || null
@@ -3854,8 +4953,8 @@ export const getBookings = async (req: Request, res: Response) => {
 
     res.json(data)
   } catch (err) {
-    logger.error(`[booking.getBookings] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.getBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -3899,7 +4998,7 @@ export const hasBookings = async (req: Request, res: Response) => {
     res.sendStatus(count === 1 ? 200 : 204)
   } catch (err) {
     logger.error(`[booking.hasBookings] ${i18n.t('ERROR')} ${driver}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 /**
@@ -3933,12 +5032,22 @@ export const cancelBooking = async (req: Request, res: Response) => {
 
       const isOwner = !!sessionUserId && booking.driver._id.toString() === sessionUserId
       const sessionAgencyId = agencySupplierId(req)
+      // QA 12 Dec — this route has no agency middleware, so req.agency
+      // is unset and agencySupplierId() fell back to the staff member's
+      // own _id: staff booking-detail opens 403'd. Resolve the
+      // membership against the booking's agency instead.
+      const staffContext = sessionUser?.type === bookcarsTypes.UserType.Staff
+        ? await getAgencyContext({ _id: String(sessionUser._id), type: sessionUser.type }, booking.supplier._id?.toString())
+        : null
       const isSupplier = !!sessionUser
         && [bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)
-        && booking.supplier._id?.toString() === sessionAgencyId
+        && (booking.supplier._id?.toString() === sessionAgencyId
+          || (!!staffContext && hasAgencyPermission(staffContext, AgencyPermission.ReadBookings)))
       const isAdmin = !!sessionUser && sessionUser.type === bookcarsTypes.UserType.Admin
 
-      if (!isOwner && !isSupplier && !isAdmin) {
+      const guestRaw = (req.body?.guestToken || req.body?.sessionId || req.query?.guestToken || req.query?.sessionId) as string | undefined
+      const isGuest = guestTokenMatches(booking as { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date }, guestRaw)
+      if (!isOwner && !isSupplier && !isAdmin && !isGuest) {
         logger.error(`[booking.cancelBooking] Forbidden attempt to cancel booking ${id} by user ${sessionUserId}`)
         res.status(403).send('Forbidden: You cannot cancel this booking')
         return
@@ -3975,8 +5084,15 @@ export const cancelBooking = async (req: Request, res: Response) => {
 
       // Wave 2.9 — see the note above: online cancellation is off for
       // this booking.
-      if (!booking.cancellation) {
-        res.status(409).send('This booking cannot be cancelled online. Please contact the agency to cancel it.')
+      // R15: cancel request available on every booking; paid option only affects refund terms.
+
+      // R13-LIFE-14 - a Pending charge makes the request un-actionable
+      // (approve would 409 CANCEL_PENDING_CHARGES in executeStaffCancel):
+      // refuse filing so junk never enters the queue. Same charge check
+      // as guardTerminalCancel.
+      const pendingCharge = await ContractCharge.findOne({ booking: booking._id, status: bookcarsTypes.ApprovalDecision.Pending }).select('_id').lean()
+      if (pendingCharge) {
+        res.status(409).send('CANCEL_PENDING_CHARGES: This booking has pending contract charges. Decide them first, then cancel.')
         return
       }
 
@@ -3987,6 +5103,10 @@ export const cancelBooking = async (req: Request, res: Response) => {
       if (sessionUserId && mongoose.isValidObjectId(sessionUserId)) {
         booking.cancelRequestBy = new mongoose.Types.ObjectId(sessionUserId)
       }
+      // R13-LIFE-13 - a new request supersedes any earlier denial.
+      booking.cancelRequestDenyReason = undefined
+      booking.cancelRequestDeniedAt = undefined
+      booking.cancelRequestDeniedBy = undefined
       await booking.save()
 
       // Notify supplier
@@ -4013,7 +5133,7 @@ export const cancelBooking = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[booking.cancelBooking] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -4109,13 +5229,18 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
   }).sort({ date: 1, _id: 1 }).lean()
   // R11-N01 (D2) — the user-decided cancellation policy (4 Dec): free
   // until 24h before pickup; inside 24h the first day's rent is kept.
-  // The first day is the contract rate (rentalTotal / wall days — the
+  // The first day is the contract rate (rentalTotalInclVat / wall days — the
   // same basis amendments use), capped at the rent actually collected.
   const round2 = (n: number) => Number(n.toFixed(2))
   const now = new Date()
   const from = booking.from ? new Date(booking.from) : undefined
   const days = helper.daysOrZero(booking.from, booking.to)
-  const firstDayRent = days > 0 ? round2(receivable.rentalTotal / days) : 0
+  // R12-NEW-05 (D2) — the kept day is the TTC first day: rentPaid is
+  // what the customer actually paid (TTC when VAT is on), so keeping
+  // the HT first day would hand back the VAT on a day the agency keeps.
+  // rentalTotalInclVat equals rentalTotal when VAT is off, so the pilot
+  // agency (VAT off) sees no change.
+  const firstDayRent = days > 0 ? round2(receivable.rentalTotalInclVat / days) : 0
   const d2Applies = !!from && !Number.isNaN(from.getTime()) && now.getTime() > from.getTime() - 24 * 60 * 60 * 1000
   const keptPerD2 = d2Applies ? Math.min(firstDayRent, rentPaid) : 0
   // The legs a 'full' (full-per-policy) refund reverses. The
@@ -4163,7 +5288,9 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
       d2Applies,
       keptPerD2,
       byMethod: [...byMethod.entries()].map(([method, amount]) => ({ method, amount })),
-      approvalRequired: approvalRequiredFor(totalRefund),
+      // Wave D ADM-01 residual — pass the plan currency (foreign
+      // totals fail closed instead of comparing raw units to MAD).
+      approvalRequired: approvalRequiredFor(totalRefund, receivable.currency),
       approvalStatus,
       cashSessionOpen: !!cashSession,
       bankSessionOpen: !!bankSession,
@@ -4198,13 +5325,82 @@ const authorizeStaffBooking = async (
   return { ok: true, sessionUser }
 }
 
-const executeStaffCancel = async (
+type TerminalCancelGuard =
+  | { ok: true, plan: bookcarsTypes.RefundPlan, posted: env.RentalPayment[], fullReversalLegs: FullReversalLeg[], partialLegs: env.RentalPayment[], partialAmount: number, partialReason: string }
+  | { ok: false, status: number, message: string }
+
+/**
+ * R13-LIFE-04 — one shared charge-cleanup for the three terminal
+ * paths (staff cancel, status flip, no-show): an Approved charge on a
+ * booking that is about to be cancelled can never be settled after
+ * the cancel (decideCharge refuses Cancelled contracts), so it is
+ * voided (Rejected + auditable note + approvals-queue mirror) — the
+ * R12-NEW-03 void path executeStaffCancel already used. A Pending
+ * charge has no money behind it yet: the no-show voids it too (a
+ * no-show must still be recordable), while the staff cancel refuses
+ * first (CANCEL_PENDING_CHARGES) and the flip path inherits that
+ * refusal — so `voidPending` is true only for the no-show. Returns
+ * the voided charge ids for the cancellationRecord.
+ *
+ * Function declaration (hoisted): update()/updateStatus() call the
+ * guard textually above this definition.
+ */
+async function voidUnsettledChargesForTerminalCancel(
   booking: env.Booking,
   actorId: string,
-  reason: string,
+  opts?: { voidPending?: boolean, context?: string },
+): Promise<mongoose.Types.ObjectId[]> {
+  const context = opts?.context || 'staff cancellation'
+  const statuses = opts?.voidPending
+    ? [bookcarsTypes.ApprovalDecision.Pending, bookcarsTypes.ApprovalDecision.Approved]
+    : [bookcarsTypes.ApprovalDecision.Approved]
+  const charges = await ContractCharge.find({ booking: booking._id, status: { $in: statuses } }).select('_id').lean()
+  const voided: mongoose.Types.ObjectId[] = []
+  for (const charge of charges) {
+    await ContractCharge.updateOne(
+      { _id: charge._id },
+      {
+        status: bookcarsTypes.ApprovalDecision.Rejected,
+        decidedBy: new mongoose.Types.ObjectId(actorId),
+        decidedAt: new Date(),
+        decisionNote: `Voided by ${context} of booking ${booking.reference || booking._id.toString()} — charge never settled.`,
+      },
+    )
+    try {
+      await mirrorApprovalDecision({
+        supplier: booking.supplier,
+        subjectType: 'contract-charge',
+        subject: charge._id.toString(),
+        status: bookcarsTypes.ApprovalDecision.Rejected,
+        decidedBy: actorId,
+        reason: `Voided by ${context} of booking ${booking.reference || booking._id.toString()}.`,
+      })
+    } catch (mirrorErr) {
+      logger.error('[booking.voidUnsettledChargesForTerminalCancel] approval mirror failed for voided charge', mirrorErr)
+    }
+    voided.push(charge._id)
+  }
+  return voided
+}
+
+/**
+ * R13-LIFE-03/05 — the pre-mutation guards of the staff-cancel
+ * workflow, shared by executeStaffCancel (single cancel), update()
+ * (status flip) and updateStatus() (bulk flip pre-validation): state
+ * guards, the Pending-charge refusal, the refund plan, the partial
+ * leg selection, and the approvals gate — including the LIFE-05
+ * `none` rule (a `none` that keeps rent above keptPerD2 needs
+ * approval, like `full`/`partial`). Every refusal happens before
+ * any money moves; the only side effect is the idempotent top-up
+ * approval request the gate opens on refusal. Function declaration
+ * (hoisted) for the same reason as the void helper above.
+ */
+async function guardTerminalCancel(
+  booking: env.Booking,
+  actorId: string,
   refundDecision: bookcarsTypes.CancelRefundDecision,
   partial?: { amount: number, reason: string },
-): Promise<StaffCancelResult> => {
+): Promise<TerminalCancelGuard> {
   // Guards — every refusal happens before any money moves.
   if (booking.deletedAt) {
     return { ok: false, status: 409, message: trashedMessage('booking') }
@@ -4251,6 +5447,12 @@ const executeStaffCancel = async (
     let running = 0
     const prefixSums: number[] = []
     for (const payment of posted) {
+      // Wave D B25 — Charge credits are kept-deposit reclassifications,
+      // excluded from totalRefund; the partial prefix must walk the
+      // same legs or achievable amounts contradict the refundable total.
+      if (payment.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
+        continue
+      }
       running = round2(running + Number(payment.amount || 0))
       prefixSums.push(running)
       partialLegs.push(payment)
@@ -4262,8 +5464,6 @@ const executeStaffCancel = async (
       return { ok: false, status: 400, message: `PARTIAL_REFUND_LEGS: A partial refund reverses whole posted payments, oldest first; ${partialAmount} ${plan.currency} is not a whole-leg total. Achievable amounts: ${prefixSums.join(', ')} ${plan.currency}.` }
     }
   }
-  const requestedBy = booking.cancelRequestBy
-  const requestedAt = booking.cancelRequestAt
 
   // Wave 2.3 — approvals gate: a refund at or above the threshold
   // (10,000 MAD) goes through approvals first. No approved gate means
@@ -4271,13 +5471,31 @@ const executeStaffCancel = async (
   // refused 409 — the booking is untouched. A pending or rejected gate
   // refuses the same way. The gate applies to `full` and `manual`:
   // both put the posted total at stake (manual refunds it later, in
-  // the provider dashboard). `none` keeps everything, so no gate.
+  // the provider dashboard).
+  // R13-LIFE-05 — `none` keeps everything collected, so it used to
+  // skip the gate entirely: a cancel outside the 24 h window kept
+  // the full prepayment in one click. D2 binds `none` now: the
+  // amount kept beyond the D2 allowance is rentPaid − keptPerD2
+  // (inside 24 h that is the rent above the first day; outside it
+  // is all the rent — the deposit leg is untouched by this rule).
+  // When that amount reaches the threshold it needs approval, on the
+  // same gate shape as `full`/`partial` (top-up request + 409).
   // R10-C13 — the gate is measured on the amount actually at
   // stake: the partial amount for a partial refund, the full
   // total otherwise.
-  const gateAmount = refundDecision === 'partial' ? partialAmount : plan.totalRefund
-  const gateRequired = refundDecision === 'partial' ? approvalRequiredFor(gateAmount) : plan.approvalRequired
-  if (refundDecision !== 'none' && gateRequired) {
+  const gateAmount = refundDecision === 'partial'
+    ? partialAmount
+    : refundDecision === 'none'
+      // Wave D B25 — `none` keeps the deposit too: the gate amount
+      // includes depositPaid, not only rent beyond the D2 allowance.
+      ? Math.max(0, Number((rentPaid - (plan.keptPerD2 || 0) + depositPaid).toFixed(2)))
+      : plan.totalRefund
+  const gateRequired = refundDecision === 'partial'
+    ? approvalRequiredFor(gateAmount, plan.currency)
+    : refundDecision === 'none'
+      ? gateAmount > 0 && approvalRequiredFor(gateAmount, plan.currency)
+      : plan.approvalRequired
+  if (gateRequired) {
     const gate = await findLatestApproval(booking.supplier, 'booking-cancel', booking._id.toString())
     const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= gateAmount
     if (!approved) {
@@ -4298,22 +5516,74 @@ const executeStaffCancel = async (
           currency: plan.currency,
           requestedBy: new mongoose.Types.ObjectId(actorId),
           reason: insufficient
-            ? `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${gateAmount} ${plan.currency} (${refundDecision}) — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${gateAmount - (gate.amount || 0)} ${plan.currency}`
-            : `Staff cancel of booking ${booking.reference || booking._id.toString()}: refund ${gateAmount} ${plan.currency} (${refundDecision})`,
+            ? `Staff cancel of booking ${booking.reference || booking._id.toString()}: ${refundDecision === 'none' ? `keep ${gateAmount} ${plan.currency} beyond the D2 allowance (${refundDecision})` : `refund ${gateAmount} ${plan.currency} (${refundDecision})`} — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${gateAmount - (gate.amount || 0)} ${plan.currency}`
+            : `Staff cancel of booking ${booking.reference || booking._id.toString()}: ${refundDecision === 'none' ? `keep ${gateAmount} ${plan.currency} beyond the D2 allowance (${refundDecision})` : `refund ${gateAmount} ${plan.currency} (${refundDecision})`}`,
         })
       }
       if (gate?.status === bookcarsTypes.ApprovalDecision.Rejected) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REJECTED: The refund of ${gateAmount} ${plan.currency} was rejected in approvals. It cannot be refunded through this cancel; change the refund decision or ask for a new approval.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REJECTED: The ${refundDecision === 'none' ? 'kept amount' : 'refund'} of ${gateAmount} ${plan.currency} was rejected in approvals. It cannot be ${refundDecision === 'none' ? 'kept through this cancel' : 'refunded through this cancel'}; change the refund decision or ask for a new approval.` }
       }
       if (gate?.status === bookcarsTypes.ApprovalDecision.Pending) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_PENDING: A refund of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; the approval request is still pending.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_PENDING: A ${refundDecision === 'none' ? 'kept amount' : 'refund'} of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; the approval request is still pending.` }
       }
       if (insufficient) {
-        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: This booking was approved for ${gate.amount || 0} ${plan.currency} but the refund is ${gateAmount} ${plan.currency} — a top-up approval request for ${gateAmount} ${plan.currency} has been opened.` }
+        return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: This booking was approved for ${gate.amount || 0} ${plan.currency} but the ${refundDecision === 'none' ? 'kept amount' : 'refund'} is ${gateAmount} ${plan.currency} — a top-up approval request for ${gateAmount} ${plan.currency} has been opened.` }
       }
-      return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: A refund of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; an approval request has been opened.` }
+      return { ok: false, status: 409, message: `CANCEL_APPROVAL_REQUIRED: A ${refundDecision === 'none' ? 'kept amount' : 'refund'} of ${gateAmount} ${plan.currency} needs approval by the agency manager/owner first; an approval request has been opened.` }
     }
   }
+  return { ok: true, plan, posted, fullReversalLegs, partialLegs, partialAmount, partialReason }
+}
+
+// R15-B9 — the terminal cancel holds the per-booking lock across
+// plan + reverse + save, so a payment cannot post after the plan is
+// computed and strand money on a Cancelled booking. The lock is
+// reentrant (ledger AsyncLocalStorage), so the reversal helpers
+// taking the same lock inside do not deadlock.
+const executeStaffCancel = async (
+  booking: env.Booking,
+  actorId: string,
+  reason: string,
+  refundDecision: bookcarsTypes.CancelRefundDecision,
+  partial?: { amount: number, reason: string },
+): Promise<StaffCancelResult> => withBookingLock(
+  booking._id.toString(),
+  () => executeStaffCancelLocked(booking, actorId, reason, refundDecision, partial),
+)
+
+const executeStaffCancelLocked = async (
+  booking: env.Booking,
+  actorId: string,
+  reason: string,
+  refundDecision: bookcarsTypes.CancelRefundDecision,
+  partial?: { amount: number, reason: string },
+): Promise<StaffCancelResult> => {
+  // R13-LIFE-03/05 — every pre-mutation refusal lives in the shared
+  // guard (state, Pending charges, refund plan, partial legs,
+  // approvals gate incl. the `none` rule). It runs before any money
+  // moves and before any charge is voided.
+  const guard = await guardTerminalCancel(booking, actorId, refundDecision, partial)
+  if (!guard.ok) {
+    return guard
+  }
+  const { plan, fullReversalLegs, partialLegs, partialAmount, partialReason } = guard
+  const rentPaid = plan.rentPaid
+  const depositPaid = plan.depositPaid
+
+  // R12-NEW-03 — an Approved charge on a cancellable booking is
+  // necessarily unsettled (settlement only runs from `complete`, which
+  // needs lifecycle ReturnReview, and cancel is refused for
+  // Active/ReturnReview/Completed). It can never be settled after the
+  // cancel (decideCharge refuses Cancelled contracts), so void it with
+  // the cancel instead of leaving it Approved forever. Blocking the
+  // cancel instead would deadlock: decideCharge only matches Pending
+  // charges, so an Approved charge could never be cleared. The void is
+  // auditable (decidedBy/decidedAt/decisionNote) and mirrored to the
+  // approvals queue like any other charge decision.
+  const voidedChargeIds = await voidUnsettledChargesForTerminalCancel(booking, actorId, { voidPending: false, context: 'staff cancellation' })
+
+  const requestedBy = booking.cancelRequestBy
+  const requestedAt = booking.cancelRequestAt
 
   // Wave 2.3 — a cash refund needs an open Cash session to hand the
   // money back through: with none open the whole cancel is refused,
@@ -4458,7 +5728,22 @@ const executeStaffCancel = async (
           return { ok: false, status: 502, message: `REFUND_FAILED: The provider refund could not be completed (${err.message}). Nothing was cancelled; retry the cancellation once the provider refund succeeds.` }
         }
         if (err instanceof LedgerError) {
+          // R11-N07 — a non-REFUND_FAILED ledger error mid-loop (e.g.
+          // the refund succeeded but the invoice recompute refused)
+          // still leaves the legs already reversed without an audit
+          // record: record the progress before returning, like the
+          // REFUND_FAILED branch above, so a retry resumes from the
+          // remaining legs and never double-refunds one.
+          if (reversedLegs.length > 0) {
+            await recordPartialCancelRefund(reversedLegs, `Cancel failed after ${reversedLegs.length} refund(s): ${err.message}`)
+          }
           return { ok: false, status: 409, message: err.message }
+        }
+        // R11-N07 — a non-ledger throw (infrastructure failure) must
+        // not lose the audit record of the legs already reversed:
+        // record the progress before rethrowing, for the same reason.
+        if (reversedLegs.length > 0) {
+          await recordPartialCancelRefund(reversedLegs, `Cancel failed after ${reversedLegs.length} refund(s): ${err instanceof Error ? err.message : String(err)}`)
         }
         throw err
       }
@@ -4502,6 +5787,9 @@ const executeStaffCancel = async (
     refundedCharge,
     // R11-N01 — first day's rent kept per D2 (0 when D2 does not apply).
     keptPerD2: plan.keptPerD2,
+    // R13-LIFE-04 — charges the shared terminal-cancel cleanup
+    // voided with this cancel.
+    ...(voidedChargeIds.length > 0 ? { voidedChargeIds } : {}),
     refundProviderReferences,
     ...(refundStatus === 'refunded' ? { refundedAt: new Date() } : {}),
     ...(requestedBy ? { requestedBy } : {}),
@@ -4526,6 +5814,9 @@ const executeStaffCancel = async (
     await recordPartialCancelRefund(reversedLegs, `Booking save failed after ${reversedLegs.length} refund(s): ${saveErr instanceof Error ? saveErr.message : String(saveErr)}`)
     throw saveErr
   }
+  // R16 P2-3 — a WhatsApp claim still pending at cancel may be money
+  // already transferred: flag it refund-owed for the queue.
+  await flagWhatsAppClaimsRefundOwed(booking._id, 'Booking cancelled before the WhatsApp transfer was confirmed; refund owed / needs review')
 
   // The driver is told the booking was cancelled. A failing mailer must
   // not fail a completed cancellation (F1 / W4 GAP-06 lesson).
@@ -4551,7 +5842,9 @@ const executeStaffCancel = async (
 export const cancelBookingStaff = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    const { reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.CancelBookingPayload
+    // NEW-P2-05 (D2) — refundDecision is let, not const: a staff cancel
+    // without an explicit decision defaults to 'full' below.
+    let { reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.CancelBookingPayload
     if (!mongoose.isValidObjectId(id)) {
       res.status(400).send('Invalid booking')
       return
@@ -4560,8 +5853,15 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
       res.status(400).send('CANCEL_REASON: Cancelling a booking requires a reason of 3 to 1000 characters.')
       return
     }
+    // NEW-P2-05 (D2) — same default as decideCancelRequest: a staff
+    // cancel without an explicit refund decision refunds per policy
+    // ('full': D2 — first day's rent kept inside 24h, everything
+    // refunded outside it). An invalid value is still refused.
+    if (refundDecision === undefined || refundDecision === null || (refundDecision as unknown) === '') {
+      refundDecision = 'full'
+    }
     if (!isValidRefundDecision(refundDecision)) {
-      res.status(400).send('CANCEL_REFUND_DECISION: The refund decision is required: full (refund everything collected), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
+      res.status(400).send('CANCEL_REFUND_DECISION: The refund decision must be full (refund per policy, D2), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
       return
     }
     if (refundDecision === 'partial') {
@@ -4582,6 +5882,10 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
     const scope = await authorizeStaffBooking(req, booking, 'cancel bookings')
     if (!scope.ok) {
       res.status(scope.status).send(scope.message)
+      return
+    }
+    if (refundDecision !== 'full' && !(await canDecideRefunds(req, scope.sessionUser, booking.supplier.toString()))) {
+      res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
       return
     }
     const result = await executeStaffCancel(booking, scope.sessionUser._id.toString(), reason, refundDecision, refundDecision === 'partial' ? { amount: partialRefundAmount!, reason: partialRefundReason! } : undefined)
@@ -4610,7 +5914,7 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[booking.cancelBookingStaff] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -4629,9 +5933,18 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
 export const getCancelRequests = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
-    let suppliers = (body.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
+    if (body?.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((supplierId) => !mongoose.Types.ObjectId.isValid(supplierId)))) {
+      sendApiError(req, res, 400, 'INVALID_SUPPLIERS')
+      return
+    }
+    let suppliers = (body?.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
 
     const sessionUserId = req.user?._id
     const sessionUser = await User.findById(sessionUserId)
@@ -4684,8 +5997,8 @@ export const getCancelRequests = async (req: Request, res: Response) => {
 
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
-    logger.error(`[booking.getCancelRequests] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.getCancelRequests] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -4704,7 +6017,9 @@ export const getCancelRequests = async (req: Request, res: Response) => {
 export const decideCancelRequest = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    const { decision, reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.DecideCancelRequestPayload
+    // NEW-P2-05 (D2) — refundDecision is let, not const: approving
+    // without choosing one defaults to 'full' below (the D2 rule).
+    let { decision, reason, refundDecision, partialRefundAmount, partialRefundReason } = req.body as bookcarsTypes.DecideCancelRequestPayload
     if (!mongoose.isValidObjectId(id)) {
       res.status(400).send('Invalid booking')
       return
@@ -4717,8 +6032,17 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       res.status(400).send('CANCEL_REASON: Deciding a cancel request requires a reason of 3 to 1000 characters.')
       return
     }
+    // NEW-P2-05 (D2) — the staff decision defaults to the D2 rule when
+    // staff approve without choosing: 'full' is full-per-policy
+    // (computeRefundPlan keeps the first day's rent inside 24h and
+    // refunds everything outside it), so the default IS the D2 outcome.
+    // Staff may still choose otherwise explicitly; an invalid value is
+    // refused, and a missing decision is never a silent 'none'.
+    if (decision === 'approve' && (refundDecision === undefined || refundDecision === null || (refundDecision as unknown) === '')) {
+      refundDecision = 'full'
+    }
     if (decision === 'approve' && !isValidRefundDecision(refundDecision)) {
-      res.status(400).send('CANCEL_REFUND_DECISION: Approving a cancel request requires a refund decision: full (refund everything collected), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
+      res.status(400).send('CANCEL_REFUND_DECISION: Approving a cancel request requires a refund decision: full (refund per policy, D2), partial (refund an amount, with a reason), none (keep the money collected), or manual (refund later in the provider dashboard).')
       return
     }
     if (decision === 'approve' && refundDecision === 'partial') {
@@ -4745,10 +6069,21 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
       res.status(409).send(`NO_CANCEL_REQUEST: Booking ${booking._id.toString()} has no pending cancel request.`)
       return
     }
+    if ((decision === 'deny' || refundDecision !== 'full')
+      && !(await canDecideRefunds(req, scope.sessionUser, booking.supplier.toString()))) {
+      res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
+      return
+    }
     if (decision === 'deny') {
+      // R13-LIFE-13 - the deny reason was validated above (3-1000
+      // chars) and then discarded: persist it on the booking so a
+      // denied request leaves an audit trail.
       booking.cancelRequest = false
       booking.cancelRequestAt = undefined
       booking.cancelRequestBy = undefined
+      booking.cancelRequestDenyReason = reason
+      booking.cancelRequestDeniedAt = new Date()
+      booking.cancelRequestDeniedBy = scope.sessionUser._id
       await booking.save()
       res.json(booking)
       return
@@ -4777,7 +6112,7 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[booking.decideCancelRequest] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -4785,9 +6120,14 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
  * R10-C13 — mark a manual refund done: a booking cancelled with
  * refundDecision 'manual' sits at refundStatus 'pending' until
  * staff confirm the money went back in the provider dashboard.
- * This clears the pending status (and records the provider
- * references, if given). Staff only (ManageBookings, like the
- * cancel it follows).
+ * R13-LIFE-02 — the same endpoint clears a no-show deposit
+ * remainder: a no-show record whose pendingRefundAmount is still
+ * owed sits at refundStatus 'pending' too, and marking it done
+ * moves the remainder into refundedDeposit and clears the pending
+ * figure. (A wire rent refund still to send keeps the record
+ * pending — the money has not all left yet.) This clears the pending
+ * status (and records the provider references, if given). Staff only
+ * (ManageBookings, like the cancel it follows).
  *
  * @export
  * @async
@@ -4798,7 +6138,7 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
 export const markManualRefundDone = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    const { refundProviderReferences } = (req.body || {}) as { refundProviderReferences?: unknown }
+    const { refundProviderReferences, refundedAmount } = (req.body || {}) as { refundProviderReferences?: unknown, refundedAmount?: unknown }
     if (!mongoose.isValidObjectId(id)) {
       res.status(400).send('Invalid booking')
       return
@@ -4813,23 +6153,173 @@ export const markManualRefundDone = async (req: Request, res: Response) => {
       res.status(scope.status).send(scope.message)
       return
     }
-    if (booking.cancellationRecord?.refundDecision !== 'manual' || booking.cancellationRecord?.refundStatus !== 'pending') {
+    if (!(await canDecideRefunds(req, scope.sessionUser, booking.supplier.toString()))) {
+      res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
+      return
+    }
+    // R13-LIFE-02 — a no-show remainder is a pending manual refund
+    // too, even though its refundDecision is 'full' (the rent part
+    // was refunded per D2) or 'manual' (remainder only).
+    const record = booking.cancellationRecord
+    const pendingRemainder = Number(record?.pendingRefundAmount || 0)
+    // NEW-P2-03 — an overpaid completion whose disposition sits at
+    // refundStatus 'pending' is a pending manual refund too: the
+    // customer is owed the disposition amount (a refund in the provider
+    // dashboard, or a credit applied to a future booking). It is
+    // checked before the cancellation-record guard below (a Completed
+    // booking has no cancellationRecord). The amount must match the
+    // disposition exactly — a partial refund stays pending until the
+    // full amount is accounted for. Rent debits already recorded for
+    // it do not change the expected figure: they are how the refund
+    // was sent (the pending-refunds row already shrank by them);
+    // marking done closes the record.
+    const overpaid = booking.overpaidDisposition
+    if (overpaid?.refundStatus === 'pending'
+      && (overpaid.action === 'refund' || overpaid.action === 'credit')) {
+      if (typeof refundedAmount !== 'number' || !Number.isFinite(refundedAmount) || refundedAmount < 0) {
+        res.status(400).send('MANUAL_REFUND_AMOUNT: Marking a manual refund done requires the refunded amount (refundedAmount, a number).')
+        return
+      }
+      const expectedOverpaid = Number(Number(overpaid.amount || 0).toFixed(2))
+      const recordedDebitForCheck = await getRentDebitsSince(
+        booking._id,
+        overpaid.recordedAt ? new Date(overpaid.recordedAt) : new Date(0),
+      )
+      const remainingOverpaid = Number(Math.max(0, expectedOverpaid - recordedDebitForCheck).toFixed(2))
+      if (Number(refundedAmount.toFixed(2)) !== expectedOverpaid
+        && Number(refundedAmount.toFixed(2)) !== remainingOverpaid) {
+        res.status(409).send(`MANUAL_REFUND_AMOUNT_MISMATCH: The refunded amount (${refundedAmount}) does not match the amount this completion owes back (${expectedOverpaid}). Record the refund for the disposition amount, not a different figure.`)
+        return
+      }
+      const overpaidReferences = Array.isArray(refundProviderReferences)
+        ? refundProviderReferences.filter((ref): ref is string => typeof ref === 'string' && ref.trim().length > 0)
+        : []
+      // Wave D B24 — marking done must net the books: post a Rent
+      // debit for whatever part of the disposition is not already
+      // recorded as a posted Rent debit, so the receivable stops
+      // reading overpaid and the invoice paidAmount follows. Method
+      // Other + source Adjustment: the money left outside the
+      // drawers (provider dashboard / credit), no session movement.
+      // R16 P2-4 — only Rent debits recorded FOR this disposition
+      // (since it was recorded) count toward it: the disposition
+      // amount was computed from the receivable after earlier debits
+      // already reduced posted payments, so counting every debit
+      // ever double-counted them and left the books overpaid. Same
+      // window the pending-refunds row already uses.
+      const recordedDebit = await getRentDebitsSince(
+        booking._id,
+        overpaid.recordedAt ? new Date(overpaid.recordedAt) : new Date(0),
+      )
+      const shortfall = Number((expectedOverpaid - recordedDebit).toFixed(2))
+      if (shortfall > 0) {
+        await postRentalPayment({
+          bookingId: booking._id,
+          supplierId: booking.supplier,
+          date: new Date(),
+          amount: shortfall,
+          currency: String(booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase(),
+          method: bookcarsTypes.RentalPaymentMethod.Other,
+          purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+          direction: bookcarsTypes.RentalPaymentDirection.Debit,
+          source: bookcarsTypes.RentalPaymentSource.Adjustment,
+          status: bookcarsTypes.RentalPaymentStatus.Posted,
+          idempotencyKey: `overpaid-refund-done-${booking._id.toString()}`,
+          actorId: scope.sessionUser._id,
+          note: `Overpaid disposition refund marked done (${overpaid.action})`,
+          reference: overpaidReferences[0],
+        })
+      }
+      overpaid.refundStatus = 'refunded'
+      overpaid.refundedAt = new Date()
+      if (overpaidReferences.length > 0) {
+        overpaid.refundProviderReferences = [...(overpaid.refundProviderReferences || []), ...overpaidReferences]
+      }
+      await booking.save()
+      res.json(await populateBookingForDetail(booking._id))
+      return
+    }
+    if (!record || record.refundStatus !== 'pending'
+      || (record.refundDecision !== 'manual' && pendingRemainder <= 0)) {
       res.status(409).send('MANUAL_REFUND_NOT_PENDING: This booking has no pending manual refund to mark done.')
+      return
+    }
+    // R13-LIFE-05 — the amount actually refunded must be validated
+    // against the plan before the refund is marked done: a dashboard
+    // refund could otherwise return the kept first day (or nothing
+    // at all) and still be marked done. The expected figure is the
+    // money still owed back — the no-show remainder plus any wire
+    // rent still to send — or, for a pure manual refund (nothing
+    // reversed yet), the plan total (rent + deposit − keptPerD2);
+    // a partial manual is validated against its partial amount.
+    if (typeof refundedAmount !== 'number' || !Number.isFinite(refundedAmount) || refundedAmount < 0) {
+      res.status(400).send('MANUAL_REFUND_AMOUNT: Marking a manual refund done requires the refunded amount (refundedAmount, a number).')
+      return
+    }
+    const round2 = (n: number) => Number(n.toFixed(2))
+    const isNoShowRemainder = pendingRemainder > 0
+    const pendingWire = await getPendingWireRefundAmount(booking._id)
+    const owedBack = round2(pendingRemainder + pendingWire)
+    const expectedAmount = record.refundDecision === 'partial'
+      ? round2(Number(record.partialRefundAmount || 0))
+      : owedBack > 0
+        ? owedBack
+        : round2((record.rentPaid || 0) + (record.depositPaid || 0) - (record.keptPerD2 || 0))
+    // R18 — accept either the full plan amount or the remaining amount
+    // after manual refund debits already recorded since cancellation
+    // (the pending-refunds row shows the remaining figure).
+    const manualDebitRows = await RentalPayment.aggregate<{ total: number }>([
+      {
+        $match: {
+          booking: booking._id,
+          direction: bookcarsTypes.RentalPaymentDirection.Debit,
+          purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, bookcarsTypes.RentalPaymentPurpose.Deposit] },
+          $or: [{ reversedFrom: { $exists: false } }, { reversedFrom: null }],
+          ...(record.cancelledAt ? { createdAt: { $gte: new Date(record.cancelledAt) } } : {}),
+        },
+      },
+      { $match: { $or: postedStatusOr } },
+      { $group: { _id: null, total: { $sum: '$amount' } } },
+    ])
+    const manualDebits = round2(Number(manualDebitRows[0]?.total || 0))
+    const remainingAmount = round2(Math.max(0, expectedAmount - manualDebits))
+    if (round2(refundedAmount) !== expectedAmount && round2(refundedAmount) !== remainingAmount) {
+      res.status(409).send(`MANUAL_REFUND_AMOUNT_MISMATCH: The refunded amount (${refundedAmount}) does not match the amount this cancellation owes back (${expectedAmount}, ${remainingAmount} remaining after recorded refund debits). Record the refund for the plan amount, not a different figure.`)
       return
     }
     const references = Array.isArray(refundProviderReferences)
       ? refundProviderReferences.filter((ref): ref is string => typeof ref === 'string' && ref.trim().length > 0)
       : []
-    booking.cancellationRecord.refundStatus = 'refunded'
-    booking.cancellationRecord.refundedAt = new Date()
+    record.refundStatus = 'refunded'
+    record.refundedAmount = expectedAmount
+    if (isNoShowRemainder) {
+      // The remainder the no-show owed back is now paid: it joins
+      // the refunded deposit (it IS deposit money) and the pending
+      // figure clears.
+      record.refundedDeposit = Number(((record.refundedDeposit || 0) + pendingRemainder).toFixed(2))
+      record.pendingRefundAmount = 0
+      if ((await getPendingWireRefundAmount(booking._id)) > 0) {
+        record.refundStatus = 'pending'
+      }
+    } else if (record.refundDecision === 'manual' && owedBack <= 0) {
+      // A pure manual refund reverses nothing in the ledger: the
+      // split follows the plan (refundable rent, then the deposit).
+      // (When money was still owed back — wire / remainder — the
+      // split was already recorded by the reversal, so it is left
+      // alone here.)
+      record.refundedRent = Number(((record.refundedRent || 0) + Math.max(0, round2((record.rentPaid || 0) - (record.keptPerD2 || 0)))).toFixed(2))
+      record.refundedDeposit = Number(((record.refundedDeposit || 0) + (record.depositPaid || 0)).toFixed(2))
+    }
+    if (record.refundStatus === 'refunded') {
+      record.refundedAt = new Date()
+    }
     if (references.length > 0) {
-      booking.cancellationRecord.refundProviderReferences = [...(booking.cancellationRecord.refundProviderReferences || []), ...references]
+      record.refundProviderReferences = [...(record.refundProviderReferences || []), ...references]
     }
     await booking.save()
     res.json(await populateBookingForDetail(booking._id))
   } catch (err) {
     logger.error(`[booking.markManualRefundDone] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -4861,9 +6351,17 @@ export const requestAmend = async (req: Request, res: Response) => {
       const sessionUser = sessionUserId ? await User.findById(sessionUserId) : null
       const isOwner = !!sessionUserId && booking.driver._id.toString() === sessionUserId
       const sessionAgencyId = agencySupplierId(req)
+      // QA 12 Dec — this route has no agency middleware, so req.agency
+      // is unset and agencySupplierId() fell back to the staff member's
+      // own _id: staff booking-detail opens 403'd. Resolve the
+      // membership against the booking's agency instead.
+      const staffContext = sessionUser?.type === bookcarsTypes.UserType.Staff
+        ? await getAgencyContext({ _id: String(sessionUser._id), type: sessionUser.type }, booking.supplier._id?.toString())
+        : null
       const isSupplier = !!sessionUser
         && [bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)
-        && booking.supplier._id?.toString() === sessionAgencyId
+        && (booking.supplier._id?.toString() === sessionAgencyId
+          || (!!staffContext && hasAgencyPermission(staffContext, AgencyPermission.ReadBookings)))
       const isAdmin = !!sessionUser && sessionUser.type === bookcarsTypes.UserType.Admin
       if (!isOwner && !isSupplier && !isAdmin) {
         logger.error(`[booking.requestAmend] Forbidden attempt to request an amendment for booking ${id} by user ${sessionUserId}`)
@@ -4953,7 +6451,7 @@ export const requestAmend = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[booking.requestAmend] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -4973,10 +6471,19 @@ export const requestAmend = async (req: Request, res: Response) => {
 export const getAmendRequests = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
+    if (body?.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((supplierId) => !mongoose.Types.ObjectId.isValid(supplierId)))) {
+      sendApiError(req, res, 400, 'INVALID_SUPPLIERS')
+      return
+    }
     const language = req.params.language || 'en'
-    let suppliers = (body.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
+    let suppliers = (body?.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
     const sessionUserId = req.user?._id
     const sessionUser = await User.findById(sessionUserId)
     if (!sessionUser || sessionUser.type === bookcarsTypes.UserType.User) {
@@ -5030,8 +6537,8 @@ export const getAmendRequests = async (req: Request, res: Response) => {
     }
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
-    logger.error(`[booking.getAmendRequests] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.getAmendRequests] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -5144,7 +6651,7 @@ export const decideAmendRequest = async (req: Request, res: Response) => {
     res.json(amendMessage)
   } catch (err) {
     logger.error(`[booking.decideAmendRequest] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -5186,7 +6693,7 @@ export const getRefundPlan = async (req: Request, res: Response) => {
     res.json(plan)
   } catch (err) {
     logger.error(`[booking.getRefundPlan] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -5284,7 +6791,7 @@ export const resendConfirmation = async (req: Request, res: Response) => {
     res.json({ sent: true })
   } catch (err) {
     logger.error('[booking.resendConfirmation]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -5307,8 +6814,10 @@ export const confirmReservation = async (req: Request, res: Response) => {
     }
     // Owner/Manager only: CounterAgent and Accountant may not confirm
     // a hold — the confirm is a commercial commitment (the car is
-    // blocked indefinitely from here on). The platform Admin acts as
-    // Owner through the middleware; agency Suppliers resolve as Owner.
+    // blocked until the payment deadline — 7 days before pickup by
+    // default — and a staff decision after it; R13-LIFE-08). The
+    // platform Admin acts as Owner through the middleware; agency
+    // Suppliers resolve as Owner.
     const role = req.agency?.role
       || (scope.sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
     if (role !== bookcarsTypes.AgencyRole.Owner && role !== bookcarsTypes.AgencyRole.Manager) {
@@ -5331,8 +6840,91 @@ export const confirmReservation = async (req: Request, res: Response) => {
       res.status(409).send('Only a booking that has not been handed over can be confirmed')
       return
     }
-    // Safe retry: already confirmed.
+    // Wave D B19 — deadline override is capped at pickup (a 10-year
+    // override defeated LIFE-08), and a re-confirm may move it.
+    // R16 P3-7 — the override is bounded and audited on the booking
+    // (paymentDueOverride), not just a server log line: at most
+    // MAX_PAYMENT_DUE_OVERRIDES explicit overrides per booking, and
+    // the days form must be a positive WHOLE number of days landing
+    // strictly in the future (0 / fractional / <= now are refused,
+    // like the string-date path always refused past dates). Sending
+    // both forms, or a non-string date / non-number days, is a 400
+    // instead of being silently ignored.
+    const MAX_PAYMENT_DUE_OVERRIDES = 5
+    const rawDueByEarly = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueBy
+    const rawDueInDaysEarly = (req.body as { paymentDueBy?: unknown, paymentDueInDays?: unknown } | undefined)?.paymentDueInDays
+    type DeadlineOverride = { value: Date, source: 'date' | 'days', days?: number }
+    const parseDeadlineOverride = (): { ok: true, override?: DeadlineOverride } | { ok: false } => {
+      const pickup = booking.from ? new Date(booking.from) : undefined
+      const hasDueBy = rawDueByEarly !== undefined && rawDueByEarly !== null && rawDueByEarly !== ''
+      const hasDueInDays = rawDueInDaysEarly !== undefined && rawDueInDaysEarly !== null && rawDueInDaysEarly !== ''
+      if (hasDueBy && hasDueInDays) {
+        return { ok: false }
+      }
+      if (hasDueBy) {
+        if (typeof rawDueByEarly !== 'string' || !rawDueByEarly.trim()) {
+          return { ok: false }
+        }
+        const parsed = new Date(rawDueByEarly.trim())
+        if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()
+          || (pickup && !Number.isNaN(pickup.getTime()) && parsed.getTime() > pickup.getTime())) {
+          return { ok: false }
+        }
+        return { ok: true, override: { value: parsed, source: 'date' } }
+      }
+      if (hasDueInDays) {
+        if (typeof rawDueInDaysEarly !== 'number' || !Number.isInteger(rawDueInDaysEarly)
+          || rawDueInDaysEarly < 1 || rawDueInDaysEarly > 365) {
+          return { ok: false }
+        }
+        const parsed = new Date(Date.now() + rawDueInDaysEarly * 24 * 60 * 60 * 1000)
+        if (parsed.getTime() <= Date.now()
+          || (pickup && !Number.isNaN(pickup.getTime()) && parsed.getTime() > pickup.getTime())) {
+          return { ok: false }
+        }
+        return { ok: true, override: { value: parsed, source: 'days', days: rawDueInDaysEarly } }
+      }
+      return { ok: true, override: undefined }
+    }
+    // Stamp the audit field + enforce the repeat bound. Returns false
+    // when the bound is exhausted (caller answers 409). Re-applying
+    // the SAME deadline is a no-op retry, not a new override.
+    const applyDeadlineOverride = (override: DeadlineOverride): boolean => {
+      const current = booking.paymentDueBy ? new Date(booking.paymentDueBy) : undefined
+      if (current && current.getTime() === override.value.getTime()) {
+        return true
+      }
+      const count = Number(booking.paymentDueOverride?.count || 0)
+      if (count >= MAX_PAYMENT_DUE_OVERRIDES) {
+        return false
+      }
+      booking.paymentDueOverride = {
+        count: count + 1,
+        lastBy: new mongoose.Types.ObjectId(scope.sessionUser._id.toString()),
+        lastAt: new Date(),
+        previousDueBy: current,
+        source: override.source,
+        days: override.days,
+      }
+      booking.paymentDueBy = override.value
+      return true
+    }
+    // Safe retry: already confirmed. An explicit deadline in the
+    // body still updates it (audited in the server log).
     if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Confirmed) {
+      const parsed = parseDeadlineOverride()
+      if (!parsed.ok) {
+        res.status(400).send('Invalid payment deadline: expected a future date no later than pickup')
+        return
+      }
+      if (parsed.override) {
+        if (!applyDeadlineOverride(parsed.override)) {
+          res.status(409).send('Payment deadline override limit reached for this booking')
+          return
+        }
+        await booking.save()
+        logger.info(`[booking.confirmReservation] Payment deadline for booking ${booking._id.toString()} moved to ${parsed.override.value.toISOString()} by user ${scope.sessionUser._id.toString()} (override ${booking.paymentDueOverride?.count || 0})`)
+      }
       res.json(await populateBookingForDetail(booking._id))
       return
     }
@@ -5360,6 +6952,32 @@ export const confirmReservation = async (req: Request, res: Response) => {
     booking.expireAt = null
     booking.confirmedBy = new mongoose.Types.ObjectId(scope.sessionUser._id.toString())
     booking.confirmedAt = new Date()
+    // R13-LIFE-08 — payment deadline (user decision 7 Dec 2026):
+    // default 7 days before pickup (immediate — now — when pickup
+    // is within 7 days); an explicit paymentDueBy (ISO date) or
+    // paymentDueInDays (number) in the body overrides it. The
+    // deadline is a staff-queue trigger, never an auto-release: at
+    // the deadline the hold surfaces on the confirmed-unpaid list +
+    // reminder, and a human decides (no auto-no-show either).
+    // REVERSIBLE DEFAULTS — the default lives in
+    // defaultPaymentDueBy (utils/ledger.ts, shared with the
+    // provider-paid checkout and the ledger refresh, NEW-P2-02);
+    // change the 7 there (and the matching comment on the Booking
+    // model) to change the default with one word; change the queue
+    // consequence in autoReminders.
+    const deadlineOverride = parseDeadlineOverride()
+    if (!deadlineOverride.ok) {
+      res.status(400).send('Invalid payment deadline: expected a future date no later than pickup')
+      return
+    }
+    if (deadlineOverride.override) {
+      if (!applyDeadlineOverride(deadlineOverride.override)) {
+        res.status(409).send('Payment deadline override limit reached for this booking')
+        return
+      }
+    } else {
+      booking.paymentDueBy = defaultPaymentDueBy(booking.from)
+    }
     // R7-20 — clear the hold stamp on re-confirm (same pair ledger.ts
     // clears when a refresh confirms a hold): a stale stamp would
     // block the next legitimate refund.
@@ -5387,7 +7005,7 @@ export const confirmReservation = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.confirmReservation] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -5443,7 +7061,7 @@ export const refreshPaymentStatus = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.refreshPaymentStatus] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -5465,9 +7083,18 @@ export const refreshPaymentStatus = async (req: Request, res: Response) => {
 export const getConfirmedUnpaid = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
-    let suppliers = (body.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
+    if (body?.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((supplierId) => !mongoose.Types.ObjectId.isValid(supplierId)))) {
+      sendApiError(req, res, 400, 'INVALID_SUPPLIERS')
+      return
+    }
+    let suppliers = (body?.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
 
     const sessionUserId = req.user?._id
     const sessionUser = await User.findById(sessionUserId)
@@ -5521,9 +7148,16 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
       // Legacy rows get a 48h confirm-or-cancel deadline from their
       // creation (their createdAt is long past, so the deadline reads
       // as "now" for old rows — the watchlist surfaces them first).
+      // R13-LIFE-08 — the payment deadline is the confirm-or-chase
+      // deadline for a confirmed hold (legacy rows keep their 48 h
+      // figure): at the deadline the hold stays on this watchlist
+      // for a human to decide (staff queue — no auto-release, no
+      // auto-no-show). It is also exposed as paymentDueBy on the row
+      // so the watchlist can render/sort it directly.
+      const paymentDueBy = row.paymentDueBy ? new Date(row.paymentDueBy) : undefined
       const confirmBy = legacyReserved
         ? new Date(new Date((row as { createdAt?: Date }).createdAt || Date.now()).getTime() + env.PAY_LATER_HOLD_EXPIRE_AT * 1000)
-        : undefined
+        : paymentDueBy
       resultData.push({
         booking: row as unknown as bookcarsTypes.Booking,
         outstandingBalance: receivable.outstandingBalance,
@@ -5534,6 +7168,7 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
         legacyReserved,
         paidButUnconfirmed,
         confirmBy,
+        paymentDueBy,
       })
     }
 
@@ -5542,8 +7177,8 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
     const pageRows = resultData.slice(start, start + size)
     res.json([{ resultData: pageRows, pageInfo: [{ totalRecords }] }])
   } catch (err) {
-    logger.error(`[booking.getConfirmedUnpaid] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.getConfirmedUnpaid] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -5569,22 +7204,137 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
  */
 /**
  * R10-C14 — the shared no-show application: used by markNoShow
- * (staff) and the auto-no-show pass (C10). A paid no-show
- * forfeits the deposit already paid (no new charge is needed):
- * the forfeiture is the configured noShowFeeAmount capped at
- * the deposit paid, else the full deposit paid. A configured fee
- * below the deposit leaves the remainder held as a credit on the
- * cancelled booking (visible in the record as depositPaid −
- * forfeitedAmount, refundable manually later). Also clears any
- * pending amend request (C16) and the cancel request, and writes
- * the cancellationRecord with the forfeiture.
+ * (staff) and the auto-no-show pass (C10). R13-LIFE-02 (user decision
+ * 7 Dec, research pick option 1 + option 3's bookkeeping fix): a
+ * no-show is a late cancellation, so the deposit already paid is
+ * forfeited and the rent is refunded per D2 — the first day's rent is
+ * kept (a no-show is by definition inside the 24 h window) and the
+ * rest goes back through the cancel path's reversal legs. The
+ * forfeiture is the configured noShowFeeAmount capped at the deposit
+ * paid, else the full deposit paid. When a configured fee is below
+ * the deposit, the remainder is recorded as owed
+ * (pendingRefundAmount) and the record sits at refundStatus
+ * 'pending' until staff return it — it is never promised as a credit
+ * the code does not record. Also clears any pending amend request
+ * (C16) and the cancel request, and writes the cancellationRecord
+ * with the forfeiture and the refund. Refunds run BEFORE the status
+ * flip, so a failed provider refund (or a cash refund with no open
+ * cash session) cancels nothing: the booking stays live and the
+ * error names the legs already refunded, exactly like the staff
+ * cancel. The deposit leg is never reversed.
  */
-export const applyNoShow = async (booking: env.Booking, actorId: string): Promise<void> => {
-  const receivable = await getContractReceivable(booking)
-  const depositPaid = receivable.depositPayments
+// R15-B9 — same per-booking lock as the staff cancel (reentrant).
+export const applyNoShow = async (booking: env.Booking, actorId: string): Promise<void> =>
+  withBookingLock(booking._id.toString(), () => applyNoShowLocked(booking, actorId))
+
+const applyNoShowLocked = async (booking: env.Booking, actorId: string): Promise<void> => {
+  // R13-LIFE-02 — the D2 plan, computed exactly as the staff cancel
+  // computes it (computeRefundPlan): firstDayRent from the TTC rental
+  // total / wall days, keptPerD2 capped at the rent collected.
+  const { plan, fullReversalLegs } = await computeRefundPlan(booking)
+  const rentPaid = plan.rentPaid
+  const depositPaid = plan.depositPaid
   const settings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('noShowFeeAmount').lean()
   const configuredFee = Number(settings?.noShowFeeAmount || 0)
   const forfeitedAmount = configuredFee > 0 ? Math.min(configuredFee, depositPaid) : depositPaid
+  // The deposit leg stays forfeited (no reversal) and Charge credits
+  // stay put: only the rent legs go back, oldest-first up to
+  // rentPaid − keptPerD2, the straddling rent leg partially.
+  const rentLegs = fullReversalLegs.filter(({ payment }) => (payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Rent)
+  // R13-LIFE-02 — a cash rent refund needs an open Cash session to
+  // hand the money back through, like the staff cancel: refuse
+  // BEFORE any money moves, so the auto pass leaves the booking for
+  // staff instead of refunding cash with no drawer record.
+  const cashToRefund = rentLegs
+    .filter(({ payment }) => payment.method === bookcarsTypes.RentalPaymentMethod.Cash)
+    .reduce((sum, { amount }) => sum + amount, 0)
+  if (cashToRefund > 0 && !plan.cashSessionOpen) {
+    throw new Error(`NO_SHOW_NO_CASH_SESSION: This no-show refunds ${cashToRefund} ${plan.currency} in cash, but no cash session is open. Open a cash session first, then mark the no-show.`)
+  }
+  // R15-B7 — the no-show money movement carries the same >=10,000
+  // MAD approval gate as the staff cancel: the rent refund PLUS the
+  // forfeited deposit is the amount at stake. Unapproved, nothing
+  // moves — staff mark-no-show answers 409 and the auto pass leaves
+  // the booking for staff (its catch logs and moves on).
+  const rentRefundTotal = Number(rentLegs.reduce((sum, { amount }) => sum + amount, 0).toFixed(2))
+  const noShowGateAmount = Number((rentRefundTotal + forfeitedAmount).toFixed(2))
+  if (noShowGateAmount > 0 && approvalRequiredFor(noShowGateAmount, plan.currency)) {
+    const gate = await findLatestApproval(booking.supplier, 'booking-cancel', booking._id.toString())
+    const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= noShowGateAmount
+    if (!approved) {
+      const insufficient = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved
+      if (!gate || gate.status === bookcarsTypes.ApprovalDecision.Rejected || insufficient) {
+        await produceApprovalRequest({
+          supplier: booking.supplier,
+          subjectType: 'booking-cancel',
+          subject: booking._id.toString(),
+          amount: noShowGateAmount,
+          currency: plan.currency,
+          requestedBy: new mongoose.Types.ObjectId(actorId),
+          reason: `No-show of booking ${booking.reference || booking._id.toString()}: refund ${rentRefundTotal} ${plan.currency} rent and forfeit ${forfeitedAmount} ${plan.currency} deposit${insufficient ? ` — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${noShowGateAmount - (gate.amount || 0)} ${plan.currency}` : ''}`,
+        })
+      }
+      if (gate?.status === bookcarsTypes.ApprovalDecision.Rejected) {
+        throw new Error(`NO_SHOW_APPROVAL_REJECTED: The no-show refund/forfeiture of ${noShowGateAmount} ${plan.currency} was rejected in approvals. Change the refund decision or ask for a new approval.`)
+      }
+      if (gate?.status === bookcarsTypes.ApprovalDecision.Pending) {
+        throw new Error(`NO_SHOW_APPROVAL_PENDING: A no-show refund/forfeiture of ${noShowGateAmount} ${plan.currency} needs approval by the agency manager/owner first; the approval request is still pending.`)
+      }
+      throw new Error(`NO_SHOW_APPROVAL_REQUIRED: A no-show refund/forfeiture of ${noShowGateAmount} ${plan.currency} needs approval by the agency manager/owner first; an approval request has been opened.`)
+    }
+  }
+  let refundedRent = 0
+  const refundProviderReferences: string[] = []
+  const reversedWireReversalIds: mongoose.Types.ObjectId[] = []
+  for (const { payment, amount: reversalAmount } of rentLegs) {
+    try {
+      const reversal = await reverseRentalPayment({
+        paymentId: payment._id,
+        actorId,
+        idempotencyKey: `noshow-refund-${booking._id.toString()}-${payment._id.toString()}`,
+        note: `No-show rent refund of booking ${booking.reference || booking._id.toString()} (D2: first day's rent kept)`,
+        ...(reversalAmount < Number(payment.amount || 0) ? { amount: reversalAmount } : {}),
+      })
+      refundedRent = Number((refundedRent + reversalAmount).toFixed(2))
+      if (payment.method === bookcarsTypes.RentalPaymentMethod.BankTransfer) {
+        reversedWireReversalIds.push(reversal._id)
+      }
+      if (reversal.refundProviderReference) {
+        refundProviderReferences.push(reversal.refundProviderReference)
+      }
+    } catch (err) {
+      if (err instanceof LedgerError && err.code === 'REFUND_FAILED') {
+        throw new Error(`REFUND_FAILED: The provider refund could not be completed (${err.message}). ${refundedRent > 0 ? `${refundedRent} ${plan.currency} of rent was already refunded and is recorded on the payments; ` : ''}Nothing was cancelled; retry the no-show once the provider refund succeeds.`)
+      }
+      throw err
+    }
+  }
+  // A wire refund whose reversal posted without a Bank session
+  // movement: the ledger reversal stands, but the bank drawer never
+  // saw the money leave, so the refund stays pending for follow-up.
+  let wireRefundPending = false
+  for (const reversalId of reversedWireReversalIds) {
+    const hasMovement = await CashMovement.exists({ rentalPayment: reversalId })
+    if (!hasMovement) {
+      wireRefundPending = true
+      break
+    }
+  }
+  // R13-LIFE-02 (option 3) — the remainder below a configured fee is
+  // money owed back, recorded on the record so the pending-refunds
+  // list + chase can see it.
+  const round2 = (n: number) => Number(n.toFixed(2))
+  const pendingRefundAmount = round2(Math.max(0, depositPaid - forfeitedAmount))
+  const refundDecision: bookcarsTypes.CancelRefundDecision = refundedRent > 0 ? 'full' : pendingRefundAmount > 0 ? 'manual' : 'none'
+  const refundStatus: bookcarsTypes.CancelRefundStatus = wireRefundPending || pendingRefundAmount > 0 ? 'pending' : refundedRent > 0 ? 'refunded' : 'none'
+  // R13-LIFE-04 — void the unsettled charges with the shared
+  // terminal-cancel cleanup, AFTER the refund loop succeeded: a
+  // no-show must still be recordable, and a Pending charge has no
+  // money behind it yet — so both Pending and Approved unsettled
+  // charges are voided, not refused (unlike the staff cancel, which
+  // refuses on Pending first). Voiding after the loop means a failed
+  // refund leaves the booking — and its charges — untouched.
+  const voidedChargeIds = await voidUnsettledChargesForTerminalCancel(booking, actorId, { voidPending: true, context: 'no-show' })
   booking.status = bookcarsTypes.BookingStatus.Cancelled
   booking.lifecycle = bookcarsTypes.ContractLifecycle.Cancelled
   booking.noShowAt = new Date()
@@ -5606,20 +7356,31 @@ export const applyNoShow = async (booking: env.Booking, actorId: string): Promis
     reason: 'No-show: the customer did not collect the car.',
     cancelledBy: new mongoose.Types.ObjectId(actorId),
     cancelledAt: new Date(),
-    refundDecision: 'none',
-    refundStatus: 'none',
-    rentPaid: receivable.postedPayments,
+    refundDecision,
+    refundStatus,
+    rentPaid,
     depositPaid,
-    refundedRent: 0,
+    refundedRent,
     refundedDeposit: 0,
     refundedCharge: 0,
-    refundProviderReferences: [],
+    refundProviderReferences,
+    // R11-N01 — first day's rent kept per D2 (0 when D2 does not apply).
+    keptPerD2: plan.keptPerD2,
+    // R13-LIFE-04 — charges the shared terminal-cancel cleanup
+    // voided with this no-show (Pending + Approved, both unsettled).
+    ...(voidedChargeIds.length > 0 ? { voidedChargeIds } : {}),
     forfeitedAmount,
+    // R13-LIFE-02 — the deposit remainder owed back (0 when the full
+    // deposit is forfeited).
+    pendingRefundAmount,
+    ...(refundStatus === 'refunded' ? { refundedAt: new Date() } : {}),
   }
   // Cancelled reserves nothing, so the availability save only
   // frees the dates (and bumps the reservation version for any
   // concurrent check) — the same shape as executeStaffCancel.
   await saveBookingWithAvailability(booking)
+  // R16 P2-3 — pending WhatsApp claim at no-show: refund-owed.
+  await flagWhatsAppClaimsRefundOwed(booking._id, 'Booking marked no-show before the WhatsApp transfer was confirmed; refund owed / needs review')
 }
 
 export const markNoShow = async (req: Request, res: Response) => {
@@ -5669,6 +7430,12 @@ export const markNoShow = async (req: Request, res: Response) => {
       res.status(409).send('NO_SHOW_TOO_EARLY: The scheduled pickup time has not passed yet.')
       return
     }
+    const noShowReceivable = await getContractReceivable(booking)
+    if ((noShowReceivable.postedPayments > 0 || noShowReceivable.depositPayments > 0)
+      && !(await canDecideRefunds(req, scope.sessionUser, booking.supplier.toString()))) {
+      res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
+      return
+    }
     await applyNoShow(booking, scope.sessionUser._id.toString())
     try {
       await notifyDriver(booking)
@@ -5677,8 +7444,19 @@ export const markNoShow = async (req: Request, res: Response) => {
     }
     res.json(booking)
   } catch (err) {
+    // R13-LIFE-02 — applyNoShow refuses before any money moves when
+    // the rent refund needs a cash session (409, like the staff
+    // cancel) or a provider refund fails (502): neither is a bare 400.
+    if (err instanceof Error && (err.message.startsWith('NO_SHOW_NO_CASH_SESSION') || err.message.startsWith('NO_SHOW_APPROVAL_'))) {
+      res.status(409).send(err.message)
+      return
+    }
+    if (err instanceof Error && err.message.startsWith('REFUND_FAILED')) {
+      res.status(502).send(err.message)
+      return
+    }
     logger.error(`[booking.markNoShow] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -5698,8 +7476,19 @@ export const markNoShow = async (req: Request, res: Response) => {
 export const getOverdueBookings = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
+    // R22 — this list had no page/size validation at all (abc/xyz
+    // silently returned an empty 200) and mapped supplier ids
+    // unvalidated (bad id = ObjectId throw 500).
+    if (!Number.isInteger(page) || !Number.isInteger(size)) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
+    if (body.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((id) => !helper.isValidObjectId(id)))) {
+      sendApiError(req, res, 400, 'INVALID_SUPPLIERS')
+      return
+    }
     let suppliers = (body.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
 
     const sessionUserId = req.user?._id
@@ -5751,7 +7540,15 @@ export const getOverdueBookings = async (req: Request, res: Response) => {
       // without it resolves dueAt to a hair AFTER `now` and the
       // isOverdue check below is false by a millisecond race (the
       // same race R8-32 fixed in autoReminders by threading `now`).
-      const receivable = await getContractReceivable(row as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>, undefined, now)
+      // R11-N04 — a Completed row ages from its completion date, not
+      // from `now`: closeWithBalance.recordedAt when the contract was
+      // closed with a balance, else the rental end (the autoReminders
+      // R9-32 shape). Without it a Completed-with-balance row reads
+      // overdueSince = now, 0h/0d old forever.
+      const completionAt = row.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+        ? (row.closeWithBalance?.recordedAt ? new Date(row.closeWithBalance.recordedAt) : new Date(row.to))
+        : undefined
+      const receivable = await getContractReceivable(row as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>, completionAt, now)
       if (!isOverdue(receivable.outstandingBalance, receivable.dueAt, now)) {
         continue
       }
@@ -5773,8 +7570,8 @@ export const getOverdueBookings = async (req: Request, res: Response) => {
 
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
-    logger.error(`[booking.getOverdueBookings] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.getOverdueBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -5865,8 +7662,8 @@ export const trashBookings = async (req: Request, res: Response) => {
     }
     res.sendStatus(200)
   } catch (err) {
-    logger.error(`[booking.trashBookings] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.trashBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -6040,8 +7837,8 @@ export const restoreBookings = async (req: Request, res: Response) => {
     res.sendStatus(200)
     })
   } catch (err) {
-    logger.error(`[booking.restoreBookings] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.restoreBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -6065,12 +7862,21 @@ export const restoreBookings = async (req: Request, res: Response) => {
 export const getTrashedBookings = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
     // R-1 (same as getBookings): bad page/size fails fast with a
     // specific 400 instead of a Mongoose throw in the catch.
     if (!Number.isInteger(page) || !Number.isInteger(size) || page < 1 || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
+    // R21: same malformed-body guard as getBookings.
+    if (!Array.isArray(body.suppliers) || body.suppliers.some((id) => !helper.isValidObjectId(id))) {
+      sendApiError(req, res, 400, 'INVALID_BOOKING_SUPPLIERS')
+      return
+    }
+    if (body.filter?.keyword !== undefined && typeof body.filter.keyword !== 'string') {
+      sendApiError(req, res, 400, 'INVALID_BOOKING_KEYWORD')
       return
     }
     let suppliers = body.suppliers.map((id) => new mongoose.Types.ObjectId(id))
@@ -6149,8 +7955,8 @@ export const getTrashedBookings = async (req: Request, res: Response) => {
 
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
-    logger.error(`[booking.getTrashedBookings] ${i18n.t('ERROR')} ${JSON.stringify(req.body)}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    logger.error(`[booking.getTrashedBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -6203,6 +8009,6 @@ export const getBookingTrashWarning = async (req: Request, res: Response) => {
     res.json(warning)
   } catch (err) {
     logger.error(`[booking.getBookingTrashWarning] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

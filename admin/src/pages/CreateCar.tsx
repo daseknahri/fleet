@@ -45,6 +45,7 @@ import { UserContextType, useUserContext } from '@/context/UserContext'
 import { Option, Supplier } from '@/models/common'
 import { schema, FormFields, DateBasedPrice } from '@/models/CarForm'
 
+import useDirtyFormWarning from '@/hooks/useDirtyFormWarning'
 import '@/assets/css/create-car.css'
 
 const CreateCar = () => {
@@ -66,7 +67,7 @@ const CreateCar = () => {
   const {
     control,
     handleSubmit,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
     setValue,
     register,
     getValues,
@@ -150,6 +151,7 @@ const CreateCar = () => {
   })
 
   // Use watch to track form values
+  useDirtyFormWarning(isDirty)
   const isDateBasedPrice = useWatch({ control, name: 'isDateBasedPrice' })
   const dateBasedPrices = useWatch({ control, name: 'dateBasedPrices' })
   const range = useWatch({ control, name: 'range' })

@@ -16,6 +16,8 @@ import Car from '../models/Car'
 import DateBasedPrice from '../models/DateBasedPrice'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { agencySupplierId, AgencyPermission, hasAgencyPermission, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
@@ -24,6 +26,30 @@ import Location from '../models/Location'
 import { normalizeFiscalFields, applyFiscalFields } from '../utils/fiscal'
 import { normalizeContractTerms } from '../utils/contractTerms'
 import AgencyMembership from '../models/AgencyMembership'
+import RentalPayment from '../models/RentalPayment'
+import Invoice from '../models/Invoice'
+import ContractCharge from '../models/ContractCharge'
+import Quote from '../models/Quote'
+import ContractSnapshot from '../models/ContractSnapshot'
+import ContractInspection from '../models/ContractInspection'
+import AgentSettlement from '../models/AgentSettlement'
+import CashSession from '../models/CashSession'
+import { supportsTransactions } from '../utils/ledger'
+import { normalizeWhatsAppNumber } from '../utils/whatsappNumber'
+import { isSeedSupplier } from '../utils/seedGuard'
+import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
+import CashMovement from '../models/CashMovement'
+import MaintenanceExpense from '../models/MaintenanceExpense'
+import MaintenanceSchedule from '../models/MaintenanceSchedule'
+import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
+import Agent from '../models/Agent'
+import Reminder from '../models/Reminder'
+import BankDetails from '../models/BankDetails'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
+import ReportView from '../models/ReportView'
+import Country from '../models/Country'
+import LocationValue from '../models/LocationValue'
+import ParkingSpot from '../models/ParkingSpot'
 
 /**
  * Validate Supplier by fullname.
@@ -52,7 +78,7 @@ export const validate = async (req: Request, res: Response) => {
     }
   } catch (err) {
     logger.error(`[supplier.validate] ${i18n.t('ERROR')} ${fullName}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -75,9 +101,22 @@ export const update = async (req: Request, res: Response) => {
     }
 
     // begin of security check
+    // R15 (auth P1-1/P2-6) — Staff were never scoped to their agency
+    // here: a Manager of agency A could rewrite agency B's profile
+    // or blacklist ANY account (including the platform admin). Now:
+    // Admin any supplier; Supplier only itself; Staff only the
+    // agency their membership belongs to. Platform fields
+    // (blacklisted / supplierCarLimit / priceChangeRate) are
+    // admin-only below — a supplier must not raise its own cap or
+    // clear its own blacklist through a Manager.
     const sessionUserId = req.user?._id
     const sessionUser = await User.findById(sessionUserId)
-    if (!sessionUser || sessionUser.type === bookcarsTypes.UserType.User || (sessionUser.type === bookcarsTypes.UserType.Supplier && sessionUserId !== _id)) {
+    const isAdmin = sessionUser?.type === bookcarsTypes.UserType.Admin
+    const ownAgencyId = agencySupplierId(req)
+    if (!sessionUser
+      || sessionUser.type === bookcarsTypes.UserType.User
+      || (sessionUser.type === bookcarsTypes.UserType.Supplier && sessionUserId !== _id)
+      || (sessionUser.type === bookcarsTypes.UserType.Staff && ownAgencyId !== _id)) {
       logger.error(`[supplier.update] Unauthorized attempt to update supplier ${_id} by user ${sessionUserId}`)
       res.status(403).send('Forbidden: You cannot update supplier information')
       return
@@ -90,7 +129,10 @@ export const update = async (req: Request, res: Response) => {
       await logAdminCrossAgencyAccess(req, [_id], 'supplier:update')
     }
 
-    const supplier = await User.findById(_id)
+    // R15 (auth P1-1) — the target must actually be a supplier: the
+    // old findById let this endpoint write supplier fields (and
+    // blacklisted) onto admin/staff/customer rows.
+    const supplier = await User.findOne({ _id, type: bookcarsTypes.UserType.Supplier })
 
     if (supplier) {
       // GA-PAR-01: fiscal identity + VAT (validated: trimmed, length-capped,
@@ -114,6 +156,7 @@ export const update = async (req: Request, res: Response) => {
         location,
         bio,
         payLater,
+        whatsappNumber,
         licenseRequired,
         minimumRentalDays,
         priceChangeRate,
@@ -126,12 +169,36 @@ export const update = async (req: Request, res: Response) => {
       supplier.location = location
       supplier.bio = bio
       supplier.payLater = payLater
+      // WhatsApp payment flow: absent = leave unchanged, present
+      // (incl. empty) = set/clear. R16 P2-7 — stored canonical
+      // E.164 (+212...) so the customer's wa.me link always works;
+      // a Moroccan local number (06...) is converted, anything
+      // unusable is refused here instead of at the customer.
+      if (whatsappNumber !== undefined) {
+        const normalized = normalizeWhatsAppNumber(whatsappNumber)
+        if (!normalized.ok) {
+          res.status(400).send('Invalid WhatsApp number: use international format (e.g. +212612345678) or a Moroccan local number (06...)')
+          return
+        }
+        supplier.whatsappNumber = normalized.value
+      }
       supplier.licenseRequired = licenseRequired
       supplier.minimumRentalDays = minimumRentalDays
-      supplier.priceChangeRate = priceChangeRate
-      supplier.supplierCarLimit = supplierCarLimit
       supplier.notifyAdminOnNewCar = notifyAdminOnNewCar
-      supplier.blacklisted = !!blacklisted
+      // R15 (auth P2-6) — platform commercial controls are
+      // admin-only; agency callers keep their stored values even
+      // when the payload carries different ones (the admin form
+      // echoes them back, so ignoring is not a breaking change).
+      if (isAdmin) {
+        supplier.priceChangeRate = priceChangeRate
+        supplier.supplierCarLimit = supplierCarLimit
+        const wasBlacklisted = !!supplier.blacklisted
+        supplier.blacklisted = !!blacklisted
+        if (supplier.blacklisted && !wasBlacklisted) {
+          // Blacklisting revokes live sessions immediately.
+          supplier.tokenVersion = (supplier.tokenVersion ?? 0) + 1
+        }
+      }
       applyFiscalFields(supplier as unknown as Record<string, any>, fiscal)
       if (terms.present.has('contractTermsFr')) {
         supplier.contractTermsFr = terms.value.contractTermsFr
@@ -149,6 +216,7 @@ export const update = async (req: Request, res: Response) => {
         bio: supplier.bio,
         avatar: supplier.avatar,
         payLater: supplier.payLater,
+        whatsappNumber: supplier.whatsappNumber || '',
         contracts: supplier.contracts,
         minimumRentalDays: supplier.minimumRentalDays,
         licenseRequired: supplier.licenseRequired,
@@ -175,7 +243,106 @@ export const update = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[supplier.update] ${i18n.t('ERROR')} ${_id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * R13-DATA-01 — purge-blocker pre-checks at supplier scope, mirroring
+ * the booking-purge guard set (bookingController.ts:3126-3147) keyed by
+ * supplier instead of booking. Returns the first blocker found, or
+ * null when the supplier has no linked rows and may be deleted.
+ * Exported for reuse by userController.deleteUsers (bulk path).
+ *
+ * @param {string} supplierId
+ * @returns {Promise<{ type: string, label: string } | null>}
+ */
+export const findSupplierPurgeBlocker = async (supplierId: string): Promise<{ type: string, label: string } | null> => {
+  // Wave D (R14 #10 + auth P3-8) — coverage extended to every
+  // money/history row keyed by supplier: cash movements, ANY cash
+  // session (closed sessions are the Z-report history), maintenance
+  // expenses/schedules/work-orders, agents and reminders. Config
+  // rows (bank details, return settings, report views, owned
+  // locations/countries, seasonal prices) cascade instead — see
+  // cascadeSupplierOwnedRows below.
+  const [booking, payment, invoice, charge, quote, snapshot, inspection, settlement, session, movement, maintExpense, maintSchedule, maintWorkOrder, agent, reminder] = await Promise.all([
+    Booking.findOne({ supplier: supplierId }).select('_id').lean(),
+    RentalPayment.findOne({ supplier: supplierId }).select('_id').lean(),
+    Invoice.findOne({ supplier: supplierId }).select('_id').lean(),
+    ContractCharge.findOne({ supplier: supplierId }).select('_id').lean(),
+    Quote.findOne({ supplier: supplierId }).select('_id').lean(),
+    ContractSnapshot.findOne({ supplier: supplierId }).select('_id').lean(),
+    ContractInspection.findOne({ supplier: supplierId }).select('_id').lean(),
+    AgentSettlement.findOne({ supplier: supplierId }).select('_id').lean(),
+    CashSession.findOne({ supplier: supplierId }).select('_id').lean(),
+    CashMovement.findOne({ supplier: supplierId }).select('_id').lean(),
+    MaintenanceExpense.findOne({ supplier: supplierId }).select('_id').lean(),
+    MaintenanceSchedule.findOne({ supplier: supplierId }).select('_id').lean(),
+    MaintenanceWorkOrder.findOne({ supplier: supplierId }).select('_id').lean(),
+    Agent.findOne({ supplier: supplierId }).select('_id').lean(),
+    Reminder.findOne({ supplier: supplierId }).select('_id').lean(),
+  ])
+  const blockers: Array<[unknown, string, string]> = [
+    [booking, 'BOOKING', 'bookings'],
+    [payment, 'RENTAL_PAYMENT', 'rental payments'],
+    [invoice, 'INVOICE', 'invoices'],
+    [charge, 'CONTRACT_CHARGE', 'contract charges'],
+    [quote, 'QUOTE', 'quotes'],
+    [snapshot, 'CONTRACT_SNAPSHOT', 'contract snapshots'],
+    [inspection, 'CONTRACT_INSPECTION', 'contract inspections'],
+    [settlement, 'AGENT_SETTLEMENT', 'agent settlements'],
+    [session, 'CASH_SESSION', 'cash sessions'],
+    [movement, 'CASH_MOVEMENT', 'cash movements'],
+    [maintExpense, 'MAINTENANCE_EXPENSE', 'maintenance expenses'],
+    [maintSchedule, 'MAINTENANCE_SCHEDULE', 'maintenance schedules'],
+    [maintWorkOrder, 'MAINTENANCE_WORK_ORDER', 'maintenance work orders'],
+    [agent, 'AGENT', 'agents'],
+    [reminder, 'REMINDER', 'reminders'],
+  ]
+  const found = blockers.find(([row]) => !!row)
+  return found ? { type: found[1], label: found[2] } : null
+}
+
+/**
+ * Wave D (auth P3-8 + R14 #11) — cascade the supplier-owned CONFIG
+ * rows that used to orphan on purge: bank details, return settings,
+ * report views, owned locations/countries (with their values and
+ * parking spots) and the cars' seasonal-price rows (the bulk-delete
+ * path missed those). Money/history rows are blockers above, never
+ * deleted here. Shared by deleteSupplier and userController
+ * deleteUsers so the two cascades cannot fork again.
+ */
+export const cascadeSupplierOwnedRows = async (
+  supplierId: string,
+  cars: Array<{ dateBasedPrices?: unknown[] }>,
+  opts: { session?: mongoose.ClientSession } = {},
+) => {
+  await BankDetails.deleteMany({ supplier: supplierId }, opts)
+  await AgencyReturnSettings.deleteMany({ supplier: supplierId }, opts)
+  await ReportView.deleteMany({ supplier: supplierId }, opts)
+  const locations = await Location.find({ supplier: supplierId }).select('_id values parkingSpots').lean()
+  const countries = await Country.find({ supplier: supplierId }).select('_id values').lean()
+  const parkingSpotIds = locations.flatMap((location) => location.parkingSpots || [])
+  const parkingSpots = parkingSpotIds.length
+    ? await ParkingSpot.find({ _id: { $in: parkingSpotIds } }).select('_id values').lean()
+    : []
+  const valueIds = [
+    ...locations.flatMap((location) => location.values || []),
+    ...countries.flatMap((country) => country.values || []),
+    ...parkingSpots.flatMap((spot) => spot.values || []),
+  ]
+  if (parkingSpotIds.length) {
+    await ParkingSpot.deleteMany({ _id: { $in: parkingSpotIds } }, opts)
+  }
+  if (valueIds.length) {
+    await LocationValue.deleteMany({ _id: { $in: valueIds as mongoose.Types.ObjectId[] } }, opts)
+  }
+  await Location.deleteMany({ supplier: supplierId }, opts)
+  await Country.deleteMany({ supplier: supplierId }, opts)
+  for (const car of cars) {
+    if (car.dateBasedPrices?.length) {
+      await DateBasedPrice.deleteMany({ _id: { $in: car.dateBasedPrices as mongoose.Types.ObjectId[] } }, opts)
+    }
   }
 }
 
@@ -202,44 +369,63 @@ export const deleteSupplier = async (req: Request, res: Response) => {
     }
     // end of security check
 
+    // R18 — malformed id is a client error, not a CastError 500.
+    if (!mongoose.isValidObjectId(id)) {
+      res.status(400).send('Invalid supplier id')
+      return
+    }
     const supplier = await User.findById(id)
     if (supplier) {
-      await User.deleteOne({ _id: id })
-
-      if (supplier.avatar) {
-        const avatar = path.join(env.CDN_USERS, supplier.avatar)
-        if (await helper.pathExists(avatar)) {
-          await asyncFs.unlink(avatar)
-        }
+      // NEW-P2-11 — the GA supplier is seed data and is never
+      // hard-deleted, even with zero linked rows.
+      if (isSeedSupplier(supplier.fullName)) {
+        res.status(409).send(`SEED_PROTECTED: Supplier ${id} is seed data and cannot be deleted.`)
+        return
       }
 
+      // R13-DATA-01 — purge-blocker pre-checks at supplier scope (same
+      // guard set as the booking purge, bookingController.ts:3126-3147).
+      // Any linked booking, money row or open cash session blocks the
+      // delete with 409 naming the blocker. Money rows are NEVER
+      // deleted by the cascade — the booking/client purge precedent is
+      // block-don't-delete, and deleting RentalPayment/Invoice rows
+      // would destroy the audit trail.
+      const blocker = await findSupplierPurgeBlocker(id)
+      if (blocker) {
+        res.status(409).send(`PURGE_BLOCKED_${blocker.type}: Supplier ${id} has ${blocker.label} and cannot be deleted.`)
+        return
+      }
+
+      // Collect every owned file first; they are unlinked AFTER the
+      // database transaction commits (files are not transactional).
+      // R15 — stored filenames are containment-checked before any
+      // unlink (a poisoned `../../` value must not delete outside
+      // the CDN dirs); rejected names are simply skipped.
+      const filesToDelete: string[] = []
+      const collectStored = (dir: string, name?: string | null) => {
+        const resolved = resolveStoredFilePath(dir, name)
+        if (resolved) {
+          filesToDelete.push(resolved)
+        }
+      }
+      collectStored(env.CDN_USERS, supplier.avatar)
       if (supplier.contracts && supplier.contracts.length > 0) {
         for (const contract of supplier.contracts) {
-          if (contract.file) {
-            const file = path.join(env.CDN_CONTRACTS, contract.file)
-            if (await helper.pathExists(file)) {
-              await asyncFs.unlink(file)
-            }
-          }
+          collectStored(env.CDN_CONTRACTS, contract.file)
         }
       }
-
-      if (supplier.stampFile) {
-        const stamp = path.join(env.CDN_CONTRACTS, supplier.stampFile)
-        if (await helper.pathExists(stamp)) {
-          await asyncFs.unlink(stamp)
+      collectStored(env.CDN_CONTRACTS, supplier.stampFile)
+      const cars = await Car.find({ supplier: id })
+      for (const car of cars) {
+        collectStored(env.CDN_CARS, car.image)
+        // Wave D (auth P3-8) — gallery + private car documents too.
+        for (const image of car.images || []) {
+          collectStored(env.CDN_CARS, image)
+        }
+        for (const doc of car.documents || []) {
+          collectStored(env.CDN_CAR_DOCUMENTS, doc.file)
         }
       }
-
-      await NotificationCounter.deleteMany({ user: id })
-      await Notification.deleteMany({ user: id })
-      // H-024 (hardening Wave 4): the cascade predates agency memberships and
-      // left them behind - a deleted agency's staff kept an active membership
-      // (and therefore a live agency context in verifyToken) pointing at a
-      // supplier that no longer exists. Remove the agency's memberships with
-      // the rest of its data. The staff user accounts themselves are global
-      // and stay; with no active membership they fail closed at verifyToken.
-      await AgencyMembership.deleteMany({ supplier: id })
       const additionalDrivers = (
         await Booking
           .find(
@@ -248,20 +434,66 @@ export const deleteSupplier = async (req: Request, res: Response) => {
           .select('_additionalDriver -_id')
           .lean()
       ).map((b) => b._additionalDriver)
-      await AdditionalDriver.deleteMany({ _id: { $in: additionalDrivers } })
-      await Booking.deleteMany({ supplier: id })
-      const cars = await Car.find({ supplier: id })
-      await Car.deleteMany({ supplier: id })
-      for (const car of cars) {
-        if (car.dateBasedPrices?.length > 0) {
-          await DateBasedPrice.deleteMany({ _id: { $in: car.dateBasedPrices } })
-        }
 
-        if (car.image) {
-          const image = path.join(env.CDN_CARS, car.image)
-          if (await helper.pathExists(image)) {
-            await asyncFs.unlink(image)
+      // R13-DATA-01 — the whole cascade runs in one transaction (the
+      // supportsTransactions() pattern from
+      // contractOperationController.ts) so a mid-cascade failure cannot
+      // half-delete an agency. Without transaction support the deletes
+      // run in the same order, unbatched, as before.
+      const deleteDbRows = async (dbSession?: mongoose.ClientSession) => {
+        const opts = dbSession ? { session: dbSession } : {}
+        await User.deleteOne({ _id: id }, opts)
+        await NotificationCounter.deleteMany({ user: id }, opts)
+        await Notification.deleteMany({ user: id }, opts)
+        // H-024 (hardening Wave 4): the cascade predates agency memberships and
+        // left them behind - a deleted agency's staff kept an active membership
+        // (and therefore a live agency context in verifyToken) pointing at a
+        // supplier that no longer exists. Remove the agency's memberships with
+        // the rest of its data. The staff user accounts themselves are global
+        // and stay; with no active membership they fail closed at verifyToken.
+        // R15 gate repair — stamp explicit deactivation on the
+        // agency's staff before their memberships go, so their
+        // sessions/sign-in die with the agency (re-linking to
+        // another agency clears the stamp).
+        const agencyMemberships = await AgencyMembership.find({ supplier: id }).select('user').lean()
+        if (agencyMemberships.length > 0) {
+          await User.updateMany(
+            {
+              _id: { $in: agencyMemberships.map((m) => m.user) },
+              type: bookcarsTypes.UserType.Staff,
+              $or: [{ deactivatedAt: { $exists: false } }, { deactivatedAt: null }],
+            },
+            { $set: { deactivatedAt: new Date() }, $inc: { tokenVersion: 1 } },
+            opts,
+          )
+        }
+        await AgencyMembership.deleteMany({ supplier: id }, opts)
+        await AdditionalDriver.deleteMany({ _id: { $in: additionalDrivers } }, opts)
+        await Booking.deleteMany({ supplier: id }, opts)
+        await Car.deleteMany({ supplier: id }, opts)
+        await cascadeSupplierOwnedRows(id, cars, opts)
+      }
+
+      const dbSession = await mongoose.startSession()
+      try {
+        if (supportsTransactions()) {
+          await dbSession.withTransaction(() => deleteDbRows(dbSession))
+        } else {
+          await deleteDbRows()
+        }
+      } finally {
+        await dbSession.endSession()
+      }
+
+      // Best-effort file cleanup after the commit: a failed unlink must
+      // not 400 a delete that already committed.
+      for (const file of filesToDelete) {
+        try {
+          if (await helper.pathExists(file)) {
+            await asyncFs.unlink(file)
           }
+        } catch (unlinkErr) {
+          logger.warn(`[supplier.delete] Failed to delete file for supplier ${id}`, unlinkErr)
         }
       }
     } else {
@@ -271,7 +503,7 @@ export const deleteSupplier = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[supplier.delete] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -322,6 +554,7 @@ export const getSupplier = async (req: Request, res: Response) => {
       location,
       bio,
       payLater,
+      whatsappNumber,
       contracts,
       licenseRequired,
       minimumRentalDays,
@@ -352,6 +585,7 @@ export const getSupplier = async (req: Request, res: Response) => {
       location,
       bio,
       payLater,
+      whatsappNumber: whatsappNumber || '',
       contracts,
       licenseRequired,
       minimumRentalDays,
@@ -374,7 +608,7 @@ export const getSupplier = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[supplier.getSupplier] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -389,8 +623,13 @@ export const getSupplier = async (req: Request, res: Response) => {
  */
 export const getSuppliers = async (req: Request, res: Response) => {
   try {
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 500)
+    // R18 — page/size must be positive integers (unknown/0/negative 400).
+    if (!Number.isInteger(page) || !Number.isInteger(size)) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
     const keyword = escapeStringRegexp(String(req.query.s || ''))
     const options = 'i'
 
@@ -411,6 +650,10 @@ export const getSuppliers = async (req: Request, res: Response) => {
               {
                 $match: {
                   $expr: { $eq: ['$supplier', '$$supplierId'] },
+                  // R11-N18 — a trashed car is not fleet: count
+                  // non-trashed cars only (the retired Centre Logan
+                  // counted 10 here vs the fleet summary's 9).
+                  deletedAt: null,
                 },
               },
             ],
@@ -448,7 +691,7 @@ export const getSuppliers = async (req: Request, res: Response) => {
     res.json(data)
   } catch (err) {
     logger.error(`[supplier.getSuppliers] ${i18n.t('ERROR')} ${req.query.s}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -479,7 +722,7 @@ export const getAllSuppliers = async (req: Request, res: Response) => {
     res.json(data)
   } catch (err) {
     logger.error(`[supplier.getAllSuppliers] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -494,6 +737,15 @@ export const getAllSuppliers = async (req: Request, res: Response) => {
 export const getFrontendSuppliers = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
+    // R18 — validate payload/dates/location before constructing ids.
+    if (!body || typeof body !== 'object' || !mongoose.isValidObjectId(body.pickupLocation as string)) {
+      res.status(400).send('Invalid pickup location')
+      return
+    }
+    if (!body.from || !body.to || Number.isNaN(new Date(body.from).getTime()) || Number.isNaN(new Date(body.to).getTime())) {
+      res.status(400).send('Invalid rental dates')
+      return
+    }
     const pickupLocation = new mongoose.Types.ObjectId(body.pickupLocation)
     const {
       carType,
@@ -510,13 +762,6 @@ export const getFrontendSuppliers = async (req: Request, res: Response) => {
       to,
     } = body
 
-    if (!from) {
-      throw new Error('from date is required')
-    }
-
-    if (!to) {
-      throw new Error('to date is required')
-    }
 
     if (new Date(from) >= new Date(to)) {
       res.status(400).send('Invalid rental dates')
@@ -756,7 +1001,7 @@ export const getFrontendSuppliers = async (req: Request, res: Response) => {
     res.json(data)
   } catch (err) {
     logger.error(`[supplier.getFrontendSuppliers] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -771,6 +1016,18 @@ export const getFrontendSuppliers = async (req: Request, res: Response) => {
 export const getAdminSuppliers = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
+    // R18 — no payload / malformed filter arrays are 400, not 500.
+    if (!body || typeof body !== 'object' || Array.isArray(body)
+      || (body.fuelPolicy !== undefined && !Array.isArray(body.fuelPolicy))
+      || (body.carType !== undefined && !Array.isArray(body.carType))
+      || (body.gearbox !== undefined && !Array.isArray(body.gearbox))
+      || (body.mileage !== undefined && !Array.isArray(body.mileage))
+      || (body.ranges !== undefined && !Array.isArray(body.ranges))
+      || (body.multimedia !== undefined && !Array.isArray(body.multimedia))
+      || (body.carSpecs !== undefined && (typeof body.carSpecs !== 'object' || body.carSpecs === null))) {
+      res.status(400).send('Invalid supplier search payload')
+      return
+    }
     const {
       carType,
       gearbox,
@@ -790,7 +1047,11 @@ export const getAdminSuppliers = async (req: Request, res: Response) => {
     const $match: mongoose.QueryFilter<bookcarsTypes.Car> = {
       $and: [
         { name: { $regex: keyword, $options: options } },
-        { fuelPolicy: { $in: fuelPolicy } },
+        ...(Array.isArray(fuelPolicy) ? [{ fuelPolicy: { $in: fuelPolicy } }] : []),
+        // R11-N18 — same omission as getSuppliers above: a trashed
+        // car must not surface through the admin supplier search
+        // either (R7-16 did the same for the storefront search).
+        { deletedAt: null },
       ],
     }
 
@@ -898,7 +1159,7 @@ export const getAdminSuppliers = async (req: Request, res: Response) => {
     res.json(data)
   } catch (err) {
     logger.error(`[supplier.getAdminSuppliers] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -916,13 +1177,13 @@ export const createContract = async (req: Request, res: Response) => {
 
   try {
     if (!req.file) {
-      throw new Error('req.file not found')
+      res.status(400).send('Contract file is required'); return
     }
     if (!req.file.originalname.includes('.')) {
-      throw new Error('File extension not found')
+      res.status(400).send('File extension not found'); return
     }
-    if (language.length !== 2) {
-      throw new Error('Language not valid')
+    if (!helper.validateLanguage(language)) {
+      res.status(400).send('Language not valid'); return
     }
 
     const filename = `${req.user?._id}_${nanoid()}_${language}${path.extname(req.file.originalname)}`
@@ -944,7 +1205,7 @@ export const createContract = async (req: Request, res: Response) => {
     res.json(filename)
   } catch (err) {
     logger.error(`[supplier.createContract] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -963,16 +1224,16 @@ export const updateContract = async (req: Request, res: Response) => {
 
   try {
     if (!file) {
-      throw new Error('req.file not found')
+      res.status(400).send('Contract file is required'); return
     }
     if (!file.originalname.includes('.')) {
-      throw new Error('File extension not found')
+      res.status(400).send('File extension not found'); return
     }
     if (!helper.isValidObjectId(id)) {
-      throw new Error('Supplier Id not valid')
+      res.status(400).send('Supplier Id not valid'); return
     }
-    if (language.length !== 2) {
-      throw new Error('Language not valid')
+    if (!helper.validateLanguage(language)) {
+      res.status(400).send('Language not valid'); return
     }
 
     const sessionUser = req.user?._id ? await User.findById(req.user._id).select('_id type') : null
@@ -990,10 +1251,7 @@ export const updateContract = async (req: Request, res: Response) => {
     if (supplier) {
       const contract = supplier.contracts?.find((c) => c.language === language)
       if (contract?.file) {
-        const contractFile = path.join(env.CDN_CONTRACTS, contract.file)
-        if (await helper.pathExists(contractFile)) {
-          await asyncFs.unlink(contractFile)
-        }
+        await unlinkStoredFile(env.CDN_CONTRACTS, contract.file)
       }
 
       const filename = `${supplier._id}_${language}${path.extname(file.originalname)}`
@@ -1025,7 +1283,7 @@ export const updateContract = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[supplier.updateContract] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1043,10 +1301,10 @@ export const deleteContract = async (req: Request, res: Response) => {
 
   try {
     if (!helper.isValidObjectId(id)) {
-      throw new Error('Supplier Id not valid')
+      res.status(400).send('Supplier Id not valid'); return
     }
-    if (language.length !== 2) {
-      throw new Error('Language not valid')
+    if (!helper.validateLanguage(language)) {
+      res.status(400).send('Language not valid'); return
     }
     const sessionUser = req.user?._id ? await User.findById(req.user._id).select('_id type') : null
     const supplier = await User.findOne({ _id: id, type: bookcarsTypes.UserType.Supplier })
@@ -1063,10 +1321,7 @@ export const deleteContract = async (req: Request, res: Response) => {
     if (supplier) {
       const contract = supplier.contracts?.find((c) => c.language === language)
       if (contract?.file) {
-        const contractFile = path.join(env.CDN_CONTRACTS, contract.file)
-        if (await helper.pathExists(contractFile)) {
-          await asyncFs.unlink(contractFile)
-        }
+        await unlinkStoredFile(env.CDN_CONTRACTS, contract.file)
         contract.file = null
       }
 
@@ -1077,7 +1332,7 @@ export const deleteContract = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[supplier.deleteContract] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1140,13 +1395,10 @@ export const uploadStamp = async (req: Request, res: Response) => {
       // Replace: unlink the previous stamp file (best effort — a stale
       // file must never fail the upload).
       if (supplier.stampFile && supplier.stampFile !== filename) {
-        const oldFile = path.join(env.CDN_CONTRACTS, supplier.stampFile)
         try {
-          if (await helper.pathExists(oldFile)) {
-            await asyncFs.unlink(oldFile)
-          }
+          await unlinkStoredFile(env.CDN_CONTRACTS, supplier.stampFile)
         } catch (oldErr) {
-          logger.error(`[supplier.uploadStamp] previous stamp unlink failed ${supplier.stampFile}`, oldErr)
+          logger.error('[supplier.uploadStamp] previous stamp unlink failed', oldErr)
         }
       }
 
@@ -1159,7 +1411,7 @@ export const uploadStamp = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[supplier.uploadStamp] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1191,10 +1443,7 @@ export const deleteStamp = async (req: Request, res: Response) => {
 
     if (supplier) {
       if (supplier.stampFile) {
-        const stampFile = path.join(env.CDN_CONTRACTS, supplier.stampFile)
-        if (await helper.pathExists(stampFile)) {
-          await asyncFs.unlink(stampFile)
-        }
+        await unlinkStoredFile(env.CDN_CONTRACTS, supplier.stampFile)
         // The stamp is the only mutation here, so unset it directly;
         // no document save follows (the in-memory value must not be
         // written back over the unset).
@@ -1207,7 +1456,7 @@ export const deleteStamp = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[supplier.deleteStamp] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1238,11 +1487,11 @@ export const getStamp = async (req: Request, res: Response) => {
       return
     }
 
-    if (!supplier?.stampFile || supplier.stampFile !== path.basename(supplier.stampFile)) {
+    const target = resolveStoredFilePath(env.CDN_CONTRACTS, supplier?.stampFile)
+    if (!supplier?.stampFile || !target) {
       res.sendStatus(404)
       return
     }
-    const target = path.join(env.CDN_CONTRACTS, supplier.stampFile)
     if (!(await helper.pathExists(target))) {
       res.sendStatus(404)
       return
@@ -1251,7 +1500,7 @@ export const getStamp = async (req: Request, res: Response) => {
     res.type(ext === '.png' ? 'image/png' : 'image/jpeg').set('Cache-Control', 'private, no-store').sendFile(target)
   } catch (err) {
     logger.error(`[supplier.getStamp] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -1297,6 +1546,6 @@ export const deleteTempContract = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[supplier.deleteTempContract] ${i18n.t('ERROR')} ${file}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

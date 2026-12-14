@@ -4,16 +4,31 @@ import * as bookcarsTypes from ':bookcars-types'
 import Approval from '../models/Approval'
 import User from '../models/User'
 import * as logger from '../utils/logger'
+import * as env from '../config/env.config'
 import i18n from '../lang/i18n'
-import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import ContractCharge from '../models/ContractCharge'
 import Booking from '../models/Booking'
 import Invoice from '../models/Invoice'
 import RentalPayment from '../models/RentalPayment'
+import CashSession from '../models/CashSession'
 import { APPROVAL_SUBJECT_TYPES, isSelfApproval } from '../utils/approvalPolicy'
 import { refreshBookingPaymentStatus } from '../utils/ledger'
+import { notifyApprovalCreated } from '../utils/approvalProducer'
+import { createInAppNotification } from '../utils/reminderNotify'
+import * as mailHelper from '../utils/mailHelper'
 
-const scope = (req: Request) => req.user?.type === bookcarsTypes.UserType.Admin ? {} : { supplier: agencySupplierId(req) || '000000000000000000000000' }
+// R15 (P2-3) — an admin agency selector is honoured: with a
+// selector the scope is that agency only; without one (platform
+// route or single-resource call) admin scope stays platform-wide
+// and the resource access is audit-logged by the handler.
+const scope = (req: Request): Record<string, unknown> => {
+  const selected = agencySupplierId(req)
+  if (req.user?.type === bookcarsTypes.UserType.Admin) {
+    return selected ? { supplier: selected } : {}
+  }
+  return { supplier: selected || '000000000000000000000000' }
+}
 
 // Display-only enrichment: resolve requester/decider display names into
 // the payload. Approval rows store user ids, and not every viewer may open
@@ -63,18 +78,23 @@ const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unkn
     .filter((row) => row.subjectType === 'rental-payment' && mongoose.isValidObjectId(row.subject))
     .map((row) => String(row.subject))
   const bookingIds = rows
-    .filter((row) => row.subjectType === 'booking' && mongoose.isValidObjectId(row.subject))
+    .filter((row) => (row.subjectType === 'booking' || row.subjectType === 'booking-cancel') && mongoose.isValidObjectId(row.subject))
     .map((row) => String(row.subject))
-  const [invoices, charges, payments, subjectBookings] = await Promise.all([
+  const sessionIds = rows
+    .filter((row) => row.subjectType === 'cash-session-close' && mongoose.isValidObjectId(row.subject))
+    .map((row) => String(row.subject))
+  const [invoices, charges, payments, subjectBookings, sessions] = await Promise.all([
     invoiceIds.length ? Invoice.find({ _id: { $in: invoiceIds } }).select('_id number booking').lean() : Promise.resolve([] as { _id: unknown, number?: unknown, booking?: unknown }[]),
     chargeIds.length ? ContractCharge.find({ _id: { $in: chargeIds } }).select('_id booking').lean() : Promise.resolve([] as { _id: unknown, booking?: unknown }[]),
     paymentIds.length ? RentalPayment.find({ _id: { $in: paymentIds } }).select('_id booking').lean() : Promise.resolve([] as { _id: unknown, booking?: unknown }[]),
     bookingIds.length ? Booking.find({ _id: { $in: bookingIds } }).select('_id reference').lean() : Promise.resolve([] as { _id: unknown, reference?: unknown }[]),
+    sessionIds.length ? CashSession.find({ _id: { $in: sessionIds } }).select('_id account openedAt').lean() : Promise.resolve([] as { _id: unknown, account?: string, openedAt?: Date }[]),
   ])
   const invoiceById = new Map(invoices.map((invoice) => [String(invoice._id), invoice]))
   const chargeById = new Map(charges.map((charge) => [String(charge._id), charge]))
   const paymentById = new Map(payments.map((payment) => [String(payment._id), payment]))
   const bookingRefById = new Map(subjectBookings.map((booking) => [String(booking._id), booking.reference ? String(booking.reference) : '']))
+  const sessionById = new Map(sessions.map((session) => [String(session._id), session]))
   // Booking references for the bookings behind invoices, charges and
   // payments (one query for all three — the label names the contract,
   // not the inner record).
@@ -119,6 +139,25 @@ const withSubjectUrls = async <T extends { subject?: unknown, subjectType?: unkn
       const ref = bookingRefById.get(String(row.subject))
       return { ...row, subjectUrl: `/update-booking?b=${row.subject}`, ...(ref ? { subjectLabel: ref } : {}) }
     }
+    // R11-N06 — a booking-cancel approval points at the cancelled
+    // booking (same route as a plain booking row); the label names
+    // the action so the row does not read as a plain booking.
+    if (row.subjectType === 'booking-cancel' && mongoose.isValidObjectId(row.subject)) {
+      const ref = bookingRefById.get(String(row.subject))
+      return { ...row, subjectUrl: `/update-booking?b=${row.subject}`, subjectLabel: ref ? `Cancellation — ${ref}` : 'Booking cancellation' }
+    }
+    // R11-N06 — a cash-session-close approval points at the cash
+    // journal (no per-session page exists); the label is the session
+    // account + opened date, since CashSession has no human number.
+    if (row.subjectType === 'cash-session-close' && mongoose.isValidObjectId(row.subject)) {
+      const session = sessionById.get(String(row.subject))
+      if (session) {
+        const opened = session.openedAt ? new Date(session.openedAt).toISOString().slice(0, 10) : ''
+        const account = session.account ? String(session.account) : ''
+        const accountLabel = account ? `${account.charAt(0).toUpperCase()}${account.slice(1)} ` : ''
+        return { ...row, subjectUrl: '/caisse', subjectLabel: `Cash session close — ${accountLabel}${opened}`.trim() }
+      }
+    }
     return row
   })
 }
@@ -138,7 +177,7 @@ export const list = async (req: Request, res: Response) => {
     const rows = await Approval.find(query).sort({ createdAt: -1 }).lean()
     res.json(await withSubjectUrls(await withNames(rows)))
   } catch (err) {
-    logger.error('[approval.list]', err); res.status(400).send(i18n.t('ERROR'))
+    logger.error('[approval.list]', err); res.status(500).send(i18n.t('ERROR'))
   }
 }
 export const create = async (req: Request, res: Response) => {
@@ -165,24 +204,40 @@ export const create = async (req: Request, res: Response) => {
     if (!(APPROVAL_SUBJECT_TYPES as readonly string[]).includes(subjectType) || !mongoose.isValidObjectId(subject)) {
       res.status(400).send('Invalid approval subject'); return
     }
-    const subjectExists = subjectType === 'invoice'
-      ? await Invoice.findOne({ _id: subject, supplier: supplierId }).select('_id').lean()
+    const subjectRow = subjectType === 'invoice'
+      ? await Invoice.findOne({ _id: subject, supplier: supplierId }).select('_id total').lean()
       : subjectType === 'contract-charge'
-        ? await ContractCharge.findOne({ _id: subject, supplier: supplierId }).select('_id').lean()
+        ? await ContractCharge.findOne({ _id: subject, supplier: supplierId }).select('_id amount').lean()
         : subjectType === 'rental-payment'
-          ? await RentalPayment.findOne({ _id: subject, supplier: supplierId }).select('_id').lean()
+          ? await RentalPayment.findOne({ _id: subject, supplier: supplierId }).select('_id amount').lean()
           : await Booking.findOne({ _id: subject, supplier: supplierId }).select('_id').lean()
-    if (!subjectExists) {
+    if (!subjectRow) {
  res.status(400).send('Unknown approval subject'); return 
 }
+    // Wave D (auth P3-14) - caller-chosen amount cannot exceed the
+    // subject's own single-figure amount (invoice total / charge /
+    // payment); booking subjects stay decider-visible as before.
+    const subjectAmount = subjectType === 'invoice'
+      ? Number((subjectRow as { total?: number }).total || 0)
+      : subjectType === 'booking'
+        ? undefined
+        : Number((subjectRow as { amount?: number }).amount || 0)
+    if (subjectAmount !== undefined && amount > subjectAmount + 0.01) {
+      res.status(400).send('Approval amount exceeds the subject amount'); return
+    }
     const existing = await Approval.findOne({ supplier: supplierId, subject, subjectType, status: bookcarsTypes.ApprovalDecision.Pending })
     if (existing) {
  res.status(409).send('A pending approval already exists for this subject'); return 
 }
     const approval = await Approval.create({ supplier: supplierId, subject, subjectType, amount, currency: req.body?.currency || undefined, status: bookcarsTypes.ApprovalDecision.Pending, requestedBy: user._id, reason })
+    // R13-ADM-04 — the manual endpoint creates directly (it does NOT
+    // route through produceApprovalRequest, despite the Wave B spec §19
+    // premise), so it notifies via the same shared helper the producer
+    // uses — one creation, one notification, whichever path created it.
+    await notifyApprovalCreated(approval)
     res.status(201).json((await withSubjectUrls(await withNames([approval.toObject()])))[0])
   } catch (err) {
- logger.error('[approval.create]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[approval.create]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }
 export const decide = async (req: Request, res: Response) => {
@@ -192,35 +247,110 @@ export const decide = async (req: Request, res: Response) => {
     if (!user || typeof decision !== 'string' || !['approved','rejected'].includes(decision) || String(reason||'').trim().length > 1000) {
  res.status(400).send('Invalid decision'); return 
 }
-    const approval = await Approval.findOne({ _id: req.params.id, ...scope(req), status: bookcarsTypes.ApprovalDecision.Pending })
-    if (!approval) {
+    // R13-DECIDE-ATOMIC — the decide must be atomic: the old shape did
+    // findOne({status: Pending}) then mutated and saved, so two deciders
+    // racing both loaded Pending, both got success, and only the second
+    // decision persisted. The pre-read below decides nothing — it only
+    // feeds the guards (self-approval, trashed-booking walls) that need
+    // the row. The claim is the findOneAndUpdate: it matches only a
+    // still-Pending row, so exactly one racer wins and the loser gets a
+    // 404 (already decided).
+    const existing = await Approval.findOne({ _id: req.params.id, ...scope(req), status: bookcarsTypes.ApprovalDecision.Pending })
+    if (!existing) {
  res.sendStatus(404); return 
 }
     // Approvals policy, decision 1.4: a single decider, and the
     // requester can never decide their own request.
-    if (isSelfApproval(approval.requestedBy, user._id)) {
+    if (isSelfApproval(existing.requestedBy, user._id)) {
  res.status(403).send('The requester cannot decide their own approval request'); return 
 }
     // GA-PAR-22 (§2.5): a charge/invoice on a trashed booking cannot be
     // decided — restore the booking first. The wall sits before the
     // decision is saved, so a refused decide changes nothing.
-    if (approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {
-      const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier }).select('booking').lean()
+    if (existing.subjectType === 'contract-charge' && mongoose.isValidObjectId(existing.subject)) {
+      const charge = await ContractCharge.findOne({ _id: existing.subject, supplier: existing.supplier }).select('booking').lean()
       const chargeBooking = charge ? await Booking.findById(charge.booking).select('_id deletedAt').lean() : null
       if (chargeBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
 }
     }
-    if (approval.subjectType === 'invoice' && mongoose.isValidObjectId(approval.subject)) {
-      const invoice = await Invoice.findOne({ _id: approval.subject, supplier: approval.supplier }).select('booking').lean()
+    if (existing.subjectType === 'invoice' && mongoose.isValidObjectId(existing.subject)) {
+      const invoice = await Invoice.findOne({ _id: existing.subject, supplier: existing.supplier }).select('booking').lean()
       const invoiceBooking = invoice ? await Booking.findById(invoice.booking).select('_id deletedAt').lean() : null
       if (invoiceBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
 }
     }
-    approval.status = decision === 'approved' ? bookcarsTypes.ApprovalDecision.Approved : bookcarsTypes.ApprovalDecision.Rejected
-    approval.decidedBy = new mongoose.Types.ObjectId(user._id); approval.decidedAt = new Date(); approval.reason = String(reason || '').trim()
-    await approval.save()
+    // R13-ADM-03 preserved: the decider's note goes to decisionReason;
+    // reason (the requester's justification) is never overwritten.
+    // The decided-by/at values are locals: they are what the atomic
+    // $set writes, and the downstream side effects reuse them instead
+    // of re-reading them off the claimed doc (whose inferred field
+    // types are nullable under findOneAndUpdate).
+    const decidedBy = new mongoose.Types.ObjectId(user._id)
+    const decidedAt = new Date()
+    const decisionUpdate: Record<string, unknown> = {
+      status: decision === 'approved' ? bookcarsTypes.ApprovalDecision.Approved : bookcarsTypes.ApprovalDecision.Rejected,
+      decidedBy,
+      decidedAt,
+    }
+    const trimmedReason = String(reason || '').trim()
+    if (trimmedReason) {
+      decisionUpdate.decisionReason = trimmedReason
+    }
+    const approval = await Approval.findOneAndUpdate(
+      { _id: req.params.id, ...scope(req), status: bookcarsTypes.ApprovalDecision.Pending },
+      { $set: decisionUpdate },
+      { new: true },
+    )
+    if (!approval) {
+      // A concurrent decide claimed the row first.
+      res.sendStatus(404); return
+    }
+    // R13-ADM-02 — the middleware defers logging to this controller
+    // (the route :id is an ObjectId); a money-affecting decision by the
+    // platform admin must leave an AdminAccessLog row like every other
+    // admin cross-agency action. Best-effort: a logging failure must
+    // not fail the decide (the decision is already recorded).
+    if (req.user?.type === bookcarsTypes.UserType.Admin) {
+      try {
+        await logAdminResourceAccess(req, approval.supplier?.toString(), 'approval:decide')
+      } catch (logErr) {
+        logger.error('[approval.decide] admin access log failed', logErr)
+      }
+    }
+    // R13-ADM-04 — notify the requester of the decision (in-app + email,
+    // best-effort like the create fanout). The requester is never the
+    // decider (self-approval is refused above), so this is always
+    // somebody else.
+    if (approval.requestedBy) {
+      try {
+        const amount = approval.amount ?? 0
+        const currency = approval.currency || env.BASE_CURRENCY
+        const decisionLabel = approval.status === bookcarsTypes.ApprovalDecision.Approved ? 'approved' : 'rejected'
+        const subject = `Approval ${decisionLabel}: ${approval.subjectType} ${amount} ${currency}`
+        const body = `Your ${approval.subjectType} approval request for ${amount} ${currency} was ${decisionLabel}${approval.decisionReason ? ` — decider's note: ${approval.decisionReason}` : ''}.`
+        await createInAppNotification(new mongoose.Types.ObjectId(approval.requestedBy), `${subject} — ${body}`, {
+          subjectType: 'approval',
+          subjectId: approval._id.toString(),
+        })
+        const requester = await User.findById(approval.requestedBy).select('email').lean()
+        if (requester?.email) {
+          try {
+            await mailHelper.sendMail({
+              from: env.SMTP_FROM,
+              to: requester.email,
+              subject,
+              html: `<p>${body}</p><p><a href="${env.ADMIN_HOST}/approbations">Open /approbations</a></p>`,
+            })
+          } catch (mailErr) {
+            logger.error('[approval.decide] Requester email failed', mailErr)
+          }
+        }
+      } catch (notifyErr) {
+        logger.error('[approval.decide] Requester notification failed', notifyErr)
+      }
+    }
     // M12 (Wave 1.4) — a rejected invoice approval auto-voids the
     // invoice: an Issued invoice whose approval was rejected must not
     // sit looking payable while every payment attempt 409s. The void
@@ -239,8 +369,8 @@ export const decide = async (req: Request, res: Response) => {
           invoice.payments = []
           invoice.status = bookcarsTypes.InvoiceStatus.Voided
           invoice.voidedAt = new Date()
-          invoice.voidedBy = approval.decidedBy
-          invoice.voidReason = `Approval rejected${approval.reason ? `: ${approval.reason}` : ''}`.slice(0, 1000)
+          invoice.voidedBy = decidedBy
+          invoice.voidReason = `Approval rejected${approval.decisionReason ? `: ${approval.decisionReason}` : ''}`.slice(0, 1000)
           await invoice.save()
         }
       } catch (voidErr) {
@@ -272,7 +402,7 @@ export const decide = async (req: Request, res: Response) => {
     if (approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {
       const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier, status: bookcarsTypes.ApprovalDecision.Pending })
       if (charge) {
-        charge.status = approval.status; charge.decidedBy = approval.decidedBy; charge.decidedAt = approval.decidedAt; charge.decisionNote = approval.reason || undefined
+        charge.status = approval.status; charge.decidedBy = decidedBy; charge.decidedAt = decidedAt; charge.decisionNote = approval.decisionReason || undefined
         await charge.save()
       }
     }
@@ -295,6 +425,6 @@ export const decide = async (req: Request, res: Response) => {
     }
     res.json((await withSubjectUrls(await withNames([approval.toObject()])))[0])
   } catch (err) {
- logger.error('[approval.decide]', err); res.status(400).send(i18n.t('ERROR')) 
+ logger.error('[approval.decide]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }

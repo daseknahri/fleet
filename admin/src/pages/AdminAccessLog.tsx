@@ -11,6 +11,7 @@ import env from '@/config/env.config'
 import { strings } from '@/lang/admin-access-log'
 import * as helper from '@/utils/helper'
 import * as UserService from '@/services/UserService'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
 import * as SupplierService from '@/services/SupplierService'
 import * as AdminAccessLogService from '@/services/AdminAccessLogService'
 import type { AdminAccessLogRow } from '@/services/AdminAccessLogService'
@@ -143,7 +144,7 @@ const AdminAccessLog = () => {
           </Box>
 
           {loading && <Box sx={{ marginTop: 2 }}><CircularProgress /></Box>}
-          {!loading && loadError && <Alert severity="error" sx={{ marginTop: 2 }}>{strings.ERROR}</Alert>}
+          {!loading && loadError && <Alert severity="error" sx={{ marginTop: 2 }} action={<Button color="inherit" size="small" onClick={() => void fetchData(page)}>{feedbackStrings.RETRY}</Button>}>{strings.ERROR}</Alert>}
           {!loading && !loadError && rows.length === 0 && (
             <Typography sx={{ marginTop: 2 }}>{strings.EMPTY}</Typography>
           )}

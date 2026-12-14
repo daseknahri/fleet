@@ -10,8 +10,11 @@ import * as databaseHelper from '../src/utils/databaseHelper'
 import * as authHelper from '../src/utils/authHelper'
 import Booking from '../src/models/Booking'
 import RentalPayment from '../src/models/RentalPayment'
+import CashSession from '../src/models/CashSession'
+import AgencyReturnSettings from '../src/models/AgencyReturnSettings'
 import ContractCharge from '../src/models/ContractCharge'
 import ContractInspection from '../src/models/ContractInspection'
+import Approval from '../src/models/Approval'
 import ContractSnapshot from '../src/models/ContractSnapshot'
 import AdditionalDriver from '../src/models/AdditionalDriver'
 import Notification from '../src/models/Notification'
@@ -19,7 +22,7 @@ import User from '../src/models/User'
 import Car from '../src/models/Car'
 import Location from '../src/models/Location'
 import LocationValue from '../src/models/LocationValue'
-import { postRentalPayment } from '../src/utils/ledger'
+import { postRentalPayment, reverseRentalPayment } from '../src/utils/ledger'
 import { getContractReceivable } from '../src/utils/contractReceivable'
 
 // Workstream A, cluster F4 — contract corrections, late/no-show/dispute,
@@ -65,6 +68,8 @@ const fixtureInspectionIds: mongoose.Types.ObjectId[] = []
 const fixtureChargeIds: mongoose.Types.ObjectId[] = []
 const fixtureSnapshotIds: mongoose.Types.ObjectId[] = []
 const fixtureSnapshotFiles: string[] = []
+const fixtureCashSessionIds: mongoose.Types.ObjectId[] = []
+const fixtureSettingsIds: mongoose.Types.ObjectId[] = []
 
 
 type FixtureOpts = {
@@ -195,6 +200,54 @@ const ops = (fixture: any) => {
   }
 }
 
+// R13-LIFE-02 — a no-show that refunds cash rent needs an open Cash
+// session (the cancel path's CANCEL_NO_CASH_SESSION gate, mirrored).
+// Opened BEFORE the payments post, so the In movements link and the
+// reversal Out keeps the drawer in balance.
+const openCashSession = async (fixture: any) => {
+  const session = await CashSession.create({
+    supplier: fixture.supplier._id, account: bookcarsTypes.CashAccountType.Cash, currency: 'MAD',
+    openedAt: new Date(), openedBy: new mongoose.Types.ObjectId(adminId), openingBalance: 0,
+    status: bookcarsTypes.CashSessionStatus.Open,
+  } as any)
+  fixtureCashSessionIds.push(session._id)
+  return session
+}
+
+// R13-LIFE-02 — rent + deposit by card (Stripe, mocked refund), so a
+// no-show rent refund needs no cash session at all.
+const payCardInFull = async (fixture: any) => {
+  const rentalTotal = fixture.booking.financialSnapshot?.rentalTotal ?? 1000
+  const depositAmount = fixture.booking.financialSnapshot?.depositAmount ?? 250
+  await postRentalPayment({
+    bookingId: fixture.booking._id.toString(), date: new Date(), amount: rentalTotal,
+    currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Card,
+    purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+    source: bookcarsTypes.RentalPaymentSource.Stripe, providerReference: `pi_r13life_${rand()}`,
+    actorId: adminId,
+  })
+  await postRentalPayment({
+    bookingId: fixture.booking._id.toString(), date: new Date(), amount: depositAmount,
+    currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Card,
+    purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+    source: bookcarsTypes.RentalPaymentSource.Stripe, providerReference: `pi_r13life_dep_${rand()}`,
+    actorId: adminId,
+  })
+}
+
+// R13-LIFE-02 — rent by wire (no provider refund, no bank session):
+// a no-show reverses it in the ledger but the bank drawer never sees
+// the money leave, so the refund stays wire-pending.
+const payWireRent = async (fixture: any) => {
+  const rentalTotal = fixture.booking.financialSnapshot?.rentalTotal ?? 1000
+  await postRentalPayment({
+    bookingId: fixture.booking._id.toString(), date: new Date(), amount: rentalTotal,
+    currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
+    purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+    source: bookcarsTypes.RentalPaymentSource.Manual, actorId: adminId,
+  })
+}
+
 // Wave 2 remainder — 2.2: handover is balance-based now, so a fixture
 // that hands over must carry real money (status Paid alone no longer
 // opens the gate). Rent + deposit at the fixture's snapshot amounts,
@@ -253,6 +306,8 @@ afterEach(async () => {
   await ContractInspection.deleteMany({ _id: { $in: fixtureInspectionIds } })
   await RentalPayment.deleteMany({ booking: { $in: fixtureBookingIds } })
   await Notification.deleteMany({ booking: { $in: fixtureBookingIds } })
+  await CashSession.deleteMany({ _id: { $in: fixtureCashSessionIds } })
+  await AgencyReturnSettings.deleteMany({ _id: { $in: fixtureSettingsIds } })
   await Booking.deleteMany({ _id: { $in: fixtureBookingIds } })
   await Car.deleteMany({ _id: { $in: fixtureCarIds } })
   await Location.deleteMany({ _id: { $in: fixtureLocationIds } })
@@ -266,6 +321,8 @@ afterEach(async () => {
   fixtureLocationIds.length = 0
   fixtureLocationValueIds.length = 0
   fixtureUserIds.length = 0
+  fixtureCashSessionIds.length = 0
+  fixtureSettingsIds.length = 0
   jest.resetAllMocks()
   mailSendMock.mockResolvedValue({})
   stripeRefundCreate.mockResolvedValue({ id: 're_f4ops_test' })
@@ -299,7 +356,8 @@ describe('F4 / W1 #6 — correction workflow on snapshot bookings', () => {
     expect(response.body.car._id).toBe(car2._id.toString())
     // 2 rental days at the new car's 150/day, no options.
     expect(response.body.price).toBe(300)
-    expect(response.body.financialSnapshot.depositAmount).toBe(400)
+    // NEW-P2-01: the second car stores deposit 400 (below the Q13 floor); the amendment clamps money taken to 1,500.
+    expect(response.body.financialSnapshot.depositAmount).toBe(1500)
     const history = response.body.amendmentHistory as any[]
     const correction = history[history.length - 1].correction
     expect(correction.carBefore).toBe(fixture.car._id.toString())
@@ -508,11 +566,15 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     // R10-C14 - the old NO_SHOW_PAID_BOOKING refusal is gone: a paid
     // no-show succeeds and forfeits the deposit already held (no new
     // charge - the money is already in hand), recorded as a forfeiture.
+    // R13-LIFE-02 - the rent is refunded per D2: 3 days at 1000 MAD
+    // keeps the first day (333.33) and returns 666.67; the deposit
+    // stays forfeited. The cash rent refund needs the open session.
     const paid = await makeFixture('no-show-paid', {
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
       fromOffsetDays: -1, toOffsetDays: 2,
     })
+    await openCashSession(paid)
     await payInFull(paid)
     const marked = await request(app).post(`/api/bookings/${paid.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -521,14 +583,20 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     expect(stored!.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
     expect(stored!.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Cancelled)
     expect(stored!.noShowAt).toBeTruthy()
-    expect(stored!.cancellationRecord?.refundDecision).toBe('none')
+    expect(stored!.cancellationRecord?.refundDecision).toBe('full')
+    expect(stored!.cancellationRecord?.refundStatus).toBe('refunded')
     expect(stored!.cancellationRecord?.forfeitedAmount).toBe(250)
+    expect(stored!.cancellationRecord?.refundedDeposit).toBe(0)
+    expect(stored!.cancellationRecord?.keptPerD2).toBeCloseTo(333.33, 2)
+    expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
+    expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
     // Legacy shape: Draft lifecycle with money already collected.
     const legacy = await makeFixture('no-show-paid-legacy', {
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.Draft,
       fromOffsetDays: -1, toOffsetDays: 2,
     })
+    await openCashSession(legacy)
     await payInFull(legacy)
     const markedLegacy = await request(app).post(`/api/bookings/${legacy.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -536,6 +604,256 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     const storedLegacy = await Booking.findById(legacy.booking._id).lean()
     expect(storedLegacy!.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
     expect(storedLegacy!.cancellationRecord?.forfeitedAmount).toBe(250)
+    expect(storedLegacy!.cancellationRecord?.refundDecision).toBe('full')
+    expect(storedLegacy!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
+  })
+})
+
+// R13-LIFE-01 — agency return rates for a fixture supplier.
+const setRates = async (fixture: any, rates: Record<string, unknown>) => {
+  const settings = await AgencyReturnSettings.create({ supplier: fixture.supplier._id, ...rates } as any)
+  fixtureSettingsIds.push(settings._id)
+  return settings
+}
+
+describe('R13-LIFE-02 — a no-show forfeits the deposit and refunds rent per D2', () => {
+  const markNoShow = (bookingId: string) =>
+    request(app).post(`/api/bookings/${bookingId}/mark-no-show`).set(env.X_ACCESS_TOKEN, adminToken)
+
+  it('a card-paid no-show refunds rent per D2 and needs no cash session', async () => {
+    // 3 days at 1000 MAD: the first day (333.33) is kept, 666.67 goes
+    // back; the 250 deposit stays forfeited. Card money needs no
+    // drawer, so no cash session is required.
+    const paid = await makeFixture('life02-card', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    await payCardInFull(paid)
+    const marked = await markNoShow(paid.booking._id.toString())
+    expect(marked.status).toBe(200)
+    const stored = await Booking.findById(paid.booking._id).lean()
+    expect(stored!.cancellationRecord?.refundDecision).toBe('full')
+    expect(stored!.cancellationRecord?.refundStatus).toBe('refunded')
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(250)
+    expect(stored!.cancellationRecord?.refundedDeposit).toBe(0)
+    expect(stored!.cancellationRecord?.keptPerD2).toBeCloseTo(333.33, 2)
+    expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
+    expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
+    expect(stored!.cancellationRecord?.refundProviderReferences).toContain('re_f4ops_test')
+    // The rent leg keeps the first day Posted; the refunded part is
+    // a Reversed debit; the deposit leg stays Posted in full.
+    const legs = await RentalPayment.find({ booking: paid.booking._id }).sort({ createdAt: 1 }).lean()
+    const rentLeg = legs.find((l) => l.purpose === bookcarsTypes.RentalPaymentPurpose.Rent && l.direction === bookcarsTypes.RentalPaymentDirection.Credit)
+    expect(Number(rentLeg?.amount)).toBeCloseTo(333.33, 2)
+    expect(rentLeg?.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+    const reversal = legs.find((l) => l.direction === bookcarsTypes.RentalPaymentDirection.Debit)
+    expect(Number(reversal?.amount)).toBeCloseTo(666.67, 2)
+    expect(reversal?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
+    const depositLeg = legs.find((l) => l.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit)
+    expect(Number(depositLeg?.amount)).toBe(250)
+    expect(depositLeg?.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+  })
+
+  it('a cash rent refund with no open cash session is refused before any money moves', async () => {
+    const paid = await makeFixture('life02-nocash', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    await payInFull(paid)
+    const refused = await markNoShow(paid.booking._id.toString())
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('NO_SHOW_NO_CASH_SESSION')
+    // Nothing was cancelled and no leg was reversed: the retry after
+    // opening a session still sees the full rent to refund.
+    const stored = await Booking.findById(paid.booking._id).lean()
+    expect(stored!.status).toBe(bookcarsTypes.BookingStatus.Paid)
+    expect(stored!.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
+    // No cancellation was recorded: the record carries no decision,
+    // status, forfeiture or refund. (Mongoose persists the schema's
+    // empty `refundProviderReferences: []` on every saved booking, so
+    // the subdocument itself is never undefined — the decision fields
+    // are the signal, not the subdocument's presence.)
+    expect(stored!.cancellationRecord?.refundDecision).toBeUndefined()
+    expect(stored!.cancellationRecord?.refundStatus).toBeUndefined()
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBeUndefined()
+    expect(stored!.cancellationRecord?.refundedRent).toBeUndefined()
+    const legs = await RentalPayment.find({ booking: paid.booking._id }).lean()
+    expect(legs).toHaveLength(2)
+    expect(legs.every((l) => l.status === bookcarsTypes.RentalPaymentStatus.Posted)).toBe(true)
+  })
+
+  it('a configured fee below the deposit records the remainder as owed, and the queue shows only the remainder', async () => {
+    const paid = await makeFixture('life02-remainder', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    await setRates(paid, { noShowFeeAmount: 100 })
+    await payCardInFull(paid)
+    const marked = await markNoShow(paid.booking._id.toString())
+    expect(marked.status).toBe(200)
+    const stored = await Booking.findById(paid.booking._id).lean()
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(100)
+    // 250 deposit − 100 fee = 150 still owed: the record sits at
+    // pending until staff return it (it is not a phantom credit).
+    expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(150)
+    expect(stored!.cancellationRecord?.refundStatus).toBe('pending')
+    expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
+    const rows = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    expect(rows.status).toBe(200)
+    const row = (rows.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())
+    expect(row).toBeDefined()
+    // 150 — not the generic 583.33 (kept first day + forfeited
+    // deposit would both read as owed).
+    expect(row.amount).toBe(150)
+    expect(row.wireRefundPending).toBe(false)
+    // Marking the manual refund done moves the remainder into the
+    // refunded deposit and clears the pending figure.
+    const done = await request(app).post(`/api/bookings/${paid.booking._id.toString()}/mark-manual-refund-done`)
+      .set(env.X_ACCESS_TOKEN, adminToken).send({ refundedAmount: 150 })
+    expect(done.status).toBe(200)
+    const cleared = await Booking.findById(paid.booking._id).lean()
+    expect(cleared!.cancellationRecord?.refundStatus).toBe('refunded')
+    expect(cleared!.cancellationRecord?.refundedDeposit).toBe(150)
+    expect(cleared!.cancellationRecord?.pendingRefundAmount).toBe(0)
+    expect(cleared!.cancellationRecord?.refundedAt).toBeTruthy()
+    const rowsAfter = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    expect((rowsAfter.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())).toBeUndefined()
+  })
+
+  it('a wire rent refund with no bank session stays wire-pending', async () => {
+    const paid = await makeFixture('life02-wire', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    await payWireRent(paid)
+    await postRentalPayment({
+      bookingId: paid.booking._id.toString(), date: new Date(), amount: 250,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+      source: bookcarsTypes.RentalPaymentSource.Manual, actorId: adminId,
+    })
+    const marked = await markNoShow(paid.booking._id.toString())
+    expect(marked.status).toBe(200)
+    const stored = await Booking.findById(paid.booking._id).lean()
+    expect(stored!.cancellationRecord?.refundStatus).toBe('pending')
+    expect(stored!.cancellationRecord?.refundDecision).toBe('full')
+    expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
+    expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
+    const rows = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    expect(rows.status).toBe(200)
+    const row = (rows.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())
+    expect(row).toBeDefined()
+    // The wire rent still to send — the deposit is forfeited, so the
+    // remainder contributes 0.
+    expect(row.amount).toBeCloseTo(666.67, 2)
+    expect(row.wireRefundPending).toBe(true)
+  })
+})
+
+describe('R13-LIFE-01 — the car mileage governs the settlement preview', () => {
+  // Handover at odometer 100, return at 100 + drivenKm, then the
+  // preview. The rental is 3 scheduled days that END now (from -3d,
+  // to today): the return lands on `to`, so it is NOT an early return
+  // and the preview prices the full 3 days. (A return mid-window
+  // re-prices to actualDays and shrinks the km allowance — the
+  // early-return rule, not the mileage rule under test — and a return
+  // dated after `to` + 5 min is refused as a future inspection.)
+  const driveFixture = async (fixture: any, drivenKm: number) => {
+    const api = ops(fixture)
+    await payInFull(fixture)
+    // R13-LIFE-10: handover pinned 1h after from - the rental ends now (to = today), so a handover "now" would be past to and refused 409.
+    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    expect(handed.status).toBe(201)
+    fixtureInspectionIds.push(handed.body.inspection._id)
+    const returned = await api.return({
+      occurredAt: new Date().toISOString(),
+      odometer: 100 + drivenKm,
+      fuelLevel: 70,
+      damageNote: 'R13-LIFE-01 preview',
+      photoFiles: ['return.jpg'],
+    })
+    expect(returned.status).toBe(201)
+    fixtureInspectionIds.push(returned.body.inspection._id)
+    return api
+  }
+  const previewWithDrivenKm = async (fixture: any, drivenKm: number) => {
+    const api = await driveFixture(fixture, drivenKm)
+    return api.preview()
+  }
+  const extraKmLine = (preview: any) =>
+    (preview.body.lines as any[]).find((l) => l.kind === bookcarsTypes.ContractChargeType.ExtraKm)
+  const extraKmOmission = (preview: any) =>
+    (preview.body.unavailable as any[]).find((o) => o.kind === 'extraKm')
+
+  it('a -1 car is unlimited even with a 200 km/day agency rate', async () => {
+    const fixture = await makeFixture('life01-unlimited', {
+      status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -3, toOffsetDays: 0,
+    })
+    await setRates(fixture, { includedKmPerDay: 200, extraKmPrice: 2 })
+    const preview = await previewWithDrivenKm(fixture, 900)
+    expect(preview.status).toBe(200)
+    expect(extraKmLine(preview)).toBeUndefined()
+    expect(extraKmOmission(preview)).toEqual({ kind: 'extraKm', reason: 'unlimitedIncludedKm' })
+  })
+
+  it('a limited car is limited when the agency rate is null', async () => {
+    const fixture = await makeFixture('life01-limited-null', {
+      status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -3, toOffsetDays: 0,
+    })
+    await Car.updateOne({ _id: fixture.car._id }, { $set: { mileage: 100 } })
+    await setRates(fixture, { extraKmPrice: 2 })
+    const preview = await previewWithDrivenKm(fixture, 900)
+    expect(preview.status).toBe(200)
+    // 900 driven − 3 days × 100 km/day = 600 excess × 2 MAD.
+    const line = extraKmLine(preview)
+    expect(line).toBeDefined()
+    expect(line.amount).toBe(1200)
+    expect(line.inputs.includedKmPerDay).toBe(100)
+    expect(line.inputs.carMileage).toBe(100)
+    expect(line.inputs.allowanceKm).toBe(300)
+  })
+
+  it('a limited car wins over the agency rate', async () => {
+    const fixture = await makeFixture('life01-limited-wins', {
+      status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -3, toOffsetDays: 0,
+    })
+    await Car.updateOne({ _id: fixture.car._id }, { $set: { mileage: 100 } })
+    await setRates(fixture, { includedKmPerDay: 200, extraKmPrice: 2 })
+    const preview = await previewWithDrivenKm(fixture, 900)
+    expect(preview.status).toBe(200)
+    // The agency would allow 600 km (excess 300 → 600 MAD); the car's
+    // 100 km/day allows 300 km (excess 600 → 1200 MAD).
+    const line = extraKmLine(preview)
+    expect(line).toBeDefined()
+    expect(line.amount).toBe(1200)
+    expect(line.inputs.includedKmPerDay).toBe(100)
+    expect(line.inputs.carMileage).toBe(100)
+  })
+
+  it('a car with no per-car mileage falls back to the agency rate', async () => {
+    const fixture = await makeFixture('life01-legacy', {
+      status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -3, toOffsetDays: 0,
+    })
+    await setRates(fixture, { includedKmPerDay: 200, extraKmPrice: 2 })
+    const api = await driveFixture(fixture, 900)
+    // Unset AFTER handover + return: `mileage` is required in the Car
+    // schema, so a car without it fails validation on the next save —
+    // and both inspections save the car (odometer + location stamps).
+    // The preview reads the car fresh, so it still sees the legacy
+    // no-mileage row and falls back to the agency rate.
+    await Car.updateOne({ _id: fixture.car._id }, { $unset: { mileage: '' } })
+    const preview = await api.preview()
+    expect(preview.status).toBe(200)
+    // 900 driven − 3 days × 200 km/day = 300 excess × 2 MAD.
+    const line = extraKmLine(preview)
+    expect(line).toBeDefined()
+    expect(line.amount).toBe(600)
+    expect(line.inputs.includedKmPerDay).toBe(200)
+    expect(line.inputs.carMileage).toBeUndefined()
   })
 })
 
@@ -591,7 +909,9 @@ describe('F4 / W1 #7 — disputes block completion until resolved', () => {
       purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
       source: bookcarsTypes.RentalPaymentSource.Manual, actorId: adminId,
     })
-    const completed = await api.complete()
+    // R13-LIFE-07 — the deposit was collected and there is no
+    // settlement: complete with an explicit disposition.
+    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
     expect(completed.status).toBe(200)
     expect(completed.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
   })
@@ -610,7 +930,8 @@ describe('F4 / W1 #7 — disputes block completion until resolved', () => {
     expect(blocked.text).toContain('Unresolved contract disputes')
     const resolved = await api.resolveInspectionDispute(returned.body.inspection._id, { resolution: 'Odometer photo checked — reading is correct' })
     expect(resolved.status).toBe(200)
-    const completed = await api.complete()
+    // R13-LIFE-07 — collected deposit, no settlement: explicit disposition.
+    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
     expect(completed.status).toBe(200)
     expect(completed.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
   })
@@ -622,7 +943,7 @@ describe('F4 / W1 #7 — disputes block completion until resolved', () => {
     })
     const lateApi = ops(late)
     await payInFull(late)
-    const lateHandover = await lateApi.handover()
+    const lateHandover = await lateApi.handover({ occurredAt: new Date(late.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
     expect(lateHandover.status).toBe(201)
     fixtureInspectionIds.push(lateHandover.body.inspection._id)
     const lateReturn = await lateApi.return()
@@ -725,18 +1046,31 @@ describe('Next pass - early return re-prices the rent and frees the car', () => 
     expect(booking.financialSnapshot.rentalTotal).toBe(700)
     const snap = await api.snapshot()
     expect(snap.status).toBe(201)
-    const completed = await api.complete()
+    // R13-LIFE-07 — the deposit was collected and there is no
+    // settlement: complete with an explicit disposition.
+    // R13-LIFE-12 - the 700 overpayment needs a recorded disposition
+    // to complete (keep, with a reason); without it complete() refuses.
+    const refused = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
+    expect(refused.status).toBe(409)
+    expect(refused.text).toContain('OVERPAID_DISPOSITION_REQUIRED')
+    const completed = await api.completeWith({
+      depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' },
+      overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' },
+    })
     expect(completed.status).toBe(200)
     expect(completed.body.receivable.outstandingBalance).toBe(0)
     expect(completed.body.receivable.overpaidAmount).toBe(700)
     expect(completed.body.receivable.rentalTotal).toBe(700)
+    expect(completed.body.booking.overpaidDisposition.action).toBe('keep')
+    expect(completed.body.booking.overpaidDisposition.amount).toBe(700)
+    expect(completed.body.booking.overpaidDisposition.reason).toBe('Customer agreed the agency keeps the unused rent')
   })
 
   it('does not adjust an on-time return', async () => {
     const fixture = await makeFixture('on-time-return', { rentalTotal: 1000, fromOffsetDays: -2, toOffsetDays: 0 })
     await payInFull(fixture)
     const api = ops(fixture)
-    expect((await api.handover()).status).toBe(201)
+    expect((await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
     const returned = await api.return()
     expect(returned.status).toBe(201)
     const booking = await Booking.findById(fixture.booking._id).lean() as any
@@ -779,7 +1113,7 @@ describe('F-07 follow-up — settlement preview rentalDays never null', () => {
     const fixture = await makeFixture('preview-days', { fromOffsetDays: -2, toOffsetDays: 0 })
     await payInFull(fixture)
     const api = ops(fixture)
-    expect((await api.handover()).status).toBe(201)
+    expect((await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
     expect((await api.return()).status).toBe(201)
     const booking = await Booking.findById(fixture.booking._id).lean() as any
     expect(booking.earlyReturn).toBeUndefined()
@@ -842,7 +1176,7 @@ describe('R8-31 — the settlement heldAmount defaults to the posted deposit net
     const fixture = await makeFixture('r831-held-default', { rentalTotal: 1000, depositAmount: 5000, fromOffsetDays: -2, toOffsetDays: 0 })
     await payInFull(fixture)
     const api = ops(fixture)
-    expect((await api.handover()).status).toBe(201)
+    expect((await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
     expect((await api.return()).status).toBe(201)
     // A 4,000 approved charge for the kept leg: below the 10,000
     // threshold, so no queue request — but the charge itself starts
@@ -877,3 +1211,495 @@ describe('R8-31 — the settlement heldAmount defaults to the posted deposit net
     expect(booking.depositSettlement.returnedAmount).toBe(0)
   })
 })
+
+describe('R13-PAY-01 — a partial card deposit completes via a provider partial refund', () => {
+  // 1,500 MAD card deposit + approved 800 MAD charge: kept 800,
+  // returned 700. Pre-fix complete() threw DEPOSIT_SETTLEMENT_PARTIAL_CARD
+  // (409) because the 700 leg is partial on the single card deposit; now
+  // it reverses through the provider (R11-N01 partial semantics): the
+  // original leg shrinks to 800 and stays Posted, the reversal row
+  // carries reversedFrom + prorated settledAmount.
+  const payCardDeposit = async (fixture: any, depositAmount: number) => {
+    const rentalTotal = fixture.booking.financialSnapshot?.rentalTotal ?? 1000
+    await postRentalPayment({
+      bookingId: fixture.booking._id.toString(), date: new Date(), amount: rentalTotal,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+      source: bookcarsTypes.RentalPaymentSource.Manual, actorId: adminId,
+    })
+    await postRentalPayment({
+      bookingId: fixture.booking._id.toString(), date: new Date(), amount: depositAmount,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Card,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+      source: bookcarsTypes.RentalPaymentSource.Stripe, actorId: adminId,
+      providerReference: 'pi_r13pay01_test',
+      settledAmount: depositAmount, settledCurrency: 'MAD', fxRate: 1,
+    })
+  }
+
+  it('1,500 MAD card deposit + approved 800 MAD charge → complete succeeds; kept 800, returned 700 via provider partial refund', async () => {
+    const fixture = await makeFixture('r13pay01a', { rentalTotal: 1000, depositAmount: 1500, fromOffsetDays: -2, toOffsetDays: 0 })
+    await payCardDeposit(fixture, 1500)
+    const api = ops(fixture)
+    expect((await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
+    expect((await api.return()).status).toBe(201)
+    const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 800, currency: 'MAD', reason: 'R13-PAY-01 kept charge' })
+    expect(charge.status).toBe(201)
+    fixtureChargeIds.push(charge.body._id)
+    const decided = await api.decideChargeAsAdmin(charge.body._id, { decision: 'approved', note: 'R13-PAY-01 approve kept charge' })
+    expect(decided.status).toBe(200)
+    const snap = await api.snapshot()
+    expect(snap.status).toBe(201)
+    const completed = await api.completeWith({ depositSettlement: { heldAmount: 1500, keptAmount: 800, returnedAmount: 700 } })
+    expect(completed.status).toBe(200)
+    const booking = await Booking.findById(fixture.booking._id).lean() as any
+    expect(booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
+    expect(booking.depositSettlement.keptAmount).toBe(800)
+    expect(booking.depositSettlement.returnedAmount).toBe(700)
+    // Provider partial refund: Stripe refunds.create called once for
+    // the 700 MAD partial (70,000 minor units) against the intent.
+    expect(stripeRefundCreate).toHaveBeenCalledTimes(1)
+    expect(stripeRefundCreate).toHaveBeenCalledWith(
+      { payment_intent: 'pi_r13pay01_test', amount: 70000 },
+      { idempotencyKey: expect.stringContaining('refund-reversal-') },
+    )
+    // Original leg shrank 1,500 -> 800 and stays Posted; the reversal
+    // row carries the link + prorated settled amount.
+    const legs = await RentalPayment.find({ booking: fixture.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit }).sort({ createdAt: 1 }).lean()
+    const original = legs.find((row) => row.source === bookcarsTypes.RentalPaymentSource.Stripe)
+    expect(original).toBeTruthy()
+    expect(original!.amount).toBe(800)
+    expect(original!.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+    const reversal = legs.find((row) => row.reversedFrom?.toString() === original!._id.toString())
+    expect(reversal).toBeTruthy()
+    expect(reversal!.amount).toBe(700)
+    expect(reversal!.direction).toBe(bookcarsTypes.RentalPaymentDirection.Debit)
+    expect(reversal!.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
+    expect(reversal!.settledAmount).toBe(700)
+    expect(reversal!.refundProviderReference).toBe('re_f4ops_test')
+  })
+
+  it('a provider refusal still answers 409 and completes nothing', async () => {
+    const fixture = await makeFixture('r13pay01b', { rentalTotal: 1000, depositAmount: 1500, fromOffsetDays: -2, toOffsetDays: 0 })
+    await payCardDeposit(fixture, 1500)
+    const api = ops(fixture)
+    expect((await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
+    expect((await api.return()).status).toBe(201)
+    const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 800, currency: 'MAD', reason: 'R13-PAY-01 kept charge refusal' })
+    expect(charge.status).toBe(201)
+    fixtureChargeIds.push(charge.body._id)
+    expect((await api.decideChargeAsAdmin(charge.body._id, { decision: 'approved', note: 'R13-PAY-01 approve' })).status).toBe(200)
+    expect((await api.snapshot()).status).toBe(201)
+    stripeRefundCreate.mockRejectedValueOnce(new Error('provider down'))
+    const refused = await api.completeWith({ depositSettlement: { heldAmount: 1500, keptAmount: 800, returnedAmount: 700 } })
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('Provider refund failed')
+    const booking = await Booking.findById(fixture.booking._id).lean() as any
+    expect(booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.ReturnReview)
+    const legs = await RentalPayment.find({ booking: fixture.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit }).lean()
+    expect(legs).toHaveLength(1)
+    expect(legs[0].amount).toBe(1500)
+    expect(legs[0].status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+  })
+})
+
+describe('R13-PAY-03 — an open Stripe dispute blocks handover', () => {
+  it('handover with disputeStatus open refuses 409 DISPUTE_OPEN; clearing the flag restores handover', async () => {
+    const fixture = await makeFixture('r13pay03-dispute-handover', { rentalTotal: 1000, depositAmount: 250 })
+    await payInFull(fixture)
+    await Booking.updateOne(
+      { _id: fixture.booking._id },
+      { $set: { disputeStatus: 'open', disputeReason: 'fraudulent', disputeAt: new Date() } },
+    )
+
+    const refused = await ops(fixture).handover()
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('DISPUTE_OPEN')
+
+    await Booking.updateOne(
+      { _id: fixture.booking._id },
+      { $unset: { disputeStatus: '', disputeReason: '', disputeAt: '' } },
+    )
+    expect((await ops(fixture).handover()).status).toBe(201)
+  })
+})
+
+describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
+  const updateAsAdmin = (booking: any, status: bookcarsTypes.BookingStatus, extra: Record<string, unknown> = {}) =>
+    request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
+      booking: {
+        _id: booking._id.toString(),
+        supplier: booking.supplier.toString(),
+        car: booking.car.toString(),
+        driver: booking.driver.toString(),
+        pickupLocation: booking.pickupLocation.toString(),
+        dropOffLocation: booking.dropOffLocation.toString(),
+        from: booking.from,
+        to: booking.to,
+        status,
+        cancellation: booking.cancellation ?? false,
+        amendments: booking.amendments ?? false,
+        theftProtection: false,
+        collisionDamageWaiver: false,
+        fullInsurance: false,
+        price: booking.price,
+        additionalDriver: false,
+        ...extra,
+      },
+    })
+  const cancelAsAdmin = (bookingId: string, body: object) =>
+    request(app).post(`/api/bookings/${bookingId}/cancel`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
+  const confirmAsAdmin = (bookingId: string, body: object = {}) =>
+    request(app).post(`/api/bookings/${bookingId}/confirm-reservation`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
+  const confirmedUnpaidAsAdmin = (supplierId: string) =>
+    request(app).post('/api/confirmed-unpaid-bookings/1/10/en').set(env.X_ACCESS_TOKEN, adminToken).send({ suppliers: [supplierId] })
+  const makeSecondDriver = async (label: string) => {
+    const driver = await User.create({
+      email: `f4ops-driver2-${label}-${rand()}@test.bookcars.ma`,
+      fullName: `F4 Ops Driver 2 ${label}`,
+      language: 'en', type: bookcarsTypes.UserType.User,
+      active: true, verified: true, blacklisted: false,
+    })
+    fixtureUserIds.push(driver._id)
+    return driver
+  }
+
+  it('LIFE-03: a status flip to Cancelled refuses 409 on a Pending charge, and cancels cleanly with none', async () => {
+    const blocked = await makeFixture('l03-pending-charge')
+    const charge = await ops(blocked).createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 100, currency: 'MAD', reason: 'R13B pending charge' })
+    expect(charge.status).toBe(201)
+    fixtureChargeIds.push(charge.body._id)
+    const refused = await updateAsAdmin(blocked.booking, bookcarsTypes.BookingStatus.Cancelled)
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('CANCEL_PENDING_CHARGES')
+    expect((await Booking.findById(blocked.booking._id).lean())?.status).toBe(bookcarsTypes.BookingStatus.Pending)
+
+    const clean = await makeFixture('l03-clean-flip')
+    const flipped = await updateAsAdmin(clean.booking, bookcarsTypes.BookingStatus.Cancelled)
+    expect(flipped.status).toBe(200)
+    const stored = await Booking.findById(clean.booking._id).lean() as any
+    expect(stored.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(stored.cancellationRecord?.refundDecision).toBe('none')
+    expect(stored.cancellationRecord?.reason).toBe('Cancelled via booking edit.')
+  })
+
+  it('LIFE-03: a bulk status flip refuses the whole batch when one booking is blocked', async () => {
+    const blocked = await makeFixture('l03-bulk-blocked')
+    const charge = await ops(blocked).createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 100, currency: 'MAD', reason: 'R13B bulk pending charge' })
+    expect(charge.status).toBe(201)
+    fixtureChargeIds.push(charge.body._id)
+    const clean = await makeFixture('l03-bulk-clean')
+    const refused = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
+      ids: [blocked.booking._id.toString(), clean.booking._id.toString()],
+      status: bookcarsTypes.BookingStatus.Cancelled,
+    })
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('CANCEL_PENDING_CHARGES')
+    expect((await Booking.findById(blocked.booking._id).lean())?.status).toBe(bookcarsTypes.BookingStatus.Pending)
+    expect((await Booking.findById(clean.booking._id).lean())?.status).toBe(bookcarsTypes.BookingStatus.Pending)
+  })
+
+  it('LIFE-04: a no-show voids Pending and Approved unsettled charges and records them', async () => {
+    const fixture = await makeFixture('l04-noshow-charges', { status: bookcarsTypes.BookingStatus.Paid, lifecycle: bookcarsTypes.ContractLifecycle.Confirmed, fromOffsetDays: -1, toOffsetDays: 2 })
+    await openCashSession(fixture)
+    await payInFull(fixture)
+    const api = ops(fixture)
+    const pending = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 100, currency: 'MAD', reason: 'R13B pending charge' })
+    expect(pending.status).toBe(201)
+    fixtureChargeIds.push(pending.body._id)
+    const approved = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Damage, amount: 200, currency: 'MAD', reason: 'R13B approved charge' })
+    expect(approved.status).toBe(201)
+    fixtureChargeIds.push(approved.body._id)
+    const decided = await api.decideChargeAsAdmin(approved.body._id, { decision: bookcarsTypes.ApprovalDecision.Approved, note: 'R13B approve' })
+    expect(decided.status).toBe(200)
+    const marked = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-no-show`).set(env.X_ACCESS_TOKEN, adminToken).send()
+    expect(marked.status).toBe(200)
+    expect((await ContractCharge.findById(pending.body._id).lean())?.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
+    expect((await ContractCharge.findById(approved.body._id).lean())?.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
+    const stored = await Booking.findById(fixture.booking._id).lean() as any
+    expect(stored.cancellationRecord?.voidedChargeIds?.map(String)).toEqual(expect.arrayContaining([pending.body._id, approved.body._id]))
+  })
+
+  it('LIFE-05: a none cancel keeping rent at/above the threshold needs approval; inside 24h it succeeds', async () => {
+    const big = await makeFixture('l05-none-gate', { rentalTotal: 20000, fromOffsetDays: 2, toOffsetDays: 4, status: bookcarsTypes.BookingStatus.Paid })
+    await payInFull(big)
+    const refused = await cancelAsAdmin(big.booking._id.toString(), { reason: 'R13B none gate', refundDecision: 'none' })
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('CANCEL_APPROVAL_REQUIRED')
+    const gate = await Approval.findOne({ supplier: big.supplier._id, subjectType: 'booking-cancel', subject: big.booking._id.toString(), status: bookcarsTypes.ApprovalDecision.Pending }).lean()
+    expect(gate).toBeTruthy()
+    // Wave D B25: gate covers rent kept + deposit kept (20000 + 250)
+    expect(gate!.amount).toBe(20250)
+    expect((await Booking.findById(big.booking._id).lean())?.status).toBe(bookcarsTypes.BookingStatus.Paid)
+
+    const small = await makeFixture('l05-none-inside24h', { rentalTotal: 1000, fromOffsetDays: 0, toOffsetDays: 2, status: bookcarsTypes.BookingStatus.Paid })
+    await payInFull(small)
+    const cancelled = await cancelAsAdmin(small.booking._id.toString(), { reason: 'R13B none inside 24h', refundDecision: 'none' })
+    expect(cancelled.status).toBe(200)
+    const stored = await Booking.findById(small.booking._id).lean() as any
+    expect(stored.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(stored.cancellationRecord?.refundDecision).toBe('none')
+  })
+
+  it('LIFE-05: mark-manual-refund-done refuses a wrong amount and records the right one', async () => {
+    const fixture = await makeFixture('l05-manual-amount', { rentalTotal: 1000, fromOffsetDays: 2, toOffsetDays: 4, status: bookcarsTypes.BookingStatus.Paid })
+    await payInFull(fixture)
+    const cancelled = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'R13B manual amount', refundDecision: 'manual' })
+    expect(cancelled.status).toBe(200)
+    expect((await Booking.findById(fixture.booking._id).lean() as any)?.cancellationRecord?.refundStatus).toBe('pending')
+    const wrong = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-manual-refund-done`).set(env.X_ACCESS_TOKEN, adminToken).send({ refundedAmount: 100 })
+    expect(wrong.status).toBe(409)
+    expect(String(wrong.text)).toContain('MANUAL_REFUND_AMOUNT_MISMATCH')
+    expect((await Booking.findById(fixture.booking._id).lean() as any)?.cancellationRecord?.refundStatus).toBe('pending')
+    const done = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-manual-refund-done`).set(env.X_ACCESS_TOKEN, adminToken).send({ refundedAmount: 1250 })
+    expect(done.status).toBe(200)
+    const stored = await Booking.findById(fixture.booking._id).lean() as any
+    expect(stored.cancellationRecord?.refundStatus).toBe('refunded')
+    expect(stored.cancellationRecord?.refundedAmount).toBe(1250)
+  })
+
+  it('LIFE-06: closing a balance at/above the threshold needs approval; below it a reason suffices', async () => {
+    const big = await makeFixture('l06-close-balance', { status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -2, toOffsetDays: 0 })
+    await payInFull(big)
+    const api = ops(big)
+    expect((await api.handover({ occurredAt: new Date(big.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
+    expect((await api.return()).status).toBe(201)
+    const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 10500, currency: 'MAD', reason: 'R13B close balance charge' })
+    expect(charge.status).toBe(201)
+    fixtureChargeIds.push(charge.body._id)
+    expect((await api.decideChargeAsAdmin(charge.body._id, { decision: bookcarsTypes.ApprovalDecision.Approved, note: 'R13B approve' })).status).toBe(200)
+    const snap = await api.snapshot()
+    expect(snap.status).toBe(201)
+    fixtureSnapshotIds.push(snap.body._id)
+    fixtureSnapshotFiles.push(snap.body.pdfFile)
+    const refused = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, closeWithBalanceReason: 'Customer will pay at the counter later' })
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('CLOSE_BALANCE_APPROVAL_REQUIRED')
+    const gate = await Approval.findOne({ supplier: big.supplier._id, subjectType: 'contract-close-balance', subject: big.booking._id.toString(), status: bookcarsTypes.ApprovalDecision.Pending }).lean()
+    expect(gate).toBeTruthy()
+    expect(gate!.amount).toBe(10500)
+    // A second person approves the gate; the close then proceeds with
+    // the reason and the gate id recorded.
+    const admin2 = await User.create({
+      fullName: 'f4ops-admin2', email: `f4ops-admin2-${rand()}@test.bookcars.ma`, language: 'en',
+      password: await authHelper.hashPassword('Un1tTest5'), type: bookcarsTypes.UserType.Admin, active: true, verified: true,
+    })
+    fixtureUserIds.push(admin2._id)
+    const admin2Token = await authHelper.encryptJWT({ id: admin2._id.toString() })
+    const decided = await request(app).post(`/api/approvals/${gate!._id.toString()}/decide`).set(env.X_ACCESS_TOKEN, admin2Token).send({ decision: 'approved', reason: 'R13B gate approve' })
+    expect(decided.status).toBe(200)
+    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, closeWithBalanceReason: 'Customer will pay at the counter later' })
+    expect(completed.status).toBe(200)
+    const stored = await Booking.findById(big.booking._id).lean() as any
+    expect(stored.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
+    expect(stored.closeWithBalance?.reason).toBe('Customer will pay at the counter later')
+    expect(stored.closeWithBalance?.approvalId?.toString()).toBe(gate!._id.toString())
+
+    const small = await makeFixture('l06-close-small', { status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -2, toOffsetDays: 0 })
+    await payInFull(small)
+    const api2 = ops(small)
+    expect((await api2.handover({ occurredAt: new Date(small.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
+    expect((await api2.return()).status).toBe(201)
+    const charge2 = await api2.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 500, currency: 'MAD', reason: 'R13B small close charge' })
+    expect(charge2.status).toBe(201)
+    fixtureChargeIds.push(charge2.body._id)
+    expect((await api2.decideChargeAsAdmin(charge2.body._id, { decision: bookcarsTypes.ApprovalDecision.Approved, note: 'R13B approve small' })).status).toBe(200)
+    const snap2 = await api2.snapshot()
+    expect(snap2.status).toBe(201)
+    fixtureSnapshotIds.push(snap2.body._id)
+    fixtureSnapshotFiles.push(snap2.body.pdfFile)
+    const completed2 = await api2.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, closeWithBalanceReason: 'Small balance, customer pays later' })
+    expect(completed2.status).toBe(200)
+    expect(await Approval.findOne({ supplier: small.supplier._id, subjectType: 'contract-close-balance', subject: small.booking._id.toString() }).lean()).toBeNull()
+  })
+
+  it('LIFE-07: a collected deposit with no settlement needs an explicit disposition; never-collected stays refused', async () => {
+    const collected = await makeFixture('l07-collected', { status: bookcarsTypes.BookingStatus.Paid })
+    await payInFull(collected)
+    const api = ops(collected)
+    expect((await api.handover()).status).toBe(201)
+    expect((await api.return()).status).toBe(201)
+    const snap = await api.snapshot()
+    expect(snap.status).toBe(201)
+    fixtureSnapshotIds.push(snap.body._id)
+    fixtureSnapshotFiles.push(snap.body.pdfFile)
+    const refused = await api.complete()
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('DEPOSIT_SETTLEMENT_REQUIRED')
+    const badReason = await api.completeWith({ depositDisposition: { kind: 'waived', reason: 'x' } })
+    expect(badReason.status).toBe(400)
+    const waived = await api.completeWith({ depositDisposition: { kind: 'waived', reason: 'Deposit kept against the damage found at return' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
+    expect(waived.status).toBe(200)
+    const stored = await Booking.findById(collected.booking._id).lean() as any
+    expect(stored.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
+    expect(stored.depositDisposition?.kind).toBe('waived')
+    expect(stored.depositDisposition?.amount).toBe(250)
+    expect(stored.depositDisposition?.reason).toBe('Deposit kept against the damage found at return')
+
+    const neverCollected = await makeFixture('l07-never-collected', { status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -2, toOffsetDays: 0 })
+    await payInFull(neverCollected)
+    const api2 = ops(neverCollected)
+    expect((await api2.handover({ occurredAt: new Date(neverCollected.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })).status).toBe(201)
+    expect((await api2.return()).status).toBe(201)
+    // The deposit is reversed after return: nothing held, no settlement.
+    const depositPayment = await RentalPayment.findOne({ booking: neverCollected.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit, status: bookcarsTypes.RentalPaymentStatus.Posted }).lean()
+    expect(depositPayment).not.toBeNull()
+    await reverseRentalPayment({ paymentId: depositPayment!._id.toString(), idempotencyKey: 'f4-l07-dep-reversal', actorId: adminId })
+    const snap2 = await api2.snapshot()
+    expect(snap2.status).toBe(201)
+    fixtureSnapshotIds.push(snap2.body._id)
+    fixtureSnapshotFiles.push(snap2.body.pdfFile)
+    const refused2 = await api2.complete()
+    expect(refused2.status).toBe(409)
+    expect(String(refused2.text)).toContain('DEPOSIT_NOT_COLLECTED')
+  })
+
+  it('LIFE-08: confirm stores an explicit payment deadline and defaults to 7 days before pickup', async () => {
+    const explicit = await makeFixture('l08-explicit')
+    // Wave D B19: explicit deadline is capped at pickup
+    const deadline = new Date(explicit.booking.from.getTime() - 3600000)
+    const confirmed = await confirmAsAdmin(explicit.booking._id.toString(), { paymentDueBy: deadline.toISOString() })
+    expect(confirmed.status).toBe(200)
+    const stored = await Booking.findById(explicit.booking._id).lean() as any
+    expect(stored.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
+    expect(new Date(stored.paymentDueBy).toISOString()).toBe(deadline.toISOString())
+    const list = await confirmedUnpaidAsAdmin(explicit.supplier._id.toString())
+    expect(list.status).toBe(200)
+    const row = (list.body[0].resultData as any[]).find((r) => r.booking._id === explicit.booking._id.toString())
+    expect(row).toBeDefined()
+    expect(new Date(row.paymentDueBy).toISOString()).toBe(deadline.toISOString())
+    expect(new Date(row.confirmBy).toISOString()).toBe(deadline.toISOString())
+
+    // Pickup tomorrow: within 7 days, so the default is immediate (now).
+    const immediate = await makeFixture('l08-immediate')
+    const confirmed2 = await confirmAsAdmin(immediate.booking._id.toString(), {})
+    expect(confirmed2.status).toBe(200)
+    const stored2 = await Booking.findById(immediate.booking._id).lean() as any
+    expect(stored2.paymentDueBy).toBeTruthy()
+    expect(Math.abs(new Date(stored2.paymentDueBy).getTime() - Date.now())).toBeLessThan(120000)
+
+    // Pickup in 10 days: the default is 7 days before pickup.
+    const far = await makeFixture('l08-far', { fromOffsetDays: 10, toOffsetDays: 12 })
+    const confirmed3 = await confirmAsAdmin(far.booking._id.toString(), {})
+    expect(confirmed3.status).toBe(200)
+    const stored3 = await Booking.findById(far.booking._id).lean() as any
+    const expected = new Date(far.booking.from.getTime() - 7 * DAY)
+    expect(Math.abs(new Date(stored3.paymentDueBy).getTime() - expected.getTime())).toBeLessThan(120000)
+  })
+
+  it('LIFE-09: a driver change is locked in update() once active, open via amendment, free in Draft', async () => {
+    const active = await makeFixture('l09-active', { status: bookcarsTypes.BookingStatus.Paid })
+    await payInFull(active)
+    expect((await ops(active).handover()).status).toBe(201)
+    const newDriver = await makeSecondDriver('l09-active')
+    const locked = await updateAsAdmin(active.booking, bookcarsTypes.BookingStatus.Paid, { driver: newDriver._id.toString() })
+    expect(locked.status).toBe(409)
+    expect(String(locked.text)).toContain('amendment')
+    expect((await Booking.findById(active.booking._id).lean())?.driver.toString()).toBe(active.booking.driver.toString())
+    const amended = await amendAsAdmin(active.booking._id.toString(), { driver: newDriver._id.toString(), reason: 'Driver change at the counter' })
+    expect(amended.status).toBe(200)
+    const stored = await Booking.findById(active.booking._id).lean() as any
+    expect(stored.driver.toString()).toBe(newDriver._id.toString())
+    const lastRow = stored.amendmentHistory[stored.amendmentHistory.length - 1]
+    expect(lastRow.correction?.driverBefore).toBe(active.booking.driver.toString())
+    expect(lastRow.correction?.driverAfter).toBe(newDriver._id.toString())
+
+    const draft = await makeFixture('l09-draft')
+    const newDriver2 = await makeSecondDriver('l09-draft')
+    const edited = await updateAsAdmin(draft.booking, bookcarsTypes.BookingStatus.Pending, { driver: newDriver2._id.toString() })
+    expect(edited.status).toBe(200)
+    expect((await Booking.findById(draft.booking._id).lean())?.driver.toString()).toBe(newDriver2._id.toString())
+  })
+})
+
+describe('R13 Wave C group B - LIFE-10: handover after the scheduled return', () => {
+  it('refuses a handover after `to`, unless the late pickup is confirmed', async () => {
+    const fixture = await makeFixture('life10-late-handover', { fromOffsetDays: -2, toOffsetDays: -1 })
+    await payInFull(fixture)
+    const api = ops(fixture)
+    const late = await api.handover({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    expect(late.status).toBe(409)
+    expect(late.text).toContain('HANDOVER_AFTER_SCHEDULED_RETURN')
+    const confirmed = await api.handover({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'], latePickupConfirmed: true })
+    expect(confirmed.status).toBe(201)
+  })
+})
+
+describe('R13 Wave C group B - LIFE-11: a late fee must be charged (or confirmed) at completion', () => {
+  const lateReturn = async (label: string) => {
+    const fixture = await makeFixture(label, { rentalTotal: 1000, fromOffsetDays: -3, toOffsetDays: -1 })
+    const settings = await AgencyReturnSettings.create({ supplier: fixture.supplier._id, lateFeePerDay: 100 })
+    fixtureSettingsIds.push(settings._id)
+    await payInFull(fixture)
+    const api = ops(fixture)
+    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    expect(handed.status).toBe(201)
+    // Pinned to exactly `to` + 24h: the ceil day rule counts it as
+    // 1 late day (100 MAD), and it is seconds in the past, inside the
+    // 5-minute future tolerance.
+    const returned = await api.return({ occurredAt: new Date(fixture.booking.to.getTime() + 24 * 3600000).toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Late return', photoFiles: ['return.jpg'] })
+    expect(returned.status).toBe(201)
+    const preview = await api.preview()
+    expect(preview.status).toBe(200)
+    const lateLine = (preview.body.lines as any[]).find((line) => line.kind === bookcarsTypes.ContractChargeType.Fee)
+    expect(lateLine?.amount).toBe(100)
+    return { fixture, api }
+  }
+
+  it('blocks completion while the preview late fee has no charge; an explicit confirmation completes and is recorded', async () => {
+    const { api } = await lateReturn('life11-late-fee')
+    const snap = await api.snapshot()
+    expect(snap.status).toBe(201)
+    const blocked = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
+    expect(blocked.status).toBe(409)
+    expect(blocked.text).toContain('LATE_FEE_UNCHARGED')
+    const completed = await api.completeWith({
+      depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' },
+      confirmUnchargedLateFee: true,
+    })
+    expect(completed.status).toBe(200)
+    expect(completed.body.booking.lateFeeAcknowledgement.amount).toBe(100)
+  })
+
+  it('completes without the confirmation once an approved Fee charge covers the late fee', async () => {
+    const { fixture, api } = await lateReturn('life11-late-fee-charged')
+    const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 100, currency: 'MAD', reason: 'Late return fee, 1 day' })
+    expect(charge.status).toBe(201)
+    fixtureChargeIds.push(charge.body._id)
+    const decided = await api.decideChargeAsAdmin(charge.body._id, { decision: bookcarsTypes.ApprovalDecision.Approved, note: 'Late fee confirmed' })
+    expect(decided.status).toBe(200)
+    // The approved charge is collected at the counter before completion.
+    await postRentalPayment({
+      bookingId: fixture.booking._id.toString(), date: new Date(), amount: 100,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      source: bookcarsTypes.RentalPaymentSource.Manual, actorId: adminId,
+    })
+    const snap = await api.snapshot()
+    expect(snap.status).toBe(201)
+    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
+    expect(completed.status).toBe(200)
+    expect(completed.body.booking.lateFeeAcknowledgement).toBeUndefined()
+  })
+})
+
+describe('R13 Wave C group B - LIFE-12: overpayment disposition validation', () => {
+  it('refuses an invalid overpaid disposition action', async () => {
+    const fixture = await makeFixture('early-return-bad-disposition', { rentalTotal: 1400, fromOffsetDays: -7, toOffsetDays: 7 })
+    await payInFull(fixture)
+    const api = ops(fixture)
+    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 7 * 86400000 - 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    expect(handed.status).toBe(201)
+    const returned = await api.return({ occurredAt: new Date(fixture.booking.from.getTime() + 7 * 86400000).toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Small bumper mark', photoFiles: ['return.jpg'] })
+    expect(returned.status).toBe(201)
+    const snap = await api.snapshot()
+    expect(snap.status).toBe(201)
+    const bad = await api.completeWith({
+      depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' },
+      overpaidDisposition: { action: 'burn', reason: 'Not a real action' },
+    })
+    expect(bad.status).toBe(400)
+    expect(bad.text).toContain('Invalid overpaid disposition')
+  })
+})
+

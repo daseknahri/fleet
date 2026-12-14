@@ -36,10 +36,13 @@ const templates: Record<bookcarsTypes.NotificationTemplateKey, Record<TemplateLo
     es: (v) => ({ subject: `Devolución ${v.whenEs}: ${v.car} — ${v.driver}`, body: `Devolución ${v.whenEs} (${v.date}): ${v.car} de ${v.driver}.` }),
   },
   'auto.confirmedUnpaid': {
-    en: (v) => ({ subject: `Confirmed but unpaid: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Confirmed reservation ${v.days} day(s) ago: ${v.car} for ${v.driver}, ${v.amount} ${v.currency} still outstanding (pickup ${v.date}).` }),
-    fr: (v) => ({ subject: `Confirmée mais impayée : ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Réservation confirmée il y a ${v.days} jour(s) : ${v.car} pour ${v.driver}, ${v.amount} ${v.currency} toujours impayés (prise en charge le ${v.date}).` }),
-    ar: (v) => ({ subject: `مؤكدة ولكن غير مدفوعة: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `حجز مؤكد منذ ${v.days} يوم: ${v.car} للسائق ${v.driver}، ${v.amount} ${v.currency} لا تزال غير مسددة (الاستلام ${v.date}).` }),
-    es: (v) => ({ subject: `Confirmada pero sin pagar: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Reserva confirmada hace ${v.days} día(s): ${v.car} para ${v.driver}, ${v.amount} ${v.currency} aún pendientes (recogida ${v.date}).` }),
+    // R13-LIFE-08 — `paymentDue` names the payment deadline when
+    // set; `pastDue` flags a passed deadline (staff queue — the hold
+    // stays on the confirmed-unpaid list until a human decides).
+    en: (v) => ({ subject: `Confirmed but unpaid: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Confirmed reservation ${v.days} day(s) ago: ${v.car} for ${v.driver}, ${v.amount} ${v.currency} still outstanding (pickup ${v.date}).${v.paymentDue ? ` Payment due by ${v.paymentDue}.` : ''}${v.pastDue ? ' The payment deadline has passed — staff action needed (staff queue, no auto-release).' : ''}` }),
+    fr: (v) => ({ subject: `Confirmée mais impayée : ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Réservation confirmée il y a ${v.days} jour(s) : ${v.car} pour ${v.driver}, ${v.amount} ${v.currency} toujours impayés (prise en charge le ${v.date}).${v.paymentDue ? ` Paiement dû avant le ${v.paymentDue}.` : ''}${v.pastDue ? ' La date limite de paiement est passée — action du personnel requise (file d’attente, pas de libération automatique).' : ''}` }),
+    ar: (v) => ({ subject: `مؤكدة ولكن غير مدفوعة: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `حجز مؤكد منذ ${v.days} يوم: ${v.car} للسائق ${v.driver}، ${v.amount} ${v.currency} لا تزال غير مسددة (الاستلام ${v.date}).${v.paymentDue ? ` الدفع مستحق قبل ${v.paymentDue}.` : ''}${v.pastDue ? ' انتهت مهلة الدفع — يلزم تدخل الموظفين (قائمة انتظار، دون تحرير تلقائي).' : ''}` }),
+    es: (v) => ({ subject: `Confirmada pero sin pagar: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Reserva confirmada hace ${v.days} día(s): ${v.car} para ${v.driver}, ${v.amount} ${v.currency} aún pendientes (recogida ${v.date}).${v.paymentDue ? ` Pago pendiente antes del ${v.paymentDue}.` : ''}${v.pastDue ? ' La fecha límite de pago ha pasado — se requiere acción del personal (cola, sin liberación automática).' : ''}` }),
   },
   'auto.overdue': {
     // R8-32 — `reason` is the closeWithBalance.reason of a Completed
@@ -107,10 +110,12 @@ const extraTemplates: Record<string, Record<TemplateLocale, TemplateFn>> = {
     es: (v) => ({ subject: `Reserva a punto de caducar: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `La reserva «pagar más tarde» caduca el ${v.date}: ${v.car} para ${v.driver}, ${v.amount} ${v.currency} aún pendientes. Confirme la reserva o caducará.` }),
   },
   'auto.paymentDue': {
-    en: (v) => ({ subject: `Payment due before pickup: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Pickup ${v.date}: ${v.car} for ${v.driver}, ${v.amount} ${v.currency} still outstanding. Payment is at the counter only — pay in cash or by bank transfer at pickup.` }),
-    fr: (v) => ({ subject: `Paiement dû avant la prise en charge : ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Prise en charge le ${v.date} : ${v.car} pour ${v.driver}, ${v.amount} ${v.currency} toujours impayés. Le paiement se fait uniquement au comptoir — payez en espèces ou par virement à la prise en charge.` }),
-    ar: (v) => ({ subject: `دفعة مستحقة قبل الاستلام: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `الاستلام ${v.date}: ${v.car} للسائق ${v.driver}، ${v.amount} ${v.currency} لا تزال غير مسددة. الدفع عند الكاونتر فقط — ادفع نقدًا أو بتحويل بنكي عند الاستلام.` }),
-    es: (v) => ({ subject: `Pago pendiente antes de la recogida: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Recogida el ${v.date}: ${v.car} para ${v.driver}, ${v.amount} ${v.currency} aún pendientes. El pago es solo en el mostrador — pague en efectivo o por transferencia en la recogida.` }),
+    // R13-LIFE-08 — `deadline` names the payment deadline when the
+    // nag fires as a deadline escalation (not a pickup nag).
+    en: (v) => ({ subject: `Payment due before pickup: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Pickup ${v.date}: ${v.car} for ${v.driver}, ${v.amount} ${v.currency} still outstanding. Payment is at the counter only — pay in cash or by bank transfer at pickup.${v.deadline ? ` Payment due by ${v.deadline}.` : ''}` }),
+    fr: (v) => ({ subject: `Paiement dû avant la prise en charge : ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Prise en charge le ${v.date} : ${v.car} pour ${v.driver}, ${v.amount} ${v.currency} toujours impayés. Le paiement se fait uniquement au comptoir — payez en espèces ou par virement à la prise en charge.${v.deadline ? ` Paiement dû avant le ${v.deadline}.` : ''}` }),
+    ar: (v) => ({ subject: `دفعة مستحقة قبل الاستلام: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `الاستلام ${v.date}: ${v.car} للسائق ${v.driver}، ${v.amount} ${v.currency} لا تزال غير مسددة. الدفع عند الكاونتر فقط — ادفع نقدًا أو بتحويل بنكي عند الاستلام.${v.deadline ? ` الدفع مستحق قبل ${v.deadline}.` : ''}` }),
+    es: (v) => ({ subject: `Pago pendiente antes de la recogida: ${v.car} — ${v.driver} — ${v.amount} ${v.currency}`, body: `Recogida el ${v.date}: ${v.car} para ${v.driver}, ${v.amount} ${v.currency} aún pendientes. El pago es solo en el mostrador — pague en efectivo o por transferencia en la recogida.${v.deadline ? ` Pago pendiente antes del ${v.deadline}.` : ''}` }),
   },
   'auto.chargeApproved': {
     en: (v) => ({ subject: `Charge approved: ${v.amount} ${v.currency} — booking ${v.reference}`, body: `A ${v.type} charge of ${v.amount} ${v.currency} was approved on booking ${v.reference} (${v.car}, ${v.driver}). Reason: ${v.reason}. The amount is now due on the booking.` }),

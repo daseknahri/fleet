@@ -848,3 +848,22 @@ describe('R8-46 (D10) — expiry notices repeat weekly while the document is exp
     expect(await expiryRows(c._id, key)).toHaveLength(1)
   })
 })
+
+describe('R13-LIFE-02 — the auto-no-show notifies the driver like markNoShow', () => {
+  it('a booking missed 8 days ago is auto-no-showed and the driver gets a notification', async () => {
+    const booking = await makeBooking('life02-auto-notify', {
+      from: at(-8), to: at(-6), price: 200, deposit: 0,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed, status: bookcarsTypes.BookingStatus.Pending,
+    })
+    await runAutoReminderPass(new Date(), { force: true })
+    const stored = await Booking.findById(booking._id).lean()
+    expect(stored?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
+    expect(stored?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Cancelled)
+    expect(stored?.noShowAt).toBeTruthy()
+    // No payments on the fixture: nothing to refund, so the record
+    // stays 'none' — but the driver is still told, like markNoShow.
+    expect(stored?.cancellationRecord?.refundDecision).toBe('none')
+    const notes = await Notification.find({ user: driver._id, booking: booking._id }).lean()
+    expect(notes.length).toBeGreaterThanOrEqual(1)
+  })
+})

@@ -67,6 +67,7 @@ import { strings as commonStrings } from '@/lang/common'
 import { strings as globalSearchStrings } from '@/lang/global-search'
 import * as UserService from '@/services/UserService'
 import * as BankDetailsService from '@/services/BankDetailsService'
+import * as RentalPaymentService from '@/services/RentalPaymentService'
 import Avatar from './Avatar'
 import GlobalSearch from './GlobalSearch'
 import QuickCreate from './QuickCreate'
@@ -126,6 +127,14 @@ const Header = ({
   // GH-07 — the admin-access audit page is platform-admin only (its
   // endpoint is authAdmin-only); hidden for everyone else.
   const showAuditLog = helper.admin(user)
+  // QA 12 Dec — nav must not lead a role to a page whose APIs it cannot
+  // read (403 console errors + "unhandled error" dead ends for staff).
+  const showReports = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadReports)
+  const showPayments = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadPayments)
+  const showCash = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadCash)
+  const showMaintenance = !!agencyPermissions?.loaded && (agencyPermissions.can(AgencyPermission.ReadExpenses) || agencyPermissions.can(AgencyPermission.ReadFleet))
+  const showTeam = helper.admin(user) || user?.type === bookcarsTypes.UserType.Supplier || agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
+  const showPlatformOnly = helper.admin(user)
 
   const [currentUser, setCurrentUser] = useState<bookcarsTypes.User>()
   const [lang, setLang] = useState(helper.getLanguage(env.DEFAULT_LANGUAGE))
@@ -140,6 +149,7 @@ const Header = ({
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
   // B-C1 (B-A-08): in-drawer filter over the nav items.
   const [drawerFilter, setDrawerFilter] = useState('')
+  const [moneyBadge, setMoneyBadge] = useState(0)
   // B-C1 (B-A-04): collapsed sections, remembered for the session.
   const [collapsedSections, setCollapsedSections] = useState<string[]>(() => {
     try {
@@ -326,6 +336,31 @@ const Header = ({
     setMobileSearchOpen(false)
   }, [location.pathname])
 
+  // R18 — bottom-nav money badge: WhatsApp claims + pending refunds.
+  useEffect(() => {
+    if (!isSignedIn || !showPayments) { setMoneyBadge(0); return undefined }
+    let cancelled = false
+    const load = async () => {
+      try {
+        const [queue, refunds] = await Promise.all([
+          RentalPaymentService.whatsappQueue(1, 1).catch(() => null),
+          RentalPaymentService.pendingRefunds().catch(() => null),
+        ])
+        if (!cancelled) setMoneyBadge((queue?.count || 0) + (refunds?.count || 0))
+      } catch { if (!cancelled) setMoneyBadge(0) }
+    }
+    void load()
+    const timer = globalThis.setInterval(load, 60000)
+    return () => { cancelled = true; globalThis.clearInterval(timer) }
+  }, [isSignedIn, showPayments, location.pathname])
+
+  // R17: mobile bottom navigation is rendered only for signed-in
+  // staff; the body class reserves space (+ safe area) for it.
+  useEffect(() => {
+    document.body.classList.toggle('ga-has-bottom-nav', isSignedIn)
+    return () => document.body.classList.remove('ga-has-bottom-nav')
+  }, [isSignedIn])
+
   // B-C1 (B-A-01/02/04/05/07/09): the drawer is now data-driven —
   // ListItemButton items (keyboard-operable, with a `selected` active
   // state), grouped into collapsible sections, with distinct icons for
@@ -338,20 +373,21 @@ const Header = ({
       key: 'operations',
       label: strings.SECTION_OPERATIONS,
       items: [
-        { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true },
+        { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
         { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true },
-        { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true },
+        { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true , badge: 0 },
         { path: '/approbations', label: strings.APPROVALS, icon: <ApprovalsIcon />, visible: true },
-        { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: true },
+        { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: showReports },
       ],
     },
     {
       key: 'finance',
       label: strings.SECTION_FINANCE,
       items: [
-        { path: '/payments', label: strings.PAYMENTS, icon: <PaymentsIcon />, visible: true },
+        { path: '/payments', label: strings.PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
+        { path: '/whatsapp-payments', label: strings.WHATSAPP_PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
         { path: '/invoices', label: strings.INVOICES, icon: <InvoicesIcon />, visible: showInvoices },
-        { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: true },
+        { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: showCash },
         { path: '/bank-details', label: strings.BANK_DETAILS, icon: <BankDetailsIcon />, visible: !!bankDetails?.showBankDetailsPage },
       ],
     },
@@ -359,11 +395,11 @@ const Header = ({
       key: 'fleet',
       label: strings.SECTION_FLEET,
       items: [
-        { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true },
-        { path: '/suppliers', label: strings.COMPANIES, icon: <SuppliersIcon />, visible: true },
+        { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true , badge: 0 },
+        { path: '/suppliers', label: strings.COMPANIES, icon: <SuppliersIcon />, visible: showPlatformOnly },
         { path: '/countries', label: strings.COUNTRIES, icon: <CountriesIcon />, visible: true },
         { path: '/locations', label: strings.LOCATIONS, icon: <LocationsIcon />, visible: true },
-        { path: '/maintenance', label: strings.MAINTENANCE, icon: <MaintenanceIcon />, visible: true },
+        { path: '/maintenance', label: strings.MAINTENANCE, icon: <MaintenanceIcon />, visible: showMaintenance },
         { path: '/imports', label: strings.IMPORTS, icon: <ImportsIcon />, visible: showImports },
       ],
     },
@@ -371,10 +407,10 @@ const Header = ({
       key: 'people',
       label: strings.SECTION_PEOPLE,
       items: [
-        { path: '/users', label: strings.USERS, icon: <UsersIcon />, visible: true },
+        { path: '/users', label: strings.USERS, icon: <UsersIcon />, visible: showPlatformOnly },
         { path: '/clients', label: strings.CLIENTS, icon: <ClientsIcon />, visible: true },
         { path: '/agents', label: strings.AGENTS, icon: <AgentsIcon />, visible: showAgents },
-        { path: '/team', label: strings.TEAM, icon: <TeamIcon />, visible: true },
+        { path: '/team', label: strings.TEAM, icon: <TeamIcon />, visible: showTeam },
         { path: '/reminders', label: strings.REMINDERS, icon: <RemindersIcon />, visible: showReminders },
       ],
     },
@@ -472,7 +508,7 @@ const Header = ({
 
   return !hidden && (
     <div style={classes.grow} className="header">
-      <AppBar position="fixed" sx={{ bgcolor: '#121212' }}>
+      <AppBar position="fixed" sx={{ bgcolor: '#10201a' }} className="ga-appbar">
         <Toolbar className="toolbar">
           {isLoaded && isSignedIn && (
             <IconButton edge="start" sx={classes.menuButton} color="inherit" aria-label={strings.OPEN_MENU} onClick={handleSideMenuOpen}>
@@ -573,6 +609,12 @@ const Header = ({
               </div>
             </Drawer>
           </>
+          {isSignedIn && (
+            <button type="button" className="header-brand" onClick={() => navigate('/')} aria-label={env.WEBSITE_NAME}>
+              <span className="header-brand-mark" aria-hidden="true">GA</span>
+              <span className="header-brand-name">{env.WEBSITE_NAME}</span>
+            </button>
+          )}
           <div style={classes.grow} />
           <div className="header-desktop">
             {isSignedIn && (
@@ -637,6 +679,36 @@ const Header = ({
       {renderMobileMenu}
       {renderMenu}
       {renderLanguageMenu}
+      {isSignedIn && (
+        <nav className="ga-bottom-nav" aria-label={strings.DASHBOARD}>
+          {[
+            { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
+            { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true , badge: 0 },
+            { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true , badge: 0 },
+            { path: moneyBadge > 0 ? '/payments' : '/caisse', label: moneyBadge > 0 ? strings.PAYMENTS : strings.CASH_JOURNAL, icon: moneyBadge > 0 ? <PaymentsIcon /> : <CashJournalIcon />, visible: showCash || showPayments, badge: moneyBadge },
+          ].filter((item) => item.visible).map((item) => {
+            const active = item.path === '/'
+              ? location.pathname === '/' || location.pathname === '/dashboard'
+              : location.pathname.startsWith(item.path)
+            return (
+              <button
+                key={item.path}
+                type="button"
+                className={`ga-bottom-nav__item${active ? ' ga-bottom-nav__item--active' : ''}`}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => navigate(item.path)}
+              >
+                {item.badge ? <Badge badgeContent={item.badge} color="error">{item.icon}</Badge> : item.icon}
+                <span>{item.label}</span>
+              </button>
+            )
+          })}
+          <button type="button" className="ga-bottom-nav__item" onClick={handleSideMenuOpen}>
+            <MenuIcon />
+            <span>{strings.MORE}</span>
+          </button>
+        </nav>
+      )}
     </div>
   )
 }

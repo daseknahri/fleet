@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import * as env from '../config/env.config'
 import i18n from '../lang/i18n'
 import * as logger from '../utils/logger'
 import * as bookcarsTypes from ':bookcars-types'
@@ -39,6 +40,12 @@ const respondMismatch = (res: Response, outcome: 'refunded' | 'no-capture' | 'fa
  * @returns {unknown}
  */
 export const createPayPalOrder = async (req: Request, res: Response) => {
+  // Provider-disabled mode (BC_PAYPAL_ENABLED): fail closed, never
+  // call PayPal with placeholder credentials.
+  if (!env.PAYPAL_ENABLED) {
+    res.status(503).send('PayPal is not configured')
+    return
+  }
   try {
     const paypal = await import('../payment/paypal.js')
     const { bookingId, name, description }: bookcarsTypes.CreatePayPalOrderPayload = req.body
@@ -100,7 +107,7 @@ export const createPayPalOrder = async (req: Request, res: Response) => {
     res.json(orderId)
   } catch (err) {
     logger.error(`[paypal.createPayPalOrder] ${i18n.t('ERROR')}`, err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -113,6 +120,10 @@ export const createPayPalOrder = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const checkPayPalOrder = async (req: Request, res: Response) => {
+  if (!env.PAYPAL_ENABLED) {
+    res.status(503).send('PayPal is not configured')
+    return
+  }
   let captureId: string | undefined
   try {
     const paypal = await import('../payment/paypal.js')
@@ -327,10 +338,19 @@ export const checkPayPalOrder = async (req: Request, res: Response) => {
     // Pending bookings: they fall through to the refund path, and an
     // unpaid one can reach this branch. Only a Void temp booking is
     // deleted here; a staff-moved booking keeps its record.
-    if (booking.status === bookcarsTypes.BookingStatus.Void) {
-      await booking.deleteOne()
+    // R15-B17 — only terminal unpaid states delete the Void booking.
+    // An APPROVED/CREATED order may still capture: deleting the
+    // booking a beat before capture succeeds strands the money with
+    // no booking to reconcile. Keep it (expireAt + sweeper own the
+    // cleanup) and answer 202 capture-pending.
+    if (order.status === 'VOIDED' || order.status === 'EXPIRED') {
+      if (booking.status === bookcarsTypes.BookingStatus.Void) {
+        await booking.deleteOne()
+      }
+      res.status(400).send(order.status)
+      return
     }
-    res.status(400).send(order.status)
+    res.status(202).send(`PAYPAL_CAPTURE_PENDING: PayPal order is ${order.status}; the booking is kept until the capture settles or the order expires.`)
   } catch (err) {
     if (err instanceof BookingConflictError) {
       if (!captureId) {
@@ -381,6 +401,6 @@ export const checkPayPalOrder = async (req: Request, res: Response) => {
         return
       }
     }
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }

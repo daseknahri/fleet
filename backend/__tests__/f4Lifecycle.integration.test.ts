@@ -209,6 +209,11 @@ describe('F4 / W1 #4 — back-to-back rentals do not conflict', () => {
     // (Reserved closed); the boundary test now books through the public
     // checkout pay-later hold (Pending + 48h expireAt reserves the car).
     const payload = (from: Date, to: Date) => ({
+      // R15 driver proof: send the driver object, as guest checkout does.
+      driver: {
+        email: fixture.driver.email, fullName: fixture.driver.fullName,
+        phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
+      },
       booking: {
         supplier: fixture.supplier._id.toString(), car: fixture.car._id.toString(), driver: fixture.driver._id.toString(),
         pickupLocation: fixture.location._id.toString(), dropOffLocation: fixture.location._id.toString(),

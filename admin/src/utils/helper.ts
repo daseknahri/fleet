@@ -4,6 +4,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/cars'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
 import env from '@/config/env.config'
 import * as UserService from '@/services/UserService'
 
@@ -33,6 +34,10 @@ export const info = (message: string) => {
 export const getErrorMessage = (err: unknown, fallback = commonStrings.GENERIC_ERROR): string => {
   if (!err || typeof err !== 'object') {
     return fallback
+  }
+  const code = (err as { code?: string }).code
+  if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
+    return feedbackStrings.TIMEOUT_CHECK
   }
   const response = (err as { response?: { data?: unknown } }).response
   const data = response?.data
@@ -532,6 +537,13 @@ export const getBookingStatuses = (): bookcarsTypes.StatusFilterItem[] => [
   {
     value: bookcarsTypes.BookingStatus.Pending,
     label: commonStrings.BOOKING_STATUS_PENDING,
+  },
+  // QA 12 Dec — Reserved (confirmed, rent not yet paid: the pay-later
+  // core state) was missing from the filter vocabulary, so those
+  // bookings were invisible in the bookings list by default.
+  {
+    value: bookcarsTypes.BookingStatus.Reserved,
+    label: commonStrings.BOOKING_STATUS_RESERVED,
   },
   {
     value: bookcarsTypes.BookingStatus.Deposit,

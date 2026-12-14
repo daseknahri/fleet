@@ -74,12 +74,20 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
     .attach('file', photoBytes, { filename: 'return.jpg', contentType: 'image/jpeg' })
   expect(returnUpload.status).toBe(201); ownedFiles.push(returnUpload.body.filename)
   // 2.2: handover is balance-based now — the fixture's Paid status
-  // alone no longer opens the gate. The rent (300, the booking price;
-  // no snapshot, so no deposit is due) is posted at the counter first.
+  // alone no longer opens the gate. The rent (300, the booking price)
+  // is posted at the counter first. R15-B5: a snapshot-less booking
+  // now owes the car's deposit clamped into [1,500-5,000] (car
+  // deposit 300 -> 1,500), so the deposit is recorded too.
   await postRentalPayment({
     bookingId: booking._id.toString(), date: new Date(), amount: 300,
     currency: 'MAD', method: types.RentalPaymentMethod.Cash,
     purpose: types.RentalPaymentPurpose.Rent,
+    source: types.RentalPaymentSource.Manual, actorId: supplier._id,
+  })
+  await postRentalPayment({
+    bookingId: booking._id.toString(), date: new Date(), amount: 1500,
+    currency: 'MAD', method: types.RentalPaymentMethod.Cash,
+    purpose: types.RentalPaymentPurpose.Deposit,
     source: types.RentalPaymentSource.Manual, actorId: supplier._id,
   })
   const handover = await request(app).post(`${base}/handover`).set(env.X_ACCESS_TOKEN, token).send({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: [handoverUpload.body.filename] })
@@ -105,16 +113,10 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
   // The approved 150 MAD charge stands: it is collected at the counter
   // before completion (the 2.2 balance gate blocks a close with an
   // unpaid approved charge unless a reason is recorded).
-  // R8-08 fixture fix — a Charge credit now needs a deposit held: post
-  // the 150 deposit first (snapshot-less cap is the car's deposit,
-  // 300, so 150 posts). No settlement body is supplied, so complete()
-  // below is unaffected.
-  await postRentalPayment({
-    bookingId: booking._id.toString(), date: new Date(), amount: 150,
-    currency: 'MAD', method: types.RentalPaymentMethod.Cash,
-    purpose: types.RentalPaymentPurpose.Deposit,
-    source: types.RentalPaymentSource.Manual, actorId: supplier._id,
-  })
+  // R8-08 fixture fix — a Charge credit needs a deposit held: the
+  // 1,500 deposit recorded before handover (R15-B5) covers it.
+  // R13-LIFE-07 — the collected deposit completes below with an
+  // explicit disposition (no settlement supplied).
   await postRentalPayment({
     bookingId: booking._id.toString(), date: new Date(), amount: 150,
     currency: 'MAD', method: types.RentalPaymentMethod.Cash,
@@ -125,7 +127,7 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
   // so completion demands a fresh one (Wave 2.8 C5).
   const snapshot2 = await request(app).post(`${base}/snapshots`).set(env.X_ACCESS_TOKEN, token)
   expect(snapshot2.status).toBe(201); ids.snapshots.push(snapshot2.body._id); expect(snapshot2.body.version).toBe(2)
-  const completed = await request(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, token)
+  const completed = await request(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, token).send({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
   expect(completed.status).toBe(200); expect(completed.body.booking.lifecycle).toBe(types.ContractLifecycle.Completed)
 })
 

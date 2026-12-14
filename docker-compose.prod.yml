@@ -1,5 +1,11 @@
 # Gestion Auto — PRODUCTION compose (Coolify, VPS srv684658)
-# FINAL serialized stage: full stack (mongo, redis, bc-backend, mailpit, bc-admin, bc-frontend).
+# FINAL serialized stage: full stack (mongo, redis, bc-backend, bc-admin, bc-frontend).
+# R13-INF-01 (round 14) dropped env_file so Coolify env is the only
+# container-env source. Deploy 2026-12-14 restored mailpit as an
+# INTERNAL-ONLY catcher (no ports/FQDN): without it BC_SMTP_HOST=mailpit
+# was unresolvable and every send failed. Real BC_SMTP_* creds in
+# Coolify env override the catcher defaults and close INF-01.
+# OPEN: user sets real SMTP creds in Coolify env.
 # Deployed one image at a time after the 2026-11-09 parallel-build incident - keep it that way on this host.
 # Derived from the shipped docker-compose.yml (Phase 1 plan §5 deltas):
 #  - NO host port bindings anywhere (3002/4002/8080 are taken on the VPS);
@@ -8,9 +14,27 @@
 #  - mongo-express DROPPED (attack surface).
 #  - Real secrets come from Coolify env interpolation (${...}); the committed
 #    .env.docker files carry placeholders only (compose environment: wins over env_file).
+# R15 (FE B6) — bounded container logs on every service (the
+# default json-file driver grows unbounded on this host).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   mongo:
+    logging: *default-logging
     image: mongo:7.0.12
+    # R13-INF-07: tini reaps orphaned children - mongod is PID 1 with no
+    # init, and the old piped-grep healthcheck left zombies behind
+    # (deploy-34 section 8: 4,174 zombies, growing ~26/hour). The
+    # healthcheck below no longer spawns a child process either.
+    init: true
+    # R13-INF-05 — 2g / 1.0 CPU (largest single service; WiredTiger
+    # already capped at 0.25 GB inside it).
+    mem_limit: 2g
+    cpus: 1.0
     command:
       - bash
       - -lc
@@ -23,13 +47,24 @@ services:
       - mongodb_data:/data/db
       - mongodb_config:/data/configdb
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet --username admin --password ${SERVICE_PASSWORD_MONGO} --authenticationDatabase admin --eval \"try { rs.status().ok } catch (error) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}).ok }\" | grep -q 1"]
+      # R13-INF-07: no piped grep - the old " | grep -q 1" spawned a child
+      # process per probe that mongod (PID 1, no init) never reaped. The
+      # eval now carries the pass/fail itself (quit(1) unless ok === 1),
+      # keeping the exact old semantics: rs.status().ok, self-initiating
+      # the replica set when it is not up yet.
+      test: ["CMD-SHELL", "mongosh --quiet --username admin --password ${SERVICE_PASSWORD_MONGO} --authenticationDatabase admin --eval \"let ok = 0; try { ok = rs.status().ok } catch (error) { ok = rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}).ok } if (ok !== 1) quit(1)\""]
       interval: 30s
       timeout: 5s
       retries: 30
 
   redis:
-    image: redis:7-alpine
+    logging: *default-logging
+    # R13-INF-10: pinned to the exact image 7-alpine resolved to on
+    # 2026-12-09 (digest-verified against Docker Hub: redis 7.4.12).
+    image: redis:7.4.12-alpine
+    # R13-INF-05 — 256m / 0.5 CPU.
+    mem_limit: 256m
+    cpus: 0.5
     restart: always
     volumes:
       - redis_data:/data
@@ -40,10 +75,28 @@ services:
       retries: 5
 
   bc-backend:
+    logging: *default-logging
     build:
       context: .
       dockerfile: ./backend/Dockerfile
-    env_file: ./backend/.env.docker
+      args:
+        # R13-INF-08: bake the deploy commit into the image so /health
+        # reports it even if BC_GIT_COMMIT is not set in Coolify env.
+        # Set GIT_COMMIT in Coolify env (available at build time) to
+        # the deploy commit before Redeploy; a runtime BC_GIT_COMMIT
+        # still wins over the baked value, and with neither set /health
+        # reports 'unknown', as before.
+        GIT_COMMIT: ${GIT_COMMIT:-}
+    # R13-INF-01 (round 14) — env_file DROPPED: backend/.env.docker must
+    # no longer feed the container, so Coolify env is the only
+    # container-env source and real SMTP creds set there win. Boot-safe
+    # because the baked image .env (Dockerfile COPYs .env.docker) still
+    # supplies the same values through dotenv for any var Coolify env
+    # does not set — including the mailpit SMTP placeholders, so prod
+    # mail stays mailpit until real SMTP creds land in Coolify env.
+    # Still open (user-only): real BC_SMTP_* creds + BC_CONTACT_EMAIL in
+    # Coolify env; BC_CDN_* / BC_SMTP_FROM / BC_ADMIN_EMAIL move there too
+    # when the baked .env is cleaned up. Do NOT re-add env_file.
     environment:
       NODE_ENV: production
       BC_API_HOST: https://api.gestionauto.ibnbatoutaweb.com
@@ -53,44 +106,105 @@ services:
       BC_JWT_SECRET: ${SERVICE_BASE64_64_JWT}
       BC_COOKIE_SECRET: ${SERVICE_BASE64_64_COOKIE}
       BC_AUTH_COOKIE_DOMAIN: ibnbatoutaweb.com
-      BC_SMTP_HOST: mailpit
-      BC_SMTP_PORT: "1025"
-      BC_SMTP_USER: mailpit
-      BC_SMTP_PASS: mailpit
+      # Deploy 2026-12-14 — provider-disabled mode + mail catcher.
+      # Cash / wire / WhatsApp-confirm is the launch model: Stripe,
+      # PayPal and reCAPTCHA stay OFF until real credentials are set
+      # in Coolify env AND the matching flag is flipped to true
+      # (boot then refuses placeholder/short/shared credentials).
+      BC_STRIPE_ENABLED: ${BC_STRIPE_ENABLED:-false}
+      BC_PAYPAL_ENABLED: ${BC_PAYPAL_ENABLED:-false}
+      BC_RECAPTCHA_ENABLED: ${BC_RECAPTCHA_ENABLED:-false}
+      # Required at boot (R13-SEC-01); test-phase inbox until a real
+      # one is set in Coolify env. Mail lands in the internal mailpit
+      # catcher below - nothing leaves the host.
+      BC_CONTACT_EMAIL: ${BC_CONTACT_EMAIL:-info@fleetrent.local}
+      # SMTP catcher defaults (not secrets): the internal mailpit
+      # service below. Real BC_SMTP_* in Coolify env override these
+      # and close INF-01; until then reset/activation/contact mail
+      # is captured on-host only, never delivered externally.
+      BC_SMTP_HOST: ${BC_SMTP_HOST:-mailpit}
+      BC_SMTP_PORT: ${BC_SMTP_PORT:-1025}
+      BC_SMTP_USER: ${BC_SMTP_USER:-mailpit}
+      BC_SMTP_PASS: ${BC_SMTP_PASS:-mailpit}
+      BC_SMTP_FROM: ${BC_SMTP_FROM:-no-reply@fleetrent.local}
+    # R13-INF-05 — 1g / 1.0 CPU.
+    mem_limit: 1g
+    cpus: 1.0
+    # R13-INF-06 — /health probe (backend listens on 4002 by default;
+    # node:26.15.0-alpine ships busybox wget). Frontends wait on this
+    # before starting (depends_on condition below).
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:4002/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     restart: always
     depends_on:
       mongo:
         condition: service_healthy
       redis:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     volumes:
       - cdn:/var/www/cdn/bookcars
       - backend_logs:/bookcars/backend/logs
 
+  # Deploy 2026-12-14 — internal mail catcher, restored after the
+  # R13-INF-01 removal left BC_SMTP_HOST=mailpit unresolvable (every
+  # send failed). INTERNAL ONLY: no host ports, no SERVICE_FQDN, so
+  # Coolify/Traefik never route to it and the mailpit UI is not
+  # reachable from outside the docker network. It exists so test
+  # mail (password reset, activation, contact form) is captured
+  # on-host instead of erroring, until real SMTP creds land in
+  # Coolify env - then this service can be removed again.
   mailpit:
+    logging: *default-logging
     image: axllent/mailpit:latest
+    mem_limit: 128m
+    cpus: 0.25
     restart: always
-    volumes:
-      - mailpit_data:/data
-    environment:
-      MP_MAX_MESSAGES: 5000
-      MP_DATA_FILE: /data/mailpit.db
 
   bc-admin:
+    logging: *default-logging
     build:
       context: .
       dockerfile: ./admin/Dockerfile
+    # R13-INF-05 — 512m / 0.5 CPU.
+    mem_limit: 512m
+    cpus: 0.5
+    # R13-INF-06 — nginx on 3001 (admin/nginx.conf); busybox wget.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3001/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     restart: always
     depends_on:
-      - bc-backend
+      bc-backend:
+        condition: service_healthy
 
   bc-frontend:
+    logging: *default-logging
     build:
       context: .
       dockerfile: ./frontend/Dockerfile
+    # R13-INF-05 — 512m / 0.5 CPU.
+    mem_limit: 512m
+    cpus: 0.5
+    # R13-INF-06 — nginx on 80 (frontend/nginx.conf); busybox wget.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
     restart: always
     depends_on:
-      - bc-backend
+      bc-backend:
+        condition: service_healthy
     volumes:
       - cdn:/var/www/cdn/bookcars
 
@@ -100,4 +214,3 @@ volumes:
   mongodb_config:
   backend_logs:
   redis_data:
-  mailpit_data:

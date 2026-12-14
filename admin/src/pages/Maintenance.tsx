@@ -67,6 +67,8 @@ import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryServi
 import HelpIcon from '@/components/HelpIcon'
 
 import * as UserService from '@/services/UserService'
+import { strings as feedbackStrings } from '@/lang/action-feedback'
+import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale } from '@/utils/format'
 
 import * as helper from '@/utils/helper'
 
@@ -344,21 +346,12 @@ return strings.GENERAL_EXPENSE
 }
 
 
-const uiLocale = () => {
-  const language = UserService.getLanguage()
-
-  return language === 'fr' ? 'fr-MA' : language === 'ar' ? 'ar-MA' : language === 'es' ? 'es-ES' : 'en-GB'
-}
 
 
-const formatDate = (date: Date) => {
-  const locale = uiLocale()
-
-  return new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(date))
-}
+const formatDate = (date: Date) => formatAgencyDate(date)
 
 
-const formatAmount = (amount: number) => `${new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: 2 }).format(amount)} ${env.CURRENCY}`
+const formatAmount = (amount: number) => formatSharedAmount(amount)
 
 
 // H-037: mirrors the backend's dueStatus derivation
@@ -392,7 +385,13 @@ const Maintenance = () => {
 
   const canManageExpenses = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageExpenses)
 
-  const maintenanceDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ReadExpenses)
+  // QA 12 Dec — schedules are fleet-operational: ReadFleet roles
+  // (counter) see the schedules section only; expense sections and
+  // their requests stay behind ReadExpenses.
+  const canReadExpenses = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ReadExpenses)
+  const maintenanceDenied = !!agencyPermissions?.loaded
+    && !agencyPermissions.can(AgencyPermission.ReadExpenses)
+    && !agencyPermissions.can(AgencyPermission.ReadFleet)
   const [cars, setCars] = useState<bookcarsTypes.Car[]>([])
 
   const [expenses, setExpenses] = useState<bookcarsTypes.MaintenanceExpense[]>([])
@@ -593,19 +592,21 @@ const Maintenance = () => {
       // Audit-fix 2026-11-24 (F-03) — one failing call must not blank
       // the whole page: each list settles independently, and the banner
       // only flags the failure while the sections that loaded render.
+      const expensesAllowed = adminUser || !agencyPermissions?.loaded || agencyPermissions.can(AgencyPermission.ReadExpenses)
+      const deniedCall = () => Promise.reject(new Error('no-read-expenses'))
       const [carResult, expenseRows, scheduleRows, workOrderRows, reportData, categoryRows] = await Promise.allSettled([
 
         CarService.getCars('', { suppliers: supplierIds, includeAlreadyBookedCars: true, includeComingSoonCars: true }, 1, 1000),
 
-        MaintenanceExpenseService.list(),
+        expensesAllowed ? MaintenanceExpenseService.list() : deniedCall(),
 
         MaintenanceScheduleService.list(),
 
-        MaintenanceWorkOrderService.list(),
+        expensesAllowed ? MaintenanceWorkOrderService.list() : deniedCall(),
 
-        MaintenanceExpenseService.report(),
+        expensesAllowed ? MaintenanceExpenseService.report() : deniedCall(),
 
-        MaintenanceCategoryService.list(),
+        expensesAllowed ? MaintenanceCategoryService.list() : deniedCall(),
 
       ])
 
@@ -633,11 +634,14 @@ const Maintenance = () => {
         setCategories(categoryRows.value || [])
       }
 
-      if ([carResult, expenseRows, scheduleRows, workOrderRows, reportData, categoryRows].some((result) => result.status === 'rejected')) {
+      if ([carResult, scheduleRows].some((result) => result.status === 'rejected')
+        || (expensesAllowed && [expenseRows, workOrderRows, reportData, categoryRows].some((result) => result.status === 'rejected'))) {
         setLoadError(true)
       }
 
-      await loadUnlinkedPayments()
+      if (expensesAllowed) {
+        await loadUnlinkedPayments()
+      }
     } catch (error) {
       setLoadError(true)
 
@@ -1588,8 +1592,6 @@ return
 
           <div>
 
-            <Typography component="p" className="agency-maintenance__eyebrow">{strings.EYEBROW}</Typography>
-
             <Typography component="h1" className="agency-maintenance__title">{strings.TITLE}<HelpIcon text={strings.HELP_EXPENSE_FORM} /></Typography>
 
             <Typography className="agency-maintenance__subtitle">{strings.SUBTITLE}</Typography>
@@ -1605,9 +1607,10 @@ return
         </div>
 
 
-        {loadError && <Alert severity="error" className="agency-maintenance__alert">{strings.LOAD_ERROR}</Alert>}
+        {loadError && <Alert severity="error" className="agency-maintenance__alert" action={<Button color="inherit" size="small" onClick={() => void onLoad(UserService.getCurrentUser() || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
 
 
+        {canReadExpenses && (<>
         <div className="agency-maintenance__summary">
 
           <Card><CardContent><span className="agency-maintenance__summary-icon"><BuildRoundedIcon /></span><small>{strings.TOTAL}</small><strong>{loading ? '—' : formatAmount(total)}</strong></CardContent></Card>
@@ -1716,6 +1719,7 @@ return
             )
           })}
         </section>
+        </>)}
 
         <section className="agency-maintenance__panel" aria-label={strings.SCHEDULES}>
 
@@ -1731,6 +1735,7 @@ return
 
         </section>
 
+        {canReadExpenses && (<>
         <section className="agency-maintenance__panel" aria-label={strings.WORK_ORDERS}>
 
           <div className="agency-maintenance__section-heading">
@@ -1767,6 +1772,7 @@ return
           {report?.byCategory?.length ? (<><div className="agency-maintenance__section-heading"><Typography component="h3">{strings.BY_CATEGORY}<HelpIcon text={strings.HELP_REPORT} /></Typography></div>{report.byCategory.map((row) => <div className="agency-maintenance__report-row" key={row.category || 'none'}><span>{row.name || strings.UNCATEGORISED}</span><span>{row.count} - {row.receipts} {strings.RECEIPTS} - {strings.PAID} {formatAmount(row.paidTotal ?? 0)}{row.untracked ? ` (${row.untracked} ${strings.UNPAID})` : ''}</span><strong>{formatAmount(row.total)}</strong></div>)}</>) : null}
 
         </section>
+        </>)}
 
       </div>
 

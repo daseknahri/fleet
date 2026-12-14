@@ -4,6 +4,7 @@ import { Document, Types } from 'mongoose'
 import { CookieOptions } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
 import * as helper from '../utils/helper'
+import { parseWhatsAppClaimExpiryDays } from '../utils/whatsappClaim'
 
 /**
  * Get environment variable value.
@@ -16,7 +17,7 @@ import * as helper from '../utils/helper'
 export const __env__ = (name: string, required?: boolean, defaultValue?: string): string => {
   const value = process.env[name]
   if (required && !value) {
-    throw new Error(`'${name} not found`)
+    throw new Error(`'${name}' not found`)
   }
   if (!value) {
     return defaultValue || ''
@@ -61,6 +62,15 @@ export const WEBSITE_NAME = __env__('BC_WEBSITE_NAME', false, 'Gestion Auto')
 export const BASE_CURRENCY = __env__('BC_BASE_CURRENCY', false, 'MAD')
 
 /**
+ * R16 P3-3 — days after which an undecided (Pending) WhatsApp payment
+ * declaration is stale: staff see a stale flag in the queue and the
+ * customer may declare again (the stale claim moves to the explicit
+ * refund-owed / needs-review state, never silently rejected).
+ * Default 7, clamped 1..90. See utils/whatsappClaim.ts.
+ */
+export const WHATSAPP_CLAIM_EXPIRY_DAYS = parseWhatsAppClaimExpiryDays(__env__('BC_WHATSAPP_CLAIM_EXPIRY_DAYS', false, '7'))
+
+/**
  * Indicate whether we are in CI environment or not.
  *
  * @type {boolean}
@@ -74,14 +84,29 @@ export const CI = helper.StringToBoolean(__env__('BC_CI', false, 'false'))
  *
  * @type {number}
  */
-export const BATCH_SIZE = Number.parseInt(__env__('BC_BATCH_SIZE', false, '1000'), 10)
+let batchSize = Number.parseInt(__env__('BC_BATCH_SIZE', false, '1000'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(batchSize)) {
+  batchSize = 1000
+}
+batchSize = batchSize < 1 ? 1 : batchSize
+export const BATCH_SIZE = batchSize
 
 /**
  * Server Port. Default is 4002.
  *
  * @type {number}
  */
-export const PORT = Number.parseInt(__env__('BC_PORT', false, '4002'), 10)
+let port = Number.parseInt(__env__('BC_PORT', false, '4002'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(port)) {
+  port = 4002
+}
+port = port < 1 ? 1 : port
+port = port > 65535 ? 65535 : port
+export const PORT = port
 
 /**
  * Indicate whether HTTPS is enabled or not.
@@ -151,21 +176,37 @@ export const REDIS_URL = __env__('BC_REDIS_URL', false, 'redis://127.0.0.1:6379'
  *
  * @type {number}
  */
-export const RATE_LIMIT_CAPACITY = Number.parseInt(__env__('BC_RATE_LIMIT_CAPACITY', false, '10'), 10)
+let rateLimitCapacity = Number.parseInt(__env__('BC_RATE_LIMIT_CAPACITY', false, '10'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(rateLimitCapacity)) {
+  rateLimitCapacity = 10
+}
+rateLimitCapacity = rateLimitCapacity < 1 ? 1 : rateLimitCapacity
+export const RATE_LIMIT_CAPACITY = rateLimitCapacity
 
 /**
  * Rate Limiter Refill Rate in milliseconds per token. Default is 2000ms.
  *
  * @type {number}
  */
-export const RATE_LIMIT_REFILL_RATE_MS = Number.parseInt(__env__('BC_RATE_LIMIT_REFILL_RATE_MS', false, '2000'), 10)
+let rateLimitRefillRateMs = Number.parseInt(__env__('BC_RATE_LIMIT_REFILL_RATE_MS', false, '2000'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(rateLimitRefillRateMs)) {
+  rateLimitRefillRateMs = 2000
+}
+rateLimitRefillRateMs = rateLimitRefillRateMs < 1 ? 1 : rateLimitRefillRateMs
+export const RATE_LIMIT_REFILL_RATE_MS = rateLimitRefillRateMs
 
 /**
  * Cookie secret. It should at least be 32 characters long, but the longer the better.
+ * R13-COOKIE — required, no default: a dropped var used to boot fine
+ * and sign auth cookies with the public literal 'bookcars'.
  *
  * @type {string}
  */
-export const COOKIE_SECRET = __env__('BC_COOKIE_SECRET', false, 'bookcars')
+export const COOKIE_SECRET = __env__('BC_COOKIE_SECRET', true)
 
 /**
  * Authentication cookie domain.
@@ -221,14 +262,28 @@ export const JWT_SECRET = __env__('BC_JWT_SECRET', true)
  *
  * @type {number}
  */
-export const JWT_EXPIRE_AT = Number.parseInt(__env__('BC_JWT_EXPIRE_AT', false, '86400'), 10)
+let jwtExpireAt = Number.parseInt(__env__('BC_JWT_EXPIRE_AT', false, '86400'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(jwtExpireAt)) {
+  jwtExpireAt = 86400
+}
+jwtExpireAt = jwtExpireAt < 60 ? 60 : jwtExpireAt
+export const JWT_EXPIRE_AT = jwtExpireAt
 
 /**
  * Validation Token expiration in seconds. Default is 86400 seconds (1 day).
  *
  * @type {number}
  */
-export const TOKEN_EXPIRE_AT = Number.parseInt(__env__('BC_TOKEN_EXPIRE_AT', false, '86400'), 10)
+let tokenExpireAt = Number.parseInt(__env__('BC_TOKEN_EXPIRE_AT', false, '86400'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(tokenExpireAt)) {
+  tokenExpireAt = 86400
+}
+tokenExpireAt = tokenExpireAt < 60 ? 60 : tokenExpireAt
+export const TOKEN_EXPIRE_AT = tokenExpireAt
 
 /**
  * SMTP host.
@@ -242,7 +297,13 @@ export const SMTP_HOST = __env__('BC_SMTP_HOST', true)
  *
  * @type {number}
  */
-export const SMTP_PORT = Number.parseInt(__env__('BC_SMTP_PORT', true), 10)
+const smtpPort = Number.parseInt(__env__('BC_SMTP_PORT', true), 10)
+// R13-ROB-02 — required var with no default: fail boot loudly on a
+// non-numeric value instead of feeding NaN to the mail transporter.
+if (!Number.isFinite(smtpPort)) {
+  throw new Error('BC_SMTP_PORT must be a valid number')
+}
+export const SMTP_PORT = smtpPort
 
 /**
  * SMTP username.
@@ -428,7 +489,15 @@ export const DEFAULT_LANGUAGE = __env__('BC_DEFAULT_LANGUAGE', false, 'fr')
  *
  * @type {number}
  */
-export const MINIMUM_AGE = Number.parseInt(__env__('BC_MINIMUM_AGE', false, '21'), 10)
+let minimumAge = Number.parseInt(__env__('BC_MINIMUM_AGE', false, '21'), 10)
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(minimumAge)) {
+  minimumAge = 21
+}
+minimumAge = minimumAge < 18 ? 18 : minimumAge
+minimumAge = minimumAge > 99 ? 99 : minimumAge
+export const MINIMUM_AGE = minimumAge
 
 /**
  * Expo push access token.
@@ -445,6 +514,12 @@ export const EXPO_ACCESS_TOKEN = __env__('BC_EXPO_ACCESS_TOKEN', false)
 export const STRIPE_SECRET_KEY = __env__('BC_STRIPE_SECRET_KEY', false, 'STRIPE_SECRET_KEY')
 
 let stripeSessionExpireAt = Number.parseInt(__env__('BC_STRIPE_SESSION_EXPIRE_AT', false, '3600'), 10)
+// R13-ROB-02 — NaN passes both clamps below (NaN < x and NaN > x are both
+// false), so a non-numeric BC_STRIPE_SESSION_EXPIRE_AT would slip through
+// as NaN. Fall back to the 1-hour default first.
+if (!Number.isFinite(stripeSessionExpireAt)) {
+  stripeSessionExpireAt = 3600
+}
 stripeSessionExpireAt = stripeSessionExpireAt < 1800 ? 1800 : stripeSessionExpireAt
 stripeSessionExpireAt = stripeSessionExpireAt <= 82800 ? stripeSessionExpireAt : 82800
 
@@ -495,6 +570,88 @@ export const PAYPAL_CLIENT_ID = __env__('BC_PAYPAL_CLIENT_ID', false, 'PAYPAL_CL
 export const PAYPAL_CLIENT_SECRET = __env__('BC_PAYPAL_CLIENT_SECRET', false, 'PAYPAL_CLIENT_SECRET')
 
 /**
+ * Deploy 2026-12-14 — genuine provider-disabled mode. Cash / wire /
+ * WhatsApp-confirm is the launch payment model; Stripe, PayPal and
+ * reCAPTCHA may legitimately be unconfigured. Each provider has an
+ * explicit flag (BC_STRIPE_ENABLED / BC_PAYPAL_ENABLED /
+ * BC_RECAPTCHA_ENABLED):
+ *  - flag 'false'  -> provider disabled: boot succeeds without real
+ *    credentials, its endpoints fail closed (503), settings report
+ *    it unconfigured. No dummy credential is ever needed.
+ *  - flag 'true'   -> provider enabled: real-shaped credentials are
+ *    required, boot refuses placeholder/short/shared values.
+ *  - flag unset    -> enabled only when the credentials already look
+ *    real; otherwise disabled (the safe default for a cash-first
+ *    deployment that never set provider keys).
+ * Any other flag value is a boot error. Exported pure for unit tests.
+ */
+export const resolveProviderEnabled = (flagName: string, flagValue: string | undefined, configured: boolean): boolean => {
+  const flag = (flagValue || '').trim().toLowerCase()
+  if (flag === 'true') {
+    if (!configured) {
+      throw new Error(`'${flagName}' is true but the provider credentials are missing or invalid; set real credentials or set '${flagName}' to false`)
+    }
+    return true
+  }
+  if (flag === 'false') {
+    return false
+  }
+  if (flag !== '') {
+    throw new Error(`'${flagName}' must be 'true' or 'false'`)
+  }
+  return configured
+}
+
+/**
+ * Whether Stripe card payments are enabled (see above). A real key
+ * carries an sk_/rk_ live/test prefix; the baked placeholder does not.
+ *
+ * @type {boolean}
+ */
+export const STRIPE_ENABLED = resolveProviderEnabled(
+  'BC_STRIPE_ENABLED',
+  process.env.BC_STRIPE_ENABLED,
+  /^(sk|rk)_(live|test)_/.test(STRIPE_SECRET_KEY),
+)
+
+/**
+ * Whether PayPal payments are enabled (see above). Real client
+ * id/secret are each >= 40 chars and distinct; placeholder literals
+ * and the baked shared value are neither.
+ *
+ * @type {boolean}
+ */
+export const PAYPAL_ENABLED = resolveProviderEnabled(
+  'BC_PAYPAL_ENABLED',
+  process.env.BC_PAYPAL_ENABLED,
+  PAYPAL_CLIENT_ID.length >= 40
+    && PAYPAL_CLIENT_SECRET.length >= 40
+    && PAYPAL_CLIENT_ID !== PAYPAL_CLIENT_SECRET,
+)
+
+// R13-ROB-10 - a provider key left at its placeholder literal used to
+// boot fine and fail only at the first payment call. In production
+// that is a silent misconfiguration, so boot refuses it loudly.
+// Tests and dev boot with placeholder keys, so the guard applies in
+// production only (NODE_ENV === 'production'). Production sets
+// NODE_ENV=production (docker-compose.prod.yml, backend/.env.docker).
+// Deploy 2026-12-14: the guard now applies only to ENABLED providers
+// (above). A disabled provider needs no credential at all; an enabled
+// one still refuses placeholder values at boot.
+if (process.env.NODE_ENV === 'production') {
+  const placeholderProviderKeys: Array<{ name: string, value: string, placeholder: string, enabled: boolean }> = [
+    { name: 'BC_STRIPE_SECRET_KEY', value: STRIPE_SECRET_KEY, placeholder: 'STRIPE_SECRET_KEY', enabled: STRIPE_ENABLED },
+    { name: 'BC_PAYPAL_CLIENT_ID', value: PAYPAL_CLIENT_ID, placeholder: 'PAYPAL_CLIENT_ID', enabled: PAYPAL_ENABLED },
+    { name: 'BC_PAYPAL_CLIENT_SECRET', value: PAYPAL_CLIENT_SECRET, placeholder: 'PAYPAL_CLIENT_SECRET', enabled: PAYPAL_ENABLED },
+  ]
+  for (const { name, value, placeholder, enabled } of placeholderProviderKeys) {
+    if (enabled && value === placeholder) {
+      throw new Error(`'${name}' is still set to its placeholder value; set a real provider key`)
+    }
+  }
+}
+
+/**
  * Booking expiration in seconds.
  * Bookings created from checkout with Stripe are temporary and are automatically deleted if the payment checkout session expires.
  *
@@ -514,6 +671,11 @@ export const BOOKING_EXPIRE_AT = STRIPE_SESSION_EXPIRE_AT + (10 * 60)
  * @type {number}
  */
 let payLaterHoldExpireAt = Number.parseInt(__env__('BC_PAY_LATER_HOLD_EXPIRE_AT', false, '172800'), 10)
+// R13-ROB-02 — NaN passes both clamps below, so fall back to the 48-hour
+// default first.
+if (!Number.isFinite(payLaterHoldExpireAt)) {
+  payLaterHoldExpireAt = 172800
+}
 payLaterHoldExpireAt = payLaterHoldExpireAt < 3600 ? 3600 : payLaterHoldExpireAt
 payLaterHoldExpireAt = payLaterHoldExpireAt > 604800 ? 604800 : payLaterHoldExpireAt
 export const PAY_LATER_HOLD_EXPIRE_AT = payLaterHoldExpireAt
@@ -533,6 +695,11 @@ export const PAY_LATER_HOLD_EXPIRE_AT = payLaterHoldExpireAt
  * @type {number}
  */
 let heldBookingReviewExpireAt = Number.parseInt(__env__('BC_HELD_BOOKING_REVIEW_EXPIRE_AT', false, '604800'), 10)
+// R13-ROB-02 — NaN passes both clamps below, so fall back to the 7-day
+// default first.
+if (!Number.isFinite(heldBookingReviewExpireAt)) {
+  heldBookingReviewExpireAt = 604800
+}
 heldBookingReviewExpireAt = heldBookingReviewExpireAt < 86400 ? 86400 : heldBookingReviewExpireAt
 heldBookingReviewExpireAt = heldBookingReviewExpireAt > 2592000 ? 2592000 : heldBookingReviewExpireAt
 export const HELD_BOOKING_REVIEW_EXPIRE_AT = heldBookingReviewExpireAt
@@ -551,6 +718,12 @@ export const HELD_BOOKING_REVIEW_EXPIRE_AT = heldBookingReviewExpireAt
  * @type {number}
  */
 let adminDraftExpireAt = Number.parseInt(__env__('BC_ADMIN_DRAFT_EXPIRE_AT', false, '604800'), 10)
+// R13-ROB-02 — the guard the spec assumed was here was absent in this
+// tree: NaN passes both clamps below, so fall back to the 7-day default
+// first, like the other expire-ats.
+if (!Number.isFinite(adminDraftExpireAt)) {
+  adminDraftExpireAt = 604800
+}
 adminDraftExpireAt = adminDraftExpireAt < 86400 ? 86400 : adminDraftExpireAt
 adminDraftExpireAt = adminDraftExpireAt > 2592000 ? 2592000 : adminDraftExpireAt
 export const ADMIN_DRAFT_EXPIRE_AT = adminDraftExpireAt
@@ -565,11 +738,23 @@ export const ADMIN_DRAFT_EXPIRE_AT = adminDraftExpireAt
 export const USER_EXPIRE_AT = BOOKING_EXPIRE_AT
 
 /**
- * Admin email.
+ * Contact email (site inbox).
+ * The single allowlisted recipient for the public send-email route
+ * (R13-SEC-01) — the backend ignores any caller-supplied `to`.
+ * Required: boot fails loudly when unset.
  *
  * @type {string}
  */
-export const ADMIN_EMAIL = __env__('BC_ADMIN_EMAIL', false)
+export const CONTACT_EMAIL = __env__('BC_CONTACT_EMAIL', true)
+
+/**
+ * Admin email.
+ * Required (R13-INF-02): boot fails loudly when unset instead of
+ * creating an empty-email admin at setup.
+ *
+ * @type {string}
+ */
+export const ADMIN_EMAIL = __env__('BC_ADMIN_EMAIL', true)
 
 /**
  * Google reCAPTCHA v3 secret key.
@@ -579,12 +764,27 @@ export const ADMIN_EMAIL = __env__('BC_ADMIN_EMAIL', false)
 export const RECAPTCHA_SECRET = __env__('BC_RECAPTCHA_SECRET', false)
 
 /**
- * Require server-side reCAPTCHA verification when configured, and always in production.
+ * Whether reCAPTCHA verification is enabled (provider-disabled mode,
+ * see resolveProviderEnabled). A real secret is >= 30 chars; the
+ * placeholder literal and the baked shared value are not. When
+ * disabled, the contact-form route does not demand a token it could
+ * never verify (the frontend ships VITE_BC_RECAPTCHA_ENABLED=false
+ * until real keys land).
  *
  * @type {boolean}
  */
-export const RECAPTCHA_REQUIRED = process.env.NODE_ENV === 'production'
-  || Boolean(RECAPTCHA_SECRET && RECAPTCHA_SECRET !== 'RECAPTCHA_SECRET')
+export const RECAPTCHA_ENABLED = resolveProviderEnabled(
+  'BC_RECAPTCHA_ENABLED',
+  process.env.BC_RECAPTCHA_ENABLED,
+  RECAPTCHA_SECRET.length >= 30 && RECAPTCHA_SECRET !== 'RECAPTCHA_SECRET',
+)
+
+/**
+ * Require server-side reCAPTCHA verification exactly when enabled.
+ *
+ * @type {boolean}
+ */
+export const RECAPTCHA_REQUIRED = RECAPTCHA_ENABLED
 
 /**
 * Minimum acceptable score for Google reCAPTCHA v3 verification (0.0 to 1.0).
@@ -592,7 +792,16 @@ export const RECAPTCHA_REQUIRED = process.env.NODE_ENV === 'production'
 *
 * @type {number}
 */
-export const RECAPTCHA_MIN_SCORE = Number.parseFloat(__env__('BC_RECAPTCHA_MIN_SCORE', false, '0.5'))
+let recaptchaMinScore = Number.parseFloat(__env__('BC_RECAPTCHA_MIN_SCORE', false, '0.5'))
+// R13-ROB-02 — a non-numeric score parses to NaN and `score >= NaN` is
+// always false, so every reCAPTCHA-gated action would fail. Fall back to
+// the default before clamping.
+if (!Number.isFinite(recaptchaMinScore)) {
+  recaptchaMinScore = 0.5
+}
+recaptchaMinScore = recaptchaMinScore < 0 ? 0 : recaptchaMinScore
+recaptchaMinScore = recaptchaMinScore > 1 ? 1 : recaptchaMinScore
+export const RECAPTCHA_MIN_SCORE = recaptchaMinScore
 
 /**
  * Timezone for cenverting dates from UTC to local time.
@@ -619,18 +828,27 @@ export const IPINFO_API_KEY = __env__('BC_IPINFO_API_KEY', false)
 export const IPINFO_DEFAULT_COUNTRY = __env__('BC_IPINFO_DEFAULT_COUNTRY', false, 'US')
 
 /**
- * Enables or disables Sentry error reporting. Set to true to enable.
- *
- * @type {boolean}
- */
-export const ENABLE_SENTRY = helper.StringToBoolean(__env__('BC_ENABLE_SENTRY', false, 'false'))
-
-/**
  * The Sentry DSN (Data Source Name) used to identify your backend project.
+ * Read first: ENABLE_SENTRY below defaults from it.
  *
  * @type {string}
  */
-export const SENTRY_DSN_BACKEND = __env__('BC_SENTRY_DSN_BACKEND', ENABLE_SENTRY)
+export const SENTRY_DSN_BACKEND = __env__('BC_SENTRY_DSN_BACKEND', false)
+
+/**
+ * Enables or disables Sentry error reporting. Set to true to enable.
+ * NEW-P2-12 — Sentry used to default OFF even with a DSN configured,
+ * so the fixed wiring reported nothing. The flag still wins when it
+ * is set explicitly (including an explicit 'false' to silence a
+ * configured DSN); when it is unset, Sentry follows the DSN: on with
+ * a DSN, off without one. Boot never breaks on a missing DSN —
+ * instrument.ts skips init without one.
+ *
+ * @type {boolean}
+ */
+export const ENABLE_SENTRY = process.env.BC_ENABLE_SENTRY !== undefined
+  ? helper.StringToBoolean(__env__('BC_ENABLE_SENTRY', false, 'false'))
+  : SENTRY_DSN_BACKEND !== ''
 
 /**
  * Sentry traces sample rate.
@@ -644,7 +862,15 @@ export const SENTRY_DSN_BACKEND = __env__('BC_SENTRY_DSN_BACKEND', ENABLE_SENTRY
  * 
  * @type {number}
  */
-export const SENTRY_TRACES_SAMPLE_RATE = Number.parseFloat(__env__('BC_SENTRY_TRACES_SAMPLE_RATE', false, '1.0'))
+let sentryTracesSampleRate = Number.parseFloat(__env__('BC_SENTRY_TRACES_SAMPLE_RATE', false, '1.0'))
+// R13-ROB-02 — NaN passes every clamp as false, so fall back to the
+// default before clamping.
+if (!Number.isFinite(sentryTracesSampleRate)) {
+  sentryTracesSampleRate = 1.0
+}
+sentryTracesSampleRate = sentryTracesSampleRate < 0 ? 0 : sentryTracesSampleRate
+sentryTracesSampleRate = sentryTracesSampleRate > 1 ? 1 : sentryTracesSampleRate
+export const SENTRY_TRACES_SAMPLE_RATE = sentryTracesSampleRate
 
 /**
  * Apple Web client ID.
@@ -689,6 +915,128 @@ export const FACEBOOK_APP_ID = __env__('BC_FACEBOOK_APP_ID', false, 'FACEBOOK_AP
 export const FACEBOOK_APP_SECRET = __env__('BC_FACEBOOK_APP_SECRET', false, 'FACEBOOK_APP_SECRET')
 
 /**
+ * R15 (FE A3) — production boot guard against baked/identical
+ * placeholder secrets. The shipped .env.docker carried ONE short
+ * value reused across cookie/JWT/Stripe/PayPal/SMTP/reCAPTCHA/Expo/
+ * Facebook/IPinfo; the old guard only rejected three exact
+ * placeholder literals, so that file booted. This validator names
+ * variables only — never values — and runs in production only, so
+ * dev/test dummy envs keep booting. Exported pure for unit tests.
+ *
+ * Rules: known placeholder literal per var; the same non-empty
+ * value in two or more distinct secret vars; provider formats
+ * (Stripe sk_/rk_, webhook whsec_ when set); minimum lengths that
+ * reject the 22-char baked value (cookie/JWT >= 32 as their docs
+ * already require, PayPal id/secret >= 40, reCAPTCHA >= 30 when
+ * set). Optional vars left unset/placeholder-shaped for social
+ * login are only checked when they carry a real-looking value,
+ * except the payment/reCAPTCHA vars production requires.
+ */
+export interface ProductionSecretOptions {
+  stripeEnabled?: boolean
+  paypalEnabled?: boolean
+  recaptchaEnabled?: boolean
+}
+
+export const validateProductionSecrets = (
+  values: Record<string, string | undefined>,
+  options: ProductionSecretOptions = {},
+): string[] => {
+  // Deploy 2026-12-14: a disabled provider (flag false, or unset with
+  // no real credentials) is excluded from every check below - it
+  // needs no credential and its placeholder/baked value is inert
+  // because its endpoints fail closed. Defaults stay strict (all
+  // enabled) so existing callers/tests keep the R15 behaviour; the
+  // boot call passes the resolved flags. Optional integrations
+  // (Expo push, IPinfo, Facebook) are likewise excluded: they are
+  // non-fatal when unconfigured and must not brick a cash-first boot.
+  const disabledVars = new Set<string>([
+    'BC_EXPO_ACCESS_TOKEN',
+    'BC_IPINFO_API_KEY',
+    'BC_FACEBOOK_APP_SECRET',
+    ...(options.stripeEnabled === false ? ['BC_STRIPE_SECRET_KEY', 'BC_STRIPE_WEBHOOK_SECRET'] : []),
+    ...(options.paypalEnabled === false ? ['BC_PAYPAL_CLIENT_ID', 'BC_PAYPAL_CLIENT_SECRET'] : []),
+    ...(options.recaptchaEnabled === false ? ['BC_RECAPTCHA_SECRET'] : []),
+  ])
+  const errors: string[] = []
+  const placeholders: Record<string, string> = {
+    BC_STRIPE_SECRET_KEY: 'STRIPE_SECRET_KEY',
+    BC_PAYPAL_CLIENT_ID: 'PAYPAL_CLIENT_ID',
+    BC_PAYPAL_CLIENT_SECRET: 'PAYPAL_CLIENT_SECRET',
+    BC_FACEBOOK_APP_SECRET: 'FACEBOOK_APP_SECRET',
+    BC_RECAPTCHA_SECRET: 'RECAPTCHA_SECRET',
+    BC_COOKIE_SECRET: 'bookcars',
+    BC_JWT_SECRET: 'bookcars',
+  }
+  const secretVars = Object.keys(values).filter((name) => !disabledVars.has(name))
+  for (const name of secretVars) {
+    const value = values[name]
+    // Facebook placeholder means social login is simply not
+    // configured; it must not brick an otherwise-valid prod boot.
+    if (name === 'BC_FACEBOOK_APP_SECRET') continue
+    if (value && placeholders[name] && value === placeholders[name]) {
+      errors.push(`'${name}' is still set to its placeholder value; set a real secret`)
+    }
+  }
+  const byValue = new Map<string, string[]>()
+  for (const name of secretVars) {
+    const value = values[name]
+    if (!value || value === placeholders[name]) continue
+    byValue.set(value, [...(byValue.get(value) || []), name])
+  }
+  for (const names of byValue.values()) {
+    if (names.length > 1) {
+      errors.push(`Secret variables ${names.join(', ')} share the same value; each must be a distinct secret`)
+    }
+  }
+  const check = (name: string, ok: boolean, message: string) => {
+    if (disabledVars.has(name)) {
+      return
+    }
+    const value = values[name]
+    if (value && value !== placeholders[name] && !ok) errors.push(message)
+  }
+  check('BC_COOKIE_SECRET', (values.BC_COOKIE_SECRET || '').length >= 32,
+    "'BC_COOKIE_SECRET' must be at least 32 characters in production")
+  check('BC_JWT_SECRET', (values.BC_JWT_SECRET || '').length >= 32,
+    "'BC_JWT_SECRET' must be at least 32 characters in production")
+  check('BC_STRIPE_SECRET_KEY', /^(sk|rk)_(live|test)_/.test(values.BC_STRIPE_SECRET_KEY || ''),
+    "'BC_STRIPE_SECRET_KEY' must be a real Stripe secret key (sk_/rk_ prefix)")
+  check('BC_STRIPE_WEBHOOK_SECRET', (values.BC_STRIPE_WEBHOOK_SECRET || '').startsWith('whsec_'),
+    "'BC_STRIPE_WEBHOOK_SECRET' must start with whsec_ when set")
+  check('BC_PAYPAL_CLIENT_ID', (values.BC_PAYPAL_CLIENT_ID || '').length >= 40,
+    "'BC_PAYPAL_CLIENT_ID' does not look like a real PayPal client id")
+  check('BC_PAYPAL_CLIENT_SECRET', (values.BC_PAYPAL_CLIENT_SECRET || '').length >= 40,
+    "'BC_PAYPAL_CLIENT_SECRET' does not look like a real PayPal client secret")
+  check('BC_RECAPTCHA_SECRET', (values.BC_RECAPTCHA_SECRET || '').length >= 30,
+    "'BC_RECAPTCHA_SECRET' does not look like a real reCAPTCHA secret")
+  return errors
+}
+
+if (process.env.NODE_ENV === 'production') {
+  const secretErrors = validateProductionSecrets({
+    BC_COOKIE_SECRET: COOKIE_SECRET,
+    BC_JWT_SECRET: JWT_SECRET,
+    BC_SMTP_PASS: SMTP_PASS,
+    BC_EXPO_ACCESS_TOKEN: EXPO_ACCESS_TOKEN,
+    BC_STRIPE_SECRET_KEY: STRIPE_SECRET_KEY,
+    BC_STRIPE_WEBHOOK_SECRET: STRIPE_WEBHOOK_SECRET,
+    BC_PAYPAL_CLIENT_ID: PAYPAL_CLIENT_ID,
+    BC_PAYPAL_CLIENT_SECRET: PAYPAL_CLIENT_SECRET,
+    BC_RECAPTCHA_SECRET: RECAPTCHA_SECRET,
+    BC_IPINFO_API_KEY: IPINFO_API_KEY,
+    BC_FACEBOOK_APP_SECRET: FACEBOOK_APP_SECRET,
+  }, {
+    stripeEnabled: STRIPE_ENABLED,
+    paypalEnabled: PAYPAL_ENABLED,
+    recaptchaEnabled: RECAPTCHA_ENABLED,
+  })
+  if (secretErrors.length > 0) {
+    throw new Error(`Refusing to boot with placeholder/shared secrets: ${secretErrors.join('; ')}`)
+  }
+}
+
+/**
  * User Document.
  *
  * @export
@@ -705,9 +1053,18 @@ export interface User extends Document {
   birthDate?: Date
   verified?: boolean
   verifiedAt?: Date
-  signupOrigin?: 'self' | 'admin'
+  signupOrigin?: 'self' | 'admin' | 'guest'
   tokenVersion?: number
+  // R13-INF-02 — forced password change on first login. Set for the
+  // seeded admin (setup.ts); signin refuses the account while it is
+  // set and changePassword clears it. Legacy rows read as false.
+  mustChangePassword?: boolean
+  // R13-SEC-03 — per-account sign-in throttling (see the model):
+  // consecutive failed password attempts + lockout deadline.
+  failedSignInAttempts?: number
+  signInLockedUntil?: Date
   active?: boolean
+  deactivatedAt?: Date
   language: string
   enableEmailNotifications?: boolean
   emailNotificationCategories?: bookcarsTypes.EmailNotificationCategories
@@ -717,6 +1074,7 @@ export interface User extends Document {
   type?: bookcarsTypes.UserType
   blacklisted?: boolean
   payLater?: boolean
+  whatsappNumber?: string
   customerId?: string
   contracts?: bookcarsTypes.Contract[]
   licenseRequired?: boolean
@@ -791,6 +1149,7 @@ export interface UserInfo {
   type?: string
   blacklisted?: boolean
   payLater?: boolean
+  whatsappNumber?: string
   licenseRequired?: boolean
   license?: string
   priceChangeRate?: number
@@ -947,6 +1306,12 @@ export interface Booking extends Document {
   cancelRequestAt?: Date
   /** F3 / W1 #9 — who filed the cancel request. */
   cancelRequestBy?: Types.ObjectId
+  /** R13-LIFE-13 - why a cancel request was denied (persisted by decideCancelRequest; cleared on a new filing). */
+  cancelRequestDenyReason?: string
+  /** R13-LIFE-13 - when the request was denied. */
+  cancelRequestDeniedAt?: Date
+  /** R13-LIFE-13 - who denied the request. */
+  cancelRequestDeniedBy?: Types.ObjectId
   /** R10-C16 — customer amend request (mirror of cancelRequest). */
   amendRequest?: boolean
   amendRequestAt?: Date
@@ -977,6 +1342,16 @@ export interface Booking extends Document {
     partialRefundAmount?: number
     partialRefundReason?: string
     forfeitedAmount?: number
+    /** R13-LIFE-03/04 — the unsettled charges voided by the terminal
+     * cancel / no-show (see the model). */
+    voidedChargeIds?: Types.ObjectId[]
+    /** R13-LIFE-05 — the amount staff actually refunded, as validated
+     * against the plan by markManualRefundDone. */
+    refundedAmount?: number
+    /** R13-LIFE-02 — the deposit remainder owed back on a no-show
+     * (depositPaid − forfeitedAmount); 0 when the full deposit is
+     * forfeited. Read by the pending-refunds list + chase. */
+    pendingRefundAmount?: number
     /** R11-N01 — the first day's rent kept under D2 (cancel inside 24h). */
     keptPerD2?: number
     requestedBy?: Types.ObjectId
@@ -1003,6 +1378,21 @@ export interface Booking extends Document {
   // time, so the hold reserves the car indefinitely.
   confirmedBy?: Types.ObjectId
   confirmedAt?: Date
+  /** R13-LIFE-08 — payment deadline for a confirmed hold: default 7
+   * days before pickup (immediate — now — when pickup is within 7
+   * days); an explicit paymentDueBy / paymentDueInDays at confirm
+   * time overrides it. Staff-queue trigger only: no auto-release,
+   * no auto-no-show at the deadline. */
+  paymentDueBy?: Date
+  /** R16 P3-7 — explicit deadline-override audit (see Booking model). */
+  paymentDueOverride?: {
+    count: number
+    lastBy?: Types.ObjectId
+    lastAt?: Date
+    previousDueBy?: Date
+    source?: 'date' | 'days'
+    days?: number
+  }
   price: number
   /** R10-C11 — flat one-way fee collected at checkout (0 when same-location). */
   oneWayFee?: number
@@ -1012,6 +1402,8 @@ export interface Booking extends Document {
    * price as the baseline. */
   originalPrice?: number
   sessionId?: string
+  guestAccessTokenHash?: string
+  guestAccessExpiresAt?: Date
   paymentIntentId?: string
   /** R10-C02 — the open pay-balance PaymentIntent id (see the model). */
   payBalancePaymentIntentId?: string
@@ -1022,6 +1414,11 @@ export interface Booking extends Document {
    * when the hold resolves. */
   reconciliationStatus?: 'held' | 'refund-failed' | 'provider-error' | 'refunded'
   holdDetail?: string
+  /** R13-PAY-03 — Stripe dispute state (see the model): 'open' while a
+   * charge dispute is undecided, 'won'/'lost' once it closes. */
+  disputeStatus?: 'open' | 'won' | 'lost'
+  disputeReason?: string
+  disputeAt?: Date
   isDeposit: boolean
   isPayedInFull?: boolean
   /** GH-38c(ii) - ledger-derived balance, attached by getBooking after the ownership check. */
@@ -1045,11 +1442,61 @@ export interface Booking extends Document {
     returnedPaymentIds?: Types.ObjectId[]
     keptPaymentIds?: Types.ObjectId[]
   }
+  /** R13-LIFE-07 — explicit deposit disposition recorded when a
+   * collected deposit completes without a settlement: returned
+   * outside the system, or waived (agency keeps the posted deposit).
+   * The amount is always the posted deposit total. */
+  depositDisposition?: {
+    kind: 'returned-outside-system' | 'waived'
+    reason: string
+    amount?: number
+    recordedBy?: Types.ObjectId
+    recordedAt?: Date
+  }
+  /** R13-LIFE-12 - disposition of an overpayment recorded at
+   * complete(): refund / credit or keep (final, with a reason). The
+   * amount is the receivable's overpaidAmount at completion.
+   * NEW-P2-03 - refund / credit sit at refundStatus 'pending' and are
+   * chased by the pending-refunds list + reminder until resolved
+   * (refundedAt + references when the money is back); 'keep' is final
+   * (refundStatus 'none'). */
+  overpaidDisposition?: {
+    action: 'refund' | 'credit' | 'keep'
+    reason: string
+    amount: number
+    recordedBy?: Types.ObjectId
+    recordedAt?: Date
+    refundStatus?: 'none' | 'pending' | 'refunded'
+    refundedAt?: Date
+    refundProviderReferences?: string[]
+  }
   // Wave 2 remainder — 2.2: closing a contract with a balance still
   // outstanding (reason operator-supplied, 1–1000 chars; the balance
   // stays owed).
   closeWithBalance?: {
     reason: string
+    recordedBy?: Types.ObjectId
+    recordedAt?: Date
+    /** R13-LIFE-06 — the approval that authorised closing with this balance. */
+    approvalId?: Types.ObjectId
+  }
+  /** NEW-P2-04 - extra-km / fuel / wash preview lines completed with
+   * part uncharged: the amounts the operator explicitly confirmed
+   * completing without, stamped server-side. Mirror of
+   * lateFeeAcknowledgement, per kind. */
+  unchargedExtrasAcknowledgement?: {
+    extraKm?: number
+    fuel?: number
+    wash?: number
+    missingBaseline?: string[]
+    recordedBy?: Types.ObjectId
+    recordedAt?: Date
+  }
+  /** R13-LIFE-11 - a late return completed with part of the preview's
+   * late fee uncharged: the amount the operator explicitly confirmed
+   * completing without, stamped server-side. */
+  lateFeeAcknowledgement?: {
+    amount: number
     recordedBy?: Types.ObjectId
     recordedAt?: Date
   }
@@ -1082,6 +1529,9 @@ export interface Booking extends Document {
       dropOffLocationAfter?: string
       carBefore?: string
       carAfter?: string
+      /** R13-LIFE-09 — the contract-driver change this amendment recorded. */
+      driverBefore?: string
+      driverAfter?: string
       optionsBefore?: { cancellation: boolean, amendments: boolean, theftProtection: boolean, collisionDamageWaiver: boolean, fullInsurance: boolean, additionalDriver: boolean }
       optionsAfter?: { cancellation: boolean, amendments: boolean, theftProtection: boolean, collisionDamageWaiver: boolean, fullInsurance: boolean, additionalDriver: boolean }
     }
@@ -1147,6 +1597,7 @@ export interface AgentSettlement extends Document {
   confirmedAt?: Date
   note?: string
   bookingRefs?: Types.ObjectId[]
+  idempotencyKey?: string
   createdAt?: Date
   updatedAt?: Date
 }
@@ -1187,6 +1638,16 @@ export interface ReminderFiring extends Document {
 }
 
 /** F8 / W5 N3 — one delivery attempt of one notification to one recipient. */
+
+/** R13-ROB-09 - one recorded Stripe webhook event id (dedupe claim). */
+export interface ProcessedWebhookEvent extends Document {
+  eventId: string
+  eventType: string
+  receivedAt: Date
+  createdAt?: Date
+  updatedAt?: Date
+}
+
 export interface NotificationDelivery extends Document {
   supplier: Types.ObjectId
   templateKey: bookcarsTypes.NotificationTemplateKey
@@ -1266,6 +1727,9 @@ export interface Approval extends Document {
   decidedBy?: Types.ObjectId
   decidedAt?: Date
   reason?: string
+  // R13-ADM-03 — the decider's note; `reason` keeps the requester's
+  // justification forever.
+  decisionReason?: string
 }
 /** Invoice document. */
 export interface ContractSnapshot extends Document {
@@ -1293,6 +1757,8 @@ export interface Invoice extends Document {
   approvalDecidedAt?: Date
   approvalNote?: string
   booking: Types.ObjectId
+  /** R16 P3-6 — quote this invoice was converted from, if any. */
+  sourceQuote?: Types.ObjectId
   number?: string
   status: bookcarsTypes.InvoiceStatus
   currency: string
@@ -1546,6 +2012,11 @@ export interface RentalPayment extends Document {
   actor?: Types.ObjectId
   confirmedBy?: Types.ObjectId
   confirmedAt?: Date
+  rejectedBy?: Types.ObjectId
+  rejectedAt?: Date
+  rejectionReason?: string
+  refundOwedAt?: Date
+  refundOwedReason?: string
   reversedFrom?: Types.ObjectId
   refundProviderReference?: string
   refundedAt?: Date
@@ -1972,7 +2443,9 @@ export interface PushToken extends Document {
  */
 export interface Token extends Document {
   user: Types.ObjectId
+  // SHA-256 hash of the emailed token (legacy rows: plaintext).
   token: string
+  purpose?: 'confirm-email' | 'activate' | 'password-reset'
   expireAt?: Date
 }
 

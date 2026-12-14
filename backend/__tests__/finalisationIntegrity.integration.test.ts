@@ -404,8 +404,8 @@ describe('F1 — reversing a provider payment refunds at the provider (W3 P-5)',
       idempotencyKey: 'f1-reversal-key-1',
     })
     expect(stripeRefundCreate).toHaveBeenCalledWith(
-      { payment_intent: 'pi_f1_reversal' },
-      { idempotencyKey: `refund-reversal-${original!._id.toString()}` },
+      { payment_intent: 'pi_f1_reversal', amount: 100000 },
+      { idempotencyKey: 'refund-reversal-f1-reversal-key-1' },
     )
     expect(reversal.refundProviderReference).toBe('re_f1_reversal')
     expect(reversal.refundedAt).toBeDefined()

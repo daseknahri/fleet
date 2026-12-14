@@ -5,9 +5,21 @@ import * as PaymentService from '@/services/PaymentService'
 
 const currency = PaymentService.getCurrencySymbol()
 
-const depositFilterValue1 = await PaymentService.convertPrice(env.DEPOSIT_FILTER_VALUE_1)
-const depositFilterValue2 = await PaymentService.convertPrice(env.DEPOSIT_FILTER_VALUE_2)
-const depositFilterValue3 = await PaymentService.convertPrice(env.DEPOSIT_FILTER_VALUE_3)
+// R13-CX-04 - these are top-level awaits in a module every customer page
+// imports: a rejected conversion (FX down + non-base currency) used to
+// fail module evaluation and blank the whole page before any fallback
+// could render. Fall back to the raw base-currency values instead,
+// mirroring the R2-A14/CX-04 price fallback.
+const toDepositFilterValue = async (value: number): Promise<number> => {
+  try {
+    return await PaymentService.convertPrice(value)
+  } catch {
+    return value
+  }
+}
+const depositFilterValue1 = await toDepositFilterValue(env.DEPOSIT_FILTER_VALUE_1)
+const depositFilterValue2 = await toDepositFilterValue(env.DEPOSIT_FILTER_VALUE_2)
+const depositFilterValue3 = await toDepositFilterValue(env.DEPOSIT_FILTER_VALUE_3)
 
 const strings = new LocalizedStrings({
   fr: {
@@ -57,7 +69,7 @@ const strings = new LocalizedStrings({
     UNLIMITED: 'Illimité',
     LIMITED: 'Limité',
     CANCELLATION: 'Annulation',
-    CANCELLATION_POLICY: 'Annulation gratuite jusqu’à 24 h avant la prise en charge',
+    CANCELLATION_POLICY: 'Demande d’annulation gratuite jusqu’à 24 h avant la prise en charge (l’agence confirme) — dans les dernières 24 h, le premier jour de location est conservé',
     CANCELLATION_TOOLTIP: 'La réservation peut être annulée avant la date de commencement de la location.',
     AMENDMENTS: 'Modifications',
     AMENDMENTS_TOOLTIP: 'La réservation peut être modifiée avant la date de commencement de la location.',
@@ -76,6 +88,7 @@ const strings = new LocalizedStrings({
     CAR_UNAVAILABLE_TOOLTIP: "Cette voiture n'est pas disponible pour la location.",
     VIEW_CAR: 'Voir cette voiture',
     EMPTY_LIST: 'Pas de voitures.',
+    EMPTY_LIST_HINT: 'Essayez d’autres dates ou un autre lieu de prise en charge.',
     CARS_LOAD_ERROR: 'Impossible de charger les voitures. Vérifiez votre connexion et réessayez.',
     PRICES_IN_BASE_CURRENCY: 'Prix affichés en MAD — la conversion de devise est temporairement indisponible.',
     BOOK: 'Réserver',
@@ -85,7 +98,7 @@ const strings = new LocalizedStrings({
     PRICE_PER_DAY: 'Prix par jour :',
     GEARBOX: 'Transmission',
     ENGINE: 'Moteur',
-    DEPOSIT: 'Dépôt de garantie',
+    DEPOSIT: 'Caution remboursable',
     LESS_THAN_VALUE_1: `Moins de ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue1}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
     LESS_THAN_VALUE_2: `Moins de ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue2}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
     LESS_THAN_VALUE_3: `Moins de ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue3}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
@@ -160,7 +173,7 @@ const strings = new LocalizedStrings({
     UNLIMITED: 'Unlimited',
     LIMITED: 'Limited',
     CANCELLATION: 'Cancellation',
-    CANCELLATION_POLICY: 'Free cancellation until 24h before pickup',
+    CANCELLATION_POLICY: 'Free cancellation request until 24h before pickup (agency confirms) — inside 24h, the first day’s rent is kept',
     CANCELLATION_TOOLTIP: 'The booking can be canceled before the start date of the rental.',
     AMENDMENTS: 'Amendments',
     AMENDMENTS_TOOLTIP: 'The booking can be modified before the start date of the rental.',
@@ -179,6 +192,7 @@ const strings = new LocalizedStrings({
     CAR_UNAVAILABLE_TOOLTIP: 'This car is unavailable for rental.',
     VIEW_CAR: 'View this car',
     EMPTY_LIST: 'No cars.',
+    EMPTY_LIST_HINT: 'Try different dates or another pickup location.',
     CARS_LOAD_ERROR: 'Cars could not be loaded. Check your connection and try again.',
     PRICES_IN_BASE_CURRENCY: 'Prices shown in MAD — currency conversion is temporarily unavailable.',
     BOOK: 'Choose this car',
@@ -188,7 +202,7 @@ const strings = new LocalizedStrings({
     PRICE_PER_DAY: 'Price per day:',
     GEARBOX: 'Gearbox',
     ENGINE: 'Engine',
-    DEPOSIT: 'Deposit at pick-up',
+    DEPOSIT: 'Refundable deposit at pick-up',
     LESS_THAN_VALUE_1: `Less than ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue1}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
     LESS_THAN_VALUE_2: `Less than ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue2}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
     LESS_THAN_VALUE_3: `Less than ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue3}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
@@ -263,7 +277,7 @@ const strings = new LocalizedStrings({
     UNLIMITED: 'غير محدود',
     LIMITED: 'محدود',
     CANCELLATION: 'الإلغاء',
-    CANCELLATION_POLICY: 'إلغاء مجاني حتى 24 ساعة قبل الاستلام',
+    CANCELLATION_POLICY: 'طلب إلغاء مجاني حتى 24 ساعة قبل الاستلام (تؤكده الوكالة) — وفي آخر 24 ساعة يُحتفظ بأجرة اليوم الأول',
     CANCELLATION_TOOLTIP: 'يمكن إلغاء الحجز قبل تاريخ بدء الإيجار.',
     AMENDMENTS: 'التعديلات',
     AMENDMENTS_TOOLTIP: 'يمكن تعديل الحجز قبل تاريخ بدء الإيجار.',
@@ -282,6 +296,7 @@ const strings = new LocalizedStrings({
     CAR_UNAVAILABLE_TOOLTIP: 'هذه السيارة غير متاحة للإيجار.',
     VIEW_CAR: 'عرض هذه السيارة',
     EMPTY_LIST: 'لا توجد سيارات.',
+    EMPTY_LIST_HINT: 'جرّب تواريخ أخرى أو مكان استلام آخر.',
     CARS_LOAD_ERROR: 'تعذّر تحميل السيارات. تحقق من اتصالك وحاول مرة أخرى.',
     PRICES_IN_BASE_CURRENCY: 'الأسعار معروضة بالدرهم — تحويل العملة غير متاح مؤقتًا.',
     BOOK: 'اختر هذه السيارة',
@@ -291,7 +306,7 @@ const strings = new LocalizedStrings({
     PRICE_PER_DAY: 'السعر لليوم:',
     GEARBOX: 'ناقل الحركة',
     ENGINE: 'المحرك',
-    DEPOSIT: 'مبلغ الضمان',
+    DEPOSIT: 'التأمين المسترد',
     LESS_THAN_VALUE_1: `أقل من ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue1}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
     LESS_THAN_VALUE_2: `أقل من ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue2}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
     LESS_THAN_VALUE_3: `أقل من ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue3}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
@@ -366,7 +381,7 @@ const strings = new LocalizedStrings({
     UNLIMITED: 'Ilimitado',
     LIMITED: 'Limitado',
     CANCELLATION: 'Cancelación',
-    CANCELLATION_POLICY: 'Cancelación gratuita hasta 24 h antes de la recogida',
+    CANCELLATION_POLICY: 'Solicitud de cancelación gratuita hasta 24 h antes de la recogida (la agencia confirma): dentro de las 24 h se conserva el primer día',
     CANCELLATION_TOOLTIP: 'La reserva puede ser cancelada antes de la fecha de inicio del alquiler.',
     AMENDMENTS: 'Modificaciones',
     AMENDMENTS_TOOLTIP: 'La reserva puede ser modificada antes de la fecha de inicio del alquiler.',
@@ -385,6 +400,7 @@ const strings = new LocalizedStrings({
     CAR_UNAVAILABLE_TOOLTIP: 'Este coche no está disponible para alquiler.',
     VIEW_CAR: 'Ver este coche',
     EMPTY_LIST: 'No hay coches.',
+    EMPTY_LIST_HINT: 'Pruebe con otras fechas u otro lugar de recogida.',
     CARS_LOAD_ERROR: 'No se pudieron cargar los coches. Compruebe su conexión e inténtelo de nuevo.',
     PRICES_IN_BASE_CURRENCY: 'Precios en MAD: la conversión de moneda no está disponible temporalmente.',
     BOOK: 'Elegir este coche',
@@ -394,7 +410,7 @@ const strings = new LocalizedStrings({
     PRICE_PER_DAY: 'Precio por día:',
     GEARBOX: 'Caja de cambios',
     ENGINE: 'Motor',
-    DEPOSIT: 'Depósito al recoger',
+    DEPOSIT: 'Fianza reembolsable al recoger',
     LESS_THAN_VALUE_1: `Menos de ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue1}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
     LESS_THAN_VALUE_2: `Menos de ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue2}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
     LESS_THAN_VALUE_3: `Menos de ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue3}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,

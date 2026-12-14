@@ -681,6 +681,30 @@ export interface Booking {
   // time, so the hold reserves the car indefinitely.
   confirmedBy?: string | User
   confirmedAt?: Date
+  /** R13-LIFE-08 — payment deadline for a confirmed pay-later hold
+   * (user decision 7 Dec 2026: default 7 days before pickup,
+   * immediate when pickup is within 7 days; at the deadline the hold
+   * moves to a staff queue — no auto-release, no auto-no-show).
+   * Reversible defaults; change them in confirmReservation. */
+  paymentDueBy?: Date
+  /** R16 P3-7 — audit of explicit payment-deadline overrides at
+   * confirm / re-confirm: how many, who/when last, what it replaced.
+   * Overrides are bounded (see confirmReservation); the default
+   * deadline (no explicit override) leaves this unset. */
+  paymentDueOverride?: {
+    count: number
+    lastBy?: string | User
+    lastAt?: Date
+    previousDueBy?: Date
+    source?: 'date' | 'days'
+    days?: number
+  }
+  /** R13-LIFE-07 — explicit deposit disposition recorded at complete()
+   * when no deposit settlement is supplied (returned outside the
+   * system, or waived with a reason). */
+  depositDisposition?: DepositDisposition
+  /** R13-LIFE-12 - disposition of an overpayment recorded at complete() (see OverpaidDisposition). */
+  overpaidDisposition?: OverpaidDisposition
   /** F4 / W1 #7 — computed read-model flag (lifecycle Active + past
    * `to`); never stored, set by getBooking / list endpoints. */
   overdue?: boolean
@@ -701,6 +725,12 @@ export interface Booking {
   cancelRequestAt?: Date
   /** F3 / W1 #9 — who filed the cancel request (server-stamped). */
   cancelRequestBy?: string | User
+  /** R13-LIFE-13 - why a cancel request was denied (persisted by decideCancelRequest; cleared on a new filing). */
+  cancelRequestDenyReason?: string
+  /** R13-LIFE-13 - when the request was denied. */
+  cancelRequestDeniedAt?: Date
+  /** R13-LIFE-13 - who denied the request. */
+  cancelRequestDeniedBy?: string | User
   /** R10-C16 — customer amend request (mirror of cancelRequest): the
    * requested new dates / locations + reason, server-stamped. */
   amendRequest?: boolean
@@ -728,6 +758,7 @@ export interface Booking {
   isPayedInFull?: boolean
   /** GH-38c(ii) - ledger-derived balance, attached by getBooking after the ownership check. */
   outstandingBalance?: number
+  whatsappPayment?: WhatsAppPaymentInfo
   depositHeld?: number
   balanceDueAt?: Date
   balanceOverdue?: boolean
@@ -739,6 +770,8 @@ export interface Booking {
    * outstanding (see CloseWithBalance). The balance stays owed — the
    * reason only explains why it was closed with money still due. */
   closeWithBalance?: CloseWithBalance
+  /** R13-LIFE-11 - a late return completed with part of the preview's late fee uncharged (see LateFeeAcknowledgement). */
+  lateFeeAcknowledgement?: LateFeeAcknowledgement
   /** GA-PAR-07: apporteur commission snapshot captured at booking time. */
   agent?: BookingAgentSnapshot
   /** GA-PAR-10: recorded overlap exception (see OverlapException). */
@@ -823,6 +856,12 @@ export interface BookingCancellationRecord {
   partialRefundReason?: string
   /** R10-C14 — deposit forfeited on a no-show: min(configured no-show fee, deposit paid). */
   forfeitedAmount?: number
+  /** R13-LIFE-04 — charges voided by the shared terminal-cancel
+   * cleanup (staff cancel / status flip / no-show). */
+  voidedChargeIds?: string[]
+  /** R13-LIFE-05 — amount actually refunded by a manual refund, as
+   * validated against the cancel plan by markManualRefundDone. */
+  refundedAmount?: number
   refundedAt?: Date
   /** Who filed the customer cancel request this cancellation answers, if any. */
   requestedBy?: string
@@ -900,6 +939,10 @@ export interface ConfirmedUnpaidRow {
   paidButUnconfirmed?: boolean
   /** Confirm-or-cancel deadline for a legacy Reserved row. */
   confirmBy?: Date
+  /** R13-LIFE-08 — the payment deadline set at confirmation
+   * (7 days before pickup by default); confirmBy mirrors it for
+   * confirmed rows so the watchlist can sort/surface it. */
+  paymentDueBy?: Date
 }
 
 /** F3 / W1 #1 — staff cancel payload (POST /api/bookings/:id/cancel). */
@@ -1036,6 +1079,9 @@ export interface BookingAmendmentCorrection {
   dropOffLocationAfter?: string
   carBefore?: string
   carAfter?: string
+  /** R13-LIFE-09 — contract-driver change recorded by an amendment. */
+  driverBefore?: string
+  driverAfter?: string
   optionsBefore?: CarOptions
   optionsAfter?: CarOptions
   // R6-35 — the deposit kept on a vehicle change despite a
@@ -1108,6 +1154,11 @@ export interface AmendBookingPayload {
   pickupLocation?: string
   dropOffLocation?: string
   car?: string
+  /** R13-LIFE-09 — contract-driver change. The amendment workflow is
+   * the only route for a driver change once the contract is active
+   * (update() locks it); validated as a bookable client, recorded in
+   * the amendment history correction. */
+  driver?: string
   cancellation?: boolean
   amendments?: boolean
   theftProtection?: boolean
@@ -1141,6 +1192,45 @@ export interface OverlapException {
  */
 export interface CloseWithBalance {
   reason: string
+  recordedBy?: string | User
+  recordedAt?: Date
+  /** R13-LIFE-06 — the approvals-queue record that authorised closing
+   * a balance at/above the threshold, when one was required. */
+  approvalId?: string
+}
+
+/** R13-LIFE-07 — explicit deposit disposition at complete(): the
+ * deposit was collected and no settlement is supplied, so the
+ * operator records what happened to it instead of leaving it
+ * unaccounted. `returned-outside-system` = money moved in the
+ * provider dashboard / cash, outside the ledger; `waived` = the
+ * agency keeps the posted deposit, with a recorded reason. */
+export interface DepositDisposition {
+  kind: 'returned-outside-system' | 'waived'
+  reason: string
+  /** Server-computed posted deposit total the disposition covers. */
+  amount?: number
+  recordedBy?: string | User
+  recordedAt?: Date
+}
+
+/** R13-LIFE-12 - disposition of an overpayment at complete(): refund /
+ * credit are instructions for the existing refund/credit flows (the
+ * ledger is untouched here); keep is final, with a reason. The amount
+ * is the receivable's overpaidAmount at completion. */
+export interface OverpaidDisposition {
+  action: 'refund' | 'credit' | 'keep'
+  reason: string
+  amount: number
+  recordedBy?: string | User
+  recordedAt?: Date
+}
+
+/** R13-LIFE-11 - a late return completed with part of the preview's
+ * late fee uncharged: the amount the operator explicitly confirmed
+ * completing without, stamped server-side. */
+export interface LateFeeAcknowledgement {
+  amount: number
   recordedBy?: string | User
   recordedAt?: Date
 }
@@ -1254,6 +1344,18 @@ export interface UpsertBookingPayload {
   // Wave 2.8 (C13) — reason required when reactivating a Cancelled
   // booking (3-1000 chars).
   reason?: string
+  // R13-LIFE-03 — when update() flips a booking to Cancelled it routes
+  // through the staff-cancel workflow; the refund decision (default
+  // 'none') and the partial inputs ride here when the edit form sends
+  // them.
+  refundDecision?: CancelRefundDecision
+  partialRefundAmount?: number
+  partialRefundReason?: string
+  // R18 — staff price reductions are explicit discounts from the
+  // server-computed price (create) or original/current price (update),
+  // never an arbitrary caller-chosen booking price.
+  discountAmount?: number
+  discountReason?: string
 }
 
 export interface LocationName {
@@ -1284,6 +1386,7 @@ export interface UpdateSupplierPayload {
   location: string
   bio: string
   payLater: boolean
+  whatsappNumber?: string
   licenseRequired: boolean
   minimumRentalDays?: number
   priceChangeRate?: number
@@ -1382,6 +1485,11 @@ export interface CarSpecs {
   moreThanFiveSeats?: boolean,
 }
 
+// R13-CX-07 — server-side sort for the customer search: the client
+// used to sort only the loaded page, which breaks once the fleet
+// exceeds one page. '' means the server default (dailyPrice asc).
+export type CarSortKey = '' | 'price-asc' | 'price-desc' | 'rating'
+
 export interface GetCarsPayload {
   suppliers?: string[]
   carSpecs?: CarSpecs
@@ -1399,6 +1507,7 @@ export interface GetCarsPayload {
   multimedia?: string[]
   rating?: number
   seats?: number
+  sort?: CarSortKey
   includeAlreadyBookedCars?: boolean
   includeComingSoonCars?: boolean
   from?: Date
@@ -1475,6 +1584,8 @@ export interface CreateUserPayload {
 export interface UpdateUserPayload extends CreateUserPayload {
   _id: string
   enableEmailNotifications?: boolean
+  /** Admin/owner deactivation toggle (never self-service). */
+  active?: boolean
 }
 
 export interface ChangePasswordPayload {
@@ -1563,6 +1674,7 @@ export interface User {
   verified?: boolean
   verifiedAt?: Date
   active?: boolean
+  deactivatedAt?: Date
   language?: string
   enableEmailNotifications?: boolean
   emailNotificationCategories?: EmailNotificationCategories
@@ -1572,6 +1684,7 @@ export interface User {
   type?: string
   blacklisted?: boolean
   payLater?: boolean
+  whatsappNumber?: string
   accessToken?: string
   checked?: boolean
   customerId?: string
@@ -1875,6 +1988,10 @@ export interface Invoice {
   _id?: string
   supplier: string | User
   booking: string | Booking
+  /** R16 P3-6 — the quote this invoice was converted from, when it
+   * came through quote conversion. Lets a convert retry recognise
+   * its own invoice and finish marking the quote converted. */
+  sourceQuote?: string
   number?: string
   status: InvoiceStatus
   currency: string
@@ -2064,6 +2181,7 @@ export interface AgentSettlement {
   bookingRefs?: string[]
   createdAt?: Date
   updatedAt?: Date
+  idempotencyKey?: string
 }
 
 export interface SettleAgentPayload {
@@ -2323,11 +2441,11 @@ export interface CollectionsSummary {
   remaining: number
   collectionRatePct: number | null
   bookingsCount: number
-  // F6 / W3 X-1 — net posted payments (rent + deposits, debits
-  // negative), agency-wide. The Payments page's TOTAL card used to
-  // sum this client-side from the full payment list; the list is
-  // server-paginated now, so the server computes it.
+  // R18 — net posted RENT only (purpose rent/legacy null), base
+  // currency only, bookings not Void/Cancelled, debits negative.
   postedNetTotal: number
+  // R18 — net posted deposits held, same universe; never in rent total.
+  depositsHeldTotal: number
 }
 
 export interface DashboardSummary {
@@ -2741,6 +2859,10 @@ export enum RentalPaymentSource {
   Stripe = 'stripe',
   PayPal = 'paypal',
   Adjustment = 'adjustment',
+  // WhatsApp payment flow (user decision 10 Dec 2026): the customer
+  // declares a bank transfer sent with proof over WhatsApp; the entry
+  // stays Pending until staff confirm receipt (method BankTransfer).
+  WhatsApp = 'whatsapp',
 }
 
 export enum RentalPaymentDirection {
@@ -2752,6 +2874,15 @@ export enum RentalPaymentStatus {
   Pending = 'pending',
   Posted = 'posted',
   Reversed = 'reversed',
+  // WhatsApp claim staff marked not-received (with a reason). Never
+  // counted as money; the customer may declare again.
+  Rejected = 'rejected',
+  // R16 P2-3 — a WhatsApp claim whose booking was cancelled / no-show /
+  // expired before staff confirmed it. The transfer may have arrived,
+  // so it is neither posted money nor a rejection: it sits in the
+  // WhatsApp queue as refund-owed / needs-review until staff clear it
+  // with a reason (reject endpoint) after refunding outside the ledger.
+  RefundOwed = 'refund-owed',
 }
 
 export interface RentalPayment {
@@ -2782,8 +2913,82 @@ export interface RentalPayment {
   bankSession?: string | CashSession
   reference?: string
   note?: string
+  confirmedBy?: string | User
+  confirmedAt?: Date
+  rejectedBy?: string | User
+  rejectedAt?: Date
+  rejectionReason?: string
+  refundOwedAt?: Date
+  refundOwedReason?: string
   createdAt?: Date
   updatedAt?: Date
+}
+
+// WhatsApp payment flow — what the customer booking detail needs to
+// pay by bank transfer and send the proof over WhatsApp. Attached by
+// getBooking only (never on lists). `enabled` is false when the agency
+// has no WhatsApp number set: the UI hides the whole block.
+export interface WhatsAppPaymentInfo {
+  enabled: boolean
+  whatsappNumber?: string
+  bankDetails?: {
+    accountHolder: string
+    bankName: string
+    iban: string
+    swiftBic: string
+  } | null
+  rib?: string
+  // R16 P2-1 — amountDue is capped at the Rent-purpose remaining: a
+  // WhatsApp declaration posts Rent only (Charge credits are kept-
+  // deposit reclassifications, not new bank-transfer money), so
+  // approved-charge balances are surfaced separately as counter-only.
+  amountDue: number
+  chargeAmountDue?: number
+  currency: string
+  pendingClaim?: {
+    _id: string
+    amount: number
+    currency: string
+    declaredAt?: Date
+    reference?: string
+    status?: RentalPaymentStatus
+    // R16 P3-3 — undecided past the expiry window: the customer may
+    // declare again (the stale claim moves to refund-owed review).
+    stale?: boolean
+  } | null
+  lastRejection?: {
+    reason: string
+    rejectedAt?: Date
+  } | null
+}
+
+export interface DeclareWhatsAppPaymentPayload {
+  amount?: number
+  reference?: string
+  sessionId?: string
+}
+
+export interface WhatsAppPaymentQueueRow {
+  payment: RentalPayment
+  bookingReference?: string
+  driverName?: string
+  driverPhone?: string
+  carName?: string
+  pickupAt?: Date
+  outstandingBalance: number
+  currency: string
+  // R16 P2-3 — explicit queue surfacing for claims that can no longer
+  // simply confirm: refund-owed state, a terminal booking, or a claim
+  // larger than the live outstanding balance.
+  bookingStatus?: BookingStatus
+  needsReview?: boolean
+  reviewReason?: string
+  // R16 P3-3 — Pending past the configured expiry window
+  // (BC_WHATSAPP_CLAIM_EXPIRY_DAYS, default 7): staff-visible stale
+  // flag; the customer may redeclare, which moves this claim to the
+  // refund-owed / needs-review state instead of silently rejecting it.
+  stale?: boolean
+  declaredAt?: Date
 }
 
 export interface CreateRentalPaymentPayload {

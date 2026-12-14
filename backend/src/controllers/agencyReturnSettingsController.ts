@@ -34,7 +34,7 @@ export const getAgencyReturnSettings = async (req: Request, res: Response) => {
     res.json(settings || null)
   } catch (err) {
     logger.error('[agencyReturnSettings.get]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
 
@@ -72,6 +72,6 @@ export const updateAgencyReturnSettings = async (req: Request, res: Response) =>
     res.json(doc)
   } catch (err) {
     logger.error('[agencyReturnSettings.update]', err)
-    res.status(400).send(i18n.t('ERROR'))
+    res.status(500).send(i18n.t('ERROR'))
   }
 }
