@@ -866,9 +866,10 @@ export const createCharge = async (req: Request, res: Response) => {
     const currency = String(req.body?.currency || booking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
     // Wave D B21 — minor-normalise at create: a raw 10.005 MAD charge
     // could brick settlement kept-equality (compared in minor units).
-    const amount = Number.isFinite(Number(req.body?.amount)) && /^[A-Z]{3}$/.test(currency)
-      ? normalizeLedgerAmount(Number(req.body?.amount), currency)
-      : Number(req.body?.amount)
+    const rawAmount = typeof req.body?.amount === 'number' ? req.body.amount : NaN
+    const amount = Number.isFinite(rawAmount) && /^[A-Z]{3}$/.test(currency)
+      ? normalizeLedgerAmount(rawAmount, currency)
+      : rawAmount
     const expectedCurrency = String(booking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
     if (!booking || !Object.values(bookcarsTypes.ContractChargeType).includes(type as bookcarsTypes.ContractChargeType)
       || reason.length < 3 || reason.length > 1000 || !Number.isFinite(amount) || amount <= 0 || currency !== expectedCurrency || !/^[A-Z]{3}$/.test(currency)) {

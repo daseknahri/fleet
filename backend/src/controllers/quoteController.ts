@@ -99,10 +99,10 @@ const computeTotals = async (
   }
   let subtotal: number
   if (body.subtotal !== undefined && body.subtotal !== null && body.subtotal !== '') {
-    subtotal = Number(Number(body.subtotal).toFixed(exponent))
+    subtotal = typeof body.subtotal === 'number' ? Number(body.subtotal.toFixed(exponent)) : NaN
   } else {
-    const days = body.days !== undefined && body.days !== null && body.days !== '' ? Number(body.days) : stored?.days
-    const dailyRate = body.dailyRate !== undefined && body.dailyRate !== null && body.dailyRate !== '' ? Number(body.dailyRate) : stored?.dailyRate
+    const days = body.days !== undefined && body.days !== null && body.days !== '' ? (typeof body.days === 'number' ? body.days : NaN) : stored?.days
+    const dailyRate = body.dailyRate !== undefined && body.dailyRate !== null && body.dailyRate !== '' ? (typeof body.dailyRate === 'number' ? body.dailyRate : NaN) : stored?.dailyRate
     if (days !== undefined && dailyRate !== undefined && Number.isFinite(days) && Number.isFinite(dailyRate)) {
       subtotal = Number((days * dailyRate).toFixed(exponent))
     } else if (booking) {
@@ -124,7 +124,7 @@ const computeTotals = async (
   let taxAmount: number
   let taxRate: number | null = null
   if (hasExplicitTax) {
-    taxAmount = Number(Number(body.taxAmount).toFixed(exponent))
+    taxAmount = typeof body.taxAmount === 'number' ? Number(body.taxAmount.toFixed(exponent)) : NaN
   } else {
     const supplier = await User.findById(supplierId).select('vatEnabled vatRate').lean()
     if (supplier?.vatEnabled) {
@@ -245,6 +245,11 @@ export const create = async (req: Request, res: Response) => {
     const carRes = await resolveCar(String(supplierId), body.car)
     if (linkRefused(res, carRes, 'car', 'Linked car not found for this agency')) return
 
+    // R23 — days/dailyRate must be JSON numbers when supplied.
+    if ((body.days !== undefined && body.days !== null && body.days !== '' && (typeof body.days !== 'number' || !Number.isFinite(body.days) || body.days < 0))
+      || (body.dailyRate !== undefined && body.dailyRate !== null && body.dailyRate !== '' && (typeof body.dailyRate !== 'number' || !Number.isFinite(body.dailyRate) || body.dailyRate < 0))) {
+      res.status(400).send('Invalid quote'); return
+    }
     const totals = await computeTotals(String(supplierId), body, bookingRes.doc)
     if ('error' in totals) { res.status(400).send(totals.error); return }
 
@@ -263,8 +268,8 @@ export const create = async (req: Request, res: Response) => {
       clientSnapshot: cleanSnapshot(body),
       car: carRes.doc ? carRes.doc._id : undefined,
       carLabel: typeof body.carLabel === 'string' && body.carLabel.trim() ? body.carLabel.trim() : undefined,
-      days: body.days !== undefined && body.days !== null && body.days !== '' ? Number(body.days) : undefined,
-      dailyRate: body.dailyRate !== undefined && body.dailyRate !== null && body.dailyRate !== '' ? Number(body.dailyRate) : undefined,
+      days: body.days !== undefined && body.days !== null && body.days !== '' ? (typeof body.days === 'number' ? body.days : NaN) : undefined,
+      dailyRate: body.dailyRate !== undefined && body.dailyRate !== null && body.dailyRate !== '' ? (typeof body.dailyRate === 'number' ? body.dailyRate : NaN) : undefined,
       createdBy: user._id ? new mongoose.Types.ObjectId(user._id) : undefined,
       issuedBy: user._id ? new mongoose.Types.ObjectId(user._id) : undefined,
     })
@@ -297,6 +302,11 @@ export const update = async (req: Request, res: Response) => {
     const effectiveBooking = bookingRes !== undefined
       ? bookingRes.doc
       : (quote.booking ? await Booking.findById(quote.booking).select('_id supplier price financialSnapshot status deletedAt').lean() : null)
+    // R23 — days/dailyRate must be JSON numbers when supplied.
+    if ((body.days !== undefined && body.days !== null && body.days !== '' && (typeof body.days !== 'number' || !Number.isFinite(body.days) || body.days < 0))
+      || (body.dailyRate !== undefined && body.dailyRate !== null && body.dailyRate !== '' && (typeof body.dailyRate !== 'number' || !Number.isFinite(body.dailyRate) || body.dailyRate < 0))) {
+      res.status(400).send('Invalid quote'); return
+    }
     const totals = await computeTotals(supplierId, body, effectiveBooking as never, { subtotal: quote.subtotal, days: quote.days, dailyRate: quote.dailyRate })
     if ('error' in totals) { res.status(400).send(totals.error); return }
 
@@ -305,8 +315,12 @@ export const update = async (req: Request, res: Response) => {
     if (body.clientSnapshot !== undefined || body.clientName !== undefined) quote.clientSnapshot = cleanSnapshot(body) as never
     if (carRes !== undefined) quote.car = carRes.doc ? carRes.doc._id : undefined
     if (body.carLabel !== undefined) quote.carLabel = typeof body.carLabel === 'string' && body.carLabel.trim() ? body.carLabel.trim() : undefined
-    if (body.days !== undefined) quote.days = body.days === null || body.days === '' ? undefined : Number(body.days)
-    if (body.dailyRate !== undefined) quote.dailyRate = body.dailyRate === null || body.dailyRate === '' ? undefined : Number(body.dailyRate)
+    if (body.days !== undefined) {
+      quote.days = body.days === null || body.days === '' ? undefined : (typeof body.days === 'number' ? body.days : NaN)
+    }
+    if (body.dailyRate !== undefined) {
+      quote.dailyRate = body.dailyRate === null || body.dailyRate === '' ? undefined : (typeof body.dailyRate === 'number' ? body.dailyRate : NaN)
+    }
     quote.currency = totals.currency
     quote.subtotal = totals.subtotal
     quote.taxAmount = totals.taxAmount

@@ -363,7 +363,7 @@ const Booking = () => {
       const status = (err as { response?: { status?: number, data?: unknown } })?.response?.status
       const body = (err as { response?: { data?: unknown } })?.response?.data
       if (status === 409) {
-        setRatingConflict(typeof body === 'string' && /already been rated/i.test(body) ? 'already-rated' : 'not-rateable')
+        setRatingConflict(((typeof body === 'string' && /already been rated/i.test(body)) || (body && typeof body === 'object' && /ALREADY_BEEN_RATED/.test(String((body as { code?: string }).code || '')))) ? 'already-rated' : 'not-rateable')
       } else {
         setRatingError(true)
       }

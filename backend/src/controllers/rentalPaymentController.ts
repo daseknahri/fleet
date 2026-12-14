@@ -1739,7 +1739,7 @@ export const update = async (req: Request, res: Response) => {
       return
     }
     const date = payload.date !== undefined ? new Date(payload.date) : undefined
-    const amount = payload.amount !== undefined ? Number(payload.amount) : undefined
+    const amount = payload.amount !== undefined ? (typeof payload.amount === 'number' ? payload.amount : NaN) : undefined
     const reference = payload.reference !== undefined ? String(payload.reference).trim() : undefined
     const note = payload.note !== undefined ? String(payload.note).trim() : undefined
     if ((date !== undefined && (Number.isNaN(date.getTime()) || date.getTime() > Date.now() + 24 * 60 * 60 * 1000))

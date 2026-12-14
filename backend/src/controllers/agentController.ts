@@ -90,7 +90,7 @@ const validateAgentInput = (body: Record<string, unknown>, partial: boolean): { 
   const valueProvided = body.commissionValue !== undefined
   if (modeProvided || valueProvided || !partial) {
     const mode = modeProvided ? body.commissionMode : bookcarsTypes.CommissionMode.Percent
-    const commissionValue = valueProvided ? Number(body.commissionValue) : 0
+    const commissionValue = valueProvided ? (typeof body.commissionValue === 'number' ? body.commissionValue : NaN) : 0
     if (modeProvided && !Object.values(bookcarsTypes.CommissionMode).includes(mode as bookcarsTypes.CommissionMode)) {
       return { error: 'Invalid commission mode' }
     }

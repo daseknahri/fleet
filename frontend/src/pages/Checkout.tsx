@@ -103,7 +103,7 @@ const Checkout = () => {
   const [loadingPage, setLoadingPage] = useState(true)
   const [loadError, setLoadError] = useState(false)
   // R13-CX-04 — FX fallback flag (mirrors Car.tsx R2-A14): when the
-  // currency conversion fails, prices render in the base currency
+  // currency[ _]conversion fails, prices render in the base currency
   // with a notice instead of the bare load error.
   const [conversionFallback, setConversionFallback] = useState(false)
   const [recaptchaError, setRecaptchaError] = useState(false)
@@ -277,30 +277,44 @@ const Checkout = () => {
       const status = (err as { status?: number, response?: { status?: number, data?: unknown } })?.status
         ?? (err as { response?: { status?: number } })?.response?.status
       const body = (err as { response?: { data?: unknown } })?.response?.data
-      const message = typeof body === 'string' ? body : ''
+      const message = typeof body === 'string' ? body : (body && typeof body === 'object' ? `${(body as { code?: string }).code || ''} ${(body as { message?: string }).message || ''}` : '')
       if ((err as { code?: string })?.code === 'ECONNABORTED' || (err as { code?: string })?.code === 'ETIMEDOUT') { helper.error(err, strings.TIMEOUT_CHECK); return }
       // R2-A09 - the backend's plain-string body names the problem; map it.
-      // Never claim "email already registered" unless the body says so (it
+      // Never claim "email already[ _]registered" unless the body says so (it
       // never does on this funnel - the guest branch reuses an existing user).
-      if (status === 503 && /currency conversion/i.test(message)) {
+      if (status === 503 && /currency[ _]conversion/i.test(message)) {
         helper.error(err, strings.CHECKOUT_CURRENCY_UNAVAILABLE)
       } else if (status === 409) {
-        // R7-28 — a 409 names the conflict: account mismatch (sign in
+        // R7-28 — a 409 names the conflict: account[ _]mismatch (sign in
         // or correct the email), car just booked (pick new dates), or
-        // a past pickup (pick new dates). Never a generic error.
-        if (/account mismatch/i.test(message)) helper.error(err, strings.CHECKOUT_ACCOUNT_MISMATCH)
-        else if (/car not bookable|car is no longer available|no longer available/i.test(message)) helper.error(err, strings.CHECKOUT_CAR_JUST_BOOKED)
-        else if (/past pickup|pickup date is in the past/i.test(message)) helper.error(err, strings.CHECKOUT_INVALID_DATES)
-        else helper.error(err, strings.CHECKOUT_VALIDATION_ERROR)
+        // a past[ _]pickup (pick new dates). Never a generic error.
+        if (/account[ _]mismatch/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_ACCOUNT_MISMATCH)
+        } else if (/car[ _]not[ _]bookable|car[ _]is[ _]no[ _]longer[ _]available|no[ _]longer[ _]available/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_CAR_JUST_BOOKED)
+        } else if (/past[ _]pickup|pickup[ _]date[ _]is[ _]in[ _]the[ _]past/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_INVALID_DATES)
+        } else {
+          helper.error(err, strings.CHECKOUT_VALIDATION_ERROR)
+        }
       } else if (status === 400) {
-        if (/already registered/i.test(message)) helper.error(err, strings.INVALID_REQUEST)
-        else if (/invalid driver information/i.test(message)) helper.error(err, strings.CHECKOUT_INVALID_DRIVER)
-        else if (/minimum age/i.test(message)) helper.error(err, strings.CHECKOUT_MINIMUM_AGE)
-        else if (/deposit payment is not available/i.test(message)) helper.error(err, strings.CHECKOUT_DEPOSIT_UNAVAILABLE)
-        else if (/greater than zero/i.test(message)) helper.error(err, strings.CHECKOUT_AMOUNT_INVALID)
-        else if (/invalid rental dates/i.test(message)) helper.error(err, strings.CHECKOUT_INVALID_DATES)
-        else if (/pick-up and drop-off locations/i.test(message)) helper.error(err, strings.CHECKOUT_LOCATIONS_INVALID)
-        else helper.error(err, strings.CHECKOUT_VALIDATION_ERROR)
+        if (/already[ _]registered/i.test(message)) {
+          helper.error(err, strings.INVALID_REQUEST)
+        } else if (/invalid[ _]driver[ _]information/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_INVALID_DRIVER)
+        } else if (/minimum[ _]age/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_MINIMUM_AGE)
+        } else if (/deposit[ _]payment[ _]is[ _]not[ _]available/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_DEPOSIT_UNAVAILABLE)
+        } else if (/greater[ _]than[ _]zero/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_AMOUNT_INVALID)
+        } else if (/invalid[ _]rental[ _]dates/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_INVALID_DATES)
+        } else if (/pick[-_]up[ _]and[ _]drop[-_]off[ _]locations/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_LOCATIONS_INVALID)
+        } else {
+          helper.error(err, strings.CHECKOUT_VALIDATION_ERROR)
+        }
       } else {
         helper.error(err)
       }
@@ -396,29 +410,43 @@ const Checkout = () => {
       const status = (err as { status?: number, response?: { status?: number, data?: unknown } })?.status
         ?? (err as { response?: { status?: number } })?.response?.status
       const body = (err as { response?: { data?: unknown } })?.response?.data
-      const message = typeof body === 'string' ? body : ''
+      const message = typeof body === 'string' ? body : (body && typeof body === 'object' ? `${(body as { code?: string }).code || ''} ${(body as { message?: string }).message || ''}` : '')
       // R2-A09 - the backend's plain-string body names the problem; map it.
-      // Never claim "email already registered" unless the body says so (it
+      // Never claim "email already[ _]registered" unless the body says so (it
       // never does on this funnel - the guest branch reuses an existing user).
-      if (status === 503 && /currency conversion/i.test(message)) {
+      if (status === 503 && /currency[ _]conversion/i.test(message)) {
         helper.error(err, strings.CHECKOUT_CURRENCY_UNAVAILABLE)
       } else if (status === 409) {
-        // R7-28 — a 409 names the conflict: account mismatch (sign in
+        // R7-28 — a 409 names the conflict: account[ _]mismatch (sign in
         // or correct the email), car just booked (pick new dates), or
-        // a past pickup (pick new dates). Never a generic error.
-        if (/account mismatch/i.test(message)) helper.error(err, strings.CHECKOUT_ACCOUNT_MISMATCH)
-        else if (/car not bookable|car is no longer available|no longer available/i.test(message)) helper.error(err, strings.CHECKOUT_CAR_JUST_BOOKED)
-        else if (/past pickup|pickup date is in the past/i.test(message)) helper.error(err, strings.CHECKOUT_INVALID_DATES)
-        else helper.error(err, strings.CHECKOUT_VALIDATION_ERROR)
+        // a past[ _]pickup (pick new dates). Never a generic error.
+        if (/account[ _]mismatch/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_ACCOUNT_MISMATCH)
+        } else if (/car[ _]not[ _]bookable|car[ _]is[ _]no[ _]longer[ _]available|no[ _]longer[ _]available/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_CAR_JUST_BOOKED)
+        } else if (/past[ _]pickup|pickup[ _]date[ _]is[ _]in[ _]the[ _]past/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_INVALID_DATES)
+        } else {
+          helper.error(err, strings.CHECKOUT_VALIDATION_ERROR)
+        }
       } else if (status === 400) {
-        if (/already registered/i.test(message)) helper.error(err, strings.INVALID_REQUEST)
-        else if (/invalid driver information/i.test(message)) helper.error(err, strings.CHECKOUT_INVALID_DRIVER)
-        else if (/minimum age/i.test(message)) helper.error(err, strings.CHECKOUT_MINIMUM_AGE)
-        else if (/deposit payment is not available/i.test(message)) helper.error(err, strings.CHECKOUT_DEPOSIT_UNAVAILABLE)
-        else if (/greater than zero/i.test(message)) helper.error(err, strings.CHECKOUT_AMOUNT_INVALID)
-        else if (/invalid rental dates/i.test(message)) helper.error(err, strings.CHECKOUT_INVALID_DATES)
-        else if (/pick-up and drop-off locations/i.test(message)) helper.error(err, strings.CHECKOUT_LOCATIONS_INVALID)
-        else helper.error(err, strings.CHECKOUT_VALIDATION_ERROR)
+        if (/already[ _]registered/i.test(message)) {
+          helper.error(err, strings.INVALID_REQUEST)
+        } else if (/invalid[ _]driver[ _]information/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_INVALID_DRIVER)
+        } else if (/minimum[ _]age/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_MINIMUM_AGE)
+        } else if (/deposit[ _]payment[ _]is[ _]not[ _]available/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_DEPOSIT_UNAVAILABLE)
+        } else if (/greater[ _]than[ _]zero/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_AMOUNT_INVALID)
+        } else if (/invalid[ _]rental[ _]dates/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_INVALID_DATES)
+        } else if (/pick[-_]up[ _]and[ _]drop[-_]off[ _]locations/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_LOCATIONS_INVALID)
+        } else {
+          helper.error(err, strings.CHECKOUT_VALIDATION_ERROR)
+        }
       } else {
         helper.error(err)
       }
@@ -1168,16 +1196,20 @@ const Checkout = () => {
                                   }
                                 } catch (err) {
                                   const status = (err as any)?.response?.status as number | undefined
-                                  const message = (err as any)?.response?.data as string | undefined
+                                  const rawMessage = (err as any)?.response?.data; const message = typeof rawMessage === 'string' ? rawMessage : (rawMessage && typeof rawMessage === 'object' ? `${rawMessage.code || ''} ${rawMessage.message || ''}` : undefined)
                                   setPaymentFailed(true)
                                   // 204 / 400 -> nothing was kept by the backend (no capture, or the
                                   // capture was refunded before answering): safe to retry (item 5).
                                   // 409 with 'was refunded' -> money taken then returned: retry allowed.
                                   // 409 'no verified capture' / 500 / 503 -> money state needs a human:
                                   // no in-place retry, show the support-review message.
-                                  if (status === 204 || status === 400) setPayPalFailure({ kind: 'not-charged' })
-                                  else if (status === 409 && /was refunded/i.test(message || '')) setPayPalFailure({ kind: 'refunded' })
-                                  else setPayPalFailure({ kind: 'support-review', backendMessage: message })
+                                  if (status === 204 || status === 400) {
+                                    setPayPalFailure({ kind: 'not-charged' })
+                                  } else if (status === 409 && /was[ _]refunded|REFUNDED/i.test(message || '')) {
+                                    setPayPalFailure({ kind: 'refunded' })
+                                  } else {
+                                    setPayPalFailure({ kind: 'support-review', backendMessage: typeof rawMessage === 'object' && rawMessage ? rawMessage.message : message })
+                                  }
                                   helper.error(err) // keep the existing toast; the inline message below carries the meaning
                                 } finally {
                                   setPayPalProcessing(false)

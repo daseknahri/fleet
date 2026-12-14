@@ -60,8 +60,8 @@ export const withPaymentState = (expense: unknown): Record<string, unknown> => {
 
 const normalizePayload = (payload: bookcarsTypes.UpsertMaintenanceExpensePayload) => {
   const date = new Date(payload.date)
-  const amount = Number(payload.amount)
-  const mileage = payload.mileage === undefined || payload.mileage === null ? undefined : Number(payload.mileage)
+  const amount = typeof payload.amount === 'number' ? payload.amount : NaN
+  const mileage = payload.mileage === undefined || payload.mileage === null ? undefined : (typeof payload.mileage === 'number' ? payload.mileage : NaN)
   const vendor = String(payload.vendor || '').trim()
   const note = String(payload.note || '').trim()
   const receipt = payload.receipt === null ? null : (payload.receipt === undefined ? undefined : String(payload.receipt).trim())
@@ -78,7 +78,7 @@ const normalizePayload = (payload: bookcarsTypes.UpsertMaintenanceExpensePayload
     ? undefined
     : payload.paidAmount === null
       ? null
-      : Number(payload.paidAmount)
+      : (typeof payload.paidAmount === 'number' ? payload.paidAmount : NaN)
   // F7 / W3 M-5: workOrder — undefined = not supplied, null = unlink,
   // otherwise an id validated by the caller (must exist, belong to the
   // expense's agency, and to the expense's car when it has one).
@@ -575,7 +575,7 @@ export const recordPayment = async (req: Request, res: Response) => {
       return
     }
     const date = new Date(req.body?.date)
-    const amount = Number(req.body?.amount)
+    const amount = typeof req.body?.amount === 'number' ? req.body.amount : NaN
     const method = req.body?.method as bookcarsTypes.RentalPaymentMethod
     const reference = String(req.body?.reference || '').trim()
     const note = String(req.body?.note || '').trim()

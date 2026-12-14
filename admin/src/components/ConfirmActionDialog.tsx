@@ -57,7 +57,7 @@ const ConfirmActionDialog = ({ request, onClose, onSuccess, successMessage }: Pr
       const data = (err as { response?: { data?: unknown } })?.response?.data
       setError(code === 'ECONNABORTED' || code === 'ETIMEDOUT'
         ? strings.TIMEOUT_CHECK
-        : typeof data === 'string' && data.trim() ? data.trim() : strings.LOAD_FAILED_RETRY)
+        : typeof data === 'string' && data.trim() ? data.trim() : (data && typeof data === 'object' && typeof (data as { message?: unknown }).message === 'string' ? (data as { message: string }).message : strings.LOAD_FAILED_RETRY))
     } finally {
       setBusy(false)
     }
