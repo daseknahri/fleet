@@ -28,6 +28,8 @@ import * as mailHelper from '../utils/mailHelper'
 import { deliverNotification } from '../utils/reminderNotify'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, overlaps, reservesCar, saveBookingWithAvailability, saveBookingsWithAvailability, validateBookingWindow, withCarLock } from '../utils/bookingReservationHelper'
 import { casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
@@ -4295,7 +4297,7 @@ export const declareWhatsAppPayment = async (req: Request, res: Response) => {
       if (rentRemaining <= 0) {
         return { status: 409, body: 'Only approved charges are outstanding on this booking; they must be settled at the counter' }
       }
-      const amount = rawAmount === undefined ? Math.min(receivable.outstandingBalance, rentRemaining) : Number(rawAmount)
+      const amount = rawAmount === undefined ? Math.min(receivable.outstandingBalance, rentRemaining) : (typeof rawAmount === 'number' ? rawAmount : Number.NaN)
       if (!Number.isFinite(amount) || amount <= 0) {
         return { status: 400, body: 'Invalid amount' }
       }
@@ -4601,20 +4603,20 @@ export const getRating = async (req: Request, res: Response) => {
 export const getBookings = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 10000)
     // R-1: validate before the query so a bad page/size or a missing
     // `statuses` fails fast with a specific 400 instead of a Mongoose
     // throw in the catch (opaque "Internal Error: "). Same message as
-    // the finance lists (`parsePagination`) for page/size. No size cap
-    // here — R-3 is deferred (admin callers legitimately request
-    // size 200-10000; a cap would 400 them).
+    // the finance lists (`parsePagination`) for page/size. R22: size
+    // is capped at 10000 — the vehicle scheduler legitimately
+    // requests exactly that; anything larger is refused.
     if (!Number.isInteger(page) || !Number.isInteger(size) || page < 1 || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     if (!Array.isArray(body.statuses)) {
-      res.status(400).send('Invalid booking statuses')
+      sendApiError(req, res, 400, 'INVALID_BOOKING_STATUSES')
       return
     }
     // R21: malformed body fields are a 400, never a 500 (suppliers.map
@@ -4622,28 +4624,28 @@ export const getBookings = async (req: Request, res: Response) => {
     // keyword, new ObjectId on a bad car/location id, invalid
     // dateBetween into casablancaDayBounds).
     if (!Array.isArray(body.suppliers) || body.suppliers.some((id) => !helper.isValidObjectId(id))) {
-      res.status(400).send('Invalid booking suppliers')
+      sendApiError(req, res, 400, 'INVALID_BOOKING_SUPPLIERS')
       return
     }
     if (body.filter !== undefined && (typeof body.filter !== 'object' || body.filter === null || Array.isArray(body.filter))) {
-      res.status(400).send('Invalid booking filter')
+      sendApiError(req, res, 400, 'INVALID_BOOKING_FILTER')
       return
     }
     if (body.filter?.keyword !== undefined && typeof body.filter.keyword !== 'string') {
-      res.status(400).send('Invalid booking keyword')
+      sendApiError(req, res, 400, 'INVALID_BOOKING_KEYWORD')
       return
     }
     if (body.car !== undefined && body.car !== null && body.car !== '' && !helper.isValidObjectId(body.car)) {
-      res.status(400).send('Invalid booking car')
+      sendApiError(req, res, 400, 'INVALID_BOOKING_CAR')
       return
     }
     if ((body.filter?.pickupLocation && !helper.isValidObjectId(body.filter.pickupLocation))
       || (body.filter?.dropOffLocation && !helper.isValidObjectId(body.filter.dropOffLocation))) {
-      res.status(400).send('Invalid booking location filter')
+      sendApiError(req, res, 400, 'INVALID_BOOKING_LOCATION_FILTER')
       return
     }
     if (body.filter?.dateBetween && Number.isNaN(new Date(body.filter.dateBetween).getTime())) {
-      res.status(400).send('Invalid date filter')
+      sendApiError(req, res, 400, 'INVALID_DATE_FILTER')
       return
     }
     let suppliers = body.suppliers.map((id) => new mongoose.Types.ObjectId(id))
@@ -4662,7 +4664,7 @@ export const getBookings = async (req: Request, res: Response) => {
       body.filter?.to ? String(body.filter.to) : undefined,
     )
     if (rangeInvalid) {
-      res.status(400).send('Invalid date filter')
+      sendApiError(req, res, 400, 'INVALID_DATE_FILTER')
       return
     }
     const dateBetween = (body.filter && body.filter.dateBetween && new Date(body.filter.dateBetween)) || null
@@ -5914,15 +5916,15 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
 export const getCancelRequests = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     if (body?.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((supplierId) => !mongoose.Types.ObjectId.isValid(supplierId)))) {
-      res.status(400).send('Invalid suppliers')
+      sendApiError(req, res, 400, 'INVALID_SUPPLIERS')
       return
     }
     let suppliers = (body?.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
@@ -6452,15 +6454,15 @@ export const requestAmend = async (req: Request, res: Response) => {
 export const getAmendRequests = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     if (body?.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((supplierId) => !mongoose.Types.ObjectId.isValid(supplierId)))) {
-      res.status(400).send('Invalid suppliers')
+      sendApiError(req, res, 400, 'INVALID_SUPPLIERS')
       return
     }
     const language = req.params.language || 'en'
@@ -7064,15 +7066,15 @@ export const refreshPaymentStatus = async (req: Request, res: Response) => {
 export const getConfirmedUnpaid = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     if (body?.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((supplierId) => !mongoose.Types.ObjectId.isValid(supplierId)))) {
-      res.status(400).send('Invalid suppliers')
+      sendApiError(req, res, 400, 'INVALID_SUPPLIERS')
       return
     }
     let suppliers = (body?.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
@@ -7457,8 +7459,19 @@ export const markNoShow = async (req: Request, res: Response) => {
 export const getOverdueBookings = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
+    // R22 — this list had no page/size validation at all (abc/xyz
+    // silently returned an empty 200) and mapped supplier ids
+    // unvalidated (bad id = ObjectId throw 500).
+    if (!Number.isInteger(page) || !Number.isInteger(size)) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
+    if (body.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((id) => !helper.isValidObjectId(id)))) {
+      sendApiError(req, res, 400, 'INVALID_SUPPLIERS')
+      return
+    }
     let suppliers = (body.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
 
     const sessionUserId = req.user?._id
@@ -7832,21 +7845,21 @@ export const restoreBookings = async (req: Request, res: Response) => {
 export const getTrashedBookings = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
     // R-1 (same as getBookings): bad page/size fails fast with a
     // specific 400 instead of a Mongoose throw in the catch.
     if (!Number.isInteger(page) || !Number.isInteger(size) || page < 1 || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     // R21: same malformed-body guard as getBookings.
     if (!Array.isArray(body.suppliers) || body.suppliers.some((id) => !helper.isValidObjectId(id))) {
-      res.status(400).send('Invalid booking suppliers')
+      sendApiError(req, res, 400, 'INVALID_BOOKING_SUPPLIERS')
       return
     }
     if (body.filter?.keyword !== undefined && typeof body.filter.keyword !== 'string') {
-      res.status(400).send('Invalid booking keyword')
+      sendApiError(req, res, 400, 'INVALID_BOOKING_KEYWORD')
       return
     }
     let suppliers = body.suppliers.map((id) => new mongoose.Types.ObjectId(id))

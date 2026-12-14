@@ -13,6 +13,8 @@ import i18n from '../lang/i18n'
 import * as env from '../config/env.config'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatusOr, reservationStatusOrExpr, validateBookingWindow } from '../utils/bookingReservationHelper'
@@ -2391,7 +2393,7 @@ export const getCar = async (req: Request, res: Response) => {
   try {
     // R20 — a malformed id is a 400, never a CastError 500.
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      res.status(400).send('Invalid car id')
+      sendApiError(req, res, 400, 'INVALID_CAR_ID')
       return
     }
     const car = await Car.findById(id)
@@ -2527,15 +2529,15 @@ export const getCarReservedPeriods = async (req: Request, res: Response) => {
 export const getCars = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 2000)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     if (!body || typeof body !== 'object' || (body.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((id) => !mongoose.Types.ObjectId.isValid(id))))) {
-      res.status(400).send('Invalid car filters')
+      sendApiError(req, res, 400, 'INVALID_CAR_FILTERS')
       return
     }
     const agencyId = agencySupplierId(req)
@@ -2559,7 +2561,7 @@ export const getCars = async (req: Request, res: Response) => {
     // Fleet statuses (scorecard #15): the status filter takes one of the
     // four derived statuses; anything else is a 400.
     if (fleetStatus !== undefined && !isFleetStatus(fleetStatus)) {
-      res.status(400).send('Invalid fleet status')
+      sendApiError(req, res, 400, 'INVALID_FLEET_STATUS')
       return
     }
     const keyword = escapeStringRegexp(String(req.query.s || ''))
@@ -2819,17 +2821,17 @@ export const getCars = async (req: Request, res: Response) => {
 export const getBookingCars = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingCarsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const agencyId = agencySupplierId(req)
     const supplierId = req.user?.type !== bookcarsTypes.UserType.Admin && agencyId ? agencyId : body?.supplier
     if (!supplierId || !mongoose.Types.ObjectId.isValid(supplierId) || !body?.pickupLocation || !mongoose.Types.ObjectId.isValid(body.pickupLocation)) {
-      res.status(400).send('Invalid supplier or pickup location')
+      sendApiError(req, res, 400, 'INVALID_SUPPLIER_OR_PICKUP_LOCATION')
       return
     }
     const supplier = new mongoose.Types.ObjectId(supplierId)
@@ -2950,11 +2952,11 @@ export const getFrontendFleetSummary = async (req: Request, res: Response) => {
 export const getFrontendCars = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     // R10-C20 / C NEW-07 — validated BEFORE the mapping below: a
@@ -2962,11 +2964,11 @@ export const getFrontendCars = async (req: Request, res: Response) => {
     // inside the mapping and come back as a bare 400 'Internal Error: '.
     if (!Array.isArray(body.suppliers) || body.suppliers.length === 0
       || !body.suppliers.every((id) => mongoose.isValidObjectId(id))) {
-      res.status(400).send('Invalid suppliers filter')
+      sendApiError(req, res, 400, 'INVALID_SUPPLIERS_FILTER')
       return
     }
     if (!mongoose.isValidObjectId(body.pickupLocation)) {
-      res.status(400).send('Invalid pickup location')
+      sendApiError(req, res, 400, 'INVALID_PICKUP_LOCATION')
       return
     }
     // R13-CX-07 — server-side sort: the client used to sort only the
@@ -2976,7 +2978,7 @@ export const getFrontendCars = async (req: Request, res: Response) => {
     // (body.sort: the destructure below has not run yet, so the bare
     // name would throw a TDZ ReferenceError on every call.)
     if (body.sort !== undefined && body.sort !== '' && body.sort !== 'price-asc' && body.sort !== 'price-desc' && body.sort !== 'rating') {
-      res.status(400).send('Invalid sort')
+      sendApiError(req, res, 400, 'INVALID_SORT')
       return
     }
     const suppliers = body.suppliers!.map((id) => new mongoose.Types.ObjectId(id))
@@ -3632,11 +3634,11 @@ export const restoreCar = async (req: Request, res: Response) => {
  */
 export const getTrashedCars = async (req: Request, res: Response) => {
   try {
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const agencyId = agencySupplierId(req)

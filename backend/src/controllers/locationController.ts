@@ -16,6 +16,8 @@ import Country from '../models/Country'
 import User from '../models/User'
 import ParkingSpot from '../models/ParkingSpot'
 import * as logger from '../utils/logger'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 import { invalidCoordinateField } from '../utils/locationHelper'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
@@ -698,7 +700,7 @@ export const getLocation = async (req: Request, res: Response) => {
   try {
     // R20 — a malformed id is a 400, never a CastError 500.
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      res.status(400).send('Invalid location id')
+      sendApiError(req, res, 400, 'INVALID_LOCATION_ID')
       return
     }
     const location = await Location
@@ -776,11 +778,11 @@ export const getLocation = async (req: Request, res: Response) => {
  */
 export const getLocations = async (req: Request, res: Response) => {
   try {
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const { language } = req.params

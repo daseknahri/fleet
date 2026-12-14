@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { sendApiError } from '../utils/apiError'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
@@ -43,7 +44,7 @@ export const list = async (req: Request, res: Response) => {
     // the legacy full-array response.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const filter: Record<string, unknown> = { ...getScope(req) }
@@ -140,7 +141,7 @@ export const create = async (req: Request, res: Response) => {
     const user = req.user
     const payload = req.body as bookcarsTypes.CreateRentalPaymentPayload
     const date = new Date(payload?.date)
-    const amount = Number(payload?.amount)
+    const amount = typeof payload?.amount === 'number' ? payload.amount : Number.NaN
     const reference = String(payload?.reference || '').trim()
     const note = String(payload?.note || '').trim()
     const reason = String(payload?.reason || '').trim()
@@ -449,7 +450,7 @@ export const confirm = async (req: Request, res: Response) => {
     }
     // R16 P2-6 — optional received-amount correction for WhatsApp
     // claims (ledger enforces source + positivity + cap).
-    const confirmAmount = req.body?.amount !== undefined ? Number(req.body.amount) : undefined
+    const confirmAmount = req.body?.amount !== undefined ? (typeof req.body.amount === 'number' ? req.body.amount : Number.NaN) : undefined
     if (confirmAmount !== undefined && (!Number.isFinite(confirmAmount) || confirmAmount <= 0)) {
       res.status(400).send('Invalid received amount')
       return
@@ -1417,7 +1418,7 @@ export const whatsappQueue = async (req: Request, res: Response) => {
     // (getContractReceivables), not one aggregate set per claim.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const pagination = parsed.pagination || { page: 1, size: DEFAULT_PAGE_SIZE }

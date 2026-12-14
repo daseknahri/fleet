@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { sendApiError } from '../utils/apiError'
 import mongoose from 'mongoose'
 import type { SendMailOptions } from 'nodemailer'
 import * as bookcarsTypes from ':bookcars-types'
@@ -48,7 +49,7 @@ export const list = async (req: Request, res: Response) => {
     }
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const total = await NotificationDelivery.countDocuments(query)

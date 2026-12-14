@@ -1677,7 +1677,7 @@ const UpdateBooking = () => {
               {/* Wave 2.3 — the refund plan, shown BEFORE confirm. */}
               {refundPlan && (
                 <div>
-                  <p>{strings.CANCEL_REFUND_PLAN}: {strings.CANCEL_REFUND_PLAN_RENT} {refundPlan.rentPaid} {refundPlan.currency} · {strings.CANCEL_REFUND_PLAN_DEPOSIT} {refundPlan.depositPaid} {refundPlan.currency} · {strings.CANCEL_REFUND_PLAN_OUTSTANDING} {refundPlan.outstandingBalance} {refundPlan.currency}</p>
+                  <p>{strings.CANCEL_REFUND_PLAN}: {strings.CANCEL_REFUND_PLAN_RENT} {bookcarsHelper.formatPrice(refundPlan.rentPaid, refundPlan.currency, language)} · {strings.CANCEL_REFUND_PLAN_DEPOSIT} {bookcarsHelper.formatPrice(refundPlan.depositPaid, refundPlan.currency, language)} · {strings.CANCEL_REFUND_PLAN_OUTSTANDING} {bookcarsHelper.formatPrice(refundPlan.outstandingBalance, refundPlan.currency, language)}</p>
                   <p>{strings.CANCEL_REFUND_PLAN_TOTAL}: {refundPlan.totalRefund} {refundPlan.currency}{refundPlan.byMethod.map((split) => ` · ${split.method} ${split.amount}`).join('')}</p>
                   {(refundPlan.keptPerD2 ?? 0) > 0 && <p>{strings.CANCEL_REFUND_PLAN_KEPT_D2}: {refundPlan.keptPerD2} {refundPlan.currency}</p>}
                   {refundPlan.approvalRequired && <p>{strings.CANCEL_REFUND_PLAN_APPROVAL}</p>}

@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { sendApiError } from '../utils/apiError'
 import path from 'node:path'
 import asyncFs from 'node:fs/promises'
 import { nanoid } from 'nanoid'
@@ -223,7 +224,7 @@ export const list = async (req: Request, res: Response) => {
     // No page/size params keeps the legacy full-array response.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const filter: Record<string, unknown> = { ...getScope(req) }

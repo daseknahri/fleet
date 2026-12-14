@@ -18,6 +18,33 @@ import * as bookcarsTypes from ':bookcars-types'
 
 export const DEFAULT_PAGE_SIZE = 50
 export const MAX_PAGE_SIZE = 100
+// R22 — strict page/size parsing + caps (caller audit in the R22
+// record). `parseInt` accepted '1abc' as 1 and '1.5' as 1, and most
+// path-param lists had no size cap at all (size=100000 returned 200).
+// A page/size is now decimal digits only, page 1..MAX_PAGE, size
+// 1..the endpoint cap (legit caller maximum + headroom; bookings
+// keep 10000 for the vehicle scheduler).
+export const MAX_PAGE = 100000
+
+export const parseStrictInt = (raw: unknown): number | null => {
+  if (typeof raw !== 'string' || !/^[0-9]+$/.test(raw)) {
+    return null
+  }
+  const value = Number(raw)
+  return Number.isSafeInteger(value) ? value : null
+}
+
+// NaN on invalid, so existing `Number.isInteger(page)` guards keep
+// working unchanged at every list site.
+export const strictPage = (raw: unknown): number => {
+  const page = parseStrictInt(raw)
+  return page !== null && page >= 1 && page <= MAX_PAGE ? page : Number.NaN
+}
+
+export const strictSize = (raw: unknown, maxSize: number): number => {
+  const size = parseStrictInt(raw)
+  return size !== null && size >= 1 && size <= maxSize ? size : Number.NaN
+}
 
 export type ParsedPagination = { pagination: { page: number, size: number } | null } | { error: string }
 
@@ -27,9 +54,9 @@ export const parsePagination = (req: Request): ParsedPagination => {
   if (rawPage === undefined && rawSize === undefined) {
     return { pagination: null }
   }
-  const page = rawPage === undefined ? 1 : Number.parseInt(String(rawPage), 10)
-  const size = rawSize === undefined ? DEFAULT_PAGE_SIZE : Number.parseInt(String(rawSize), 10)
-  if (!Number.isInteger(page) || !Number.isInteger(size) || page < 1 || size < 1 || size > MAX_PAGE_SIZE) {
+  const page = rawPage === undefined ? 1 : strictPage(rawPage)
+  const size = rawSize === undefined ? DEFAULT_PAGE_SIZE : strictSize(rawSize, MAX_PAGE_SIZE)
+  if (!Number.isInteger(page) || !Number.isInteger(size)) {
     return { error: 'Invalid page or size' }
   }
   return { pagination: { page, size } }

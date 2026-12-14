@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { sendApiError } from '../utils/apiError'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import CashSession from '../models/CashSession'
@@ -57,7 +58,7 @@ export const listSessions = async (req: Request, res: Response) => {
     // No page/size params keeps the legacy full-array response.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const filter: Record<string, unknown> = { ...getScope(req) }
@@ -216,7 +217,7 @@ export const listMovements = async (req: Request, res: Response) => {
     // response.
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const filter: Record<string, unknown> = { session: session._id, ...getScope(req) }
@@ -433,7 +434,7 @@ export const transfer = async (req: Request, res: Response) => {
     const fromSessionId = req.body?.fromSession
     const toSessionId = req.body?.toSession
     const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : ''
-    const amount = normalizeLedgerAmount(Number(req.body?.amount), currency())
+    const amount = normalizeLedgerAmount(typeof req.body?.amount === 'number' ? req.body.amount : Number.NaN, currency())
     const date = new Date(req.body?.date || new Date())
     const reference = String(req.body?.reference || '').trim()
     const note = String(req.body?.note || '').trim()
@@ -479,7 +480,7 @@ export const createMovement = async (req: Request, res: Response) => {
  res.status(404).send('Open cash session not found'); return 
 }
     const date = new Date(req.body?.date)
-    const amount = normalizeLedgerAmount(Number(req.body?.amount), session.currency)
+    const amount = normalizeLedgerAmount(typeof req.body?.amount === 'number' ? req.body.amount : Number.NaN, session.currency)
     const direction = req.body?.direction
     const source = req.body?.source || bookcarsTypes.CashMovementSource.Manual
     const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : undefined
@@ -605,7 +606,7 @@ export const createMovement = async (req: Request, res: Response) => {
         const raced = await CashMovement.findOne({ idempotencyKey: racedKey })
         if (raced) {
           const reqDate = new Date(req.body?.date)
-          const reqAmount = normalizeLedgerAmount(Number(req.body?.amount), raced.currency)
+          const reqAmount = normalizeLedgerAmount(typeof req.body?.amount === 'number' ? req.body.amount : Number.NaN, raced.currency)
           const reqDirection = req.body?.direction
           const reqSource = req.body?.source || bookcarsTypes.CashMovementSource.Manual
           if (raced.amount !== reqAmount || raced.direction !== reqDirection || raced.source !== reqSource || new Date(raced.date).getTime() !== reqDate.getTime()) {
@@ -1265,7 +1266,7 @@ export const journal = async (req: Request, res: Response) => {
   try {
     const parsed = parsePagination(req)
     if ('error' in parsed) {
-      res.status(400).send(parsed.error)
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const built = await buildJournal(req)

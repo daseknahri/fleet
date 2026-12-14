@@ -26,6 +26,8 @@ import Car from '../models/Car'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AdditionalDriver from '../models/AdditionalDriver'
 import * as logger from '../utils/logger'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { createLicenseCapabilityFilename, isValidLicenseCapabilityFilename } from '../utils/tempFileCapability'
 import { contentMatchesExtension } from '../utils/fileContent'
@@ -990,7 +992,7 @@ export const activate = async (req: Request, res: Response) => {
   try {
     // R21: malformed activation body is a 400, not a 500.
     if (!helper.isValidObjectId(userId)) {
-      res.status(400).send('Invalid user id')
+      sendApiError(req, res, 400, 'INVALID_USER_ID')
       return
     }
 
@@ -1749,7 +1751,8 @@ export const update = async (req: Request, res: Response) => {
     const { _id } = body
 
     if (!helper.isValidObjectId(_id)) {
-      throw new Error('User id is not valid')
+      sendApiError(req, res, 400, 'INVALID_USER_ID')
+      return
     }
 
     const user = await User.findById(_id)
@@ -1989,7 +1992,8 @@ export const updateEmailNotifications = async (req: Request, res: Response) => {
     const { _id } = body
 
     if (!helper.isValidObjectId(_id)) {
-      throw new Error('User id is not valid')
+      sendApiError(req, res, 400, 'INVALID_USER_ID')
+      return
     }
 
     const user = await User.findById(_id)
@@ -2071,7 +2075,8 @@ export const updateLanguage = async (req: Request, res: Response) => {
     const { id, language } = body
 
     if (!helper.isValidObjectId(id)) {
-      throw new Error('User id is not valid')
+      sendApiError(req, res, 400, 'INVALID_USER_ID')
+      return
     }
 
     const user = await User.findById(id)
@@ -2130,7 +2135,8 @@ export const getUser = async (req: Request, res: Response) => {
   const { id } = req.params
   try {
     if (!helper.isValidObjectId(id)) {
-      throw new Error('User id is not valid')
+      sendApiError(req, res, 400, 'INVALID_USER_ID')
+      return
     }
 
     const user = await User.findById(id, {
@@ -2493,7 +2499,8 @@ export const changePassword = async (req: Request, res: Response) => {
 
   try {
     if (!helper.isValidObjectId(_id)) {
-      throw new Error('User id is not valid')
+      sendApiError(req, res, 400, 'INVALID_USER_ID')
+      return
     }
 
     const user = await User.findOne({ _id })
@@ -2555,6 +2562,12 @@ export const changePassword = async (req: Request, res: Response) => {
     }
 
     if (requireCurrentPassword) {
+      // R22 — a non-string current password made bcrypt throw (500);
+      // it is simply a wrong password: same generic 204.
+      if (typeof currentPassword !== 'string') {
+        res.sendStatus(204)
+        return
+      }
       const passwordMatch = await bcrypt.compare(currentPassword, user.password!)
       if (passwordMatch) {
         await _changePassword()
@@ -2761,21 +2774,21 @@ export const getUsers = async (req: Request, res: Response) => {
 
     const keyword = escapeStringRegexp(String(req.query.s || ''))
     const options = 'i'
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 2000)
     const { body }: { body: bookcarsTypes.GetUsersBody } = req
     const { types, user: userId, filters } = body || ({} as bookcarsTypes.GetUsersBody)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     if (!Array.isArray(types) || types.some((type) => typeof type !== 'string')) {
-      res.status(400).send('Invalid user types')
+      sendApiError(req, res, 400, 'INVALID_USER_TYPES')
       return
     }
     if (userId && !mongoose.Types.ObjectId.isValid(userId)) {
-      res.status(400).send('Invalid user id')
+      sendApiError(req, res, 400, 'INVALID_USER_ID')
       return
     }
 
@@ -4081,8 +4094,13 @@ export const getTrashedUsers = async (req: Request, res: Response) => {
 
     const keyword = escapeStringRegexp(String(req.query.s || ''))
     const options = 'i'
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
+    // R22 — no validation existed here: abc/xyz was a Mongo 500.
+    if (!Number.isInteger(page) || !Number.isInteger(size)) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
+      return
+    }
 
     const $match: mongoose.QueryFilter<env.User> = {
       $and: [

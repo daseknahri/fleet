@@ -16,6 +16,8 @@ import Car from '../models/Car'
 import DateBasedPrice from '../models/DateBasedPrice'
 import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { agencySupplierId, AgencyPermission, hasAgencyPermission, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
@@ -621,11 +623,11 @@ export const getSupplier = async (req: Request, res: Response) => {
  */
 export const getSuppliers = async (req: Request, res: Response) => {
   try {
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 500)
     // R18 — page/size must be positive integers (unknown/0/negative 400).
-    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1 || size > 500) {
-      res.status(400).send('Invalid page or size')
+    if (!Number.isInteger(page) || !Number.isInteger(size)) {
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const keyword = escapeStringRegexp(String(req.query.s || ''))

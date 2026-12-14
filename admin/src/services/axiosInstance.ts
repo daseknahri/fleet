@@ -14,6 +14,18 @@ const axiosInstance = axios.create({ baseURL: env.API_HOST, timeout: 30000 })
 // Reads go through untouched: the API is network-only in the service
 // worker too, so a read either reaches the server or fails honestly.
 axiosInstance.interceptors.request.use((config) => {
+  // R22 — tell the backend the app language so validation errors
+  // come back localized (stable code + message). Read storage
+  // directly: importing UserService here would be circular.
+  try {
+    const storedUser = JSON.parse(localStorage.getItem('bc-be-user') ?? 'null') as { language?: string } | null
+    const appLanguage = storedUser?.language || localStorage.getItem('bc-be-language') || ''
+    if (['en', 'fr', 'ar', 'es'].includes(appLanguage)) {
+      config.headers.set('Accept-Language', appLanguage)
+    }
+  } catch {
+    // Language is best-effort; the backend falls back to English.
+  }
   const method = (config.method ?? 'get').toLowerCase()
   if (method !== 'get' && method !== 'head' && method !== 'options' && typeof navigator !== 'undefined' && navigator.onLine === false) {
     if (typeof window !== 'undefined') {

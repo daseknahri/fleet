@@ -203,7 +203,7 @@ const CancelRequests = () => {
       field: 'outstandingBalance',
       headerName: strings.OUTSTANDING,
       flex: 0.8,
-      valueGetter: (_value, row) => `${row.outstandingBalance} ${row.currency}`,
+      valueGetter: (_value, row) => bookcarsHelper.formatPrice(row.outstandingBalance, row.currency, language),
     },
     {
       field: 'actions',

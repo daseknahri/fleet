@@ -255,7 +255,7 @@ export const settle = async (req: Request, res: Response) => {
     if (!agent) { res.sendStatus(404); return }
     await logAdminResourceAccess(req, (agent.supplier as { _id?: unknown } | undefined)?._id?.toString() || agent.supplier?.toString(), 'agent:access')
     const body = (req.body || {}) as Record<string, unknown>
-    const amount = roundMoney(Number(body.amount))
+    const amount = typeof body.amount === 'number' ? roundMoney(body.amount) : Number.NaN
     if (!Number.isFinite(amount) || amount <= 0) {
       res.status(400).send('Settlement amount must be greater than zero'); return
     }

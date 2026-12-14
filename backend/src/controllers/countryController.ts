@@ -10,6 +10,8 @@ import User from '../models/User'
 import LocationValue from '../models/LocationValue'
 import Location from '../models/Location'
 import * as logger from '../utils/logger'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { valuesIncludeSeedCountry } from '../utils/seedGuard'
 
@@ -282,7 +284,7 @@ export const getCountry = async (req: Request, res: Response) => {
   try {
     // R20 — a malformed id is a 400, never a CastError 500.
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      res.status(400).send('Invalid country id')
+      sendApiError(req, res, 400, 'INVALID_COUNTRY_ID')
       return
     }
     // GH-07 — a platform admin reached this country without a selector;
@@ -328,11 +330,11 @@ export const getCountry = async (req: Request, res: Response) => {
  */
 export const getCountries = async (req: Request, res: Response) => {
   try {
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
+    const page = strictPage(req.params.page)
+    const size = strictSize(req.params.size, 1000)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
-      res.status(400).send('Invalid page or size')
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
     const { language } = req.params

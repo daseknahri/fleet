@@ -6,6 +6,8 @@ import Notification from '../models/Notification'
 import NotificationCounter from '../models/NotificationCounter'
 import * as logger from '../utils/logger'
 import * as helper from '../utils/helper'
+import { sendApiError } from '../utils/apiError'
+import { strictPage, strictSize } from '../utils/pagination'
 
 /**
  * Helper to validate and authorize access to user notifications.
@@ -28,7 +30,7 @@ const getAuthorizedNotificationUserId = (
   }
 
   if (!helper.isValidObjectId(paramUserId)) {
-    res.status(400).send(i18n.t('ERROR') + ' Invalid user ID')
+    sendApiError(req, res, 400, 'INVALID_USER_ID')
     return null
   }
 
@@ -95,11 +97,12 @@ export const getNotifications = async (req: Request, res: Response) => {
       return
     }
 
-    const page = Number.parseInt(_page, 10)
-    const size = Number.parseInt(_size, 10)
+    const page = strictPage(_page)
+    const size = strictSize(_size, 1000)
 
-    if (Number.isNaN(page) || Number.isNaN(size) || page < 1 || size < 1) {
-      res.status(400).send(i18n.t('ERROR') + ' Invalid page or size')
+    if (!Number.isInteger(page) || !Number.isInteger(size)) {
+      // R22 — was 400 with a misleading 'Internal Error: ...' body.
+      sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
       return
     }
 
@@ -145,7 +148,7 @@ export const markAsRead = async (req: Request, res: Response) => {
     const { ids: _ids } = body || {}
 
     if (!Array.isArray(_ids)) {
-      res.status(400).send(i18n.t('ERROR') + ' ids must be an array')
+      sendApiError(req, res, 400, 'INVALID_NOTIFICATION_IDS')
       return
     }
 
@@ -203,7 +206,7 @@ export const markAsUnRead = async (req: Request, res: Response) => {
     const { ids: _ids } = body || {}
 
     if (!Array.isArray(_ids)) {
-      res.status(400).send(i18n.t('ERROR') + ' ids must be an array')
+      sendApiError(req, res, 400, 'INVALID_NOTIFICATION_IDS')
       return
     }
 
@@ -261,7 +264,7 @@ export const deleteNotifications = async (req: Request, res: Response) => {
     const { ids: _ids } = body || {}
 
     if (!Array.isArray(_ids)) {
-      res.status(400).send(i18n.t('ERROR') + ' ids must be an array')
+      sendApiError(req, res, 400, 'INVALID_NOTIFICATION_IDS')
       return
     }
 
