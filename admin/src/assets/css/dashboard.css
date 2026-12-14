@@ -758,7 +758,20 @@
     flex: 1 1 auto;
     white-space: nowrap;
   }
+  .agency-dashboard__booking-row {
+    row-gap: 6px;
+  }
+  /* R20 — long deadline chip goes on its own row at 390px instead of
+     squeezing the car/customer column into single-word wraps. */
   .agency-dashboard__booking-row .agency-dashboard__status {
-    max-width: 52vw;
+    grid-column: 2 / -1;
+    max-width: 100%;
+    height: auto;
+    justify-self: start;
+  }
+  .agency-dashboard__booking-row .agency-dashboard__status .MuiChip-label {
+    white-space: normal;
+    padding-top: 4px;
+    padding-bottom: 4px;
   }
 }
