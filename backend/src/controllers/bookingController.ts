@@ -163,6 +163,35 @@ export const canDecideRefunds = async (
 
 const DECIDE_REFUNDS_FORBIDDEN = 'DECIDE_REFUNDS_FORBIDDEN: Only an agency Owner or Manager may decide a refund that keeps money beyond policy, complete a manual refund, or forfeit a paid no-show deposit. Use the full-per-policy refund, or ask an Owner/Manager.'
 
+// R25 — paid-option and money flags must be JSON booleans. A string
+// 'false' is truthy, so !!flag / calculateTotalPrice charged the
+// option the caller said was off (and update stored the mongoose
+// cast false while repricing as true). undefined/null stay unset
+// (= off, the R24 return-settings semantics); every other
+// non-boolean ('false', 0, 1, [], {}) is a 400. Admin/storefront
+// forms already send real booleans (verified per payload).
+export const BOOKING_OPTION_FLAGS = [
+  'cancellation',
+  'amendments',
+  'theftProtection',
+  'collisionDamageWaiver',
+  'fullInsurance',
+  'additionalDriver',
+] as const
+
+export const hasInvalidBookingFlags = (
+  booking: Record<string, unknown> | null | undefined,
+  extraFlags: readonly string[] = [],
+): boolean => {
+  if (!booking || typeof booking !== 'object') {
+    return false
+  }
+  return [...BOOKING_OPTION_FLAGS, ...extraFlags].some((flag) => {
+    const value = booking[flag]
+    return value !== undefined && value !== null && typeof value !== 'boolean'
+  })
+}
+
 /**
  * Create a Booking.
  *
@@ -198,6 +227,7 @@ export const create = async (req: Request, res: Response) => {
       || !mongoose.isValidObjectId(dropOffLocationId)
       || (bookingInput.price !== undefined && bookingInput.price !== null && (typeof bookingInput.price !== 'number' || !Number.isFinite(bookingInput.price) || bookingInput.price < 0))
       || (bookingInput.additionalDriver && !body.additionalDriver)
+      || hasInvalidBookingFlags(bookingInput as unknown as Record<string, unknown>)
       || !Object.values(bookcarsTypes.BookingStatus).includes(bookingInput.status)) {
       res.status(400).send('Invalid booking or agency scope')
       return
@@ -1976,6 +2006,16 @@ export const checkout = async (req: Request, res: Response) => {
       throw new Error('Booking not found')
     }
 
+    // R25 — malformed ids / non-boolean option flags are a 400,
+    // never a CastError/TypeError 500 on this public surface.
+    if (!mongoose.isValidObjectId(body.booking.car as string)
+      || !mongoose.isValidObjectId(body.booking.pickupLocation as string)
+      || !mongoose.isValidObjectId(body.booking.dropOffLocation as string)
+      || hasInvalidBookingFlags(body.booking as unknown as Record<string, unknown>)) {
+      res.status(400).send('Invalid booking')
+      return
+    }
+
     if (!Object.values(bookcarsTypes.CheckoutPaymentMode).some((mode) => mode === body.paymentMode)
       || !Object.values(bookcarsTypes.PaymentGateway).some((gateway) => gateway === body.paymentGateway)
       || typeof body.currency !== 'string'
@@ -2780,6 +2820,12 @@ export const update = async (req: Request, res: Response) => {
         || !mongoose.isValidObjectId(submittedPickupLocationId)
         || !mongoose.isValidObjectId(submittedDropOffLocationId)) {
         res.status(400).send('Booking agency, vehicle, or location is invalid')
+        return
+      }
+
+      // R25 — option + deposit/paid-in-full flags must be JSON booleans.
+      if (hasInvalidBookingFlags(body.booking as unknown as Record<string, unknown>, ['isDeposit', 'isPayedInFull'])) {
+        res.status(400).send('Invalid booking options')
         return
       }
 
@@ -3829,6 +3875,13 @@ export const deleteBookings = async (req: Request, res: Response) => {
  */
 export const deleteTempBooking = async (req: Request, res: Response) => {
   const { bookingId, sessionId } = req.params
+
+  // R25 — a malformed booking id is a 400, never a CastError 500
+  // on this unauthenticated capability surface.
+  if (!mongoose.isValidObjectId(bookingId)) {
+    res.status(400).send('Invalid booking')
+    return
+  }
 
   try {
     const booking = await Booking.findOne({ _id: bookingId, sessionId, status: bookcarsTypes.BookingStatus.Void, expireAt: { $ne: null } })
