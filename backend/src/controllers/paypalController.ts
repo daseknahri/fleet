@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import * as env from '../config/env.config'
 import i18n from '../lang/i18n'
 import * as logger from '../utils/logger'
 import * as bookcarsTypes from ':bookcars-types'
@@ -39,6 +40,12 @@ const respondMismatch = (res: Response, outcome: 'refunded' | 'no-capture' | 'fa
  * @returns {unknown}
  */
 export const createPayPalOrder = async (req: Request, res: Response) => {
+  // Provider-disabled mode (BC_PAYPAL_ENABLED): fail closed, never
+  // call PayPal with placeholder credentials.
+  if (!env.PAYPAL_ENABLED) {
+    res.status(503).send('PayPal is not configured')
+    return
+  }
   try {
     const paypal = await import('../payment/paypal.js')
     const { bookingId, name, description }: bookcarsTypes.CreatePayPalOrderPayload = req.body
@@ -113,6 +120,10 @@ export const createPayPalOrder = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const checkPayPalOrder = async (req: Request, res: Response) => {
+  if (!env.PAYPAL_ENABLED) {
+    res.status(503).send('PayPal is not configured')
+    return
+  }
   let captureId: string | undefined
   try {
     const paypal = await import('../payment/paypal.js')

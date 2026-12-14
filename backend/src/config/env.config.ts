@@ -569,24 +569,83 @@ export const PAYPAL_CLIENT_ID = __env__('BC_PAYPAL_CLIENT_ID', false, 'PAYPAL_CL
  */
 export const PAYPAL_CLIENT_SECRET = __env__('BC_PAYPAL_CLIENT_SECRET', false, 'PAYPAL_CLIENT_SECRET')
 
+/**
+ * Deploy 2026-12-14 — genuine provider-disabled mode. Cash / wire /
+ * WhatsApp-confirm is the launch payment model; Stripe, PayPal and
+ * reCAPTCHA may legitimately be unconfigured. Each provider has an
+ * explicit flag (BC_STRIPE_ENABLED / BC_PAYPAL_ENABLED /
+ * BC_RECAPTCHA_ENABLED):
+ *  - flag 'false'  -> provider disabled: boot succeeds without real
+ *    credentials, its endpoints fail closed (503), settings report
+ *    it unconfigured. No dummy credential is ever needed.
+ *  - flag 'true'   -> provider enabled: real-shaped credentials are
+ *    required, boot refuses placeholder/short/shared values.
+ *  - flag unset    -> enabled only when the credentials already look
+ *    real; otherwise disabled (the safe default for a cash-first
+ *    deployment that never set provider keys).
+ * Any other flag value is a boot error. Exported pure for unit tests.
+ */
+export const resolveProviderEnabled = (flagName: string, flagValue: string | undefined, configured: boolean): boolean => {
+  const flag = (flagValue || '').trim().toLowerCase()
+  if (flag === 'true') {
+    if (!configured) {
+      throw new Error(`'${flagName}' is true but the provider credentials are missing or invalid; set real credentials or set '${flagName}' to false`)
+    }
+    return true
+  }
+  if (flag === 'false') {
+    return false
+  }
+  if (flag !== '') {
+    throw new Error(`'${flagName}' must be 'true' or 'false'`)
+  }
+  return configured
+}
+
+/**
+ * Whether Stripe card payments are enabled (see above). A real key
+ * carries an sk_/rk_ live/test prefix; the baked placeholder does not.
+ *
+ * @type {boolean}
+ */
+export const STRIPE_ENABLED = resolveProviderEnabled(
+  'BC_STRIPE_ENABLED',
+  process.env.BC_STRIPE_ENABLED,
+  /^(sk|rk)_(live|test)_/.test(STRIPE_SECRET_KEY),
+)
+
+/**
+ * Whether PayPal payments are enabled (see above). Real client
+ * id/secret are each >= 40 chars and distinct; placeholder literals
+ * and the baked shared value are neither.
+ *
+ * @type {boolean}
+ */
+export const PAYPAL_ENABLED = resolveProviderEnabled(
+  'BC_PAYPAL_ENABLED',
+  process.env.BC_PAYPAL_ENABLED,
+  PAYPAL_CLIENT_ID.length >= 40
+    && PAYPAL_CLIENT_SECRET.length >= 40
+    && PAYPAL_CLIENT_ID !== PAYPAL_CLIENT_SECRET,
+)
+
 // R13-ROB-10 - a provider key left at its placeholder literal used to
 // boot fine and fail only at the first payment call. In production
 // that is a silent misconfiguration, so boot refuses it loudly.
 // Tests and dev boot with placeholder keys, so the guard applies in
-// production only (NODE_ENV === 'production', the same test the
-// codebase already uses for RECAPTCHA_REQUIRED). Production sets
+// production only (NODE_ENV === 'production'). Production sets
 // NODE_ENV=production (docker-compose.prod.yml, backend/.env.docker).
-// NOTE: there is deliberately no opt-out - a production boot that
-// never takes payments still needs real (non-placeholder) values
-// in these three vars, or this throw must be revisited.
+// Deploy 2026-12-14: the guard now applies only to ENABLED providers
+// (above). A disabled provider needs no credential at all; an enabled
+// one still refuses placeholder values at boot.
 if (process.env.NODE_ENV === 'production') {
-  const placeholderProviderKeys: Array<{ name: string, value: string, placeholder: string }> = [
-    { name: 'BC_STRIPE_SECRET_KEY', value: STRIPE_SECRET_KEY, placeholder: 'STRIPE_SECRET_KEY' },
-    { name: 'BC_PAYPAL_CLIENT_ID', value: PAYPAL_CLIENT_ID, placeholder: 'PAYPAL_CLIENT_ID' },
-    { name: 'BC_PAYPAL_CLIENT_SECRET', value: PAYPAL_CLIENT_SECRET, placeholder: 'PAYPAL_CLIENT_SECRET' },
+  const placeholderProviderKeys: Array<{ name: string, value: string, placeholder: string, enabled: boolean }> = [
+    { name: 'BC_STRIPE_SECRET_KEY', value: STRIPE_SECRET_KEY, placeholder: 'STRIPE_SECRET_KEY', enabled: STRIPE_ENABLED },
+    { name: 'BC_PAYPAL_CLIENT_ID', value: PAYPAL_CLIENT_ID, placeholder: 'PAYPAL_CLIENT_ID', enabled: PAYPAL_ENABLED },
+    { name: 'BC_PAYPAL_CLIENT_SECRET', value: PAYPAL_CLIENT_SECRET, placeholder: 'PAYPAL_CLIENT_SECRET', enabled: PAYPAL_ENABLED },
   ]
-  for (const { name, value, placeholder } of placeholderProviderKeys) {
-    if (value === placeholder) {
+  for (const { name, value, placeholder, enabled } of placeholderProviderKeys) {
+    if (enabled && value === placeholder) {
       throw new Error(`'${name}' is still set to its placeholder value; set a real provider key`)
     }
   }
@@ -705,12 +764,27 @@ export const ADMIN_EMAIL = __env__('BC_ADMIN_EMAIL', true)
 export const RECAPTCHA_SECRET = __env__('BC_RECAPTCHA_SECRET', false)
 
 /**
- * Require server-side reCAPTCHA verification when configured, and always in production.
+ * Whether reCAPTCHA verification is enabled (provider-disabled mode,
+ * see resolveProviderEnabled). A real secret is >= 30 chars; the
+ * placeholder literal and the baked shared value are not. When
+ * disabled, the contact-form route does not demand a token it could
+ * never verify (the frontend ships VITE_BC_RECAPTCHA_ENABLED=false
+ * until real keys land).
  *
  * @type {boolean}
  */
-export const RECAPTCHA_REQUIRED = process.env.NODE_ENV === 'production'
-  || Boolean(RECAPTCHA_SECRET && RECAPTCHA_SECRET !== 'RECAPTCHA_SECRET')
+export const RECAPTCHA_ENABLED = resolveProviderEnabled(
+  'BC_RECAPTCHA_ENABLED',
+  process.env.BC_RECAPTCHA_ENABLED,
+  RECAPTCHA_SECRET.length >= 30 && RECAPTCHA_SECRET !== 'RECAPTCHA_SECRET',
+)
+
+/**
+ * Require server-side reCAPTCHA verification exactly when enabled.
+ *
+ * @type {boolean}
+ */
+export const RECAPTCHA_REQUIRED = RECAPTCHA_ENABLED
 
 /**
 * Minimum acceptable score for Google reCAPTCHA v3 verification (0.0 to 1.0).
@@ -858,7 +932,32 @@ export const FACEBOOK_APP_SECRET = __env__('BC_FACEBOOK_APP_SECRET', false, 'FAC
  * login are only checked when they carry a real-looking value,
  * except the payment/reCAPTCHA vars production requires.
  */
-export const validateProductionSecrets = (values: Record<string, string | undefined>): string[] => {
+export interface ProductionSecretOptions {
+  stripeEnabled?: boolean
+  paypalEnabled?: boolean
+  recaptchaEnabled?: boolean
+}
+
+export const validateProductionSecrets = (
+  values: Record<string, string | undefined>,
+  options: ProductionSecretOptions = {},
+): string[] => {
+  // Deploy 2026-12-14: a disabled provider (flag false, or unset with
+  // no real credentials) is excluded from every check below - it
+  // needs no credential and its placeholder/baked value is inert
+  // because its endpoints fail closed. Defaults stay strict (all
+  // enabled) so existing callers/tests keep the R15 behaviour; the
+  // boot call passes the resolved flags. Optional integrations
+  // (Expo push, IPinfo, Facebook) are likewise excluded: they are
+  // non-fatal when unconfigured and must not brick a cash-first boot.
+  const disabledVars = new Set<string>([
+    'BC_EXPO_ACCESS_TOKEN',
+    'BC_IPINFO_API_KEY',
+    'BC_FACEBOOK_APP_SECRET',
+    ...(options.stripeEnabled === false ? ['BC_STRIPE_SECRET_KEY', 'BC_STRIPE_WEBHOOK_SECRET'] : []),
+    ...(options.paypalEnabled === false ? ['BC_PAYPAL_CLIENT_ID', 'BC_PAYPAL_CLIENT_SECRET'] : []),
+    ...(options.recaptchaEnabled === false ? ['BC_RECAPTCHA_SECRET'] : []),
+  ])
   const errors: string[] = []
   const placeholders: Record<string, string> = {
     BC_STRIPE_SECRET_KEY: 'STRIPE_SECRET_KEY',
@@ -869,7 +968,7 @@ export const validateProductionSecrets = (values: Record<string, string | undefi
     BC_COOKIE_SECRET: 'bookcars',
     BC_JWT_SECRET: 'bookcars',
   }
-  const secretVars = Object.keys(values)
+  const secretVars = Object.keys(values).filter((name) => !disabledVars.has(name))
   for (const name of secretVars) {
     const value = values[name]
     // Facebook placeholder means social login is simply not
@@ -891,6 +990,9 @@ export const validateProductionSecrets = (values: Record<string, string | undefi
     }
   }
   const check = (name: string, ok: boolean, message: string) => {
+    if (disabledVars.has(name)) {
+      return
+    }
     const value = values[name]
     if (value && value !== placeholders[name] && !ok) errors.push(message)
   }
@@ -924,6 +1026,10 @@ if (process.env.NODE_ENV === 'production') {
     BC_RECAPTCHA_SECRET: RECAPTCHA_SECRET,
     BC_IPINFO_API_KEY: IPINFO_API_KEY,
     BC_FACEBOOK_APP_SECRET: FACEBOOK_APP_SECRET,
+  }, {
+    stripeEnabled: STRIPE_ENABLED,
+    paypalEnabled: PAYPAL_ENABLED,
+    recaptchaEnabled: RECAPTCHA_ENABLED,
   })
   if (secretErrors.length > 0) {
     throw new Error(`Refusing to boot with placeholder/shared secrets: ${secretErrors.join('; ')}`)

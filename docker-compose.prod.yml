@@ -1,11 +1,11 @@
 # Gestion Auto — PRODUCTION compose (Coolify, VPS srv684658)
 # FINAL serialized stage: full stack (mongo, redis, bc-backend, bc-admin, bc-frontend).
-# R13-INF-01 (round 14): the mailpit service + the BC_SMTP_* mailpit lines are
-# removed here and the env_file line below is dropped, so Coolify env is the
-# only container-env source. Prod mail is STILL mailpit until real SMTP creds
-# land in Coolify env: the baked image .env (Dockerfile COPYs .env.docker)
-# still carries the mailpit SMTP values and dotenv falls back to them for any
-# var Coolify env does not set. OPEN: user sets real SMTP creds in Coolify env.
+# R13-INF-01 (round 14) dropped env_file so Coolify env is the only
+# container-env source. Deploy 2026-12-14 restored mailpit as an
+# INTERNAL-ONLY catcher (no ports/FQDN): without it BC_SMTP_HOST=mailpit
+# was unresolvable and every send failed. Real BC_SMTP_* creds in
+# Coolify env override the catcher defaults and close INF-01.
+# OPEN: user sets real SMTP creds in Coolify env.
 # Deployed one image at a time after the 2026-11-09 parallel-build incident - keep it that way on this host.
 # Derived from the shipped docker-compose.yml (Phase 1 plan §5 deltas):
 #  - NO host port bindings anywhere (3002/4002/8080 are taken on the VPS);
@@ -106,6 +106,27 @@ services:
       BC_JWT_SECRET: ${SERVICE_BASE64_64_JWT}
       BC_COOKIE_SECRET: ${SERVICE_BASE64_64_COOKIE}
       BC_AUTH_COOKIE_DOMAIN: ibnbatoutaweb.com
+      # Deploy 2026-12-14 — provider-disabled mode + mail catcher.
+      # Cash / wire / WhatsApp-confirm is the launch model: Stripe,
+      # PayPal and reCAPTCHA stay OFF until real credentials are set
+      # in Coolify env AND the matching flag is flipped to true
+      # (boot then refuses placeholder/short/shared credentials).
+      BC_STRIPE_ENABLED: ${BC_STRIPE_ENABLED:-false}
+      BC_PAYPAL_ENABLED: ${BC_PAYPAL_ENABLED:-false}
+      BC_RECAPTCHA_ENABLED: ${BC_RECAPTCHA_ENABLED:-false}
+      # Required at boot (R13-SEC-01); test-phase inbox until a real
+      # one is set in Coolify env. Mail lands in the internal mailpit
+      # catcher below - nothing leaves the host.
+      BC_CONTACT_EMAIL: ${BC_CONTACT_EMAIL:-info@fleetrent.local}
+      # SMTP catcher defaults (not secrets): the internal mailpit
+      # service below. Real BC_SMTP_* in Coolify env override these
+      # and close INF-01; until then reset/activation/contact mail
+      # is captured on-host only, never delivered externally.
+      BC_SMTP_HOST: ${BC_SMTP_HOST:-mailpit}
+      BC_SMTP_PORT: ${BC_SMTP_PORT:-1025}
+      BC_SMTP_USER: ${BC_SMTP_USER:-mailpit}
+      BC_SMTP_PASS: ${BC_SMTP_PASS:-mailpit}
+      BC_SMTP_FROM: ${BC_SMTP_FROM:-no-reply@fleetrent.local}
     # R13-INF-05 — 1g / 1.0 CPU.
     mem_limit: 1g
     cpus: 1.0
@@ -124,9 +145,26 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     volumes:
       - cdn:/var/www/cdn/bookcars
       - backend_logs:/bookcars/backend/logs
+
+  # Deploy 2026-12-14 — internal mail catcher, restored after the
+  # R13-INF-01 removal left BC_SMTP_HOST=mailpit unresolvable (every
+  # send failed). INTERNAL ONLY: no host ports, no SERVICE_FQDN, so
+  # Coolify/Traefik never route to it and the mailpit UI is not
+  # reachable from outside the docker network. It exists so test
+  # mail (password reset, activation, contact form) is captured
+  # on-host instead of erroring, until real SMTP creds land in
+  # Coolify env - then this service can be removed again.
+  mailpit:
+    logging: *default-logging
+    image: axllent/mailpit:latest
+    mem_limit: 128m
+    cpus: 0.25
+    restart: always
 
   bc-admin:
     logging: *default-logging

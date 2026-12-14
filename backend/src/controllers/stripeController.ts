@@ -449,6 +449,11 @@ export const createCheckoutSession = async (_req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const checkCheckoutSession = async (req: Request, res: Response) => {
+  // Provider-disabled mode (BC_STRIPE_ENABLED): fail closed.
+  if (!env.STRIPE_ENABLED) {
+    res.status(503).send('Stripe is not configured')
+    return
+  }
   let stripePaymentIntentId: string | undefined
   try {
     const stripeAPI = (await import('../payment/stripe.js')).default
@@ -750,6 +755,10 @@ export const createPaymentIntent = async (_req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const handleStripeWebhook = async (req: Request, res: Response) => {
+  if (!env.STRIPE_ENABLED) {
+    res.status(503).send('Stripe is not configured')
+    return
+  }
   // An explicitly empty BC_STRIPE_WEBHOOK_SECRET means unconfigured
   // and must fail closed; only an absent var falls back to the
   // boot-time value. (__env__ treats empty as absent, which would

@@ -1310,6 +1310,10 @@ const reuseStoredPayBalanceIntent = async (
  * @returns {unknown}
  */
 export const createPayBalanceIntent = async (req: Request, res: Response) => {
+  if (!env.STRIPE_ENABLED) {
+    res.status(503).send('Stripe is not configured')
+    return
+  }
   try {
     const { id } = req.params
     if (!mongoose.isValidObjectId(id)) {
@@ -1986,6 +1990,19 @@ export const checkout = async (req: Request, res: Response) => {
     if (!['embedded', 'paymentSheet'].includes(paymentFlow)
       || (paymentFlow === 'paymentSheet' && paymentGateway !== bookcarsTypes.PaymentGateway.Stripe)) {
       res.status(400).send('Unsupported checkout payment flow')
+      return
+    }
+    // Provider-disabled mode: a paid checkout through a disabled
+    // gateway fails closed before any booking/guest row is created.
+    // Pay-later (cash / wire / WhatsApp-confirm) is unaffected.
+    if (paymentMode !== bookcarsTypes.CheckoutPaymentMode.PayLater
+      && paymentGateway === bookcarsTypes.PaymentGateway.Stripe && !env.STRIPE_ENABLED) {
+      res.status(503).send('Stripe is not configured')
+      return
+    }
+    if (paymentMode !== bookcarsTypes.CheckoutPaymentMode.PayLater
+      && paymentGateway === bookcarsTypes.PaymentGateway.PayPal && !env.PAYPAL_ENABLED) {
+      res.status(503).send('PayPal is not configured')
       return
     }
 

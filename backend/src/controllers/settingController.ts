@@ -63,8 +63,11 @@ export const getConnections = async (req: Request, res: Response) => {
     // on the route, already in place).
     const configured = (value: string | undefined, placeholder: string) => Boolean(value) && value !== placeholder
     res.json({
-      stripe: configured(env.STRIPE_SECRET_KEY, 'STRIPE_SECRET_KEY'),
-      paypal: configured(env.PAYPAL_CLIENT_ID, 'PAYPAL_CLIENT_ID'),
+      // Provider-disabled mode: report the resolved enabled state,
+      // not mere credential presence (a baked placeholder is present
+      // but the provider is off).
+      stripe: env.STRIPE_ENABLED,
+      paypal: env.PAYPAL_ENABLED,
       smtp: Boolean(env.SMTP_HOST),
       push: configured(env.EXPO_ACCESS_TOKEN, 'EXPO_ACCESS_TOKEN'),
     } satisfies bookcarsTypes.SettingsConnections)

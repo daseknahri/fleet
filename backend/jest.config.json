@@ -26,5 +26,10 @@
   "testTimeout": 300000,
   "globalSetup": "./dist/__tests__/globalSetup.js",
   "maxWorkers": 1,
-  "setupFilesAfterEnv": ["<rootDir>/__tests__/setupTests.ts"]
+  "setupFilesAfterEnv": [
+    "<rootDir>/__tests__/setupTests.ts"
+  ],
+  "setupFiles": [
+    "<rootDir>/__tests__/providerTestEnv.ts"
+  ]
 }
