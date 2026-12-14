@@ -1,5 +1,6 @@
 import { Request, Response } from 'express'
 import { sendApiError } from '../utils/apiError'
+import { escapeCsvCell as escapeCsv } from '../utils/csv'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
@@ -2087,7 +2088,6 @@ export const collectionsSummary = async (req: Request, res: Response) => {
 // reversed payment appears with its real stored status/direction,
 // nothing is silently filtered); optional status / purpose / from /
 // to query filters narrow it.
-const escapeCsv = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 
 export const exportPaymentsCsv = async (req: Request, res: Response) => {
   try {

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
+import { escapeCsvCell as escapeCsv } from '../utils/csv'
 import * as types from ':bookcars-types'
 import * as env from '../config/env.config'
 import Booking from '../models/Booking'
@@ -266,7 +267,6 @@ const supplierFor = (req: Request) => {
   const raw = req.user?.type === types.UserType.Admin ? req.query.supplier : agencySupplierId(req)
   return typeof raw === 'string' && mongoose.isValidObjectId(raw) ? new mongoose.Types.ObjectId(raw) : null
 }
-const escapeCsv = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 const makeCsv = (rows: Array<Record<string, unknown>>) => {
   const keys = Object.keys(rows[0] || {})
   return [keys.join(','), ...rows.map((row) => keys.map((k) => escapeCsv(row[k])).join(','))].join('\r\n') + '\r\n'

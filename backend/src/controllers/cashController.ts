@@ -1,5 +1,6 @@
 import { Request, Response } from 'express'
 import { sendApiError } from '../utils/apiError'
+import { escapeCsvCell as escapeCsv } from '../utils/csv'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import CashSession from '../models/CashSession'
@@ -1315,7 +1316,6 @@ export const journal = async (req: Request, res: Response) => {
   }
 }
 
-const escapeCsv = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 
 export const journalCsv = async (req: Request, res: Response) => {
   try {
