@@ -57,7 +57,7 @@ export const updateAgencyReturnSettings = async (req: Request, res: Response) =>
         unset[field] = ''
         continue
       }
-      const num = Number(value)
+      const num = typeof value === 'number' ? value : Number.NaN
       if (!Number.isFinite(num) || num < 0) {
         res.status(400).send(`Invalid ${field}`)
         return

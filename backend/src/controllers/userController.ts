@@ -1848,6 +1848,16 @@ export const update = async (req: Request, res: Response) => {
         return
       }
       applyFiscalFields(user as unknown as Record<string, any>, fiscal)
+      // R24: same strict JSON-number rule as supplier update.
+      const numericChecks: [string, unknown][] = [['minimumRentalDays', minimumRentalDays]]
+      if (sessionUser.type === bookcarsTypes.UserType.Admin) {
+        numericChecks.push(['priceChangeRate', priceChangeRate], ['supplierCarLimit', supplierCarLimit])
+      }
+      const invalidNumeric = numericChecks.find(([, v]) => v !== undefined && v !== null && v !== '' && (typeof v !== 'number' || !Number.isFinite(v)))
+      if (invalidNumeric) {
+        res.status(400).send(`Invalid ${invalidNumeric[0]}`)
+        return
+      }
       user.minimumRentalDays = minimumRentalDays
       // R15 (auth P2-6) — platform commercial controls are
       // admin-only even on this path: a supplier editing itself

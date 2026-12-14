@@ -134,8 +134,8 @@ export const validateInspectionFields = (input: {
     }
   }
   const occurredAt = input.occurredAt ? new Date(input.occurredAt) : new Date()
-  const odometer = input.odometer === undefined || input.odometer === null ? undefined : Number(input.odometer)
-  const fuelLevel = input.fuelLevel === undefined || input.fuelLevel === null ? undefined : Number(input.fuelLevel)
+  const odometer = input.odometer === undefined || input.odometer === null ? undefined : (typeof input.odometer === 'number' ? input.odometer : Number.NaN)
+  const fuelLevel = input.fuelLevel === undefined || input.fuelLevel === null ? undefined : (typeof input.fuelLevel === 'number' ? input.fuelLevel : Number.NaN)
   const condition = String(input.condition || '').trim()
   const damageNote = String(input.damageNote || '').trim()
   const photoFiles = Array.isArray(input.photoFiles) ? input.photoFiles.map((file) => String(file).trim()) : []

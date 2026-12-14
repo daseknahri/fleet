@@ -196,7 +196,7 @@ export const create = async (req: Request, res: Response) => {
       || !mongoose.isValidObjectId(driverId)
       || !mongoose.isValidObjectId(pickupLocationId)
       || !mongoose.isValidObjectId(dropOffLocationId)
-      || (bookingInput.price !== undefined && bookingInput.price !== null && (!Number.isFinite(Number(bookingInput.price)) || Number(bookingInput.price) < 0))
+      || (bookingInput.price !== undefined && bookingInput.price !== null && (typeof bookingInput.price !== 'number' || !Number.isFinite(bookingInput.price) || bookingInput.price < 0))
       || (bookingInput.additionalDriver && !body.additionalDriver)
       || !Object.values(bookcarsTypes.BookingStatus).includes(bookingInput.status)) {
       res.status(400).send('Invalid booking or agency scope')
@@ -325,7 +325,7 @@ export const create = async (req: Request, res: Response) => {
     const serverPrice = Number((Number(serverBasePrice || 0) + createOneWayFee).toFixed(2))
     const discountAmountRaw = (body as { discountAmount?: unknown }).discountAmount
     const discountReasonRaw = (body as { discountReason?: unknown }).discountReason
-    const discountAmount = discountAmountRaw === undefined || discountAmountRaw === null ? 0 : Number(discountAmountRaw)
+    const discountAmount = discountAmountRaw === undefined || discountAmountRaw === null ? 0 : (typeof discountAmountRaw === 'number' ? discountAmountRaw : Number.NaN)
     if (!Number.isFinite(discountAmount) || discountAmount < 0 || discountAmount > serverPrice) {
       res.status(400).send('DISCOUNT_AMOUNT: A discount must be a number between 0 and the server-computed price.')
       return
@@ -2892,7 +2892,7 @@ export const update = async (req: Request, res: Response) => {
       // R15-B11 — a negative (or non-finite) price inverts the
       // receivable/overpaid math and the invoice subtotal; create
       // already refuses it, update must too.
-      if (price !== undefined && price !== null && (!Number.isFinite(Number(price)) || Number(price) < 0)) {
+      if (price !== undefined && price !== null && (typeof price !== 'number' || !Number.isFinite(price) || price < 0)) {
         res.status(400).send('Booking price cannot be negative')
         return
       }
@@ -3011,7 +3011,8 @@ export const update = async (req: Request, res: Response) => {
           ? expectedPrice - newPrice
           : priceBeforeUpdate - newPrice).toFixed(2))
         if (stepReduction > 0.005) {
-          const dAmount = Number((body as { discountAmount?: unknown }).discountAmount)
+          const dAmountRaw = (body as { discountAmount?: unknown }).discountAmount
+          const dAmount = typeof dAmountRaw === 'number' ? dAmountRaw : Number.NaN
           const dReason = (body as { discountReason?: unknown }).discountReason
           if (!Number.isFinite(dAmount) || Math.abs(dAmount - stepReduction) > 0.005
             || typeof dReason !== 'string' || dReason.trim().length < 3 || dReason.trim().length > 1000) {
@@ -3196,6 +3197,11 @@ export const update = async (req: Request, res: Response) => {
               res.status(400).send('CANCEL_PARTIAL_REFUND_REASON: A partial refund requires a reason of 3 to 1000 characters.')
               return
             }
+            const flipPartialAmount = (body as { partialRefundAmount?: unknown }).partialRefundAmount
+            if (typeof flipPartialAmount !== 'number' || !Number.isFinite(flipPartialAmount) || flipPartialAmount <= 0) {
+              res.status(400).send('CANCEL_PARTIAL_REFUND_AMOUNT: A partial refund requires an amount greater than 0.')
+              return
+            }
           }
           const flipResult = await executeStaffCancel(
             booking,
@@ -3203,7 +3209,7 @@ export const update = async (req: Request, res: Response) => {
             flipReason,
             flipDecision,
             flipDecision === 'partial'
-              ? { amount: Number((body as { partialRefundAmount?: unknown }).partialRefundAmount || 0), reason: String((body as { partialRefundReason: string }).partialRefundReason).trim() }
+              ? { amount: (body as { partialRefundAmount: number }).partialRefundAmount, reason: String((body as { partialRefundReason: string }).partialRefundReason).trim() }
               : undefined,
           )
           if (!flipResult.ok) {
