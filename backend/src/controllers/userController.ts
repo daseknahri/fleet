@@ -2757,7 +2757,20 @@ export const getUsers = async (req: Request, res: Response) => {
     const page = Number.parseInt(req.params.page, 10)
     const size = Number.parseInt(req.params.size, 10)
     const { body }: { body: bookcarsTypes.GetUsersBody } = req
-    const { types, user: userId, filters } = body
+    const { types, user: userId, filters } = body || ({} as bookcarsTypes.GetUsersBody)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      res.status(400).send('Invalid page or size')
+      return
+    }
+    if (!Array.isArray(types) || types.some((type) => typeof type !== 'string')) {
+      res.status(400).send('Invalid user types')
+      return
+    }
+    if (userId && !mongoose.Types.ObjectId.isValid(userId)) {
+      res.status(400).send('Invalid user id')
+      return
+    }
 
     const $match: mongoose.QueryFilter<env.User> = {
       $and: [

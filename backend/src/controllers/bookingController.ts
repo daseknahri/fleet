@@ -5887,7 +5887,16 @@ export const getCancelRequests = async (req: Request, res: Response) => {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
     const page = Number.parseInt(req.params.page, 10)
     const size = Number.parseInt(req.params.size, 10)
-    let suppliers = (body.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      res.status(400).send('Invalid page or size')
+      return
+    }
+    if (body?.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((supplierId) => !mongoose.Types.ObjectId.isValid(supplierId)))) {
+      res.status(400).send('Invalid suppliers')
+      return
+    }
+    let suppliers = (body?.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
 
     const sessionUserId = req.user?._id
     const sessionUser = await User.findById(sessionUserId)
@@ -6416,8 +6425,17 @@ export const getAmendRequests = async (req: Request, res: Response) => {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
     const page = Number.parseInt(req.params.page, 10)
     const size = Number.parseInt(req.params.size, 10)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      res.status(400).send('Invalid page or size')
+      return
+    }
+    if (body?.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((supplierId) => !mongoose.Types.ObjectId.isValid(supplierId)))) {
+      res.status(400).send('Invalid suppliers')
+      return
+    }
     const language = req.params.language || 'en'
-    let suppliers = (body.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
+    let suppliers = (body?.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
     const sessionUserId = req.user?._id
     const sessionUser = await User.findById(sessionUserId)
     if (!sessionUser || sessionUser.type === bookcarsTypes.UserType.User) {
@@ -7019,7 +7037,16 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
     const { body }: { body: bookcarsTypes.GetBookingsPayload } = req
     const page = Number.parseInt(req.params.page, 10)
     const size = Number.parseInt(req.params.size, 10)
-    let suppliers = (body.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      res.status(400).send('Invalid page or size')
+      return
+    }
+    if (body?.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((supplierId) => !mongoose.Types.ObjectId.isValid(supplierId)))) {
+      res.status(400).send('Invalid suppliers')
+      return
+    }
+    let suppliers = (body?.suppliers || []).map((supplierId) => new mongoose.Types.ObjectId(supplierId))
 
     const sessionUserId = req.user?._id
     const sessionUser = await User.findById(sessionUserId)

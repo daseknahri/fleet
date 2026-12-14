@@ -8,3 +8,15 @@
 /node_modules
 .eslintcache
 artifacts/recovery/*.archive.gz
+
+# Local-only stack files — required on the dev laptop, never commit
+# (env files may carry local keys; R20 dirty-file verdict).
+docker-compose.local.yml
+**/Dockerfile.local
+**/.env.docker.local
+
+# Scratch build outputs and probe markers (R20).
+**/build-*/
+backend/*.done
+/w1-*.mjs
+/w1-gate-ready.json

@@ -2389,6 +2389,11 @@ export const getCar = async (req: Request, res: Response) => {
   const { id, language } = req.params
 
   try {
+    // R20 — a malformed id is a 400, never a CastError 500.
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      res.status(400).send('Invalid car id')
+      return
+    }
     const car = await Car.findById(id)
       .populate<{ supplier: env.UserInfo }>('supplier')
       .populate<{ dateBasedPrices: env.DateBasedPrice[] }>('dateBasedPrices')
@@ -2524,6 +2529,15 @@ export const getCars = async (req: Request, res: Response) => {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
     const page = Number.parseInt(req.params.page, 10)
     const size = Number.parseInt(req.params.size, 10)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      res.status(400).send('Invalid page or size')
+      return
+    }
+    if (!body || typeof body !== 'object' || (body.suppliers !== undefined && (!Array.isArray(body.suppliers) || body.suppliers.some((id) => !mongoose.Types.ObjectId.isValid(id))))) {
+      res.status(400).send('Invalid car filters')
+      return
+    }
     const agencyId = agencySupplierId(req)
     const suppliers = req.user?.type !== bookcarsTypes.UserType.Admin && agencyId
       ? [new mongoose.Types.ObjectId(agencyId)]
@@ -2805,13 +2819,23 @@ export const getCars = async (req: Request, res: Response) => {
 export const getBookingCars = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GetBookingCarsPayload } = req
+    const page = Number.parseInt(req.params.page, 10)
+    const size = Number.parseInt(req.params.size, 10)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      res.status(400).send('Invalid page or size')
+      return
+    }
     const agencyId = agencySupplierId(req)
-    const supplier = new mongoose.Types.ObjectId(req.user?.type !== bookcarsTypes.UserType.Admin && agencyId ? agencyId : body.supplier)
+    const supplierId = req.user?.type !== bookcarsTypes.UserType.Admin && agencyId ? agencyId : body?.supplier
+    if (!supplierId || !mongoose.Types.ObjectId.isValid(supplierId) || !body?.pickupLocation || !mongoose.Types.ObjectId.isValid(body.pickupLocation)) {
+      res.status(400).send('Invalid supplier or pickup location')
+      return
+    }
+    const supplier = new mongoose.Types.ObjectId(supplierId)
     const pickupLocation = new mongoose.Types.ObjectId(body.pickupLocation)
     const keyword = escapeStringRegexp(String(req.query.s || ''))
     const options = 'i'
-    const page = Number.parseInt(req.params.page, 10)
-    const size = Number.parseInt(req.params.size, 10)
 
     const cars = await Car.aggregate(
       [
@@ -2928,6 +2952,11 @@ export const getFrontendCars = async (req: Request, res: Response) => {
     const { body }: { body: bookcarsTypes.GetCarsPayload } = req
     const page = Number.parseInt(req.params.page, 10)
     const size = Number.parseInt(req.params.size, 10)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      res.status(400).send('Invalid page or size')
+      return
+    }
     // R10-C20 / C NEW-07 — validated BEFORE the mapping below: a
     // non-array suppliers (or an invalid pickupLocation) used to throw
     // inside the mapping and come back as a bare 400 'Internal Error: '.
@@ -3605,6 +3634,11 @@ export const getTrashedCars = async (req: Request, res: Response) => {
   try {
     const page = Number.parseInt(req.params.page, 10)
     const size = Number.parseInt(req.params.size, 10)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      res.status(400).send('Invalid page or size')
+      return
+    }
     const agencyId = agencySupplierId(req)
     const suppliers = req.user?.type !== bookcarsTypes.UserType.Admin && agencyId
       ? [new mongoose.Types.ObjectId(agencyId)]

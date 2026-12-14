@@ -696,6 +696,11 @@ export const getLocation = async (req: Request, res: Response) => {
   const { id } = req.params
 
   try {
+    // R20 — a malformed id is a 400, never a CastError 500.
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      res.status(400).send('Invalid location id')
+      return
+    }
     const location = await Location
       .findById(id)
       .populate<{ country: env.CountryInfo }>({
@@ -773,6 +778,11 @@ export const getLocations = async (req: Request, res: Response) => {
   try {
     const page = Number.parseInt(req.params.page, 10)
     const size = Number.parseInt(req.params.size, 10)
+    // R20 — malformed pagination is a 400, never a Mongo 500.
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
+      res.status(400).send('Invalid page or size')
+      return
+    }
     const { language } = req.params
     const keyword = escapeStringRegexp(String(req.query.s || ''))
     const options = 'i'
