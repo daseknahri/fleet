@@ -1,0 +1,639 @@
+import type { NextFunction, Request, Response } from 'express'
+import { resolveRequestLanguage } from './apiError'
+
+// R23 — backend error i18n sweep. Inventory (2026-12-14): 625 distinct
+// literal error strings at 963 `res.status(4xx/5xx).send(...)` sites,
+// plus dynamic bodies (err.message, trashedMessage, i18n.t('ERROR')).
+// Rewriting every call site would break the clients and tests that
+// match the English bodies, so localization happens in ONE middleware:
+//   - en / unknown language: response is byte-for-byte unchanged
+//     (existing tests and English regex mapping keep working);
+//   - fr / ar / es: an error body (string, or { message }) becomes
+//     { message: <localized>, code: <stable code> }, preserving any
+//     other fields. No raw English reaches a fr/ar/es UI: exact and
+//     pattern translations cover the user-facing majority, and the
+//     long tail falls back to a localized generic per status (the
+//     CODE: prefix, when present, is kept as `code` for support).
+// Language resolution reuses R22's resolveRequestLanguage
+// (:language param, ?lang=, Accept-Language from the app language).
+
+type Lang = 'fr' | 'ar' | 'es'
+type Triple = [string, string, string] // fr, ar, es
+
+const LANG_INDEX: Record<Lang, number> = { fr: 0, ar: 1, es: 2 }
+
+const GENERIC: Record<string, Triple> = {
+  '400': ['Demande invalide. Vérifiez les informations saisies.', 'طلب غير صالح. تحقق من المعلومات المدخلة.', 'Solicitud no válida. Comprueba los datos introducidos.'],
+  '401': ['Session expirée ou non autorisée. Reconnectez-vous.', 'انتهت الجلسة أو غير مصرح بها. سجل الدخول مجددا.', 'Sesión caducada o no autorizada. Inicia sesión de nuevo.'],
+  '403': ['Action non autorisée.', 'إجراء غير مسموح به.', 'Acción no permitida.'],
+  '404': ['Introuvable.', 'غير موجود.', 'No encontrado.'],
+  '409': ['Conflit : cette action n’est plus possible dans l’état actuel. Rechargez et réessayez.', 'تعارض: لم يعد هذا الإجراء ممكنا في الحالة الحالية. أعد التحميل وحاول مجددا.', 'Conflicto: esta acción ya no es posible en el estado actual. Recarga e inténtalo de nuevo.'],
+  '410': ['Cette ressource a expiré.', 'انتهت صلاحية هذا المورد.', 'Este recurso ha caducado.'],
+  '413': ['Fichier ou demande trop volumineux.', 'الملف أو الطلب كبير جدا.', 'Archivo o solicitud demasiado grande.'],
+  '429': ['Trop de demandes. Réessayez plus tard.', 'طلبات كثيرة جدا. حاول لاحقا.', 'Demasiadas solicitudes. Inténtalo más tarde.'],
+  '5xx': ['Erreur interne. Réessayez ; si le problème persiste, contactez le support.', 'خطأ داخلي. حاول مجددا؛ وإذا استمرت المشكلة اتصل بالدعم.', 'Error interno. Inténtalo de nuevo; si persiste, contacta con soporte.'],
+}
+
+const genericFor = (status: number, lang: Lang): string => {
+  const key = status >= 500 ? '5xx' : String(status)
+  return (GENERIC[key] || GENERIC['400'])[LANG_INDEX[lang]]
+}
+
+// Noun phrases for the "Invalid X" / "X not found" / "X is required"
+// patterns. Format is "Valeur invalide : <noun>" so gender/plural of
+// the noun never breaks the sentence.
+const NOUNS: Record<string, Triple> = {
+  'actor filter': ['filtre d’acteur', 'مرشح الفاعل', 'filtro de actor'],
+  'agency filter': ['filtre d’agence', 'مرشح الوكالة', 'filtro de agencia'],
+  agent: ['agent', 'الوكيل', 'agente'],
+  'amend-request decision': ['décision de demande de modification', 'قرار طلب التعديل', 'decisión de solicitud de modificación'],
+  'approval request': ['demande d’approbation', 'طلب الموافقة', 'solicitud de aprobación'],
+  'approval subject': ['objet d’approbation', 'موضوع الموافقة', 'objeto de aprobación'],
+  'avatar destination': ['destination de l’avatar', 'وجهة الصورة', 'destino del avatar'],
+  'avatar file type': ['type de fichier avatar', 'نوع ملف الصورة', 'tipo de archivo de avatar'],
+  'avatar filename': ['nom de fichier avatar', 'اسم ملف الصورة', 'nombre de archivo de avatar'],
+  'avatar path': ['chemin de l’avatar', 'مسار الصورة', 'ruta del avatar'],
+  'bank details': ['coordonnées bancaires', 'البيانات البنكية', 'datos bancarios'],
+  'bank session link': ['lien de session bancaire', 'رابط الجلسة البنكية', 'enlace de sesión bancaria'],
+  booking: ['réservation', 'الحجز', 'reserva'],
+  'booking customer': ['client de la réservation', 'زبون الحجز', 'cliente de la reserva'],
+  'booking filter': ['filtre de réservation', 'مرشح الحجز', 'filtro de reserva'],
+  'booking id': ['identifiant de réservation', 'معرف الحجز', 'identificador de reserva'],
+  'booking ids': ['identifiants de réservation', 'معرفات الحجز', 'identificadores de reserva'],
+  'booking or agency scope': ['périmètre réservation ou agence', 'نطاق الحجز أو الوكالة', 'ámbito de reserva o agencia'],
+  'cancel-request decision': ['décision de demande d’annulation', 'قرار طلب الإلغاء', 'decisión de solicitud de cancelación'],
+  car: ['véhicule', 'السيارة', 'vehículo'],
+  'car document file type': ['type de document véhicule', 'نوع وثيقة السيارة', 'tipo de documento del vehículo'],
+  'car filter': ['filtre véhicule', 'مرشح السيارة', 'filtro de vehículo'],
+  'car image file type': ['type d’image véhicule', 'نوع صورة السيارة', 'tipo de imagen del vehículo'],
+  'cash account': ['compte caisse', 'حساب الصندوق', 'cuenta de caja'],
+  'cash account filter': ['filtre compte caisse', 'مرشح حساب الصندوق', 'filtro de cuenta de caja'],
+  'cash movement': ['mouvement de caisse', 'حركة الصندوق', 'movimiento de caja'],
+  'cash movement confirmation': ['confirmation de mouvement de caisse', 'تأكيد حركة الصندوق', 'confirmación de movimiento de caja'],
+  'cash movement direction filter': ['filtre sens du mouvement', 'مرشح اتجاه الحركة', 'filtro de dirección del movimiento'],
+  'cash movement source filter': ['filtre source du mouvement', 'مرشح مصدر الحركة', 'filtro de origen del movimiento'],
+  'cash movement status filter': ['filtre statut du mouvement', 'مرشح حالة الحركة', 'filtro de estado del movimiento'],
+  'cash session': ['session de caisse', 'جلسة الصندوق', 'sesión de caja'],
+  'cash session link': ['lien de session de caisse', 'رابط جلسة الصندوق', 'enlace de sesión de caja'],
+  'cash session status filter': ['filtre statut de session', 'مرشح حالة الجلسة', 'filtro de estado de sesión'],
+  'cash transfer': ['transfert de caisse', 'تحويل الصندوق', 'transferencia de caja'],
+  'category filter': ['filtre catégorie', 'مرشح الفئة', 'filtro de categoría'],
+  'charge decision': ['décision de frais', 'قرار الرسوم', 'decisión de cargo'],
+  'checkout payment selection': ['sélection de paiement', 'اختيار الدفع', 'selección de pago'],
+  'client document file type': ['type de document client', 'نوع وثيقة الزبون', 'tipo de documento del cliente'],
+  'client filter': ['filtre client', 'مرشح الزبون', 'filtro de cliente'],
+  'commission value': ['valeur de commission', 'قيمة العمولة', 'valor de comisión'],
+  contract: ['contrat', 'العقد', 'contrato'],
+  'contract charge': ['frais de contrat', 'رسوم العقد', 'cargo del contrato'],
+  'contract file': ['fichier contrat', 'ملف العقد', 'archivo del contrato'],
+  'contract file type': ['type de fichier contrat', 'نوع ملف العقد', 'tipo de archivo del contrato'],
+  'contract lifecycle transition': ['transition du contrat', 'انتقال العقد', 'transición del contrato'],
+  'contract or file': ['contrat ou fichier', 'العقد أو الملف', 'contrato o archivo'],
+  'counted balance': ['solde compté', 'الرصيد المحسوب', 'saldo contado'],
+  'country agency': ['agence du pays', 'وكالة البلد', 'agencia del país'],
+  'dashboard request': ['demande tableau de bord', 'طلب لوحة التحكم', 'solicitud del panel'],
+  decision: ['décision', 'القرار', 'decisión'],
+  'delivery channel': ['canal d’envoi', 'قناة الإرسال', 'canal de envío'],
+  'deposit disposition': ['disposition de la caution', 'تصرف الوديعة', 'disposición de la fianza'],
+  'deposit settlement': ['règlement de la caution', 'تسوية الوديعة', 'liquidación de la fianza'],
+  'document reference': ['référence de document', 'مرجع الوثيقة', 'referencia de documento'],
+  'document status': ['statut du document', 'حالة الوثيقة', 'estado del documento'],
+  'draft invoice void': ['annulation de brouillon de facture', 'إلغاء مسودة الفاتورة', 'anulación de borrador de factura'],
+  driver: ['conducteur', 'السائق', 'conductor'],
+  'driver information': ['informations du conducteur', 'معلومات السائق', 'información del conductor'],
+  'email notification categories': ['catégories de notification e-mail', 'فئات إشعارات البريد', 'categorías de notificación por correo'],
+  'expense date filter': ['filtre date de dépense', 'مرشح تاريخ المصروف', 'filtro de fecha de gasto'],
+  'expense payment': ['paiement de dépense', 'دفع المصروف', 'pago de gasto'],
+  'expense type filter': ['filtre type de dépense', 'مرشح نوع المصروف', 'filtro de tipo de gasto'],
+  expiryDate: ['date d’expiration', 'تاريخ الانتهاء', 'fecha de caducidad'],
+  file: ['fichier', 'الملف', 'archivo'],
+  'file extension': ['extension de fichier', 'امتداد الملف', 'extensión de archivo'],
+  filename: ['nom de fichier', 'اسم الملف', 'nombre de archivo'],
+  'gallery image reference': ['référence d’image de galerie', 'مرجع صورة المعرض', 'referencia de imagen de galería'],
+  'garage.expectedBack': ['date de retour garage', 'تاريخ عودة المرآب', 'fecha de vuelta del taller'],
+  'image destination': ['destination de l’image', 'وجهة الصورة', 'destino de la imagen'],
+  'image filename': ['nom de fichier image', 'اسم ملف الصورة', 'nombre de archivo de imagen'],
+  'image path': ['chemin de l’image', 'مسار الصورة', 'ruta de la imagen'],
+  'image type': ['type d’image', 'نوع الصورة', 'tipo de imagen'],
+  inspection: ['inspection', 'الفحص', 'inspección'],
+  invoice: ['facture', 'الفاتورة', 'factura'],
+  'invoice status filter': ['filtre statut facture', 'مرشح حالة الفاتورة', 'filtro de estado de factura'],
+  'invoice void': ['annulation de facture', 'إلغاء الفاتورة', 'anulación de factura'],
+  'issued invoice': ['facture émise', 'الفاتورة الصادرة', 'factura emitida'],
+  keyword: ['mot-clé', 'الكلمة المفتاحية', 'palabra clave'],
+  'license destination': ['destination du permis', 'وجهة الرخصة', 'destino de la licencia'],
+  'license file type': ['type de fichier permis', 'نوع ملف الرخصة', 'tipo de archivo de licencia'],
+  'license filename': ['nom de fichier permis', 'اسم ملف الرخصة', 'nombre de archivo de licencia'],
+  'license path': ['chemin du permis', 'مسار الرخصة', 'ruta de la licencia'],
+  licensePlate: ['immatriculation', 'لوحة الترقيم', 'matrícula'],
+  location: ['lieu', 'الموقع', 'ubicación'],
+  'location agency': ['agence du lieu', 'وكالة الموقع', 'agencia de la ubicación'],
+  'location image file type': ['type d’image du lieu', 'نوع صورة الموقع', 'tipo de imagen de la ubicación'],
+  'locations for supplier': ['lieux de l’agence', 'مواقع الوكالة', 'ubicaciones de la agencia'],
+  'maintenance category': ['catégorie de maintenance', 'فئة الصيانة', 'categoría de mantenimiento'],
+  'maintenance expense': ['dépense de maintenance', 'مصروف الصيانة', 'gasto de mantenimiento'],
+  'maintenance schedule': ['planning de maintenance', 'جدول الصيانة', 'programa de mantenimiento'],
+  'open bank session': ['session bancaire ouverte', 'جلسة بنكية مفتوحة', 'sesión bancaria abierta'],
+  'open cash session': ['session de caisse ouverte', 'جلسة صندوق مفتوحة', 'sesión de caja abierta'],
+  operationalStatus: ['statut opérationnel', 'الحالة التشغيلية', 'estado operativo'],
+  'or expired file capability': ['accès fichier expiré', 'صلاحية ملف منتهية', 'acceso de archivo caducado'],
+  'or expired license capability': ['accès permis expiré', 'صلاحية رخصة منتهية', 'acceso de licencia caducado'],
+  parentLocation: ['lieu parent', 'الموقع الأصلي', 'ubicación principal'],
+  parkingSpots: ['places de parking', 'أماكن الوقوف', 'plazas de aparcamiento'],
+  'parkingSpots values': ['valeurs des places de parking', 'قيم أماكن الوقوف', 'valores de plazas de aparcamiento'],
+  payment: ['paiement', 'الدفع', 'pago'],
+  'payment confirmation': ['confirmation de paiement', 'تأكيد الدفع', 'confirmación de pago'],
+  'payment date filter': ['filtre date de paiement', 'مرشح تاريخ الدفع', 'filtro de fecha de pago'],
+  'payment entry': ['écriture de paiement', 'قيد الدفع', 'apunte de pago'],
+  'payment purpose': ['objet du paiement', 'غرض الدفع', 'concepto del pago'],
+  'payment purpose filter': ['filtre objet du paiement', 'مرشح غرض الدفع', 'filtro de concepto del pago'],
+  'payment status filter': ['filtre statut du paiement', 'مرشح حالة الدفع', 'filtro de estado del pago'],
+  'payment unlink': ['déliaison du paiement', 'فصل الدفع', 'desvinculación del pago'],
+  'pickup location': ['lieu de prise en charge', 'موقع الاستلام', 'lugar de recogida'],
+  quote: ['devis', 'عرض السعر', 'presupuesto'],
+  'receipt content': ['contenu du reçu', 'محتوى الإيصال', 'contenido del recibo'],
+  'receipt content type': ['type de contenu du reçu', 'نوع محتوى الإيصال', 'tipo de contenido del recibo'],
+  'receipt file': ['fichier reçu', 'ملف الإيصال', 'archivo del recibo'],
+  'receipt file type': ['type de fichier reçu', 'نوع ملف الإيصال', 'tipo de archivo del recibo'],
+  'receivables filter': ['filtre créances', 'مرشح المستحقات', 'filtro de cuentas por cobrar'],
+  'received amount': ['montant reçu', 'المبلغ المستلم', 'importe recibido'],
+  recipient: ['destinataire', 'المستلم', 'destinatario'],
+  reference: ['référence', 'المرجع', 'referencia'],
+  reminder: ['rappel', 'التذكير', 'recordatorio'],
+  'rental dates': ['dates de location', 'تواريخ الكراء', 'fechas de alquiler'],
+  'rental payment': ['paiement de location', 'دفع الكراء', 'pago de alquiler'],
+  'rental payment reversal': ['contre-passation du paiement', 'عكس الدفع', 'reversión del pago'],
+  'report range': ['période du rapport', 'فترة التقرير', 'periodo del informe'],
+  'report request': ['demande de rapport', 'طلب التقرير', 'solicitud de informe'],
+  'service record': ['fiche d’entretien', 'سجل الخدمة', 'registro de servicio'],
+  session: ['session', 'الجلسة', 'sesión'],
+  settings: ['paramètres', 'الإعدادات', 'ajustes'],
+  'settlement idempotency key': ['clé d’idempotence du règlement', 'مفتاح تسوية الدفع', 'clave de idempotencia de liquidación'],
+  'settlement method': ['méthode de règlement', 'طريقة التسوية', 'método de liquidación'],
+  'snapshot request': ['demande d’instantané', 'طلب اللقطة', 'solicitud de instantánea'],
+  'stamp file type': ['type de fichier tampon', 'نوع ملف الختم', 'tipo de archivo del sello'],
+  supplier: ['agence', 'الوكالة', 'agencia'],
+  'supplier id': ['identifiant d’agence', 'معرف الوكالة', 'identificador de agencia'],
+  'supplier search payload': ['recherche d’agence', 'بحث الوكالة', 'búsqueda de agencia'],
+  'tax amount': ['montant de la taxe', 'مبلغ الضريبة', 'importe del impuesto'],
+  'user ids': ['identifiants utilisateur', 'معرفات المستخدم', 'identificadores de usuario'],
+  'user type': ['type d’utilisateur', 'نوع المستخدم', 'tipo de usuario'],
+  vehicle: ['véhicule', 'السيارة', 'vehículo'],
+  view: ['vue', 'العرض', 'vista'],
+  'webhook request': ['demande webhook', 'طلب webhook', 'solicitud webhook'],
+  'webhook signature': ['signature webhook', 'توقيع webhook', 'firma webhook'],
+  'work order': ['ordre de travail', 'أمر العمل', 'orden de trabajo'],
+}
+
+// Exact translations for the high-frequency / money / booking / auth
+// messages (key = English body, or the text after a CODE: prefix).
+const EXACT: Record<string, Triple> = {
+  Forbidden: ['Action non autorisée.', 'إجراء غير مسموح به.', 'Acción no permitida.'],
+  'Forbidden: Access denied': ['Accès refusé.', 'تم رفض الوصول.', 'Acceso denegado.'],
+  'Agency membership is required': ['Une appartenance à une agence est requise.', 'يلزم الانتماء إلى وكالة.', 'Se requiere pertenencia a una agencia.'],
+  'Agency filter required': ['Filtre d’agence requis.', 'مرشح الوكالة مطلوب.', 'Filtro de agencia requerido.'],
+  'Agency is required': ['Agence requise.', 'الوكالة مطلوبة.', 'Agencia requerida.'],
+  'Agency access required': ['Accès agence requis.', 'يلزم وصول الوكالة.', 'Se requiere acceso de agencia.'],
+  'Authentication required': ['Connexion requise.', 'يلزم تسجيل الدخول.', 'Inicio de sesión requerido.'],
+  Unauthorized: ['Non autorisé. Reconnectez-vous.', 'غير مصرح. سجل الدخول مجددا.', 'No autorizado. Inicia sesión de nuevo.'],
+  'Unauthorized!': ['Non autorisé. Reconnectez-vous.', 'غير مصرح. سجل الدخول مجددا.', 'No autorizado. Inicia sesión de nuevo.'],
+  'No token provided!': ['Session manquante. Reconnectez-vous.', 'الجلسة مفقودة. سجل الدخول مجددا.', 'Sesión ausente. Inicia sesión de nuevo.'],
+  'Insufficient agency permission': ['Permission agence insuffisante.', 'صلاحية الوكالة غير كافية.', 'Permiso de agencia insuficiente.'],
+  'Require Admin Role!': ['Rôle administrateur requis.', 'يلزم دور المسؤول.', 'Se requiere rol de administrador.'],
+  'Require Supplier or Admin Role!': ['Rôle agence ou administrateur requis.', 'يلزم دور الوكالة أو المسؤول.', 'Se requiere rol de agencia o administrador.'],
+  'Require agency owner role': ['Rôle propriétaire d’agence requis.', 'يلزم دور مالك الوكالة.', 'Se requiere rol de propietario de agencia.'],
+  'Require agency membership access': ['Accès membre d’agence requis.', 'يلزم وصول عضو الوكالة.', 'Se requiere acceso de miembro de agencia.'],
+  'Staff account has no active agency membership': ['Ce compte employé n’a aucune appartenance active à une agence.', 'هذا الحساب ليس له انتماء نشط لوكالة.', 'Esta cuenta de empleado no tiene pertenencia activa a una agencia.'],
+  'Staff account has ambiguous active agency memberships': ['Ce compte employé a plusieurs appartenances actives ambiguës.', 'هذا الحساب له انتماءات نشطة متعددة.', 'Esta cuenta de empleado tiene varias pertenencias activas ambiguas.'],
+  'You must change your password before signing in.': ['Vous devez changer votre mot de passe avant de vous connecter.', 'يجب تغيير كلمة المرور قبل تسجيل الدخول.', 'Debes cambiar tu contraseña antes de iniciar sesión.'],
+  'Password must be at least 6 characters long': ['Le mot de passe doit contenir au moins 6 caractères.', 'يجب أن تكون كلمة المرور 6 أحرف على الأقل.', 'La contraseña debe tener al menos 6 caracteres.'],
+  'Password is not valid': ['Mot de passe invalide.', 'كلمة المرور غير صالحة.', 'Contraseña no válida.'],
+  'Email already registered': ['E-mail déjà enregistré.', 'البريد مسجل مسبقا.', 'Correo ya registrado.'],
+  'No file provided': ['Aucun fichier fourni.', 'لم يتم تقديم ملف.', 'No se proporcionó archivo.'],
+  'Not found': ['Introuvable.', 'غير موجود.', 'No encontrado.'],
+  'Invalid request body': ['Corps de demande invalide.', 'جسم الطلب غير صالح.', 'Cuerpo de solicitud no válido.'],
+  'Request body too large': ['Demande trop volumineuse.', 'الطلب كبير جدا.', 'Solicitud demasiado grande.'],
+  'Too many requests, please try again later.': ['Trop de demandes, réessayez plus tard.', 'طلبات كثيرة جدا، حاول لاحقا.', 'Demasiadas solicitudes, inténtalo más tarde.'],
+  'Internal Error: ': ['Erreur interne.', 'خطأ داخلي.', 'Error interno.'],
+  'Internal Error': ['Erreur interne.', 'خطأ داخلي.', 'Error interno.'],
+  'Supplier Id not valid': ['Identifiant d’agence invalide.', 'معرف الوكالة غير صالح.', 'Identificador de agencia no válido.'],
+  'Car Id not valid': ['Identifiant de véhicule invalide.', 'معرف السيارة غير صالح.', 'Identificador de vehículo no válido.'],
+  'User id is not valid': ['Identifiant d’utilisateur invalide.', 'معرف المستخدم غير صالح.', 'Identificador de usuario no válido.'],
+  'User Id not valid': ['Identifiant d’utilisateur invalide.', 'معرف المستخدم غير صالح.', 'Identificador de usuario no válido.'],
+  'Language not valid': ['Langue invalide.', 'اللغة غير صالحة.', 'Idioma no válido.'],
+  'This booking is trashed and cannot be modified. Restore it first.': ['Cette réservation est dans la corbeille et ne peut pas être modifiée. Restaurez-la d’abord.', 'هذا الحجز في المهملات ولا يمكن تعديله. استعده أولا.', 'Esta reserva está en la papelera y no puede modificarse. Restáurala primero.'],
+  'This client is trashed and cannot be booked.': ['Ce client est dans la corbeille et ne peut pas réserver.', 'هذا الزبون في المهملات ولا يمكنه الحجز.', 'Este cliente está en la papelera y no puede reservar.'],
+  'This client is blocked and cannot be booked.': ['Ce client est bloqué et ne peut pas réserver.', 'هذا الزبون محظور ولا يمكنه الحجز.', 'Este cliente está bloqueado y no puede reservar.'],
+  'This car is in maintenance and cannot be booked.': ['Ce véhicule est en maintenance et ne peut pas être réservé.', 'هذه السيارة في الصيانة ولا يمكن حجزها.', 'Este vehículo está en mantenimiento y no puede reservarse.'],
+  'This car is stopped and cannot be booked.': ['Ce véhicule est arrêté et ne peut pas être réservé.', 'هذه السيارة موقوفة ولا يمكن حجزها.', 'Este vehículo está detenido y no puede reservarse.'],
+  'This car is not available for booking.': ['Ce véhicule n’est pas disponible à la réservation.', 'هذه السيارة غير متاحة للحجز.', 'Este vehículo no está disponible para reservar.'],
+  'Booking is not awaiting payment': ['La réservation n’est pas en attente de paiement.', 'الحجز ليس في انتظار الدفع.', 'La reserva no está esperando pago.'],
+  'No booking found for this reference and email': ['Aucune réservation trouvée pour cette référence et cet e-mail.', 'لم يتم العثور على حجز بهذا المرجع والبريد.', 'No se encontró reserva para esta referencia y correo.'],
+  'No outstanding balance on this booking': ['Aucun solde restant sur cette réservation.', 'لا يوجد رصيد متبق على هذا الحجز.', 'Sin saldo pendiente en esta reserva.'],
+  'The pickup date cannot be in the past.': ['La date de prise en charge ne peut pas être dans le passé.', 'لا يمكن أن يكون تاريخ الاستلام في الماضي.', 'La fecha de recogida no puede estar en el pasado.'],
+  'This email belongs to an existing account. Sign in to that account, or correct the email address.': ['Cet e-mail appartient à un compte existant. Connectez-vous à ce compte ou corrigez l’e-mail.', 'هذا البريد يخص حسابا موجودا. سجل الدخول إليه أو صحح البريد.', 'Este correo pertenece a una cuenta existente. Inicia sesión en esa cuenta o corrige el correo.'],
+  'This email belongs to an existing account, but the name or phone number does not match it. Sign in to that account, or correct the email address.': ['Cet e-mail appartient à un compte existant, mais le nom ou le téléphone ne correspond pas. Connectez-vous à ce compte ou corrigez l’e-mail.', 'هذا البريد يخص حسابا موجودا لكن الاسم أو الهاتف لا يطابقه. سجل الدخول إليه أو صحح البريد.', 'Este correo pertenece a una cuenta existente, pero el nombre o teléfono no coincide. Inicia sesión en esa cuenta o corrige el correo.'],
+  'Sign in as the driver, or provide the driver details to check out.': ['Connectez-vous en tant que conducteur ou fournissez ses coordonnées pour continuer.', 'سجل الدخول كسائق أو قدم بياناته للمتابعة.', 'Inicia sesión como conductor o proporciona sus datos para continuar.'],
+  'Driver does not meet the minimum age requirement': ['Le conducteur n’a pas l’âge minimum requis.', 'السائق لا يستوفي الحد الأدنى للعمر.', 'El conductor no cumple la edad mínima.'],
+  'Pick-up and drop-off locations must be available for this vehicle': ['Les lieux de prise en charge et de retour doivent être disponibles pour ce véhicule.', 'يجب أن تكون مواقع الاستلام والتسليم متاحة لهذه السيارة.', 'Los lugares de recogida y devolución deben estar disponibles para este vehículo.'],
+  'The selected deposit payment is not available': ['Le paiement de caution sélectionné n’est pas disponible.', 'دفع الوديعة المختار غير متاح.', 'El pago de fianza seleccionado no está disponible.'],
+  'The selected checkout amount must be greater than zero': ['Le montant sélectionné doit être supérieur à zéro.', 'يجب أن يكون المبلغ المختار أكبر من صفر.', 'El importe seleccionado debe ser mayor que cero.'],
+  'Currency conversion is temporarily unavailable; please retry checkout': ['Conversion de devise temporairement indisponible ; réessayez.', 'تحويل العملة غير متاح مؤقتا؛ حاول مجددا.', 'Conversión de moneda no disponible temporalmente; inténtalo de nuevo.'],
+  'Pay later is not available for this agency': ['Le paiement différé n’est pas disponible pour cette agence.', 'الدفع لاحقا غير متاح لهذه الوكالة.', 'El pago aplazado no está disponible para esta agencia.'],
+  'Unsupported checkout payment flow': ['Mode de paiement non pris en charge.', 'طريقة دفع غير مدعومة.', 'Flujo de pago no compatible.'],
+  'Booking hold expired; the payment can no longer be taken online': ['La réservation temporaire a expiré ; le paiement en ligne n’est plus possible.', 'انتهى الحجز المؤقت؛ لم يعد الدفع عبر الإنترنت ممكنا.', 'La reserva temporal caducó; ya no se puede pagar en línea.'],
+  'Booking expired; the payment was refunded': ['Réservation expirée ; le paiement a été remboursé.', 'انتهى الحجز؛ تم استرداد الدفع.', 'Reserva caducada; el pago fue reembolsado.'],
+  'Booking unavailable; the payment was refunded': ['Réservation indisponible ; le paiement a été remboursé.', 'الحجز غير متاح؛ تم استرداد الدفع.', 'Reserva no disponible; el pago fue reembolsado.'],
+  'Payment was already refunded; the booking was not confirmed. Support review is required.': ['Paiement déjà remboursé ; réservation non confirmée. Vérification du support requise.', 'تم استرداد الدفع مسبقا؛ لم يتم تأكيد الحجز. يلزم تدخل الدعم.', 'Pago ya reembolsado; reserva no confirmada. Se requiere revisión de soporte.'],
+  'Payment provider unavailable; support review is required': ['Prestataire de paiement indisponible ; vérification du support requise.', 'مزود الدفع غير متاح؛ يلزم تدخل الدعم.', 'Proveedor de pago no disponible; se requiere revisión de soporte.'],
+  'Unable to download document': ['Impossible de télécharger le document.', 'تعذر تنزيل الوثيقة.', 'No se pudo descargar el documento.'],
+  'Counter agents cannot confirm payment entries': ['Les agents de comptoir ne peuvent pas confirmer les paiements.', 'لا يمكن لموظفي المكتب تأكيد الدفعات.', 'Los agentes de mostrador no pueden confirmar pagos.'],
+  'Counter agents cannot record debit entries': ['Les agents de comptoir ne peuvent pas enregistrer de débits.', 'لا يمكن لموظفي المكتب تسجيل الخصومات.', 'Los agentes de mostrador no pueden registrar débitos.'],
+  'Counter agents cannot reverse credit entries': ['Les agents de comptoir ne peuvent pas contre-passer les crédits.', 'لا يمكن لموظفي المكتب عكس الدفعات.', 'Los agentes de mostrador no pueden revertir créditos.'],
+  'Counter agents cannot reject payment entries': ['Les agents de comptoir ne peuvent pas rejeter les paiements.', 'لا يمكن لموظفي المكتب رفض الدفعات.', 'Los agentes de mostrador no pueden rechazar pagos.'],
+  'Counter agents cannot edit debit entries': ['Les agents de comptoir ne peuvent pas modifier les débits.', 'لا يمكن لموظفي المكتب تعديل الخصومات.', 'Los agentes de mostrador no pueden editar débitos.'],
+  'Counter agents cannot delete debit entries': ['Les agents de comptoir ne peuvent pas supprimer les débits.', 'لا يمكن لموظفي المكتب حذف الخصومات.', 'Los agentes de mostrador no pueden eliminar débitos.'],
+  'Only a pending payment entry can be edited': ['Seul un paiement en attente peut être modifié.', 'يمكن تعديل الدفع المعلق فقط.', 'Solo puede editarse un pago pendiente.'],
+  'Only a pending payment entry can be deleted': ['Seul un paiement en attente peut être supprimé.', 'يمكن حذف الدفع المعلق فقط.', 'Solo puede eliminarse un pago pendiente.'],
+  'Only a pending payment entry can be confirmed': ['Seul un paiement en attente peut être confirmé.', 'يمكن تأكيد الدفع المعلق فقط.', 'Solo puede confirmarse un pago pendiente.'],
+  'Only a pending cash entry can be confirmed': ['Seule une écriture de caisse en attente peut être confirmée.', 'يمكن تأكيد قيد الصندوق المعلق فقط.', 'Solo puede confirmarse un apunte de caja pendiente.'],
+  'This payment is already linked to a cash session': ['Ce paiement est déjà lié à une session de caisse.', 'هذا الدفع مرتبط مسبقا بجلسة صندوق.', 'Este pago ya está vinculado a una sesión de caja.'],
+  'This payment is already linked to a bank session': ['Ce paiement est déjà lié à une session bancaire.', 'هذا الدفع مرتبط مسبقا بجلسة بنكية.', 'Este pago ya está vinculado a una sesión bancaria.'],
+  'Cash session currency does not match the payment currency': ['La devise de la session de caisse ne correspond pas au paiement.', 'عملة جلسة الصندوق لا تطابق الدفع.', 'La moneda de la sesión de caja no coincide con el pago.'],
+  'Bank session currency does not match the payment currency': ['La devise de la session bancaire ne correspond pas au paiement.', 'عملة الجلسة البنكية لا تطابق الدفع.', 'La moneda de la sesión bancaria no coincide con el pago.'],
+  'Cash payment could not be linked to the cash session': ['Le paiement en espèces n’a pas pu être lié à la session.', 'تعذر ربط الدفع النقدي بجلسة الصندوق.', 'El pago en efectivo no pudo vincularse a la sesión.'],
+  'Bank payment could not be linked to the bank session': ['Le paiement bancaire n’a pas pu être lié à la session.', 'تعذر ربط الدفع البنكي بالجلسة.', 'El pago bancario no pudo vincularse a la sesión.'],
+  'An open cash session already exists': ['Une session de caisse ouverte existe déjà.', 'توجد جلسة صندوق مفتوحة مسبقا.', 'Ya existe una sesión de caja abierta.'],
+  'Cash session is not closed': ['La session de caisse n’est pas fermée.', 'جلسة الصندوق ليست مغلقة.', 'La sesión de caja no está cerrada.'],
+  'Cash session not found': ['Session de caisse introuvable.', 'جلسة الصندوق غير موجودة.', 'Sesión de caja no encontrada.'],
+  'No cash session is open. Open a cash session first, then record the payment.': ['Aucune session de caisse ouverte. Ouvrez-en une puis enregistrez le paiement.', 'لا توجد جلسة صندوق مفتوحة. افتح جلسة ثم سجل الدفع.', 'No hay sesión de caja abierta. Abre una y luego registra el pago.'],
+  'An active invoice already exists for this contract': ['Une facture active existe déjà pour ce contrat.', 'توجد فاتورة نشطة مسبقا لهذا العقد.', 'Ya existe una factura activa para este contrato.'],
+  'Only draft invoices can be issued': ['Seules les factures brouillon peuvent être émises.', 'يمكن إصدار مسودات الفواتير فقط.', 'Solo pueden emitirse facturas en borrador.'],
+  'Invoice PDF is available only for issued invoices': ['Le PDF n’est disponible que pour les factures émises.', 'ملف PDF متاح للفواتير الصادرة فقط.', 'El PDF solo está disponible para facturas emitidas.'],
+  'Payment is already linked to this invoice': ['Le paiement est déjà lié à cette facture.', 'الدفع مرتبط مسبقا بهذه الفاتورة.', 'El pago ya está vinculado a esta factura.'],
+  'Payment is already linked to another invoice': ['Le paiement est déjà lié à une autre facture.', 'الدفع مرتبط مسبقا بفاتورة أخرى.', 'El pago ya está vinculado a otra factura.'],
+  'Payment is not linked to this invoice': ['Le paiement n’est pas lié à cette facture.', 'الدفع غير مرتبط بهذه الفاتورة.', 'El pago no está vinculado a esta factura.'],
+  'Only draft quotes can be edited': ['Seuls les devis brouillon peuvent être modifiés.', 'يمكن تعديل مسودات عروض السعر فقط.', 'Solo pueden editarse presupuestos en borrador.'],
+  'Only accepted quotes can be converted to an invoice': ['Seuls les devis acceptés peuvent devenir une facture.', 'يمكن تحويل عروض السعر المقبولة فقط إلى فاتورة.', 'Solo los presupuestos aceptados pueden convertirse en factura.'],
+  'This booking cannot be rated yet': ['Cette réservation ne peut pas encore être notée.', 'لا يمكن تقييم هذا الحجز بعد.', 'Esta reserva aún no puede valorarse.'],
+  'This booking has already been rated': ['Cette réservation a déjà été notée.', 'تم تقييم هذا الحجز مسبقا.', 'Esta reserva ya fue valorada.'],
+  'This booking cannot be rated': ['Cette réservation ne peut pas être notée.', 'لا يمكن تقييم هذا الحجز.', 'Esta reserva no puede valorarse.'],
+  'Stars must be an integer from 1 to 5': ['La note doit être un entier de 1 à 5.', 'يجب أن يكون التقييم عددا من 1 إلى 5.', 'La valoración debe ser un entero de 1 a 5.'],
+  'Reference and email are required': ['Référence et e-mail requis.', 'المرجع والبريد مطلوبان.', 'Referencia y correo requeridos.'],
+  'A reason is required for a debit entry': ['Un motif est requis pour un débit.', 'السبب مطلوب للخصم.', 'Se requiere un motivo para un débito.'],
+  'Idempotency key is already used for another payment': ['Clé d’idempotence déjà utilisée pour un autre paiement.', 'مفتاح الدفع مستخدم مسبقا لدفع آخر.', 'Clave de idempotencia ya usada para otro pago.'],
+  'An idempotency key (8-200 characters) is required for manual payments': ['Une clé d’idempotence (8 à 200 caractères) est requise pour les paiements manuels.', 'يلزم مفتاح دفع (8 إلى 200 حرف) للدفعات اليدوية.', 'Se requiere una clave de idempotencia (8 a 200 caracteres) para pagos manuales.'],
+  'WhatsApp payment is not enabled for this agency': ['Le paiement WhatsApp n’est pas activé pour cette agence.', 'دفع واتساب غير مفعل لهذه الوكالة.', 'El pago por WhatsApp no está activado para esta agencia.'],
+  'A cancelled or void booking cannot receive a WhatsApp payment declaration': ['Une réservation annulée ou nulle ne peut pas recevoir de déclaration WhatsApp.', 'لا يمكن لحجز ملغي أو باطل استقبال تصريح واتساب.', 'Una reserva cancelada o anulada no puede recibir declaración de WhatsApp.'],
+  'Only an agency Owner or Manager can confirm a reservation': ['Seul le propriétaire ou le manager peut confirmer une réservation.', 'يمكن للمالك أو المدير فقط تأكيد الحجز.', 'Solo el propietario o gerente puede confirmar una reserva.'],
+  'A cancelled or void booking cannot be confirmed': ['Une réservation annulée ou nulle ne peut pas être confirmée.', 'لا يمكن تأكيد حجز ملغي أو باطل.', 'Una reserva cancelada o anulada no puede confirmarse.'],
+  'The scheduled pickup time has not passed yet.': ['L’heure de prise en charge prévue n’est pas encore passée.', 'لم يمر وقت الاستلام المقرر بعد.', 'La hora de recogida prevista aún no ha pasado.'],
+  'Vehicle and locations must belong to the booking agency': ['Le véhicule et les lieux doivent appartenir à l’agence de la réservation.', 'يجب أن تنتمي السيارة والمواقع لوكالة الحجز.', 'El vehículo y las ubicaciones deben pertenecer a la agencia de la reserva.'],
+  'Booking price cannot be negative': ['Le prix de la réservation ne peut pas être négatif.', 'لا يمكن أن يكون سعر الحجز سالبا.', 'El precio de la reserva no puede ser negativo.'],
+  'Settlement amount must be greater than zero': ['Le montant du règlement doit être supérieur à zéro.', 'يجب أن يكون مبلغ التسوية أكبر من صفر.', 'El importe de liquidación debe ser mayor que cero.'],
+  'Approval amount exceeds the subject amount': ['Le montant d’approbation dépasse le montant concerné.', 'مبلغ الموافقة يتجاوز المبلغ المعني.', 'El importe de aprobación supera el importe del objeto.'],
+  'A pending approval already exists for this subject': ['Une approbation en attente existe déjà pour cet objet.', 'توجد موافقة معلقة مسبقا لهذا الموضوع.', 'Ya existe una aprobación pendiente para este objeto.'],
+  'The requester cannot decide their own approval request': ['Le demandeur ne peut pas décider de sa propre demande.', 'لا يمكن لمقدم الطلب البت في طلبه.', 'El solicitante no puede decidir su propia solicitud.'],
+  'The requester cannot decide their own contract charge': ['Le demandeur ne peut pas décider de ses propres frais.', 'لا يمكن لمقدم الطلب البت في رسومه.', 'El solicitante no puede decidir su propio cargo.'],
+  'This booking is already signed online.': ['Cette réservation est déjà signée en ligne.', 'تم توقيع هذا الحجز عبر الإنترنت مسبقا.', 'Esta reserva ya está firmada en línea.'],
+  'Delivery already sent': ['Envoi déjà effectué.', 'تم الإرسال مسبقا.', 'Envío ya realizado.'],
+  'Unknown channel': ['Canal inconnu.', 'قناة غير معروفة.', 'Canal desconocido.'],
+  'Delivery failed': ['Échec de l’envoi.', 'فشل الإرسال.', 'Error de envío.'],
+  'Schedule already completed': ['Planning déjà terminé.', 'الجدول مكتمل مسبقا.', 'Programa ya completado.'],
+  'A category with this name already exists': ['Une catégorie avec ce nom existe déjà.', 'توجد فئة بهذا الاسم مسبقا.', 'Ya existe una categoría con este nombre.'],
+  'An active schedule already exists for this vehicle with the same type and category': ['Un planning actif existe déjà pour ce véhicule, même type et catégorie.', 'يوجد جدول نشط مسبقا لهذه السيارة بنفس النوع والفئة.', 'Ya existe un programa activo para este vehículo con el mismo tipo y categoría.'],
+  'Booking unavailable. Payment refund requires support review.': ['Réservation indisponible. Remboursement à vérifier par le support.', 'الحجز غير متاح. يلزم تدخل الدعم للاسترداد.', 'Reserva no disponible. Reembolso pendiente de revisión de soporte.'],
+  'Booking expired. Payment refund requires support review.': ['Réservation expirée. Remboursement à vérifier par le support.', 'انتهى الحجز. يلزم تدخل الدعم للاسترداد.', 'Reserva caducada. Reembolso pendiente de revisión de soporte.'],
+  'Booking finalisation failed. Payment refund requires support review.': ['Finalisation échouée. Remboursement à vérifier par le support.', 'فشل إتمام الحجز. يلزم تدخل الدعم للاسترداد.', 'Finalización fallida. Reembolso pendiente de revisión de soporte.'],
+  'Booking payment failed. Payment refund requires support review.': ['Paiement échoué. Remboursement à vérifier par le support.', 'فشل الدفع. يلزم تدخل الدعم للاسترداد.', 'Pago fallido. Reembolso pendiente de revisión de soporte.'],
+  'Payment was partially refunded; the remaining balance refund requires support review.': ['Paiement partiellement remboursé ; le solde nécessite le support.', 'تم استرداد الدفع جزئيا؛ الباقي يحتاج الدعم.', 'Pago parcialmente reembolsado; el resto requiere soporte.'],
+  'Company name is required for company clients (companyName)': ['Nom de société requis pour les clients entreprise.', 'اسم الشركة مطلوب لزبناء الشركات.', 'Nombre de empresa requerido para clientes empresa.'],
+  'View name is required': ['Nom de vue requis.', 'اسم العرض مطلوب.', 'Nombre de vista requerido.'],
+  'Category not found for this schedule': ['Catégorie introuvable pour ce planning.', 'الفئة غير موجودة لهذا الجدول.', 'Categoría no encontrada para este programa.'],
+  'Work order not found for this expense': ['Ordre de travail introuvable pour cette dépense.', 'أمر العمل غير موجود لهذا المصروف.', 'Orden de trabajo no encontrada para este gasto.'],
+  'Category not found for this expense': ['Catégorie introuvable pour cette dépense.', 'الفئة غير موجودة لهذا المصروف.', 'Categoría no encontrada para este gasto.'],
+  'Invalid country: the country does not belong to the location agency': ['Pays invalide : il n’appartient pas à l’agence du lieu.', 'بلد غير صالح: لا ينتمي لوكالة الموقع.', 'País no válido: no pertenece a la agencia de la ubicación.'],
+  'This idempotency key was already used for a different cash movement.': ['Clé déjà utilisée pour un autre mouvement de caisse.', 'المفتاح مستخدم مسبقا لحركة صندوق أخرى.', 'Clave ya usada para otro movimiento de caja.'],
+  'Reserved cannot be assigned by staff; confirm the reservation or record a payment instead': ['Le statut Réservé ne peut pas être assigné par le personnel ; confirmez ou enregistrez un paiement.', 'لا يمكن للموظفين تعيين حالة محجوز؛ أكد الحجز أو سجل دفعا.', 'El personal no puede asignar Reservado; confirma la reserva o registra un pago.'],
+  'Payment statuses can only be changed through a verified payment workflow': ['Les statuts de paiement ne changent que via un flux de paiement vérifié.', 'حالات الدفع تتغير فقط عبر مسار دفع موثق.', 'Los estados de pago solo cambian mediante un flujo verificado.'],
+  'A partial refund requires an amount greater than 0.': ['Un remboursement partiel exige un montant supérieur à 0.', 'الاسترداد الجزئي يتطلب مبلغا أكبر من 0.', 'Un reembolso parcial requiere un importe mayor que 0.'],
+  'Invalid payment deadline: expected a future date no later than pickup': ['Échéance de paiement invalide : date future au plus tard à la prise en charge.', 'أجل الدفع غير صالح: تاريخ مستقبلي قبل الاستلام.', 'Plazo de pago no válido: fecha futura no posterior a la recogida.'],
+  'Payment deadline override limit reached for this booking': ['Limite de report d’échéance atteinte pour cette réservation.', 'تم بلوغ حد تأجيل أجل الدفع لهذا الحجز.', 'Límite de aplazamiento alcanzado para esta reserva.'],
+  'Staff accounts must be created through agency membership management': ['Les comptes employés se créent via la gestion des membres d’agence.', 'حسابات الموظفين تنشأ عبر إدارة أعضاء الوكالة.', 'Las cuentas de empleado se crean desde la gestión de miembros.'],
+  'Staff accounts must be managed through agency membership management': ['Les comptes employés se gèrent via la gestion des membres d’agence.', 'حسابات الموظفين تدار عبر إدارة أعضاء الوكالة.', 'Las cuentas de empleado se gestionan desde la gestión de miembros.'],
+  'You cannot delete your own account.': ['Vous ne pouvez pas supprimer votre propre compte.', 'لا يمكنك حذف حسابك.', 'No puedes eliminar tu propia cuenta.'],
+  'One or more users were not found.': ['Un ou plusieurs utilisateurs introuvables.', 'مستخدم أو أكثر غير موجود.', 'Uno o más usuarios no encontrados.'],
+  'One or more bookings were not found.': ['Une ou plusieurs réservations introuvables.', 'حجز أو أكثر غير موجود.', 'Una o más reservas no encontradas.'],
+  'A cancelled, void, completed, unpaid or unconfirmed booking cannot be signed online.': ['Une réservation annulée, nulle, terminée, impayée ou non confirmée ne peut pas être signée en ligne.', 'لا يمكن توقيع حجز ملغي أو باطل أو منته أو غير مدفوع أو غير مؤكد عبر الإنترنت.', 'Una reserva cancelada, anulada, completada, impagada o no confirmada no puede firmarse en línea.'],
+  'Booking has no payable checkout amount': ['Aucun montant payable pour cette réservation.', 'لا يوجد مبلغ قابل للدفع لهذا الحجز.', 'La reserva no tiene importe pagable.'],
+  'Payment currency mismatch': ['Devise de paiement différente.', 'عملة الدفع مختلفة.', 'Moneda de pago distinta.'],
+  'Payment amount mismatch': ['Montant de paiement différent.', 'مبلغ الدفع مختلف.', 'Importe de pago distinto.'],
+  'Odometer reading is required for this schedule': ['Relevé kilométrique requis pour ce planning.', 'قراءة العداد مطلوبة لهذا الجدول.', 'Lectura del odómetro requerida para este programa.'],
+}
+
+const VERBS: Record<string, Triple> = {
+  amend: ['modifier', 'تعديل', 'modificar'],
+  assign: ['assigner', 'تعيين', 'asignar'],
+  cancel: ['annuler', 'إلغاء', 'cancelar'],
+  change: ['changer', 'تغيير', 'cambiar'],
+  check: ['vérifier', 'التحقق من', 'comprobar'],
+  create: ['créer', 'إنشاء', 'crear'],
+  delete: ['supprimer', 'حذف', 'eliminar'],
+  get: ['consulter', 'عرض', 'consultar'],
+  manage: ['gérer', 'إدارة', 'gestionar'],
+  read: ['consulter', 'عرض', 'consultar'],
+  resend: ['renvoyer', 'إعادة إرسال', 'reenviar'],
+  restore: ['restaurer', 'استعادة', 'restaurar'],
+  search: ['rechercher', 'البحث', 'buscar'],
+  trash: ['mettre à la corbeille', 'نقل إلى المهملات', 'mover a la papelera'],
+  update: ['modifier', 'تعديل', 'modificar'],
+}
+
+const OBJECTS: Record<string, Triple> = {
+  'booking information': ['les informations de réservation', 'معلومات الحجز', 'la información de la reserva'],
+  bookings: ['les réservations', 'الحجوزات', 'las reservas'],
+  'some of the bookings': ['certaines réservations', 'بعض الحجوزات', 'algunas reservas'],
+  'this booking': ['cette réservation', 'هذا الحجز', 'esta reserva'],
+  'this car': ['ce véhicule', 'هذه السيارة', 'este vehículo'],
+  'this car gallery': ['la galerie de ce véhicule', 'معرض هذه السيارة', 'la galería de este vehículo'],
+  'this car image': ['l’image de ce véhicule', 'صورة هذه السيارة', 'la imagen de este vehículo'],
+  clients: ['les clients', 'الزبناء', 'los clientes'],
+  'some of the clients': ['certains clients', 'بعض الزبناء', 'algunos clientes'],
+  'this client': ['ce client', 'هذا الزبون', 'este cliente'],
+  'this country': ['ce pays', 'هذا البلد', 'este país'],
+  'this location': ['ce lieu', 'هذا الموقع', 'esta ubicación'],
+  'this location image': ['l’image de ce lieu', 'صورة هذا الموقع', 'la imagen de esta ubicación'],
+  supplier: ['l’agence', 'الوكالة', 'la agencia'],
+  'supplier information': ['les informations de l’agence', 'معلومات الوكالة', 'la información de la agencia'],
+  'this supplier': ['cette agence', 'هذه الوكالة', 'esta agencia'],
+  'this supplier contract': ['le contrat de cette agence', 'عقد هذه الوكالة', 'el contrato de esta agencia'],
+  'this supplier stamp': ['le tampon de cette agence', 'ختم هذه الوكالة', 'el sello de esta agencia'],
+  user: ['l’utilisateur', 'المستخدم', 'el usuario'],
+  'user information': ['les informations utilisateur', 'معلومات المستخدم', 'la información del usuario'],
+  'another user': ['un autre utilisateur', 'مستخدم آخر', 'otro usuario'],
+  'some of the users': ['certains utilisateurs', 'بعض المستخدمين', 'algunos usuarios'],
+  'users to another supplier': ['des utilisateurs à une autre agence', 'مستخدمين لوكالة أخرى', 'usuarios a otra agencia'],
+  'this avatar': ['cet avatar', 'هذه الصورة', 'este avatar'],
+  'this license': ['ce permis', 'هذه الرخصة', 'esta licencia'],
+  'user password': ['le mot de passe utilisateur', 'كلمة مرور المستخدم', 'la contraseña del usuario'],
+  'this password': ['ce mot de passe', 'كلمة المرور هذه', 'esta contraseña'],
+  'this password state': ['l’état de ce mot de passe', 'حالة كلمة المرور', 'el estado de esta contraseña'],
+  'these tokens': ['ces jetons', 'هذه الرموز', 'estos tokens'],
+  'this push token': ['ce jeton push', 'رمز الإشعارات هذا', 'este token push'],
+  'this link': ['ce lien', 'هذا الرابط', 'este enlace'],
+  'this user notification setting': ['ce réglage de notification', 'إعداد الإشعارات هذا', 'este ajuste de notificación'],
+  'signing links for this booking': ['les liens de signature de cette réservation', 'روابط توقيع هذا الحجز', 'los enlaces de firma de esta reserva'],
+  'booking status': ['le statut de la réservation', 'حالة الحجز', 'el estado de la reserva'],
+}
+
+const pick = (triple: Triple, lang: Lang): string => triple[LANG_INDEX[lang]]
+
+const invalidNoun = (noun: string, lang: Lang): string | undefined => {
+  const entry = NOUNS[noun] || NOUNS[noun.toLowerCase()]
+  if (!entry) {
+return undefined
+}
+  const label = pick(entry, lang)
+  if (lang === 'fr') {
+return `Valeur invalide : ${label}.`
+}
+  if (lang === 'ar') {
+return `قيمة غير صالحة: ${label}.`
+}
+  return `Valor no válido: ${label}.`
+}
+
+const notFoundNoun = (noun: string, lang: Lang): string | undefined => {
+  const entry = NOUNS[noun] || NOUNS[noun.toLowerCase()]
+  if (!entry) {
+return undefined
+}
+  const label = pick(entry, lang)
+  if (lang === 'fr') {
+return `Introuvable : ${label}.`
+}
+  if (lang === 'ar') {
+return `غير موجود: ${label}.`
+}
+  return `No encontrado: ${label}.`
+}
+
+const requiredNoun = (noun: string, lang: Lang): string | undefined => {
+  const entry = NOUNS[noun] || NOUNS[noun.toLowerCase()]
+  if (!entry) {
+return undefined
+}
+  const label = pick(entry, lang)
+  if (lang === 'fr') {
+return `Champ requis : ${label}.`
+}
+  if (lang === 'ar') {
+return `حقل مطلوب: ${label}.`
+}
+  return `Campo requerido: ${label}.`
+}
+
+// Templated messages: keep the interpolated value (plate, amount,
+// count...) — it is data, not English prose.
+const TEMPLATES: Array<[RegExp, Triple]> = [
+  [/^Another live car of this agency already uses license plate (.+)\.$/, ['Un autre véhicule actif de cette agence utilise déjà l’immatriculation $1.', 'سيارة نشطة أخرى في هذه الوكالة تستخدم لوحة الترقيم $1 مسبقا.', 'Otro vehículo activo de esta agencia ya usa la matrícula $1.']],
+  [/^Maximum (\d+) gallery images$/, ['Maximum $1 images de galerie.', 'الحد الأقصى $1 صورة في المعرض.', 'Máximo $1 imágenes de galería.']],
+  [/reason of 3 to 1000 characters/, ['Un motif de 3 à 1000 caractères est requis.', 'يلزم سبب من 3 إلى 1000 حرف.', 'Se requiere un motivo de 3 a 1000 caracteres.']],
+  [/at most 1000 characters/, ['1000 caractères maximum.', '1000 حرف كحد أقصى.', 'Máximo 1000 caracteres.']],
+  [/already exists for this agency$/, ['Cette identité client existe déjà pour cette agence.', 'هوية الزبون هذه موجودة مسبقا لهذه الوكالة.', 'Esta identidad de cliente ya existe para esta agencia.']],
+  [/is seed data and cannot be deleted\.?$/, ['Données de démonstration protégées : suppression impossible.', 'بيانات تجريبية محمية: لا يمكن الحذف.', 'Datos de demostración protegidos: no se puede eliminar.']],
+  [/is already trashed\.$/, ['Déjà dans la corbeille.', 'في المهملات مسبقا.', 'Ya está en la papelera.']],
+  [/is not trashed\./, ['N’est pas dans la corbeille. Mettez-le d’abord à la corbeille.', 'ليس في المهملات. انقله إلى المهملات أولا.', 'No está en la papelera. Muévelo primero a la papelera.']],
+  [/is already cancelled\.$/, ['Cette réservation est déjà annulée.', 'هذا الحجز ملغي مسبقا.', 'Esta reserva ya está cancelada.']],
+  [/conflicts with booking .+ for the selected dates\.$/, ['Conflit avec une autre réservation aux dates sélectionnées.', 'تعارض مع حجز آخر في التواريخ المختارة.', 'Conflicto con otra reserva en las fechas seleccionadas.']],
+  [/conflicts with scheduled maintenance/, ['Conflit avec une maintenance programmée aux dates sélectionnées.', 'تعارض مع صيانة مجدولة في التواريخ المختارة.', 'Conflicto con un mantenimiento programado en las fechas seleccionadas.']],
+  [/^Only .+ can be (edited|deleted|confirmed|issued|converted)/, ['Action impossible dans l’état actuel.', 'الإجراء غير ممكن في الحالة الحالية.', 'Acción no posible en el estado actual.']],
+  [/approval is pending$/, ['Approbation en attente.', 'الموافقة معلقة.', 'Aprobación pendiente.']],
+  [/approval was rejected$/, ['Approbation rejetée.', 'تم رفض الموافقة.', 'Aprobación rechazada.']],
+  [/needs an approval request first/, ['Une demande d’approbation est d’abord requise.', 'يلزم طلب موافقة أولا.', 'Primero se requiere una solicitud de aprobación.']],
+  [/requires support review\.?$/, ['Vérification du support requise.', 'يلزم تدخل الدعم.', 'Se requiere revisión de soporte.']],
+  [/Support review is required\.?$/, ['Vérification du support requise.', 'يلزم تدخل الدعم.', 'Se requiere revisión de soporte.']],
+  [/support review is required\.?$/, ['Vérification du support requise.', 'يلزم تدخل الدعم.', 'Se requiere revisión de soporte.']],
+  [/the payment was refunded/, ['Le paiement a été remboursé.', 'تم استرداد الدفع.', 'El pago fue reembolsado.']],
+  [/^Unable to (download|upload|delete|create|update|remove|list) /, ['Opération impossible. Réessayez.', 'تعذرت العملية. حاول مجددا.', 'Operación no posible. Inténtalo de nuevo.']],
+  [/must belong to the .+ agency$/, ['Doit appartenir à l’agence concernée.', 'يجب أن ينتمي إلى الوكالة المعنية.', 'Debe pertenecer a la agencia correspondiente.']],
+  [/^A reason is required/, ['Un motif est requis.', 'السبب مطلوب.', 'Se requiere un motivo.']],
+  [/^A reason of at least 3 characters is required$/, ['Un motif d’au moins 3 caractères est requis.', 'يلزم سبب من 3 أحرف على الأقل.', 'Se requiere un motivo de al menos 3 caracteres.']],
+]
+
+export interface LocalizedError {
+  message: string
+  code: string
+  /** true when a specific translation was found (not the generic) */
+  specific: boolean
+}
+
+const slugCode = (message: string): string => message
+  .replace(/[^A-Za-z0-9]+/g, '_')
+  .replace(/^_+|_+$/g, '')
+  .slice(0, 80)
+  .toUpperCase() || 'ERROR'
+
+export const localizeErrorMessage = (raw: string, status: number, lang: Lang): LocalizedError => {
+  const message = raw.trim()
+  let code: string | undefined
+  let text = message
+  const coded = /^([A-Z][A-Z0-9_]{2,}):\s*(.*)$/s.exec(message)
+  if (coded) {
+    code = coded[1]
+    text = coded[2].trim()
+  }
+  const done = (translated: string, specific = true): LocalizedError => ({
+    message: translated,
+    code: code || slugCode(text),
+    specific,
+  })
+
+  const exact = EXACT[text] || EXACT[message]
+  if (exact) {
+return done(pick(exact, lang))
+}
+
+  let match = /^Invalid (.+)$/.exec(text)
+  if (match) {
+    const translated = invalidNoun(match[1].replace(/\.$/, ''), lang)
+    if (translated) {
+return done(translated)
+}
+  }
+  match = /^Invalid ([A-Za-z][A-Za-z0-9_.]*)$/.exec(text)
+  if (match && !NOUNS[match[1]]) {
+    if (lang === 'fr') {
+return done(`Valeur invalide : ${match[1]}.`)
+}
+    if (lang === 'ar') {
+return done(`قيمة غير صالحة: ${match[1]}.`)
+}
+    return done(`Valor no válido: ${match[1]}.`)
+  }
+  match = /^(.+) not found$/.exec(text)
+  if (match) {
+    const translated = notFoundNoun(match[1], lang)
+    if (translated) {
+return done(translated)
+}
+  }
+  match = /^(.+) is required$/.exec(text) || /^(.+) required$/.exec(text)
+  if (match) {
+    const translated = requiredNoun(match[1], lang)
+    if (translated) {
+return done(translated)
+}
+  }
+  match = /^Forbidden: You cannot (\w+) (.+)$/.exec(text)
+  if (match) {
+    const verb = VERBS[match[1]]
+    const object = OBJECTS[match[2].replace(/\.$/, '')]
+    if (verb && object) {
+      if (lang === 'fr') {
+return done(`Action non autorisée : ${pick(verb, lang)} ${pick(object, lang)}.`)
+}
+      if (lang === 'ar') {
+return done(`إجراء غير مسموح: ${pick(verb, lang)} ${pick(object, lang)}.`)
+}
+      return done(`Acción no permitida: ${pick(verb, lang)} ${pick(object, lang)}.`)
+    }
+    return done(genericFor(403, lang))
+  }
+  if (/^Forbidden/.test(text)) {
+return done(genericFor(403, lang))
+}
+  if (/^Counter agents cannot/.test(text)) {
+return done(genericFor(403, lang))
+}
+
+  for (const [pattern, triple] of TEMPLATES) {
+    const found = pattern.exec(text)
+    if (found) {
+      return done(pick(triple, lang).replace(/\$(\d)/g, (_, i) => found[Number(i)] || ''))
+    }
+  }
+
+  // Long tail: localized generic — English never leaks, and `code`
+  // keeps the specific reason available for support/logs.
+  return done(genericFor(status, lang), false)
+}
+
+/**
+ * Express middleware: localizes /api error bodies for fr/ar/es.
+ * English (and unknown) requests pass through untouched.
+ */
+export const errorLocalization = (req: Request, res: Response, next: NextFunction) => {
+  if (!req.path.startsWith('/api')) {
+    next()
+    return
+  }
+  // Resolved lazily at send time: route params (:language) are only
+  // parsed after this middleware runs.
+  const langOrEn = () => resolveRequestLanguage(req)
+  const originalSend = res.send.bind(res)
+  const originalJson = res.json.bind(res)
+  const originalSendStatus = res.sendStatus.bind(res)
+  let transformed = false
+
+  const transform = (body: unknown, lang: Lang): unknown => {
+    if (res.statusCode < 400) {
+return body
+}
+    if (typeof body === 'string' && body.trim()) {
+      // A JSON string produced by res.json is handled in json() below.
+      const localized = localizeErrorMessage(body, res.statusCode, lang)
+      return { message: localized.message, code: localized.code }
+    }
+    if (body && typeof body === 'object' && !Array.isArray(body)
+      && typeof (body as { message?: unknown }).message === 'string') {
+      const record = body as Record<string, unknown>
+      // Already coded (R22 sendApiError localizes itself) — leave it.
+      if (typeof record.code === 'string' && record.code) {
+return body
+}
+      const localized = localizeErrorMessage(record.message as string, res.statusCode, lang)
+      return {
+        ...record,
+        message: localized.message,
+        code: localized.code,
+      }
+    }
+    return body
+  }
+
+  res.json = ((body: unknown) => {
+    const language = langOrEn()
+    if (!transformed && res.statusCode >= 400 && language !== 'en') {
+      transformed = true
+      return originalJson(transform(body, language as Lang))
+    }
+    return originalJson(body)
+  }) as Response['json']
+
+  res.send = ((body?: unknown) => {
+    const language = langOrEn()
+    if (!transformed && res.statusCode >= 400 && language !== 'en'
+      && (typeof body === 'string' || (body && typeof body === 'object'))) {
+      transformed = true
+      return originalSend(transform(body, language as Lang))
+    }
+    return originalSend(body as never)
+  }) as Response['send']
+
+  res.sendStatus = ((status: number) => {
+    const language = langOrEn()
+    if (status >= 400 && language !== 'en') {
+      const lang = language as Lang
+      transformed = true
+      res.status(status)
+      return originalJson({
+        message: genericFor(status, lang),
+        code: `HTTP_${status}`,
+      })
+    }
+    return originalSendStatus(status)
+  }) as Response['sendStatus']
+
+  next()
+}

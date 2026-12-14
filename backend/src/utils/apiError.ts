@@ -9,8 +9,8 @@ import { Request, Response } from 'express'
 // Accept-Language header (the admin/frontend axios instances send the
 // app language there). The global i18n.locale is NOT used: it is
 // mutated per email/notification and would race between requests.
-// Remaining: the rest of the backend still sends raw English strings
-// (full sweep deferred — see hardening-r22 record).
+// R23: the remaining raw-English error bodies are localized by
+// utils/errorLocalization middleware for fr/ar/es.
 
 export type ApiErrorCode =
   | 'INVALID_PAGE_OR_SIZE'

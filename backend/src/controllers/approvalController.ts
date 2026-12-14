@@ -184,7 +184,7 @@ export const create = async (req: Request, res: Response) => {
   try {
     const user = req.user; const supplierId = user?.type === bookcarsTypes.UserType.Admin ? req.body?.supplier : agencySupplierId(req)
     const subject = String(req.body?.subject || '').trim(); const subjectType = String(req.body?.subjectType || '').trim()
-    const amount = Number(req.body?.amount); const reason = String(req.body?.reason || '').trim()
+    const amount = typeof req.body?.amount === 'number' ? req.body.amount : NaN; const reason = String(req.body?.reason || '').trim()
     if (!user || !mongoose.isValidObjectId(supplierId) || !subject || !subjectType || subject.length > 200 || subjectType.length > 100 || !Number.isFinite(amount) || amount <= 0 || reason.length > 1000) {
  res.status(400).send('Invalid approval request'); return 
 }

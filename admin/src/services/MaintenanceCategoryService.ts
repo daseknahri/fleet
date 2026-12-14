@@ -18,5 +18,10 @@ export const getErrorMessage = (err: unknown): string => {
   if (axios.isAxiosError(err) && err.response?.data && typeof err.response.data === 'string') {
     return err.response.data
   }
+  // R23 — localized error bodies are { message, code } objects.
+  if (axios.isAxiosError(err) && err.response?.data && typeof err.response.data === 'object'
+    && typeof (err.response.data as { message?: unknown }).message === 'string') {
+    return (err.response.data as { message: string }).message
+  }
   return ''
 }

@@ -62,7 +62,7 @@ export const isValidCommission = (mode: unknown, value: unknown): mode is bookca
   if (!Object.values(bookcarsTypes.CommissionMode).includes(mode as bookcarsTypes.CommissionMode)) {
     return false
   }
-  const numeric = Number(value)
+  const numeric = typeof value === 'number' ? value : Number.NaN
   if (!Number.isFinite(numeric) || numeric < 0) {
     return false
   }
@@ -107,7 +107,7 @@ export const resolveBookingAgentSnapshot = async (
     return { ok: false, error: 'Agent not found for this agency' }
   }
   const mode = (input.mode !== undefined && input.mode !== null ? input.mode : agent.commissionMode) as bookcarsTypes.CommissionMode
-  const value = input.value !== undefined && input.value !== null ? Number(input.value) : agent.commissionValue
+  const value = input.value !== undefined && input.value !== null ? (typeof input.value === 'number' ? input.value : Number.NaN) : agent.commissionValue
   if (!isValidCommission(mode, value)) {
     return { ok: false, error: 'Invalid commission mode or value' }
   }

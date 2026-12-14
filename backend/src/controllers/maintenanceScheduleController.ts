@@ -260,7 +260,7 @@ export const completeService = async (req: Request, res: Response) => {
     const body = req.body as bookcarsTypes.CompleteServicePayload
     const workOrderId = typeof body.workOrderId === 'string' && mongoose.isValidObjectId(body.workOrderId) ? body.workOrderId : undefined
     const serviceDate = body.serviceDate ? new Date(body.serviceDate) : new Date()
-    const odometerKm = body.odometerKm === undefined || body.odometerKm === null ? undefined : Number(body.odometerKm)
+    const odometerKm = body.odometerKm === undefined || body.odometerKm === null ? undefined : (typeof body.odometerKm === 'number' ? body.odometerKm : NaN)
     const note = String(body.note || '').trim()
     if (Number.isNaN(serviceDate.getTime())
       || (odometerKm !== undefined && (!Number.isFinite(odometerKm) || odometerKm < 0))

@@ -124,7 +124,7 @@ export const open = async (req: Request, res: Response) => {
       : undefined
     const hasExplicitOpening = req.body?.openingBalance !== undefined && req.body?.openingBalance !== null && req.body?.openingBalance !== ''
     const openingBalance = hasExplicitOpening
-      ? normalizeLedgerAmount(Number(req.body?.openingBalance), currency())
+      ? normalizeLedgerAmount(typeof req.body?.openingBalance === 'number' ? req.body.openingBalance : NaN, currency())
       : (chained ?? 0)
     if (!Number.isFinite(openingBalance) || openingBalance < 0) {
       res.status(400).send('Invalid cash session'); return
@@ -842,7 +842,7 @@ export const close = async (req: Request, res: Response) => {
     if (!session) {
  res.status(404).send('Open cash session not found'); return 
 }
-    const counted = normalizeLedgerAmount(Number(req.body?.countedClosingBalance), session.currency)
+    const counted = normalizeLedgerAmount(typeof req.body?.countedClosingBalance === 'number' ? req.body.countedClosingBalance : NaN, session.currency)
     if (!Number.isFinite(counted) || counted < 0) {
  res.status(400).send('Invalid counted balance'); return 
 }

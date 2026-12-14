@@ -164,6 +164,19 @@ export const update = async (req: Request, res: Response) => {
         notifyAdminOnNewCar,
         blacklisted,
       } = body
+      // R24: numeric commercial fields must be JSON numbers when set
+      // (true->[1], [5]->5, '5' string casts hid caller bugs; the admin
+      // form sends number|undefined). Platform fields are only
+      // validated for admins, matching where they are applied below.
+      const numericChecks: [string, unknown][] = [['minimumRentalDays', minimumRentalDays]]
+      if (isAdmin) {
+        numericChecks.push(['priceChangeRate', priceChangeRate], ['supplierCarLimit', supplierCarLimit])
+      }
+      const invalidNumeric = numericChecks.find(([, v]) => v !== undefined && v !== null && v !== '' && (typeof v !== 'number' || !Number.isFinite(v)))
+      if (invalidNumeric) {
+        res.status(400).send(`Invalid ${invalidNumeric[0]}`)
+        return
+      }
       supplier.fullName = fullName
       supplier.phone = phone
       supplier.location = location

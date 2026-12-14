@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser'
 import i18n from './lang/i18n'
 import * as env from './config/env.config'
 import cors from './middlewares/cors'
+import { errorLocalization } from './utils/errorLocalization'
 import allowedMethods from './middlewares/allowedMethods'
 import supplierRoutes from './routes/supplierRoutes'
 import bookingRoutes from './routes/bookingRoutes'
@@ -72,6 +73,8 @@ app.use(compression({ threshold: 0 }))
 // F-10 — CORS headers must be set before the body parsers run, so a
 // malformed body rejected by the parser still carries them.
 app.use(cors())
+// R23 — localize /api error bodies for fr/ar/es (en unchanged).
+app.use(errorLocalization)
 app.use(express.urlencoded({ limit: '1mb', extended: true }))
 // F2 / W4 GAP-04: Stripe webhook signature verification needs the raw
 // request body — mount it BEFORE the global JSON parser consumes the

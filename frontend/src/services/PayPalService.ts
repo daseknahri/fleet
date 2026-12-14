@@ -67,4 +67,4 @@ export const checkOrder = (bookingId: string, orderId: string): Promise<{ status
       `/api/check-paypal-order/${bookingId}/${orderId}`,
       null
     )
-    .then((res) => ({ status: res.status, message: typeof res.data === 'string' ? res.data : undefined }))
+    .then((res) => ({ status: res.status, message: typeof res.data === 'string' ? res.data : (res.data && typeof res.data === 'object' ? (res.data as { message?: string }).message : undefined) }))
