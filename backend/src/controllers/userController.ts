@@ -66,6 +66,36 @@ const isDuplicateEmailError = (err: unknown) =>
  * fiscal identity on a customer, raw stored filenames, ...) is
  * dropped and server-set or defaulted instead.
  */
+// R26 — profile fields the User model validates (email format,
+// fullName required, phone mobile format, language alpha-2,
+// birthDate a real date) used to surface as Mongoose
+// ValidationError/CastError 500s on signup and admin create.
+// Validate up front and answer 400 naming the field. Empty phone
+// stays allowed (the model allows it); absent optional fields stay
+// absent. Returns the invalid field name, or null.
+export const invalidUserProfileField = (body: Record<string, unknown>): string | null => {
+  const email = typeof body.email === 'string' ? helper.trim(body.email, ' ').toLowerCase() : body.email
+  if (!helper.isValidEmail(email)) {
+    return 'email'
+  }
+  if (typeof body.fullName !== 'string' || body.fullName.trim().length === 0 || body.fullName.trim().length > 200) {
+    return 'fullName'
+  }
+  if (body.phone !== undefined && body.phone !== null && body.phone !== ''
+    && (typeof body.phone !== 'string' || body.phone.trim().length > 32 || !helper.isValidPhone(body.phone.trim()))) {
+    return 'phone'
+  }
+  if (body.language !== undefined && body.language !== null
+    && (typeof body.language !== 'string' || !/^[a-z]{2}$/i.test(body.language.trim()))) {
+    return 'language'
+  }
+  if (body.birthDate !== undefined && body.birthDate !== null && body.birthDate !== ''
+    && (typeof body.birthDate !== 'string' || Number.isNaN(new Date(body.birthDate).getTime()))) {
+    return 'birthDate'
+  }
+  return null
+}
+
 const pickUserFields = (body: Record<string, unknown>, fields: string[]): Record<string, unknown> => {
   const out: Record<string, unknown> = {}
   for (const field of fields) {
@@ -166,6 +196,12 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
     // avatar is a temp-file reference handled after save and is
     // never stored raw.
     const email = typeof body.email === 'string' ? helper.trim(body.email, ' ').toLowerCase() : body.email
+    // R26 — malformed profile input is a 400, never a model 500.
+    const invalidProfile = invalidUserProfileField(body as unknown as Record<string, unknown>)
+    if (invalidProfile) {
+      res.status(400).send(`Invalid ${invalidProfile}`)
+      return
+    }
     if (body.avatar && (typeof body.avatar !== 'string' || path.basename(body.avatar) !== body.avatar || body.avatar.includes('\\'))) {
       res.status(400).send('Invalid avatar filename')
       return
@@ -397,6 +433,13 @@ export const create = async (req: Request, res: Response) => {
     }
     body.type = targetType
     // end of security check
+
+    // R26 — malformed profile input is a 400, never a model 500.
+    const invalidProfile = invalidUserProfileField(body as unknown as Record<string, unknown>)
+    if (invalidProfile) {
+      res.status(400).send(`Invalid ${invalidProfile}`)
+      return
+    }
 
     // GA-PAR-01: fiscal identity + VAT fields belong to supplier records
     // only. On supplier creation they are validated (trimmed, length-capped,
@@ -1666,8 +1709,11 @@ export const resendLink = async (req: Request, res: Response) => {
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : body.email
 
   try {
+    // R26 — a malformed/non-string email is a 400 (same body as
+    // user-not-found below), never a thrown 500.
     if (!email || !helper.isValidEmail(email)) {
-      throw new Error('email is not valid')
+      res.status(400).send(getStatusMessage(env.DEFAULT_LANGUAGE, i18n.t('ACCOUNT_ACTIVATION_RESEND_ERROR')))
+      return
     }
 
     const user = await User.findOne({ email })

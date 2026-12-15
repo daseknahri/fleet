@@ -667,6 +667,17 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('Invalid supplier')
       return
     }
+    // R26 — name is model-required and image feeds path.basename:
+    // a missing/object name or a numeric image used to 500.
+    if (typeof body.name !== 'string' || body.name.trim().length === 0 || body.name.trim().length > 200) {
+      res.status(400).send('Invalid name')
+      return
+    }
+    if (body.image !== undefined && body.image !== null && typeof body.image !== 'string') {
+      res.status(400).send('Invalid image')
+      return
+    }
+
     if (!(await validateLocationsForSupplier(body.locations, supplierId))) {
       res.status(400).send('Invalid locations for supplier')
       return
@@ -761,7 +772,8 @@ export const create = async (req: Request, res: Response) => {
     }
 
     if (!body.image) {
-      throw new Error('Image not found in payload')
+      res.status(400).send('Invalid image')
+      return
     }
 
     // date based price
@@ -1023,6 +1035,13 @@ export const update = async (req: Request, res: Response) => {
         return
       }
       // end of security check
+
+      // R26 — a present-but-blank/object name used to 500 on save.
+      if (body.name !== undefined
+        && (typeof body.name !== 'string' || body.name.trim().length === 0 || body.name.trim().length > 200)) {
+        res.status(400).send('Invalid name')
+        return
+      }
 
       // GA-PAR-22: a trashed car cannot be updated — restore it first.
       if (car.deletedAt) {

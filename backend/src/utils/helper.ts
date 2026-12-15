@@ -145,7 +145,13 @@ export const isValidObjectId = (id?: string) => mongoose.isValidObjectId(id)
  * @param {string} email
  * @returns {boolean}
  */
-export const isValidEmail = (email?: string) => !!email && validator.isEmail(email)
+// R26 — validator.isEmail throws on non-strings; a JSON object/array
+// email must read as invalid, never as a 500.
+export const isValidEmail = (email?: unknown) => typeof email === 'string' && !!email && validator.isEmail(email)
+
+// R26 — mirror of the User model phone validator, type-guarded the
+// same way (validator.isMobilePhone throws on non-strings).
+export const isValidPhone = (phone?: unknown) => typeof phone === 'string' && validator.isMobilePhone(phone)
 
 /**
  * Generate user token.

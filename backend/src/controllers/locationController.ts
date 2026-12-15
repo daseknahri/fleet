@@ -228,6 +228,17 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
+    // R26 — a numeric image (path.basename throw) or a non-array
+    // parkingSpots (.entries throw) used to 500.
+    if (image !== undefined && image !== null && typeof image !== 'string') {
+      res.status(400).send('Invalid image filename')
+      return
+    }
+    if (_parkingSpots !== undefined && _parkingSpots !== null && !Array.isArray(_parkingSpots)) {
+      res.status(400).send('Invalid parkingSpots')
+      return
+    }
+
     // H-043: reject a country owned by another agency before persisting
     // anything (no LocationValue / Location / ParkingSpot is created yet).
     if (!(await validateCountryForSupplier(country, supplier))) {
@@ -431,6 +442,13 @@ export const update = async (req: Request, res: Response) => {
         parkingSpots,
         parentLocation,
       }: bookcarsTypes.UpsertLocationPayload = req.body
+
+      // R26 — missing/non-array names or parkingSpots used to throw
+      // (for..of / .entries / .filter) and 500.
+      if (!Array.isArray(names) || (parkingSpots !== undefined && parkingSpots !== null && !Array.isArray(parkingSpots))) {
+        res.status(400).send('Invalid location payload')
+        return
+      }
 
       // H-043: same country-ownership check as create, before re-pointing
       // the location at a new country.
