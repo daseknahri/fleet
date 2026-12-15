@@ -45,6 +45,7 @@ import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
 import { defaultPaymentDueBy, flagWhatsAppClaimsRefundOwed, getPendingWireRefundAmount, getPurposeRemaining, getRentDebitsSince, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
 import { clampDeposit } from '../utils/depositDefaults'
+import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
@@ -225,7 +226,7 @@ export const create = async (req: Request, res: Response) => {
       || !mongoose.isValidObjectId(driverId)
       || !mongoose.isValidObjectId(pickupLocationId)
       || !mongoose.isValidObjectId(dropOffLocationId)
-      || (bookingInput.price !== undefined && bookingInput.price !== null && (typeof bookingInput.price !== 'number' || !Number.isFinite(bookingInput.price) || bookingInput.price < 0))
+      || (bookingInput.price !== undefined && bookingInput.price !== null && (typeof bookingInput.price !== 'number' || !Number.isFinite(bookingInput.price) || bookingInput.price < 0 || exceedsMoneyCeiling(bookingInput.price)))
       || (bookingInput.additionalDriver && !body.additionalDriver)
       || hasInvalidBookingFlags(bookingInput as unknown as Record<string, unknown>)
       || !Object.values(bookcarsTypes.BookingStatus).includes(bookingInput.status)) {
@@ -353,6 +354,13 @@ export const create = async (req: Request, res: Response) => {
     const createReturnSettings = await AgencyReturnSettings.findOne({ supplier: supplierId }).select('oneWayFee').lean()
     const createOneWayFee = pickupLocationId !== dropOffLocationId ? Number(createReturnSettings?.oneWayFee || 0) : 0
     const serverPrice = Number((Number(serverBasePrice || 0) + createOneWayFee).toFixed(2))
+    // R29 — money ceiling on the server-computed total too: a car
+    // price / priceChangeRate fat-finger must not mint an absurd
+    // contract even though the caller never typed the total.
+    if (exceedsMoneyCeiling(serverPrice, env.BASE_CURRENCY)) {
+      res.status(400).send('AMOUNT_TOO_LARGE: The computed booking price exceeds the maximum amount (10000000 MAD-equivalent). Check the car price and agency price settings.')
+      return
+    }
     const discountAmountRaw = (body as { discountAmount?: unknown }).discountAmount
     const discountReasonRaw = (body as { discountReason?: unknown }).discountReason
     const discountAmount = discountAmountRaw === undefined || discountAmountRaw === null ? 0 : (typeof discountAmountRaw === 'number' ? discountAmountRaw : Number.NaN)
@@ -2318,6 +2326,11 @@ export const checkout = async (req: Request, res: Response) => {
       ? Number(returnSettings?.oneWayFee || 0)
       : 0
     const rentalTotalInBaseCurrency = Number((expectedBasePriceInBaseCurrency + oneWayFeeAmount).toFixed(2))
+    // R29 — money ceiling on the checkout total (see staff create).
+    if (exceedsMoneyCeiling(rentalTotalInBaseCurrency, env.BASE_CURRENCY)) {
+      res.status(400).send('AMOUNT_TOO_LARGE: The computed booking price exceeds the maximum amount (10000000 MAD-equivalent).')
+      return
+    }
 
     // NEW-P2-01 — clamp the deposit actually charged into the
     // [1,500–5,000] MAD cap (0 stays 0: a deposit-free car stays
@@ -2955,8 +2968,8 @@ export const update = async (req: Request, res: Response) => {
       // R15-B11 — a negative (or non-finite) price inverts the
       // receivable/overpaid math and the invoice subtotal; create
       // already refuses it, update must too.
-      if (price !== undefined && price !== null && (typeof price !== 'number' || !Number.isFinite(price) || price < 0)) {
-        res.status(400).send('Booking price cannot be negative')
+      if (price !== undefined && price !== null && (typeof price !== 'number' || !Number.isFinite(price) || price < 0 || exceedsMoneyCeiling(price, env.BASE_CURRENCY))) {
+        res.status(400).send('Booking price cannot be negative or exceed the maximum amount')
         return
       }
       // R15-B10 — flipping to Void with posted money strands it: no
@@ -5499,7 +5512,7 @@ async function guardTerminalCancel(
   const partialReason = refundDecision === 'partial' ? (partial?.reason || '') : ''
   let partialLegs: env.RentalPayment[] = []
   if (refundDecision === 'partial') {
-    if (!Number.isFinite(partialAmount) || partialAmount <= 0 || partialAmount > plan.totalRefund) {
+    if (!Number.isFinite(partialAmount) || partialAmount <= 0 || partialAmount > plan.totalRefund || exceedsMoneyCeiling(partialAmount, plan.currency)) {
       return { ok: false, status: 400, message: `CANCEL_PARTIAL_REFUND_AMOUNT: A partial refund must be greater than 0 and at most the refundable total (${plan.totalRefund} ${plan.currency}).` }
     }
     const round2 = (n: number) => Number(n.toFixed(2))

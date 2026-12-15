@@ -10,7 +10,7 @@ import HelpIcon from '@/components/HelpIcon'
 import * as helper from '@/utils/helper'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 import SignaturePad from '@/components/SignaturePad'
-import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate } from '@/utils/format'
+import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate, MAX_MONEY_AMOUNT } from '@/utils/format'
 
 interface Props {
   bookingId: string
@@ -757,7 +757,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', marginTop: 8 }}>
               <FormControl><InputLabel id={currencyLabelId}>{strings.CURRENCY}</InputLabel><Select label={strings.CURRENCY} labelId={currencyLabelId} value={chargeForm.currency} onChange={(e) => setChargeForm({ ...chargeForm, currency: e.target.value })}><MenuItem value="MAD">MAD</MenuItem><MenuItem value="EUR">EUR</MenuItem><MenuItem value="USD">USD</MenuItem></Select></FormControl>
               <FormControl><InputLabel id={typeLabelId}>{strings.TYPE}</InputLabel><Select label={strings.TYPE} labelId={typeLabelId} value={chargeForm.type} onChange={(e) => setChargeForm({ ...chargeForm, type: e.target.value as bookcarsTypes.ContractChargeType })}><MenuItem value={bookcarsTypes.ContractChargeType.Damage}>{strings.CHARGE_DAMAGE}</MenuItem><MenuItem value={bookcarsTypes.ContractChargeType.Fee}>{strings.CHARGE_FEE}</MenuItem><MenuItem value={bookcarsTypes.ContractChargeType.ExtraKm}>{strings.CHARGE_EXTRA_KM}</MenuItem><MenuItem value={bookcarsTypes.ContractChargeType.Fuel}>{strings.CHARGE_FUEL}</MenuItem><MenuItem value={bookcarsTypes.ContractChargeType.Wash}>{strings.CHARGE_WASH}</MenuItem></Select></FormControl>
-              <TextField label={strings.AMOUNT} type="number" value={chargeForm.amount} onChange={(e) => setChargeForm({ ...chargeForm, amount: e.target.value })} />
+              <TextField label={strings.AMOUNT} type="number" value={chargeForm.amount} onChange={(e) => setChargeForm({ ...chargeForm, amount: e.target.value })} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
               <TextField label={strings.REASON} value={chargeForm.reason} onChange={(e) => setChargeForm({ ...chargeForm, reason: e.target.value })} />
             </div>
             <Button sx={{ mt: 1 }} disabled={busy || !chargeForm.amount || chargeForm.reason.length < 3} onClick={createCharge}>{strings.ADD_CHARGE}</Button>
@@ -792,8 +792,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
             <Typography variant="subtitle1" component="h3">{strings.DEPOSIT_SETTLEMENT}<HelpIcon text={strings.HELP_DEPOSIT} /></Typography>
             {(depositAmount === undefined || depositAmount === null || Number(depositAmount) <= 0) && <Alert severity="warning" sx={{ mt: 1 }}>{strings.DEPOSIT_NONE_COLLECTED}</Alert>}
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', marginTop: 8 }}>
-              <TextField label={strings.DEPOSIT_HELD} type="number" value={deposit.held} onChange={(e) => setDeposit({ ...deposit, held: e.target.value })} />
-              <TextField label={strings.DEPOSIT_KEPT} type="number" value={deposit.kept} onChange={(e) => setDeposit({ ...deposit, kept: e.target.value })} />
+              <TextField label={strings.DEPOSIT_HELD} type="number" value={deposit.held} onChange={(e) => setDeposit({ ...deposit, held: e.target.value })} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
+              <TextField label={strings.DEPOSIT_KEPT} type="number" value={deposit.kept} onChange={(e) => setDeposit({ ...deposit, kept: e.target.value })} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
               <TextField label={strings.DEPOSIT_RETURNED} type="number" value={deposit.held !== '' ? Number(deposit.held) - Number(deposit.kept || 0) : ''} InputProps={{ readOnly: true }} />
               <TextField label={strings.DEPOSIT_METHOD} value={deposit.method} onChange={(e) => setDeposit({ ...deposit, method: e.target.value })} />
               <TextField label={strings.DEPOSIT_NOTE} value={deposit.note} onChange={(e) => setDeposit({ ...deposit, note: e.target.value })} />

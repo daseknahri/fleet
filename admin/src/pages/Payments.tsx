@@ -24,7 +24,7 @@ import { strings } from '@/lang/payments'
 import { strings as commonStrings } from '@/lang/common'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
-import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate } from '@/utils/format'
+import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, MAX_MONEY_AMOUNT } from '@/utils/format'
 
 import '@/assets/css/payments.css'
 
@@ -1074,7 +1074,7 @@ const Payments = () => {
           {form.direction === bookcarsTypes.RentalPaymentDirection.Debit && !editingPayment && <TextField fullWidth required label={strings.REASON} value={form.reason} onChange={setField('reason')} inputProps={{ maxLength: 1000 }} />}
           <div className="agency-payments__form-grid">
             <TextField fullWidth required type="date" label={strings.DATE_FIELD} value={form.date} onChange={setField('date')} InputLabelProps={{ shrink: true }} />
-            <TextField fullWidth required type="number" label={strings.AMOUNT} value={form.amount} onChange={setField('amount')} inputProps={{ min: 0.01, step: 0.01, max: cap ?? undefined }} />
+            <TextField fullWidth required type="number" label={strings.AMOUNT} value={form.amount} onChange={setField('amount')} inputProps={{ min: 0.01, step: 0.01, max: Math.min(cap ?? MAX_MONEY_AMOUNT, MAX_MONEY_AMOUNT) }} />
             <TextField select fullWidth required label={strings.METHOD} value={form.method} onChange={setField('method')}>
               {Object.values(bookcarsTypes.RentalPaymentMethod).map((method) => <MenuItem key={method} value={method}>{methodLabel(method)}</MenuItem>)}
             </TextField>

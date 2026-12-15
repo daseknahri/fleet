@@ -13,6 +13,7 @@ import Invoice from '../models/Invoice'
 import RentalPayment from '../models/RentalPayment'
 import CashSession from '../models/CashSession'
 import { APPROVAL_SUBJECT_TYPES, isSelfApproval } from '../utils/approvalPolicy'
+import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { refreshBookingPaymentStatus } from '../utils/ledger'
 import { notifyApprovalCreated } from '../utils/approvalProducer'
 import { createInAppNotification } from '../utils/reminderNotify'
@@ -191,7 +192,7 @@ export const create = async (req: Request, res: Response) => {
     const amount = typeof req.body?.amount === 'number' ? req.body.amount : NaN
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
     const currency = req.body?.currency
-    if (!user || !mongoose.isValidObjectId(supplierId) || !subject || !subjectType || subject.length > 200 || subjectType.length > 100 || !Number.isFinite(amount) || amount <= 0 || reason.length > 1000
+    if (!user || !mongoose.isValidObjectId(supplierId) || !subject || !subjectType || subject.length > 200 || subjectType.length > 100 || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, typeof currency === 'string' ? currency : undefined) || reason.length > 1000
       || (req.body?.reason !== undefined && typeof req.body.reason !== 'string')
       || (currency !== undefined && currency !== null && currency !== '' && (typeof currency !== 'string' || !/^[A-Za-z]{3}$/.test(currency)))) {
  res.status(400).send('Invalid approval request'); return 

@@ -34,6 +34,7 @@ import { contentMatchesExtension } from '../utils/fileContent'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import { emailCustomer } from '../utils/autoReminders'
 import { isSelfApproval } from '../utils/approvalPolicy'
+import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { trashedMessage } from '../utils/trash'
 import { contractSnapshotQrPayload, generateContractQrPng, renderContractSnapshotPdf } from '../utils/contractSnapshotPdf'
 import { contractTermsSha256 } from '../utils/contractTerms'
@@ -872,7 +873,7 @@ export const createCharge = async (req: Request, res: Response) => {
       : rawAmount
     const expectedCurrency = String(booking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
     if (!booking || !Object.values(bookcarsTypes.ContractChargeType).includes(type as bookcarsTypes.ContractChargeType)
-      || reason.length < 3 || reason.length > 1000 || !Number.isFinite(amount) || amount <= 0 || currency !== expectedCurrency || !/^[A-Z]{3}$/.test(currency)) {
+      || reason.length < 3 || reason.length > 1000 || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, currency) || currency !== expectedCurrency || !/^[A-Z]{3}$/.test(currency)) {
       res.status(400).send('Invalid contract charge'); return
     }
     const actor = req.user?._id && mongoose.isValidObjectId(req.user._id) ? new mongoose.Types.ObjectId(req.user._id) : undefined
@@ -1937,6 +1938,7 @@ export const complete = async (req: Request, res: Response) => {
       const note = ds.note === undefined || ds.note === null ? undefined : String(ds.note).trim()
       if (!Number.isFinite(heldAmount) || !Number.isFinite(keptAmount) || !Number.isFinite(returnedAmount)
         || heldAmount < 0 || keptAmount < 0 || returnedAmount < 0
+        || exceedsMoneyCeiling(heldAmount, currency) || exceedsMoneyCeiling(keptAmount, currency) || exceedsMoneyCeiling(returnedAmount, currency)
         || (method !== undefined && method.length > 100)
         || (note !== undefined && note.length > 1000)
         || toMinorUnits(keptAmount, currency) + toMinorUnits(returnedAmount, currency) !== toMinorUnits(heldAmount, currency)) {
@@ -1977,7 +1979,7 @@ export const complete = async (req: Request, res: Response) => {
       const dispositionAmount = dd.amount === undefined || dd.amount === null ? undefined : Number(dd.amount)
       if ((kind !== 'returned-outside-system' && kind !== 'waived')
         || dispositionReason.length < 3 || dispositionReason.length > 1000
-        || (dispositionAmount !== undefined && (!Number.isFinite(dispositionAmount) || dispositionAmount < 0))) {
+        || (dispositionAmount !== undefined && (!Number.isFinite(dispositionAmount) || dispositionAmount < 0 || exceedsMoneyCeiling(dispositionAmount)))) {
         res.status(400).send('Invalid deposit disposition: kind must be returned-outside-system or waived, with a reason of 3 to 1000 characters')
         return
       }

@@ -7,6 +7,7 @@ import Booking from '../models/Booking'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import {
   getAgentFigures, getAgentKpis, fifoBookingRefs, isValidCommission, roundMoney,
 } from '../utils/agentCommission'
@@ -256,8 +257,8 @@ export const settle = async (req: Request, res: Response) => {
     await logAdminResourceAccess(req, (agent.supplier as { _id?: unknown } | undefined)?._id?.toString() || agent.supplier?.toString(), 'agent:access')
     const body = (req.body || {}) as Record<string, unknown>
     const amount = typeof body.amount === 'number' ? roundMoney(body.amount) : Number.NaN
-    if (!Number.isFinite(amount) || amount <= 0) {
-      res.status(400).send('Settlement amount must be greater than zero'); return
+    if (!Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount)) {
+      res.status(400).send('Settlement amount must be greater than zero and within the maximum amount'); return
     }
     if (!Object.values(bookcarsTypes.AgentSettlementMethod).includes(body.method as bookcarsTypes.AgentSettlementMethod)) {
       res.status(400).send('Invalid settlement method'); return

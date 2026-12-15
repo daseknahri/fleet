@@ -11,6 +11,7 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { normalizeLedgerAmount } from '../utils/ledger'
+import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { postedStatusOr } from '../utils/postedStatus'
 import { parseDateRange } from '../utils/casablancaDate'
@@ -127,7 +128,7 @@ export const open = async (req: Request, res: Response) => {
     const openingBalance = hasExplicitOpening
       ? normalizeLedgerAmount(typeof req.body?.openingBalance === 'number' ? req.body.openingBalance : NaN, currency())
       : (chained ?? 0)
-    if (!Number.isFinite(openingBalance) || openingBalance < 0) {
+    if (!Number.isFinite(openingBalance) || openingBalance < 0 || exceedsMoneyCeiling(openingBalance, currency())) {
       res.status(400).send('Invalid cash session'); return
     }
     const openingDifferenceReason = String(req.body?.openingDifferenceReason || '').trim()
@@ -441,7 +442,7 @@ export const transfer = async (req: Request, res: Response) => {
     const note = String(req.body?.note || '').trim()
     if (!user || !supplierId || !mongoose.isValidObjectId(fromSessionId) || !mongoose.isValidObjectId(toSessionId)
       || fromSessionId === toSessionId || idempotencyKey.length < 8 || idempotencyKey.length > 200
-      || !Number.isFinite(amount) || amount <= 0 || Number.isNaN(date.getTime())
+      || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, currency()) || Number.isNaN(date.getTime())
       || reference.length > 160 || note.length > 1000) {
       res.status(400).send('Invalid cash transfer'); return
     }
@@ -497,7 +498,7 @@ export const createMovement = async (req: Request, res: Response) => {
       bookcarsTypes.CashMovementSource.ExpensePayment,
       bookcarsTypes.CashMovementSource.Transfer,
     ]
-    if (Number.isNaN(date.getTime()) || !Number.isFinite(amount) || amount <= 0
+    if (Number.isNaN(date.getTime()) || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, session.currency)
       || !Object.values(bookcarsTypes.CashMovementDirection).includes(direction)
       || !Object.values(bookcarsTypes.CashMovementSource).includes(source)
       || systemSources.includes(source)
@@ -844,7 +845,7 @@ export const close = async (req: Request, res: Response) => {
  res.status(404).send('Open cash session not found'); return 
 }
     const counted = normalizeLedgerAmount(typeof req.body?.countedClosingBalance === 'number' ? req.body.countedClosingBalance : NaN, session.currency)
-    if (!Number.isFinite(counted) || counted < 0) {
+    if (!Number.isFinite(counted) || counted < 0 || exceedsMoneyCeiling(counted, session.currency)) {
  res.status(400).send('Invalid counted balance'); return 
 }
     // F6 / W3 C-4 — the close runs under the per-session lock so no

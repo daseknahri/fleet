@@ -68,7 +68,7 @@ import HelpIcon from '@/components/HelpIcon'
 
 import * as UserService from '@/services/UserService'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
-import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale } from '@/utils/format'
+import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale, MAX_MONEY_AMOUNT } from '@/utils/format'
 
 import * as helper from '@/utils/helper'
 
@@ -1805,7 +1805,7 @@ return
 
             <TextField fullWidth required type="date" label={strings.DATE} value={form.date} onChange={setField('date')} InputLabelProps={{ shrink: true }} />
 
-            <TextField fullWidth required type="number" label={strings.AMOUNT} value={form.amount} onChange={setField('amount')} inputProps={{ min: 0.01, step: 0.01 }} />
+            <TextField fullWidth required type="number" label={strings.AMOUNT} value={form.amount} onChange={setField('amount')} inputProps={{ min: 0.01, step: 0.01, max: MAX_MONEY_AMOUNT }} />
 
             <TextField select fullWidth label={strings.CATEGORY} value={form.category} onChange={setField('category')}>
 
@@ -2108,7 +2108,7 @@ return
 
             <TextField fullWidth required type="date" label={strings.DATE} value={paymentForm.date} onChange={(event) => setPaymentForm((current) => ({ ...current, date: event.target.value }))} InputLabelProps={{ shrink: true }} />
 
-            <TextField fullWidth required type="number" label={strings.AMOUNT} value={paymentForm.amount} onChange={(event) => setPaymentForm((current) => ({ ...current, amount: event.target.value }))} inputProps={{ min: 0.01, step: 0.01 }} />
+            <TextField fullWidth required type="number" label={strings.AMOUNT} value={paymentForm.amount} onChange={(event) => setPaymentForm((current) => ({ ...current, amount: event.target.value }))} inputProps={{ min: 0.01, step: 0.01, max: MAX_MONEY_AMOUNT }} />
 
             <TextField select fullWidth required label={strings.PAYMENT_METHOD} value={paymentForm.method} onChange={(event) => setPaymentForm((current) => ({ ...current, method: event.target.value as bookcarsTypes.RentalPaymentMethod }))}>
 

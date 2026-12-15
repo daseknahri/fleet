@@ -33,7 +33,8 @@
     "lint": "eslint . --cache --cache-location .eslintcache",
     "seed:dev": "npm --prefix backend run seed:dev",
     "clean:dev": "npm --prefix backend run clean:dev",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "check:i18n": "node scripts/check-i18n-parity.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

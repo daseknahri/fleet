@@ -21,6 +21,7 @@ import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminCrossA
 import { contentMatchesExtension } from '../utils/fileContent'
 import * as helper from '../utils/helper'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
+import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 
 const getScope = (req: Request): Record<string, unknown> => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
@@ -102,6 +103,7 @@ const normalizePayload = (payload: bookcarsTypes.UpsertMaintenanceExpensePayload
     || !Object.values(bookcarsTypes.MaintenanceExpenseType).includes(payload.type)
     || !Number.isFinite(amount)
     || amount <= 0
+    || exceedsMoneyCeiling(amount, env.BASE_CURRENCY)
     || (paidAmount !== undefined && paidAmount !== null && (!Number.isFinite(paidAmount) || paidAmount < 0 || paidAmount > amount))
     || (mileage !== undefined && (!Number.isFinite(mileage) || mileage < 0))
     || vendor.length > 160
@@ -584,7 +586,7 @@ export const recordPayment = async (req: Request, res: Response) => {
     // record — a flaky retry must not double-pay an expense.
     const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : ''
     if (Number.isNaN(date.getTime())
-      || !Number.isFinite(amount) || amount <= 0
+      || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, env.BASE_CURRENCY)
       || !Object.values(bookcarsTypes.RentalPaymentMethod).includes(method)
       || reference.length > 160 || note.length > 1000
       || (idempotencyKey !== '' && (idempotencyKey.length < 8 || idempotencyKey.length > 200))) {

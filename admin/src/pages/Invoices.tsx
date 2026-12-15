@@ -21,7 +21,7 @@ import * as ApprovalService from '@/services/ApprovalService'
 import * as SupplierService from '@/services/SupplierService'
 import * as UserService from '@/services/UserService'
 import { useSearchParams } from 'react-router-dom'
-import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale, AGENCY_TIME_ZONE } from '@/utils/format'
+import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale, AGENCY_TIME_ZONE, MAX_MONEY_AMOUNT } from '@/utils/format'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import * as helper from '@/utils/helper'
 import { strings } from '@/lang/invoices'
@@ -823,10 +823,10 @@ const Invoices = () => {
                 </Select>
               </FormControl>
               <TextField fullWidth size="small" type="number" label={strings.Q_DAYS} value={qDays} onChange={(e) => setQDays(e.target.value)} />
-              <TextField fullWidth size="small" type="number" label={strings.Q_DAILY_RATE} value={qDailyRate} onChange={(e) => setQDailyRate(e.target.value)} />
+              <TextField fullWidth size="small" type="number" label={strings.Q_DAILY_RATE} value={qDailyRate} onChange={(e) => setQDailyRate(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
               <Typography variant="body2">{strings.Q_DAYS_RATE_HINT}</Typography>
-              <TextField fullWidth size="small" type="number" label={strings.Q_SUBTOTAL_FIELD} value={qSubtotal} onChange={(e) => setQSubtotal(e.target.value)} />
-              <TextField fullWidth size="small" type="number" label={strings.Q_TAX_FIELD} value={qTaxAmount} onChange={(e) => setQTaxAmount(e.target.value)} />
+              <TextField fullWidth size="small" type="number" label={strings.Q_SUBTOTAL_FIELD} value={qSubtotal} onChange={(e) => setQSubtotal(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
+              <TextField fullWidth size="small" type="number" label={strings.Q_TAX_FIELD} value={qTaxAmount} onChange={(e) => setQTaxAmount(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setQuoteDialogOpen(false)}>{strings.CANCEL}</Button>

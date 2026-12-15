@@ -5,7 +5,7 @@ import * as RentalPaymentService from '@/services/RentalPaymentService'
 import * as UserService from '@/services/UserService'
 import { strings } from '@/lang/payments'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
-import { formatAmount as formatSharedAmount } from '@/utils/format'
+import { formatAmount as formatSharedAmount, MAX_MONEY_AMOUNT } from '@/utils/format'
 
 interface Props {
   open: boolean
@@ -119,7 +119,7 @@ const RecordPaymentDialog = ({ open, bookingId, bookingReference, initialAmount,
         {remaining !== null && (
           <Typography variant="body2">{feedbackStrings.REMAINING.replace('{amount}', formatAmount(remaining))}</Typography>
         )}
-        <TextField autoFocus type="number" label={strings.AMOUNT} value={amount} onChange={(e) => setAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
+        <TextField autoFocus type="number" label={strings.AMOUNT} value={amount} onChange={(e) => setAmount(e.target.value)} inputProps={{ min: 0, step: 0.01, max: MAX_MONEY_AMOUNT }} />
         <TextField select label={strings.METHOD} value={method} onChange={(e) => setMethod(e.target.value as bookcarsTypes.RentalPaymentMethod)} SelectProps={{ native: true }}>
           <option value={bookcarsTypes.RentalPaymentMethod.Cash}>{strings.CASH}</option>
           <option value={bookcarsTypes.RentalPaymentMethod.BankTransfer}>{strings.BANK}</option>

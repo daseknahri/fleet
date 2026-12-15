@@ -17,6 +17,7 @@ import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { approvalRequiredFor, consumeApproval, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
 import { getContractReceivable } from '../utils/contractReceivable'
+import { exceedsMoneyCeiling, MAX_MONEY_AMOUNT_MAD } from '../utils/moneyCeiling'
 
 /**
  * GA-PAR-05 — Quotes (devis) controller (Option B: separate Quote model).
@@ -116,6 +117,11 @@ const computeTotals = async (
   if (!Number.isFinite(subtotal) || subtotal < 0) {
     return { error: 'Invalid subtotal' }
   }
+  // R29 — money ceiling: a 1e15 subtotal was accepted and would have
+  // converted into a 1e15 invoice. Same bound on the computed total.
+  if (exceedsMoneyCeiling(subtotal, currency)) {
+    return { error: `Quote subtotal exceeds the maximum amount (${MAX_MONEY_AMOUNT_MAD} MAD-equivalent)` }
+  }
 
   // PAR-01 rule, same as invoice create: an explicit taxAmount override is
   // respected verbatim (taxRate null); otherwise agency VAT computes it.
@@ -141,6 +147,9 @@ const computeTotals = async (
     return { error: 'Invalid tax amount' }
   }
   const total = (toMinorUnits(subtotal, currency) + toMinorUnits(taxAmount, currency)) / (10 ** exponent)
+  if (exceedsMoneyCeiling(total, currency)) {
+    return { error: `Quote total exceeds the maximum amount (${MAX_MONEY_AMOUNT_MAD} MAD-equivalent)` }
+  }
   return { currency, subtotal, taxAmount, taxRate, total }
 }
 

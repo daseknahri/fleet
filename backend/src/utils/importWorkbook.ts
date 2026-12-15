@@ -25,6 +25,7 @@ import * as bookingController from '../controllers/bookingController'
 import * as userController from '../controllers/userController'
 import * as maintenanceExpenseController from '../controllers/maintenanceExpenseController'
 import MaintenanceExpense from '../models/MaintenanceExpense'
+import { exceedsMoneyCeiling } from './moneyCeiling'
 
 /**
  * GA-PAR-15 — Excel (.xlsx) imports for cars, clients and bookings
@@ -1292,8 +1293,8 @@ const validateExpenses = async (
     const amount = asNumber(v.amount)
     if (v.amount === undefined) {
       rowErrors.push({ row: row.row, field: 'amount', message: 'Missing required field: amount' })
-    } else if (amount === undefined || Number.isNaN(amount) || amount <= 0) {
-      rowErrors.push({ row: row.row, field: 'amount', message: `Invalid amount: "${asText(v.amount)}" (must be > 0)` })
+    } else if (amount === undefined || Number.isNaN(amount) || amount <= 0 || exceedsMoneyCeiling(amount, env.BASE_CURRENCY)) {
+      rowErrors.push({ row: row.row, field: 'amount', message: `Invalid amount: "${asText(v.amount)}" (must be > 0 and within the maximum amount)` })
     }
 
     let paidAmount: number | null = null

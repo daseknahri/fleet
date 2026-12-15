@@ -21,6 +21,7 @@ import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatu
 import { deriveFleetStatus, emptyFleetStatusCounts, fleetStatusForList, isFleetStatus } from '../utils/fleetStatus'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { defaultDeposit } from '../utils/depositDefaults'
+import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import DateBasedPrice from '../models/DateBasedPrice'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import User from '../models/User'
@@ -112,7 +113,7 @@ export const invalidFinancingOrDocumentField = (payload: {
       return `financing.${field}`
     }
     const amount = Number(value)
-    if (!Number.isFinite(amount) || amount < 0) {
+    if (!Number.isFinite(amount) || amount < 0 || (field !== 'durationMonths' && exceedsMoneyCeiling(amount, env.BASE_CURRENCY))) {
       return `financing.${field}`
     }
     if (field === 'durationMonths' && !Number.isInteger(amount)) {
@@ -501,7 +502,7 @@ export const invalidPriceField = (payload: Record<string, unknown>): string | nu
     if (price === null) {
       continue
     }
-    if (!Number.isFinite(price) || price < 0) {
+    if (!Number.isFinite(price) || price < 0 || exceedsMoneyCeiling(price, env.BASE_CURRENCY)) {
       return field
     }
   }

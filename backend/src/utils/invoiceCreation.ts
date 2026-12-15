@@ -6,6 +6,7 @@ import User from '../models/User'
 import Invoice from '../models/Invoice'
 import { DEFAULT_VAT_RATE } from './fiscal'
 import { currencyExponent, toMinorUnits } from './paymentAmount'
+import { exceedsMoneyCeiling } from './moneyCeiling'
 import * as logger from './logger'
 
 /**
@@ -184,6 +185,11 @@ export const createInvoiceForBooking = async (
   }
   if (!Number.isFinite(taxAmount) || taxAmount < 0 || !Number.isFinite(subtotal) || subtotal < 0) {
     throw new InvoiceCreationError('INVALID_TAX', 'Invalid tax amount')
+  }
+  // R29 — money ceiling on the one invoice-creation path (manual
+  // create, auto-draft and quote conversion all funnel through here).
+  if (exceedsMoneyCeiling(subtotal, currency) || exceedsMoneyCeiling(subtotal + taxAmount, currency)) {
+    throw new InvoiceCreationError('AMOUNT_TOO_LARGE', 'Invoice amount exceeds the maximum amount (10000000 MAD-equivalent)')
   }
 
   try {

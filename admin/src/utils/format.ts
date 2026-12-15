@@ -11,6 +11,13 @@ import * as UserService from '@/services/UserService'
 
 export const AGENCY_TIME_ZONE = 'Africa/Casablanca'
 
+// R29 — client mirror of the server money ceiling
+// (backend/src/utils/moneyCeiling.ts): a single amount above
+// 10,000,000 MAD-equivalent is refused by the API with 400; money
+// inputs carry it as their max so a fat-fingered amount is caught
+// before submit. The server stays authoritative.
+export const MAX_MONEY_AMOUNT = 10_000_000
+
 export const uiLocale = () => {
   const language = UserService.getLanguage()
   return language === 'ar' ? 'ar-MA' : language === 'fr' ? 'fr-MA' : language === 'es' ? 'es-ES' : 'en-GB'

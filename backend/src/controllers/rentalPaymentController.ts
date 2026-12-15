@@ -20,6 +20,7 @@ import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
 import { APPROVAL_CURRENCY, approvalRequiredFor, findLatestApproval, produceApprovalRequest, toMad } from '../utils/approvalProducer'
 import { DEFAULT_PAGE_SIZE, parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
+import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { resolveVatRatePercent, vatAmountMinor } from '../utils/fiscal'
 import { METRIC_DICTIONARY_VERSION } from './reportController'
 import * as logger from '../utils/logger'
@@ -160,7 +161,7 @@ export const create = async (req: Request, res: Response) => {
       return
     }
     if (!user || !mongoose.isValidObjectId(payload?.booking) || Number.isNaN(date.getTime())
-      || !Number.isFinite(amount) || amount <= 0
+      || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, payload.currency)
       || !Object.values(bookcarsTypes.RentalPaymentMethod).includes(payload.method)
       || (payload.purpose !== undefined && !Object.values(bookcarsTypes.RentalPaymentPurpose).includes(payload.purpose))
       || (payload.direction !== undefined && !Object.values(bookcarsTypes.RentalPaymentDirection).includes(payload.direction))
@@ -452,7 +453,7 @@ export const confirm = async (req: Request, res: Response) => {
     // R16 P2-6 — optional received-amount correction for WhatsApp
     // claims (ledger enforces source + positivity + cap).
     const confirmAmount = req.body?.amount !== undefined ? (typeof req.body.amount === 'number' ? req.body.amount : Number.NaN) : undefined
-    if (confirmAmount !== undefined && (!Number.isFinite(confirmAmount) || confirmAmount <= 0)) {
+    if (confirmAmount !== undefined && (!Number.isFinite(confirmAmount) || confirmAmount <= 0 || exceedsMoneyCeiling(confirmAmount, payment.currency, payment.fxRate))) {
       res.status(400).send('Invalid received amount')
       return
     }
@@ -1744,7 +1745,7 @@ export const update = async (req: Request, res: Response) => {
     const reference = payload.reference !== undefined ? String(payload.reference).trim() : undefined
     const note = payload.note !== undefined ? String(payload.note).trim() : undefined
     if ((date !== undefined && (Number.isNaN(date.getTime()) || date.getTime() > Date.now() + 24 * 60 * 60 * 1000))
-      || (amount !== undefined && (!Number.isFinite(amount) || amount <= 0))
+      || (amount !== undefined && (!Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, payment.currency, payment.fxRate)))
       || (payload.method !== undefined && !Object.values(bookcarsTypes.RentalPaymentMethod).includes(payload.method))
       || (payload.purpose !== undefined && !Object.values(bookcarsTypes.RentalPaymentPurpose).includes(payload.purpose))
       || (reference !== undefined && reference.length > 160)

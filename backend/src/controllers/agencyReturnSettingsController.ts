@@ -5,6 +5,7 @@ import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId } from '../utils/agencyAuthorization'
+import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 
 /**
  * GA-PAR-06: per-agency return & settlement rates.
@@ -58,7 +59,7 @@ export const updateAgencyReturnSettings = async (req: Request, res: Response) =>
         continue
       }
       const num = typeof value === 'number' ? value : Number.NaN
-      if (!Number.isFinite(num) || num < 0) {
+      if (!Number.isFinite(num) || num < 0 || (field !== 'includedKmPerDay' && exceedsMoneyCeiling(num))) {
         res.status(400).send(`Invalid ${field}`)
         return
       }
