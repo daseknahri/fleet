@@ -38,10 +38,18 @@ const getScope = (req: Request): Record<string, unknown> => {
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/
 
 const normalize = (payload: bookcarsTypes.UpsertMaintenanceCategoryPayload) => {
-  const name = String(payload.name || '').trim()
+  // R27 — strict JSON types: an object/array/number name used to be
+  // String()-coerced and stored ("[object Object]", "R27,x", "12345"),
+  // and active:'false' was !!-coerced to true.
+  if (typeof payload.name !== 'string'
+    || (payload.color !== null && payload.color !== undefined && typeof payload.color !== 'string')
+    || (payload.active !== undefined && typeof payload.active !== 'boolean')) {
+    return null
+  }
+  const name = payload.name.trim()
   // null = leave the colour unchanged (only name + active are ever cleared).
-  const color = payload.color === null || payload.color === undefined ? undefined : String(payload.color).trim()
-  const active = payload.active === undefined ? undefined : !!payload.active
+  const color = payload.color === null || payload.color === undefined ? undefined : payload.color.trim()
+  const active = payload.active
   if (!name || name.length > 100 || (color !== undefined && !COLOR_RE.test(color))) {
     return null
   }

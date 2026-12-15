@@ -183,9 +183,17 @@ export const list = async (req: Request, res: Response) => {
 export const create = async (req: Request, res: Response) => {
   try {
     const user = req.user; const supplierId = user?.type === bookcarsTypes.UserType.Admin ? req.body?.supplier : agencySupplierId(req)
-    const subject = String(req.body?.subject || '').trim(); const subjectType = String(req.body?.subjectType || '').trim()
-    const amount = typeof req.body?.amount === 'number' ? req.body.amount : NaN; const reason = String(req.body?.reason || '').trim()
-    if (!user || !mongoose.isValidObjectId(supplierId) || !subject || !subjectType || subject.length > 200 || subjectType.length > 100 || !Number.isFinite(amount) || amount <= 0 || reason.length > 1000) {
+    // R27 — strict JSON strings: an object reason was stored as
+    // "[object Object]"; an object/over-length currency 500'd on the
+    // model maxlength instead of answering 400.
+    const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : ''
+    const subjectType = typeof req.body?.subjectType === 'string' ? req.body.subjectType.trim() : ''
+    const amount = typeof req.body?.amount === 'number' ? req.body.amount : NaN
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
+    const currency = req.body?.currency
+    if (!user || !mongoose.isValidObjectId(supplierId) || !subject || !subjectType || subject.length > 200 || subjectType.length > 100 || !Number.isFinite(amount) || amount <= 0 || reason.length > 1000
+      || (req.body?.reason !== undefined && typeof req.body.reason !== 'string')
+      || (currency !== undefined && currency !== null && currency !== '' && (typeof currency !== 'string' || !/^[A-Za-z]{3}$/.test(currency)))) {
  res.status(400).send('Invalid approval request'); return 
 }
     // F8 / W5 A5 — manual create uses a typed subject, not free text:

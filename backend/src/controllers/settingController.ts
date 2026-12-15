@@ -94,7 +94,9 @@ export const updateSettings = async (req: Request, res: Response) => {
     // model validators alone: counts must be integers >= 1, hours
     // integers 0-23. Empty strings, non-numbers, NaN, fractions and
     // zero are all 400 (an empty string used to arrive as 0).
-    const isValidCount = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 1
+    // R27 — cap counts at one year: 999999999 was accepted and would
+    // push every pickup ~114k years out, bricking booking search.
+    const isValidCount = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 24 * 365
     const isValidHour = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 23
     if ((typeof minPickupHours !== 'undefined' && !isValidCount(minPickupHours))
       || (typeof minRentalHours !== 'undefined' && !isValidCount(minRentalHours))

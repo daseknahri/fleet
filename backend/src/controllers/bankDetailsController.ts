@@ -64,6 +64,15 @@ export const upsert = async (req: Request, res: Response) => {
       res.status(403).send('Only the agency owner or a platform admin can update bank details')
       return
     }
+    // R27 — strict JSON types: object/number fields used to reach the
+    // model and 500 on save; a malformed _id was a CastError 500.
+    const textFields = [body.accountHolder, body.bankName, body.iban, body.swiftBic]
+    if (textFields.some((v) => v !== undefined && typeof v !== 'string')
+      || (body.showBankDetailsPage !== undefined && typeof body.showBankDetailsPage !== 'boolean')
+      || (body._id !== undefined && body._id !== null && body._id !== '' && !mongoose.isValidObjectId(body._id))) {
+      res.status(400).send('Invalid bank details')
+      return
+    }
     let bankDetails: env.BankDetails | null = null
     if (body._id) {
       bankDetails = await BankDetails.findById(body._id)
