@@ -173,6 +173,12 @@ app.use((err: unknown, req: express.Request, res: express.Response, next: expres
   logger.error(`[app] Unhandled error on ${req.method} ${routePattern}`, err)
   const name = (err as { name?: string } | null)?.name
   const type = (err as { type?: string } | null)?.type
+  // R26 — a Mongoose validation/cast failure that escaped a
+  // controller catch is a client error, never a 500.
+  if (name === 'ValidationError' || name === 'CastError') {
+    res.status(400).send(i18n.t('ERROR'))
+    return
+  }
   if (name === 'MulterError') {
     // R18 — an oversized upload is 413, other multer errors 400.
     const code = (err as { code?: string } | null)?.code
