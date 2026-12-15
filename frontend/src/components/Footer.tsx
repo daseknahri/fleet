@@ -5,6 +5,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import { strings } from '@/lang/footer'
 import NewsletterForm from '@/components/NewsletterForm'
 import env from '@/config/env.config'
+import { useSetting } from '@/context/SettingContext'
 
 import Stripe from '@/assets/img/stripe.png'
 import PayPal from '@/assets/img/paypal.png'
@@ -14,6 +15,16 @@ const SecurePayment = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Strip
 
 const Footer = () => {
   const navigate = useNavigate()
+  const { settings } = useSetting()
+  // R28 - never advertise a secure-payment provider that is not
+  // configured: same backend boolean the checkout uses, with the
+  // frontend-key fallback until settings load.
+  const frontendKeyPresent = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe
+    ? Boolean(env.STRIPE_PUBLISHABLE_KEY) && env.STRIPE_PUBLISHABLE_KEY !== 'undefined'
+    : Boolean(env.PAYPAL_CLIENT_ID) && env.PAYPAL_CLIENT_ID !== 'undefined'
+  const onlinePaymentAvailable = settings?.paymentProviders
+    ? (env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe ? settings.paymentProviders.stripe : settings.paymentProviders.paypal)
+    : frontendKeyPresent
 
   // B-F-13: footer links are real links; keep SPA navigation.
   const go = (path: string) => (e: React.MouseEvent) => {
@@ -55,16 +66,18 @@ const Footer = () => {
           </div>
         </div>
       </section>
-      <section className="payment">
-        <div className="payment-text">
-          {strings.SECURE_PAYMENT}
-        </div>
-        <img
-          src={SecurePayment}
-          alt=""
-          style={{ height: env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.PayPal ? 64 : 'auto' }}
-        />
-      </section>
+      {onlinePaymentAvailable && (
+        <section className="payment">
+          <div className="payment-text">
+            {strings.SECURE_PAYMENT}
+          </div>
+          <img
+            src={SecurePayment}
+            alt=""
+            style={{ height: env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.PayPal ? 64 : 'auto' }}
+          />
+        </section>
+      )}
       <section className="copyright">
         <div className="copyright">
           <span>{strings.COPYRIGHT_PART1}</span>

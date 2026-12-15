@@ -393,3 +393,18 @@ div.checkout .btn-cancel { color: var(--ga-ink); }
   div.checkout div.driver-details { padding: 16px 12px; }
   div.checkout .checkout-form-title { text-align: start; margin-bottom: 16px; }
 }
+
+/* R28 - honest disabled online payment: explanation above the radios. */
+div.checkout div.payment-online-unavailable {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid #e3c878;
+  border-radius: 10px;
+  background: #fff8e1;
+  color: #5c4a00;
+  font-size: 14px;
+  line-height: 1.5;
+}
+div.checkout div.payment-online-unavailable p { margin: 0; }
+div.checkout div.payment-online-unavailable p + p { margin-top: 6px; }
+div.checkout .payment-radio-disabled { cursor: not-allowed; }

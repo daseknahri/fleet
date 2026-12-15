@@ -3314,6 +3314,14 @@ export interface Setting {
   minRentalHours: number
   minPickupDropoffHour: number
   maxPickupDropoffHour: number
+  // R28 - public booleans only (never credentials): whether each
+  // online payment provider is configured on the backend, so the
+  // storefront can disable online-payment options honestly instead
+  // of letting the customer pick one the server will refuse.
+  paymentProviders?: {
+    stripe: boolean
+    paypal: boolean
+  }
 }
 
 export interface UpdateSettingsPayload {

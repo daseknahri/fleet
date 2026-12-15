@@ -50,6 +50,7 @@ import * as LocationService from '@/services/LocationService'
 import * as PaymentService from '@/services/PaymentService'
 import * as PayPalService from '@/services/PayPalService'
 import { useRecaptchaContext, RecaptchaContextType } from '@/context/RecaptchaContext'
+import { useSetting } from '@/context/SettingContext'
 import Layout from '@/components/Layout'
 import Error from '@/components/Error'
 import DatePicker from '@/components/DatePicker'
@@ -82,6 +83,7 @@ const Checkout = () => {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const { reCaptchaLoaded, generateReCaptchaToken } = useRecaptchaContext() as RecaptchaContextType
+  const { settings } = useSetting()
 
   const [user, setUser] = useState<bookcarsTypes.User>()
   const [car, setCar] = useState<bookcarsTypes.Car>()
@@ -217,16 +219,50 @@ const Checkout = () => {
   const paymentModeValue = payLater ? 'payLater' : payDeposit ? 'payDeposit' : payInFull ? 'payInFull' : 'payOnline'
   const bookLabel = payLater ? strings.BOOK_PAY_LATER : strings.BOOK_ONLINE
 
+  // R28 - is online payment actually available? The backend says so
+  // in /api/settings (paymentProviders booleans, no credentials);
+  // until that loads, fall back to the frontend key for the active
+  // gateway (an empty publishable key / client id means the provider
+  // was never configured, which is exactly the disabled deployment).
+  // The online radios used to look selectable in that state and the
+  // server then silently refused the payment.
+  const frontendKeyPresent = env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe
+    ? Boolean(env.STRIPE_PUBLISHABLE_KEY) && env.STRIPE_PUBLISHABLE_KEY !== 'undefined'
+    : Boolean(env.PAYPAL_CLIENT_ID) && env.PAYPAL_CLIENT_ID !== 'undefined'
+  const onlinePaymentAvailable = settings?.paymentProviders
+    ? (env.PAYMENT_GATEWAY === bookcarsTypes.PaymentGateway.Stripe ? settings.paymentProviders.stripe : settings.paymentProviders.paypal)
+    : frontendKeyPresent
+  const onlineRadioDisabled = !onlinePaymentAvailable || !!clientSecret || payPalLoaded
+
   // QA 12 Dec — depositPrice starts at 0 before the car loads, so the
   // old effect fired on mount and silently preselected pay-in-full
   // online (rent + deposit due now) even for pay-later agencies.
   // Wait for the car, then default pay-later agencies to pay at
   // pickup; pay-in-full is only the no-deposit fallback.
+  // R28 - never preselect (or leave selected) an online mode the
+  // server cannot take: fall back to pay-at-pickup when the agency
+  // offers it.
   useEffect(() => {
-    if (!car || payInFull || payLater || payDeposit) return
-    if (car.supplier.payLater) setValue('payLater', true)
-    else if (depositPrice === 0) setValue('payInFull', true)
-  }, [car, depositPrice, payInFull, payLater, payDeposit, setValue])
+    if (!car) {
+      return
+    }
+    if (!onlinePaymentAvailable) {
+      if (car.supplier.payLater && !payLater) {
+        setValue('payLater', true)
+        setValue('payDeposit', false)
+        setValue('payInFull', false)
+      }
+      return
+    }
+    if (payInFull || payLater || payDeposit) {
+      return
+    }
+    if (car.supplier.payLater) {
+      setValue('payLater', true)
+    } else if (depositPrice === 0) {
+      setValue('payInFull', true)
+    }
+  }, [car, depositPrice, payInFull, payLater, payDeposit, setValue, onlinePaymentAvailable])
 
   const validatePhone = (phone: string) => {
     return isMobilePhone(phone)
@@ -980,10 +1016,16 @@ const Checkout = () => {
                         <PaymentOptionsIcon />
                         <span>{strings.PAYMENT_OPTIONS}</span>
                       </div>
+                      {!onlinePaymentAvailable && (
+                        <div className="payment-online-unavailable" role="note">
+                          <p>{strings.PAYMENT_ONLINE_UNAVAILABLE}</p>
+                          <p>{strings.PAYMENT_WHATSAPP_CONFIRMATION}</p>
+                        </div>
+                      )}
                       <div className="payment-options">
                         <FormControl>
                           <RadioGroup
-                            value={depositPrice > 0 ? paymentModeValue : 'payInFull'}
+                            value={paymentModeValue}
                             onChange={(e) => {
                               setValue('payLater', e.target.value === 'payLater')
                               setValue('payDeposit', e.target.value === 'payDeposit')
@@ -1009,8 +1051,8 @@ const Checkout = () => {
                                 <FormControlLabel
                                   value="payDeposit"
                                   control={<Radio />}
-                                  disabled={!!clientSecret || payPalLoaded}
-                                  className={clientSecret || payPalLoaded ? 'payment-radio-disabled' : ''}
+                                  disabled={onlineRadioDisabled}
+                                  className={onlineRadioDisabled ? 'payment-radio-disabled' : ''}
                                   label={(
                                     <span className="payment-button">
                                       <span>{strings.PAY_DEPOSIT}</span>
@@ -1025,8 +1067,8 @@ const Checkout = () => {
                                 <FormControlLabel
                                   value="payOnline"
                                   control={<Radio />}
-                                  disabled={!!clientSecret || payPalLoaded}
-                                  className={clientSecret || payPalLoaded ? 'payment-radio-disabled' : ''}
+                                  disabled={onlineRadioDisabled}
+                                  className={onlineRadioDisabled ? 'payment-radio-disabled' : ''}
                                   label={(
                                     <span className="payment-button">
                                       <span>{strings.PAY_ONLINE}</span>
@@ -1042,8 +1084,8 @@ const Checkout = () => {
                             <FormControlLabel
                               value="payInFull"
                               control={<Radio />}
-                              disabled={!!clientSecret || payPalLoaded}
-                              className={clientSecret || payPalLoaded ? 'payment-radio-disabled' : ''}
+                              disabled={onlineRadioDisabled}
+                              className={onlineRadioDisabled ? 'payment-radio-disabled' : ''}
                               label={(
                                 <span className="payment-button">
                                   <span>{strings.PAY_IN_FULL}</span>
@@ -1241,7 +1283,7 @@ const Checkout = () => {
                             type="submit"
                             variant="contained"
                             className="btn-checkout btn-margin-bottom"
-                            disabled={isSubmitting || (payPalLoaded && !payPalInit)}
+                            disabled={isSubmitting || (payPalLoaded && !payPalInit) || (!onlinePaymentAvailable && !payLater)}
                           >
                             {
                               (isSubmitting || (payPalLoaded && !payPalInit))
@@ -1314,7 +1356,7 @@ const Checkout = () => {
                   form="checkout-form"
                   variant="contained"
                   className="btn-checkout"
-                  disabled={isSubmitting || (payPalLoaded && !payPalInit)}
+                  disabled={isSubmitting || (payPalLoaded && !payPalInit) || (!onlinePaymentAvailable && !payLater)}
                 >
                   {bookLabel}
                 </Button>
