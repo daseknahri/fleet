@@ -44,11 +44,17 @@ export const getSettings = async (req: Request, res: Response) => {
     // explanation) instead of selectable-then-refused. Placeholder
     // literals report as unconfigured, same rule as getConnections.
     const configured = (value: string | undefined, placeholder: string) => Boolean(value) && value !== placeholder
+    // The deploy branch resolves explicit provider-enabled flags
+    // (BC_STRIPE_ENABLED / BC_PAYPAL_ENABLED): when present they are
+    // the truth (a real credential with the flag off is still off);
+    // otherwise credential presence is.
+    const providerEnabled = (flag: unknown, value: string | undefined, placeholder: string) => (typeof flag === 'boolean' ? flag : configured(value, placeholder))
+    const flags = env as { STRIPE_ENABLED?: boolean, PAYPAL_ENABLED?: boolean }
     res.json({
       ...(settings ? settings.toObject() : {}),
       paymentProviders: {
-        stripe: configured(env.STRIPE_SECRET_KEY, 'STRIPE_SECRET_KEY'),
-        paypal: configured(env.PAYPAL_CLIENT_ID, 'PAYPAL_CLIENT_ID'),
+        stripe: providerEnabled(flags.STRIPE_ENABLED, env.STRIPE_SECRET_KEY, 'STRIPE_SECRET_KEY'),
+        paypal: providerEnabled(flags.PAYPAL_ENABLED, env.PAYPAL_CLIENT_ID, 'PAYPAL_CLIENT_ID'),
       },
     })
   } catch (err) {
