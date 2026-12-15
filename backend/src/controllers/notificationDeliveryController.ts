@@ -38,10 +38,18 @@ export const list = async (req: Request, res: Response) => {
     const status = typeof req.query.status === 'string' ? req.query.status : undefined
     const channel = typeof req.query.channel === 'string' ? req.query.channel : undefined
     const templateKey = typeof req.query.templateKey === 'string' ? req.query.templateKey : undefined
-    if (status && ['queued', 'sent', 'failed'].includes(status)) {
+    // R27 — an unknown/non-string filter used to be silently dropped,
+    // returning the unfiltered log as if it matched (silent-wrong).
+    if ((req.query.status !== undefined && (!status || !['queued', 'sent', 'failed'].includes(status)))
+      || (req.query.channel !== undefined && (!channel || !['inApp', 'email', 'push'].includes(channel)))
+      || (req.query.templateKey !== undefined && !templateKey)) {
+      res.status(400).send('Invalid notification delivery filter')
+      return
+    }
+    if (status) {
       query.status = status
     }
-    if (channel && ['inApp', 'email', 'push'].includes(channel)) {
+    if (channel) {
       query.channel = channel
     }
     if (templateKey) {

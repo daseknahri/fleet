@@ -135,16 +135,21 @@ const validateReminderInput = async (
     }
     const recurrence: ReminderInput['recurrence'] = { kind: kind as bookcarsTypes.ReminderRecurrenceKind }
     if (kind === bookcarsTypes.ReminderRecurrenceKind.Custom) {
-      const interval = rec.intervalDays !== undefined ? Number(rec.intervalDays) : current?.recurrence?.intervalDays
-      if (!Number.isInteger(interval) || (interval as number) < 1) {
-        return { error: 'A custom recurrence requires intervalDays >= 1' }
+      // R27 — strict JSON number, capped: '999999999' (string) was
+      // Number()-coerced and stored; true would become 1.
+      const interval = rec.intervalDays !== undefined ? rec.intervalDays : current?.recurrence?.intervalDays
+      if (typeof interval !== 'number' || !Number.isInteger(interval) || interval < 1 || interval > 3650) {
+        return { error: 'A custom recurrence requires intervalDays between 1 and 3650' }
       }
       recurrence.intervalDays = interval as number
     }
     value.recurrence = recurrence
   }
   if (body.firstDueAt !== undefined || !partial) {
-    const firstDueAt = body.firstDueAt !== undefined ? new Date(body.firstDueAt as string) : (partial ? current?.firstDueAt : undefined)
+    // R27 — ISO string only: a number (123) silently became 1970.
+    const firstDueAt = body.firstDueAt !== undefined
+      ? (typeof body.firstDueAt === 'string' ? new Date(body.firstDueAt) : new Date(NaN))
+      : (partial ? current?.firstDueAt : undefined)
     if (!firstDueAt || Number.isNaN(firstDueAt.getTime())) {
       return { error: 'A valid first due date is required' }
     }

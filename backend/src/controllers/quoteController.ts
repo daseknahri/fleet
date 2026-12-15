@@ -209,6 +209,20 @@ const cleanSnapshot = (body: Record<string, unknown>) => {
   return Object.keys(clean).length ? clean : undefined
 }
 
+// R27 — over-length snapshot/carLabel text used to reach the model
+// maxlength validators and 500 from the local catch (the R26 global
+// ValidationError handler never sees it). Mirror the model caps
+// (name/carLabel 200, phone/cinNumber 50) as a clean 400.
+const invalidQuoteText = (body: Record<string, unknown>): boolean => {
+  const snap = (body.clientSnapshot && typeof body.clientSnapshot === 'object' && !Array.isArray(body.clientSnapshot)
+    ? body.clientSnapshot : {}) as Record<string, unknown>
+  const over = (v: unknown, max: number) => typeof v === 'string' && v.trim().length > max
+  return over(snap.name, 200) || over(body.clientName, 200)
+    || over(snap.phone, 50) || over(body.clientPhone, 50)
+    || over(snap.cinNumber, 50) || over(body.clientCinNumber, 50)
+    || over(body.carLabel, 200)
+}
+
 export const list = async (req: Request, res: Response) => {
   try {
     res.json(await Quote.find(scope(req)).sort({ createdAt: -1 }).populate(populate))
@@ -237,6 +251,10 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('Invalid quote'); return
     }
     const body = (req.body || {}) as Record<string, unknown>
+    if (invalidQuoteText(body)) {
+      res.status(400).send('Invalid quote')
+      return
+    }
 
     const bookingRes = await resolveBooking(String(supplierId), body.booking)
     if (linkRefused(res, bookingRes, 'booking', 'Linked booking not found for this agency')) return
@@ -291,6 +309,10 @@ export const update = async (req: Request, res: Response) => {
     }
     const supplierId = quote.supplier.toString()
     const body = (req.body || {}) as Record<string, unknown>
+    if (invalidQuoteText(body)) {
+      res.status(400).send('Invalid quote')
+      return
+    }
 
     const bookingRes = body.booking !== undefined ? await resolveBooking(supplierId, body.booking) : undefined
     if (bookingRes && linkRefused(res, bookingRes, 'booking', 'Linked booking not found for this agency')) return

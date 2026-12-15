@@ -787,6 +787,12 @@ export const getInvoicePdf = async (req: Request, res: Response) => {
 // Drafts have no number yet and sendInvoicePdf 409s them by design.
 export const getCustomerInvoiceByBooking = async (req: Request, res: Response) => {
   try {
+    // R27 — a malformed booking id is the same answer as a missing
+    // booking (204), not a CastError 500 from the local catch.
+    if (!mongoose.isValidObjectId(req.params.bookingId)) {
+      res.sendStatus(204)
+      return
+    }
     const booking = await Booking.findById(req.params.bookingId).select('driver').lean()
     if (!booking) { res.sendStatus(204); return }
     if (booking.driver?.toString() !== req.user?._id?.toString()) { res.status(403).send('Forbidden'); return }
@@ -801,6 +807,11 @@ export const getCustomerInvoiceByBooking = async (req: Request, res: Response) =
 
 export const getCustomerInvoicePdf = async (req: Request, res: Response) => {
   try {
+    // R27 — malformed id = missing invoice (404), not a 500.
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      res.sendStatus(404)
+      return
+    }
     // R18 — load the FULL invoice (after the ownership check below the
     // PDF renderer needs total/paid/subtotal/tax/currency/issuedAt;
     // the old narrow select rendered 0.00 / NaN).
