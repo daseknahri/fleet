@@ -38,7 +38,19 @@ export const getSettings = async (req: Request, res: Response) => {
   try {
     const settings = await Setting.findOne({})
 
-    res.json(settings)
+    // R28 - booleans only, no credential material: whether each
+    // online payment provider is configured, so the storefront can
+    // present online-payment options as honestly disabled (with an
+    // explanation) instead of selectable-then-refused. Placeholder
+    // literals report as unconfigured, same rule as getConnections.
+    const configured = (value: string | undefined, placeholder: string) => Boolean(value) && value !== placeholder
+    res.json({
+      ...(settings ? settings.toObject() : {}),
+      paymentProviders: {
+        stripe: configured(env.STRIPE_SECRET_KEY, 'STRIPE_SECRET_KEY'),
+        paypal: configured(env.PAYPAL_CLIENT_ID, 'PAYPAL_CLIENT_ID'),
+      },
+    })
   } catch (err) {
     logger.error(`[setting.getSettings] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))

@@ -155,8 +155,19 @@ const Home = () => {
   // the live fleet proves every car unlimited — never claim unlimited
   // before the data says so.
   const fleetCount = fleetSummary?.totalCars
-  const places = [...new Set((locations || []).map((l) => l.name).filter(Boolean))].join(', ') || strings.PLACES_FALLBACK
+  const placeNames = [...new Set((locations || []).map((l) => l.name).filter(Boolean))]
+  const places = placeNames.join(', ') || strings.PLACES_FALLBACK
+  // R28 - the hero headline must never list the pickup places: six
+  // TEST locations in 47px type overflowed the fixed-height hero and
+  // the search card clipped the last lines (worse at 390px). The hero
+  // now carries only the derived place COUNT; the full list stays in
+  // the trust strip / services copy below, in body-size type.
   const fleetText = (template: string) => template.replace('{count}', fleetCount === undefined ? '…' : String(fleetCount)).split('{places}').join(places)
+  const coverText = placeNames.length === 0
+    ? strings.COVER_FALLBACK
+    : placeNames.length === 1
+      ? strings.COVER_ONE
+      : strings.COVER.replace('{count}', String(placeNames.length))
   const mileageUnlimited = fleetSummary?.allUnlimitedMileage ?? false
   const mileageText = fleetSummary?.minMileage === undefined || fleetSummary?.minMileage === null
     ? '…'
@@ -191,7 +202,7 @@ const Home = () => {
           </div>
 
           <h1 className="home-title">{strings.TITLE}</h1>
-          <div className="home-cover">{fleetText(strings.COVER)}</div>
+          <div className="home-cover">{coverText}</div>
           {/* <div className="home-subtitle">{strings.SUBTITLE}</div> */}
 
         </div>
