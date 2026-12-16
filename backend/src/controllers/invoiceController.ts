@@ -333,7 +333,7 @@ export const issue = async (req: Request, res: Response) => {
       counterValue = counter.value
       const numbered = await Invoice.findOneAndUpdate(
         { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, number: { $exists: false } },
-        { $set: { number: `GA-${year}-${String(counter.value).padStart(6, '0')}` } },
+        { $set: { number: `${env.DOCUMENT_PREFIX}-${year}-${String(counter.value).padStart(6, '0')}` } },
         { new: true },
       )
       if (!numbered) {

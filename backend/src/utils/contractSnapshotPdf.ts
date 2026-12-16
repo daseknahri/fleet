@@ -1,4 +1,5 @@
 import { PDFDocument, PDFImage, PDFFont, StandardFonts, rgb } from 'pdf-lib'
+import * as env from '../config/env.config'
 import QRCode from 'qrcode'
 import fontkit from '@pdf-lib/fontkit'
 import { amiriRegularFontBytes } from './arabicFontBase64'
@@ -217,7 +218,7 @@ export const renderContractSnapshotPdf = async (input: ContractSnapshotPdfInput)
   // PAR-12 signature lines); PAR-14 appends the état grid, the stamp line
   // and the QR payload line after it.
   const lines: string[] = [
-    'Gestion Auto contract snapshot',
+    `${env.WEBSITE_NAME} contract snapshot`,
     `Contract: ${input.reference}`,
     `Generated: ${new Date(input.generatedAt).toISOString()}`,
     `Rental total: ${input.rentalTotal ?? '-'} ${input.currency}`,

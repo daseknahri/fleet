@@ -21,4 +21,6 @@ routes.get(routeNames.builderCsv, authJwt.verifyToken, readReports, controller.b
 routes.get(routeNames.drilldown, authJwt.verifyToken, readReports, controller.drilldown)
 routes.get(routeNames.dashboardSummary, authJwt.verifyToken, readPayments, controller.dashboardSummary)
 routes.get(routeNames.carPdf, authJwt.verifyToken, readReports, controller.carPdf)
+routes.get(routeNames.fleetAnalytics, authJwt.verifyToken, readReports, controller.fleetAnalytics)
+routes.get(routeNames.monthlyValue, authJwt.verifyToken, readReports, controller.monthlyValue)
 export default routes

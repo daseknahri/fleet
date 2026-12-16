@@ -31,6 +31,7 @@ import * as mailHelper from '../utils/mailHelper'
 import Location from '../models/Location'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import { isTestName } from '../utils/seedGuard'
+import { isSupplierFullyHidden, maskSupplierIdentity } from '../utils/publicSupplier'
 import MaintenanceExpense from '../models/MaintenanceExpense'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
@@ -2444,6 +2445,13 @@ export const getCar = async (req: Request, res: Response) => {
         res.sendStatus(204)
         return
       }
+      // R30: a fully hidden supplier's car is not public at all;
+      // a non-listed (seed/test) supplier's car stays bookable with
+      // its identity masked below. Agency/admin callers see all.
+      if (isSupplierFullyHidden(car.supplier) && !isAgencyCaller && !isAdminCaller) {
+        res.sendStatus(204)
+        return
+      }
 
       const {
         _id,
@@ -2460,7 +2468,12 @@ export const getCar = async (req: Request, res: Response) => {
         payLater,
         licenseRequired,
         priceChangeRate,
+        publiclyListed: car.supplier.publiclyListed,
       }
+      if (!isAgencyCaller && !isAdminCaller) {
+        maskSupplierIdentity(car.supplier, env.WEBSITE_NAME)
+      }
+      delete car.supplier.publiclyListed
 
       for (const location of car.locations) {
         location.name = location.values.filter((value) => value.language === language)[0].value
@@ -2982,8 +2995,8 @@ export const getFrontendCars = async (req: Request, res: Response) => {
     // R10-C20 / C NEW-07 — validated BEFORE the mapping below: a
     // non-array suppliers (or an invalid pickupLocation) used to throw
     // inside the mapping and come back as a bare 400 'Internal Error: '.
-    if (!Array.isArray(body.suppliers) || body.suppliers.length === 0
-      || !body.suppliers.every((id) => mongoose.isValidObjectId(id))) {
+    if (body.suppliers !== undefined && (!Array.isArray(body.suppliers)
+      || !body.suppliers.every((id) => mongoose.isValidObjectId(id)))) {
       sendApiError(req, res, 400, 'INVALID_SUPPLIERS_FILTER')
       return
     }
@@ -3001,7 +3014,19 @@ export const getFrontendCars = async (req: Request, res: Response) => {
       sendApiError(req, res, 400, 'INVALID_SORT')
       return
     }
-    const suppliers = body.suppliers!.map((id) => new mongoose.Types.ObjectId(id))
+    // R30: an absent/empty supplier filter means "every publicly
+    // bookable supplier" resolved server-side. The storefront used
+    // to pass every id from /api/all-suppliers; that endpoint no
+    // longer exposes a non-listed (seed/test) supplier, and search
+    // must not empty out because of it. Fully hidden suppliers
+    // (publiclyListed=false) are excluded here and in the lookup.
+    const suppliers = body.suppliers && body.suppliers.length > 0
+      ? body.suppliers.map((id) => new mongoose.Types.ObjectId(id))
+      : (await User.find({
+        type: bookcarsTypes.UserType.Supplier,
+        blacklisted: false,
+        publiclyListed: { $ne: false },
+      }).select('_id').lean()).map((supplier) => supplier._id)
     const pickupLocation = new mongoose.Types.ObjectId(body.pickupLocation)
     const {
       carType,
@@ -3175,7 +3200,9 @@ export const getFrontendCars = async (req: Request, res: Response) => {
               {
                 $match: {
                   // $expr: { $eq: ['$_id', '$$userId'] },
-                  $and: [{ $expr: { $eq: ['$_id', '$$userId'] } }, { blacklisted: false }]
+                  // R30: publiclyListed=false removes the agency's
+                  // cars from public search entirely.
+                  $and: [{ $expr: { $eq: ['$_id', '$$userId'] } }, { blacklisted: false }, { publiclyListed: { $ne: false } }]
                 },
               },
               {
@@ -3184,6 +3211,7 @@ export const getFrontendCars = async (req: Request, res: Response) => {
                   fullName: 1,
                   avatar: 1,
                   priceChangeRate: 1,
+                  publiclyListed: 1,
                 },
               }
             ],
@@ -3458,6 +3486,11 @@ export const getFrontendCars = async (req: Request, res: Response) => {
     )
     for (const car of data[0].resultData) {
       car.oneWayFee = oneWayFeeBySupplier.get(car.supplier._id?.toString()) || 0
+      // R30: a non-listed supplier (seed/test agency) keeps its cars
+      // bookable but its name/avatar never reach the storefront —
+      // the card shows the platform brand instead.
+      maskSupplierIdentity(car.supplier, env.WEBSITE_NAME)
+      delete car.supplier.publiclyListed
     }
 
     res.json(data)

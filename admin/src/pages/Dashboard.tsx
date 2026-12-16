@@ -275,7 +275,7 @@ const Dashboard = () => {
   // R15 — action-queue counts (approvals / cancel / amend / refunds).
   // null = that count could not be loaded (permission or error): the
   // chip shows a dash, never a false zero.
-  const [queue, setQueue] = useState<{ status: BlockStatus, approvals: number | null, cancels: number | null, amends: number | null, refunds: number | null }>({ status: 'loading', approvals: null, cancels: null, amends: null, refunds: null })
+  const [queue, setQueue] = useState<{ status: BlockStatus, approvals: number | null, cancels: number | null, amends: number | null, refunds: number | null, whatsapp: number | null }>({ status: 'loading', approvals: null, cancels: null, amends: null, refunds: null, whatsapp: null })
   const [widgetPrefs, setWidgetPrefs] = useState<WidgetPrefs>(defaultPrefs)
   const prefsLoadedForRef = useRef<string>('')
 
@@ -428,20 +428,26 @@ const Dashboard = () => {
       if (Array.isArray(info)) return info[0]?.totalRecords ?? row?.resultData?.length ?? 0
       return info?.totalRecord ?? row?.resultData?.length ?? 0
     }
-    const [approvals, cancels, amends, refunds] = await Promise.allSettled([
+    const [approvals, cancels, amends, refunds, whatsapp] = await Promise.allSettled([
       ApprovalService.list(),
       BookingService.getCancelRequests(supplierIds, 1, 1),
       BookingService.getAmendRequests(supplierIds, 1, 1),
       widgetDenied(AgencyPermission.ReadPayments)
         ? Promise.reject(new Error('no-read-payments'))
         : RentalPaymentService.pendingRefunds(),
+      // R30: WhatsApp declarations awaiting confirmation join the
+      // action queue — they were invisible outside their own page.
+      widgetDenied(AgencyPermission.ReadPayments)
+        ? Promise.reject(new Error('no-read-payments'))
+        : RentalPaymentService.whatsappQueue(1, 1),
     ])
     setQueue({
-      status: [approvals, cancels, amends, refunds].every((r) => r.status === 'rejected') ? 'error' : 'ready',
+      status: [approvals, cancels, amends, refunds, whatsapp].every((r) => r.status === 'rejected') ? 'error' : 'ready',
       approvals: approvals.status === 'fulfilled' ? approvals.value.filter((a) => a.status === bookcarsTypes.ApprovalDecision.Pending).length : null,
       cancels: cancels.status === 'fulfilled' ? totalOf(cancels.value) : null,
       amends: amends.status === 'fulfilled' ? totalOf(amends.value) : null,
       refunds: refunds.status === 'fulfilled' ? refunds.value.count : null,
+      whatsapp: whatsapp.status === 'fulfilled' ? whatsapp.value.count : null,
     })
   }, [])
 
@@ -1377,6 +1383,7 @@ const Dashboard = () => {
               <Button variant={queue.cancels ? 'contained' : 'outlined'} color={queue.cancels ? 'warning' : 'inherit'} onClick={() => navigate('/cancel-requests')}>{`${strings.CANCEL_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.cancels ?? '—'}`}</Button>
               <Button variant={queue.amends ? 'contained' : 'outlined'} color={queue.amends ? 'warning' : 'inherit'} onClick={() => navigate('/amend-requests')}>{`${strings.AMEND_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.amends ?? '—'}`}</Button>
               <Button variant={queue.refunds ? 'contained' : 'outlined'} color={queue.refunds ? 'error' : 'inherit'} onClick={() => navigate('/payments')}>{`${strings.PENDING_REFUNDS}: ${queue.status === 'loading' ? '…' : queue.refunds ?? '—'}`}</Button>
+              <Button variant={queue.whatsapp ? 'contained' : 'outlined'} color={queue.whatsapp ? 'warning' : 'inherit'} onClick={() => navigate('/whatsapp-payments')}>{`${strings.PENDING_WHATSAPP}: ${queue.status === 'loading' ? '…' : queue.whatsapp ?? '—'}`}</Button>
             </Stack>
             <Typography component="h3" className="agency-dashboard__panel-title" sx={{ mt: 2 }}>{`${strings.PAYMENT_DEADLINES} (${bookingsBlock.status === 'ready' ? paymentDeadlines.length : '…'})`}</Typography>
             {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (

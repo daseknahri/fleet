@@ -1,5 +1,6 @@
 import type { Types } from 'mongoose'
 import Counter from '../models/Counter'
+import * as env from '../config/env.config'
 
 /**
  * GA-PAR-02 — human contract reference numbering for bookings.
@@ -50,7 +51,7 @@ export const nextBookingReference = async (supplier: string | Types.ObjectId): P
   if (!counter) {
     throw new Error('Unable to allocate booking reference')
   }
-  return `GA-${day}-${String(counter.value).padStart(4, '0')}`
+  return `${env.DOCUMENT_PREFIX}-${day}-${String(counter.value).padStart(4, '0')}`
 }
 
 export default nextBookingReference

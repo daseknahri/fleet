@@ -196,6 +196,14 @@ const userSchema = new Schema<env.User>(
     supplierCarLimit: {
       type: Number,
     },
+    // R30: public storefront visibility (supplier records only).
+    // Absent = listed, except the named seed/test supplier whose
+    // identity is hidden while its cars stay bookable; false = fully
+    // hidden (identity + cars leave public search); true = listed.
+    // See utils/publicSupplier.ts.
+    publiclyListed: {
+      type: Boolean,
+    },
     notifyAdminOnNewCar: {
       type: Boolean,
     },

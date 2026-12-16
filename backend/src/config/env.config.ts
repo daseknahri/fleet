@@ -55,6 +55,17 @@ export const expireAt = 'expireAt'
 export const WEBSITE_NAME = __env__('BC_WEBSITE_NAME', false, 'Gestion Auto')
 
 /**
+ * R30 rename-ready: document-number prefix for NEW booking references
+ * and invoice numbers (BC_DOCUMENT_PREFIX, default 'GA' = today's
+ * GA-YYYYMMDD-0001 / GA-YYYY-000001). A rename changes this one env
+ * value; already-issued documents are never renumbered. Sanitised to
+ * 1-8 uppercase alphanumerics so a bad env value cannot corrupt the
+ * numbering format — anything else falls back to 'GA'.
+ */
+const documentPrefixRaw = __env__('BC_DOCUMENT_PREFIX', false, 'GA').trim().toUpperCase()
+export const DOCUMENT_PREFIX = /^[A-Z0-9]{1,8}$/.test(documentPrefixRaw) ? documentPrefixRaw : 'GA'
+
+/**
  * Base currency. Default is USD.
  *
  * @type {string}
@@ -1083,6 +1094,7 @@ export interface User extends Document {
   expireAt?: Date
   priceChangeRate?: number
   supplierCarLimit?: number
+  publiclyListed?: boolean
   notifyAdminOnNewCar?: boolean
   isSocial?: boolean
   ice?: string
@@ -1154,6 +1166,7 @@ export interface UserInfo {
   license?: string
   priceChangeRate?: number
   supplierCarLimit?: number
+  publiclyListed?: boolean
   notifyAdminOnNewCar?: boolean
   ice?: string
   registreCommerce?: string

@@ -70,6 +70,7 @@ export const ar = {
   BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART3: '. سيتم الاحتفاظ بالحجز للمراجعة حتى ',
   BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART4: '، وبعد ذلك قد يتم حذفه. يرجى التحقق من الدفع لدى المزوّد ومراجعة الحجز.',
   BOOKING_PAID_NOTIFICATION: 'دفع الحجز',
+  WHATSAPP_DECLARATION_NOTIFICATION: 'صرّح بتحويل بنكي عبر واتساب للحجز',
   CANCEL_BOOKING_NOTIFICATION: 'طلب إلغاء الحجز',
   BOOKING_UPDATED_NOTIFICATION_PART1: 'حالة الحجز',
   BOOKING_UPDATED_NOTIFICATION_PART2: 'تم تحديثها.',

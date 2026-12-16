@@ -70,6 +70,10 @@ const Reports = () => {
   const [builderError, setBuilderError] = useState(false)
   const [expandedKey, setExpandedKey] = useState('')
   const [drill, setDrill] = useState<bookcarsTypes.ReportDrilldownResult | null>(null)
+  // R30 — fleet occupancy / per-car analytics + monthly owner value.
+  const [fleet, setFleet] = useState<bookcarsTypes.FleetAnalyticsResult | null>(null)
+  const [monthly, setMonthly] = useState<bookcarsTypes.MonthlyValueResult | null>(null)
+  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7))
   const [views, setViews] = useState<bookcarsTypes.ReportView[]>([])
   const [viewName, setViewName] = useState('')
   const [viewSaved, setViewSaved] = useState(false)
@@ -98,12 +102,30 @@ const Reports = () => {
         supplier,
       })
       setBuilderResult(result)
+      // R30: fleet analytics over the same period; a failure here
+      // never hides the builder result.
+      try {
+        setFleet(await ReportService.fleetAnalytics(range.from, range.to, supplier))
+      } catch {
+        setFleet(null)
+      }
     } catch {
       setBuilderError(true)
     } finally {
       setBuilderLoading(false)
     }
   }, [preset, customFrom, customTo, groupBy, carId, compare, scope])
+
+  const runMonthly = useCallback(async (supplier: string, monthValue: string) => {
+    if (!supplier || !/^\d{4}-\d{2}$/.test(monthValue)) {
+      return
+    }
+    try {
+      setMonthly(await ReportService.monthlyValue(monthValue, supplier))
+    } catch {
+      setMonthly(null)
+    }
+  }, [])
 
   const loadViews = useCallback(async (supplier: string) => {
     try {
@@ -479,6 +501,68 @@ const Reports = () => {
               {strings.PAID_EXPENSES}: {bMoney(builderResult.totals.paidExpenses)} · {strings.NET_ACCRUED}: {bMoney(builderResult.totals.netAccrued)}
             </Typography>
           )}
+
+          {/* R30 — fleet occupancy headline + per-car table (idle cars included) */}
+          {fleet && (
+            <Box sx={{ mt: 3 }}>
+              <Typography variant="h6">{strings.FLEET_TITLE}</Typography>
+              <Typography>{strings.FLEET_SUBTITLE}</Typography>
+              <Typography sx={{ mt: 1 }}>
+                {strings.FLEET_OCCUPANCY}: <strong>{fleet.fleetOccupancyPct !== null ? `${fleet.fleetOccupancyPct.toFixed(2)}%` : '—'}</strong>
+                {' '}({fleet.rentedCarDays}/{fleet.availableCarDays} {strings.RENTED_DAYS}) · {strings.IDLE_CARS}: {fleet.idleCars}/{fleet.fleetSize}
+              </Typography>
+              <TableContainer sx={{ overflowX: 'auto', mt: 1 }}>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>{strings.COL_CAR}</TableCell>
+                      <TableCell align="right">{strings.COL_BOOKINGS}</TableCell>
+                      <TableCell align="right">{strings.RENTED_DAYS}</TableCell>
+                      <TableCell align="right">{strings.COL_OCCUPANCY}</TableCell>
+                      <TableCell align="right">{strings.COL_COLLECTED}</TableCell>
+                      <TableCell align="right">{strings.COL_EXPENSES}</TableCell>
+                      <TableCell align="right">{strings.COL_NET}</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {fleet.rows.map((row) => (
+                      <TableRow key={row.carId} hover>
+                        <TableCell>{row.carName || row.carId.slice(-8)}</TableCell>
+                        <TableCell align="right">{row.bookingsCount}</TableCell>
+                        <TableCell align="right">{row.rentedDays}/{fleet.periodDays}</TableCell>
+                        <TableCell align="right">{`${row.occupancyPct.toFixed(2)}%`}</TableCell>
+                        <TableCell align="right">{bMoney(row.collected)}</TableCell>
+                        <TableCell align="right">{bMoney(row.expenses)}</TableCell>
+                        <TableCell align="right">{bMoney(row.net)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Box>
+          )}
+
+          {/* R30 — monthly owner value summary (renewal proof) */}
+          <Box sx={{ mt: 3 }}>
+            <Typography variant="h6">{strings.MONTHLY_TITLE}</Typography>
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 1, alignItems: 'center' }}>
+              <TextField size="small" type="month" label={strings.MONTH} value={month} onChange={(e) => setMonth(e.target.value)} InputLabelProps={{ shrink: true }} />
+              <Button variant="contained" onClick={() => runMonthly(effectiveSupplier, month)}>{strings.RUN_MONTHLY}</Button>
+            </Box>
+            {monthly && (
+              <Box sx={{ mt: 1 }}>
+                <Typography>
+                  {monthly.month}: {strings.COL_BOOKINGS} {monthly.current.bookings} · {strings.COL_COLLECTED} {bMoney(monthly.current.collected)} · {strings.COL_NET} {bMoney(monthly.current.net)} · {strings.FLEET_OCCUPANCY} {monthly.current.fleetOccupancyPct !== null ? `${monthly.current.fleetOccupancyPct.toFixed(2)}%` : '—'}
+                </Typography>
+                <Typography>
+                  {strings.VS_PREVIOUS} ({monthly.previousMonth}): {strings.COL_COLLECTED} {monthly.deltas.collected.deltaPct !== null ? `${monthly.deltas.collected.deltaPct.toFixed(2)}%` : '—'} · {strings.COL_BOOKINGS} {monthly.deltas.bookings.deltaPct !== null ? `${monthly.deltas.bookings.deltaPct.toFixed(2)}%` : '—'}
+                </Typography>
+                {monthly.topCar && (
+                  <Typography>{strings.TOP_CAR}: {monthly.topCar.carName} — {bMoney(monthly.topCar.collected)} ({`${monthly.topCar.occupancyPct.toFixed(2)}%`})</Typography>
+                )}
+              </Box>
+            )}
+          </Box>
           {builderResult?.comparison && (
             <Box sx={{ mt: 2 }}>
               <Typography variant="subtitle1">{strings.PREVIOUS}: {builderResult.comparison.previousFrom.slice(0, 10)} → {builderResult.comparison.previousTo.slice(0, 10)}</Typography>

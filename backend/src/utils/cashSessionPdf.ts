@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import * as env from '../config/env.config'
 
 /**
  * GA-PAR-24 — per-session cash closing (Z) report renderer (generate-on-demand).
@@ -107,7 +108,7 @@ export const renderCashSessionPdf = async (input: CashSessionPdfInput): Promise<
   const pendingMovements = input.movements.filter((m) => m.status === 'pending')
 
   const lines: string[] = [
-    'Gestion Auto - Cash session closing report (Z-report)',
+    `${env.WEBSITE_NAME} - Cash session closing report (Z-report)`,
     `Session: ${input.account} - opened ${new Date(input.openedAt).toISOString().slice(0, 10)} - id ${input.sessionShortId}`,
     `Status: ${input.status}`,
     '',

@@ -12,5 +12,9 @@ const routes = {
   dashboardSummary: '/api/dashboard/summary',
   // GA-PAR-17 — per-car PDF (scorecard #21 residual), ReadPayments.
   carPdf: '/api/reports/car/:carId/pdf',
+  // R30 — fleet occupancy / per-car analytics + monthly owner value
+  // summary (renewal proof), ReadReports like the builder.
+  fleetAnalytics: '/api/reports/fleet-analytics',
+  monthlyValue: '/api/reports/monthly-value',
 }
 export default routes

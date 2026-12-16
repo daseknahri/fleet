@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import * as env from '../config/env.config'
 
 /**
  * GA-PAR-17 — per-car report PDF renderer (generate-on-demand).
@@ -78,7 +79,7 @@ export const renderCarPdf = async (input: CarPdfInput): Promise<Buffer> => {
   const { supplier, car, figures } = input
   const currency = (input.currency || 'MAD').toUpperCase()
   const lines: string[] = [
-    'Gestion Auto - Per-car report',
+    `${env.WEBSITE_NAME} - Per-car report`,
     `Period: ${day(input.from)} to ${day(input.to)}`,
     `Metric dictionary: v${input.metricDictionaryVersion}`,
     '',

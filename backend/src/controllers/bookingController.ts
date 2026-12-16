@@ -26,6 +26,7 @@ import AdditionalDriver from '../models/AdditionalDriver'
 import * as helper from '../utils/helper'
 import * as mailHelper from '../utils/mailHelper'
 import { deliverNotification } from '../utils/reminderNotify'
+import { notifyAgencyStaff } from '../utils/staffNotify'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 import { sendApiError } from '../utils/apiError'
@@ -986,9 +987,15 @@ export const finalizePaidCheckoutBooking = async (
       logger.error(`[booking.finalizePaidCheckoutBooking] Confirmation email failed for paid booking ${booking._id}; booking stays paid`, err)
     }
     try {
-      i18n.locale = supplier.language
-      const message = i18n.t('BOOKING_PAID_NOTIFICATION')
-      await notify(user, booking._id.toString(), supplier, message)
+      // R30: every active agency member is notified, not only the
+      // supplier account — counter staff see the booking land.
+      await notifyAgencyStaff({
+        supplierId: supplier._id.toString(),
+        actorName: user.fullName,
+        messageKey: 'BOOKING_PAID_NOTIFICATION',
+        bookingId: booking._id.toString(),
+        displayId: booking.reference || booking._id.toString(),
+      })
 
       const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
       if (admin) {
@@ -2571,15 +2578,20 @@ export const checkout = async (req: Request, res: Response) => {
       // Notify supplier + admin. F1 / W4 GAP-06: same log-and-continue rule
       // as the confirmation email — the booking is already saved.
       try {
-        i18n.locale = supplier.language
-        let message = i18n.t('BOOKING_PAY_LATER_NOTIFICATION')
-        await notify(user, booking._id.toString(), supplier, message)
+        // R30: fan out to all active agency staff (see paid path).
+        await notifyAgencyStaff({
+          supplierId: supplier._id.toString(),
+          actorName: user.fullName,
+          messageKey: 'BOOKING_PAY_LATER_NOTIFICATION',
+          bookingId: booking._id.toString(),
+          displayId: booking.reference || booking._id.toString(),
+        })
 
         // Notify admin
         const admin = !!env.ADMIN_EMAIL && (await User.findOne({ email: env.ADMIN_EMAIL, type: bookcarsTypes.UserType.Admin }))
         if (admin) {
           i18n.locale = admin.language
-          message = i18n.t('BOOKING_PAY_LATER_NOTIFICATION')
+          const message = i18n.t('BOOKING_PAY_LATER_NOTIFICATION')
           await notify(user, booking._id.toString(), admin, message)
         }
       } catch (err) {
@@ -4473,6 +4485,25 @@ export const declareWhatsAppPayment = async (req: Request, res: Response) => {
     if (typeof outcome.body === 'string') {
       res.status(outcome.status).send(outcome.body)
     } else {
+      // R30: a NEW declaration (201) notifies all active agency
+      // staff — before this, nobody was told and the customer who
+      // sent the transfer waited until someone opened the queue.
+      // The idempotent retry (200, existing claim) does not
+      // re-notify. Best-effort: notifyAgencyStaff never throws.
+      if (outcome.status === 201) {
+        const claim = outcome.body as { amount?: number, currency?: string }
+        const driver = await User.findById(booking.driver).select('fullName').lean()
+        await notifyAgencyStaff({
+          supplierId: booking.supplier.toString(),
+          actorName: driver?.fullName,
+          messageKey: 'WHATSAPP_DECLARATION_NOTIFICATION',
+          bookingId: booking._id.toString(),
+          displayId: booking.reference || booking._id.toString(),
+          detail: claim.amount ? `(${claim.amount} ${claim.currency || ''})`.trim() : undefined,
+          adminPath: 'whatsapp-payments',
+          subjectType: 'whatsapp-declaration',
+        })
+      }
       res.status(outcome.status).json(outcome.body)
     }
   } catch (err) {

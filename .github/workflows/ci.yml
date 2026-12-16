@@ -7,15 +7,19 @@
 #
 # No deploy, no publish, no secrets: the CI MongoDB runs without auth and
 # the only env values set here are non-secret test values (dummy cookie/JWT
-# secrets, CI-only). The first real hosted run happens on the push to main
-# that carries this file.
+# secrets, CI-only).
+#
+# R30: ga-deploy added. Production ships from ga-deploy (Coolify imports
+# that branch head), so gating only main meant prod deploys were ungated
+# by hosted CI. Every push to ga-deploy now runs the same gates before
+# the Coolify redeploy step; a red run on ga-deploy = do not redeploy.
 name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, ga-deploy]
   pull_request:
-    branches: [main]
+    branches: [main, ga-deploy]
 
 permissions:
   contents: read

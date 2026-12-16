@@ -104,13 +104,18 @@ services:
     # when the baked .env is cleaned up. Do NOT re-add env_file.
     environment:
       NODE_ENV: production
-      BC_API_HOST: https://api.gestionauto.ibnbatoutaweb.com
-      BC_ADMIN_HOST: https://admin.gestionauto.ibnbatoutaweb.com
-      BC_FRONTEND_HOST: https://gestionauto.ibnbatoutaweb.com
+      # R30 provisioning: hosts/brand are env-driven with today's
+      # production values as defaults, so a copy-per-client stack is
+      # a new Coolify app + env set, never a compose edit.
+      BC_API_HOST: ${BC_API_HOST:-https://api.gestionauto.ibnbatoutaweb.com}
+      BC_ADMIN_HOST: ${BC_ADMIN_HOST:-https://admin.gestionauto.ibnbatoutaweb.com}
+      BC_FRONTEND_HOST: ${BC_FRONTEND_HOST:-https://gestionauto.ibnbatoutaweb.com}
+      BC_WEBSITE_NAME: ${BC_WEBSITE_NAME:-Gestion Auto}
+      BC_DOCUMENT_PREFIX: ${BC_DOCUMENT_PREFIX:-GA}
       BC_DB_URI: mongodb://admin:${SERVICE_PASSWORD_MONGO}@mongo:27017/bookcars?authSource=admin&appName=bookcars&replicaSet=rs0
       BC_JWT_SECRET: ${SERVICE_BASE64_64_JWT}
       BC_COOKIE_SECRET: ${SERVICE_BASE64_64_COOKIE}
-      BC_AUTH_COOKIE_DOMAIN: ibnbatoutaweb.com
+      BC_AUTH_COOKIE_DOMAIN: ${BC_AUTH_COOKIE_DOMAIN:-ibnbatoutaweb.com}
       # Deploy 2026-12-14 — provider-disabled mode + mail catcher.
       # Cash / wire / WhatsApp-confirm is the launch model: Stripe,
       # PayPal and reCAPTCHA stay OFF until real credentials are set
@@ -176,6 +181,9 @@ services:
     build:
       context: .
       dockerfile: ./admin/Dockerfile
+      args:
+        VITE_BC_WEBSITE_NAME: ${VITE_BC_WEBSITE_NAME:-Gestion Auto}
+        VITE_BC_API_HOST: ${VITE_BC_API_HOST:-https://api.gestionauto.ibnbatoutaweb.com}
     # R13-INF-05 — 512m / 0.5 CPU.
     mem_limit: 512m
     cpus: 0.5
@@ -196,6 +204,9 @@ services:
     build:
       context: .
       dockerfile: ./frontend/Dockerfile
+      args:
+        VITE_BC_WEBSITE_NAME: ${VITE_BC_WEBSITE_NAME:-Gestion Auto}
+        VITE_BC_API_HOST: ${VITE_BC_API_HOST:-https://api.gestionauto.ibnbatoutaweb.com}
     # R13-INF-05 — 512m / 0.5 CPU.
     mem_limit: 512m
     cpus: 0.5

@@ -70,6 +70,7 @@ export const fr = {
   BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART3: '. La réservation est conservée pour vérification jusqu’au ',
   BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART4: ', après quoi elle pourra être supprimée. Veuillez vérifier le paiement auprès du fournisseur et examiner la réservation.',
   BOOKING_PAID_NOTIFICATION: 'a payé la réservation',
+  WHATSAPP_DECLARATION_NOTIFICATION: 'a déclaré un virement bancaire WhatsApp pour la réservation',
   CANCEL_BOOKING_NOTIFICATION: "a fait une demande d'annulation de la réservation",
   BOOKING_UPDATED_NOTIFICATION_PART1: 'Le statut de la réservation',
   BOOKING_UPDATED_NOTIFICATION_PART2: 'a été mis à jour.',

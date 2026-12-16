@@ -70,6 +70,7 @@ export const en = {
   BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART3: '. The booking is kept for review until ',
   BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART4: ', after which it may be deleted. Please check the payment with the provider and review the booking.',
   BOOKING_PAID_NOTIFICATION: 'paid the booking',
+  WHATSAPP_DECLARATION_NOTIFICATION: 'declared a WhatsApp bank transfer for booking',
   CANCEL_BOOKING_NOTIFICATION: 'made a request to cancel the booking',
   BOOKING_UPDATED_NOTIFICATION_PART1: 'The status of the booking',
   BOOKING_UPDATED_NOTIFICATION_PART2: 'was updated.',

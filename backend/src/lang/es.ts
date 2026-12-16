@@ -70,6 +70,7 @@ export const es = {
   BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART3: '. La reserva se conservará para su revisión hasta el ',
   BOOKING_PROVIDER_UNREACHABLE_EMAIL_PART4: ', después de lo cual podrá eliminarse. Compruebe el pago con el proveedor y revise la reserva.',
   BOOKING_PAID_NOTIFICATION: 'ha pagado la reserva',
+  WHATSAPP_DECLARATION_NOTIFICATION: 'declaró una transferencia bancaria por WhatsApp para la reserva',
   CANCEL_BOOKING_NOTIFICATION: 'ha solicitado la cancelación de la reserva',
   BOOKING_UPDATED_NOTIFICATION_PART1: 'El estado de la reserva',
   BOOKING_UPDATED_NOTIFICATION_PART2: 'ha sido actualizado.',

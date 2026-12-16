@@ -1391,6 +1391,8 @@ export interface UpdateSupplierPayload {
   minimumRentalDays?: number
   priceChangeRate?: number
   supplierCarLimit?: number
+  /** R30: public storefront visibility; absent = listed (seed supplier identity hidden). */
+  publiclyListed?: boolean
   notifyAdminOnNewCar?: boolean
   blacklisted?: boolean
   ice?: string
@@ -1551,6 +1553,8 @@ export interface CreateUserPayload {
   license?: string
   priceChangeRate?: number
   supplierCarLimit?: number
+  /** R30: public storefront visibility; absent = listed (seed supplier identity hidden). */
+  publiclyListed?: boolean
   notifyAdminOnNewCar?: boolean
   ice?: string
   registreCommerce?: string
@@ -1695,6 +1699,8 @@ export interface User {
   minimumRentalDays?: number
   priceChangeRate?: number
   supplierCarLimit?: number
+  /** R30: public storefront visibility; absent = listed (seed supplier identity hidden). */
+  publiclyListed?: boolean
   notifyAdminOnNewCar?: boolean
   isSocial?: boolean
   ice?: string
@@ -2410,6 +2416,82 @@ export interface ReportBuilderResult {
     previousTotals: ReportBuilderTotals
     deltas: Record<string, ReportDelta>
   }
+}
+
+
+/** R30 — fleet occupancy / per-car analytics (GET /api/reports/fleet-analytics). */
+export interface FleetAnalyticsCarRow {
+  carId: string
+  carName: string
+  bookingsCount: number
+  rentedDaysRaw: number
+  rentedDays: number
+  occupancyPct: number
+  contractAmount: number
+  collected: number
+  remaining: number
+  expenses: number
+  paidExpenses: number
+  net: number
+  netAccrued: number
+}
+
+export interface FleetAnalyticsResult {
+  metricDictionaryVersion: string
+  currency: string
+  timezone: string
+  from: string
+  to: string
+  periodDays: number
+  fleetSize: number
+  availableCarDays: number
+  rentedCarDays: number
+  fleetOccupancyPct: number | null
+  idleCars: number
+  rows: FleetAnalyticsCarRow[]
+  totals: {
+    bookingsCount: number
+    contractAmount: number
+    collected: number
+    remaining: number
+    expenses: number
+    paidExpenses: number
+    net: number
+    netAccrued: number
+  }
+}
+
+/** R30 — monthly owner value summary (GET /api/reports/monthly-value), the renewal proof. */
+export interface MonthlyValueSummary {
+  bookings: number
+  contractAmount: number
+  collected: number
+  remaining: number
+  expenses: number
+  paidExpenses: number
+  net: number
+  fleetSize: number
+  fleetOccupancyPct: number | null
+  rentedCarDays: number
+  availableCarDays: number
+  idleCars: number
+}
+
+export interface MonthlyValueResult {
+  metricDictionaryVersion: string
+  currency: string
+  timezone: string
+  month: string
+  previousMonth: string
+  current: MonthlyValueSummary
+  previous: MonthlyValueSummary
+  deltas: {
+    bookings: { delta: number, deltaPct: number | null }
+    collected: { delta: number, deltaPct: number | null }
+    net: { delta: number, deltaPct: number | null }
+    fleetOccupancyPct: { delta: number | null }
+  }
+  topCar: { carId: string, carName: string, collected: number, occupancyPct: number, bookingsCount: number } | null
 }
 
 /** GA-PAR-14 — drill-down contributing records for one builder scope. */

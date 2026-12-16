@@ -37,6 +37,7 @@ import CashSession from '../models/CashSession'
 import { supportsTransactions } from '../utils/ledger'
 import { normalizeWhatsAppNumber } from '../utils/whatsappNumber'
 import { isSeedSupplier } from '../utils/seedGuard'
+import { isSupplierPubliclyListed } from '../utils/publicSupplier'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
 import CashMovement from '../models/CashMovement'
 import MaintenanceExpense from '../models/MaintenanceExpense'
@@ -163,6 +164,7 @@ export const update = async (req: Request, res: Response) => {
         supplierCarLimit,
         notifyAdminOnNewCar,
         blacklisted,
+        publiclyListed,
       } = body
       // R24: numeric commercial fields must be JSON numbers when set
       // (true->[1], [5]->5, '5' string casts hid caller bugs; the admin
@@ -171,6 +173,12 @@ export const update = async (req: Request, res: Response) => {
       const numericChecks: [string, unknown][] = [['minimumRentalDays', minimumRentalDays]]
       if (isAdmin) {
         numericChecks.push(['priceChangeRate', priceChangeRate], ['supplierCarLimit', supplierCarLimit])
+      }
+      // R30: publiclyListed is a strict JSON boolean when present
+      // (a 'false' string is truthy and would list a hidden agency).
+      if (publiclyListed !== undefined && typeof publiclyListed !== 'boolean') {
+        res.status(400).send('Invalid publiclyListed')
+        return
       }
       const invalidNumeric = numericChecks.find(([, v]) => v !== undefined && v !== null && v !== '' && (typeof v !== 'number' || !Number.isFinite(v)))
       if (invalidNumeric) {
@@ -196,6 +204,11 @@ export const update = async (req: Request, res: Response) => {
         supplier.whatsappNumber = normalized.value
       }
       supplier.licenseRequired = licenseRequired
+      // R30: absent = leave unchanged (older admin forms do not send
+      // it); present boolean = set storefront visibility.
+      if (publiclyListed !== undefined) {
+        supplier.publiclyListed = publiclyListed
+      }
       supplier.minimumRentalDays = minimumRentalDays
       supplier.notifyAdminOnNewCar = notifyAdminOnNewCar
       // R15 (auth P2-6) — platform commercial controls are
@@ -235,6 +248,7 @@ export const update = async (req: Request, res: Response) => {
         licenseRequired: supplier.licenseRequired,
         priceChangeRate: supplier.priceChangeRate,
         supplierCarLimit: supplier.supplierCarLimit,
+        publiclyListed: supplier.publiclyListed,
         notifyAdminOnNewCar: supplier.notifyAdminOnNewCar,
         blacklisted: supplier.blacklisted,
         ice: supplier.ice,
@@ -727,6 +741,20 @@ export const getAllSuppliers = async (req: Request, res: Response) => {
       { collation: { locale: env.DEFAULT_LANGUAGE, strength: 2 } },
     )
 
+    // R30: this endpoint is public (storefront supplier filter) AND
+    // used by the admin panel. Agency sessions (admin/supplier/staff)
+    // keep the full list; anonymous and customer callers no longer
+    // see a non-listed supplier — in particular the seed/test
+    // supplier "GA Qualification Agency" that was publicly exposed.
+    const agencySession = !!req.user && [
+      bookcarsTypes.UserType.Admin,
+      bookcarsTypes.UserType.Supplier,
+      bookcarsTypes.UserType.Staff,
+    ].includes(req.user.type)
+    if (!agencySession) {
+      data = data.filter((supplier) => isSupplierPubliclyListed(supplier))
+    }
+
     data = data.map((supplier) => {
       const { _id, fullName, avatar } = supplier
       return { _id, fullName, avatar }
@@ -1004,6 +1032,9 @@ export const getFrontendSuppliers = async (req: Request, res: Response) => {
             _id: '$supplier._id',
             fullName: { $first: '$supplier.fullName' },
             avatar: { $first: '$supplier.avatar' },
+            // R30: carried only to filter non-listed suppliers below;
+            // stripped before the response.
+            publiclyListed: { $first: '$supplier.publiclyListed' },
             carCount: { $sum: 1 },
           },
         },
@@ -1011,7 +1042,13 @@ export const getFrontendSuppliers = async (req: Request, res: Response) => {
       ],
       { collation: { locale: env.DEFAULT_LANGUAGE, strength: 2 } },
     )
-    res.json(data)
+    // R30: the public supplier filter never lists a non-listed
+    // supplier (seed/test supplier included). Its cars remain in
+    // public search under the platform brand (see getFrontendCars).
+    const listed = data
+      .filter((supplier) => isSupplierPubliclyListed(supplier))
+      .map(({ publiclyListed, ...supplier }) => supplier)
+    res.json(listed)
   } catch (err) {
     logger.error(`[supplier.getFrontendSuppliers] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))

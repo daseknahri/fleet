@@ -43,5 +43,9 @@ export const deleteView = (id: string, supplier?: string): Promise<number> => ax
 
 export const dashboardSummary = (from: string, to: string, supplier?: string): Promise<bookcarsTypes.DashboardSummary> => axiosInstance.get('/api/dashboard/summary', { params: { from, to, ...(supplier ? { supplier } : {}) }, withCredentials: true }).then((res) => res.data)
 
+// R30 — fleet occupancy / per-car analytics + monthly owner value.
+export const fleetAnalytics = (from: string, to: string, supplier?: string): Promise<bookcarsTypes.FleetAnalyticsResult> => axiosInstance.get('/api/reports/fleet-analytics', { params: { from, to, ...(supplier ? { supplier } : {}) }, withCredentials: true }).then((res) => res.data)
+export const monthlyValue = (month: string, supplier?: string): Promise<bookcarsTypes.MonthlyValueResult> => axiosInstance.get('/api/reports/monthly-value', { params: { month, ...(supplier ? { supplier } : {}) }, withCredentials: true }).then((res) => res.data)
+
 // GA-PAR-17 — per-car PDF (scorecard #21 residual).
 export const carPdf = (carId: string, from: string, to: string, supplier?: string) => axiosInstance.get(`/api/reports/car/${encodeURIComponent(carId)}/pdf`, { params: { from, to, ...(supplier ? { supplier } : {}) }, responseType: 'blob', withCredentials: true }).then((res) => res.data as Blob)

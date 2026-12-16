@@ -10,6 +10,15 @@ COPY ./packages /bookcars/packages
 # R13-INF-10: npm ci (exact lockfile reproduction) instead of
 # npm install --force; npm ci --dry-run passes on this lockfile.
 RUN npm ci
+# R30 rename/provisioning: brand + API host are build-time values for
+# the SPA. Defaults reproduce today's production build exactly; a
+# copy-per-client deployment overrides them via compose build args
+# (Coolify env), no source edit. Shell env wins over the copied
+# .env.docker in Vite's loadEnv.
+ARG VITE_BC_WEBSITE_NAME=Gestion Auto
+ARG VITE_BC_API_HOST=https://api.gestionauto.ibnbatoutaweb.com
+ENV VITE_BC_WEBSITE_NAME=$VITE_BC_WEBSITE_NAME
+ENV VITE_BC_API_HOST=$VITE_BC_API_HOST
 RUN npm run build
 
 # R13-INF-10: base pinned to the exact image stable-alpine resolved to

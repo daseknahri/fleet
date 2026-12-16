@@ -18,6 +18,7 @@ import { lateReturnBookingFilter, notTemporaryBookingFilter } from '../utils/boo
 import { parseDateRange } from '../utils/casablancaDate'
 import { renderCarPdf } from '../utils/carPdf'
 import { agencySupplierId } from '../utils/agencyAuthorization'
+import { computeFleetAnalytics, deltaPct, FleetCarInput } from '../utils/fleetAnalytics'
 import * as logger from '../utils/logger'
 
 /*
@@ -1373,6 +1374,164 @@ export const deleteView = async (req: Request, res: Response) => {
     res.status(204).send()
   } catch (err) {
     logger.error('[reports.deleteView]', err)
+    res.status(400).send('Invalid report request')
+  }
+}
+
+// ---------------------------------------------------------------------
+// R30 — fleet occupancy / per-car analytics + monthly owner value
+// (renewal proof). Additive definitions (dictionary note
+// v2026-12-16.1 in utils/fleetAnalytics.ts); every money figure comes
+// from the same computePeriod core as the builder, so these surfaces
+// cannot drift from the established metrics. The builder's per-car
+// rows only covered cars with bookings/expenses — here EVERY
+// non-trashed car appears, idle ones included, and the fleet
+// headline is rented car-days / available car-days with per-car
+// rented days capped at the period length.
+// ---------------------------------------------------------------------
+
+const fleetAnalyticsFor = async (supplier: mongoose.Types.ObjectId, from: Date, to: Date) => {
+  const [data, cars] = await Promise.all([
+    computePeriod(supplier, from, to),
+    Car.find({ supplier, deletedAt: null }).select('_id name').lean(),
+  ])
+  const byCar = new Map<string, FleetCarInput>()
+  for (const car of cars) {
+    byCar.set(car._id.toString(), {
+      carId: car._id.toString(),
+      carName: car.name || '',
+      bookingsCount: 0,
+      rentedDaysRaw: 0,
+      contractAmount: 0,
+      collected: 0,
+      remaining: 0,
+      expenses: 0,
+      paidExpenses: 0,
+    })
+  }
+  for (const booking of data.bookings) {
+    const row = byCar.get(booking.carId)
+    if (!row) {
+      continue // booking on a since-trashed car: period totals keep it, fleet rows do not
+    }
+    row.bookingsCount += 1
+    row.rentedDaysRaw += booking.intersectDays
+    row.contractAmount += booking.contractAmount
+    row.collected += booking.collected
+    row.remaining += booking.remaining
+  }
+  for (const expense of data.expenses) {
+    if (!expense.carId) {
+      continue // general expense: period totals only, never a car row
+    }
+    const row = byCar.get(expense.carId)
+    if (!row) {
+      continue
+    }
+    row.expenses += expense.amount
+    row.paidExpenses += expense.paidAmount ?? 0
+  }
+  return { analytics: computeFleetAnalytics([...byCar.values()], data.periodDays), periodTotals: data.totals }
+}
+
+export const fleetAnalytics = async (req: Request, res: Response) => {
+  try {
+    const supplier = supplierFor(req)
+    if (!supplier) {
+      res.status(400).send('Agency filter required')
+      return
+    }
+    const { from, to } = resolveRange(req.query)
+    const { analytics, periodTotals } = await fleetAnalyticsFor(supplier, from, to)
+    res.json({
+      metricDictionaryVersion: METRIC_DICTIONARY_VERSION,
+      currency: env.BASE_CURRENCY.toUpperCase(),
+      timezone: env.TIMEZONE,
+      from,
+      to,
+      ...analytics,
+      periodTotals,
+    })
+  } catch (err) {
+    logger.error('[reports.fleetAnalytics]', err)
+    res.status(400).send('Invalid report request')
+  }
+}
+
+/**
+ * Monthly owner value summary — the renewal-proof one-pager:
+ * what the system processed and collected for the agency in a
+ * Casablanca calendar month, fleet occupancy, the best-earning car,
+ * and the same figures for the previous month with deltas.
+ * `?month=YYYY-MM` (default: current Casablanca month).
+ */
+export const monthlyValue = async (req: Request, res: Response) => {
+  try {
+    const supplier = supplierFor(req)
+    if (!supplier) {
+      res.status(400).send('Agency filter required')
+      return
+    }
+    const monthRaw = typeof req.query.month === 'string' && req.query.month
+      ? req.query.month
+      : localDateKey(new Date()).slice(0, 7)
+    const monthNumber = Number(monthRaw.slice(5, 7))
+    const range = /^\d{4}-\d{2}$/.test(monthRaw) && monthNumber >= 1 && monthNumber <= 12
+      ? bucketRange(monthRaw, 'month')
+      : null
+    if (!range) {
+      res.status(400).send('Invalid month (expected YYYY-MM)')
+      return
+    }
+    const [y, m] = monthRaw.split('-').map(Number)
+    const prevMonth = m === 1 ? `${y - 1}-12` : `${y}-${pad2(m - 1)}`
+    const prevRange = bucketRange(prevMonth, 'month') as { start: Date, end: Date }
+    // computePeriod treats `to` as an inclusive-ish bound (from < to,
+    // expenses date <= to); bucketRange end is the next month start,
+    // so step back 1ms to keep the month exact.
+    const current = await fleetAnalyticsFor(supplier, range.start, new Date(range.end.getTime() - 1))
+    const previous = await fleetAnalyticsFor(supplier, prevRange.start, new Date(prevRange.end.getTime() - 1))
+    const summarise = (result: Awaited<ReturnType<typeof fleetAnalyticsFor>>) => ({
+      bookings: result.periodTotals.bookingsCount,
+      contractAmount: result.periodTotals.contractAmount,
+      collected: result.periodTotals.collected,
+      remaining: result.periodTotals.remaining,
+      expenses: result.periodTotals.expenses,
+      paidExpenses: result.periodTotals.paidExpenses,
+      net: result.periodTotals.net,
+      fleetSize: result.analytics.fleetSize,
+      fleetOccupancyPct: result.analytics.fleetOccupancyPct,
+      rentedCarDays: result.analytics.rentedCarDays,
+      availableCarDays: result.analytics.availableCarDays,
+      idleCars: result.analytics.idleCars,
+    })
+    const cur = summarise(current)
+    const prev = summarise(previous)
+    const topCar = current.analytics.rows.find((row) => row.collected > 0) || null
+    res.json({
+      metricDictionaryVersion: METRIC_DICTIONARY_VERSION,
+      currency: env.BASE_CURRENCY.toUpperCase(),
+      timezone: env.TIMEZONE,
+      month: monthRaw,
+      previousMonth: prevMonth,
+      current: cur,
+      previous: prev,
+      deltas: {
+        bookings: { delta: cur.bookings - prev.bookings, deltaPct: deltaPct(cur.bookings, prev.bookings) },
+        collected: { delta: round(cur.collected - prev.collected), deltaPct: deltaPct(cur.collected, prev.collected) },
+        net: { delta: round(cur.net - prev.net), deltaPct: deltaPct(cur.net, prev.net) },
+        fleetOccupancyPct: {
+          delta: cur.fleetOccupancyPct !== null && prev.fleetOccupancyPct !== null
+            ? round(cur.fleetOccupancyPct - prev.fleetOccupancyPct)
+            : null,
+        },
+      },
+      topCar: topCar
+        ? { carId: topCar.carId, carName: topCar.carName, collected: topCar.collected, occupancyPct: topCar.occupancyPct, bookingsCount: topCar.bookingsCount }
+        : null,
+    })
+  } catch (err) {
+    logger.error('[reports.monthlyValue]', err)
     res.status(400).send('Invalid report request')
   }
 }

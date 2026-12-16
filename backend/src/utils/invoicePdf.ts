@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import * as env from '../config/env.config'
 
 /**
  * GA-PAR-03 — invoice PDF renderer (generate-on-demand).
@@ -112,7 +113,7 @@ export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage,
 
   const lines: string[] = isQuote
     ? [
-      'Gestion Auto - DEVIS',
+      `${env.WEBSITE_NAME} - DEVIS`,
       `Quote number: ${invoice.number || '-'}`,
       `Date: ${invoice.issuedAt ? new Date(invoice.issuedAt).toISOString() : '-'}`,
       `Status: ${invoice.status || ''}`,
@@ -121,7 +122,7 @@ export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage,
       supplier?.fullName || '-',
     ]
     : [
-      'Gestion Auto - Invoice',
+      `${env.WEBSITE_NAME} - Invoice`,
       `Invoice number: ${invoice.number || '-'}`,
       `Issued: ${invoice.issuedAt ? new Date(invoice.issuedAt).toISOString() : '-'}`,
       `Status: ${invoice.status || ''}`,
