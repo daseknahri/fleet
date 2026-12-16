@@ -35,10 +35,15 @@ services:
     # already capped at 0.25 GB inside it).
     mem_limit: 2g
     cpus: 1.0
+    # Mongo keyfile restart-safety (16 Dec 2026 outage): the keyfile
+    # persists in the container layer as mongodb:400 across restarts,
+    # and truncating it in place can fail Permission denied, looping
+    # mongo. rm -f first (as docker-compose.dev.yml already did) so
+    # every start writes a fresh keyfile, then chown + chmod 400.
     command:
       - bash
       - -lc
-      - openssl rand -base64 756 > /tmp/mongodb-keyfile && chown mongodb:mongodb /tmp/mongodb-keyfile && chmod 400 /tmp/mongodb-keyfile && exec /usr/local/bin/docker-entrypoint.sh mongod --quiet --replSet rs0 --bind_ip_all --keyFile /tmp/mongodb-keyfile --wiredTigerCacheSizeGB 0.25
+      - rm -f /tmp/mongodb-keyfile && openssl rand -base64 756 > /tmp/mongodb-keyfile && chown mongodb:mongodb /tmp/mongodb-keyfile && chmod 400 /tmp/mongodb-keyfile && exec /usr/local/bin/docker-entrypoint.sh mongod --quiet --replSet rs0 --bind_ip_all --keyFile /tmp/mongodb-keyfile --wiredTigerCacheSizeGB 0.25
     restart: always
     environment:
       MONGO_INITDB_ROOT_USERNAME: admin
