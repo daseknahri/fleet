@@ -17,8 +17,14 @@ RUN npm ci
 # .env.docker in Vite's loadEnv.
 ARG VITE_BC_WEBSITE_NAME=Gestion Auto
 ARG VITE_BC_API_HOST=https://api.gestionauto.ibnbatoutaweb.com
+# Contact email is build-time too (legal pages, pricing CTA, contact
+# forms). Empty default = no placeholder contact is baked in; set a
+# real address in Coolify (VITE_BC_CONTACT_EMAIL + BC_CONTACT_EMAIL)
+# before redeploy. Go-live pre-flight blocks on a missing/.local one.
+ARG VITE_BC_CONTACT_EMAIL=
 ENV VITE_BC_WEBSITE_NAME=$VITE_BC_WEBSITE_NAME
 ENV VITE_BC_API_HOST=$VITE_BC_API_HOST
+ENV VITE_BC_CONTACT_EMAIL=$VITE_BC_CONTACT_EMAIL
 RUN npm run build
 
 # R13-INF-10: base pinned to the exact image stable-alpine resolved to
