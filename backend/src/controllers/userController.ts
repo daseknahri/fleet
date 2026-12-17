@@ -43,6 +43,7 @@ import { isSeedSupplier } from '../utils/seedGuard'
 import { supportsTransactions } from '../utils/ledger'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
 import { issueAccountToken, peekAccountToken, consumeAccountToken, revokeAccountTokens, hashAccountToken } from '../utils/accountToken'
+import { contactMailGate } from '../utils/commercial'
 
 /**
  * Get status message as HTML.
@@ -3372,8 +3373,34 @@ export const sendEmail = async (req: Request, res: Response) => {
       res.status(400).json({ message: 'A valid sender email address is required.' })
       return
     }
-    if ((subject && subject.length > 200) || (message && message.length > 10000)) {
+    if ((subject !== undefined && typeof subject !== 'string')
+      || (message !== undefined && typeof message !== 'string')
+      || (subject && subject.length > 200) || (message && message.length > 10000)) {
       res.status(400).json({ message: 'Subject or message is too long.' })
+      return
+    }
+
+    // Launch-tomorrow P1: never tell a visitor "message sent" when
+    // the inbox is a placeholder or SMTP only captures mail. The
+    // frontend shows its generic error on non-200, so the lead is
+    // not silently lost behind a success toast.
+    const gate = contactMailGate({
+      isProduction: process.env.NODE_ENV === 'production',
+      contactEmail: env.CONTACT_EMAIL,
+      smtp: {
+        host: env.SMTP_HOST,
+        port: env.SMTP_PORT,
+        user: env.SMTP_USER,
+        pass: env.SMTP_PASS,
+        from: env.SMTP_FROM,
+        ci: env.CI,
+        declaredMode: env.SMTP_MODE,
+        autoVerifyOnSignup: env.AUTO_VERIFY_ON_SIGNUP,
+      },
+    })
+    if (!gate.ok) {
+      logger.error('[user.sendEmail] contact mail not deliverable', gate.reason)
+      res.status(503).json({ message: 'Contact email is not available yet. Please try again later.' })
       return
     }
 

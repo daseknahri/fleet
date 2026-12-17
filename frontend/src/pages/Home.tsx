@@ -155,7 +155,15 @@ const Home = () => {
   // the live fleet proves every car unlimited — never claim unlimited
   // before the data says so.
   const fleetCount = fleetSummary?.totalCars
-  const placeNames = [...new Set((locations || []).map((l) => l.name).filter(Boolean))]
+  // Launch-tomorrow P1 (17 Dec 2026): TEST seed locations must never
+  // become a public claim. Prod listed "TEST - Casablanca ..." in the
+  // trust strip and counted them as "6 places in Morocco" before the
+  // first business replaced the seed data. Real locations (no TEST
+  // prefix) list and count exactly as before; all-TEST falls back to
+  // the generic places copy in every language.
+  const placeNames = [...new Set((locations || [])
+    .map((l) => l.name)
+    .filter((name): name is string => typeof name === 'string' && name.length > 0 && !/^\s*test\s*([-\u2013\u2014:]|$)/i.test(name)))]
   const places = placeNames.join(', ') || strings.PLACES_FALLBACK
   // R28 - the hero headline must never list the pickup places: six
   // TEST locations in 47px type overflowed the fixed-height hero and

@@ -331,6 +331,35 @@ export const smtpStatus = (smtp: SmtpShape): SmtpStatus => {
   }
 }
 
+/**
+ * Can a public contact/newsletter message actually reach a human?
+ * Prod 17 Dec 2026: pricing hid the placeholder contact email, yet
+ * the contact + newsletter forms still returned success while
+ * BC_CONTACT_EMAIL was a placeholder and SMTP was catcher-only --
+ * a silently lost lead on the eve of the first business. The forms
+ * must fail honestly (503) until both the inbox is deliverable and
+ * SMTP delivers to real inboxes.
+ */
+export const contactMailGate = (input: {
+  contactEmail: string | undefined | null
+  smtp: SmtpShape
+  /** Only production visitors must never see a fake success; local
+   * dev/test stacks capture mail in mailpit on purpose (mocked
+   * mailer in Jest), so the gate is a no-op there. */
+  isProduction?: boolean
+}): { ok: boolean, reason: 'ok' | 'contact-email-undeliverable' | 'smtp-not-delivering' } => {
+  if (input.isProduction === false) {
+    return { ok: true, reason: 'ok' }
+  }
+  if (!isDeliverableEmail(input.contactEmail)) {
+    return { ok: false, reason: 'contact-email-undeliverable' }
+  }
+  if (!smtpStatus(input.smtp).deliversToRealInboxes) {
+    return { ok: false, reason: 'smtp-not-delivering' }
+  }
+  return { ok: true, reason: 'ok' }
+}
+
 export interface PreflightCheck {
   id: string
   severity: 'blocking' | 'warning'
