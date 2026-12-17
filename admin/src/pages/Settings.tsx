@@ -28,6 +28,8 @@ import { useUserContext, UserContextType } from '@/context/UserContext'
 import BankDetailsForm from '@/components/BankDetailsForm'
 import { schema, FormFields } from '@/models/SettingsForm'
 import SettingForm from '@/components/SettingForm'
+import SectionGuide from '@/components/SectionGuide'
+import { strings as sectionStrings } from '@/lang/section-help'
 
 import '@/assets/css/settings.css'
 
@@ -406,6 +408,12 @@ const Settings = () => {
                 <p>{`${strings.CONN_PUSH}: ${connections.push ? strings.CONN_CONFIGURED : strings.CONN_NOT_CONFIGURED}`}</p>
               </div>
             )}
+          </Paper>
+
+          <Paper className="settings-net settings-net-wrapper" elevation={10}>
+            <h1 className="settings-form-title">{sectionStrings.GUIDE_TITLE}</h1>
+            <p>{sectionStrings.GUIDE_SUBTITLE}</p>
+            <SectionGuide />
           </Paper>
         </div>
       )}

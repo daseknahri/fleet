@@ -65,7 +65,6 @@ const AdminAccessLog = lazy(() => import('@/pages/AdminAccessLog'))
 const Billing = lazy(() => import('@/pages/Billing'))
 const GoLive = lazy(() => import('@/pages/GoLive'))
 const Help = lazy(() => import('@/pages/Help'))
-const SectionHelp = lazy(() => import('@/components/SectionHelp'))
 
 const AppLayout = () => {
   const location = useLocation()
@@ -86,7 +85,6 @@ const AppLayout = () => {
               <OfflineBanner />
               <Suspense fallback={<NProgressIndicator />}>
                 <Header />
-                <SectionHelp />
                 <Outlet />
               </Suspense>
             </div>

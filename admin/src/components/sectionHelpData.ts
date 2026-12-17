@@ -1,8 +1,8 @@
 /**
  * Section directory metadata: one entry per admin section, grouped like
  * the drawer navigation. Titles/descriptions live in
- * @/lang/section-help (fr/ar/en/es). Route aliases (create/update
- * screens) map to their parent section so the banner follows the user.
+ * @/lang/section-help (fr/ar/en/es). Rendered by SectionGuide in
+ * Settings (parameters) and on the Help page.
  */
 export interface SectionInfo {
   key: string
@@ -50,30 +50,3 @@ export const SECTIONS: SectionInfo[] = [
 
 export const SECTION_GROUPS: SectionInfo['group'][] = ['operations', 'finance', 'fleet', 'people', 'system']
 
-const ROUTE_ALIASES: Record<string, string> = {
-  '/dashboard': 'DASHBOARD',
-  '/scheduler': 'SCHEDULER',
-  '/create-booking': 'BOOKINGS',
-  '/update-booking': 'BOOKINGS',
-  '/car': 'CARS',
-  '/create-car': 'CARS',
-  '/update-car': 'CARS',
-  '/supplier': 'SUPPLIERS',
-  '/create-supplier': 'SUPPLIERS',
-  '/update-supplier': 'SUPPLIERS',
-  '/create-location': 'LOCATIONS',
-  '/update-location': 'LOCATIONS',
-  '/create-country': 'COUNTRIES',
-  '/update-country': 'COUNTRIES',
-  '/user': 'USERS',
-  '/create-user': 'USERS',
-  '/update-user': 'USERS',
-}
-
-export const sectionForPath = (pathname: string): SectionInfo | undefined => {
-  const alias = ROUTE_ALIASES[pathname]
-  if (alias) {
-    return SECTIONS.find((section) => section.key === alias)
-  }
-  return SECTIONS.find((section) => section.path === pathname)
-}

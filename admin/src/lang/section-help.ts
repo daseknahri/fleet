@@ -4,16 +4,15 @@ import * as langHelper from '@/utils/langHelper'
 /**
  * Section descriptions (owner request 17 Dec 2026): what each admin
  * section is for and how to handle it daily, cautions included.
- * Shown as a dismissible banner on each page (SectionHelp) and as a
- * full directory on the Help page. fr/ar/en/es parity is enforced by
+ * Shown as a full directory in Settings (parameters) and on the
+ * Help page — never as a banner above the interface. fr/ar/en/es
+ * parity is enforced by
  * scripts/check-i18n-parity.mjs.
  */
 const strings = new LocalizedStrings({
   fr: {
     GUIDE_TITLE: 'Guide des sections',
-    GUIDE_SUBTITLE: 'Chaque section : à quoi elle sert et comment la traiter au quotidien. La même description s’affiche en haut de chaque page (masquable).',
-    HIDE: 'Masquer',
-    OPEN_GUIDE: 'Ouvrir le guide',
+    GUIDE_SUBTITLE: 'Chaque section : à quoi elle sert et comment la traiter au quotidien.',
     GROUP_OPERATIONS: 'Opérations',
     GROUP_FINANCE: 'Finances',
     GROUP_FLEET: 'Flotte',
@@ -92,9 +91,7 @@ const strings = new LocalizedStrings({
   },
   ar: {
     GUIDE_TITLE: 'دليل الأقسام',
-    GUIDE_SUBTITLE: 'كل قسم: لماذا يفيد وكيف يُعالج يوميًا. نفس الوصف يظهر أعلى كل صفحة (قابل للإخفاء).',
-    HIDE: 'إخفاء',
-    OPEN_GUIDE: 'فتح الدليل',
+    GUIDE_SUBTITLE: 'كل قسم: لماذا يفيد وكيف يُعالج يوميًا.',
     GROUP_OPERATIONS: 'العمليات',
     GROUP_FINANCE: 'المالية',
     GROUP_FLEET: 'الأسطول',
@@ -173,9 +170,7 @@ const strings = new LocalizedStrings({
   },
   en: {
     GUIDE_TITLE: 'Section guide',
-    GUIDE_SUBTITLE: 'Every section: what it is for and how to handle it daily. The same description shows at the top of each page (can be hidden).',
-    HIDE: 'Hide',
-    OPEN_GUIDE: 'Open the guide',
+    GUIDE_SUBTITLE: 'Every section: what it is for and how to handle it daily.',
     GROUP_OPERATIONS: 'Operations',
     GROUP_FINANCE: 'Finance',
     GROUP_FLEET: 'Fleet',
@@ -254,9 +249,7 @@ const strings = new LocalizedStrings({
   },
   es: {
     GUIDE_TITLE: 'Guía de secciones',
-    GUIDE_SUBTITLE: 'Cada sección: para qué sirve y cómo tratarla a diario. La misma descripción aparece arriba de cada página (se puede ocultar).',
-    HIDE: 'Ocultar',
-    OPEN_GUIDE: 'Abrir la guía',
+    GUIDE_SUBTITLE: 'Cada sección: para qué sirve y cómo tratarla a diario.',
     GROUP_OPERATIONS: 'Operaciones',
     GROUP_FINANCE: 'Finanzas',
     GROUP_FLEET: 'Flota',

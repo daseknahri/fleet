@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import Layout from '@/components/Layout'
 import { strings } from '@/lang/commercial'
 import { strings as sectionStrings } from '@/lang/section-help'
-import { SECTIONS, SECTION_GROUPS } from '@/components/sectionHelpData'
+import SectionGuide from '@/components/SectionGuide'
 
 import '@/assets/css/commercial.css'
 
@@ -16,8 +16,8 @@ const STORAGE_KEY = 'ga:first-run-checklist'
  *
  * Section descriptions (17 Dec 2026): below the checklist, a directory
  * of every admin section — what it is for and how to handle it daily.
- * The same text shows as a dismissible banner on each page
- * (SectionHelp); hiding a banner never removes it from here.
+ * The same directory lives in Settings (parameters); there is no
+ * banner above the interface.
  */
 const Help = () => {
   const items = [
@@ -73,23 +73,7 @@ const Help = () => {
         </section>
         <h2>{sectionStrings.GUIDE_TITLE}</h2>
         <p className="subtitle">{sectionStrings.GUIDE_SUBTITLE}</p>
-        {SECTION_GROUPS.map((group) => {
-          const text = sectionStrings as unknown as Record<string, string>
-          return (
-            <section className="commercial-card" key={group}>
-              <h3>{text[`GROUP_${group.toUpperCase()}`]}</h3>
-              {SECTIONS.filter((section) => section.group === group).map((section) => (
-                <div className="commercial-help-item" key={section.key} data-section-guide={section.key}>
-                  <div className="grow">
-                    <strong>{text[`${section.key}_TITLE`]}</strong>
-                    <p>{text[`${section.key}_DESC`]}</p>
-                    <Link to={section.path}>{strings.OPEN_PAGE}</Link>
-                  </div>
-                </div>
-              ))}
-            </section>
-          )
-        })}
+        <SectionGuide />
       </div>
     </Layout>
   )
