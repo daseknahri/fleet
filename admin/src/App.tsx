@@ -66,6 +66,7 @@ const Billing = lazy(() => import('@/pages/Billing'))
 const GoLive = lazy(() => import('@/pages/GoLive'))
 const Help = lazy(() => import('@/pages/Help'))
 const SubscriptionBanner = lazy(() => import('@/components/SubscriptionBanner'))
+const SectionHelp = lazy(() => import('@/components/SectionHelp'))
 
 const AppLayout = () => {
   const location = useLocation()
@@ -87,6 +88,7 @@ const AppLayout = () => {
               <Suspense fallback={<NProgressIndicator />}>
                 <Header />
                 <SubscriptionBanner />
+                <SectionHelp />
                 <Outlet />
               </Suspense>
             </div>

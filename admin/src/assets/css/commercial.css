@@ -94,3 +94,33 @@
   .commercial-row { flex-direction: column; gap: 2px; }
   .commercial-row .value { text-align: start; }
 }
+
+/* Section descriptions — dismissible banner under the header on every
+   admin section (17 Dec 2026). 44px hide target, no overflow at 390px,
+   logical properties for RTL. */
+.section-help {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 16px;
+  background: #eef4ff;
+  color: #12315e;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+.section-help-text { flex: 1; min-width: 0; }
+.section-help-text strong { margin-inline-end: 8px; }
+.section-help-text a { color: inherit; font-weight: 700; white-space: nowrap; }
+.section-help-hide {
+  flex: none;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgb(18 49 94 / 35%);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 15px;
+}
