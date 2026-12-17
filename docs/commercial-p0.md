@@ -61,7 +61,8 @@ checkout promise.
 - `GET /api/commercial/preflight` — agency/admin go-live gate:
   blocking vs warning checks (TEST cars/locations, seed supplier,
   WhatsApp, RIB, fiscal identity, insurance extras confirmation,
-  SMTP catcher, payment providers, brand, entity, legal, price,
+  SMTP catcher, placeholder contact email (.local/test blocks),
+  payment providers, brand, entity, legal, price,
   subscription, backup).
 
 ## Admin / public surfaces

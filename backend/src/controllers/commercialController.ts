@@ -10,6 +10,7 @@ import {
   deriveSubscriptionState,
   enforcementDecision,
   evaluatePreflight,
+  isDeliverableEmail,
   isTestValue,
   smtpStatus,
   SubscriptionStatus,
@@ -92,7 +93,9 @@ const publicConfig = () => {
     graceDays: config.graceDays,
     priceRuled: config.priceRuled,
     enforcement: config.enforcement,
-    contactEmail: env.CONTACT_EMAIL,
+    // Never publish a placeholder contact: a dead .local CTA is
+    // worse than no CTA (the page falls back to /contact).
+    contactEmail: isDeliverableEmail(env.CONTACT_EMAIL) ? env.CONTACT_EMAIL : '',
     brandName: env.WEBSITE_NAME,
   }
 }
@@ -588,6 +591,7 @@ export const getPreflight = async (req: Request, res: Response) => {
       stripeEnabled: env.STRIPE_ENABLED,
       paypalEnabled: env.PAYPAL_ENABLED,
       brandName: env.WEBSITE_NAME,
+      contactEmail: env.CONTACT_EMAIL,
       entityComplete: config.entity.complete,
       legalReviewed: config.legalReviewed,
       priceRuled: config.priceRuled,

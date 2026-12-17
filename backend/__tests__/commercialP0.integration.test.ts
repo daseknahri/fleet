@@ -18,6 +18,7 @@ import {
   deriveSubscriptionState,
   enforcementDecision,
   evaluatePreflight,
+  isDeliverableEmail,
   smtpStatus,
 } from '../src/utils/commercial'
 import * as testHelper from './testHelper'
@@ -140,6 +141,7 @@ describe('Commercial config defaults (unit)', () => {
       stripeEnabled: false,
       paypalEnabled: false,
       brandName: 'Gestion Auto',
+      contactEmail: 'info@fleetrent.local',
       entityComplete: false,
       legalReviewed: false,
       priceRuled: false,
@@ -151,6 +153,20 @@ describe('Commercial config defaults (unit)', () => {
     expect(result.blockingFailures).toBeGreaterThanOrEqual(4)
     expect(result.warnings).toBeGreaterThanOrEqual(4)
     expect(result.checks.find((c) => c.id === 'seed-supplier')?.status).toBe('pass')
+    // The exact prod placeholder must block go-live, not pass unseen.
+    expect(result.checks.find((c) => c.id === 'contact-email')?.status).toBe('fail')
+    expect(result.checks.find((c) => c.id === 'contact-email')?.severity).toBe('blocking')
+  })
+
+  it('placeholder contact/from emails are not deliverable', () => {
+    expect(isDeliverableEmail('info@fleetrent.local')).toBe(false)
+    expect(isDeliverableEmail('info@agency.test')).toBe(false)
+    expect(isDeliverableEmail('info@example.com')).toBe(false)
+    expect(isDeliverableEmail('')).toBe(false)
+    expect(isDeliverableEmail('contact@agency.ma')).toBe(true)
+    const deadFrom = smtpStatus({ host: 'smtp-relay.brevo.com', port: 587, user: 'u', pass: 'p', from: 'no-reply@fleetrent.local' })
+    expect(deadFrom.deliversToRealInboxes).toBe(false)
+    expect(deadFrom.warnings).toContain('smtp-from-invalid')
   })
 })
 
@@ -161,6 +177,8 @@ describe('Commercial API (HTTP)', () => {
     expect(res.body.monthlyAmount).toBeGreaterThan(0)
     expect(res.body.collection).toBe('manual-cash-or-transfer')
     expect(JSON.stringify(res.body)).not.toMatch(/rib/i)
+    // A .local/test contact is never published as the public CTA.
+    expect(res.body.contactEmail || '').not.toMatch(/\.(local|test|invalid)$/)
   })
 
   it('status requires agency/admin; customers and anonymous are refused', async () => {

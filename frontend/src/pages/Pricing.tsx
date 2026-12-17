@@ -13,6 +13,16 @@ import '@/assets/css/pricing.css'
  * commercial config (env-driven, founding price labelled proposed
  * until ruled). No invented claims, no online-payment promise.
  */
+const isDeliverableEmail = (value?: string): boolean => {
+  const email = (value || '').trim().toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return false
+  }
+  const domain = email.split('@').pop() || ''
+  return !['example.com', 'example.net', 'example.org'].includes(domain)
+    && !/\.(local|test|invalid|example|localhost)$/.test(domain)
+}
+
 const Pricing = () => {
   const [pricing, setPricing] = useState<CommercialService.PublicPricing | null>(null)
 
@@ -34,7 +44,9 @@ setPricing(null)
 }
   }, [])
 
-  const contactEmail = pricing?.contactEmail || env.CONTACT_EMAIL
+  // A placeholder (.local/test) contact must never become a dead
+  // mailto CTA; without a real address the CTA goes to /contact.
+  const contactEmail = [pricing?.contactEmail, env.CONTACT_EMAIL].find(isDeliverableEmail)
   const included = [strings.INCLUDED_1, strings.INCLUDED_2, strings.INCLUDED_3, strings.INCLUDED_4]
 
   return (

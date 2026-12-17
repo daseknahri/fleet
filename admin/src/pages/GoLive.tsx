@@ -18,6 +18,7 @@ const checkLabel = (id: string) => {
     'fiscal-identity': strings.CHECK_FISCAL,
     'insurance-extras': strings.CHECK_INSURANCE,
     smtp: strings.CHECK_SMTP,
+    'contact-email': strings.CHECK_CONTACT_EMAIL,
     'payment-providers': strings.CHECK_PAYMENTS,
     brand: strings.CHECK_BRAND,
     'invoicing-entity': strings.CHECK_ENTITY,

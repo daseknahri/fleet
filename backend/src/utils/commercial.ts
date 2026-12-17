@@ -80,6 +80,28 @@ const isPlaceholder = (value: string | undefined): boolean => {
   return !v || /^(todo|placeholder|test|xxx+|your[-_ ])/i.test(v)
 }
 
+const RESERVED_EMAIL_DOMAINS = ['example.com', 'example.net', 'example.org']
+
+/**
+ * A contact/from address a real customer can actually reach.
+ * Reserved or local-only domains (.local, .test, .invalid,
+ * .example, example.com/net/org) are placeholders, however
+ * well-formed: prod shipped info@fleetrent.local as the public
+ * pricing CTA and legal contact, and no gate flagged it
+ * (17 Dec 2026 gap hunt).
+ */
+export const isDeliverableEmail = (value: string | undefined | null): boolean => {
+  const email = (value || '').trim().toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || isPlaceholder(email)) {
+    return false
+  }
+  const domain = email.split('@').pop() || ''
+  if (RESERVED_EMAIL_DOMAINS.includes(domain)) {
+    return false
+  }
+  return !/\.(local|test|invalid|example|localhost)$/.test(domain)
+}
+
 /**
  * Build the commercial config from an env-like map. Pure so tests can
  * prove defaults (149 + 1000 proposed, warn-only) without booting.
@@ -263,7 +285,7 @@ export const smtpStatus = (smtp: SmtpShape): SmtpStatus => {
   const userConfigured = Boolean((smtp.user || '').trim()) && !isPlaceholder(smtp.user)
   const passConfigured = Boolean(smtp.pass) && !isPlaceholder(smtp.pass)
   const from = (smtp.from || '').trim()
-  const fromConfigured = /.+@.+\..+/.test(from) && !isPlaceholder(from)
+  const fromConfigured = isDeliverableEmail(from)
   const declared = (smtp.declaredMode || '').trim().toLowerCase()
   let mode: SmtpMode
   if (smtp.ci) {
@@ -332,6 +354,7 @@ export interface PreflightInput {
   stripeEnabled: boolean
   paypalEnabled: boolean
   brandName: string
+  contactEmail: string
   entityComplete: boolean
   legalReviewed: boolean
   priceRuled: boolean
@@ -406,6 +429,15 @@ export const evaluatePreflight = (input: PreflightInput): { checks: PreflightChe
       severity: 'blocking',
       status: input.smtp.deliversToRealInboxes ? 'pass' : 'fail',
       detail: { mode: input.smtp.mode, autoVerifyOnSignup: input.smtp.autoVerifyOnSignup },
+    },
+    {
+      // Public pricing CTA, legal contact and contact/newsletter
+      // forms all point at BC_CONTACT_EMAIL: a .local/test value
+      // silently dead-ends every lead and legal notice.
+      id: 'contact-email',
+      severity: 'blocking',
+      status: isDeliverableEmail(input.contactEmail) ? 'pass' : 'fail',
+      detail: { deliverable: isDeliverableEmail(input.contactEmail) },
     },
     {
       // Disabled providers are the honest launch model (cash /
