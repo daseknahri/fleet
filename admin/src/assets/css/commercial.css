@@ -81,14 +81,6 @@
   min-height: 44px;
   padding: 0 8px;
 }
-.subscription-banner {
-  padding: 10px 16px;
-  font-size: 15px;
-  overflow-wrap: anywhere;
-}
-.subscription-banner.warn { background: #fff4e0; color: #5d3b00; }
-.subscription-banner.block { background: #fde8e8; color: #6b1111; }
-.subscription-banner a { color: inherit; font-weight: 700; }
 @media only screen and (width <= 480px) {
   .commercial-page { padding: 12px; }
   .commercial-row { flex-direction: column; gap: 2px; }
