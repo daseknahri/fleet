@@ -249,6 +249,71 @@ describe('Commercial API (HTTP)', () => {
     expect(payments).toHaveLength(1)
   })
 
+  it('hardening 17 Dec: void/paid/overpay/currency/future payments refused, issue replay idempotent', async () => {
+    // Issue with a stable key; replay returns the same invoice, no duplicate.
+    const issueKey = `issue-test-${suffix}`
+    const first = await request(app)
+      .post('/api/commercial/invoices')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ idempotencyKey: issueKey })
+    expect(first.status).toBe(201)
+    const replay = await request(app)
+      .post('/api/commercial/invoices')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ idempotencyKey: issueKey })
+    expect(replay.status).toBe(200)
+    expect(replay.body._id).toBe(first.body._id)
+    expect(replay.body.number).toBe(first.body.number)
+    const issued = await SubscriptionInvoice.find({ idempotencyKey: issueKey })
+    expect(issued).toHaveLength(1)
+
+    const invoiceId = first.body._id
+    const total = first.body.totalAmount
+    const pay = (payload: Record<string, unknown>) => request(app)
+      .post('/api/commercial/payments')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send(payload)
+
+    // Overpayment refused, nothing recorded.
+    const over = await pay({ amount: total + 1, method: 'cash', invoice: invoiceId, idempotencyKey: `over-${suffix}` })
+    expect(over.status).toBe(409)
+    // Currency mismatch refused.
+    const fx = await pay({ amount: total, method: 'cash', invoice: invoiceId, currency: 'EUR', idempotencyKey: `fx-${suffix}` })
+    expect(fx.status).toBe(400)
+    // Future-dated cash refused (would grant free months).
+    const future = await pay({
+      amount: total,
+      method: 'cash',
+      invoice: invoiceId,
+      receivedAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+      idempotencyKey: `future-${suffix}`,
+    })
+    expect(future.status).toBe(400)
+    expect(await SubscriptionPayment.countDocuments({ invoice: invoiceId })).toBe(0)
+
+    // Void invoice cannot be paid or flipped to paid.
+    await SubscriptionInvoice.updateOne({ _id: invoiceId }, { $set: { status: 'void' } })
+    const voidPay = await pay({ amount: total, method: 'cash', invoice: invoiceId, idempotencyKey: `void-${suffix}` })
+    expect(voidPay.status).toBe(409)
+    const voidRow = await SubscriptionInvoice.findById(invoiceId).lean()
+    expect(voidRow?.status).toBe('void')
+    expect(voidRow?.paidAmount).toBe(0)
+
+    // Restore, pay in full once; a second payment with a fresh key is
+    // refused, and the same key with a different amount is a mismatch.
+    await SubscriptionInvoice.updateOne({ _id: invoiceId }, { $set: { status: 'issued' } })
+    const paid = await pay({ amount: total, method: 'cash', invoice: invoiceId, idempotencyKey: `pay-${suffix}` })
+    expect(paid.status).toBe(201)
+    expect(paid.body.invoice.status).toBe('paid')
+    const again = await pay({ amount: total, method: 'cash', invoice: invoiceId, idempotencyKey: `again-${suffix}` })
+    expect(again.status).toBe(409)
+    const mismatch = await pay({ amount: 1, method: 'cash', invoice: invoiceId, idempotencyKey: `pay-${suffix}` })
+    expect(mismatch.status).toBe(409)
+    expect(await SubscriptionPayment.countDocuments({ invoice: invoiceId })).toBe(1)
+    const paidRow = await SubscriptionInvoice.findById(invoiceId).lean()
+    expect(paidRow?.paidAmount).toBe(total)
+  })
+
   it('dunning notifies agency staff in-app and is idempotent per day', async () => {
     // Force overdue: next due in the past.
     await PlatformSubscription.updateOne({}, {

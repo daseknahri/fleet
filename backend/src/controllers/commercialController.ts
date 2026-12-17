@@ -18,6 +18,7 @@ import {
 import { isSupplierPubliclyListed } from '../utils/publicSupplier'
 import { isSeedSupplier } from '../utils/seedGuard'
 import { notifyAgencyStaff } from '../utils/staffNotify'
+import { supportsTransactions } from '../utils/ledger'
 import * as mailHelper from '../utils/mailHelper'
 import PlatformSubscription from '../models/PlatformSubscription'
 import SubscriptionInvoice from '../models/SubscriptionInvoice'
@@ -290,6 +291,19 @@ export const issueInvoice = async (req: Request, res: Response) => {
     }
     const config = commercialConfig()
     const body = (req.body || {}) as Record<string, unknown>
+    // Hardening loop 17 Dec: a retry after a lost response must not issue
+    // a second invoice (new number) for the same intent. The admin UI
+    // sends one stable key per issue intent; replay returns the original.
+    const idempotencyKey = typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+      ? body.idempotencyKey.trim().slice(0, 120)
+      : undefined
+    if (idempotencyKey) {
+      const existing = await SubscriptionInvoice.findOne({ idempotencyKey })
+      if (existing) {
+        res.json(existing)
+        return
+      }
+    }
     const now = new Date()
     const periodStart = parseDate(body.periodStart)
       || (doc.currentPeriodEnd && doc.currentPeriodEnd.getTime() > now.getTime() ? doc.currentPeriodEnd : now)
@@ -338,9 +352,21 @@ export const issueInvoice = async (req: Request, res: Response) => {
         ice: agency?.ice || '',
       },
       createdBy: req.user?._id,
+      idempotencyKey,
     }).save()
     res.status(201).json(invoice)
   } catch (err) {
+    // Concurrent same-key issue: the unique index picks one winner; the
+    // loser replays the winner instead of 500ing.
+    const body = (req.body || {}) as Record<string, unknown>
+    const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim().slice(0, 120) : ''
+    if (key && (err as { code?: number })?.code === 11000) {
+      const existing = await SubscriptionInvoice.findOne({ idempotencyKey: key })
+      if (existing) {
+        res.json(existing)
+        return
+      }
+    }
     logger.error(`[commercial.issueInvoice] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
@@ -350,57 +376,94 @@ export const issueInvoice = async (req: Request, res: Response) => {
  * POST /api/commercial/payments — record manual cash/transfer.
  * Idempotent on idempotencyKey; paying an invoice in full extends
  * the licence period and reactivates a paused/suspended agency.
+ *
+ * Hardening loop 17 Dec (money/data-integrity): void/paid invoices and
+ * overpayment are refused (409), currency must match the invoice/
+ * licence, a future receivedAt cannot grant free months, an idempotent
+ * replay must carry the same amount/invoice/method (else 409 mismatch),
+ * and the payment + invoice + licence writes run in one transaction
+ * where the topology supports it (standalone fallback keeps the same
+ * guards; the unique idempotency index still prevents duplicates).
  */
 export const recordPayment = async (req: Request, res: Response) => {
-  try {
-    const doc = await latestSubscription()
+  const body = (req.body || {}) as Record<string, unknown>
+  const amount = body.amount as number
+  const method = typeof body.method === 'string' ? body.method : 'cash'
+  const idempotencyKey = typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+    ? body.idempotencyKey.trim().slice(0, 120)
+    : undefined
+
+  const run = async (session?: mongoose.ClientSession) => {
+    const docQuery = PlatformSubscription.findOne({}).sort({ createdAt: -1 })
+    if (session) {
+      docQuery.session(session)
+    }
+    const doc = await docQuery
     if (!doc) {
-      res.status(404).send('No subscription record')
-      return
+      return { status: 404, body: 'No subscription record' as unknown }
     }
-    const body = (req.body || {}) as Record<string, unknown>
-    if (!isAmount(body.amount) || (body.amount as number) <= 0
-      || (typeof body.method !== 'undefined' && !['cash', 'transfer', 'other'].includes(String(body.method)))
-      || (typeof body.invoice !== 'undefined' && body.invoice !== null && !mongoose.isValidObjectId(String(body.invoice)))) {
-      res.status(400).send('Invalid payment')
-      return
-    }
-    const idempotencyKey = typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
-      ? body.idempotencyKey.trim().slice(0, 120)
-      : undefined
     if (idempotencyKey) {
-      const existing = await SubscriptionPayment.findOne({ idempotencyKey })
+      const existingQuery = SubscriptionPayment.findOne({ idempotencyKey })
+      if (session) {
+        existingQuery.session(session)
+      }
+      const existing = await existingQuery
       if (existing) {
-        res.json({ payment: existing, subscription: serializeSubscription(doc), idempotentReplay: true })
-        return
+        const sameInvoice = String(existing.invoice || '') === String(body.invoice || '')
+        if (existing.amount !== amount || existing.method !== method || !sameInvoice) {
+          return { status: 409, body: 'Idempotency key already used for a different payment' as unknown }
+        }
+        return {
+          status: 200,
+          body: { payment: existing, subscription: serializeSubscription(doc), idempotentReplay: true } as unknown,
+        }
       }
     }
-    const invoice = body.invoice
-      ? await SubscriptionInvoice.findOne({ _id: String(body.invoice), subscription: doc._id })
+    const invoiceQuery = body.invoice
+      ? SubscriptionInvoice.findOne({ _id: String(body.invoice), subscription: doc._id })
       : null
+    if (invoiceQuery && session) {
+      invoiceQuery.session(session)
+    }
+    const invoice = invoiceQuery ? await invoiceQuery : null
     if (body.invoice && !invoice) {
-      res.status(404).send('Invoice not found')
-      return
+      return { status: 404, body: 'Invoice not found' as unknown }
+    }
+    const currency = typeof body.currency === 'string' && body.currency.trim()
+      ? body.currency.trim().toUpperCase().slice(0, 8)
+      : (invoice?.currency || doc.currency)
+    if (currency !== (invoice?.currency || doc.currency)) {
+      return { status: 400, body: 'Payment currency does not match the invoice currency' as unknown }
+    }
+    if (invoice) {
+      if (invoice.status === 'void') {
+        return { status: 409, body: 'This invoice is void and cannot be paid; issue a new invoice' as unknown }
+      }
+      if (invoice.status === 'paid') {
+        return { status: 409, body: 'This invoice is already paid' as unknown }
+      }
+      const remaining = Math.round((invoice.totalAmount - invoice.paidAmount) * 100) / 100
+      if (amount > remaining) {
+        return { status: 409, body: `Payment exceeds the remaining invoice amount (${remaining} ${invoice.currency})` as unknown }
+      }
     }
     const receivedAt = parseDate(body.receivedAt) || new Date()
     const payment = await new SubscriptionPayment({
       subscription: doc._id,
       invoice: invoice?._id,
-      amount: body.amount,
-      currency: typeof body.currency === 'string' && body.currency.trim()
-        ? body.currency.trim().toUpperCase().slice(0, 8)
-        : doc.currency,
-      method: typeof body.method === 'string' ? body.method : 'cash',
+      amount,
+      currency,
+      method,
       receivedAt,
       reference: typeof body.reference === 'string' ? body.reference.trim().slice(0, 120) : undefined,
       note: typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : undefined,
       recordedBy: req.user?._id,
       idempotencyKey,
-    }).save()
+    }).save(session ? { session } : undefined)
 
     const config = commercialConfig()
     if (invoice) {
-      invoice.paidAmount = Math.round((invoice.paidAmount + (body.amount as number)) * 100) / 100
+      invoice.paidAmount = Math.round((invoice.paidAmount + amount) * 100) / 100
       if (invoice.paidAmount >= invoice.totalAmount) {
         invoice.status = 'paid'
         invoice.paidAt = receivedAt
@@ -421,8 +484,8 @@ export const recordPayment = async (req: Request, res: Response) => {
           doc.suspendedAt = undefined
         }
       }
-      await invoice.save()
-    } else if ((body.amount as number) >= doc.monthlyAmount && doc.status !== 'cancelled') {
+      await invoice.save(session ? { session } : undefined)
+    } else if (amount >= doc.monthlyAmount && doc.status !== 'cancelled') {
       // Cash without an invoice still reactivates/extends one month
       // from the later of now / current period end — never backwards.
       const base = doc.currentPeriodEnd && doc.currentPeriodEnd.getTime() > receivedAt.getTime()
@@ -437,9 +500,69 @@ export const recordPayment = async (req: Request, res: Response) => {
       doc.suspendedAt = undefined
     }
     doc.updatedBy = req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined
-    await doc.save()
-    res.status(201).json({ payment, invoice, subscription: serializeSubscription(doc) })
+    await doc.save(session ? { session } : undefined)
+    return { status: 201, body: { payment, invoice, subscription: serializeSubscription(doc) } as unknown }
+  }
+
+  try {
+    if (!isAmount(body.amount) || amount <= 0
+      || Math.round(amount * 100) / 100 !== amount
+      || (typeof body.method !== 'undefined' && !['cash', 'transfer', 'other'].includes(String(body.method)))
+      || (typeof body.invoice !== 'undefined' && body.invoice !== null && !mongoose.isValidObjectId(String(body.invoice)))
+      || (typeof body.currency !== 'undefined' && typeof body.currency !== 'string')) {
+      res.status(400).send('Invalid payment')
+      return
+    }
+    const receivedAt = parseDate(body.receivedAt)
+    if (receivedAt === null && typeof body.receivedAt !== 'undefined' && body.receivedAt !== null && body.receivedAt !== '') {
+      res.status(400).send('Invalid payment date')
+      return
+    }
+    // A future-dated cash record would extend the licence from that
+    // future date (free months). Allow one day of clock skew only.
+    if (receivedAt && receivedAt.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+      res.status(400).send('Payment date cannot be in the future')
+      return
+    }
+    let result: { status: number, body: unknown }
+    if (supportsTransactions()) {
+      const session = await mongoose.startSession()
+      try {
+        await session.withTransaction(async () => {
+          result = await run(session)
+          // A refused payment must not commit partial writes.
+          if (result.status >= 400) {
+            throw Object.assign(new Error('commercial payment refused'), { commercialResult: result })
+          }
+        })
+      } catch (err) {
+        const refused = (err as { commercialResult?: { status: number, body: unknown } })?.commercialResult
+        if (!refused) {
+          throw err
+        }
+        result = refused
+      } finally {
+        await session.endSession()
+      }
+    } else {
+      result = await run()
+    }
+    res.status(result!.status).send(result!.body)
   } catch (err) {
+    // Concurrent same-key post: unique index picks one winner; replay it.
+    if (idempotencyKey && (err as { code?: number })?.code === 11000) {
+      const existing = await SubscriptionPayment.findOne({ idempotencyKey })
+      const doc = await latestSubscription()
+      if (existing && doc) {
+        const sameInvoice = String(existing.invoice || '') === String(body.invoice || '')
+        if (existing.amount !== amount || existing.method !== method || !sameInvoice) {
+          res.status(409).send('Idempotency key already used for a different payment')
+          return
+        }
+        res.json({ payment: existing, subscription: serializeSubscription(doc), idempotentReplay: true })
+        return
+      }
+    }
     logger.error(`[commercial.recordPayment] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }

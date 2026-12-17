@@ -42,6 +42,14 @@ const schema = new Schema({
     ice: { type: String, trim: true, maxlength: 40 },
   },
   createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  // Hardening loop 17 Dec: one stable key per issue intent (admin UI);
+  // a retry after a lost response replays instead of double-issuing.
+  idempotencyKey: { type: String, trim: true, maxlength: 120 },
 }, { timestamps: true, strict: true, collection: 'SubscriptionInvoice' })
+
+schema.index(
+  { idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } }, name: 'subscriptioninvoice_idempotency_unique' },
+)
 
 export default model('SubscriptionInvoice', schema)

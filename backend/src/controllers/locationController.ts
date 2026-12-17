@@ -123,8 +123,11 @@ export const validate = async (req: Request, res: Response) => {
   const { language, name } = body
 
   try {
-    if (language.length !== 2) {
-      throw new Error('Language not valid')
+    // Hardening loop 17 Dec: malformed types are a 400, not a 500
+    // (language.length / escapeStringRegexp throw on non-strings).
+    if (typeof language !== 'string' || language.length !== 2 || typeof name !== 'string' || !name.trim()) {
+      res.status(400).send('Invalid name or language')
+      return
     }
     const keyword = escapeStringRegexp(name)
     const options = 'i'
