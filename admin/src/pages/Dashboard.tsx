@@ -429,9 +429,17 @@ const Dashboard = () => {
       return info?.totalRecord ?? row?.resultData?.length ?? 0
     }
     const [approvals, cancels, amends, refunds, whatsapp] = await Promise.allSettled([
-      ApprovalService.list(),
-      BookingService.getCancelRequests(supplierIds, 1, 1),
-      BookingService.getAmendRequests(supplierIds, 1, 1),
+      // UIUX-roles 17 Dec: never call queues the role cannot read
+      // (accountant/mechanic/read-only dashboard 403 console errors).
+      widgetDenied(AgencyPermission.ReadApprovals)
+        ? Promise.reject(new Error('no-read-approvals'))
+        : ApprovalService.list(),
+      widgetDenied(AgencyPermission.ManageBookings)
+        ? Promise.reject(new Error('no-manage-bookings'))
+        : BookingService.getCancelRequests(supplierIds, 1, 1),
+      widgetDenied(AgencyPermission.ManageBookings)
+        ? Promise.reject(new Error('no-manage-bookings'))
+        : BookingService.getAmendRequests(supplierIds, 1, 1),
       widgetDenied(AgencyPermission.ReadPayments)
         ? Promise.reject(new Error('no-read-payments'))
         : RentalPaymentService.pendingRefunds(),

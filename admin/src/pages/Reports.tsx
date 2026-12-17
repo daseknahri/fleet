@@ -158,7 +158,9 @@ const Reports = () => {
         selectedSupplier = selectedSupplier || available[0]?._id || ''
         setSupplierId(selectedSupplier)
       } else {
-        selectedSupplier = u._id || ''
+        // UIUX-roles 17 Dec: staff u._id is the staff user, not the agency;
+        // reports scope to the agency supplier from the permission context.
+        selectedSupplier = agencyPermissions?.supplier || u._id || ''
       }
       setEffectiveSupplier(selectedSupplier)
       if (!selectedSupplier) {
@@ -179,7 +181,7 @@ const Reports = () => {
     } finally {
       setLoading(false)
     }
-  }, [from, to, supplierId, loadViews, runBuilder, agencyPermissions?.loaded, reportsDenied])
+  }, [from, to, supplierId, loadViews, runBuilder, agencyPermissions?.loaded, agencyPermissions?.supplier, reportsDenied])
 
   React.useEffect(() => {
     if (agencyPermissions?.loaded && userRef.current) {

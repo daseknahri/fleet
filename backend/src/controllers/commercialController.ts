@@ -53,13 +53,19 @@ export const currentSmtpStatus = () => smtpStatus({
 /** Agency-side readers: platform admin, supplier (owner), staff. */
 export const requireCommercialReader = (req: Request, res: Response, next: NextFunction) => {
   const type = req.user?.type
+  // UIUX-roles 17 Dec: subscription/preflight/SMTP state is the agency
+  // owner's commercial position (fiscal identity, contact email, TEST
+  // blockers). Manager + Accountant read it for their jobs; counter,
+  // mechanic and read-only staff must not.
   if (type === bookcarsTypes.UserType.Admin
     || type === bookcarsTypes.UserType.Supplier
-    || type === bookcarsTypes.UserType.Staff) {
+    || (type === bookcarsTypes.UserType.Staff
+      && (req.agency?.role === bookcarsTypes.AgencyRole.Manager
+        || req.agency?.role === bookcarsTypes.AgencyRole.Accountant))) {
     next()
     return
   }
-  res.status(403).send({ message: 'Require agency or admin role' })
+  res.status(403).send({ message: 'Require agency owner, manager, accountant or admin role' })
 }
 
 const latestSubscription = () => PlatformSubscription.findOne({}).sort({ createdAt: -1 })

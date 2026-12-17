@@ -76,7 +76,9 @@ if (lang) {
       language = user.language
       if (lang && lang.length === 2 && user.language !== lang) {
         const data = {
-          id: user.id,
+          // UIUX-roles 17 Dec: user.id is undefined (records carry _id);
+          // the update 400'd and signed-in clients could not switch language.
+          id: user._id,
           language: lang,
         }
 

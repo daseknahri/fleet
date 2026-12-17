@@ -170,13 +170,17 @@ const Reminders = () => {
         const carResult = await CarService.getCars('', { suppliers: [supplierScope] }, 1, 200)
         setCars(carResult?.[0]?.resultData || [])
       } catch { /* pickers stay empty; ids can still be saved from existing links */ }
-      try {
-        const userResult = await UserService.getUsers({ user: supplierScope, types: [bookcarsTypes.UserType.User] }, '', 1, 200)
-        setClients(userResult?.[0]?.resultData || [])
-      } catch { /* same as cars */ }
+      // UIUX-roles 17 Dec: the client picker is manage-only work; read-only
+      // reminder roles (mechanic etc.) have no ReadClients and 403'd here.
+      if (canManage) {
+        try {
+          const userResult = await UserService.getUsers({ user: supplierScope, types: [bookcarsTypes.UserType.User] }, '', 1, 200)
+          setClients(userResult?.[0]?.resultData || [])
+        } catch { /* same as cars */ }
+      }
     }
     setLoading(false)
-  }, [supplierScope, loadDeliveries, deliveryStatus])
+  }, [supplierScope, loadDeliveries, deliveryStatus, canManage])
 
   const onLoad = useCallback(() => { load() }, [load])
 

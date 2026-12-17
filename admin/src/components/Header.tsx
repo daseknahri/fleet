@@ -134,6 +134,13 @@ const Header = ({
   const showCash = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadCash)
   const showMaintenance = !!agencyPermissions?.loaded && (agencyPermissions.can(AgencyPermission.ReadExpenses) || agencyPermissions.can(AgencyPermission.ReadFleet))
   const showTeam = helper.admin(user) || user?.type === bookcarsTypes.UserType.Supplier || agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
+  // UIUX-roles 17 Dec: mirror the backend commercial-reader gate and the
+  // approvals/clients read permissions so nav never leads to a 403 page.
+  const showCommercial = helper.admin(user) || user?.type === bookcarsTypes.UserType.Supplier
+    || agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
+    || agencyPermissions?.role === bookcarsTypes.AgencyRole.Accountant
+  const showApprovals = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadApprovals)
+  const showClients = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadClients)
   const showPlatformOnly = helper.admin(user)
 
   const [currentUser, setCurrentUser] = useState<bookcarsTypes.User>()
@@ -376,7 +383,7 @@ const Header = ({
         { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
         { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true },
         { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true , badge: 0 },
-        { path: '/approbations', label: strings.APPROVALS, icon: <ApprovalsIcon />, visible: true },
+        { path: '/approbations', label: strings.APPROVALS, icon: <ApprovalsIcon />, visible: showApprovals },
         { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: showReports },
       ],
     },
@@ -389,7 +396,7 @@ const Header = ({
         { path: '/invoices', label: strings.INVOICES, icon: <InvoicesIcon />, visible: showInvoices },
         { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: showCash },
         { path: '/bank-details', label: strings.BANK_DETAILS, icon: <BankDetailsIcon />, visible: !!bankDetails?.showBankDetailsPage },
-        { path: '/billing', label: strings.BILLING, icon: <PricingIcon />, visible: true },
+        { path: '/billing', label: strings.BILLING, icon: <PricingIcon />, visible: showCommercial },
       ],
     },
     {
@@ -409,7 +416,7 @@ const Header = ({
       label: strings.SECTION_PEOPLE,
       items: [
         { path: '/users', label: strings.USERS, icon: <UsersIcon />, visible: showPlatformOnly },
-        { path: '/clients', label: strings.CLIENTS, icon: <ClientsIcon />, visible: true },
+        { path: '/clients', label: strings.CLIENTS, icon: <ClientsIcon />, visible: showClients },
         { path: '/agents', label: strings.AGENTS, icon: <AgentsIcon />, visible: showAgents },
         { path: '/team', label: strings.TEAM, icon: <TeamIcon />, visible: showTeam },
         { path: '/reminders', label: strings.REMINDERS, icon: <RemindersIcon />, visible: showReminders },
@@ -424,7 +431,7 @@ const Header = ({
         { path: '/admin-access-log', label: strings.ADMIN_ACCESS_LOG, icon: <AuditLogIcon />, visible: showAuditLog },
         { path: '/settings', label: strings.SETTINGS, icon: <SettingsIcon />, visible: true },
         { path: '/pricing', label: strings.PRICING, icon: <PricingIcon />, visible: true },
-        { path: '/go-live', label: strings.GO_LIVE, icon: <ApprovalsIcon />, visible: true },
+        { path: '/go-live', label: strings.GO_LIVE, icon: <ApprovalsIcon />, visible: showCommercial },
         { path: '/help', label: strings.HELP, icon: <AboutIcon />, visible: true },
         { path: '/about', label: strings.ABOUT, icon: <AboutIcon />, visible: true },
         { path: '/tos', label: strings.TOS, icon: <TosIcon />, visible: true },

@@ -639,7 +639,9 @@ const Maintenance = () => {
         setLoadError(true)
       }
 
-      if (expensesAllowed) {
+      // UIUX-roles 17 Dec: unlinked-payment repair is ManageExpenses work;
+      // read-only expense readers 403'd on this call.
+      if (expensesAllowed && canManageExpenses) {
         await loadUnlinkedPayments()
       }
     } catch (error) {
