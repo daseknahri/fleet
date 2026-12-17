@@ -41,6 +41,8 @@ const Suppliers = lazy(() => import('@/pages/Suppliers'))
 const Faq = lazy(() => import('@/pages/Faq'))
 const CookiePolicy = lazy(() => import('@/pages/CookiePolicy'))
 const SignContract = lazy(() => import('@/pages/SignContract'))
+const Pricing = lazy(() => import('@/pages/Pricing'))
+const SaasTerms = lazy(() => import('@/pages/SaasTerms'))
 
 const AppLayout = () => {
   const location = useLocation()
@@ -107,6 +109,9 @@ const router = createBrowserRouter([
       { path: 'locations', element: <Locations /> },
       { path: 'faq', element: <Faq /> },
       { path: 'cookie-policy', element: <CookiePolicy /> },
+      { path: 'for-agencies', element: <Pricing /> },
+      { path: 'pricing', element: <Pricing /> },
+      { path: 'saas-terms', element: <SaasTerms /> },
       ...(env.HIDE_SUPPLIERS ? [] : [{ path: 'suppliers', element: <Suppliers /> }]),
       { path: '*', element: <NoMatch /> }
     ]

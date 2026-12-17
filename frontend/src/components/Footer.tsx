@@ -43,6 +43,8 @@ const Footer = () => {
             <li><Link href="/cookie-policy" underline="hover" color="inherit" onClick={go('/cookie-policy')}>{strings.COOKIE_POLICY}</Link></li>
             <li><Link href="/privacy" underline="hover" color="inherit" onClick={go('/privacy')}>{strings.PRIVACY_POLICY}</Link></li>
             <li><Link href="/tos" underline="hover" color="inherit" onClick={go('/tos')}>{strings.TOS}</Link></li>
+            <li><Link href="/for-agencies" underline="hover" color="inherit" onClick={go('/for-agencies')}>{strings.FOR_AGENCIES}</Link></li>
+            <li><Link href="/saas-terms" underline="hover" color="inherit" onClick={go('/saas-terms')}>{strings.SAAS_TERMS}</Link></li>
           </ul>
         </div>
         <div className="main-section">

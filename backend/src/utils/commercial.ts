@@ -1,0 +1,473 @@
+/**
+ * Commercial P0 (17 Dec 2026) — pure helpers for the platform
+ * subscription cash ledger, SMTP readiness and the go-live
+ * pre-flight gate.
+ *
+ * Copy-per-client model: each deployment carries ONE licence state
+ * (its agency). There is no multi-tenant billing here and no online
+ * collection: the platform admin records cash / transfer payments by
+ * hand, exactly like the Rostoy cash-ledger pattern adapted to a
+ * per-deployment licence.
+ *
+ * Safety rule that must never regress: enforcement defaults to
+ * "warn" (report only). A pilot agency is never locked out by this
+ * code unless BC_SUBSCRIPTION_ENFORCEMENT=enforce is set explicitly
+ * in the deployment environment.
+ */
+
+export type SubscriptionStatus = 'trial' | 'active' | 'grace' | 'paused' | 'suspended' | 'cancelled'
+export type EnforcementMode = 'off' | 'warn' | 'enforce'
+export type SmtpMode = 'real' | 'catcher' | 'ci-test' | 'unconfigured'
+
+export interface CommercialConfig {
+  monthlyAmount: number
+  setupAmount: number
+  currency: string
+  trialDays: number
+  graceDays: number
+  enforcement: EnforcementMode
+  /** Founding price is proposed/unruled until the owner rules it. */
+  priceRuled: boolean
+  entity: {
+    name: string
+    ice: string
+    registreCommerce: string
+    identifiantFiscal: string
+    patente: string
+    address: string
+    city: string
+    complete: boolean
+  }
+  manualPayment: {
+    accountHolder: string
+    bankName: string
+    ribConfigured: boolean
+    /** Masked tail only — the full RIB is never returned by the API. */
+    ribTail: string
+  }
+  legalReviewed: boolean
+  backupLastAt: string
+}
+
+const clampInt = (raw: string | undefined, fallback: number, min: number, max: number): number => {
+  const value = Number.parseInt(raw || '', 10)
+  if (!Number.isFinite(value)) {
+    return fallback
+  }
+  return Math.min(max, Math.max(min, value))
+}
+
+const clampAmount = (raw: string | undefined, fallback: number): number => {
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 0 || value > 1000000) {
+    return fallback
+  }
+  return Math.round(value * 100) / 100
+}
+
+export const parseEnforcementMode = (raw: string | undefined): EnforcementMode => {
+  const value = (raw || '').trim().toLowerCase()
+  if (value === 'enforce' || value === 'off') {
+    return value
+  }
+  // Anything else (unset, 'warn', typo) is warn/report only: a typo
+  // must never silently lock a paying agency out of its own stack.
+  return 'warn'
+}
+
+const isPlaceholder = (value: string | undefined): boolean => {
+  const v = (value || '').trim()
+  return !v || /^(todo|placeholder|test|xxx+|your[-_ ])/i.test(v)
+}
+
+/**
+ * Build the commercial config from an env-like map. Pure so tests can
+ * prove defaults (149 + 1000 proposed, warn-only) without booting.
+ */
+export const commercialConfigFromEnv = (envMap: Record<string, string | undefined>): CommercialConfig => {
+  const entity = {
+    name: (envMap.BC_PLATFORM_ENTITY_NAME || '').trim(),
+    ice: (envMap.BC_PLATFORM_ENTITY_ICE || '').trim(),
+    registreCommerce: (envMap.BC_PLATFORM_ENTITY_RC || '').trim(),
+    identifiantFiscal: (envMap.BC_PLATFORM_ENTITY_IF || '').trim(),
+    patente: (envMap.BC_PLATFORM_ENTITY_PATENTE || '').trim(),
+    address: (envMap.BC_PLATFORM_ENTITY_ADDRESS || '').trim(),
+    city: (envMap.BC_PLATFORM_ENTITY_CITY || '').trim(),
+  }
+  const rib = (envMap.BC_PLATFORM_RIB || '').replace(/\s+/g, '')
+  return {
+    // Proposed founding price (unruled): configurable, never presented
+    // as a ruled/final price while BC_SUBSCRIPTION_PRICE_RULED != true.
+    monthlyAmount: clampAmount(envMap.BC_SUBSCRIPTION_MONTHLY_MAD, 149),
+    setupAmount: clampAmount(envMap.BC_SUBSCRIPTION_SETUP_MAD, 1000),
+    currency: (envMap.BC_SUBSCRIPTION_CURRENCY || envMap.BC_BASE_CURRENCY || 'MAD').trim().toUpperCase().slice(0, 8) || 'MAD',
+    trialDays: clampInt(envMap.BC_SUBSCRIPTION_TRIAL_DAYS, 30, 0, 365),
+    graceDays: clampInt(envMap.BC_SUBSCRIPTION_GRACE_DAYS, 14, 0, 90),
+    enforcement: parseEnforcementMode(envMap.BC_SUBSCRIPTION_ENFORCEMENT),
+    priceRuled: (envMap.BC_SUBSCRIPTION_PRICE_RULED || '').trim().toLowerCase() === 'true',
+    entity: {
+      ...entity,
+      // A SaaS invoice is only a fiscal document once the invoicing
+      // entity is real. No ICE/RC/IF is ever invented here.
+      complete: Boolean(entity.name && entity.ice && entity.registreCommerce && entity.identifiantFiscal && entity.address),
+    },
+    manualPayment: {
+      accountHolder: (envMap.BC_PLATFORM_ACCOUNT_HOLDER || '').trim(),
+      bankName: (envMap.BC_PLATFORM_BANK_NAME || '').trim(),
+      ribConfigured: rib.length >= 10 && !isPlaceholder(rib),
+      ribTail: rib.length >= 4 ? rib.slice(-4) : '',
+    },
+    legalReviewed: (envMap.BC_LEGAL_REVIEWED || '').trim().toLowerCase() === 'true',
+    backupLastAt: (envMap.BC_BACKUP_LAST_AT || '').trim(),
+  }
+}
+
+export interface SubscriptionShape {
+  status: SubscriptionStatus
+  trialEndsAt?: Date | string | null
+  currentPeriodEnd?: Date | string | null
+  nextDueAt?: Date | string | null
+  graceEndsAt?: Date | string | null
+}
+
+const toTime = (value: Date | string | null | undefined): number | null => {
+  if (!value) {
+    return null
+  }
+  const time = new Date(value).getTime()
+  return Number.isFinite(time) ? time : null
+}
+
+export type DunningStage = 'none' | 'trial-ending' | 'due-soon' | 'overdue' | 'grace' | 'paused' | 'suspended'
+
+/**
+ * Derive the effective status + dunning stage at `now` without
+ * mutating the stored row. Stored paused/suspended/cancelled always
+ * win; time only moves trial -> grace and active -> grace.
+ */
+export const deriveSubscriptionState = (
+  subscription: SubscriptionShape | null,
+  now: Date,
+  graceDays: number,
+): { status: SubscriptionStatus | 'none', dunningStage: DunningStage, daysOverdue: number, effectiveGraceEndsAt: string | null } => {
+  if (!subscription) {
+    return { status: 'none', dunningStage: 'none', daysOverdue: 0, effectiveGraceEndsAt: null }
+  }
+  const nowMs = now.getTime()
+  if (subscription.status === 'paused' || subscription.status === 'suspended' || subscription.status === 'cancelled') {
+    return {
+      status: subscription.status,
+      dunningStage: subscription.status === 'cancelled' ? 'none' : subscription.status,
+      daysOverdue: 0,
+      effectiveGraceEndsAt: null,
+    }
+  }
+  const dueMs = toTime(subscription.nextDueAt) ?? toTime(subscription.currentPeriodEnd) ?? toTime(subscription.trialEndsAt)
+  const graceEndMs = toTime(subscription.graceEndsAt)
+    ?? (dueMs !== null ? dueMs + graceDays * 24 * 60 * 60 * 1000 : null)
+  const effectiveGraceEndsAt = graceEndMs !== null ? new Date(graceEndMs).toISOString() : null
+  if (dueMs === null) {
+    return { status: subscription.status, dunningStage: 'none', daysOverdue: 0, effectiveGraceEndsAt }
+  }
+  const dayMs = 24 * 60 * 60 * 1000
+  if (nowMs > dueMs) {
+    const daysOverdue = Math.floor((nowMs - dueMs) / dayMs)
+    // Past due but inside grace: grace. Past grace with no stored
+    // pause/suspend: still reported grace (never auto-suspends a
+    // pilot); the platform admin decides pause/suspend explicitly.
+    return { status: 'grace', dunningStage: 'grace', daysOverdue, effectiveGraceEndsAt }
+  }
+  const daysUntilDue = Math.ceil((dueMs - nowMs) / dayMs)
+  if (subscription.status === 'trial' && daysUntilDue <= 7) {
+    return { status: 'trial', dunningStage: 'trial-ending', daysOverdue: 0, effectiveGraceEndsAt }
+  }
+  if (daysUntilDue <= 7) {
+    return { status: subscription.status, dunningStage: 'due-soon', daysOverdue: 0, effectiveGraceEndsAt }
+  }
+  return { status: subscription.status, dunningStage: 'none', daysOverdue: 0, effectiveGraceEndsAt }
+}
+
+export interface EnforcementDecision {
+  allowed: boolean
+  warning: string | null
+  mode: EnforcementMode
+  status: SubscriptionStatus | 'none'
+}
+
+/**
+ * The only place a subscription can block work. Default warn mode
+ * always allows and only reports; enforce mode blocks new work
+ * (car/booking creation) while paused/suspended/cancelled. Reads,
+ * exports and existing bookings are never blocked by this helper.
+ */
+export const enforcementDecision = (
+  subscription: SubscriptionShape | null,
+  now: Date,
+  config: Pick<CommercialConfig, 'enforcement' | 'graceDays'>,
+): EnforcementDecision => {
+  const derived = deriveSubscriptionState(subscription, now, config.graceDays)
+  const blockedStatus = derived.status === 'paused' || derived.status === 'suspended' || derived.status === 'cancelled'
+  const warning = derived.status === 'none'
+    ? 'no-subscription-record'
+    : (blockedStatus || derived.dunningStage === 'grace' || derived.dunningStage === 'trial-ending' || derived.dunningStage === 'due-soon'
+      ? `subscription-${derived.dunningStage === 'none' ? derived.status : derived.dunningStage}`
+      : null)
+  if (config.enforcement === 'enforce' && blockedStatus) {
+    return { allowed: false, warning, mode: config.enforcement, status: derived.status }
+  }
+  return {
+    allowed: true,
+    warning: config.enforcement === 'off' ? null : warning,
+    mode: config.enforcement,
+    status: derived.status,
+  }
+}
+
+export interface SmtpShape {
+  host?: string
+  port?: number
+  user?: string
+  pass?: string
+  from?: string
+  ci?: boolean
+  /** Explicit operator declaration: 'catcher' | 'real'. Wins over heuristics. */
+  declaredMode?: string
+  autoVerifyOnSignup?: boolean
+}
+
+export interface SmtpStatus {
+  mode: SmtpMode
+  configured: boolean
+  hostConfigured: boolean
+  port: number | null
+  secure: boolean
+  userConfigured: boolean
+  passConfigured: boolean
+  fromConfigured: boolean
+  fromDomain: string
+  autoVerifyOnSignup: boolean
+  /** Activation/reset mail reaches real inboxes only in real mode. */
+  deliversToRealInboxes: boolean
+  warnings: string[]
+}
+
+const CATCHER_HOSTS = ['mailpit', 'mailhog', 'localhost', '127.0.0.1', '::1', 'smtp.ethereal.email']
+
+/**
+ * Honest SMTP readiness, booleans only — never a secret, never the
+ * username. A mailpit/local host is a catcher: mail is captured, not
+ * delivered, and the UI must say so instead of implying email works.
+ */
+export const smtpStatus = (smtp: SmtpShape): SmtpStatus => {
+  const host = (smtp.host || '').trim().toLowerCase()
+  const userConfigured = Boolean((smtp.user || '').trim()) && !isPlaceholder(smtp.user)
+  const passConfigured = Boolean(smtp.pass) && !isPlaceholder(smtp.pass)
+  const from = (smtp.from || '').trim()
+  const fromConfigured = /.+@.+\..+/.test(from) && !isPlaceholder(from)
+  const declared = (smtp.declaredMode || '').trim().toLowerCase()
+  let mode: SmtpMode
+  if (smtp.ci) {
+    mode = 'ci-test'
+  } else if (!host) {
+    mode = 'unconfigured'
+  } else if (declared === 'catcher' || declared === 'real') {
+    mode = declared
+  } else if (CATCHER_HOSTS.some((catcher) => host === catcher || host.endsWith(`.${catcher}`))) {
+    mode = 'catcher'
+  } else {
+    mode = 'real'
+  }
+  const warnings: string[] = []
+  if (mode === 'catcher') {
+    warnings.push('smtp-catcher-only')
+  }
+  if (mode === 'unconfigured') {
+    warnings.push('smtp-not-configured')
+  }
+  if (mode === 'real' && (!userConfigured || !passConfigured)) {
+    warnings.push('smtp-credentials-incomplete')
+  }
+  if (!fromConfigured) {
+    warnings.push('smtp-from-invalid')
+  }
+  if (mode !== 'real' && !smtp.autoVerifyOnSignup) {
+    warnings.push('signup-activation-email-will-not-arrive')
+  }
+  return {
+    mode,
+    configured: Boolean(host && fromConfigured && (mode !== 'real' || (userConfigured && passConfigured))),
+    hostConfigured: Boolean(host),
+    port: typeof smtp.port === 'number' && Number.isFinite(smtp.port) ? smtp.port : null,
+    secure: smtp.port === 465,
+    userConfigured,
+    passConfigured,
+    fromConfigured,
+    fromDomain: fromConfigured ? from.split('@').pop() || '' : '',
+    autoVerifyOnSignup: Boolean(smtp.autoVerifyOnSignup),
+    deliversToRealInboxes: mode === 'real' && userConfigured && passConfigured && fromConfigured,
+    warnings,
+  }
+}
+
+export interface PreflightCheck {
+  id: string
+  severity: 'blocking' | 'warning'
+  status: 'pass' | 'fail'
+  /** Machine-readable detail (counts/flags only, no secrets/PII). */
+  detail: Record<string, number | boolean | string>
+}
+
+export interface PreflightInput {
+  testCarsAvailable: number
+  testLocations: number
+  seedSupplierPresent: boolean
+  seedSupplierPubliclyListed: boolean
+  whatsappConfigured: boolean
+  whatsappIsTest: boolean
+  ribConfigured: boolean
+  ribIsTest: boolean
+  fiscalComplete: boolean
+  insuranceExtrasPricedCars: number
+  smtp: SmtpStatus
+  stripeEnabled: boolean
+  paypalEnabled: boolean
+  brandName: string
+  entityComplete: boolean
+  legalReviewed: boolean
+  priceRuled: boolean
+  subscriptionStatus: SubscriptionStatus | 'none'
+  backupLastAt: string
+  now: Date
+}
+
+const isTestValue = (value: string | undefined | null): boolean =>
+  Boolean(value) && /\btest\b|000000|123456|placeholder/i.test(String(value))
+
+export { isTestValue }
+
+/**
+ * Go-live pre-flight: blocking = must fix before real customers /
+ * first SaaS invoice; warning = honest known state the owner must
+ * consciously accept. Pure: the controller feeds it DB facts.
+ */
+export const evaluatePreflight = (input: PreflightInput): { checks: PreflightCheck[], blockingFailures: number, warnings: number, ready: boolean } => {
+  const backupMs = input.backupLastAt ? new Date(input.backupLastAt).getTime() : NaN
+  const backupAgeHours = Number.isFinite(backupMs)
+    ? Math.max(0, Math.floor((input.now.getTime() - backupMs) / (60 * 60 * 1000)))
+    : -1
+  const checks: PreflightCheck[] = [
+    {
+      id: 'test-cars',
+      severity: 'blocking',
+      status: input.testCarsAvailable === 0 ? 'pass' : 'fail',
+      detail: { count: input.testCarsAvailable },
+    },
+    {
+      id: 'test-locations',
+      severity: 'warning',
+      status: input.testLocations === 0 ? 'pass' : 'fail',
+      detail: { count: input.testLocations },
+    },
+    {
+      id: 'seed-supplier',
+      severity: 'blocking',
+      status: !input.seedSupplierPubliclyListed ? 'pass' : 'fail',
+      detail: { present: input.seedSupplierPresent, publiclyListed: input.seedSupplierPubliclyListed },
+    },
+    {
+      id: 'whatsapp',
+      severity: 'blocking',
+      status: input.whatsappConfigured && !input.whatsappIsTest ? 'pass' : 'fail',
+      detail: { configured: input.whatsappConfigured, isTest: input.whatsappIsTest },
+    },
+    {
+      id: 'rib',
+      severity: 'blocking',
+      status: input.ribConfigured && !input.ribIsTest ? 'pass' : 'fail',
+      detail: { configured: input.ribConfigured, isTest: input.ribIsTest },
+    },
+    {
+      id: 'fiscal-identity',
+      severity: 'warning',
+      status: input.fiscalComplete ? 'pass' : 'fail',
+      detail: { complete: input.fiscalComplete },
+    },
+    {
+      // Priced insurance extras are only sellable if this agency
+      // actually sells them (Electri modification list) — a human
+      // must confirm; code can only surface the count.
+      id: 'insurance-extras',
+      severity: 'warning',
+      status: 'fail',
+      detail: { pricedCars: input.insuranceExtrasPricedCars, needsOwnerConfirmation: true },
+    },
+    {
+      id: 'smtp',
+      severity: 'blocking',
+      status: input.smtp.deliversToRealInboxes ? 'pass' : 'fail',
+      detail: { mode: input.smtp.mode, autoVerifyOnSignup: input.smtp.autoVerifyOnSignup },
+    },
+    {
+      // Disabled providers are the honest launch model (cash /
+      // WhatsApp transfer), not a failure — but the owner must see
+      // that no card payment will be taken online.
+      id: 'payment-providers',
+      severity: 'warning',
+      status: input.stripeEnabled || input.paypalEnabled ? 'pass' : 'fail',
+      detail: { stripe: input.stripeEnabled, paypal: input.paypalEnabled },
+    },
+    {
+      id: 'brand',
+      severity: 'warning',
+      status: input.brandName.trim().toLowerCase() !== 'gestion auto' ? 'pass' : 'fail',
+      detail: { brandIsDefault: input.brandName.trim().toLowerCase() === 'gestion auto' },
+    },
+    {
+      id: 'invoicing-entity',
+      severity: 'blocking',
+      status: input.entityComplete ? 'pass' : 'fail',
+      detail: { complete: input.entityComplete },
+    },
+    {
+      id: 'legal-review',
+      severity: 'warning',
+      status: input.legalReviewed ? 'pass' : 'fail',
+      detail: { reviewed: input.legalReviewed },
+    },
+    {
+      id: 'price-ruled',
+      severity: 'warning',
+      status: input.priceRuled ? 'pass' : 'fail',
+      detail: { ruled: input.priceRuled },
+    },
+    {
+      id: 'subscription',
+      severity: 'warning',
+      status: input.subscriptionStatus !== 'none' ? 'pass' : 'fail',
+      detail: { status: input.subscriptionStatus },
+    },
+    {
+      id: 'backup',
+      severity: 'warning',
+      status: backupAgeHours >= 0 && backupAgeHours <= 48 ? 'pass' : 'fail',
+      detail: { ageHours: backupAgeHours, configured: backupAgeHours >= 0 },
+    },
+  ]
+  const blockingFailures = checks.filter((c) => c.severity === 'blocking' && c.status === 'fail').length
+  const warnings = checks.filter((c) => c.severity === 'warning' && c.status === 'fail').length
+  return { checks, blockingFailures, warnings, ready: blockingFailures === 0 }
+}
+
+/** Add whole months, clamping the day (31 Jan + 1 month = 28 Feb). */
+export const addMonths = (date: Date, months: number): Date => {
+  const result = new Date(date.getTime())
+  const day = result.getUTCDate()
+  result.setUTCDate(1)
+  result.setUTCMonth(result.getUTCMonth() + months)
+  const lastDay = new Date(Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0)).getUTCDate()
+  result.setUTCDate(Math.min(day, lastDay))
+  return result
+}
+
+/** Config from the live process environment (server use). */
+export const commercialConfigFromProcessEnv = (): CommercialConfig => commercialConfigFromEnv(process.env)

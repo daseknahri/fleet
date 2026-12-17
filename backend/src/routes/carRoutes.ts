@@ -4,6 +4,7 @@ import routeNames from '../config/carRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import * as carController from '../controllers/carController'
+import subscriptionEnforcement from '../middlewares/subscriptionEnforcement'
 
 const routes = express.Router()
 
@@ -19,7 +20,7 @@ const pinAgencySelector = (req: express.Request, res: express.Response, next: ex
   next()
 }
 
-routes.route(routeNames.create).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageFleet), carController.create)
+routes.route(routeNames.create).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageFleet), subscriptionEnforcement, carController.create)
 routes.route(routeNames.update).put(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageFleet), carController.update)
 routes.route(routeNames.checkCar).get(authJwt.verifyToken, pinAgencySelector, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet), carController.checkCar)
 routes.route(routeNames.validateLicensePlate).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet, { allowPlatformAdminAll: true }), carController.validateLicensePlate)

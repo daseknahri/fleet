@@ -123,6 +123,22 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     'BC_TIMEZONE=Africa/Casablanca',
     'BC_WHATSAPP_CLAIM_EXPIRY_DAYS=7',
     '',
+    '# --- commercial P0: subscription cash ledger (warn-only by default) ---',
+    '# Founding price is proposed/unruled until BC_SUBSCRIPTION_PRICE_RULED=true.',
+    'BC_SUBSCRIPTION_MONTHLY_MAD=149',
+    'BC_SUBSCRIPTION_SETUP_MAD=1000',
+    'BC_SUBSCRIPTION_TRIAL_DAYS=30',
+    'BC_SUBSCRIPTION_GRACE_DAYS=14',
+    'BC_SUBSCRIPTION_ENFORCEMENT=warn',
+    'BC_SUBSCRIPTION_PRICE_RULED=false',
+    '# TODO invoicing entity (real values only, never invented):',
+    '# BC_PLATFORM_ENTITY_NAME, BC_PLATFORM_ENTITY_ICE, BC_PLATFORM_ENTITY_RC,',
+    '# BC_PLATFORM_ENTITY_IF, BC_PLATFORM_ENTITY_PATENTE, BC_PLATFORM_ENTITY_ADDRESS,',
+    '# BC_PLATFORM_ENTITY_CITY, BC_PLATFORM_ACCOUNT_HOLDER, BC_PLATFORM_BANK_NAME, BC_PLATFORM_RIB',
+    '# BC_SMTP_MODE=catcher until real SMTP, then real. BC_LEGAL_REVIEWED after legal review.',
+    'BC_SMTP_MODE=catcher',
+    'BC_LEGAL_REVIEWED=false',
+    '',
   ].join('\n')
 
   const checklist = [
@@ -164,6 +180,8 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     '- [ ] Real SMTP live (or signup hidden until it is)',
     '- [ ] Legal pages match the real cancellation/payment model',
     '- [ ] Subscription terms + first invoice issued (manual collection is fine at first)',
+    '- [ ] Admin Go-live page: zero blocking failures (TEST/WhatsApp/RIB/SMTP/entity) or owner-signed exceptions',
+    '- [ ] Admin Billing: licence record created (trial), enforcement stays warn until owner rules enforce',
     '',
   ].join('\n')
 

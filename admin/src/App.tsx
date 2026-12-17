@@ -62,6 +62,10 @@ const CancelRequests = lazy(() => import('@/pages/CancelRequests'))
 const WhatsAppPayments = lazy(() => import('@/pages/WhatsAppPayments'))
 const AmendRequests = lazy(() => import('@/pages/AmendRequests'))
 const AdminAccessLog = lazy(() => import('@/pages/AdminAccessLog'))
+const Billing = lazy(() => import('@/pages/Billing'))
+const GoLive = lazy(() => import('@/pages/GoLive'))
+const Help = lazy(() => import('@/pages/Help'))
+const SubscriptionBanner = lazy(() => import('@/components/SubscriptionBanner'))
 
 const AppLayout = () => {
   const location = useLocation()
@@ -82,6 +86,7 @@ const AppLayout = () => {
               <OfflineBanner />
               <Suspense fallback={<NProgressIndicator />}>
                 <Header />
+                <SubscriptionBanner />
                 <Outlet />
               </Suspense>
             </div>
@@ -122,6 +127,9 @@ const router = createBrowserRouter([
       // request through the amend handler).
       { path: 'amend-requests', element: <AmendRequests /> },
       { path: 'admin-access-log', element: <AdminAccessLog /> },
+      { path: 'billing', element: <Billing /> },
+      { path: 'go-live', element: <GoLive /> },
+      { path: 'help', element: <Help /> },
       { path: 'sign-in', element: <SignIn /> },
       { path: 'activate', element: <Activate /> },
       { path: 'forgot-password', element: <ForgotPassword /> },

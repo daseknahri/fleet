@@ -1,0 +1,42 @@
+/* Commercial P0 — agency pricing. Mobile-first 390px, 44px targets. */
+.pricing-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+  box-sizing: border-box;
+  width: 100%;
+}
+.pricing-page h1 { font-size: 28px; overflow-wrap: anywhere; }
+.pricing-page .subtitle { overflow-wrap: anywhere; }
+.pricing-card {
+  border: 1px solid rgb(0 0 0 / 14%);
+  border-radius: 16px;
+  padding: 20px;
+  box-sizing: border-box;
+}
+.pricing-card .price { font-size: 20px; margin-bottom: 12px; }
+.pricing-card .amount { font-size: 36px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pricing-card .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid rgb(0 0 0 / 8%);
+}
+.pricing-card .note { overflow-wrap: anywhere; }
+.pricing-card ul { padding-inline-start: 20px; }
+.pricing-card li { padding: 4px 0; overflow-wrap: anywhere; }
+.pricing-card .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.pricing-card .cta,
+.pricing-card .secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: 8px;
+  font-size: 16px;
+  text-decoration: none;
+}
+.pricing-card .cta { background: #14532d; color: #fff; font-weight: 700; }
+.pricing-card .secondary { border: 1px solid rgb(0 0 0 / 35%); color: inherit; }

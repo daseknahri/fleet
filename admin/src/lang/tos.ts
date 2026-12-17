@@ -5,197 +5,119 @@ import env from '@/config/env.config'
 const strings = new LocalizedStrings({
   fr: {
     TITLE: "Conditions d'utilisation",
-    TOS: `
-Bienvenue chez ${env.WEBSITE_NAME} ! En accédant à notre site Web et en utilisant nos services, vous acceptez de vous conformer et d'être lié par les conditions d'utilisation suivantes. Si vous n'acceptez pas ces conditions, veuillez ne pas utiliser nos services.
+    TOS: `Conditions d'utilisation — ${env.WEBSITE_NAME}
+Version en cours de relecture juridique. L'identité complète de l'exploitant (raison sociale, ICE, RC, IF, patente, adresse) sera publiée ici dès l'entité constituée ; en attendant, contact : ${env.CONTACT_EMAIL}.
 
-1. Acceptation des conditions
+1. Service
+${env.WEBSITE_NAME} permet de consulter des véhicules de location proposés par des agences partenaires au Maroc et d'envoyer une demande de réservation. Une demande n'est confirmée qu'après validation par l'agence (message, WhatsApp ou confirmation dans le système). Tant qu'elle n'est pas confirmée, le véhicule n'est pas garanti.
 
-En accédant ou en utilisant nos services, vous confirmez avoir lu, compris et accepté ces conditions d'utilisation et notre politique de confidentialité.
+2. Réservation et paiement
+Fournissez des informations exactes (identité, permis, téléphone). Le paiement se fait selon ce que l'agence propose réellement : paiement sur place, virement déclaré par WhatsApp puis confirmé par le personnel, ou paiement en ligne uniquement s'il est affiché comme activé au moment de la réservation. Aucun paiement en ligne n'est promis lorsqu'il est désactivé. Une caution peut être demandée à la prise du véhicule selon le contrat.
 
-2. Utilisation de nos services
+3. Annulation (règle D2)
+Annulation gratuite jusqu'à 24 heures avant l'heure de prise du véhicule. À moins de 24 heures, le premier jour de location est conservé. Les demandes d'annulation sont traitées par l'agence ; tout remboursement dû est effectué par le moyen convenu avec l'agence et tracé dans le système.
 
-Vous acceptez d'utiliser nos services uniquement à des fins légales et d'une manière qui ne porte pas atteinte aux droits, ne restreint ni n'empêche quiconque d'utiliser nos services. Cela inclut le respect de toutes les lois et réglementations applicables.
+4. Conditions de location
+Âge minimum, permis de conduire valide, pièce d'identité (CIN ou passeport) et conditions d'assurance selon le contrat signé à la prise du véhicule. Les extras (assurance, conducteur additionnel…) ne sont dus et couverts que s'ils figurent au contrat.
 
-3. Réservations et paiements
+5. Responsabilité
+L'agence de location est responsable du véhicule et du contrat de location. La plateforme est responsable du fonctionnement raisonnable du service de réservation. Rien dans ces conditions ne limite les droits que la loi marocaine vous reconnaît.
 
-Lorsque vous effectuez une réservation avec ${env.WEBSITE_NAME}, vous acceptez de fournir des informations exactes et complètes. Tous les paiements doivent être effectués via notre système de paiement sécurisé. Une fois le paiement effectué, vous recevrez une confirmation de votre réservation.
+6. Données personnelles
+Voir la politique de confidentialité (loi marocaine 09-08).
 
-4. Politique d'annulation
+7. Droit applicable
+Droit marocain. Tout litige relève des tribunaux marocains compétents, après tentative de résolution amiable via ${env.CONTACT_EMAIL}.
 
-Les annulations effectuées 24 heures avant la date de location peuvent donner droit à un remboursement complet. Les annulations effectuées moins de 24 heures avant la date de location peuvent entraîner des frais d'annulation. Veuillez vous référer à notre politique d'annulation pour des informations détaillées.
-
-5. Conditions de location
-
-Toutes les locations sont soumises à nos conditions de location, qui incluent, sans s'y limiter, les restrictions d'âge, les exigences en matière de permis de conduire et les obligations d'assurance. Vous êtes responsable de vous assurer que vous remplissez toutes les conditions avant d'effectuer une réservation.
-
-6. Limitation de responsabilité
-
-${env.WEBSITE_NAME} ne sera pas responsable des dommages indirects, accessoires ou consécutifs découlant de votre utilisation de nos services. En aucun cas, notre responsabilité totale ne dépassera le montant que vous avez payé pour les services.
-
-7. Modifications des conditions
-
-Nous nous réservons le droit de modifier ces conditions de service à tout moment. Toute modification entrera en vigueur immédiatement après sa publication sur notre site Web. Votre utilisation continue de nos services après toute modification constitue votre acceptation des nouvelles conditions.
-
-8. Loi applicable
-
-Ces conditions de service seront régies et interprétées conformément aux lois. Tout litige découlant de ces conditions sera résolu devant les tribunaux.
-
-9. Coordonnées
-
-Si vous avez des questions concernant ces conditions d'utilisation, veuillez nous contacter à l'adresse ${env.CONTACT_EMAIL}. Nous sommes là pour vous aider pour toute demande relative à nos services.
-
-10. Reconnaissance
-
-En utilisant nos services, vous reconnaissez avoir lu et compris ces conditions d'utilisation et acceptez d'être lié par elles.    
-    `,
-  },
-  en: {
-    TITLE: 'Terms of Service',
-    TOS: `
-Welcome to ${env.WEBSITE_NAME}! By accessing our website and using our services, you agree to comply with and be bound by the following Terms of Service. If you do not agree to these terms, please do not use our services.
-
-
-1. Acceptance of Terms
-
-By accessing or using our services, you confirm that you have read, understood, and agree to these Terms of Service and our Privacy Policy.
-
-
-2. Use of Our Services
-
-You agree to use our services only for lawful purposes and in a manner that does not infringe the rights of, restrict, or inhibit anyone else's use of our services. This includes compliance with all applicable laws and regulations.
-
-
-3. Reservations and Payments
-
-When you make a reservation with ${env.WEBSITE_NAME}, you agree to provide accurate and complete information. All payments must be made through our secure payment system. Once payment is completed, you will receive a confirmation of your reservation.
-
-
-4. Cancellation Policy
-
-Cancellations made 24 hours before the rental date may be eligible for a full refund. Cancellations made less than 24 hours prior to the rental date may incur a cancellation fee. Please refer to our cancellation policy for detailed information.
-
-
-5. Rental Conditions
-
-All rentals are subject to our rental conditions, which include but are not limited to age restrictions, driver's license requirements, and insurance obligations. You are responsible for ensuring that you meet all requirements before making a reservation.
-
-
-6. Limitation of Liability
-
-${env.WEBSITE_NAME} shall not be liable for any indirect, incidental, or consequential damages arising out of your use of our services. In no event shall our total liability exceed the amount paid by you for the services.
-
-
-7. Modifications to Terms
-
-We reserve the right to modify these Terms of Service at any time. Any changes will be effective immediately upon posting on our website. Your continued use of our services following any changes constitutes your acceptance of the new terms.
-
-
-8. Governing Law
-
-These Terms of Service shall be governed by and construed in accordance with the laws. Any disputes arising out of these terms shall be resolved in the courts.
-
-
-9. Contact Information
-
-If you have any questions regarding these Terms of Service, please contact us at ${env.CONTACT_EMAIL}. We are here to help you with any inquiries related to our services.
-
-
-10. Acknowledgment
-
-By using our services, you acknowledge that you have read and understood these Terms of Service and agree to be bound by them.
-    `,
+8. Modifications
+Les modifications sont publiées sur cette page et s'appliquent aux réservations postérieures à leur publication.`,
   },
   ar: {
     TITLE: 'شروط الاستخدام',
-    TOS: `
-مرحباً بك في \${env.WEBSITE_NAME}! من خلال الوصول إلى موقعنا واستخدام خدماتنا، فإنك توافق على الالتزام بشروط الاستخدام التالية. إذا كنت لا توافق على هذه الشروط، يرجى عدم استخدام خدماتنا.
+    TOS: `شروط الاستخدام — ${env.WEBSITE_NAME}
+نسخة قيد المراجعة القانونية. ستُنشر الهوية الكاملة للمشغّل (الاسم، ICE، RC، IF، الباتنتا، العنوان) هنا فور تأسيس الكيان؛ في الانتظار، التواصل: ${env.CONTACT_EMAIL}.
 
-1. قبول الشروط
+1. الخدمة
+يتيح ${env.WEBSITE_NAME} الاطلاع على سيارات كراء تعرضها وكالات شريكة في المغرب وإرسال طلب حجز. لا يُؤكَّد الطلب إلا بعد موافقة الوكالة (رسالة أو WhatsApp أو تأكيد في النظام). قبل التأكيد، السيارة غير مضمونة.
 
-من خلال الوصول إلى خدماتنا أو استخدامها، فإنك تؤكد أنك قرأت وفهمت ووافقت على شروط الاستخدام هذه وسياسة الخصوصية الخاصة بنا.
+2. الحجز والدفع
+قدّم معلومات دقيقة (الهوية، رخصة السياقة، الهاتف). يتم الدفع حسب ما تعرضه الوكالة فعلًا: الدفع في عين المكان، أو تحويل يُصرَّح به عبر WhatsApp ويؤكده الموظفون، أو الدفع عبر الإنترنت فقط إذا ظهر مفعّلًا وقت الحجز. لا يُوعد بأي دفع عبر الإنترنت وهو معطّل. قد تُطلب كفالة عند استلام السيارة حسب العقد.
 
-2. استخدام خدماتنا
+3. الإلغاء (قاعدة D2)
+الإلغاء مجاني حتى 24 ساعة قبل وقت استلام السيارة. داخل 24 ساعة، يُحتفظ باليوم الأول من الكراء. تعالج الوكالة طلبات الإلغاء؛ وأي مبلغ مستحق يُرد بالوسيلة المتفق عليها مع الوكالة ويُوثَّق في النظام.
 
-توافق على استخدام خدماتنا لأغراض مشروعة فقط وبطريقة لا تنتهك حقوق الآخرين ولا تقيد أو تمنع أي شخص آخر من استخدام خدماتنا. ويشمل ذلك الامتثال لجميع القوانين واللوائح المعمول بها.
+4. شروط الكراء
+السن الأدنى، رخصة سياقة صالحة، بطاقة هوية (CIN أو جواز سفر) وشروط التأمين حسب العقد الموقّع عند الاستلام. الإضافات (تأمين، سائق إضافي…) لا تُستحق ولا تُغطى إلا إذا وردت في العقد.
 
-3. الحجوزات والمدفوعات
+5. المسؤولية
+وكالة الكراء مسؤولة عن السيارة وعقد الكراء. المنصة مسؤولة عن التشغيل المعقول لخدمة الحجز. لا شيء في هذه الشروط يحدّ من الحقوق التي يعترف لك بها القانون المغربي.
 
-عند إجراء حجز لدى \${env.WEBSITE_NAME}، فإنك توافق على تقديم معلومات دقيقة وكاملة. يجب إجراء جميع المدفوعات عبر نظام الدفع الآمن الخاص بنا. بمجرد إتمام الدفع، ستتلقى تأكيداً لحجزك.
+6. المعطيات الشخصية
+انظر سياسة الخصوصية (القانون المغربي 09-08).
 
-4. سياسة الإلغاء
+7. القانون المطبق
+القانون المغربي. كل نزاع يختص به القضاء المغربي المختص، بعد محاولة حل ودي عبر ${env.CONTACT_EMAIL}.
 
-قد تكون عمليات الإلغاء التي تتم قبل 24 ساعة من تاريخ التأجير مؤهلة لاسترداد كامل. وقد تترتب على عمليات الإلغاء التي تتم قبل أقل من 24 ساعة من تاريخ التأجير رسوم إلغاء. يرجى الرجوع إلى سياسة الإلغاء الخاصة بنا للحصول على معلومات مفصلة.
+8. التعديلات
+تُنشر التعديلات على هذه الصفحة وتسري على الحجوزات اللاحقة لنشرها.`,
+  },
+  en: {
+    TITLE: 'Terms of Service',
+    TOS: `Terms of Service — ${env.WEBSITE_NAME}
+Version under legal review. The operator's full identity (legal name, ICE, RC, IF, patente, address) will be published here once the entity exists; meanwhile, contact: ${env.CONTACT_EMAIL}.
 
-5. شروط التأجير
+1. Service
+${env.WEBSITE_NAME} lets you browse rental cars offered by partner agencies in Morocco and send a booking request. A request is only confirmed once the agency validates it (message, WhatsApp, or in-system confirmation). Until confirmed, the car is not guaranteed.
 
-تخضع جميع عمليات التأجير لشروط التأجير الخاصة بنا، والتي تشمل على سبيل المثال لا الحصر قيود السن ومتطلبات رخصة القيادة والتزامات التأمين. أنت مسؤول عن التأكد من استيفائك لجميع المتطلبات قبل إجراء الحجز.
+2. Booking and payment
+Provide accurate information (identity, licence, phone). Payment follows what the agency actually offers: pay on site, bank transfer declared by WhatsApp and confirmed by staff, or online payment only when shown as enabled at booking time. No online payment is promised while it is disabled. A deposit may be required at pickup under the contract.
 
-6. حدود المسؤولية
+3. Cancellation (rule D2)
+Free cancellation until 24 hours before pickup time. Inside 24 hours, the first rental day is kept. Cancellation requests are handled by the agency; any refund due is made by the means agreed with the agency and recorded in the system.
 
-لن يكون \${env.WEBSITE_NAME} مسؤولاً عن أي أضرار غير مباشرة أو عرضية أو تبعية تنشأ عن استخدامك لخدماتنا. ولن تتجاوز مسؤوليتنا الإجمالية بأي حال المبلغ الذي دفعته مقابل الخدمات.
+4. Rental conditions
+Minimum age, valid driving licence, ID (CIN or passport) and insurance terms as in the contract signed at pickup. Extras (insurance, additional driver…) are only due and covered when they appear in the contract.
 
-7. تعديل الشروط
+5. Liability
+The rental agency is responsible for the car and the rental contract. The platform is responsible for the reasonable operation of the booking service. Nothing in these terms limits rights Moroccan law gives you.
 
-نحتفظ بالحق في تعديل شروط الاستخدام هذه في أي وقت. وستدخل أي تغييرات حيز التنفيذ فور نشرها على موقعنا. ويشكل استمرارك في استخدام خدماتنا بعد أي تغييرات قبولاً للشروط الجديدة.
+6. Personal data
+See the privacy policy (Moroccan Law 09-08).
 
-8. القانون المعمول به
+7. Governing law
+Moroccan law. Disputes fall to the competent Moroccan courts, after an attempt at amicable resolution via ${env.CONTACT_EMAIL}.
 
-تخضع شروط الاستخدام هذه للقوانين وتُفسر وفقاً لها. وسيتم حل أي نزاعات تنشأ عن هذه الشروط أمام المحاكم.
-
-9. معلومات الاتصال
-
-إذا كانت لديك أي أسئلة بخصوص شروط الاستخدام هذه، يرجى الاتصال بنا على \${env.CONTACT_EMAIL}. نحن هنا لمساعدتك في أي استفسارات تتعلق بخدماتنا.
-
-10. إقرار
-
-باستخدامك لخدماتنا، فإنك تقر بأنك قرأت وفهمت شروط الاستخدام هذه وتوافق على الالتزام بها.
-    `,
+8. Changes
+Changes are published on this page and apply to bookings made after publication.`,
   },
   es: {
-    TITLE: 'Condiciones de uso',
-    TOS: `
-¡Bienvenido a ${env.WEBSITE_NAME}! Al acceder a nuestro sitio web y utilizar nuestros servicios, usted acepta cumplir y estar sujeto a los siguientes Términos de servicio. Si no acepta estos términos, no utilice nuestros servicios.
+    TITLE: 'Términos de servicio',
+    TOS: `Términos de servicio — ${env.WEBSITE_NAME}
+Versión en revisión jurídica. La identidad completa del operador (razón social, ICE, RC, IF, patente, dirección) se publicará aquí cuando exista la entidad; mientras tanto, contacto: ${env.CONTACT_EMAIL}.
 
-1. Aceptación de los términos
+1. Servicio
+${env.WEBSITE_NAME} permite consultar coches de alquiler de agencias asociadas en Marruecos y enviar una solicitud de reserva. La solicitud solo se confirma cuando la agencia la valida (mensaje, WhatsApp o confirmación en el sistema). Hasta entonces, el coche no está garantizado.
 
-Al acceder o utilizar nuestros servicios, usted confirma que ha leído, comprendido y acepta estos Términos de servicio y nuestra Política de privacidad.
+2. Reserva y pago
+Facilite información exacta (identidad, permiso, teléfono). El pago sigue lo que la agencia ofrece realmente: pago en el sitio, transferencia declarada por WhatsApp y confirmada por el personal, o pago en línea solo si aparece activado al reservar. No se promete pago en línea mientras esté desactivado. Puede exigirse un depósito a la recogida según el contrato.
 
-2. Uso de nuestros servicios
+3. Cancelación (regla D2)
+Cancelación gratuita hasta 24 horas antes de la recogida. Dentro de las 24 horas, se retiene el primer día de alquiler. La agencia trata las solicitudes; todo reembolso debido se hace por el medio acordado con la agencia y queda registrado.
 
-Usted acepta utilizar nuestros servicios solo con fines legales y de una manera que no infrinja los derechos de terceros ni restrinja o inhiba el uso de nuestros servicios por parte de terceros. Esto incluye el cumplimiento de todas las leyes y regulaciones aplicables.
+4. Condiciones de alquiler
+Edad mínima, permiso válido, documento de identidad (CIN o pasaporte) y seguro según el contrato firmado a la recogida. Los extras solo se deben y cubren si figuran en el contrato.
 
-3. Reservas y pagos
+5. Responsabilidad
+La agencia responde del coche y del contrato. La plataforma responde del funcionamiento razonable del servicio de reserva. Nada limita los derechos que le reconoce la ley marroquí.
 
-Cuando hace una reserva con ${env.WEBSITE_NAME}, acepta proporcionar información precisa y completa. Todos los pagos deben realizarse a través de nuestro sistema de pago seguro. Una vez completado el pago, recibirá una confirmación de su reserva.
+6. Datos personales
+Véase la política de privacidad (ley marroquí 09-08).
 
-4. Política de cancelación
+7. Ley aplicable
+Ley marroquí. Los litigios corresponden a los tribunales marroquíes competentes, tras intentar una solución amistosa vía ${env.CONTACT_EMAIL}.
 
-Las cancelaciones realizadas 24 horas antes de la fecha de alquiler pueden ser elegibles para un reembolso completo. Las cancelaciones realizadas con menos de 24 horas de antelación a la fecha de alquiler pueden generar un cargo por cancelación. Consulte nuestra política de cancelación para obtener información detallada.
-
-5. Condiciones de alquiler
-
-Todos los alquileres están sujetos a nuestras condiciones de alquiler, que incluyen, entre otras, restricciones de edad, requisitos de licencia de conducir y obligaciones de seguro. Usted es responsable de asegurarse de cumplir con todos los requisitos antes de realizar una reserva.
-
-6. Limitación de responsabilidad
-
-${env.WEBSITE_NAME} no será responsable de ningún daño indirecto, incidental o consecuente que surja de su uso de nuestros servicios. En ningún caso nuestra responsabilidad total excederá el monto que usted pagó por los servicios.
-
-7. Modificaciones de los términos
-
-Nos reservamos el derecho de modificar estos Términos de servicio en cualquier momento. Cualquier cambio entrará en vigencia inmediatamente después de su publicación en nuestro sitio web. Su uso continuo de nuestros servicios después de cualquier cambio constituye su aceptación de los nuevos términos.
-
-8. Ley aplicable
-
-Estos Términos de servicio se regirán e interpretarán de acuerdo con las leyes. Cualquier disputa que surja de estos términos se resolverá en los tribunales.
-
-9. Información de contacto
-
-Si tiene alguna pregunta sobre estos Términos de servicio, comuníquese con nosotros a ${env.CONTACT_EMAIL}. Estamos aquí para ayudarlo con cualquier consulta relacionada con nuestros servicios.
-
-10. Reconocimiento
-
-Al utilizar nuestros servicios, usted reconoce que ha leído y comprendido estos Términos de servicio y acepta regirse por ellos.    
-    `,
+8. Cambios
+Los cambios se publican en esta página y se aplican a reservas posteriores.`,
   },
 })
 

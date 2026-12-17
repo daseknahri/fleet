@@ -1,0 +1,279 @@
+import 'dotenv/config'
+import request from 'supertest'
+import mongoose from 'mongoose'
+import * as types from ':bookcars-types'
+import app from '../src/app'
+import * as databaseHelper from '../src/utils/databaseHelper'
+import * as authHelper from '../src/utils/authHelper'
+import * as env from '../src/config/env.config'
+import User from '../src/models/User'
+import Notification from '../src/models/Notification'
+import NotificationCounter from '../src/models/NotificationCounter'
+import PlatformSubscription from '../src/models/PlatformSubscription'
+import SubscriptionInvoice from '../src/models/SubscriptionInvoice'
+import SubscriptionPayment from '../src/models/SubscriptionPayment'
+import Counter from '../src/models/Counter'
+import {
+  commercialConfigFromEnv,
+  deriveSubscriptionState,
+  enforcementDecision,
+  evaluatePreflight,
+  smtpStatus,
+} from '../src/utils/commercial'
+import * as testHelper from './testHelper'
+
+/**
+ * Commercial P0: subscription cash ledger (trial/invoice/cash/
+ * reactivate), warn-only enforcement default, SMTP readiness
+ * honesty, go-live pre-flight gate, public pricing.
+ */
+
+const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+const userIds: mongoose.Types.ObjectId[] = []
+let adminToken: string
+let supplierToken: string
+let customerToken: string
+let supplierId: string
+
+const makeUser = async (label: string, type: types.UserType) => {
+  const row = await new User({
+    email: `commercial-${label}-${suffix}@test.bookcars.ma`,
+    fullName: `Commercial ${label}`,
+    language: 'en',
+    type,
+    active: true,
+    verified: true,
+    blacklisted: false,
+    payLater: true,
+    avatar: 'avatar.jpg',
+  }).save()
+  userIds.push(row._id)
+  return row
+}
+
+beforeAll(async () => {
+  testHelper.initializeLogger()
+  await databaseHelper.connect(env.DB_URI, false, false)
+  const admin = await makeUser('admin', types.UserType.Admin)
+  const supplier = await makeUser('agency', types.UserType.Supplier)
+  const customer = await makeUser('customer', types.UserType.User)
+  supplierId = supplier._id.toString()
+  adminToken = await authHelper.encryptJWT({ id: admin._id.toString() })
+  supplierToken = await authHelper.encryptJWT({ id: supplier._id.toString() })
+  customerToken = await authHelper.encryptJWT({ id: customer._id.toString() })
+})
+
+afterAll(async () => {
+  await SubscriptionPayment.deleteMany({})
+  await SubscriptionInvoice.deleteMany({})
+  await PlatformSubscription.deleteMany({})
+  await Counter.deleteMany({ name: 'subscription-invoice' })
+  await Notification.deleteMany({ user: { $in: userIds } })
+  await NotificationCounter.deleteMany({ user: { $in: userIds } })
+  await User.deleteMany({ _id: { $in: userIds } })
+  await databaseHelper.close()
+})
+
+describe('Commercial config defaults (unit)', () => {
+  it('founding price proposed, warn-only, entity incomplete by default', () => {
+    const config = commercialConfigFromEnv({})
+    expect(config.monthlyAmount).toBe(149)
+    expect(config.setupAmount).toBe(1000)
+    expect(config.priceRuled).toBe(false)
+    expect(config.enforcement).toBe('warn')
+    expect(config.entity.complete).toBe(false)
+    expect(config.manualPayment.ribConfigured).toBe(false)
+  })
+
+  it('a typo enforcement value can never lock anyone out', () => {
+    expect(commercialConfigFromEnv({ BC_SUBSCRIPTION_ENFORCEMENT: 'ENFORCE!!' }).enforcement).toBe('warn')
+    expect(commercialConfigFromEnv({ BC_SUBSCRIPTION_ENFORCEMENT: 'enforce' }).enforcement).toBe('enforce')
+  })
+
+  it('warn mode always allows; enforce blocks only paused/suspended/cancelled', () => {
+    const now = new Date()
+    const suspended = { status: 'suspended' as const }
+    expect(enforcementDecision(suspended, now, { enforcement: 'warn', graceDays: 14 }).allowed).toBe(true)
+    expect(enforcementDecision(suspended, now, { enforcement: 'warn', graceDays: 14 }).warning).toBeTruthy()
+    expect(enforcementDecision(suspended, now, { enforcement: 'enforce', graceDays: 14 }).allowed).toBe(false)
+    expect(enforcementDecision({ status: 'active' as const }, now, { enforcement: 'enforce', graceDays: 14 }).allowed).toBe(true)
+    expect(enforcementDecision(null, now, { enforcement: 'enforce', graceDays: 14 }).allowed).toBe(true)
+  })
+
+  it('past-due derives grace, never auto-suspends', () => {
+    const now = new Date('2026-12-17T00:00:00Z')
+    const derived = deriveSubscriptionState(
+      { status: 'active', nextDueAt: new Date('2026-12-01T00:00:00Z') },
+      now,
+      14,
+    )
+    expect(derived.status).toBe('grace')
+    expect(derived.dunningStage).toBe('grace')
+    expect(derived.daysOverdue).toBe(16)
+  })
+
+  it('SMTP catcher is honest; real needs credentials; no secrets in shape', () => {
+    const catcher = smtpStatus({ host: 'mailpit', port: 1025, user: 'x', pass: 'y', from: 'no-reply@example.ma' })
+    expect(catcher.mode).toBe('catcher')
+    expect(catcher.deliversToRealInboxes).toBe(false)
+    expect(catcher.warnings).toContain('smtp-catcher-only')
+    const real = smtpStatus({ host: 'smtp.example.ma', port: 587, user: 'real-user', pass: 'real-pass-value', from: 'no-reply@example.ma' })
+    expect(real.mode).toBe('real')
+    expect(real.deliversToRealInboxes).toBe(true)
+    expect(JSON.stringify(real)).not.toContain('real-pass-value')
+    expect(JSON.stringify(real)).not.toContain('real-user')
+  })
+
+  it('preflight separates blocking from warning', () => {
+    const result = evaluatePreflight({
+      testCarsAvailable: 2,
+      testLocations: 1,
+      seedSupplierPresent: true,
+      seedSupplierPubliclyListed: false,
+      whatsappConfigured: false,
+      whatsappIsTest: true,
+      ribConfigured: false,
+      ribIsTest: false,
+      fiscalComplete: false,
+      insuranceExtrasPricedCars: 3,
+      smtp: smtpStatus({ host: 'mailpit', port: 1025, from: 'no-reply@example.ma' }),
+      stripeEnabled: false,
+      paypalEnabled: false,
+      brandName: 'Gestion Auto',
+      entityComplete: false,
+      legalReviewed: false,
+      priceRuled: false,
+      subscriptionStatus: 'none',
+      backupLastAt: '',
+      now: new Date(),
+    })
+    expect(result.ready).toBe(false)
+    expect(result.blockingFailures).toBeGreaterThanOrEqual(4)
+    expect(result.warnings).toBeGreaterThanOrEqual(4)
+    expect(result.checks.find((c) => c.id === 'seed-supplier')?.status).toBe('pass')
+  })
+})
+
+describe('Commercial API (HTTP)', () => {
+  it('public pricing is honest and exposes no RIB', async () => {
+    const res = await request(app).get('/api/commercial/pricing')
+    expect(res.status).toBe(200)
+    expect(res.body.monthlyAmount).toBeGreaterThan(0)
+    expect(res.body.collection).toBe('manual-cash-or-transfer')
+    expect(JSON.stringify(res.body)).not.toMatch(/rib/i)
+  })
+
+  it('status requires agency/admin; customers and anonymous are refused', async () => {
+    expect((await request(app).get('/api/commercial/status')).status).toBe(403)
+    expect((await request(app).get('/api/commercial/status').set(env.X_ACCESS_TOKEN, customerToken)).status).toBe(403)
+    const ok = await request(app).get('/api/commercial/status').set(env.X_ACCESS_TOKEN, supplierToken)
+    expect(ok.status).toBe(200)
+    expect(ok.body.config.enforcement).toBe('warn')
+    expect(JSON.stringify(ok.body)).not.toContain(env.SMTP_PASS)
+  })
+
+  it('admin creates licence; agency cannot write its own licence', async () => {
+    const denied = await request(app)
+      .post('/api/commercial/subscription')
+      .set(env.X_ACCESS_TOKEN, supplierToken)
+      .send({})
+    expect(denied.status).toBe(403)
+    const created = await request(app)
+      .post('/api/commercial/subscription')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ supplier: supplierId })
+    expect(created.status).toBe(200)
+    expect(created.body.status).toBe('trial')
+    expect(created.body.monthlyAmount).toBe(149)
+    expect(created.body.setupAmount).toBe(1000)
+  })
+
+  it('invoice + cash payment pays, extends and reactivates; replay is idempotent', async () => {
+    const invoiceRes = await request(app)
+      .post('/api/commercial/invoices')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({})
+    expect(invoiceRes.status).toBe(201)
+    expect(invoiceRes.body.number).toMatch(/^SUB-\d{4}-\d{6}$/)
+    expect(invoiceRes.body.totalAmount).toBe(1149)
+    // Entity placeholders are empty in test env: honest, not invented.
+    expect(invoiceRes.body.entityComplete).toBe(false)
+
+    const paused = await request(app)
+      .post('/api/commercial/subscription/transition')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ action: 'pause' })
+    expect(paused.body.status).toBe('paused')
+
+    const payload = {
+      amount: 1149,
+      method: 'cash',
+      invoice: invoiceRes.body._id,
+      reference: 'cash-001',
+      idempotencyKey: `commercial-test-${suffix}`,
+    }
+    const paid = await request(app)
+      .post('/api/commercial/payments')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send(payload)
+    expect(paid.status).toBe(201)
+    expect(paid.body.invoice.status).toBe('paid')
+    expect(paid.body.subscription.status).toBe('active')
+    expect(paid.body.subscription.setupPaidAt).toBeTruthy()
+
+    const replay = await request(app)
+      .post('/api/commercial/payments')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send(payload)
+    expect(replay.status).toBe(200)
+    expect(replay.body.idempotentReplay).toBe(true)
+    const payments = await SubscriptionPayment.find({ idempotencyKey: payload.idempotencyKey })
+    expect(payments).toHaveLength(1)
+  })
+
+  it('dunning notifies agency staff in-app and is idempotent per day', async () => {
+    // Force overdue: next due in the past.
+    await PlatformSubscription.updateOne({}, {
+      $set: { status: 'active', nextDueAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000) },
+      $unset: { lastDunningAt: 1, lastDunningStage: 1 },
+    })
+    const first = await request(app)
+      .post('/api/commercial/dunning/run')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({})
+    expect(first.status).toBe(200)
+    expect(first.body.stage).toBe('grace')
+    expect(first.body.notified).toBeGreaterThanOrEqual(1)
+    const second = await request(app)
+      .post('/api/commercial/dunning/run')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({})
+    expect(second.body.notified).toBe(0)
+    const notes = await Notification.find({ user: supplierId })
+    expect(notes.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('preflight and smtp-status are agency-readable, secret-free', async () => {
+    const preflight = await request(app)
+      .get('/api/commercial/preflight')
+      .set(env.X_ACCESS_TOKEN, supplierToken)
+    expect(preflight.status).toBe(200)
+    expect(Array.isArray(preflight.body.checks)).toBe(true)
+    expect(preflight.body.checks.map((c: { id: string }) => c.id)).toContain('smtp')
+    expect(JSON.stringify(preflight.body)).not.toContain(env.SMTP_PASS)
+    const smtp = await request(app)
+      .get('/api/commercial/smtp-status')
+      .set(env.X_ACCESS_TOKEN, supplierToken)
+    expect(smtp.status).toBe(200)
+    expect(['real', 'catcher', 'ci-test', 'unconfigured']).toContain(smtp.body.mode)
+    expect(JSON.stringify(smtp.body)).not.toContain(env.SMTP_PASS)
+  })
+
+  it('smtp-test is platform-admin only', async () => {
+    const denied = await request(app)
+      .post('/api/commercial/smtp-test')
+      .set(env.X_ACCESS_TOKEN, supplierToken)
+      .send({})
+    expect(denied.status).toBe(403)
+  })
+})

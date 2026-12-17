@@ -389,6 +389,7 @@ const Header = ({
         { path: '/invoices', label: strings.INVOICES, icon: <InvoicesIcon />, visible: showInvoices },
         { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: showCash },
         { path: '/bank-details', label: strings.BANK_DETAILS, icon: <BankDetailsIcon />, visible: !!bankDetails?.showBankDetailsPage },
+        { path: '/billing', label: strings.BILLING, icon: <PricingIcon />, visible: true },
       ],
     },
     {
@@ -423,6 +424,8 @@ const Header = ({
         { path: '/admin-access-log', label: strings.ADMIN_ACCESS_LOG, icon: <AuditLogIcon />, visible: showAuditLog },
         { path: '/settings', label: strings.SETTINGS, icon: <SettingsIcon />, visible: true },
         { path: '/pricing', label: strings.PRICING, icon: <PricingIcon />, visible: true },
+        { path: '/go-live', label: strings.GO_LIVE, icon: <ApprovalsIcon />, visible: true },
+        { path: '/help', label: strings.HELP, icon: <AboutIcon />, visible: true },
         { path: '/about', label: strings.ABOUT, icon: <AboutIcon />, visible: true },
         { path: '/tos', label: strings.TOS, icon: <TosIcon />, visible: true },
         { path: '/contact', label: strings.CONTACT, icon: <MailIcon />, visible: true },

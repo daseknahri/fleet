@@ -66,6 +66,38 @@ const documentPrefixRaw = __env__('BC_DOCUMENT_PREFIX', false, 'GA').trim().toUp
 export const DOCUMENT_PREFIX = /^[A-Z0-9]{1,8}$/.test(documentPrefixRaw) ? documentPrefixRaw : 'GA'
 
 /**
+ * Commercial P0 (17 Dec 2026) — platform subscription / invoicing
+ * entity / SMTP-mode / go-live config. All optional with honest
+ * defaults: founding price 149 MAD/mo + 1,000 setup is PROPOSED and
+ * unruled (BC_SUBSCRIPTION_PRICE_RULED stays false until the owner
+ * rules it), enforcement is warn/report only unless explicitly set
+ * to 'enforce', and entity/RIB placeholders stay empty — no ICE/RC/
+ * RIB is ever invented. Parsing lives in utils/commercial.ts.
+ */
+export const SUBSCRIPTION_MONTHLY_MAD = __env__('BC_SUBSCRIPTION_MONTHLY_MAD', false, '149')
+export const SUBSCRIPTION_SETUP_MAD = __env__('BC_SUBSCRIPTION_SETUP_MAD', false, '1000')
+export const SUBSCRIPTION_CURRENCY = __env__('BC_SUBSCRIPTION_CURRENCY', false, '')
+export const SUBSCRIPTION_TRIAL_DAYS = __env__('BC_SUBSCRIPTION_TRIAL_DAYS', false, '30')
+export const SUBSCRIPTION_GRACE_DAYS = __env__('BC_SUBSCRIPTION_GRACE_DAYS', false, '14')
+export const SUBSCRIPTION_ENFORCEMENT = __env__('BC_SUBSCRIPTION_ENFORCEMENT', false, 'warn')
+export const SUBSCRIPTION_PRICE_RULED = __env__('BC_SUBSCRIPTION_PRICE_RULED', false, 'false')
+export const PLATFORM_ENTITY_NAME = __env__('BC_PLATFORM_ENTITY_NAME', false, '')
+export const PLATFORM_ENTITY_ICE = __env__('BC_PLATFORM_ENTITY_ICE', false, '')
+export const PLATFORM_ENTITY_RC = __env__('BC_PLATFORM_ENTITY_RC', false, '')
+export const PLATFORM_ENTITY_IF = __env__('BC_PLATFORM_ENTITY_IF', false, '')
+export const PLATFORM_ENTITY_PATENTE = __env__('BC_PLATFORM_ENTITY_PATENTE', false, '')
+export const PLATFORM_ENTITY_ADDRESS = __env__('BC_PLATFORM_ENTITY_ADDRESS', false, '')
+export const PLATFORM_ENTITY_CITY = __env__('BC_PLATFORM_ENTITY_CITY', false, '')
+export const PLATFORM_ACCOUNT_HOLDER = __env__('BC_PLATFORM_ACCOUNT_HOLDER', false, '')
+export const PLATFORM_BANK_NAME = __env__('BC_PLATFORM_BANK_NAME', false, '')
+export const PLATFORM_RIB = __env__('BC_PLATFORM_RIB', false, '')
+/** Operator declaration: 'catcher' (mailpit-style capture) or 'real'. */
+export const SMTP_MODE = __env__('BC_SMTP_MODE', false, '')
+export const LEGAL_REVIEWED = __env__('BC_LEGAL_REVIEWED', false, 'false')
+/** ISO timestamp of the last verified backup (pre-flight reminder). */
+export const BACKUP_LAST_AT = __env__('BC_BACKUP_LAST_AT', false, '')
+
+/**
  * Base currency. Default is USD.
  *
  * @type {string}
@@ -2562,6 +2594,5 @@ export const allowedLicenseExtensions = [
 export const allowedContractExtensions = [
   '.pdf',
 ]
-
 
 

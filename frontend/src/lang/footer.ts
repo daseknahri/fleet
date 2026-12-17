@@ -20,9 +20,11 @@ const strings = new LocalizedStrings({
     PRIVACY_POLICY: 'Politique de Confidentialité',
     FAQ: 'FAQ',
     COOKIE_POLICY: 'Politique de cookies',
+    FOR_AGENCIES: 'Pour les agences',
+    SAAS_TERMS: 'Conditions SaaS',
   },
   ar: {
-    COPYRIGHT_PART1, COPYRIGHT_PART2: '. جميع الحقوق محفوظة.', CORPORATE: 'المؤسسة', ABOUT: 'من نحن', TOS: 'شروط الاستخدام', RENT: 'استئجار سيارة', SUPPLIERS: 'الموردون', LOCATIONS: 'المواقع', SUPPORT: 'الدعم', CONTACT: 'اتصل بنا', SECURE_PAYMENT: `دفع آمن 100% مع ${env.WEBSITE_NAME}`, PRIVACY_POLICY: 'سياسة الخصوصية', FAQ: 'الأسئلة الشائعة', COOKIE_POLICY: 'سياسة ملفات تعريف الارتباط'
+    COPYRIGHT_PART1, COPYRIGHT_PART2: '. جميع الحقوق محفوظة.', CORPORATE: 'المؤسسة', ABOUT: 'من نحن', TOS: 'شروط الاستخدام', RENT: 'استئجار سيارة', SUPPLIERS: 'الموردون', LOCATIONS: 'المواقع', SUPPORT: 'الدعم', CONTACT: 'اتصل بنا', SECURE_PAYMENT: `دفع آمن 100% مع ${env.WEBSITE_NAME}`, PRIVACY_POLICY: 'سياسة الخصوصية', FAQ: 'الأسئلة الشائعة', COOKIE_POLICY: 'سياسة ملفات تعريف الارتباط', FOR_AGENCIES: 'للوكالات', SAAS_TERMS: 'شروط SaaS'
   },
   en: {
     COPYRIGHT_PART1,
@@ -39,6 +41,8 @@ const strings = new LocalizedStrings({
     PRIVACY_POLICY: 'Privacy Policy',
     FAQ: 'FAQ',
     COOKIE_POLICY: 'Cookie Policy',
+    FOR_AGENCIES: 'For agencies',
+    SAAS_TERMS: 'SaaS terms',
   },
   es: {
     COPYRIGHT_PART1,
@@ -55,6 +59,8 @@ const strings = new LocalizedStrings({
     PRIVACY_POLICY: 'Política de Privacidad',
     FAQ: 'Preguntas frecuentes',
     COOKIE_POLICY: 'Política de Cookies',
+    FOR_AGENCIES: 'Para agencias',
+    SAAS_TERMS: 'Condiciones SaaS',
   },
 })
 

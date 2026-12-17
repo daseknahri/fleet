@@ -1,0 +1,96 @@
+/* Commercial P0 — Billing / Go-live / Help. Mobile-first 390px,
+   44px targets, no horizontal overflow, money right-aligned. */
+.commercial-page {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 16px;
+  box-sizing: border-box;
+  width: 100%;
+}
+.commercial-page h1 { font-size: 24px; margin: 8px 0; overflow-wrap: anywhere; }
+.commercial-page .subtitle { margin: 0 0 16px; overflow-wrap: anywhere; }
+.commercial-card {
+  border: 1px solid rgb(0 0 0 / 14%);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+  box-sizing: border-box;
+}
+.commercial-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid rgb(0 0 0 / 8%);
+}
+.commercial-row:last-child { border-bottom: none; }
+.commercial-row .label { font-weight: 600; }
+.commercial-row .value { text-align: end; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.commercial-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.commercial-actions button,
+.commercial-page button.commercial-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 16px;
+}
+.commercial-form { display: grid; gap: 12px; margin-top: 12px; }
+.commercial-form label { display: grid; gap: 6px; font-weight: 600; }
+.commercial-form input,
+.commercial-form select {
+  min-height: 44px;
+  font-size: 16px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgb(0 0 0 / 35%);
+  box-sizing: border-box;
+  width: 100%;
+}
+.commercial-alert {
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.commercial-alert.warn { background: #fff4e0; color: #5d3b00; }
+.commercial-alert.block { background: #fde8e8; color: #6b1111; }
+.commercial-alert.ok { background: #e6f4ea; color: #114d24; }
+.commercial-check { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid rgb(0 0 0 / 8%); }
+.commercial-check:last-child { border-bottom: none; }
+.commercial-check .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.commercial-badge {
+  flex: none;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.commercial-badge.pass { background: #e6f4ea; color: #114d24; }
+.commercial-badge.blocking { background: #fde8e8; color: #6b1111; }
+.commercial-badge.warning { background: #fff4e0; color: #5d3b00; }
+.commercial-help-item { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid rgb(0 0 0 / 8%); }
+.commercial-help-item:last-child { border-bottom: none; }
+.commercial-help-item input[type='checkbox'] { width: 28px; height: 28px; flex: none; margin-top: 4px; }
+.commercial-help-item .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.commercial-help-item a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
+}
+.subscription-banner {
+  padding: 10px 16px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.subscription-banner.warn { background: #fff4e0; color: #5d3b00; }
+.subscription-banner.block { background: #fde8e8; color: #6b1111; }
+.subscription-banner a { color: inherit; font-weight: 700; }
+@media only screen and (width <= 480px) {
+  .commercial-page { padding: 12px; }
+  .commercial-row { flex-direction: column; gap: 2px; }
+  .commercial-row .value { text-align: start; }
+}

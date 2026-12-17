@@ -5,16 +5,17 @@ import agencyAuth from '../middlewares/agencyAuth'
 import { checkoutRateLimiter } from '../middlewares/rateLimiter'
 import * as bookingController from '../controllers/bookingController'
 import * as bookingAmendmentController from '../controllers/bookingAmendmentController'
+import subscriptionEnforcement from '../middlewares/subscriptionEnforcement'
 
 const routes = express.Router()
 
-routes.route(routeNames.create).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.create)
+routes.route(routeNames.create).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), subscriptionEnforcement, bookingController.create)
 // F4 / W1 #8 (= W4 GAP-01) — the public checkout surface gets its
 // rate limiter back (own 'checkout' bucket; anonymous-capable).
 // R15 (P2-1) — verifyTokenOptional attaches a session when present
 // so the driver-id branch can require session==driver; anonymous
 // driver-object checkout is unchanged.
-routes.route(routeNames.checkout).post(authJwt.verifyTokenOptional, checkoutRateLimiter, bookingController.checkout)
+routes.route(routeNames.checkout).post(authJwt.verifyTokenOptional, checkoutRateLimiter, subscriptionEnforcement, bookingController.checkout)
 routes.route(routeNames.confirmPaymentIntent).post(checkoutRateLimiter, bookingController.confirmPaymentIntent)
 // R10-C02 — customer pay-balance (driver-owned booking, rate-limited
 // like confirmPaymentIntent; the controller enforces ownership).

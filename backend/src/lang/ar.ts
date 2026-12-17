@@ -81,4 +81,5 @@ export const ar = {
   LOCATION_IMAGE_NOT_FOUND: 'صورة الموقع غير موجودة',
   NEW_CAR_NOTIFICATION_PART1: 'قام المورد ',
   NEW_CAR_NOTIFICATION_PART2: ' بإنشاء سيارة جديدة.',
+  SUBSCRIPTION_DUNNING_NOTIFICATION: 'تذكير بالاشتراك:',
 }

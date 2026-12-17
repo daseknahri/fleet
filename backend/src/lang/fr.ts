@@ -81,4 +81,5 @@ export const fr = {
   LOCATION_IMAGE_NOT_FOUND: 'Image de lieu introuvable',
   NEW_CAR_NOTIFICATION_PART1: 'Le fournisseur ',
   NEW_CAR_NOTIFICATION_PART2: ' a créé une nouvelle voiture.',
+  SUBSCRIPTION_DUNNING_NOTIFICATION: 'Rappel abonnement :',
 }
