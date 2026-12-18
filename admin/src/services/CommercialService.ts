@@ -106,8 +106,8 @@ export const createLicence = (): Promise<Subscription> =>
 export const transition = (action: string): Promise<Subscription> =>
   axiosInstance.post('/api/commercial/subscription/transition', { action }, opts).then((res) => res.data)
 
-export const issueInvoice = (): Promise<SubscriptionInvoice> =>
-  axiosInstance.post('/api/commercial/invoices', {}, opts).then((res) => res.data)
+export const issueInvoice = (idempotencyKey?: string): Promise<SubscriptionInvoice> =>
+  axiosInstance.post('/api/commercial/invoices', idempotencyKey ? { idempotencyKey } : {}, opts).then((res) => res.data)
 
 export const recordPayment = (data: {
   amount: number

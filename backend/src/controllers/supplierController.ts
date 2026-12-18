@@ -66,6 +66,11 @@ export const validate = async (req: Request, res: Response) => {
   const { fullName } = body
 
   try {
+    // Hardening loop 17 Dec: malformed types are a 400, not a 500.
+    if (typeof fullName !== 'string' || !fullName.trim()) {
+      res.status(400).send('Invalid fullName')
+      return
+    }
     const keyword = escapeStringRegexp(fullName)
     const options = 'i'
     const user = await User.findOne({

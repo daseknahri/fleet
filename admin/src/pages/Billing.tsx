@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import * as bookcarsTypes from ':bookcars-types'
 import Layout from '@/components/Layout'
 import { strings } from '@/lang/commercial'
@@ -45,6 +45,14 @@ const Billing = () => {
   const [invoiceId, setInvoiceId] = useState('')
   const [reference, setReference] = useState('')
   const [note, setNote] = useState('')
+  // Hardening loop 17 Dec: one stable idempotency key per payment/issue
+  // intent, reset only after success. A retry after a lost response
+  // replays server-side instead of recording the cash twice (the old
+  // per-submit key defeated the server idempotency entirely).
+  const paymentKey = useRef('')
+  const issueKey = useRef('')
+  const intentKey = (ref: React.MutableRefObject<string>) =>
+    ref.current || (ref.current = `admin-${Date.now()}-${Math.random().toString(36).slice(2)}`)
 
   const load = useCallback(async () => {
     try {
@@ -157,7 +165,14 @@ const Billing = () => {
               ))}
               {isAdmin && subscription && (
                 <div className="commercial-actions">
-                  <button type="button" disabled={busy} onClick={() => void run(() => CommercialService.issueInvoice())}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void run(async () => {
+                      await CommercialService.issueInvoice(intentKey(issueKey))
+                      issueKey.current = ''
+                    })}
+                  >
                     {strings.ISSUE_INVOICE}
                   </button>
                 </div>
@@ -189,8 +204,9 @@ const Billing = () => {
                         invoice: invoiceId || undefined,
                         reference: reference || undefined,
                         note: note || undefined,
-                        idempotencyKey: `admin-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                        idempotencyKey: intentKey(paymentKey),
                       })
+                      paymentKey.current = ''
                       setAmount('')
                       setReference('')
                       setNote('')
