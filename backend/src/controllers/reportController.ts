@@ -305,7 +305,7 @@ const build = async (req: Request) => {
   // contracts sit outside the day). A payment belongs to its
   // contract, not to the day it was posted (the builder's
   // v2026-11-11.1 definition, now shared by the summary).
-  const bookings = await Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: null }).select('_id from to price financialSnapshot lifecycle').lean()
+  const bookings = await Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: null }).select('_id from to price financialSnapshot lifecycle channel').lean()
   const bookingIds = bookings.map((b) => b._id)
   // R10-NEW-04 — the summary's payment universe mirrors computePeriod:
   // a trashed intersecting booking's posted payments still count as
@@ -350,7 +350,8 @@ const build = async (req: Request) => {
   // F7 / W3 R-7 — net/margin on ONE basis, the ledger's cash basis:
   // estimatedMargin = collected rent − paidExpenses. The accrual
   // figure (rent − full expenses) survives as accruedMargin.
-  const metrics = { contracts: bookings.length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: round(bookedDays / capacity * 100), invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense) }
+  const channelCount = (c: string) => bookings.filter((b) => (b as { channel?: string }).channel === c).length
+  const metrics = { contracts: bookings.length, channelWhatsapp: channelCount(types.BookingChannel.WhatsApp), channelPhone: channelCount(types.BookingChannel.Phone), channelWalkIn: channelCount(types.BookingChannel.WalkIn), channelWebsite: channelCount(types.BookingChannel.Website), channelUnknown: bookings.filter((b) => !(b as { channel?: string }).channel).length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: round(bookedDays / capacity * 100), invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense) }
   return { metricDictionaryVersion: METRIC_DICTIONARY_VERSION, currency: env.BASE_CURRENCY.toUpperCase(), timezone: env.TIMEZONE, from, to, metrics }
 }
 

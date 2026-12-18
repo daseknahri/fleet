@@ -58,6 +58,14 @@ const routes = {
   // WhatsApp payment flow: the customer declares a bank transfer sent
   // with proof over WhatsApp (owner token or checkout sessionId).
   declareWhatsAppPayment: '/api/bookings/:id/whatsapp-payment',
+  // User rulings 18 Dec 2026: breakdown close+linked replacement,
+  // held-money settlement, no-show staff call + alert queue.
+  breakdown: '/api/bookings/:id/breakdown',
+  settleBreakdown: '/api/bookings/:id/breakdown/settle',
+  noShowCall: '/api/bookings/:id/no-show-call',
+  getNoShowQueue: '/api/no-show-queue/:language',
+  recordDamage: '/api/bookings/:id/damage',
+  settleDamage: '/api/bookings/:id/damage/settle',
 }
 
 export default routes

@@ -1338,6 +1338,27 @@ export interface Booking extends Document {
   from: Date
   to: Date
   status: bookcarsTypes.BookingStatus
+  channel?: bookcarsTypes.BookingChannel
+  depositMethod?: bookcarsTypes.DepositMethod
+  breakdown?: {
+    closedAt?: Date
+    closedBy?: Types.ObjectId
+    reason?: string
+    replacementBooking?: Types.ObjectId
+    previousBooking?: Types.ObjectId
+    settlementStatus?: 'held' | 'settled'
+    settledAt?: Date
+    settledBy?: Types.ObjectId
+  }
+  insurance?: bookcarsTypes.BookingInsurance
+  damage?: bookcarsTypes.BookingDamage
+  eligibilityOverride?: { reasons?: string[], reason?: string, by?: string, at?: Date }
+  noShowWorkflow?: {
+    callOutcome?: 'wontShow' | 'noAnswer' | 'coming'
+    calledAt?: Date
+    calledBy?: Types.ObjectId
+    cancelAfter?: Date
+  }
   lifecycle?: bookcarsTypes.ContractLifecycle
   cancellation?: boolean
   amendments?: boolean
@@ -2225,6 +2246,10 @@ export interface Car extends Omit<Document, 'model'> {
   // next to the insurance expiry date; the policy file lives in the
   // `documents` array with kind `insurance`).
   insuranceProvider?: string
+  insuranceType?: bookcarsTypes.CarInsuranceType
+  franchiseAmount?: number
+  franchiseReducedAmount?: number
+  franchiseBuybackDailyRate?: number
   insurancePolicyNumber?: string
   insuranceExpiryDate?: Date
   technicalInspectionExpiryDate?: Date

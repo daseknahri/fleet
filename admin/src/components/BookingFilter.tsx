@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { IconButton, TextField, FormControl, Button } from '@mui/material'
+import { IconButton, TextField, FormControl, Button, InputLabel, Select, MenuItem } from '@mui/material'
 import { Search as SearchIcon, Clear as ClearIcon } from '@mui/icons-material'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
@@ -41,6 +41,7 @@ const BookingFilter = ({
       pickupLocation: initialFilter?.pickupLocation || '',
       dropOffLocation: initialFilter?.dropOffLocation || '',
       keyword: initialFilter?.keyword || '',
+      channel: initialFilter?.channel || '',
     },
   })
   // Display objects for URL-restored locations (the form stores ids;
@@ -87,6 +88,7 @@ const BookingFilter = ({
       pickupLocation: data.pickupLocation,
       dropOffLocation: data.dropOffLocation,
       keyword: data.keyword,
+      channel: (data.channel || undefined) as bookcarsTypes.BookingChannel | undefined,
     }
 
     if (
@@ -94,7 +96,8 @@ const BookingFilter = ({
       !data.to &&
       !data.pickupLocation &&
       !data.dropOffLocation &&
-      !data.keyword
+      !data.keyword &&
+      !data.channel
     ) {
       filter = null
     }
@@ -169,6 +172,16 @@ const BookingFilter = ({
               setValue('dropOffLocation', locations.length > 0 ? locations[0]._id : '')
             }}
           />
+        </FormControl>
+        <FormControl fullWidth margin="dense">
+          <InputLabel>{strings.CHANNEL}</InputLabel>
+          <Select label={strings.CHANNEL} value={control._formValues.channel || ''} onChange={(e) => setValue('channel', e.target.value)}>
+            <MenuItem value="">{strings.CHANNEL_ALL}</MenuItem>
+            <MenuItem value="whatsapp">WhatsApp</MenuItem>
+            <MenuItem value="phone">{strings.CHANNEL_PHONE}</MenuItem>
+            <MenuItem value="walkIn">{strings.CHANNEL_WALKIN}</MenuItem>
+            <MenuItem value="website">{strings.CHANNEL_WEBSITE}</MenuItem>
+          </Select>
         </FormControl>
         <FormControl fullWidth margin="dense">
           <TextField

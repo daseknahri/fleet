@@ -797,7 +797,8 @@ export const create = async (req: Request, res: Response) => {
       'theftProtection', 'collisionDamageWaiver', 'fullInsurance',
       'additionalDriver', 'range', 'multimedia', 'co2',
       'tankCapacityLitres', 'isDateBasedPrice', 'blockOnPay',
-      'insuranceProvider', 'insurancePolicyNumber',
+      'insuranceProvider', 'insurancePolicyNumber', 'insuranceType',
+      'franchiseAmount', 'franchiseReducedAmount', 'franchiseBuybackDailyRate',
     ] as const
     const carFields: Record<string, unknown> = {}
     for (const field of carFieldNames) {
@@ -1147,6 +1148,10 @@ export const update = async (req: Request, res: Response) => {
         // F5b (W2-19): insurance policy data.
         insuranceProvider,
         insurancePolicyNumber,
+        insuranceType,
+        franchiseAmount,
+        franchiseReducedAmount,
+        franchiseBuybackDailyRate,
         insuranceExpiryDate,
         technicalInspectionExpiryDate,
         vignetteExpiryDate,
@@ -1386,6 +1391,17 @@ export const update = async (req: Request, res: Response) => {
         car.insurancePolicyNumber = isClearValue(insurancePolicyNumber) || (typeof insurancePolicyNumber === 'string' && insurancePolicyNumber.trim().length === 0)
           ? undefined
           : (insurancePolicyNumber as string).trim()
+      }
+      // Insurance/franchise config (18 Dec 2026): owner/manager set per car.
+      if (insuranceType !== undefined) {
+        car.insuranceType = isClearValue(insuranceType) ? undefined : insuranceType as bookcarsTypes.CarInsuranceType
+      }
+      for (const [field, value] of [['franchiseAmount', franchiseAmount], ['franchiseReducedAmount', franchiseReducedAmount], ['franchiseBuybackDailyRate', franchiseBuybackDailyRate]] as const) {
+        if (value !== undefined) {
+          const n = isClearValue(value) ? undefined : Number(value)
+          if (n !== undefined && (!Number.isFinite(n) || n < 0)) { res.status(400).send(`Invalid ${field}`); return }
+          car[field] = n
+        }
       }
       if (technicalInspectionExpiryDate !== undefined) {
         car.technicalInspectionExpiryDate = normalizeDocumentDate(technicalInspectionExpiryDate)

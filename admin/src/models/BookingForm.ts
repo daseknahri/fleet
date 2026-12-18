@@ -15,6 +15,9 @@ export const schema = z.object({
   from: z.date().optional(),
   to: z.date().optional(),
   status: z.enum(bookcarsHelper.getAllBookingStatuses() as [string, ...string[]]),
+  // User rulings 18 Dec 2026: staff channel dropdown + deposit cash/wire.
+  channel: z.enum(['whatsapp', 'phone', 'walkIn']).optional(),
+  depositMethod: z.enum(['cash', 'wire']).optional(),
   cancellation: z.boolean().default(false).optional(),
   amendments: z.boolean().default(false).optional(),
   theftProtection: z.boolean().default(false).optional(),

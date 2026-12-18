@@ -160,6 +160,14 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('An idempotency key (8-200 characters) is required for manual payments')
       return
     }
+    // User ruling 18 Dec 2026: deposit is cash or wire transfer only —
+    // cheque and card are not allowed for the guarantee.
+    if ((payload.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Deposit
+      && direction === bookcarsTypes.RentalPaymentDirection.Credit
+      && ![bookcarsTypes.RentalPaymentMethod.Cash, bookcarsTypes.RentalPaymentMethod.BankTransfer].includes(payload.method)) {
+      res.status(400).send('DEPOSIT_METHOD: The deposit is cash or wire transfer only; cheque and card are not allowed.')
+      return
+    }
     if (!user || !mongoose.isValidObjectId(payload?.booking) || Number.isNaN(date.getTime())
       || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, payload.currency)
       || !Object.values(bookcarsTypes.RentalPaymentMethod).includes(payload.method)
@@ -261,6 +269,13 @@ export const create = async (req: Request, res: Response) => {
       note: reason ? (note ? `${reason} — ${note}` : reason) : note,
     }
     const payment = await postRentalPayment(replayInput)
+    // History: stamp how the deposit was given (cash/wire) on the booking.
+    if ((payload.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Deposit
+      && direction === bookcarsTypes.RentalPaymentDirection.Credit) {
+      await Booking.updateOne({ _id: payload.booking }, {
+        $set: { depositMethod: payload.method === bookcarsTypes.RentalPaymentMethod.Cash ? bookcarsTypes.DepositMethod.Cash : bookcarsTypes.DepositMethod.Wire },
+      }).catch(() => undefined)
+    }
     // Approvals policy: the gated refund opens its queue request now,
     // so the refund waits in /approbations instead of posting silently.
     // A producer failure must not lose the ledger entry, so it is

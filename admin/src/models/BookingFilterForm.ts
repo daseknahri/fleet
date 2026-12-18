@@ -6,6 +6,7 @@ export const schema = z.object({
   pickupLocation: z.string().optional(),
   dropOffLocation: z.string().optional(),
   keyword: z.string().optional(),
+  channel: z.string().optional(),
 })
 
 export type FormFields = z.infer<typeof schema>

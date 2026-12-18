@@ -334,6 +334,13 @@ const carSchema = new Schema<env.Car>(
     // live here next to the insurance expiry date. The policy FILE
     // itself lives in the `documents` array below with kind `insurance`
     // (no duplicate `insuranceDocument` string field).
+    insuranceType: {
+      type: String,
+      enum: Object.values(bookcarsTypes.CarInsuranceType),
+    },
+    franchiseAmount: { type: Number, min: 0 },
+    franchiseReducedAmount: { type: Number, min: 0 },
+    franchiseBuybackDailyRate: { type: Number, min: 0 },
     insuranceProvider: {
       type: String,
       trim: true,

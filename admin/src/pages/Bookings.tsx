@@ -67,7 +67,9 @@ const Bookings = () => {
     const to = searchParams.get('to')
     const pickupLocation = searchParams.get('pickup') || undefined
     const dropOffLocation = searchParams.get('dropoff') || undefined
-    if (!keyword && !from && !to && !pickupLocation && !dropOffLocation) {
+    const channelParam = searchParams.get('channel') || undefined
+    const channel = channelParam && Object.values(bookcarsTypes.BookingChannel).includes(channelParam as bookcarsTypes.BookingChannel) ? channelParam as bookcarsTypes.BookingChannel : undefined
+    if (!keyword && !from && !to && !pickupLocation && !dropOffLocation && !channel) {
       return null
     }
     return {
@@ -76,6 +78,7 @@ const Bookings = () => {
       to: to ? new Date(`${to}T00:00:00`) : undefined,
       pickupLocation,
       dropOffLocation,
+      channel,
     }
   }, [searchParams])
   // Remount key for the uncontrolled filter widgets so back/forward
@@ -116,6 +119,7 @@ const Bookings = () => {
       to: day(_filter?.to),
       pickup: _filter?.pickupLocation || null,
       dropoff: _filter?.dropOffLocation || null,
+      channel: _filter?.channel || null,
     })
   }
 

@@ -56,6 +56,57 @@ const bookingSchema = new Schema<env.Booking>(
       default: bookcarsTypes.ContractLifecycle.Draft,
       index: true,
     },
+    // User rulings 18 Dec 2026: reservation channel (staff-filled
+    // whatsapp/phone/walkIn, website auto-stamped by checkout),
+    // deposit method (cash/wire only), breakdown close+link record.
+    channel: {
+      type: String,
+      enum: Object.values(bookcarsTypes.BookingChannel),
+    },
+    depositMethod: {
+      type: String,
+      enum: Object.values(bookcarsTypes.DepositMethod),
+    },
+    breakdown: {
+      closedAt: { type: Date },
+      closedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      reason: { type: String, maxlength: 1000 },
+      replacementBooking: { type: Schema.Types.ObjectId, ref: 'Booking' },
+      previousBooking: { type: Schema.Types.ObjectId, ref: 'Booking' },
+      settlementStatus: { type: String, enum: ['held', 'settled'] },
+      settledAt: { type: Date },
+      settledBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    },
+    insurance: {
+      type: { type: String, enum: Object.values(bookcarsTypes.CarInsuranceType) },
+      franchiseAmount: { type: Number, min: 0 },
+      liabilityCap: { type: Number, min: 0 },
+      depositAmount: { type: Number, min: 0 },
+    },
+    damage: {
+      devisAmount: { type: Number, min: 0 },
+      mechanicName: { type: String, maxlength: 200 },
+      excluded: { type: Boolean },
+      clientLiability: { type: Number, min: 0 },
+      depositHoldStatus: { type: String, enum: ['held', 'released', 'settled'] },
+      recordedAt: { type: Date },
+      recordedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      settledAt: { type: Date },
+      settledBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      note: { type: String, maxlength: 1000 },
+    },
+    eligibilityOverride: {
+      reasons: [{ type: String }],
+      reason: { type: String, maxlength: 1000 },
+      by: { type: Schema.Types.ObjectId, ref: 'User' },
+      at: { type: Date },
+    },
+    noShowWorkflow: {
+      callOutcome: { type: String, enum: ['wontShow', 'noAnswer', 'coming'] },
+      calledAt: { type: Date },
+      calledBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      cancelAfter: { type: Date },
+    },
     status: {
       type: String,
       enum: [

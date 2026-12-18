@@ -226,6 +226,41 @@ export const hasInvalidBookingFlags = (
  * @param {Response} res
  * @returns {unknown}
  */
+// Insurance snapshot (18 Dec 2026): franchise = client liability cap.
+// Defaults pending friend confirmation: franchise 7,000 MAD, reduced
+// (CDW buyback) 300 MAD, full insurance option = zero cap.
+export const insuranceSnapshot = (vehicle: { insuranceType?: bookcarsTypes.CarInsuranceType, franchiseAmount?: number, franchiseReducedAmount?: number, deposit?: number }, opts: { collisionDamageWaiver?: boolean, fullInsurance?: boolean }): bookcarsTypes.BookingInsurance => {
+  const franchiseAmount = Number(vehicle.franchiseAmount ?? 7000)
+  const liabilityCap = vehicle.insuranceType === bookcarsTypes.CarInsuranceType.ZeroFranchise || opts.fullInsurance
+    ? 0
+    : opts.collisionDamageWaiver
+      ? Number(vehicle.franchiseReducedAmount ?? 300)
+      : franchiseAmount
+  return { type: vehicle.insuranceType || bookcarsTypes.CarInsuranceType.TousRisques, franchiseAmount, liabilityCap, depositAmount: Number(vehicle.deposit || 0) }
+}
+
+// Eligibility warnings (18 Dec 2026): under car minimum age (default
+// 23) or licence expiring before return. Owner/Manager may override
+// with a recorded reason; everyone else gets the warning as a 409.
+export const eligibilityWarnings = (driver: { birthDate?: Date | string, licenseExpiry?: Date | string }, minimumAge: number | undefined, to: Date): string[] => {
+  const warnings: string[] = []
+  const minAge = Number(minimumAge || 23)
+  if (driver.birthDate) {
+    const birth = new Date(driver.birthDate)
+    if (!Number.isNaN(birth.getTime())) {
+      const age = Math.floor((Date.now() - birth.getTime()) / (365.25 * 24 * 60 * 60 * 1000))
+      if (age < minAge) warnings.push(`Driver age ${age} is under the minimum ${minAge}`)
+    }
+  }
+  if (driver.licenseExpiry) {
+    const expiry = new Date(driver.licenseExpiry)
+    if (!Number.isNaN(expiry.getTime()) && expiry.getTime() < to.getTime()) {
+      warnings.push('Driver licence expires before the rental return date')
+    }
+  }
+  return warnings
+}
+
 export const create = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.UpsertBookingPayload } = req
@@ -255,6 +290,20 @@ export const create = async (req: Request, res: Response) => {
       || hasInvalidBookingFlags(bookingInput as unknown as Record<string, unknown>)
       || !Object.values(bookcarsTypes.BookingStatus).includes(bookingInput.status)) {
       res.status(400).send('Invalid booking or agency scope')
+      return
+    }
+
+    // User rulings 18 Dec 2026: staff fill the channel dropdown
+    // (whatsapp/phone/walkIn; most are WhatsApp/walk-in, default
+    // whatsapp). Website is auto-stamped by checkout only, never
+    // staff-chosen. Deposit is cash or wire only (no cheque/card).
+    const staffChannels = [bookcarsTypes.BookingChannel.WhatsApp, bookcarsTypes.BookingChannel.Phone, bookcarsTypes.BookingChannel.WalkIn]
+    if (bookingInput.channel !== undefined && !staffChannels.includes(bookingInput.channel)) {
+      res.status(400).send('CHANNEL: Staff reservations need a channel of whatsapp, phone or walkIn; website is stamped automatically by checkout.')
+      return
+    }
+    if (bookingInput.depositMethod !== undefined && !Object.values(bookcarsTypes.DepositMethod).includes(bookingInput.depositMethod)) {
+      res.status(400).send('DEPOSIT_METHOD: The deposit is cash or wire transfer only; cheque and card are not allowed.')
       return
     }
 
@@ -292,7 +341,7 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
-    const driver = await User.findOne({ _id: driverId, type: bookcarsTypes.UserType.User }).select('_id supplier clientStatus blacklisted deletedAt')
+    const driver = await User.findOne({ _id: driverId, type: bookcarsTypes.UserType.User }).select('_id supplier clientStatus blacklisted deletedAt birthDate licenseExpiry')
     // R15 (P2-2) — driver agency scope: the agency's own client or
     // a platform customer (supplier null, the reminder rule), never
     // another agency's client.
@@ -317,6 +366,23 @@ export const create = async (req: Request, res: Response) => {
     if (driver.clientStatus === bookcarsTypes.ClientStatus.Blocked || driver.blacklisted === true) {
       res.status(403).send('CLIENT_BLOCKED: This client is blocked and cannot be booked.')
       return
+    }
+
+    // Eligibility warning/override (owner+manager complete power,
+    // recorded who/when; counter staff cannot override).
+    const eligWarnings = eligibilityWarnings(driver as { birthDate?: Date, licenseExpiry?: Date }, (vehicle as { minimumAge?: number }).minimumAge, new Date(bookingInput.to))
+    const eligOverride = (body as { eligibilityOverride?: { reason?: unknown } }).eligibilityOverride
+    let eligibilityOverrideRecord: bookcarsTypes.Booking['eligibilityOverride']
+    if (eligWarnings.length > 0) {
+      const role = req.agency?.role || (sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
+      const canOverride = sessionUser.type === bookcarsTypes.UserType.Admin
+        || role === bookcarsTypes.AgencyRole.Owner || role === bookcarsTypes.AgencyRole.Manager
+      const overrideReason = typeof eligOverride?.reason === 'string' ? eligOverride.reason.trim() : ''
+      if (!canOverride || overrideReason.length < 3) {
+        res.status(409).send(`ELIGIBILITY_WARNING: ${eligWarnings.join('; ')}. An Owner or Manager may allow it with eligibilityOverride.reason (recorded who/when).`)
+        return
+      }
+      eligibilityOverrideRecord = { reasons: eligWarnings, reason: overrideReason.slice(0, 1000), by: sessionUser._id.toString(), at: new Date() }
     }
 
     // GA-PAR-10: overlap-exception gate — evaluated before anything is
@@ -462,6 +528,10 @@ export const create = async (req: Request, res: Response) => {
     // caller-set; the rest default or are stamped by their flows.
     const booking = new Booking({
       status: bookingInput.status,
+      channel: bookingInput.channel || bookcarsTypes.BookingChannel.WhatsApp,
+      depositMethod: bookingInput.depositMethod,
+      insurance: insuranceSnapshot(vehicle as never, bookingInput),
+      eligibilityOverride: eligibilityOverrideRecord,
       price: staffPrice,
       originalPrice: serverPrice,
       oneWayFee: createOneWayFee,
@@ -832,7 +902,12 @@ export const finalizePaidCheckoutBooking = async (
     // would let it bypass the handover payment gate (W1 #11). The
     // approvals-queue producer half stays GATED (#41, GAPS.md §5).
     if (!booking.lifecycle || booking.lifecycle === bookcarsTypes.ContractLifecycle.Draft) {
-      booking.lifecycle = bookcarsTypes.ContractLifecycle.Confirmed
+      // User ruling 18 Dec 2026: a website reservation is confirmed by
+      // staff even when it is already paid. Payment finalises the money
+      // (status + ledger below, expireAt cleared so the car stays held)
+      // but the lifecycle stays Draft until staff confirmReservation —
+      // handover therefore cannot happen before a human confirms.
+      booking.lifecycle = bookcarsTypes.ContractLifecycle.Draft
       // NEW-P2-02 (LIFE-08) — the common online case: a Deposit-mode
       // checkout pays the deposit, leaves the rent owed, and confirms
       // here. Without a deadline the booking never gets the 48h
@@ -2455,6 +2530,10 @@ export const checkout = async (req: Request, res: Response) => {
       from: fromDate,
       to: toDate,
       status: isPayLater ? bookcarsTypes.BookingStatus.Pending : bookcarsTypes.BookingStatus.Void,
+      // Channel auto-stamped: website reservations are staff-confirmed
+      // even when paid (user ruling 18 Dec 2026); client never fills it.
+      channel: bookcarsTypes.BookingChannel.Website,
+      insurance: insuranceSnapshot(carObj as never, body.booking),
       cancellation: !!body.booking.cancellation,
       amendments: !!body.booking.amendments,
       theftProtection: !!body.booking.theftProtection,
@@ -4795,6 +4874,10 @@ export const getBookings = async (req: Request, res: Response) => {
       sendApiError(req, res, 400, 'INVALID_BOOKING_LOCATION_FILTER')
       return
     }
+    if (body.filter?.channel !== undefined && !Object.values(bookcarsTypes.BookingChannel).includes(body.filter.channel)) {
+      sendApiError(req, res, 400, 'INVALID_BOOKING_FILTER')
+      return
+    }
     if (body.filter?.dateBetween && Number.isNaN(new Date(body.filter.dateBetween).getTime())) {
       sendApiError(req, res, 400, 'INVALID_DATE_FILTER')
       return
@@ -4860,6 +4943,9 @@ export const getBookings = async (req: Request, res: Response) => {
     // }
     if (car) {
       $match.$and!.push({ 'car._id': { $eq: new mongoose.Types.ObjectId(car) } })
+    }
+    if (body.filter?.channel) {
+      $match.$and!.push({ channel: body.filter.channel })
     }
 
     if (dateBetween) {
@@ -7077,11 +7163,26 @@ export const confirmReservation = async (req: Request, res: Response) => {
     // R8-13 (D4) — a booking whose driver was blocked since the hold
     // was created cannot be confirmed. (Placed after the safe retry:
     // re-confirming an already-confirmed booking stays idempotent.)
-    const confirmDriver = await User.findById(booking.driver).select('_id clientStatus blacklisted deletedAt').lean()
+    const confirmDriver = await User.findById(booking.driver).select('_id clientStatus blacklisted deletedAt birthDate licenseExpiry').lean()
     const confirmRefusal = clientBookableRefusal(confirmDriver)
     if (confirmRefusal) {
       res.status(403).send(confirmRefusal)
       return
+    }
+    // Eligibility warning at staff confirmation (website bookings
+    // included): Owner/Manager override recorded, counter cannot.
+    if (!booking.eligibilityOverride?.at) {
+      const confirmCar = await Car.findById(booking.car).select('minimumAge').lean()
+      const warnings = eligibilityWarnings(confirmDriver as { birthDate?: Date, licenseExpiry?: Date }, (confirmCar as { minimumAge?: number } | null)?.minimumAge, new Date(booking.to))
+      if (warnings.length > 0) {
+        const overrideReason = typeof (req.body as { eligibilityOverride?: { reason?: unknown } })?.eligibilityOverride?.reason === 'string'
+          ? ((req.body as { eligibilityOverride: { reason: string } }).eligibilityOverride.reason).trim() : ''
+        if ((role !== bookcarsTypes.AgencyRole.Owner && role !== bookcarsTypes.AgencyRole.Manager) || overrideReason.length < 3) {
+          res.status(409).send(`ELIGIBILITY_WARNING: ${warnings.join('; ')}. An Owner or Manager may allow it with eligibilityOverride.reason (recorded who/when).`)
+          return
+        }
+        booking.eligibilityOverride = { reasons: warnings, reason: overrideReason.slice(0, 1000), by: scope.sessionUser._id.toString(), at: new Date() }
+      }
     }
     // R6-20 — a hold whose pickup date has passed cannot be confirmed
     // into a live contract with no expiry: the rental has already
@@ -7370,10 +7471,10 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
  * cancel. The deposit leg is never reversed.
  */
 // R15-B9 — same per-booking lock as the staff cancel (reentrant).
-export const applyNoShow = async (booking: env.Booking, actorId: string): Promise<void> =>
-  withBookingLock(booking._id.toString(), () => applyNoShowLocked(booking, actorId))
+export const applyNoShow = async (booking: env.Booking, actorId: string, reason?: string): Promise<void> =>
+  withBookingLock(booking._id.toString(), () => applyNoShowLocked(booking, actorId, reason))
 
-const applyNoShowLocked = async (booking: env.Booking, actorId: string): Promise<void> => {
+const applyNoShowLocked = async (booking: env.Booking, actorId: string, reason?: string): Promise<void> => {
   // R13-LIFE-02 — the D2 plan, computed exactly as the staff cancel
   // computes it (computeRefundPlan): firstDayRent from the TTC rental
   // total / wall days, keptPerD2 capped at the rent collected.
@@ -7499,7 +7600,7 @@ const applyNoShowLocked = async (booking: env.Booking, actorId: string): Promise
   booking.amendRequestDropOffLocation = undefined
   booking.amendRequestReason = undefined
   booking.cancellationRecord = {
-    reason: 'No-show: the customer did not collect the car.',
+    reason: reason || 'No-show: the customer did not collect the car.',
     cancelledBy: new mongoose.Types.ObjectId(actorId),
     cancelledAt: new Date(),
     refundDecision,
@@ -7572,8 +7673,13 @@ export const markNoShow = async (req: Request, res: Response) => {
     // refusal (NO_SHOW_PAID_BOOKING) is replaced by that rule.
     // Placed after the lifecycle check on purpose, so a
     // handed-over paid booking still answers NO_SHOW_INVALID_STATE.
-    if (Date.now() <= new Date(booking.from).getTime()) {
-      res.status(409).send('NO_SHOW_TOO_EARLY: The scheduled pickup time has not passed yet.')
+    // User ruling 18 Dec 2026: staff call the client first. If the
+    // client says they will not show, cancel immediately (recorded
+    // via no-show-call). If there is no answer, wait 2 hours after
+    // the pickup time, then cancel and free the car.
+    const cancelAfterMs = new Date(booking.from).getTime() + 2 * 60 * 60 * 1000
+    if (booking.noShowWorkflow?.callOutcome !== 'wontShow' && Date.now() < cancelAfterMs) {
+      res.status(409).send(`NO_SHOW_TOO_EARLY: Call the client first. If they will not show, record it and cancel now; if there is no answer, wait until ${new Date(cancelAfterMs).toISOString()} (pickup + 2 hours), then cancel and free the car.`)
       return
     }
     const noShowReceivable = await getContractReceivable(booking)
@@ -8171,6 +8277,296 @@ export const getBookingTrashWarning = async (req: Request, res: Response) => {
     res.json(warning)
   } catch (err) {
     logger.error(`[booking.getBookingTrashWarning] ${i18n.t('ERROR')} ${id}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * User rulings 18 Dec 2026 — breakdown + no-show staff workflow.
+ *
+ * Breakdown: close the first reservation (lifecycle Completed, payment
+ * status and money untouched — held until the damage is arranged/
+ * settled, never auto-cancelled/refunded), set the car damaged/
+ * unavailable (operationalStatus maintenance), and optionally start a
+ * linked second reservation for the same client if they continue.
+ * Both bookings carry the link + settlementStatus 'held' history.
+ */
+export const breakdownBooking = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+    const booking = await Booking.findById(id)
+    if (!booking) { res.sendStatus(404); return }
+    const scope = await authorizeStaffBooking(req, booking, 'close bookings for breakdown')
+    if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    if (booking.deletedAt) { res.status(409).send(trashedMessage('booking')); return }
+    const lifecycle = booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft
+    if (![bookcarsTypes.ContractLifecycle.Confirmed, bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview].includes(lifecycle)) {
+      res.status(409).send('BREAKDOWN_INVALID_STATE: Only a confirmed or active rental can be closed for breakdown.')
+      return
+    }
+    if (booking.breakdown?.closedAt) { res.status(409).send('BREAKDOWN_ALREADY_CLOSED: This booking was already closed for breakdown.'); return }
+    const body = (req.body || {}) as { reason?: unknown, replacement?: { car?: unknown, from?: unknown, to?: unknown, pickupLocation?: unknown, dropOffLocation?: unknown } }
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 1000) : undefined
+    let replacement: env.Booking | undefined
+    if (body.replacement) {
+      const r = body.replacement
+      const carId = typeof r.car === 'string' ? r.car : ''
+      const pickupLocationId = typeof r.pickupLocation === 'string' ? r.pickupLocation : booking.pickupLocation.toString()
+      const dropOffLocationId = typeof r.dropOffLocation === 'string' ? r.dropOffLocation : booking.dropOffLocation.toString()
+      const fromDate = new Date(r.from as string)
+      const toDate = new Date(r.to as string)
+      if (!mongoose.isValidObjectId(carId) || !mongoose.isValidObjectId(pickupLocationId) || !mongoose.isValidObjectId(dropOffLocationId)
+        || Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime()) || fromDate >= toDate) {
+        res.status(400).send('BREAKDOWN_REPLACEMENT_INVALID: Replacement needs a car and valid from/to dates.')
+        return
+      }
+      const vehicle = await Car.findOne({ _id: carId, supplier: booking.supplier, deletedAt: null }).lean()
+      const locationIds = (vehicle?.locations || []).map((l: mongoose.Types.ObjectId | string) => l.toString())
+      if (!vehicle || !locationIds.includes(pickupLocationId) || !locationIds.includes(dropOffLocationId)) {
+        res.status(400).send('Vehicle and locations must belong to the booking agency')
+        return
+      }
+      if (vehicle.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance || vehicle.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped) {
+        res.status(403).send('CAR_NOT_BOOKABLE: The replacement car is not bookable.')
+        return
+      }
+      const supplierForPricing = await User.findById(booking.supplier).select('priceChangeRate').lean()
+      const price = Number(Number(bookcarsHelper.calculateTotalPrice(
+        vehicle as unknown as bookcarsTypes.Car, fromDate, toDate, supplierForPricing?.priceChangeRate || 0,
+        { cancellation: booking.cancellation, amendments: booking.amendments, theftProtection: booking.theftProtection, collisionDamageWaiver: booking.collisionDamageWaiver, fullInsurance: booking.fullInsurance, additionalDriver: booking.additionalDriver },
+      ) || 0).toFixed(2))
+      replacement = new Booking({
+        status: bookcarsTypes.BookingStatus.Pending,
+        channel: booking.channel,
+        depositMethod: booking.depositMethod,
+        price,
+        originalPrice: price,
+        cancellation: !!booking.cancellation,
+        amendments: !!booking.amendments,
+        theftProtection: !!booking.theftProtection,
+        collisionDamageWaiver: !!booking.collisionDamageWaiver,
+        fullInsurance: !!booking.fullInsurance,
+        additionalDriver: !!booking.additionalDriver,
+        supplier: booking.supplier,
+        car: carId,
+        driver: booking.driver,
+        pickupLocation: pickupLocationId,
+        dropOffLocation: dropOffLocationId,
+        from: fromDate,
+        to: toDate,
+        breakdown: { previousBooking: booking._id, settlementStatus: 'held', reason },
+      })
+      await withCarLock([carId], async () => {
+        await checkBookingAvailability(replacement as env.Booking, [(replacement as env.Booking)._id], { includePendingBookings: true, bookingConflictsOnly: true })
+        await saveBookingWithAvailability(replacement as env.Booking, { skipCarLock: true })
+      })
+      await ensureDraftInvoice(replacement as env.Booking)
+    }
+    // Close the first reservation: history + money held, no cancel/refund.
+    booking.lifecycle = bookcarsTypes.ContractLifecycle.Completed
+    booking.breakdown = {
+      closedAt: new Date(),
+      closedBy: new mongoose.Types.ObjectId(scope.sessionUser._id.toString()),
+      reason,
+      replacementBooking: replacement?._id,
+      settlementStatus: 'held',
+    }
+    await booking.save()
+    // Car damaged/unavailable until staff return it to service.
+    await Car.updateOne({ _id: booking.car }, { $set: { operationalStatus: bookcarsTypes.CarOperationalStatus.Maintenance, available: false } })
+    res.json({ booking, replacement: replacement || null })
+  } catch (err) {
+    if (err instanceof BookingConflictError) { res.status(409).send(err.message); return }
+    logger.error(`[booking.breakdownBooking] ${i18n.t('ERROR')} ${req.params.id}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/** Mark held breakdown money arranged/settled (Owner/Manager/Accountant). */
+export const settleBreakdown = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+    const booking = await Booking.findById(id)
+    if (!booking) { res.sendStatus(404); return }
+    const scope = await authorizeStaffBooking(req, booking, 'settle breakdown money')
+    if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    const role = req.agency?.role || (scope.sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
+    if (scope.sessionUser.type !== bookcarsTypes.UserType.Admin
+      && ![bookcarsTypes.AgencyRole.Owner, bookcarsTypes.AgencyRole.Manager, bookcarsTypes.AgencyRole.Accountant].includes(role as bookcarsTypes.AgencyRole)) {
+      res.status(403).send('Only an agency Owner, Manager or Accountant can settle breakdown money')
+      return
+    }
+    if (!booking.breakdown?.closedAt && !booking.breakdown?.previousBooking) {
+      res.status(409).send('BREAKDOWN_NOT_HELD: This booking has no breakdown money held.')
+      return
+    }
+    booking.breakdown = { ...booking.breakdown, settlementStatus: 'settled', settledAt: new Date(), settledBy: new mongoose.Types.ObjectId(scope.sessionUser._id.toString()) }
+    await booking.save()
+    res.json(booking)
+  } catch (err) {
+    logger.error(`[booking.settleBreakdown] ${i18n.t('ERROR')} ${req.params.id}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * No-show staff call (user ruling 18 Dec 2026): staff call the client
+ * at pickup time. wontShow cancels now; noAnswer records the call and
+ * the cancel-after time (pickup + 2h) — cancelling immediately if that
+ * time already passed; coming keeps the reservation. History kept.
+ */
+export const noShowCall = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    const outcome = (req.body || {}).outcome as string
+    if (!mongoose.isValidObjectId(id) || !['wontShow', 'noAnswer', 'coming'].includes(outcome)) {
+      res.status(400).send('Invalid booking or call outcome (wontShow, noAnswer, coming)')
+      return
+    }
+    const booking = await Booking.findById(id)
+    if (!booking) { res.sendStatus(404); return }
+    const scope = await authorizeStaffBooking(req, booking, 'record no-show calls')
+    if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    if (booking.deletedAt || booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
+      res.status(409).send('This booking is already closed.')
+      return
+    }
+    const cancelAfter = new Date(new Date(booking.from).getTime() + 2 * 60 * 60 * 1000)
+    booking.noShowWorkflow = {
+      callOutcome: outcome as 'wontShow' | 'noAnswer' | 'coming',
+      calledAt: new Date(),
+      calledBy: new mongoose.Types.ObjectId(scope.sessionUser._id.toString()),
+      cancelAfter,
+    }
+    await booking.save()
+    const shouldCancel = outcome === 'wontShow' || (outcome === 'noAnswer' && Date.now() >= cancelAfter.getTime())
+    if (shouldCancel) {
+      const receivable = await getContractReceivable(booking)
+      if ((receivable.postedPayments > 0 || receivable.depositPayments > 0)
+        && !(await canDecideRefunds(req, scope.sessionUser, booking.supplier.toString()))) {
+        res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
+        return
+      }
+      await applyNoShow(booking, scope.sessionUser._id.toString(),
+        outcome === 'wontShow' ? 'No-show: staff called the client, who said they will not show.' : 'No-show: staff called the client, no answer, waited 2 hours after pickup.')
+      try { await notifyDriver(booking) } catch (err) { logger.error('[booking.noShowCall] notify failed', err) }
+    }
+    res.json(booking)
+  } catch (err) {
+    if (err instanceof Error && (err.message.startsWith('NO_SHOW_NO_CASH_SESSION') || err.message.startsWith('NO_SHOW_APPROVAL_'))) {
+      res.status(409).send(err.message); return
+    }
+    logger.error(`[booking.noShowCall] ${i18n.t('ERROR')} ${req.params.id}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/** Staff alert queue: pickups passed, car not collected, not cancelled. */
+export const getNoShowQueue = async (req: Request, res: Response) => {
+  try {
+    const sessionUser = req.user?._id ? await User.findById(req.user._id) : null
+    if (!sessionUser || sessionUser.type === bookcarsTypes.UserType.User) {
+      res.status(403).send('Forbidden: You cannot get booking information'); return
+    }
+    const filter: mongoose.QueryFilter<env.Booking> = {
+      status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
+      lifecycle: { $in: [bookcarsTypes.ContractLifecycle.Draft, bookcarsTypes.ContractLifecycle.Confirmed] },
+      from: { $lt: new Date() },
+      deletedAt: null,
+    }
+    if ([bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)) {
+      const supplierId = agencySupplierId(req)
+      if (!supplierId) { res.status(403).send('Agency membership is required'); return }
+      filter.supplier = new mongoose.Types.ObjectId(supplierId)
+    }
+    const rows = await Booking.find(filter)
+      .populate<{ car: env.CarInfo }>('car', '_id name')
+      .populate<{ driver: env.UserInfo }>('driver', '_id fullName phone')
+      .sort({ from: 1 }).limit(200).lean()
+    const now = Date.now()
+    res.json(rows.map((row) => {
+      const cancelAfter = new Date(new Date(row.from).getTime() + 2 * 60 * 60 * 1000)
+      const phase = row.noShowWorkflow?.callOutcome === 'coming' ? 'coming'
+        : now >= cancelAfter.getTime() ? 'cancel-now'
+          : row.noShowWorkflow?.callOutcome === 'noAnswer' ? 'waiting' : 'call-now'
+      const r = row as unknown as Record<string, unknown>
+      delete r.signingNonce
+      return { booking: row, cancelAfter, phase }
+    }))
+  } catch (err) {
+    logger.error('[booking.getNoShowQueue]', err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * Damage devis (user 18 Dec 2026): owner+mechanic repair quote (devis);
+ * client liability = min(devis, franchise cap) for covered damage,
+ * full devis when excluded. Deposit stays held until settled/released
+ * by Owner/Manager/Accountant. Amounts configurable per car; friend
+ * confirmation pending on the real franchise figures.
+ */
+export const recordDamage = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    const body = (req.body || {}) as { devisAmount?: unknown, mechanicName?: unknown, excluded?: unknown, note?: unknown }
+    const devisAmount = typeof body.devisAmount === 'number' ? body.devisAmount : Number.NaN
+    if (!mongoose.isValidObjectId(id) || !Number.isFinite(devisAmount) || devisAmount < 0 || exceedsMoneyCeiling(devisAmount)) {
+      res.status(400).send('Invalid booking or devis amount'); return
+    }
+    const booking = await Booking.findById(id)
+    if (!booking) { res.sendStatus(404); return }
+    const scope = await authorizeStaffBooking(req, booking, 'record damage')
+    if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    const cap = Number(booking.insurance?.liabilityCap ?? booking.insurance?.franchiseAmount ?? 7000)
+    const excluded = body.excluded === true
+    const clientLiability = excluded ? devisAmount : Math.min(devisAmount, cap)
+    booking.damage = {
+      devisAmount,
+      mechanicName: typeof body.mechanicName === 'string' ? body.mechanicName.trim().slice(0, 200) : undefined,
+      excluded,
+      clientLiability: Number(clientLiability.toFixed(2)),
+      depositHoldStatus: 'held',
+      recordedAt: new Date(),
+      recordedBy: scope.sessionUser._id.toString(),
+      note: typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : undefined,
+    }
+    await booking.save()
+    res.json(booking)
+  } catch (err) {
+    logger.error(`[booking.recordDamage] ${i18n.t('ERROR')} ${req.params.id}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+export const settleDamage = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+    const booking = await Booking.findById(id)
+    if (!booking) { res.sendStatus(404); return }
+    const scope = await authorizeStaffBooking(req, booking, 'settle damage')
+    if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    const role = req.agency?.role || (scope.sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
+    if (scope.sessionUser.type !== bookcarsTypes.UserType.Admin
+      && ![bookcarsTypes.AgencyRole.Owner, bookcarsTypes.AgencyRole.Manager, bookcarsTypes.AgencyRole.Accountant].includes(role as bookcarsTypes.AgencyRole)) {
+      res.status(403).send('Only an agency Owner, Manager or Accountant can settle damage / release the deposit hold')
+      return
+    }
+    if (!booking.damage?.recordedAt) { res.status(409).send('DAMAGE_NOT_RECORDED: No damage devis recorded on this booking.'); return }
+    const released = (req.body || {}).released === true
+    booking.damage = {
+      ...booking.damage,
+      depositHoldStatus: released ? 'released' : 'settled',
+      settledAt: new Date(),
+      settledBy: scope.sessionUser._id.toString(),
+    }
+    await booking.save()
+    res.json(booking)
+  } catch (err) {
+    logger.error(`[booking.settleDamage] ${i18n.t('ERROR')} ${req.params.id}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }

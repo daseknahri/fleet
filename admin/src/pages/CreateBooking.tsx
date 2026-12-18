@@ -106,6 +106,8 @@ const CreateBooking = () => {
       dropOffLocation: undefined,
       car: undefined,
       status: undefined,
+      channel: 'whatsapp',
+      depositMethod: undefined,
       cancellation: false,
       amendments: false,
       theftProtection: false,
@@ -232,6 +234,8 @@ const CreateBooking = () => {
       from: data.from!,
       to: data.to!,
       status: data.status as bookcarsTypes.BookingStatus,
+      channel: data.channel as bookcarsTypes.BookingChannel,
+      depositMethod: data.depositMethod as bookcarsTypes.DepositMethod | undefined,
       cancellation: data.cancellation,
       amendments: data.amendments,
       theftProtection: data.theftProtection,
@@ -519,6 +523,32 @@ const CreateBooking = () => {
                 required
               />
               {errors.status && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
+            </FormControl>
+
+            <FormControl fullWidth margin="dense">
+              <InputLabel>{strings.CHANNEL}</InputLabel>
+              <Select
+                label={strings.CHANNEL}
+                value={getValues('channel') || 'whatsapp'}
+                onChange={(e) => setValue('channel', e.target.value as 'whatsapp' | 'phone' | 'walkIn')}
+              >
+                <MenuItem value="whatsapp">{strings.CHANNEL_WHATSAPP}</MenuItem>
+                <MenuItem value="phone">{strings.CHANNEL_PHONE}</MenuItem>
+                <MenuItem value="walkIn">{strings.CHANNEL_WALKIN}</MenuItem>
+              </Select>
+            </FormControl>
+
+            <FormControl fullWidth margin="dense">
+              <InputLabel>{strings.DEPOSIT_METHOD}</InputLabel>
+              <Select
+                label={strings.DEPOSIT_METHOD}
+                value={getValues('depositMethod') || ''}
+                onChange={(e) => setValue('depositMethod', (e.target.value || undefined) as 'cash' | 'wire' | undefined)}
+              >
+                <MenuItem value="">{strings.DEPOSIT_METHOD_NONE}</MenuItem>
+                <MenuItem value="cash">{strings.DEPOSIT_CASH}</MenuItem>
+                <MenuItem value="wire">{strings.DEPOSIT_WIRE}</MenuItem>
+              </Select>
             </FormControl>
 
             <FormControl fullWidth margin="dense">

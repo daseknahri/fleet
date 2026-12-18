@@ -75,5 +75,11 @@ routes.route(routeNames.getOverdueBookings).post(authJwt.verifyToken, agencyAuth
 // token or the checkout sessionId capability (same as getBooking),
 // rate-limited like the other guest booking surfaces.
 routes.route(routeNames.declareWhatsAppPayment).post(authJwt.verifyTokenOptional, checkoutRateLimiter, bookingController.declareWhatsAppPayment)
+routes.route(routeNames.breakdown).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.breakdownBooking)
+routes.route(routeNames.settleBreakdown).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.settleBreakdown)
+routes.route(routeNames.noShowCall).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.noShowCall)
+routes.route(routeNames.getNoShowQueue).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), bookingController.getNoShowQueue)
+routes.route(routeNames.recordDamage).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.recordDamage)
+routes.route(routeNames.settleDamage).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.settleDamage)
 
 export default routes

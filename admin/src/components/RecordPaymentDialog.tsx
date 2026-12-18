@@ -123,10 +123,10 @@ const RecordPaymentDialog = ({ open, bookingId, bookingReference, initialAmount,
         <TextField select label={strings.METHOD} value={method} onChange={(e) => setMethod(e.target.value as bookcarsTypes.RentalPaymentMethod)} SelectProps={{ native: true }}>
           <option value={bookcarsTypes.RentalPaymentMethod.Cash}>{strings.CASH}</option>
           <option value={bookcarsTypes.RentalPaymentMethod.BankTransfer}>{strings.BANK}</option>
-          <option value={bookcarsTypes.RentalPaymentMethod.Card}>{strings.CARD}</option>
-          <option value={bookcarsTypes.RentalPaymentMethod.Other}>{strings.OTHER}</option>
+          {purpose !== bookcarsTypes.RentalPaymentPurpose.Deposit && <option value={bookcarsTypes.RentalPaymentMethod.Card}>{strings.CARD}</option>}
+          {purpose !== bookcarsTypes.RentalPaymentPurpose.Deposit && <option value={bookcarsTypes.RentalPaymentMethod.Other}>{strings.OTHER}</option>}
         </TextField>
-        <TextField select label={strings.PURPOSE_FIELD} value={purpose} onChange={(e) => setPurpose(e.target.value as bookcarsTypes.RentalPaymentPurpose)} SelectProps={{ native: true }}>
+        <TextField select label={strings.PURPOSE_FIELD} value={purpose} onChange={(e) => { const p = e.target.value as bookcarsTypes.RentalPaymentPurpose; setPurpose(p); if (p === bookcarsTypes.RentalPaymentPurpose.Deposit && method !== bookcarsTypes.RentalPaymentMethod.Cash && method !== bookcarsTypes.RentalPaymentMethod.BankTransfer) setMethod(bookcarsTypes.RentalPaymentMethod.Cash) }} SelectProps={{ native: true }}>
           <option value={bookcarsTypes.RentalPaymentPurpose.Rent}>{strings.RENT}</option>
           <option value={bookcarsTypes.RentalPaymentPurpose.Deposit}>{strings.DEPOSIT}</option>
           <option value={bookcarsTypes.RentalPaymentPurpose.Charge}>{strings.CHARGE}</option>

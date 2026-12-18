@@ -163,6 +163,76 @@ export enum InspectionType {
   Return = 'return',
 }
 
+// User ruling 18 Dec 2026: where a reservation came from. Staff fill
+// whatsapp/phone/walkIn when they create it (most reservations are
+// WhatsApp or walk-in); website is stamped automatically by checkout
+// and is never client- or staff-chosen.
+export enum BookingChannel {
+  WhatsApp = 'whatsapp',
+  Phone = 'phone',
+  WalkIn = 'walkIn',
+  Website = 'website',
+}
+
+// User ruling 18 Dec 2026: the deposit (guarantee) is cash or wire
+// transfer only — cheque and card are not allowed. Recorded on the
+// booking for history; the ledger payment carries the same method.
+export enum DepositMethod {
+  Cash = 'cash',
+  Wire = 'wire',
+}
+
+// User ruling 18 Dec 2026: breakdown during a rental closes the first
+// reservation, the car goes damaged/unavailable, and a linked second
+// reservation starts if the client continues. Money stays held until
+// the damage is arranged/settled — never auto-cancelled/refunded.
+export interface BookingBreakdown {
+  closedAt?: Date
+  closedBy?: string | User
+  reason?: string
+  /** On the closed first booking: the linked second reservation. */
+  replacementBooking?: string | Booking
+  /** On the second booking: the closed first reservation. */
+  previousBooking?: string | Booking
+  settlementStatus?: 'held' | 'settled'
+  settledAt?: Date
+  settledBy?: string
+}
+
+// Morocco rental insurance (research 18 Dec 2026, friend confirmation
+// pending on amounts): RC is mandatory; CDW/tous-risques still leaves a
+// franchise (client liability cap, commonly 3,000-10,000 MAD by car
+// class in Tangier, e.g. 7,000); rachat de franchise (buyback) reduces
+// the cap (e.g. 300 MAD) or to zero. Excluded damage = client pays all.
+export enum CarInsuranceType {
+  RcOnly = 'rcOnly',
+  Cdw = 'cdw',
+  TousRisques = 'tousRisques',
+  ZeroFranchise = 'zeroFranchise',
+}
+
+export interface BookingInsurance {
+  type?: CarInsuranceType
+  franchiseAmount?: number
+  /** Client liability cap after buyback options (0 = zero franchise). */
+  liabilityCap?: number
+  depositAmount?: number
+}
+
+export interface BookingDamage {
+  devisAmount?: number
+  mechanicName?: string
+  excluded?: boolean
+  /** min(devis, liabilityCap), or full devis when excluded. */
+  clientLiability?: number
+  depositHoldStatus?: 'held' | 'released' | 'settled'
+  recordedAt?: Date
+  recordedBy?: string
+  settledAt?: Date
+  settledBy?: string
+  note?: string
+}
+
 export enum BookingStatus {
   Void = 'void',
   Pending = 'pending',
@@ -542,7 +612,7 @@ export interface DepositSettlement {
   returnedAmount: number
   method?: string
   note?: string
-  recordedBy?: string | User
+  recordedBy?: string
   recordedAt?: Date
   // Wave 2.4 — the ledger rows this settlement posted (reversal rows
   // for the returned leg, Charge credits for the kept leg).
@@ -675,6 +745,29 @@ export interface Booking {
   from: Date
   to: Date
   status: BookingStatus
+  channel?: BookingChannel
+  depositMethod?: DepositMethod
+  breakdown?: BookingBreakdown
+  /** User ruling 18 Dec 2026: staff call the client at pickup time.
+   * wontShow = cancel now; noAnswer = wait until pickup + 2 hours,
+   * then cancel and free the car; coming = keep waiting. History is
+   * never silently deleted. */
+  insurance?: BookingInsurance
+  damage?: BookingDamage
+  /** Owner/Manager rule-break audit (user ruling 18 Dec 2026): e.g.
+   * under minimum age / licence issue allowed with warning. */
+  eligibilityOverride?: {
+    reasons?: string[]
+    reason?: string
+    by?: string | User
+    at?: Date
+  }
+  noShowWorkflow?: {
+    callOutcome?: 'wontShow' | 'noAnswer' | 'coming'
+    calledAt?: Date
+    calledBy?: string | User
+    cancelAfter?: Date
+  }
   lifecycle?: ContractLifecycle
   // Wave 2.1 — staff confirmation of a pay-later hold (Owner/Manager
   // only): who confirmed it and when. expireAt is cleared at the same
@@ -1133,7 +1226,7 @@ export interface EarlyReturnAdjustment {
   basisDailyRate: number
   adjustedRentalTotal: number
   originalRentalTotal: number
-  recordedBy?: string | User
+  recordedBy?: string
   recordedAt: Date
 }
 
@@ -1192,7 +1285,7 @@ export interface OverlapException {
  */
 export interface CloseWithBalance {
   reason: string
-  recordedBy?: string | User
+  recordedBy?: string
   recordedAt?: Date
   /** R13-LIFE-06 — the approvals-queue record that authorised closing
    * a balance at/above the threshold, when one was required. */
@@ -1210,7 +1303,7 @@ export interface DepositDisposition {
   reason: string
   /** Server-computed posted deposit total the disposition covers. */
   amount?: number
-  recordedBy?: string | User
+  recordedBy?: string
   recordedAt?: Date
 }
 
@@ -1222,7 +1315,7 @@ export interface OverpaidDisposition {
   action: 'refund' | 'credit' | 'keep'
   reason: string
   amount: number
-  recordedBy?: string | User
+  recordedBy?: string
   recordedAt?: Date
 }
 
@@ -1231,7 +1324,7 @@ export interface OverpaidDisposition {
  * completing without, stamped server-side. */
 export interface LateFeeAcknowledgement {
   amount: number
-  recordedBy?: string | User
+  recordedBy?: string
   recordedAt?: Date
 }
 
@@ -1321,6 +1414,7 @@ export interface Filter {
   keyword?: string
   pickupLocation?: string
   dropOffLocation?: string
+  channel?: BookingChannel
 }
 
 export interface GetBookingsPayload {
@@ -1425,6 +1519,10 @@ export interface CreateCarPayload {
   odometerKm?: number | null
   insuranceProvider?: string | null
   insurancePolicyNumber?: string | null
+  insuranceType?: CarInsuranceType | null
+  franchiseAmount?: number | null
+  franchiseReducedAmount?: number | null
+  franchiseBuybackDailyRate?: number | null
 
   // price fields
   hourlyPrice: number | null
@@ -1834,6 +1932,10 @@ export interface Car {
   /** R10-C11 — flat one-way fee for this agency, attached by getCar (not stored on the car). */
   oneWayFee?: number
   insuranceProvider?: string
+  insuranceType?: CarInsuranceType
+  franchiseAmount?: number
+  franchiseReducedAmount?: number
+  franchiseBuybackDailyRate?: number
   insurancePolicyNumber?: string
   // F5b (W2-14): additional gallery photos beyond the cover `image`
   // (the cover stays `image` for backwards compatibility) and the

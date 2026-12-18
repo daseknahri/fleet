@@ -393,3 +393,23 @@ export const revokeSigningLink = (id: string): Promise<number> =>
       { withCredentials: true }
     )
     .then((res) => res.status)
+
+// User rulings 18 Dec 2026: breakdown close+link, held-money settle,
+// no-show staff call + alert queue.
+export const breakdown = (id: string, data: { reason?: string, replacement?: { car: string, from: Date, to: Date, pickupLocation?: string, dropOffLocation?: string } }): Promise<{ booking: bookcarsTypes.Booking, replacement: bookcarsTypes.Booking | null }> =>
+  axiosInstance.post(`/api/bookings/${id}/breakdown`, data, { withCredentials: true }).then((res) => res.data)
+
+export const settleBreakdown = (id: string): Promise<bookcarsTypes.Booking> =>
+  axiosInstance.post(`/api/bookings/${id}/breakdown/settle`, {}, { withCredentials: true }).then((res) => res.data)
+
+export const noShowCall = (id: string, outcome: 'wontShow' | 'noAnswer' | 'coming'): Promise<bookcarsTypes.Booking> =>
+  axiosInstance.post(`/api/bookings/${id}/no-show-call`, { outcome }, { withCredentials: true }).then((res) => res.data)
+
+export const getNoShowQueue = (): Promise<Array<{ booking: bookcarsTypes.Booking, cancelAfter: string, phase: string }>> =>
+  axiosInstance.get(`/api/no-show-queue/${UserService.getLanguage()}`, { withCredentials: true }).then((res) => res.data)
+
+export const recordDamage = (id: string, data: { devisAmount: number, mechanicName?: string, excluded?: boolean, note?: string }): Promise<bookcarsTypes.Booking> =>
+  axiosInstance.post(`/api/bookings/${id}/damage`, data, { withCredentials: true }).then((res) => res.data)
+
+export const settleDamage = (id: string, released = false): Promise<bookcarsTypes.Booking> =>
+  axiosInstance.post(`/api/bookings/${id}/damage/settle`, { released }, { withCredentials: true }).then((res) => res.data)
