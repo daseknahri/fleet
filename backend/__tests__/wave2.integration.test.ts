@@ -1323,3 +1323,34 @@ describe('W2 remainder — Q13 defaultDeposit (5× daily rate, nearest 500, [1,5
     expect(defaultDeposit('420' as any)).toBe(1500)
   })
 })
+
+describe('Staff-situations 18 Dec - booking delete is Owner/Manager only', () => {
+  it('counter staff cannot trash, restore or purge; manager can', async () => {
+    const fixture = await makeFixture('delete-gate')
+    const counter = await makeStaff(fixture.supplier, bookcarsTypes.AgencyRole.CounterAgent)
+    const manager = await makeStaff(fixture.supplier, bookcarsTypes.AgencyRole.Manager)
+    const id = fixture.booking._id.toString()
+    const call = (token: string, route: string) => request(app)
+      .post(route).set(env.X_ACCESS_TOKEN, token)
+      .send({ ids: [id], reason: 'staff situations delete gate test' })
+
+    // Counter confirms reservations (17 Dec) but does not gain delete:
+    // the API must refuse, not only the hidden UI button.
+    expect((await call(counter.token, '/api/trash-bookings')).status).toBe(403)
+    expect((await Booking.findById(id))?.deletedAt).toBeFalsy()
+
+    expect((await call(manager.token, '/api/trash-bookings')).status).toBe(200)
+    expect((await Booking.findById(id))?.deletedAt).toBeTruthy()
+
+    expect((await call(counter.token, '/api/restore-bookings')).status).toBe(403)
+    expect((await call(counter.token, '/api/delete-bookings')).status).toBe(403)
+    expect(await Booking.findById(id)).toBeTruthy()
+
+    expect((await call(manager.token, '/api/restore-bookings')).status).toBe(200)
+    expect((await Booking.findById(id))?.deletedAt).toBeFalsy()
+
+    expect((await call(manager.token, '/api/trash-bookings')).status).toBe(200)
+    expect((await call(manager.token, '/api/delete-bookings')).status).toBe(200)
+    expect(await Booking.findById(id)).toBeNull()
+  })
+})

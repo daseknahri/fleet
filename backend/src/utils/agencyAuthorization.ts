@@ -113,6 +113,11 @@ export enum AgencyPermission {
   // R18 — refund decisions that keep money beyond policy, manual-refund
   // completion and paid no-show forfeiture are Owner/Manager only.
   DecideRefunds = 'decideRefunds',
+  // Staff-situations audit 18 Dec: trashing, restoring or purging a
+  // booking is Owner/Manager only (user decision 17 Dec: counter staff
+  // confirm reservations, they do not gain delete). ManageBookings
+  // stays the route capability; controllers check this per booking.
+  DeleteBookings = 'deleteBookings',
   // F8 / W5 A3 — read the approvals queue without deciding. Requesters
   // (Accountant, CounterAgent) hold it so they can see their own
   // requests; deciding still requires DecideInvoices, and the list
@@ -167,6 +172,7 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ManageInvoices,
     AgencyPermission.DecideInvoices,
     AgencyPermission.DecideRefunds,
+    AgencyPermission.DeleteBookings,
     AgencyPermission.ReadApprovals,
     AgencyPermission.ReadAgents,
     AgencyPermission.ManageAgents,

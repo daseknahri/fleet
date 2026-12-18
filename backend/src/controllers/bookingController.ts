@@ -163,6 +163,29 @@ export const canDecideRefunds = async (
   return hasAgencyPermission(context, AgencyPermission.DecideRefunds)
 }
 
+/**
+ * Staff-situations audit 18 Dec - DeleteBookings (Owner/Manager/platform
+ * admin) gates trash, restore and purge of bookings. Counter staff hold
+ * ManageBookings (confirm/cancel/amend per policy) but must not delete:
+ * the 17 Dec UI gate hid the button while the API still allowed it.
+ */
+export const canDeleteBookings = async (
+  req: Request,
+  actor: { _id: string | { toString(): string }, type?: bookcarsTypes.UserType } | null | undefined,
+  supplierId: string,
+): Promise<boolean> => {
+  if (!actor) return false
+  if (actor.type === bookcarsTypes.UserType.Admin) return true
+  if (req.agency?.supplierId === supplierId) {
+    return hasAgencyPermission(req.agency, AgencyPermission.DeleteBookings)
+  }
+  if (actor.type === bookcarsTypes.UserType.Supplier) return String(actor._id) === supplierId
+  const context = await getAgencyContext({ _id: String(actor._id), type: actor.type }, supplierId)
+  return hasAgencyPermission(context, AgencyPermission.DeleteBookings)
+}
+
+const DELETE_BOOKINGS_FORBIDDEN = 'DELETE_BOOKINGS_FORBIDDEN: Only an agency Owner or Manager may trash, restore or purge a booking. Ask an Owner/Manager.'
+
 const DECIDE_REFUNDS_FORBIDDEN = 'DECIDE_REFUNDS_FORBIDDEN: Only an agency Owner or Manager may decide a refund that keeps money beyond policy, complete a manual refund, or forfeit a paid no-show deposit. Use the full-per-policy refund, or ask an Owner/Manager.'
 
 // R25 — paid-option and money flags must be JSON booleans. A string
@@ -3823,6 +3846,14 @@ export const deleteBookings = async (req: Request, res: Response) => {
     if (bookings.length !== ids.length) {
       res.status(400).send('PURGE_NOT_FOUND: One or more bookings were not found.')
       return
+    }
+    // Staff-situations audit 18 Dec: delete is Owner/Manager only, in
+    // the backend too (the UI gate alone let counter staff purge via API).
+    for (const supplierId of [...new Set(bookings.map((booking) => booking.supplier.toString()))]) {
+      if (!(await canDeleteBookings(req, sessionUser, supplierId))) {
+        res.status(403).send(DELETE_BOOKINGS_FORBIDDEN)
+        return
+      }
     }
     // Wave 2.11 — same audit as trashBookings (bulk resources, ids in
     // the body): log the access with the bookings' agencies.
@@ -7740,6 +7771,14 @@ export const trashBookings = async (req: Request, res: Response) => {
       res.status(400).send('TRASH_NOT_FOUND: One or more bookings were not found.')
       return
     }
+    // Staff-situations audit 18 Dec: delete is Owner/Manager only, in
+    // the backend too (the UI gate alone let counter staff trash via API).
+    for (const supplierId of [...new Set(bookings.map((booking) => booking.supplier.toString()))]) {
+      if (!(await canDeleteBookings(req, sessionUser, supplierId))) {
+        res.status(403).send(DELETE_BOOKINGS_FORBIDDEN)
+        return
+      }
+    }
     // Wave 2.11 — a platform admin acts on bulk resources here: audit
     // with the resources' agencies (hasResourceIdParam lets the call
     // through on the body ids; the agencies come from the bookings).
@@ -7832,6 +7871,14 @@ export const restoreBookings = async (req: Request, res: Response) => {
     if (bookings.length !== ids.length) {
       res.status(400).send('RESTORE_NOT_FOUND: One or more bookings were not found.')
       return
+    }
+    // Staff-situations audit 18 Dec: delete is Owner/Manager only, in
+    // the backend too (the UI gate alone let counter staff restore via API).
+    for (const supplierId of [...new Set(bookings.map((booking) => booking.supplier.toString()))]) {
+      if (!(await canDeleteBookings(req, sessionUser, supplierId))) {
+        res.status(403).send(DELETE_BOOKINGS_FORBIDDEN)
+        return
+      }
     }
     // R10-A03 — the validation + save runs under the per-car
     // lock: two concurrent restores of overlapping trashed

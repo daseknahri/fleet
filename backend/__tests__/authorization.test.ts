@@ -107,6 +107,13 @@ describe('synthetic two-agency authorization policy', () => {
     expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.Mechanic), AgencyPermission.RecordPayments)).toBe(false)
     expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.ReadOnly), AgencyPermission.ReadBookings)).toBe(true)
     expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.ReadOnly), AgencyPermission.ManageBookings)).toBe(false)
+    // Staff-situations audit 18 Dec: trash/restore/purge bookings is
+    // Owner/Manager only; counter staff confirm, they do not delete.
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.Manager), AgencyPermission.DeleteBookings)).toBe(true)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.CounterAgent), AgencyPermission.DeleteBookings)).toBe(false)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.Accountant), AgencyPermission.DeleteBookings)).toBe(false)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.Mechanic), AgencyPermission.DeleteBookings)).toBe(false)
+    expect(hasAgencyPermission(context(bookcarsTypes.AgencyRole.ReadOnly), AgencyPermission.DeleteBookings)).toBe(false)
   })
 
   it('keeps staff identity self-service scoped', () => {

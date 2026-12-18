@@ -34,6 +34,7 @@ export const AgencyPermission = {
   ManageInvoices: 'manageInvoices',
   DecideInvoices: 'decideInvoices',
   DecideRefunds: 'decideRefunds',
+  DeleteBookings: 'deleteBookings',
   ReadApprovals: 'readApprovals',
   ReadAgents: 'readAgents',
   ManageAgents: 'manageAgents',

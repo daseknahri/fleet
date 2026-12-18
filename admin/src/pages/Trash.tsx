@@ -54,7 +54,9 @@ const formatTrashedAt = (value: Date | string | null | undefined, language: stri
 
 const Trash = () => {
   const agencyPermissions = useAgencyPermissions()
-  const canManageBookings = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageBookings)
+  // Staff-situations audit 18 Dec: booking trash/restore/purge is
+  // Owner/Manager (DeleteBookings), matching the backend gate.
+  const canManageBookings = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.DeleteBookings)
   const canManageClients = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageClients)
   const canManageFleet = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageFleet)
   const trashDenied = !!agencyPermissions?.loaded && !canManageBookings && !canManageClients && !canManageFleet
