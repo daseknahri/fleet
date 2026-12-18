@@ -200,7 +200,7 @@ const UpdateBooking = () => {
   const [completedOutstanding, setCompletedOutstanding] = useState<{ amount: number, currency: string } | null>(null)
   // R15 — money figures for the state strip (paid / remaining /
   // deposit held), from the same receivables source as Payments.
-  const [moneyRow, setMoneyRow] = useState<{ outstanding: number, paidRent: number, depositHeld: number, contractTotal: number, currency: string } | null>(null)
+  const [moneyRow, setMoneyRow] = useState<{ outstanding: number, paidRent: number, depositHeld: number, depositDue: number, cashToCollect: number, contractTotal: number, currency: string } | null>(null)
   const [recordPaymentOpen, setRecordPaymentOpen] = useState(false)
   const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null)
   const [actionSuccess, setActionSuccess] = useState('')
@@ -243,6 +243,8 @@ const UpdateBooking = () => {
   const [amendReason, setAmendReason] = useState('')
   const [amendExceptionReason, setAmendExceptionReason] = useState('')
   const [amendBusy, setAmendBusy] = useState(false)
+  const [amendNext, setAmendNext] = useState<bookcarsTypes.CarReservedPeriod | null>(null)
+  const [amendConflict, setAmendConflict] = useState('')
   // F3 / W1 #1 — staff cancel dialog (reason + explicit refund
   // decision). The decision starts empty: staff must choose it — the
   // code never defaults a refund. 'manual' leaves the refund to staff
@@ -370,7 +372,20 @@ const UpdateBooking = () => {
     setAmendTo(toLocalInput(booking.to))
     setAmendReason('')
     setAmendExceptionReason('')
+    setAmendConflict('')
+    setAmendNext(null)
     setOpenAmendDialog(true)
+    const carId = typeof booking.car === 'string' ? booking.car : booking.car?._id
+    if (carId && booking._id) {
+      CarService.getReservedPeriods(carId, booking._id)
+        .then((periods) => {
+          const next = (periods || [])
+            .filter((period) => new Date(period.from).getTime() >= new Date(booking.to).getTime() - 1000)
+            .sort((a, b) => new Date(a.from).getTime() - new Date(b.from).getTime())[0]
+          setAmendNext(next || null)
+        })
+        .catch(() => setAmendNext(null))
+    }
   }
 
   const handleConfirmAmend = async () => {
@@ -400,7 +415,14 @@ const UpdateBooking = () => {
       setOpenAmendDialog(false)
       helper.info(commonStrings.UPDATED)
     } catch (err) {
-      helper.error(err, helper.getErrorMessage(err))
+      const data = (err as { response?: { data?: { message?: string, conflict?: { reference?: string, clientName?: string, from?: string }, maxFreeTo?: string } } })?.response?.data
+      if (data?.conflict) {
+        setAmendConflict(data.message || '')
+        if (data.maxFreeTo) {
+          setAmendNext({ from: data.maxFreeTo, to: data.conflict.from || data.maxFreeTo, status: booking.status, reference: data.conflict.reference })
+        }
+      }
+      helper.error(err, data?.message || helper.getErrorMessage(err))
     } finally {
       setAmendBusy(false)
     }
@@ -703,12 +725,14 @@ const UpdateBooking = () => {
               RentalPaymentService.overdue()
                 .then((res) => {
                   const allRows = [...(res.rows || []), ...(((res as unknown as { paidInFullRows?: unknown[] }).paidInFullRows || []) as typeof res.rows)]
-                  const row = allRows.find((r) => (typeof r.booking === 'string' ? r.booking : r.booking._id) === id) as (typeof res.rows[number] & { paidRent?: number, depositHeld?: number, contractTotal?: number }) | undefined
+                  const row = allRows.find((r) => (typeof r.booking === 'string' ? r.booking : r.booking._id) === id) as (typeof res.rows[number] & { paidRent?: number, depositHeld?: number, contractTotal?: number, cashToCollect?: number }) | undefined
                   setCompletedOutstanding(row ? { amount: row.outstandingBalance, currency: row.currency } : { amount: 0, currency: commonStrings.CURRENCY })
                   setMoneyRow(row ? {
                     outstanding: row.outstandingBalance,
                     paidRent: Number(row.paidRent || 0),
                     depositHeld: Number(row.depositHeld || 0),
+                    depositDue: Number(row.depositDue || 0),
+                    cashToCollect: Number(row.cashToCollect ?? (row.outstandingBalance + Number(row.depositDue || 0))),
                     contractTotal: Number(row.contractTotal || _booking.financialSnapshot?.rentalTotal || _booking.price || 0),
                     currency: row.currency,
                   } : null)
@@ -886,7 +910,7 @@ const UpdateBooking = () => {
             } as Record<string, string>)[booking.status as string] || booking.status}</span>
             {moneyRow && (
               <span className="booking-state-strip__chip">
-                {`${strings.MONEY_PAID.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.paidRent, moneyRow.currency, language))} · ${strings.MONEY_REMAINING.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language))} · ${strings.MONEY_DEPOSIT_HELD.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.depositHeld, moneyRow.currency, language))}`}
+                {`${strings.MONEY_PAID.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.paidRent, moneyRow.currency, language))} · ${strings.MONEY_REMAINING.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language))} · ${strings.MONEY_DEPOSIT_HELD.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.depositHeld, moneyRow.currency, language))} · ${strings.MONEY_DEPOSIT_DUE.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.depositDue, moneyRow.currency, language))} · ${strings.MONEY_TO_COLLECT.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.cashToCollect, moneyRow.currency, language))}`}
               </span>
             )}
             {!readOnlyInspection && booking.status !== bookcarsTypes.BookingStatus.Cancelled && booking.status !== bookcarsTypes.BookingStatus.Void && (
@@ -961,7 +985,8 @@ const UpdateBooking = () => {
                     {commonStrings.SAVE}
                   </Button>
 
-                  {!readOnlyInspection && (
+                  {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
+                    && ![bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled, bookcarsTypes.ContractLifecycle.ReturnReview].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle) && (
                     <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleOpenAmend}>
                       {strings.AMEND_BOOKING}
                     </Button>
@@ -1649,13 +1674,29 @@ const UpdateBooking = () => {
               {(() => {
                 const oldDays = bookcarsHelper.days(booking.from, booking.to)
                 const basisTotal = booking.financialSnapshot?.rentalTotal ?? booking.price ?? 0
+                const oneWayFee = Math.max(0, Number(booking.oneWayFee || booking.financialSnapshot?.oneWayFee || 0))
                 const newDays = amendFrom && amendTo ? bookcarsHelper.days(new Date(amendFrom), new Date(amendTo)) : 0
-                const newTotal = oldDays > 0 && newDays > 0 ? (basisTotal / oldDays) * newDays : basisTotal
+                const newTotal = oldDays > 0 && newDays > 0 ? ((basisTotal - oneWayFee) / oldDays) * newDays + oneWayFee : basisTotal
                 return (
                   <>
                     <TextField label={strings.AMEND_NEW_FROM} type="datetime-local" fullWidth margin="dense" InputLabelProps={{ shrink: true }} value={amendFrom} onChange={(e) => setAmendFrom(e.target.value)} />
                     <TextField label={strings.AMEND_NEW_TO} type="datetime-local" fullWidth margin="dense" InputLabelProps={{ shrink: true }} value={amendTo} onChange={(e) => setAmendTo(e.target.value)} />
                     <TextField label={strings.AMEND_REASON} multiline minRows={2} fullWidth margin="dense" required inputProps={{ maxLength: 1000 }} value={amendReason} onChange={(e) => setAmendReason(e.target.value)} />
+                    {amendConflict && <Alert severity="error" sx={{ mt: 1 }}>{amendConflict}</Alert>}
+                    <div style={{ marginTop: 8 }}>
+                      {amendNext ? (
+                        <>
+                          <div>{strings.AMEND_NEXT_RESERVATION
+                            .replace('{reference}', amendNext.reference || '')
+                            .replace('{from}', new Date(amendNext.from).toLocaleString())
+                            .replace('{to}', new Date(amendNext.to).toLocaleString())}</div>
+                          <Button size="small" variant="outlined" sx={{ mt: 1 }} onClick={() => setAmendTo(toLocalInput(amendNext.from))}>
+                            {strings.AMEND_EXTEND_UNTIL_MAX.replace('{date}', new Date(amendNext.from).toLocaleString())}
+                          </Button>
+                        </>
+                      ) : <div>{strings.AMEND_NO_NEXT}</div>}
+                      <div style={{ opacity: 0.75 }}>{strings.AMEND_BUFFER_NOTE}</div>
+                    </div>
                     {canOverlapException && (
                       <TextField label={strings.OVERLAP_REASON} multiline minRows={2} fullWidth margin="dense" inputProps={{ maxLength: 1000 }} value={amendExceptionReason} onChange={(e) => setAmendExceptionReason(e.target.value)} />
                     )}

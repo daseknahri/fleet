@@ -365,12 +365,12 @@ const Payments = () => {
   // purpose (approved charges remaining, server-side). Cleared whenever
   // the dialog closes, the booking changes, or the purpose leaves Charge.
   useEffect(() => {
-    if (!dialogOpen || !form.booking || form.purpose !== bookcarsTypes.RentalPaymentPurpose.Charge) {
+    if (!dialogOpen || !form.booking || form.purpose !== bookcarsTypes.RentalPaymentPurpose.ChargeCash) {
       setSelectedChargeRemaining(null)
       return
     }
     let cancelled = false
-    RentalPaymentService.purposeRemaining(form.booking, bookcarsTypes.RentalPaymentPurpose.Charge).then((res) => {
+    RentalPaymentService.purposeRemaining(form.booking, bookcarsTypes.RentalPaymentPurpose.ChargeCash).then((res) => {
       if (!cancelled) {
         setSelectedChargeRemaining({ remaining: res.remaining, recorded: res.recorded })
       }
@@ -469,10 +469,10 @@ const Payments = () => {
   const recordedDeposit = selectedDepositRemaining?.recorded ?? null
   const remainingCharge = selectedChargeRemaining?.remaining ?? null
   const recordedCharge = selectedChargeRemaining?.recorded ?? null
-  const remaining = form.purpose === bookcarsTypes.RentalPaymentPurpose.Charge
+  const remaining = form.purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash
     ? remainingCharge
     : form.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? remainingDeposit : remainingRent
-  const recorded = form.purpose === bookcarsTypes.RentalPaymentPurpose.Charge
+  const recorded = form.purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash
     ? recordedCharge
     : form.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? recordedDeposit : recordedRent
   const cap = form.direction === bookcarsTypes.RentalPaymentDirection.Debit ? recorded : remaining
@@ -811,6 +811,18 @@ const Payments = () => {
     }
   }
 
+  const handleLogCall = async (bookingId?: string) => {
+    if (!bookingId) return
+    const outcome = (globalThis.prompt(strings.LOG_CALL_PROMPT) || '').trim()
+    if (!outcome) return
+    try {
+      await BookingService.contactLogBooking(bookingId, 'call', outcome, 'confirm-queue')
+      setNotice(strings.LOG_CALL_DONE)
+    } catch (error) {
+      helper.error(error)
+    }
+  }
+
   const handleMarkNoShow = async (bookingId?: string) => {
     if (!bookingId || noShowId || !globalThis.window.confirm(strings.NO_SHOW_CONFIRM)) {
       return
@@ -851,7 +863,7 @@ const Payments = () => {
 
   // R6-27 — Charge rows label as Charge (the dialog's purpose
   // select already did; the table column still said Rent).
-  const purposeLabel = (purpose: bookcarsTypes.RentalPaymentPurpose) => purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? strings.DEPOSIT : purpose === bookcarsTypes.RentalPaymentPurpose.Charge ? strings.CHARGE : strings.RENT
+  const purposeLabel = (purpose: bookcarsTypes.RentalPaymentPurpose) => purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? strings.DEPOSIT : purpose === bookcarsTypes.RentalPaymentPurpose.Charge ? strings.CHARGE : purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash ? strings.CHARGE_CASH : strings.RENT
   const statusLabel = (status?: bookcarsTypes.RentalPaymentStatus) => status === bookcarsTypes.RentalPaymentStatus.Reversed ? strings.REVERSED : status === bookcarsTypes.RentalPaymentStatus.Pending ? strings.PENDING : status === bookcarsTypes.RentalPaymentStatus.Rejected ? strings.REJECTED : status === bookcarsTypes.RentalPaymentStatus.RefundOwed ? strings.REFUND_OWED : strings.POSTED
   const setField = (key: keyof PaymentForm) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setForm((current) => ({ ...current, [key]: event.target.value }))
@@ -1045,6 +1057,9 @@ const Payments = () => {
         {actionsMenuRow && canRetryConfirmation(actionsMenuRow) && (
           <MenuItem disabled={refreshing} onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); void runRetryConfirmation({ bookingId: id, reason: strings.PAID_UNCONFIRMED_REASON }) }}>{strings.RETRY_CONFIRMATION}</MenuItem>
         )}
+        {actionsMenuRow && (
+          <MenuItem onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); void handleLogCall(id) }}>{strings.LOG_CALL}</MenuItem>
+        )}
         {actionsMenuRow?.actions.canCancel && (
           <MenuItem onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); navigate(`/update-booking?b=${id}`) }}>{strings.OPEN_BOOKING}</MenuItem>
         )}
@@ -1064,7 +1079,7 @@ const Payments = () => {
           <TextField select fullWidth required label={strings.PURPOSE_FIELD} value={form.purpose} onChange={setField('purpose')}>
             <MenuItem value={bookcarsTypes.RentalPaymentPurpose.Rent}>{purposeLabel(bookcarsTypes.RentalPaymentPurpose.Rent)}</MenuItem>
             <MenuItem value={bookcarsTypes.RentalPaymentPurpose.Deposit}>{purposeLabel(bookcarsTypes.RentalPaymentPurpose.Deposit)}</MenuItem>
-            <MenuItem value={bookcarsTypes.RentalPaymentPurpose.Charge}>{strings.CHARGE}</MenuItem>
+            <MenuItem value={bookcarsTypes.RentalPaymentPurpose.ChargeCash}>{strings.CHARGE_CASH}</MenuItem>
           </TextField>
           {selectedBooking && <Typography variant="body2" color="text.secondary">{form.direction === bookcarsTypes.RentalPaymentDirection.Debit ? strings.DEBIT_CAP : strings.REMAINING}: {cap === null ? '—' : formatAmount(cap)}{form.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? ` · ${strings.REFUNDABLE}` : ''}</Typography>}
           <TextField select fullWidth required label={strings.DIRECTION} value={form.direction} disabled={!!editingPayment} onChange={setField('direction')}>

@@ -66,6 +66,12 @@ const routes = {
   getNoShowQueue: '/api/no-show-queue/:language',
   recordDamage: '/api/bookings/:id/damage',
   settleDamage: '/api/bookings/:id/damage/settle',
+  // P0 2026-12-18 — return alerts (agency-shared ack/snooze/contact log).
+  returnAlerts: '/api/return-alerts',
+  ackReturnAlert: '/api/bookings/:id/return-alert/ack',
+  snoozeReturnAlert: '/api/bookings/:id/return-alert/snooze',
+  contactLogReturnAlert: '/api/bookings/:id/return-alert/contact-log',
+  contactLogBooking: '/api/bookings/:id/contact-log',
 }
 
 export default routes

@@ -6,6 +6,7 @@ import Car from '../models/Car'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import NotificationDelivery from '../models/NotificationDelivery'
+import ReturnAlert from '../models/ReturnAlert'
 import User from '../models/User'
 import { getContractReceivable, isOverdue } from './contractReceivable'
 import { getPendingWireRefundAmount, getRentDebitsSince } from './ledger'
@@ -349,41 +350,83 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     }, `pickup-customer:${booking._id}:${dateKey(booking.from)}`) ? 1 : 0)
   }
 
-  // -- Returns: live bookings ending today or tomorrow. ----------------
+  // -- Returns: ACTIVE contracts ending today or tomorrow, plus late
+  // cars still out (paid-in-full included). P0 2026-12-18: stages are
+  // distinct dedupe keys (tomorrow AND returnDay both fire — the old
+  // return:<id>:<to-date> key suppressed return day), Active-only (a
+  // Confirmed future rental ending tomorrow is not a return), and the
+  // template carries return time / client phone / balance.
+  const timeKey = (date: Date | string): string => new Intl.DateTimeFormat('en-GB', {
+    timeZone: CASABLANCA_TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(new Date(date))
+  const ensureAlertRow = async (bookingId: unknown, stage: 'tomorrow' | 'returnDay' | 'late', to: Date) => {
+    await ReturnAlert.findOneAndUpdate(
+      { booking: bookingId as never, stage, returnAt: to },
+      { $setOnInsert: { supplier: supplierId, booking: bookingId as never, stage, returnAt: to, status: 'open', contactLog: [] } },
+      { upsert: true },
+    ).catch(() => undefined)
+  }
   const returns = await Booking.find({
     ...LIVE_BOOKING_FILTER,
     supplier: supplierId,
-    to: { $gte: todayStart, $lte: tomorrowEnd },
-  }).populate('car', 'name licensePlate').populate('driver', 'fullName email language enableEmailNotifications').populate({ path: 'dropOffLocation', populate: { path: 'values', model: 'LocationValue' } }).lean()
+    lifecycle: bookcarsTypes.ContractLifecycle.Active,
+    to: { $lt: dayAfterStart },
+  }).populate('car', 'name licensePlate').populate('driver', 'fullName phone email language enableEmailNotifications').populate({ path: 'dropOffLocation', populate: { path: 'values', model: 'LocationValue' } }).lean()
   for (const booking of returns) {
     const to = new Date(booking.to)
-    const when = to.getTime() < tomorrowStart.getTime() ? 'today' : 'tomorrow'
+    const stage = to.getTime() < now.getTime() ? 'late' : to.getTime() < tomorrowStart.getTime() ? 'returnDay' : 'tomorrow'
+    const when = stage === 'tomorrow' ? 'tomorrow' : 'today'
+    const receivable = await getContractReceivable(booking as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
+    const phone = (booking.driver as { phone?: string } | undefined)?.phone
+    await ensureAlertRow(booking._id, stage, to)
+    if (stage === 'late') {
+      // Daily late-car alert regardless of balance (a paid-in-full
+      // late car used to alert nobody: overdue requires outstanding).
+      counts.returns += await fanoutEvent(supplierId, recipients, owner, {
+        templateKey: 'auto.returnLate' as bookcarsTypes.NotificationTemplateKey,
+        kind: 'return',
+        subjectType: 'booking',
+        subjectId: String(booking._id),
+        dedupeKey: `return-late:${booking._id}:${dateKey(to)}:${dateKey(now)}`,
+        vars: {
+          date: dateKey(to),
+          time: timeKey(to),
+          car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
+          driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
+          phone,
+          amount: receivable.cashToCollect,
+          currency: receivable.currency,
+        },
+      })
+      continue
+    }
     counts.returns += await fanoutEvent(supplierId, recipients, owner, {
       templateKey: 'auto.return',
       kind: 'return',
       subjectType: 'booking',
       subjectId: String(booking._id),
-      dedupeKey: `return:${booking._id}:${dateKey(booking.to)}`,
+      dedupeKey: `return:${stage}:${booking._id}:${dateKey(booking.to)}`,
       vars: {
         when,
         whenFr: when === 'today' ? "aujourd'hui" : 'demain',
         whenAr: when === 'today' ? 'اليوم' : 'غدًا',
         whenEs: when === 'today' ? 'hoy' : 'mañana',
         date: dateKey(booking.to),
+        time: timeKey(to),
         car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
         driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
+        phone,
+        amount: receivable.cashToCollect,
+        currency: receivable.currency,
       },
     })
-    // R10-C05 — the customer leg: the driver gets the same return
-    // reminder by email, under its own dedupe key, with the
-    // return location in the message.
     const returnDriverLanguage = (booking.driver as { language?: string } | undefined)?.language || 'en'
     counts.returns += (await emailCustomer(supplierId, owner, booking.driver, {
       templateKey: 'auto.returnCustomer' as bookcarsTypes.NotificationTemplateKey,
       kind: 'return',
       subjectType: 'booking',
       subjectId: String(booking._id),
-      dedupeKey: `return-customer:${booking._id}:${dateKey(booking.to)}`,
+      dedupeKey: `return-customer:${stage}:${booking._id}:${dateKey(booking.to)}`,
       vars: {
         when,
         whenFr: when === 'today' ? "aujourd'hui" : 'demain',
@@ -393,7 +436,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
         location: locationLabel(booking.dropOffLocation, returnDriverLanguage),
       },
-    }, `return-customer:${booking._id}:${dateKey(booking.to)}`) ? 1 : 0)
+    }, `return-customer:${stage}:${booking._id}:${dateKey(booking.to)}`) ? 1 : 0)
   }
 
   // -- Overdue: bookings whose rental ended, with an outstanding

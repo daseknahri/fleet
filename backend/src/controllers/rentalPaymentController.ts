@@ -182,6 +182,14 @@ export const create = async (req: Request, res: Response) => {
     // only (no provider refund — the money was never taken through a
     // provider here): accountant-or-above, a recorded reason, source
     // forced to Adjustment. Counter agents record credits pending only.
+    // P0 2026-12-18 — purpose Charge is deposit-kept reclassification,
+    // created only by deposit settlement. New money toward a charge is
+    // ChargeCash (drawer-linked); a manual Charge credit double-collected.
+    if (payload.purpose === bookcarsTypes.RentalPaymentPurpose.Charge
+      && direction === bookcarsTypes.RentalPaymentDirection.Credit) {
+      res.status(400).send('CHARGE_PURPOSE_DEPOSIT_KEPT: Charge means kept from the deposit (no new money) and is posted by deposit settlement. Record new money toward an approved charge with purpose chargeCash.')
+      return
+    }
     if (direction === bookcarsTypes.RentalPaymentDirection.Debit) {
       if (req.agency?.role === bookcarsTypes.AgencyRole.CounterAgent) {
         res.status(403).send('Counter agents cannot record debit entries')
@@ -708,6 +716,9 @@ export interface ReceivableRow extends bookcarsTypes.OverdueReceivableRow {
   // R5-08 — overpaid rent (ledger definition), 0 when none.
   overpaidAmount: number
   contractTotal: number
+  chargeCash: number
+  depositKept: number
+  cashToCollect: number
   ageBucket: ReceivableAgeBucket
   lifecycle?: bookcarsTypes.ContractLifecycle
   status?: bookcarsTypes.BookingStatus
@@ -902,6 +913,9 @@ export const overdue = async (req: Request, res: Response) => {
         // the contract total and the manager had to subtract by hand).
         overpaidAmount: round2(receivable.overpaidAmount),
         contractTotal: round2(receivable.rentalTotalInclVat + receivable.approvedCharges),
+        chargeCash: round2(receivable.chargeCash),
+        depositKept: round2(receivable.depositKept),
+        cashToCollect: round2(receivable.cashToCollect),
         ageBucket: receivableAgeBucket(daysOverdue),
         lifecycle,
         status,
@@ -1990,8 +2004,9 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     for (const row of paymentRows as Array<{ _id: { booking: mongoose.Types.ObjectId, purpose: string }, total: number }>) {
       if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Rent) {
         rentByBooking.set(row._id.booking.toString(), Number(row.total || 0))
-      } else if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
-        chargeByBooking.set(row._id.booking.toString(), Number(row.total || 0))
+      } else if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Charge
+        || row._id.purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash) {
+        chargeByBooking.set(row._id.booking.toString(), Number(chargeByBooking.get(row._id.booking.toString()) || 0) + Number(row.total || 0))
       }
     }
     const chargesByBooking = new Map<string, Array<{ currency: string, total: number }>>()

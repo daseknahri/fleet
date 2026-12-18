@@ -20,7 +20,7 @@ import { clampDeposit } from '../utils/depositDefaults'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/invoiceCreation'
-import { clientBookableRefusal, populateBookingForDetail, resolveOverlapExceptionGate } from './bookingController'
+import { clientBookableRefusal, notifyClientBooking, populateBookingForDetail, resolveOverlapExceptionGate } from './bookingController'
 import { trashedMessage } from '../utils/trash'
 
 /**
@@ -489,8 +489,13 @@ export const amend = async (req: Request, res: Response) => {
     // excess — completion would refuse with
     // DEPOSIT_SETTLEMENT_HELD_MISMATCH. While nothing is held yet,
     // the deposit follows the new car as before.
-    const depositPaymentsBefore = carChanged ? (await getContractReceivable(booking)).depositPayments : 0
+    const receivableBeforeAmend = await getContractReceivable(booking)
+    const depositPaymentsBefore = receivableBeforeAmend.depositPayments
     const keepOriginalDeposit = carChanged && depositPaymentsBefore > 0
+    // P0 2026-12-18 — a date-only amend of a snapshot-less (legacy
+    // staff) booking must never zero the deposit: carry the greater of
+    // money held and the derived quoted deposit.
+    const carriedDepositAmount = Math.max(depositPaymentsBefore, receivableBeforeAmend.refundableDeposit)
 
     const amendedAt = new Date()
     // F4 / W1 #6 — the correction record for the history row, built
@@ -563,6 +568,13 @@ export const amend = async (req: Request, res: Response) => {
     // the new pickup (7 days before, immediate inside 7 days).
     if (fromChanged && booking.paymentDueBy) {
       booking.paymentDueBy = defaultPaymentDueBy(newFrom)
+    }
+    // P0 2026-12-18 — extension delta is due before the extension
+    // starts (the old return moment; immediately if already late).
+    // Original-rate extension (basis above), first confirmed wins.
+    if (priceDelta > 0 && newTo.getTime() > new Date(historyRow.toBefore).getTime()) {
+      const oldTo = new Date(historyRow.toBefore)
+      booking.paymentDueBy = oldTo.getTime() > Date.now() ? oldTo : new Date()
     }
     // F4 / W1 #6 — apply the corrected terms. The deposit follows a
     // vehicle change (new car's deposit) — R6-35: unless something
@@ -640,7 +652,7 @@ export const amend = async (req: Request, res: Response) => {
         oneWayFee: newOneWayFee,
         // R6-35 — no snapshot to keep from: the posted total is the
         // deposit actually held.
-        depositAmount: keepOriginalDeposit ? depositPaymentsBefore : (newDepositAmount ?? 0),
+        depositAmount: keepOriginalDeposit ? depositPaymentsBefore : (newDepositAmount !== undefined ? Math.max(newDepositAmount, depositPaymentsBefore) : carriedDepositAmount),
         amountDueNow: 0,
         amountDueNowInPaymentCurrency: 0,
         quotedAt: amendedAt,
@@ -711,6 +723,7 @@ export const amend = async (req: Request, res: Response) => {
       logger.error('[booking.amend] booking payment status could not be refreshed', refreshErr)
     }
 
+    await notifyClientBooking(booking, `Your booking ${booking.reference || booking._id.toString()} was amended: ${newFrom.toISOString().slice(0, 16).replace('T', ' ')} to ${newTo.toISOString().slice(0, 16).replace('T', ' ')}. New rental total ${newTotal} ${currency}${priceDelta > 0 ? ` (extension delta ${priceDelta} ${currency} due by ${booking.paymentDueBy ? new Date(booking.paymentDueBy).toISOString().slice(0, 16).replace('T', ' ') : 'the original return time'})` : ''}.`)
     res.json(await populateBookingForDetail(booking._id))
   } catch (err) {
     if (err instanceof BookingConflictError) {
@@ -723,7 +736,39 @@ export const amend = async (req: Request, res: Response) => {
       if (createdAdditionalDriverId) {
         await AdditionalDriver.deleteOne({ _id: new mongoose.Types.ObjectId(createdAdditionalDriverId) }).catch(() => undefined)
       }
-      res.status(409).send(err.message)
+      // P0 2026-12-18 — conflict detail for staff: who holds the car,
+      // their dates, and the latest free return moment (maxFreeTo =
+      // next reservation pickup; buffer 0 by default, disclosed in UI).
+      let conflict: Record<string, unknown> | undefined
+      if (err.conflictingBookingId) {
+        const other = await Booking.findById(err.conflictingBookingId)
+          .select('_id reference from to status lifecycle supplier driver')
+          .populate('driver', 'fullName phone')
+          .lean()
+          .catch(() => null)
+        if (other) {
+          const driver = other.driver as unknown as { fullName?: string, phone?: string } | undefined
+          conflict = {
+            bookingId: String(other._id),
+            reference: other.reference || String(other._id).slice(-8).toUpperCase(),
+            clientName: driver?.fullName || undefined,
+            clientPhone: driver?.phone || undefined,
+            from: other.from,
+            to: other.to,
+            status: other.status,
+            lifecycle: other.lifecycle,
+            maxFreeTo: other.from,
+          }
+        }
+      }
+      res.status(409).json({
+        message: conflict
+          ? `EXTENSION_CONFLICT: The car is no longer available for the selected rental dates — reserved by booking ${conflict.reference} from ${new Date(conflict.from as Date).toISOString()}. Latest free return: ${new Date(conflict.maxFreeTo as Date).toISOString()}.`
+          : err.message,
+        code: 'EXTENSION_CONFLICT',
+        conflict,
+        maxFreeTo: conflict?.maxFreeTo,
+      })
       return
     }
     logger.error(`[booking.amend] ${i18n.t('ERROR')}`, err)

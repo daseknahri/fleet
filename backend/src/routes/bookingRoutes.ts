@@ -5,6 +5,7 @@ import agencyAuth from '../middlewares/agencyAuth'
 import { checkoutRateLimiter } from '../middlewares/rateLimiter'
 import * as bookingController from '../controllers/bookingController'
 import * as bookingAmendmentController from '../controllers/bookingAmendmentController'
+import * as returnAlertController from '../controllers/returnAlertController'
 import subscriptionEnforcement from '../middlewares/subscriptionEnforcement'
 
 const routes = express.Router()
@@ -43,6 +44,13 @@ routes.route(routeNames.submitRating).post(checkoutRateLimiter, bookingControlle
 // checkoutRateLimiter above): a guest could hammer the rating read.
 // Same bucket family as the rating submission.
 routes.route(routeNames.getRating).get(checkoutRateLimiter, bookingController.getRating)
+// P0 return alerts MUST precede getBookings: /api/bookings/:page/:size/:language
+// would otherwise swallow /api/bookings/:id/return-alert/ack.
+routes.route(routeNames.returnAlerts).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.listReturnAlerts)
+routes.route(routeNames.ackReturnAlert).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.ackReturnAlert)
+routes.route(routeNames.snoozeReturnAlert).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.snoozeReturnAlert)
+routes.route(routeNames.contactLogReturnAlert).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.contactLogReturnAlert)
+routes.route(routeNames.contactLogBooking).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.contactLogBooking)
 routes.route(routeNames.getBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), bookingController.getBookings)
 routes.route(routeNames.hasBookings).get(authJwt.verifyToken, bookingController.hasBookings)
 routes.route(routeNames.cancelBooking).post(authJwt.verifyTokenOptional, checkoutRateLimiter, bookingController.cancelBooking)
@@ -86,5 +94,6 @@ routes.route(routeNames.noShowCall).post(authJwt.verifyToken, agencyAuth.require
 routes.route(routeNames.getNoShowQueue).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), bookingController.getNoShowQueue)
 routes.route(routeNames.recordDamage).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.recordDamage)
 routes.route(routeNames.settleDamage).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordPayments), bookingController.settleDamage)
+
 
 export default routes

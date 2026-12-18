@@ -262,13 +262,13 @@ describe('R6-13 — Charge purpose cap in the payment dialog', () => {
     expect(before.body.recorded).toBe(0)
     expect(before.body.cap).toBe(500)
     const res = await postHttp({
-      booking: bookingId.toString(), amount: 500, purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      booking: bookingId.toString(), amount: 500, purpose: bookcarsTypes.RentalPaymentPurpose.ChargeCash,
       idempotencyKey: 'r613-charge-500',
     })
     expect(res.status).toBe(201)
     const after = await purposeRemaining(bookcarsTypes.RentalPaymentPurpose.Charge)
     expect(after.body.remaining).toBe(0)
-    expect(after.body.recorded).toBe(500)
+    expect(after.body.recorded).toBe(0) // P0: cash is ChargeCash, deposit-kept recorded stays 0
   })
 
   it('a Rent payment against the fully-paid rent is refused 400', async () => {
@@ -282,7 +282,7 @@ describe('R6-13 — Charge purpose cap in the payment dialog', () => {
 
   it('a Charge payment over the exhausted cap is refused 400', async () => {
     const res = await postHttp({
-      booking: bookingId.toString(), amount: 1, purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      booking: bookingId.toString(), amount: 1, purpose: bookcarsTypes.RentalPaymentPurpose.ChargeCash,
       idempotencyKey: 'r613-charge-1',
     })
     expect(res.status).toBe(400)
@@ -533,7 +533,7 @@ describe('R8-08 — Charge credits are capped at the posted deposit net', () => 
       idempotencyKey: 'r808a-charge-100',
     })
     expect(res.status).toBe(400)
-    expect(String(res.text)).toContain('Payment exceeds the approved charge total')
+    expect(String(res.text)).toContain('CHARGE_PURPOSE_DEPOSIT_KEPT')
   })
 
   it('deposit 500 with approved charges 2,000: the Charge cap is 500', async () => {
@@ -542,12 +542,12 @@ describe('R8-08 — Charge credits are capped at the posted deposit net', () => 
     expect(before.status).toBe(200)
     expect(before.body.cap).toBe(500)
     const res = await postHttp({
-      booking: booking._id.toString(), amount: 500, purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      booking: booking._id.toString(), amount: 500, purpose: bookcarsTypes.RentalPaymentPurpose.ChargeCash,
       idempotencyKey: 'r808b-charge-500',
     })
     expect(res.status).toBe(201)
     const over = await postHttp({
-      booking: booking._id.toString(), amount: 1, purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      booking: booking._id.toString(), amount: 1501, purpose: bookcarsTypes.RentalPaymentPurpose.ChargeCash,
       idempotencyKey: 'r808b-charge-1',
     })
     expect(over.status).toBe(400)
@@ -560,7 +560,7 @@ describe('R8-08 — Charge credits are capped at the posted deposit net', () => 
     expect(before.status).toBe(200)
     expect(before.body.cap).toBe(1000)
     const res = await postHttp({
-      booking: booking._id.toString(), amount: 1000, purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      booking: booking._id.toString(), amount: 1000, purpose: bookcarsTypes.RentalPaymentPurpose.ChargeCash,
       idempotencyKey: 'r808c-charge-1000',
     })
     expect(res.status).toBe(201)
@@ -605,7 +605,7 @@ describe('R8-35 — the Charge cap counts approved charges in the booking curren
     expect(res.status).toBe(200)
     expect(res.body.cap).toBe(1000)
     const over = await postHttp({
-      booking: booking._id.toString(), amount: 1001, purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+      booking: booking._id.toString(), amount: 1001, purpose: bookcarsTypes.RentalPaymentPurpose.ChargeCash,
       idempotencyKey: 'r835-charge-1001',
     })
     expect(over.status).toBe(400)

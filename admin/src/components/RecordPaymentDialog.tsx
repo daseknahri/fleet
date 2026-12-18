@@ -129,7 +129,7 @@ const RecordPaymentDialog = ({ open, bookingId, bookingReference, initialAmount,
         <TextField select label={strings.PURPOSE_FIELD} value={purpose} onChange={(e) => { const p = e.target.value as bookcarsTypes.RentalPaymentPurpose; setPurpose(p); if (p === bookcarsTypes.RentalPaymentPurpose.Deposit && method !== bookcarsTypes.RentalPaymentMethod.Cash && method !== bookcarsTypes.RentalPaymentMethod.BankTransfer) setMethod(bookcarsTypes.RentalPaymentMethod.Cash) }} SelectProps={{ native: true }}>
           <option value={bookcarsTypes.RentalPaymentPurpose.Rent}>{strings.RENT}</option>
           <option value={bookcarsTypes.RentalPaymentPurpose.Deposit}>{strings.DEPOSIT}</option>
-          <option value={bookcarsTypes.RentalPaymentPurpose.Charge}>{strings.CHARGE}</option>
+          <option value={bookcarsTypes.RentalPaymentPurpose.ChargeCash}>{strings.CHARGE_CASH}</option>
         </TextField>
         <TextField type="date" label={strings.DATE_FIELD} value={date} onChange={(e) => setDate(e.target.value)} InputLabelProps={{ shrink: true }} />
         <TextField label={strings.REFERENCE} value={reference} onChange={(e) => setReference(e.target.value)} />

@@ -1387,6 +1387,8 @@ export interface Booking extends Document {
   amendRequestPickupLocation?: Types.ObjectId
   amendRequestDropOffLocation?: Types.ObjectId
   amendRequestReason?: string
+  amendDecision?: { decision: 'approve' | 'deny', reason: string, at: Date, by?: Types.ObjectId, requestedFrom?: Date, requestedTo?: Date }
+  contactLog?: Array<{ at: Date, by?: Types.ObjectId, channel: string, outcome: string, note?: string, context?: string }>
   /** F4 / W1 #7 — server-stamped no-show record (mark-no-show). */
   noShowAt?: Date
   /** F4 / W1 #7 — who marked the booking as a no-show. */
@@ -1710,6 +1712,22 @@ export interface ProcessedWebhookEvent extends Document {
   eventId: string
   eventType: string
   receivedAt: Date
+  createdAt?: Date
+  updatedAt?: Date
+}
+
+export interface ReturnAlert extends Document {
+  supplier: Types.ObjectId
+  booking: Types.ObjectId
+  stage: 'tomorrow' | 'returnDay' | 'late'
+  returnAt: Date
+  status: 'open' | 'acked' | 'snoozed'
+  ackBy?: Types.ObjectId
+  ackAt?: Date
+  ackOutcome?: string
+  snoozeUntil?: Date
+  snoozedBy?: Types.ObjectId
+  contactLog: Array<{ at: Date, by?: Types.ObjectId, channel: string, outcome: string, note?: string }>
   createdAt?: Date
   updatedAt?: Date
 }

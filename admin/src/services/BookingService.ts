@@ -413,3 +413,36 @@ export const recordDamage = (id: string, data: { devisAmount: number, mechanicNa
 
 export const settleDamage = (id: string, released = false): Promise<bookcarsTypes.Booking> =>
   axiosInstance.post(`/api/bookings/${id}/damage/settle`, { released }, { withCredentials: true }).then((res) => res.data)
+// P0 2026-12-18 — return alerts (agency-shared) + contact/call log.
+export interface ReturnAlertRow {
+  _id: string
+  bookingId: string
+  reference: string
+  stage: 'tomorrow' | 'returnDay' | 'late'
+  status: 'open' | 'acked' | 'snoozed'
+  returnAt: string
+  snoozeUntil?: string
+  car?: string
+  clientName?: string
+  clientPhone?: string
+  outstandingBalance: number
+  depositDue: number
+  cashToCollect: number
+  currency?: string
+  contactLog: Array<{ at: string, channel: string, outcome: string, note?: string }>
+}
+
+export const getReturnAlerts = (): Promise<{ alerts: ReturnAlertRow[], counts: { total: number, tomorrow: number, returnDay: number, late: number } }> =>
+  axiosInstance.get('/api/return-alerts', { withCredentials: true }).then((res) => res.data)
+
+export const ackReturnAlert = (bookingId: string, outcome: string): Promise<unknown> =>
+  axiosInstance.post(`/api/bookings/${encodeURIComponent(bookingId)}/return-alert/ack`, { outcome }, { withCredentials: true }).then((res) => res.data)
+
+export const snoozeReturnAlert = (bookingId: string, minutes = 60): Promise<unknown> =>
+  axiosInstance.post(`/api/bookings/${encodeURIComponent(bookingId)}/return-alert/snooze`, { minutes }, { withCredentials: true }).then((res) => res.data)
+
+export const contactLogReturnAlert = (bookingId: string, channel: string, outcome: string, note?: string): Promise<unknown> =>
+  axiosInstance.post(`/api/bookings/${encodeURIComponent(bookingId)}/return-alert/contact-log`, { channel, outcome, note }, { withCredentials: true }).then((res) => res.data)
+
+export const contactLogBooking = (bookingId: string, channel: string, outcome: string, context = 'confirm-queue'): Promise<unknown> =>
+  axiosInstance.post(`/api/bookings/${encodeURIComponent(bookingId)}/contact-log`, { channel, outcome, context }, { withCredentials: true }).then((res) => res.data)

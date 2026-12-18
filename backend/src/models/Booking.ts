@@ -226,6 +226,26 @@ const bookingSchema = new Schema<env.Booking>(
       type: String,
       maxlength: 1000,
     },
+    // P0 2026-12-18 — the amend-request decision is stored (deny used
+    // to discard its reason) and the client is notified.
+    amendDecision: {
+      decision: { type: String, enum: ['approve', 'deny'] },
+      reason: { type: String, maxlength: 1000 },
+      at: { type: Date },
+      by: { type: Schema.Types.ObjectId, ref: 'User' },
+      requestedFrom: { type: Date },
+      requestedTo: { type: Date },
+    },
+    // P0 2026-12-18 — agency-shared contact/call log (confirm queue,
+    // return alerts): who contacted the client, how, outcome.
+    contactLog: [{
+      at: { type: Date },
+      by: { type: Schema.Types.ObjectId, ref: 'User' },
+      channel: { type: String, maxlength: 40 },
+      outcome: { type: String, maxlength: 200 },
+      note: { type: String, maxlength: 1000 },
+      context: { type: String, maxlength: 60 },
+    }],
     // F4 / W1 #7 — server-stamped no-show record (mark-no-show).
     // R10-C14 — the forfeiture IS recorded: the cancellationRecord
     // carries forfeitedAmount (deposit paid kept, capped by the
