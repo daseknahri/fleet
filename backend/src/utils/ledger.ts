@@ -229,26 +229,19 @@ export const purposeCap = async (
   // approved charges AND held == posted deposit, so kept never exceeds
   // either leg. A charge the customer pays in cash stays a Rent-purpose
   // payment; Charge remains deposit-only.
-  if (purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
+  if (purpose === bookcarsTypes.RentalPaymentPurpose.Charge
+    || purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash) {
     if (!booking._id) {
       return 0
     }
-    // R8-35 — the cap is per booking currency, like the receivable
-    // (contractReceivable.ts): approved charges in another currency
-    // must not inflate this booking's cap with mixed-currency units.
+    // P0 2026-12-18 — Charge (deposit-kept reclassification) and
+    // ChargeCash (new money) share ONE allowance: approved charges
+    // minus any rent overpayment already covering them. Each purpose's
+    // cap excludes the other purpose's recorded total, so damage paid
+    // in cash can never also be kept from the deposit (double-collect)
+    // and damage with no deposit held is payable as ChargeCash.
     const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
     const agg = ContractCharge.aggregate([
-      // R16 P1-1 — the cap is ALL approved charges (settled or not),
-      // bounded by the deposit net. Wave D B23 counted only unsettled
-      // charges, but `recorded` (getRecordedPurposeTotal) counts every
-      // posted Charge credit — including credits for charges already
-      // stamped settled — so settling a second charge computed
-      // remaining = unsettled - already-recorded = 0 and threw
-      // OVERPAYMENT, bricking multi-charge deposit settlement. With
-      // the full approved total as cap, recorded credits consume
-      // exactly their own allocation: a settled charge mints no NEW
-      // allowance (remaining is 0 once recorded reaches the cap),
-      // while the still-unsettled remainder stays postable.
       { $match: { booking: new mongoose.Types.ObjectId(booking._id), status: bookcarsTypes.ApprovalDecision.Approved, currency } },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ])
@@ -257,8 +250,22 @@ export const purposeCap = async (
     }
     const rows = await agg
     const approvedTotal = Number(rows[0]?.total || 0)
-    const depositNet = await getRecordedPurposeTotal(new mongoose.Types.ObjectId(booking._id), bookcarsTypes.RentalPaymentPurpose.Deposit, dbSession)
-    return Math.max(0, Math.min(approvedTotal, depositNet))
+    const bookingObjectId = new mongoose.Types.ObjectId(booking._id)
+    const [depositNet, rentNet, chargeNet, chargeCashNet] = await Promise.all([
+      getRecordedPurposeTotal(bookingObjectId, bookcarsTypes.RentalPaymentPurpose.Deposit, dbSession),
+      getRecordedPurposeTotal(bookingObjectId, bookcarsTypes.RentalPaymentPurpose.Rent, dbSession),
+      getRecordedPurposeTotal(bookingObjectId, bookcarsTypes.RentalPaymentPurpose.Charge, dbSession),
+      getRecordedPurposeTotal(bookingObjectId, bookcarsTypes.RentalPaymentPurpose.ChargeCash, dbSession),
+    ])
+    const rentBase = hasFinancialSnapshot ? snapshotRentalTotal : Number(booking.price || 0)
+    const vatRate = await getSupplierVatRatePercent(booking.supplier)
+    const rentTtc = rentBase + vatAmountMinor(rentBase, currency, vatRate) / (10 ** currencyExponent(currency))
+    const rentOverpayOffset = Math.max(0, rentNet - rentTtc)
+    const allowance = Math.max(0, approvedTotal - rentOverpayOffset)
+    if (purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash) {
+      return Math.max(0, allowance - chargeNet)
+    }
+    return Math.max(0, Math.min(depositNet, allowance - chargeCashNet))
   }
   // Wave 2 remainder — 2.7 (Q11 = HT): the rent allowance is the HT
   // rental total PLUS the supplier's VAT when VAT is on — otherwise a
@@ -855,7 +862,7 @@ existingQuery.session(session)
     if (amount <= 0 || toMinorUnits(amount, currency) > toMinorUnits(recorded, currency)) {
       throw new LedgerError('OVERPAYMENT', purpose === bookcarsTypes.RentalPaymentPurpose.Deposit
         ? 'Debit exceeds the recorded refundable deposit total'
-        : purpose === bookcarsTypes.RentalPaymentPurpose.Charge
+        : purpose === bookcarsTypes.RentalPaymentPurpose.Charge || purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash
           ? 'Debit exceeds the recorded charge total'
           : 'Debit exceeds the recorded rental total')
     }
@@ -864,8 +871,8 @@ existingQuery.session(session)
       ? (purposeTotal <= 0
         ? 'No refundable deposit is recorded for this booking (no snapshot and no car deposit)'
         : 'Payment exceeds the refundable deposit allowance')
-      : purpose === bookcarsTypes.RentalPaymentPurpose.Charge
-        ? 'Payment exceeds the approved charge total'
+      : purpose === bookcarsTypes.RentalPaymentPurpose.Charge || purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash
+        ? 'Payment exceeds the approved charge total still payable (cash-paid or rent-overpaid charges cannot be collected again)'
         : 'Payment exceeds the remaining rental balance')
   }
 
@@ -1048,15 +1055,15 @@ export const confirmRentalPayment = async (input: {
       if (toMinorUnits(normalizeLedgerAmount(effectiveAmount, currency), currency) > toMinorUnits(recorded, currency)) {
         throw new LedgerError('OVERPAYMENT', purpose === bookcarsTypes.RentalPaymentPurpose.Deposit
           ? 'Confirming this debit would exceed the recorded refundable deposit total'
-          : purpose === bookcarsTypes.RentalPaymentPurpose.Charge
+          : purpose === bookcarsTypes.RentalPaymentPurpose.Charge || purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash
             ? 'Confirming this debit would exceed the recorded charge total'
             : 'Confirming this debit would exceed the recorded rental total')
       }
     } else if (toMinorUnits(normalizeLedgerAmount(effectiveAmount, currency), currency) > toMinorUnits(remaining, currency)) {
       throw new LedgerError('OVERPAYMENT', purpose === bookcarsTypes.RentalPaymentPurpose.Deposit && purposeTotal <= 0
         ? 'No refundable deposit is recorded for this booking (no snapshot and no car deposit)'
-        : purpose === bookcarsTypes.RentalPaymentPurpose.Charge
-          ? 'Confirming this entry would exceed the approved charge total'
+        : purpose === bookcarsTypes.RentalPaymentPurpose.Charge || purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash
+          ? 'Confirming this entry would exceed the approved charge total still payable'
           : 'Confirming this entry would exceed the remaining balance')
     }
     // WhatsApp flow hardening: claim the Pending -> Posted flip

@@ -463,7 +463,25 @@ export const create = async (req: Request, res: Response) => {
       expireAt: undefined,
       isDeposit: false,
       isPayedInFull: false,
-      financialSnapshot: undefined,
+      // P0 2026-12-18 — staff bookings carry a financial snapshot at
+      // creation (rental total + clamped quoted deposit + one-way fee),
+      // so editing the car later never rewrites what this contract
+      // owes and a date-only amend can never zero the deposit.
+      financialSnapshot: {
+        version: 1,
+        baseCurrency: env.BASE_CURRENCY,
+        paymentCurrency: env.BASE_CURRENCY,
+        mode: bookcarsTypes.CheckoutPaymentMode.PayLater,
+        rentalTotal: staffPrice,
+        oneWayFee: createOneWayFee,
+        depositAmount: clampDeposit(Number((Number(vehicle.deposit || 0) * (1 + (supplierForPricing?.priceChangeRate || 0) / 100)).toFixed(2))),
+        amountDueNow: 0,
+        amountDueNowInPaymentCurrency: 0,
+        quotedAt: new Date(),
+        fxRate: 1,
+        fxSource: 'identity',
+        fxAt: new Date(),
+      },
       agent: agentSnapshot,
       // GA-PAR-10: never trust a client-shaped exception record — the
       // record is stamped below only when a conflict was actually
@@ -592,6 +610,41 @@ export const notify = async (driver: env.User, bookingId: string, user: env.User
     }
 
     await mailHelper.sendMail(mailOptions)
+  }
+}
+
+/**
+ * P0 2026-12-18 — notify the CLIENT about their booking (in-app +
+ * email, best-effort). Amend success / deny use this; staff notify()
+ * above only reaches supplier/admin.
+ */
+export const notifyClientBooking = async (booking: { _id: unknown, driver?: unknown, reference?: string }, message: string): Promise<void> => {
+  try {
+    const driverId = typeof booking.driver === 'object' && booking.driver !== null
+      ? String((booking.driver as { _id?: unknown })._id || '')
+      : String(booking.driver || '')
+    if (!mongoose.isValidObjectId(driverId)) return
+    const driver = await User.findById(driverId).select('_id fullName email language enableEmailNotifications')
+    if (!driver) return
+    const notification = new Notification({ user: driver._id, message, booking: booking._id })
+    await notification.save()
+    const counter = await NotificationCounter.findOne({ user: driver._id })
+    if (counter && typeof counter.count !== 'undefined') {
+      counter.count += 1
+      await counter.save()
+    } else {
+      await new NotificationCounter({ user: driver._id, count: 1 }).save()
+    }
+    if (driver.enableEmailNotifications !== false && driver.email) {
+      await mailHelper.sendMail({
+        from: env.SMTP_FROM,
+        to: driver.email,
+        subject: message,
+        html: `<p>Hello ${driver.fullName},<br><br>${message}<br><br>Regards<br></p>`,
+      })
+    }
+  } catch (err) {
+    logger.error('[booking.notifyClientBooking] client notification failed', err)
   }
 }
 
@@ -1689,7 +1742,7 @@ const settlePayBalanceIntent = async (
   const rentLeg = Math.min(receivable.outstandingBalance, rentRemaining)
   const chargeLeg = Number((receivable.outstandingBalance - rentLeg).toFixed(2))
   if (chargeLeg > 0) {
-    const chargeRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge)).remaining
+    const chargeRemaining = (await getPurposeRemaining(booking._id, bookcarsTypes.RentalPaymentPurpose.ChargeCash)).remaining
     if (chargeLeg > chargeRemaining) {
       const unpostable = await refundSucceeded()
       if (unpostable === 'refunded') {
@@ -1737,9 +1790,9 @@ const settlePayBalanceIntent = async (
         provider: 'stripe',
         providerReference: paymentIntent.id,
         actorId: booking.driver?.toString(),
-        note: 'Online balance payment (approved charge)',
+        note: 'Online balance payment (approved charge, new money)',
         idempotencyKey: `stripe-pay-balance-${paymentIntent.id}-charge`,
-        purpose: bookcarsTypes.RentalPaymentPurpose.Charge,
+        purpose: bookcarsTypes.RentalPaymentPurpose.ChargeCash,
         settledAmount: settledChargeAmount,
         settledCurrency: paymentCurrency,
         fxRate,
@@ -5288,7 +5341,7 @@ const selectFullReversalLegs = (posted: env.RentalPayment[], rentPaid: number, k
   for (const payment of posted) {
     const purpose = payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
     const amount = Number(payment.amount || 0)
-    if (purpose === bookcarsTypes.RentalPaymentPurpose.Charge || purpose === bookcarsTypes.RentalPaymentPurpose.Deposit) {
+    if (purpose === bookcarsTypes.RentalPaymentPurpose.Charge || purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash || purpose === bookcarsTypes.RentalPaymentPurpose.Deposit) {
       legs.push({ payment, amount })
       continue
     }
@@ -5366,7 +5419,7 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
     const method = payment.method as bookcarsTypes.RentalPaymentMethod
     byMethod.set(method, (byMethod.get(method) || 0) + amount)
   }
-  const totalRefund = round2(rentPaid + depositPaid - keptPerD2)
+  const totalRefund = round2(rentPaid + depositPaid + receivable.chargeCash - keptPerD2)
   const latestApproval = await findLatestApproval(booking.supplier, 'booking-cancel', booking._id.toString())
   const approvalStatus: bookcarsTypes.RefundPlan['approvalStatus'] = !latestApproval
     ? 'none'
@@ -5750,7 +5803,7 @@ const executeStaffCancelLocked = async (
     if (leg.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit) {
       refundedDeposit += legAmount
       priorDepositPaid += legAmount
-    } else if (leg.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
+    } else if (leg.purpose === bookcarsTypes.RentalPaymentPurpose.Charge || leg.purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash) {
       refundedCharge += legAmount
     } else {
       refundedRent += legAmount
@@ -5802,7 +5855,8 @@ const executeStaffCancelLocked = async (
         }
         if ((payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Deposit) {
           refundedDeposit += reversalAmount
-        } else if ((payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Charge) {
+        } else if ((payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Charge
+          || (payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.ChargeCash) {
           // R7-25 — charge credits are in neither rentPaid nor
           // depositPaid: their own bucket, or the pending-refunds
           // math overstates refunded rent.
@@ -6690,6 +6744,16 @@ export const decideAmendRequest = async (req: Request, res: Response) => {
       return
     }
     if (decision === 'deny') {
+      // P0 2026-12-18 — store the deny reason + requested dates and
+      // notify the client (was: discarded, nobody notified).
+      booking.amendDecision = {
+        decision: 'deny',
+        reason: reason.trim(),
+        at: new Date(),
+        by: req.user?._id && mongoose.isValidObjectId(req.user._id) ? new mongoose.Types.ObjectId(req.user._id) : undefined,
+        requestedFrom: booking.amendRequestFrom,
+        requestedTo: booking.amendRequestTo,
+      }
       booking.amendRequest = false
       booking.amendRequestAt = undefined
       booking.amendRequestBy = undefined
@@ -6699,6 +6763,7 @@ export const decideAmendRequest = async (req: Request, res: Response) => {
       booking.amendRequestDropOffLocation = undefined
       booking.amendRequestReason = undefined
       await booking.save()
+      await notifyClientBooking(booking, `Your amendment request for booking ${booking.reference || booking._id.toString()} was declined: ${reason.trim()} Your booking dates are unchanged.`)
       res.json(booking)
       return
     }
@@ -6734,13 +6799,21 @@ export const decideAmendRequest = async (req: Request, res: Response) => {
     } as unknown as Response
     await bookingAmendmentController.amend(amendReq, amendRes)
     if (!amendSent || amendStatus >= 400) {
-      res.status(amendStatus >= 400 ? amendStatus : 400).send(typeof amendMessage === 'string' && amendMessage ? amendMessage : 'AMEND_FAILED: The requested amendment could not be applied; the request stays pending.')
+      res.status(amendStatus >= 400 ? amendStatus : 400).send(amendMessage && (typeof amendMessage === 'object' || (typeof amendMessage === 'string' && amendMessage)) ? amendMessage as never : 'AMEND_FAILED: The requested amendment could not be applied; the request stays pending.')
       return
     }
     // Success: clear the request flags on a fresh read (the
     // amend handler saved its own copy of the booking).
     const updated = await Booking.findById(id)
     if (updated) {
+      updated.amendDecision = {
+        decision: 'approve',
+        reason: reason.trim(),
+        at: new Date(),
+        by: req.user?._id && mongoose.isValidObjectId(req.user._id) ? new mongoose.Types.ObjectId(req.user._id) : undefined,
+        requestedFrom: booking.amendRequestFrom,
+        requestedTo: booking.amendRequestTo,
+      }
       updated.amendRequest = false
       updated.amendRequestAt = undefined
       updated.amendRequestBy = undefined

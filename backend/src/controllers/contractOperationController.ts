@@ -1638,8 +1638,16 @@ const postDepositSettlement = async (
   }
   const unsettledCharges = await unsettledChargesQuery
   const approvedTotal = unsettledCharges.reduce((sum, charge) => sum + Number(charge.amount || 0), 0)
-  if (toMinor(keptAmount) !== toMinor(approvedTotal)) {
-    throw new Error(`DEPOSIT_SETTLEMENT_KEPT_MISMATCH: The settlement kept amount (${keptAmount} ${currency}) does not match the approved unsettled charges (${approvedTotal} ${currency}). Decide or settle the charges first.`)
+  // P0 2026-12-18 — net before keeping deposit: charges already paid
+  // with new money (ChargeCash) or covered by a rent overpayment are
+  // NOT kept again from the deposit. kept = approved unsettled
+  // - chargeCash - rent overpay offset (existing Charge credits are
+  // allocated below and count toward kept).
+  const receivableForNetting = await getContractReceivable(booking)
+  const rentOverpayOffset = Math.max(0, receivableForNetting.postedPayments - receivableForNetting.rentalTotalInclVat)
+  const expectedKept = Math.max(0, approvedTotal - receivableForNetting.chargeCash - rentOverpayOffset)
+  if (toMinor(keptAmount) !== toMinor(expectedKept)) {
+    throw new Error(`DEPOSIT_SETTLEMENT_KEPT_MISMATCH: The settlement kept amount (${keptAmount} ${currency}) does not match the approved unsettled charges still to keep from the deposit (${expectedKept} ${currency} = approved ${approvedTotal} - charge cash paid ${receivableForNetting.chargeCash} - rent overpayment offset ${rentOverpayOffset}). Decide or settle the charges first.`)
   }
   // Wave D B23 — staff may already have settled part/all of these
   // charges with manual Charge credits (the payment-dialog path).
@@ -1648,8 +1656,8 @@ const postDepositSettlement = async (
   // net is allocated oldest-first below; only the uncovered
   // remainder posts. Excess credits are a books error, named.
   const existingChargeNet = await getRecordedPurposeTotal(booking._id, bookcarsTypes.RentalPaymentPurpose.Charge, session)
-  if (toMinor(existingChargeNet) > toMinor(approvedTotal) && unsettledCharges.length > 0) {
-    throw new Error(`DEPOSIT_SETTLEMENT_CHARGE_CREDIT_EXCESS: Posted charge credits (${existingChargeNet} ${currency}) exceed the approved unsettled charges (${approvedTotal} ${currency}). Reverse the excess charge credit first.`)
+  if (toMinor(existingChargeNet) > toMinor(expectedKept) && unsettledCharges.length > 0) {
+    throw new Error(`DEPOSIT_SETTLEMENT_CHARGE_CREDIT_EXCESS: Posted charge credits (${existingChargeNet} ${currency}) exceed the amount still to keep from the deposit (${expectedKept} ${currency}). Reverse the excess charge credit first.`)
   }
   let existingChargeRemainingMinor = Math.max(0, toMinor(existingChargeNet))
 
@@ -1771,11 +1779,16 @@ const postDepositSettlement = async (
   // Charge credits never create a session movement (the ledger link
   // functions return early for purpose Charge).
   const keptMethod = depositCredits[0]?.method || bookcarsTypes.RentalPaymentMethod.Cash
+  // New Charge credits to post = kept - already-kept; the rest of each
+  // charge is covered by chargeCash / rent overpay (netted above).
+  let keptToPostMinor = Math.max(0, toMinor(keptAmount) - Math.max(0, toMinor(existingChargeNet)))
   for (const charge of unsettledCharges) {
     const chargeMinor = toMinor(Number(charge.amount || 0))
     const coveredMinor = Math.min(chargeMinor, existingChargeRemainingMinor)
     existingChargeRemainingMinor -= coveredMinor
-    if (coveredMinor >= chargeMinor) {
+    const postMinor = Math.min(Math.max(0, chargeMinor - coveredMinor), keptToPostMinor)
+    keptToPostMinor -= postMinor
+    if (postMinor <= 0) {
       // Already settled by a manual Charge credit: stamp only.
       charge.settledAt = now
       if (session) {
@@ -1789,7 +1802,7 @@ const postDepositSettlement = async (
       bookingId: booking._id,
       supplierId: booking.supplier,
       date: now,
-      amount: (chargeMinor - coveredMinor) / (10 ** exponent),
+      amount: postMinor / (10 ** exponent),
       currency,
       method: keptMethod,
       purpose: bookcarsTypes.RentalPaymentPurpose.Charge,

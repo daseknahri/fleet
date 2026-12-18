@@ -741,6 +741,8 @@ export interface Booking {
   amendRequestPickupLocation?: string
   amendRequestDropOffLocation?: string
   amendRequestReason?: string
+  amendDecision?: { decision: 'approve' | 'deny', reason: string, at: Date, by?: string, requestedFrom?: Date, requestedTo?: Date }
+  contactLog?: Array<{ at: Date, by?: string, channel: string, outcome: string, note?: string, context?: string }>
   /** F4 / W1 #7 — server-stamped no-show record (mark-no-show). */
   noShowAt?: Date
   /** F4 / W1 #7 — who marked the booking as a no-show. */
@@ -2934,6 +2936,10 @@ export enum RentalPaymentPurpose {
   // Wave 2.4 — a kept deposit settles an approved charge: the credit
   // reclassifies money already held, it is not a new collection.
   Charge = 'charge',
+  // P0 2026-12-18 — NEW money paid toward an approved charge
+  // (cash/card/bank at the counter or online pay-balance). Drawer-
+  // linked like rent; never also kept from the deposit at settlement.
+  ChargeCash = 'chargeCash',
 }
 
 export enum RentalPaymentSource {
@@ -3257,6 +3263,7 @@ export interface NotificationCounter {
 export type NotificationTemplateKey =
   | 'auto.pickup'
   | 'auto.return'
+  | 'auto.returnLate'
   | 'auto.overdue'
   | 'auto.expiry'
   | 'auto.confirmedUnpaid'

@@ -14,6 +14,7 @@ import { strings as cancelStrings } from '@/lang/cancel-requests'
 import { strings as amendStrings } from '@/lang/amend-requests'
 import * as helper from '@/utils/helper'
 import BookingList from '@/components/BookingList'
+import ReturnAlertsPopup from '@/components/ReturnAlertsPopup'
 import HelpIcon from '@/components/HelpIcon'
 import SupplierFilter from '@/components/SupplierFilter'
 import StatusFilter from '@/components/StatusFilter'
@@ -144,6 +145,7 @@ const Bookings = () => {
 
   return (
     <Layout onLoad={onLoad} strict>
+      {canManageBookings && <ReturnAlertsPopup />}
       {user && (
         <div className="bookings">
           <div className="bookings-head">

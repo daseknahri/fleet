@@ -30,10 +30,17 @@ const templates: Record<bookcarsTypes.NotificationTemplateKey, Record<TemplateLo
     es: (v) => ({ subject: `Recogida ${v.whenEs}: ${v.car} — ${v.driver}`, body: `Recogida ${v.whenEs} (${v.date}): ${v.car} para ${v.driver}.` }),
   },
   'auto.return': {
-    en: (v) => ({ subject: `Return ${v.when}: ${v.car} — ${v.driver}`, body: `Return ${v.when} (${v.date}): ${v.car} from ${v.driver}.` }),
-    fr: (v) => ({ subject: `Retour ${v.whenFr}: ${v.car} — ${v.driver}`, body: `Retour ${v.whenFr} (${v.date}) : ${v.car} de ${v.driver}.` }),
-    ar: (v) => ({ subject: `إرجاع ${v.whenAr}: ${v.car} — ${v.driver}`, body: `إرجاع ${v.whenAr} (${v.date}): ${v.car} من ${v.driver}.` }),
-    es: (v) => ({ subject: `Devolución ${v.whenEs}: ${v.car} — ${v.driver}`, body: `Devolución ${v.whenEs} (${v.date}): ${v.car} de ${v.driver}.` }),
+    // P0 2026-12-18 — return time, client phone and balance ride along.
+    en: (v) => ({ subject: `Return ${v.when} ${v.time}: ${v.car} — ${v.driver}`, body: `Return ${v.when} (${v.date} ${v.time}): ${v.car} from ${v.driver}${v.phone ? ` (${v.phone})` : ''}. Balance to collect: ${v.amount} ${v.currency} (outstanding + deposit due).` }),
+    fr: (v) => ({ subject: `Retour ${v.whenFr} ${v.time}: ${v.car} — ${v.driver}`, body: `Retour ${v.whenFr} (${v.date} ${v.time}) : ${v.car} de ${v.driver}${v.phone ? ` (${v.phone})` : ''}. Solde à encaisser : ${v.amount} ${v.currency} (impayé + caution due).` }),
+    ar: (v) => ({ subject: `إرجاع ${v.whenAr} ${v.time}: ${v.car} — ${v.driver}`, body: `إرجاع ${v.whenAr} (${v.date} ${v.time}): ${v.car} من ${v.driver}${v.phone ? ` (${v.phone})` : ''}. المبلغ المستحق: ${v.amount} ${v.currency}.` }),
+    es: (v) => ({ subject: `Devolución ${v.whenEs} ${v.time}: ${v.car} — ${v.driver}`, body: `Devolución ${v.whenEs} (${v.date} ${v.time}): ${v.car} de ${v.driver}${v.phone ? ` (${v.phone})` : ''}. Saldo a cobrar: ${v.amount} ${v.currency}.` }),
+  },
+  'auto.returnLate': {
+    en: (v) => ({ subject: `LATE RETURN: ${v.car} — ${v.driver}`, body: `Car still out: ${v.car} from ${v.driver}${v.phone ? ` (${v.phone})` : ''}, due back ${v.date} ${v.time}. Balance to collect: ${v.amount} ${v.currency}. Call the client or extend/return now.` }),
+    fr: (v) => ({ subject: `RETOUR EN RETARD : ${v.car} — ${v.driver}`, body: `Voiture toujours dehors : ${v.car} de ${v.driver}${v.phone ? ` (${v.phone})` : ''}, retour prévu ${v.date} ${v.time}. Solde à encaisser : ${v.amount} ${v.currency}. Appelez le client ou prolongez/récupérez maintenant.` }),
+    ar: (v) => ({ subject: `إرجاع متأخر: ${v.car} — ${v.driver}`, body: `السيارة لم تُرجع بعد: ${v.car} من ${v.driver}${v.phone ? ` (${v.phone})` : ''}، موعد الإرجاع ${v.date} ${v.time}. المبلغ المستحق: ${v.amount} ${v.currency}.` }),
+    es: (v) => ({ subject: `DEVOLUCIÓN TARDÍA: ${v.car} — ${v.driver}`, body: `Coche aún fuera: ${v.car} de ${v.driver}${v.phone ? ` (${v.phone})` : ''}, devolución prevista ${v.date} ${v.time}. Saldo a cobrar: ${v.amount} ${v.currency}.` }),
   },
   'auto.confirmedUnpaid': {
     // R13-LIFE-08 — `paymentDue` names the payment deadline when

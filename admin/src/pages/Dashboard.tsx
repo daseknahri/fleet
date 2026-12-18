@@ -586,19 +586,33 @@ const Dashboard = () => {
   const now = Date.now()
   const range = useMemo(() => periodRangeFor(period, customFrom, customTo), [period, customFrom, customTo])
 
-  const postedRentByBooking = useMemo(() => {
-    const map = new Map<string, number>()
+  // P0 2026-12-18 BookingMoney on the dashboard: rent + charge credits
+  // (cash-paid and deposit-kept) reduce the balance; deposit held is
+  // tracked separately so remaining = outstanding + depositDue.
+  const postedByPurpose = useMemo(() => {
+    const rent = new Map<string, number>()
+    const charge = new Map<string, number>()
+    const deposit = new Map<string, number>()
     for (const payment of paymentsBlock.data) {
       if (payment.status && payment.status !== bookcarsTypes.RentalPaymentStatus.Posted) continue
       const purpose = payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
-      if (purpose !== bookcarsTypes.RentalPaymentPurpose.Rent) continue
       const bookingId = typeof payment.booking === 'string' ? payment.booking : payment.booking?._id
       if (!bookingId) continue
       const signed = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -Number(payment.amount || 0) : Number(payment.amount || 0)
+      const map = purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? deposit
+        : purpose === bookcarsTypes.RentalPaymentPurpose.Charge || purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash ? charge : rent
       map.set(bookingId, round2((map.get(bookingId) || 0) + signed))
     }
-    return map
+    return { rent, charge, deposit }
   }, [paymentsBlock.data])
+  const postedRentByBooking = postedByPurpose.rent
+  const bookingMoneyRemaining = useCallback((booking: Booking) => {
+    const id = booking._id || ''
+    const outstanding = Math.max(0, rentalTotalOf(booking)
+      - (postedByPurpose.rent.get(id) || 0) - (postedByPurpose.charge.get(id) || 0))
+    const depositDue = Math.max(0, Number(booking.financialSnapshot?.depositAmount || 0) - (postedByPurpose.deposit.get(id) || 0))
+    return { outstanding, depositDue, cashToCollect: round2(outstanding + depositDue) }
+  }, [postedByPurpose])
 
   // F8 / W5 D2 — the overdue list is the F6 endpoint's rows (shared
   // definition, charges included, overdue per the shared due rule).
@@ -624,10 +638,10 @@ const Dashboard = () => {
       const rentalTotal = rentalTotalOf(booking)
       total = round2(total + rentalTotal)
       collected = round2(collected + (postedRentByBooking.get(booking._id || '') || 0))
-      remaining = round2(remaining + Math.max(0, rentalTotal - (postedRentByBooking.get(booking._id || '') || 0)))
+      remaining = round2(remaining + bookingMoneyRemaining(booking).cashToCollect)
     }
     return { total, collected, remaining }
-  }, [periodBookings, postedRentByBooking])
+  }, [periodBookings, postedRentByBooking, bookingMoneyRemaining])
 
   // F8 / W5 D2 — the summary aggregate serves Admin AND agency users;
   // only roles without ReadPayments (CounterAgent, Mechanic) keep the
@@ -757,11 +771,11 @@ const Dashboard = () => {
     const start = startOfDay(new Date()).getTime()
     const horizon = endOfDay(addDays(new Date(), 3)).getTime()
     const overdue = liveBookings
-      .filter((b) => !isCompleted(b) && getBookingDate(b, 'to') < start)
+      .filter((b) => b.lifecycle === bookcarsTypes.ContractLifecycle.Active && getBookingDate(b, 'to') < start)
       .sort((a, b) => getBookingDate(a, 'to') - getBookingDate(b, 'to'))
       .map((booking) => ({ booking, overdue: true }))
     const upcoming = liveBookings
-      .filter((b) => !isCompleted(b) && getBookingDate(b, 'to') >= start && getBookingDate(b, 'to') <= horizon)
+      .filter((b) => b.lifecycle === bookcarsTypes.ContractLifecycle.Active && getBookingDate(b, 'to') >= start && getBookingDate(b, 'to') <= horizon)
       .sort((a, b) => getBookingDate(a, 'to') - getBookingDate(b, 'to'))
       .map((booking) => ({ booking, overdue: false }))
     return [...overdue, ...upcoming]
@@ -777,11 +791,11 @@ const Dashboard = () => {
       .filter((b) => !isCompleted(b) && b.paymentDueBy && new Date(b.paymentDueBy).getTime() <= end)
       .map((booking) => ({
         booking,
-        remaining: Math.max(0, rentalTotalOf(booking) - (postedRentByBooking.get(booking._id || '') || 0)),
+        remaining: bookingMoneyRemaining(booking).cashToCollect,
       }))
       .filter((row) => row.remaining > 0.005)
       .sort((a, b) => new Date(a.booking.paymentDueBy as Date).getTime() - new Date(b.booking.paymentDueBy as Date).getTime())
-  }, [liveBookings, postedRentByBooking])
+  }, [liveBookings, bookingMoneyRemaining])
 
   const latestBookings = useMemo(() => {
     const createdMs = (b: Booking) => {
@@ -910,7 +924,7 @@ const Dashboard = () => {
     const confirmed = booking.lifecycle !== bookcarsTypes.ContractLifecycle.Draft
       && booking.status !== bookcarsTypes.BookingStatus.Pending
       && booking.status !== bookcarsTypes.BookingStatus.Reserved
-    const remaining = Math.max(0, rentalTotalOf(booking) - (postedRentByBooking.get(booking._id || '') || 0))
+    const remaining = bookingMoneyRemaining(booking).cashToCollect
     const paid = remaining <= 0.005 || booking.status === bookcarsTypes.BookingStatus.PaidInFull
     return `${confirmed ? strings.CONFIRMED : strings.UNCONFIRMED} · ${paid ? strings.PAID : strings.UNPAID_AMOUNT.replace('{amount}', formatAmount(remaining))}`
   }
@@ -1233,6 +1247,11 @@ const Dashboard = () => {
       <CardContent>
         <div className="agency-dashboard__panel-heading">
           <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.RETURNS_TITLE} (${bookingsBlock.status === 'ready' ? returnsList.length : '…'})`}</Typography>
+          {bookingsBlock.status === 'ready' && (
+            <Typography className="agency-dashboard__metric-detail">
+              {`Late ${returnsList.filter((r) => r.overdue).length} · Today ${returnsList.filter((r) => !r.overdue && getBookingDate(r.booking, 'to') < endOfDay(new Date()).getTime()).length} · Tomorrow+ ${returnsList.filter((r) => !r.overdue && getBookingDate(r.booking, 'to') >= endOfDay(new Date()).getTime()).length}`}
+            </Typography>
+          )}
           <span>{partialChip(bookingsBlock.partial)}{returnsList.length > 10 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}{renderCustomControls('lists', 'returns')}</span>
         </div>
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (

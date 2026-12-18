@@ -23,6 +23,13 @@ export interface ContractReceivable {
   // charges). They reduce the outstanding balance exactly like rent
   // payments do: a charge paid from the deposit is no longer owed.
   chargeCredits: number
+  // P0 2026-12-18 BookingMoney split: chargeCash = new money toward
+  // charges, depositKept = deposit reclassification (purpose Charge).
+  chargeCash: number
+  depositKept: number
+  depositDue: number
+  contractDue: number
+  cashToCollect: number
   // Wave 2 remainder — 2.7 (Q11 = HT). The VAT on the rent, as a
   // percent and as a major-unit amount, and the VAT-inclusive rent.
   // All three are 0 / equal to rentalTotal when the supplier has VAT
@@ -193,9 +200,13 @@ export const getContractReceivable = async (
 
   // Wave 2.4 — posted Charge credits (kept deposit settling approved
   // charges). Signed by direction, like the other purposes.
-  const chargeCredits = Number(
+  const depositKept = Number(
     rows.find((row) => row._id === bookcarsTypes.RentalPaymentPurpose.Charge)?.total || 0,
   )
+  const chargeCash = Number(
+    rows.find((row) => row._id === bookcarsTypes.RentalPaymentPurpose.ChargeCash)?.total || 0,
+  )
+  const chargeCredits = depositKept + chargeCash
 
   const approvedChargeRows = await ContractCharge.aggregate<{ total: number }>([
     { $match: { booking: new mongoose.Types.ObjectId(booking._id), status: bookcarsTypes.ApprovalDecision.Approved, currency } },
@@ -243,6 +254,11 @@ export const getContractReceivable = async (
     postedPayments: Number(postedPayments.toFixed(exponent)),
     depositPayments: Number(depositPayments.toFixed(exponent)),
     chargeCredits: Number(chargeCredits.toFixed(exponent)),
+    chargeCash: Number(chargeCash.toFixed(exponent)),
+    depositKept: Number(depositKept.toFixed(exponent)),
+    depositDue: Number(Math.max(0, refundableDeposit - depositPayments).toFixed(exponent)),
+    contractDue: Number((rentalTotalInclVat + approvedCharges).toFixed(exponent)),
+    cashToCollect: Number((outstandingBalance + Math.max(0, refundableDeposit - depositPayments)).toFixed(exponent)),
     vatRate,
     vatAmount: Number(vatAmount.toFixed(exponent)),
     rentalTotalInclVat,
@@ -393,8 +409,9 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
       depositByBooking.set(key, Number(row.total || 0))
     } else if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Rent) {
       rentByBooking.set(key, Number(row.total || 0))
-    } else if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
-      chargeByBooking.set(key, Number(row.total || 0))
+    } else if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Charge
+      || row._id.purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash) {
+      chargeByBooking.set(key, Number(chargeByBooking.get(key) || 0) + Number(row.total || 0))
     }
   }
   const chargesByBooking = new Map<string, { currency: string, total: number }[]>()
@@ -627,7 +644,9 @@ export const getContractReceivables = async (
     const totals = totalsByBooking.get(key) || {}
     const postedPayments = Number(totals[bookcarsTypes.RentalPaymentPurpose.Rent] || 0)
     const depositPayments = Number(totals[bookcarsTypes.RentalPaymentPurpose.Deposit] || 0)
-    const chargeCredits = Number(totals[bookcarsTypes.RentalPaymentPurpose.Charge] || 0)
+    const depositKept = Number(totals[bookcarsTypes.RentalPaymentPurpose.Charge] || 0)
+    const chargeCash = Number(totals[bookcarsTypes.RentalPaymentPurpose.ChargeCash] || 0)
+    const chargeCredits = depositKept + chargeCash
     const approvedCharges = Number(
       (chargesByBooking.get(key) || [])
         .filter((row) => row.currency === currency)
@@ -654,6 +673,11 @@ export const getContractReceivables = async (
       postedPayments: Number(postedPayments.toFixed(exponent)),
       depositPayments: Number(depositPayments.toFixed(exponent)),
       chargeCredits: Number(chargeCredits.toFixed(exponent)),
+      chargeCash: Number(chargeCash.toFixed(exponent)),
+      depositKept: Number(depositKept.toFixed(exponent)),
+      depositDue: Number(Math.max(0, refundableDeposit - depositPayments).toFixed(exponent)),
+      contractDue: Number((rentalTotal + vatAmount + approvedCharges).toFixed(exponent)),
+      cashToCollect: Number((outstandingBalance + Math.max(0, refundableDeposit - depositPayments)).toFixed(exponent)),
       vatRate,
       vatAmount: Number(vatAmount.toFixed(exponent)),
       rentalTotalInclVat: Number((rentalTotal + vatAmount).toFixed(exponent)),

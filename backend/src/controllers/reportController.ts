@@ -552,8 +552,9 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
   for (const row of paymentRows as Array<{ _id: { booking: mongoose.Types.ObjectId, purpose: string }, total: number }>) {
     if (row._id.purpose === types.RentalPaymentPurpose.Rent) {
       rentByBooking.set(row._id.booking.toString(), Number(row.total || 0))
-    } else if (row._id.purpose === types.RentalPaymentPurpose.Charge) {
-      chargeByBooking.set(row._id.booking.toString(), Number(row.total || 0))
+    } else if (row._id.purpose === types.RentalPaymentPurpose.Charge
+      || row._id.purpose === types.RentalPaymentPurpose.ChargeCash) {
+      chargeByBooking.set(row._id.booking.toString(), Number(chargeByBooking.get(row._id.booking.toString()) || 0) + Number(row.total || 0))
     }
   }
   const chargesByBooking = new Map<string, Array<{ currency: string, total: number }>>()

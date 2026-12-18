@@ -58,6 +58,12 @@ const routes = {
   // WhatsApp payment flow: the customer declares a bank transfer sent
   // with proof over WhatsApp (owner token or checkout sessionId).
   declareWhatsAppPayment: '/api/bookings/:id/whatsapp-payment',
+  // P0 2026-12-18 — return alerts (agency-shared ack/snooze/contact log).
+  returnAlerts: '/api/return-alerts',
+  ackReturnAlert: '/api/bookings/:id/return-alert/ack',
+  snoozeReturnAlert: '/api/bookings/:id/return-alert/snooze',
+  contactLogReturnAlert: '/api/bookings/:id/return-alert/contact-log',
+  contactLogBooking: '/api/bookings/:id/contact-log',
 }
 
 export default routes
