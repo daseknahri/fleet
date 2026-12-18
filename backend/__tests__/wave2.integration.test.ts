@@ -944,16 +944,23 @@ describe('W2 2.10 â€” cash discipline on expenses', () => {
     expect(noSession.status).toBe(409)
     expect(String(noSession.text)).toContain('No cash session is open')
     await openSession(fixture.supplierToken, bookcarsTypes.CashAccountType.Cash, 0)
-    const first = await payExpense(fixture.supplierToken, expenseId, {
+    // R18: an idempotency replay must carry the identical payload
+    // (date included, as the admin UI sends a stable picked date);
+    // the same key with a different payload is a 409 mismatch.
+    const paymentPayload = {
       date: new Date().toISOString(), amount: 200, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: 'w2-expense-key-001',
-    })
+    }
+    const first = await payExpense(fixture.supplierToken, expenseId, paymentPayload)
     expect(first.status).toBe(201)
     expect(first.body.payment.cashMovement).toBeTruthy()
-    const replay = await payExpense(fixture.supplierToken, expenseId, {
-      date: new Date().toISOString(), amount: 200, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: 'w2-expense-key-001',
-    })
+    const replay = await payExpense(fixture.supplierToken, expenseId, paymentPayload)
     expect(replay.status).toBe(200)
     expect(replay.body.payment._id).toBe(first.body.payment._id)
+    const mismatch = await payExpense(fixture.supplierToken, expenseId, {
+      ...paymentPayload, date: new Date(Date.now() + 86400000).toISOString(),
+    })
+    expect(mismatch.status).toBe(409)
+    expect(String(mismatch.text)).toContain('EXPENSE_PAYMENT_IDEMPOTENCY_MISMATCH')
     const overAfter = await payExpense(fixture.supplierToken, expenseId, {
       date: new Date().toISOString(), amount: 400, method: bookcarsTypes.RentalPaymentMethod.Cash,
     })
