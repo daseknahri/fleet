@@ -8282,6 +8282,25 @@ export const getBookingTrashWarning = async (req: Request, res: Response) => {
 }
 
 /**
+ * User rulings 18 Dec 2026 — situation-action role gate. Breakdown,
+ * damage recording and the no-show call are Owner/Manager actions
+ * (counter staff confirm reservations only, even though the counter
+ * holds ManageBookings); settling held money also allows the
+ * Accountant. Platform admins bypass, as in the settle handlers.
+ */
+export const situationActionAllowed = (
+  role: bookcarsTypes.AgencyRole | undefined,
+  kind: 'act' | 'settle',
+  isPlatformAdmin = false,
+): boolean => isPlatformAdmin
+  || role === bookcarsTypes.AgencyRole.Owner
+  || role === bookcarsTypes.AgencyRole.Manager
+  || (kind === 'settle' && role === bookcarsTypes.AgencyRole.Accountant)
+
+const situationRole = (req: Request, sessionUser: env.User): bookcarsTypes.AgencyRole | undefined =>
+  req.agency?.role || (sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
+
+/**
  * User rulings 18 Dec 2026 — breakdown + no-show staff workflow.
  *
  * Breakdown: close the first reservation (lifecycle Completed, payment
@@ -8299,6 +8318,10 @@ export const breakdownBooking = async (req: Request, res: Response) => {
     if (!booking) { res.sendStatus(404); return }
     const scope = await authorizeStaffBooking(req, booking, 'close bookings for breakdown')
     if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'act', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
+      res.status(403).send('Only an agency Owner or Manager can close a booking for breakdown')
+      return
+    }
     if (booking.deletedAt) { res.status(409).send(trashedMessage('booking')); return }
     const lifecycle = booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft
     if (![bookcarsTypes.ContractLifecycle.Confirmed, bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview].includes(lifecycle)) {
@@ -8392,9 +8415,7 @@ export const settleBreakdown = async (req: Request, res: Response) => {
     if (!booking) { res.sendStatus(404); return }
     const scope = await authorizeStaffBooking(req, booking, 'settle breakdown money')
     if (!scope.ok) { res.status(scope.status).send(scope.message); return }
-    const role = req.agency?.role || (scope.sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
-    if (scope.sessionUser.type !== bookcarsTypes.UserType.Admin
-      && ![bookcarsTypes.AgencyRole.Owner, bookcarsTypes.AgencyRole.Manager, bookcarsTypes.AgencyRole.Accountant].includes(role as bookcarsTypes.AgencyRole)) {
+    if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'settle', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
       res.status(403).send('Only an agency Owner, Manager or Accountant can settle breakdown money')
       return
     }
@@ -8429,6 +8450,10 @@ export const noShowCall = async (req: Request, res: Response) => {
     if (!booking) { res.sendStatus(404); return }
     const scope = await authorizeStaffBooking(req, booking, 'record no-show calls')
     if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'act', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
+      res.status(403).send('Only an agency Owner or Manager can record no-show calls')
+      return
+    }
     if (booking.deletedAt || booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
       res.status(409).send('This booking is already closed.')
       return
@@ -8520,6 +8545,10 @@ export const recordDamage = async (req: Request, res: Response) => {
     if (!booking) { res.sendStatus(404); return }
     const scope = await authorizeStaffBooking(req, booking, 'record damage')
     if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'act', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
+      res.status(403).send('Only an agency Owner or Manager can record damage')
+      return
+    }
     const cap = Number(booking.insurance?.liabilityCap ?? booking.insurance?.franchiseAmount ?? 7000)
     const excluded = body.excluded === true
     const clientLiability = excluded ? devisAmount : Math.min(devisAmount, cap)
@@ -8549,9 +8578,7 @@ export const settleDamage = async (req: Request, res: Response) => {
     if (!booking) { res.sendStatus(404); return }
     const scope = await authorizeStaffBooking(req, booking, 'settle damage')
     if (!scope.ok) { res.status(scope.status).send(scope.message); return }
-    const role = req.agency?.role || (scope.sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
-    if (scope.sessionUser.type !== bookcarsTypes.UserType.Admin
-      && ![bookcarsTypes.AgencyRole.Owner, bookcarsTypes.AgencyRole.Manager, bookcarsTypes.AgencyRole.Accountant].includes(role as bookcarsTypes.AgencyRole)) {
+    if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'settle', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
       res.status(403).send('Only an agency Owner, Manager or Accountant can settle damage / release the deposit hold')
       return
     }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from '@jest/globals'
 import * as bookcarsTypes from ':bookcars-types'
-import { eligibilityWarnings, insuranceSnapshot } from '../src/controllers/bookingController'
+import { eligibilityWarnings, insuranceSnapshot, situationActionAllowed } from '../src/controllers/bookingController'
 
 // User rulings 18 Dec 2026: channel, deposit cash/wire, breakdown,
 // no-show 2h, insurance franchise, eligibility override.
@@ -45,5 +45,28 @@ describe('channel + deposit enums', () => {
   })
   test('deposit methods are cash/wire only (no cheque/card)', () => {
     expect(Object.values(bookcarsTypes.DepositMethod)).toEqual(['cash', 'wire'])
+  })
+})
+
+describe('situationActionAllowed (owner/manager act, accountant settles, counter confirm-only)', () => {
+  test('breakdown/damage/no-show act: owner+manager only', () => {
+    expect(situationActionAllowed(bookcarsTypes.AgencyRole.Owner, 'act')).toBe(true)
+    expect(situationActionAllowed(bookcarsTypes.AgencyRole.Manager, 'act')).toBe(true)
+    expect(situationActionAllowed(bookcarsTypes.AgencyRole.CounterAgent, 'act')).toBe(false)
+    expect(situationActionAllowed(bookcarsTypes.AgencyRole.Accountant, 'act')).toBe(false)
+    expect(situationActionAllowed(bookcarsTypes.AgencyRole.Mechanic, 'act')).toBe(false)
+    expect(situationActionAllowed(bookcarsTypes.AgencyRole.ReadOnly, 'act')).toBe(false)
+    expect(situationActionAllowed(undefined, 'act')).toBe(false)
+  })
+  test('settle: owner+manager+accountant, never counter', () => {
+    expect(situationActionAllowed(bookcarsTypes.AgencyRole.Owner, 'settle')).toBe(true)
+    expect(situationActionAllowed(bookcarsTypes.AgencyRole.Manager, 'settle')).toBe(true)
+    expect(situationActionAllowed(bookcarsTypes.AgencyRole.Accountant, 'settle')).toBe(true)
+    expect(situationActionAllowed(bookcarsTypes.AgencyRole.CounterAgent, 'settle')).toBe(false)
+    expect(situationActionAllowed(undefined, 'settle')).toBe(false)
+  })
+  test('platform admin bypasses both', () => {
+    expect(situationActionAllowed(undefined, 'act', true)).toBe(true)
+    expect(situationActionAllowed(undefined, 'settle', true)).toBe(true)
   })
 })

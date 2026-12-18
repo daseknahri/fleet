@@ -50,6 +50,8 @@ import NoMatch from './NoMatch'
 import Error from './Error'
 import CarList from '@/components/CarList'
 import ContractOperations from '@/components/ContractOperations'
+import BookingSituationActions from '@/components/BookingSituationActions'
+import { strings as bsStrings } from '@/lang/booking-situations'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 import RecordPaymentDialog from '@/components/RecordPaymentDialog'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
@@ -180,8 +182,13 @@ const UpdateBooking = () => {
   // the edit form is disabled and the mutation buttons hidden).
   const canManageBookings = !!agencyPermissions?.can(AgencyPermission.ManageBookings)
   const canRecordInspections = !!agencyPermissions?.can(AgencyPermission.RecordInspections)
-  const accessDenied = !!agencyPermissions?.loaded && !canManageBookings && !canRecordInspections
-  const readOnlyInspection = !!agencyPermissions?.loaded && !canManageBookings && canRecordInspections
+  // User rulings 18 Dec 2026 — the Accountant settles held breakdown /
+  // damage money, so admit them to the booking detail read-only (like
+  // the Mechanic inspection mode); the situation-actions section below
+  // stays live for settles, everything else is disabled/hidden.
+  const isAccountant = agencyPermissions?.role === bookcarsTypes.AgencyRole.Accountant
+  const accessDenied = !!agencyPermissions?.loaded && !canManageBookings && !canRecordInspections && !isAccountant
+  const readOnlyInspection = !!agencyPermissions?.loaded && !canManageBookings && (canRecordInspections || isAccountant)
 
   const [user, setUser] = useState<bookcarsTypes.User>()
   const [loading, setLoading] = useState(false)
@@ -887,7 +894,7 @@ const UpdateBooking = () => {
                 {feedbackStrings.RECORD_PAYMENT}
               </Button>
             )}
-            {nextAction && (
+            {nextAction && !isAccountant && (
               <>
                 <span className="booking-state-strip__next">{strings.NEXT_ACTION}</span>
                 {nextAction === 'confirm' ? (
@@ -909,7 +916,7 @@ const UpdateBooking = () => {
           </div>
           {actionSuccess && <Alert severity="success" sx={{ mt: 1 }} onClose={() => setActionSuccess('')}>{actionSuccess}</Alert>}
           {readOnlyInspection && (
-            <Alert severity="info" sx={{ mt: 1 }}>{strings.READ_ONLY_NOTICE}</Alert>
+            <Alert severity="info" sx={{ mt: 1 }}>{isAccountant ? bsStrings.ACCOUNTANT_READ_ONLY : strings.READ_ONLY_NOTICE}</Alert>
           )}
           <p style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 0' }}>{strings.AFTER_SUBMIT_HELP}</p>
           {booking.overlapException && (
@@ -1588,6 +1595,13 @@ const UpdateBooking = () => {
               </div>
             </div>
           )}
+          <BookingSituationActions
+            booking={booking}
+            role={agencyPermissions?.role ?? null}
+            language={language}
+            onChanged={() => onLoad(user)}
+          />
+          {!isAccountant && (
           <div className="col-1">
             <ContractOperations bookingId={booking._id!} supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id} lifecycle={booking.lifecycle} depositAmount={moneyRow?.depositHeld} amendmentHistory={booking.amendmentHistory} earlyReturn={booking.earlyReturn} whatsApp={{
               // GA-PAR-23: contract send — driver phone arrives via getBooking
@@ -1602,6 +1616,7 @@ const UpdateBooking = () => {
             }} onCompleted={() => setBooking({ ...booking, lifecycle: bookcarsTypes.ContractLifecycle.Completed })}
             onLifecycleChange={(l) => setBooking((b) => (b ? { ...b, lifecycle: l } : b))} />
           </div>
+          )}
           <div className="col-2">
             {
               // NEW-25 — price is undefined until the booking loads (Booking.price is optional);
