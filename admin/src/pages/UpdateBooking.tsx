@@ -889,9 +889,14 @@ const UpdateBooking = () => {
               <>
                 <span className="booking-state-strip__next">{strings.NEXT_ACTION}</span>
                 {nextAction === 'confirm' ? (
-                  <Button variant="contained" className="btn-primary" size="small" onClick={handleConfirmReservation} disabled={confirmBusy || readOnlyInspection || !canConfirmReservation || ![bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved].includes(booking.status)}>
-                    {strings.CONFIRM_RESERVATION}
-                  </Button>
+                  <>
+                    <Button variant="contained" className="btn-primary" size="small" onClick={handleConfirmReservation} disabled={confirmBusy || readOnlyInspection || !canConfirmReservation || ![bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved].includes(booking.status)}>
+                      {strings.CONFIRM_RESERVATION}
+                    </Button>
+                    {!canConfirmReservation && (
+                      <span style={{ fontSize: 12, opacity: 0.75 }}>{strings.CONFIRM_RESERVATION_OWNER_ONLY}</span>
+                    )}
+                  </>
                 ) : (
                   <Button variant="contained" className="btn-primary" size="small" onClick={scrollToContractOperations}>
                     {nextActionLabel}
