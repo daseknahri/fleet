@@ -24,6 +24,17 @@ describe('insuranceSnapshot (franchise liability cap)', () => {
   })
 })
 
+describe('insuranceSnapshot hardening (question hunt 18 Dec night)', () => {
+  test('negative/NaN franchise never becomes negative/NaN liability', () => {
+    expect(insuranceSnapshot({ franchiseAmount: -500 }, {}).liabilityCap).toBe(7000)
+    expect(insuranceSnapshot({ franchiseAmount: Number.NaN }, {}).liabilityCap).toBe(7000)
+    expect(insuranceSnapshot({ franchiseReducedAmount: -1 }, { collisionDamageWaiver: true }).liabilityCap).toBe(300)
+  })
+  test('CDW-reduced cap never exceeds the full franchise', () => {
+    expect(insuranceSnapshot({ franchiseAmount: 1000, franchiseReducedAmount: 5000 }, { collisionDamageWaiver: true }).liabilityCap).toBe(1000)
+  })
+})
+
 describe('eligibilityWarnings (owner/manager override, not hard block)', () => {
   const to = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
   test('under minimum age warns', () => {
@@ -32,6 +43,11 @@ describe('eligibilityWarnings (owner/manager override, not hard block)', () => {
   })
   test('licence expiring before return warns', () => {
     expect(eligibilityWarnings({ licenseExpiry: new Date(Date.now() + 24 * 60 * 60 * 1000) }, 23, to)).toHaveLength(1)
+  })
+  test('age is judged at pickup: turning minimum age before pickup is eligible', () => {
+    const pickup = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000)
+    const birthDate = new Date(pickup.getTime() - 23.1 * 365.25 * 24 * 60 * 60 * 1000)
+    expect(eligibilityWarnings({ birthDate }, 23, new Date(pickup.getTime() + 7 * 24 * 60 * 60 * 1000), pickup)).toEqual([])
   })
   test('eligible driver has no warnings', () => {
     const birthDate = new Date(Date.now() - 30 * 365.25 * 24 * 60 * 60 * 1000)

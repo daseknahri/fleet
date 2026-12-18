@@ -230,25 +230,36 @@ export const hasInvalidBookingFlags = (
 // Defaults pending friend confirmation: franchise 7,000 MAD, reduced
 // (CDW buyback) 300 MAD, full insurance option = zero cap.
 export const insuranceSnapshot = (vehicle: { insuranceType?: bookcarsTypes.CarInsuranceType, franchiseAmount?: number, franchiseReducedAmount?: number, deposit?: number }, opts: { collisionDamageWaiver?: boolean, fullInsurance?: boolean }): bookcarsTypes.BookingInsurance => {
-  const franchiseAmount = Number(vehicle.franchiseAmount ?? 7000)
+  // Clamp legacy/bad car config: a negative or NaN franchise must never
+  // become a negative/NaN client liability, and the CDW-reduced cap can
+  // never exceed the full franchise (buyback must not make it worse).
+  const clampMoney = (v: unknown, fallback: number): number => {
+    const n = Number(v ?? fallback)
+    return Number.isFinite(n) && n >= 0 ? n : fallback
+  }
+  const franchiseAmount = clampMoney(vehicle.franchiseAmount, 7000)
+  const reducedAmount = Math.min(clampMoney(vehicle.franchiseReducedAmount, 300), franchiseAmount)
   const liabilityCap = vehicle.insuranceType === bookcarsTypes.CarInsuranceType.ZeroFranchise || opts.fullInsurance
     ? 0
     : opts.collisionDamageWaiver
-      ? Number(vehicle.franchiseReducedAmount ?? 300)
+      ? reducedAmount
       : franchiseAmount
-  return { type: vehicle.insuranceType || bookcarsTypes.CarInsuranceType.TousRisques, franchiseAmount, liabilityCap, depositAmount: Number(vehicle.deposit || 0) }
+  return { type: vehicle.insuranceType || bookcarsTypes.CarInsuranceType.TousRisques, franchiseAmount, liabilityCap, depositAmount: clampMoney(vehicle.deposit, 0) }
 }
 
 // Eligibility warnings (18 Dec 2026): under car minimum age (default
 // 23) or licence expiring before return. Owner/Manager may override
 // with a recorded reason; everyone else gets the warning as a 409.
-export const eligibilityWarnings = (driver: { birthDate?: Date | string, licenseExpiry?: Date | string }, minimumAge: number | undefined, to: Date): string[] => {
+export const eligibilityWarnings = (driver: { birthDate?: Date | string, licenseExpiry?: Date | string }, minimumAge: number | undefined, to: Date, from?: Date): string[] => {
   const warnings: string[] = []
   const minAge = Number(minimumAge || 23)
   if (driver.birthDate) {
     const birth = new Date(driver.birthDate)
     if (!Number.isNaN(birth.getTime())) {
-      const age = Math.floor((Date.now() - birth.getTime()) / (365.25 * 24 * 60 * 60 * 1000))
+      // Age at pickup, not today: a driver who turns the minimum age
+      // before a future pickup is eligible for that rental.
+      const ageAt = from && !Number.isNaN(from.getTime()) ? from.getTime() : Date.now()
+      const age = Math.floor((ageAt - birth.getTime()) / (365.25 * 24 * 60 * 60 * 1000))
       if (age < minAge) warnings.push(`Driver age ${age} is under the minimum ${minAge}`)
     }
   }
@@ -370,7 +381,7 @@ export const create = async (req: Request, res: Response) => {
 
     // Eligibility warning/override (owner+manager complete power,
     // recorded who/when; counter staff cannot override).
-    const eligWarnings = eligibilityWarnings(driver as { birthDate?: Date, licenseExpiry?: Date }, (vehicle as { minimumAge?: number }).minimumAge, new Date(bookingInput.to))
+    const eligWarnings = eligibilityWarnings(driver as { birthDate?: Date, licenseExpiry?: Date }, (vehicle as { minimumAge?: number }).minimumAge, new Date(bookingInput.to), new Date(bookingInput.from))
     const eligOverride = (body as { eligibilityOverride?: { reason?: unknown } }).eligibilityOverride
     let eligibilityOverrideRecord: bookcarsTypes.Booking['eligibilityOverride']
     if (eligWarnings.length > 0) {
@@ -7246,7 +7257,7 @@ export const confirmReservation = async (req: Request, res: Response) => {
     // included): Owner/Manager override recorded, counter cannot.
     if (!booking.eligibilityOverride?.at) {
       const confirmCar = await Car.findById(booking.car).select('minimumAge').lean()
-      const warnings = eligibilityWarnings(confirmDriver as { birthDate?: Date, licenseExpiry?: Date }, (confirmCar as { minimumAge?: number } | null)?.minimumAge, new Date(booking.to))
+      const warnings = eligibilityWarnings(confirmDriver as { birthDate?: Date, licenseExpiry?: Date }, (confirmCar as { minimumAge?: number } | null)?.minimumAge, new Date(booking.to), new Date(booking.from))
       if (warnings.length > 0) {
         const overrideReason = typeof (req.body as { eligibilityOverride?: { reason?: unknown } })?.eligibilityOverride?.reason === 'string'
           ? ((req.body as { eligibilityOverride: { reason: string } }).eligibilityOverride.reason).trim() : ''
@@ -7751,7 +7762,12 @@ export const markNoShow = async (req: Request, res: Response) => {
     // via no-show-call). If there is no answer, wait 2 hours after
     // the pickup time, then cancel and free the car.
     const cancelAfterMs = new Date(booking.from).getTime() + 2 * 60 * 60 * 1000
-    if (booking.noShowWorkflow?.callOutcome !== 'wontShow' && Date.now() < cancelAfterMs) {
+    // A wontShow recorded BEFORE pickup is a cancellation, not a
+    // no-show: it must not unlock early no-show forfeiture.
+    const wontShowAtPickup = booking.noShowWorkflow?.callOutcome === 'wontShow'
+      && !!booking.noShowWorkflow?.calledAt
+      && new Date(booking.noShowWorkflow.calledAt).getTime() >= new Date(booking.from).getTime()
+    if (!wontShowAtPickup && Date.now() < cancelAfterMs) {
       res.status(409).send(`NO_SHOW_TOO_EARLY: Call the client first. If they will not show, record it and cancel now; if there is no answer, wait until ${new Date(cancelAfterMs).toISOString()} (pickup + 2 hours), then cancel and free the car.`)
       return
     }
@@ -8383,7 +8399,7 @@ const situationRole = (req: Request, sessionUser: env.User): bookcarsTypes.Agenc
  * linked second reservation for the same client if they continue.
  * Both bookings carry the link + settlementStatus 'held' history.
  */
-export const breakdownBooking = async (req: Request, res: Response) => {
+const breakdownBookingLocked = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
     if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
@@ -8396,8 +8412,14 @@ export const breakdownBooking = async (req: Request, res: Response) => {
       return
     }
     if (booking.deletedAt) { res.status(409).send(trashedMessage('booking')); return }
+    if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
+      res.status(409).send('BREAKDOWN_INVALID_STATE: A cancelled or temporary booking cannot be closed for breakdown.')
+      return
+    }
     const lifecycle = booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft
-    if (![bookcarsTypes.ContractLifecycle.Confirmed, bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview].includes(lifecycle)) {
+    // ReturnReview is excluded: the car is already back, so closing as
+    // breakdown would bypass the return settlement/charges flow.
+    if (![bookcarsTypes.ContractLifecycle.Confirmed, bookcarsTypes.ContractLifecycle.Active].includes(lifecycle)) {
       res.status(409).send('BREAKDOWN_INVALID_STATE: Only a confirmed or active rental can be closed for breakdown.')
       return
     }
@@ -8427,15 +8449,33 @@ export const breakdownBooking = async (req: Request, res: Response) => {
         res.status(403).send('CAR_NOT_BOOKABLE: The replacement car is not bookable.')
         return
       }
+      // The broken car cannot be its own replacement: it is about to be
+      // set damaged/unavailable, so the client would be re-rented the
+      // car that just broke down.
+      if (carId === booking.car.toString()) {
+        res.status(400).send('BREAKDOWN_REPLACEMENT_INVALID: The replacement cannot be the broken-down car itself.')
+        return
+      }
+      if (fromDate.getTime() < Date.now() - 24 * 60 * 60 * 1000) {
+        res.status(400).send('BREAKDOWN_REPLACEMENT_INVALID: Replacement start cannot be in the past.')
+        return
+      }
       const supplierForPricing = await User.findById(booking.supplier).select('priceChangeRate').lean()
       const price = Number(Number(bookcarsHelper.calculateTotalPrice(
         vehicle as unknown as bookcarsTypes.Car, fromDate, toDate, supplierForPricing?.priceChangeRate || 0,
         { cancellation: booking.cancellation, amendments: booking.amendments, theftProtection: booking.theftProtection, collisionDamageWaiver: booking.collisionDamageWaiver, fullInsurance: booking.fullInsurance, additionalDriver: booking.additionalDriver },
       ) || 0).toFixed(2))
+      if (!Number.isFinite(price) || price <= 0) {
+        res.status(400).send('BREAKDOWN_REPLACEMENT_INVALID: Replacement could not be priced; check the replacement car prices.')
+        return
+      }
       replacement = new Booking({
         status: bookcarsTypes.BookingStatus.Pending,
         channel: booking.channel,
-        depositMethod: booking.depositMethod,
+        // No depositMethod copy: no deposit has been collected on the
+        // replacement yet, so stamping the old method would falsify
+        // the deposit history. It is stamped when actually collected.
+        insurance: insuranceSnapshot(vehicle as never, booking),
         price,
         originalPrice: price,
         cancellation: !!booking.cancellation,
@@ -8479,6 +8519,14 @@ export const breakdownBooking = async (req: Request, res: Response) => {
   }
 }
 
+// Serialise breakdown per booking: two concurrent calls must not both
+// pass the already-closed check and create two replacement rentals.
+export const breakdownBooking = async (req: Request, res: Response) => {
+  const { id } = req.params
+  if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+  await withBookingLock(id, () => breakdownBookingLocked(req, res))
+}
+
 /** Mark held breakdown money arranged/settled (Owner/Manager/Accountant). */
 export const settleBreakdown = async (req: Request, res: Response) => {
   try {
@@ -8496,8 +8544,22 @@ export const settleBreakdown = async (req: Request, res: Response) => {
       res.status(409).send('BREAKDOWN_NOT_HELD: This booking has no breakdown money held.')
       return
     }
+    if (booking.breakdown?.settlementStatus === 'settled') {
+      res.status(409).send('BREAKDOWN_ALREADY_SETTLED: This breakdown money was already settled; the settled record is kept as history.')
+      return
+    }
     booking.breakdown = { ...booking.breakdown, settlementStatus: 'settled', settledAt: new Date(), settledBy: new mongoose.Types.ObjectId(scope.sessionUser._id.toString()) }
     await booking.save()
+    // Settle the linked side too: original and replacement carry the
+    // same held money, so settling one must not leave the other held
+    // (double-counted held money / a second settle later).
+    const linkedId = booking.breakdown?.replacementBooking || booking.breakdown?.previousBooking
+    if (linkedId) {
+      await Booking.updateOne(
+        { _id: linkedId, 'breakdown.settlementStatus': 'held' },
+        { $set: { 'breakdown.settlementStatus': 'settled', 'breakdown.settledAt': booking.breakdown.settledAt, 'breakdown.settledBy': booking.breakdown.settledBy } },
+      )
+    }
     res.json(booking)
   } catch (err) {
     logger.error(`[booking.settleBreakdown] ${i18n.t('ERROR')} ${req.params.id}`, err)
@@ -8511,7 +8573,7 @@ export const settleBreakdown = async (req: Request, res: Response) => {
  * the cancel-after time (pickup + 2h) — cancelling immediately if that
  * time already passed; coming keeps the reservation. History kept.
  */
-export const noShowCall = async (req: Request, res: Response) => {
+const noShowCallLocked = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
     const outcome = (req.body || {}).outcome as string
@@ -8531,6 +8593,20 @@ export const noShowCall = async (req: Request, res: Response) => {
       res.status(409).send('This booking is already closed.')
       return
     }
+    // Same state guard as markNoShow: a collected (Active) or finished
+    // rental can never be no-showed through the call workflow either.
+    const lifecycle = booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft
+    if (![bookcarsTypes.ContractLifecycle.Draft, bookcarsTypes.ContractLifecycle.Confirmed].includes(lifecycle)) {
+      res.status(409).send('NO_SHOW_INVALID_STATE: Only a booking that has not been handed over can be marked as a no-show. The car has already been collected or the contract has moved on; settle it through the return flow instead.')
+      return
+    }
+    // Before pickup, "will not show" is a cancellation under the
+    // cancellation policy (free until 24h before), not a no-show with
+    // first-day kept + deposit forfeiture.
+    if (outcome !== 'coming' && Date.now() < new Date(booking.from).getTime()) {
+      res.status(409).send('NO_SHOW_TOO_EARLY: The pickup time has not arrived. If the client will not come, cancel the reservation under the cancellation policy instead of recording a no-show.')
+      return
+    }
     const cancelAfter = new Date(new Date(booking.from).getTime() + 2 * 60 * 60 * 1000)
     booking.noShowWorkflow = {
       callOutcome: outcome as 'wontShow' | 'noAnswer' | 'coming',
@@ -8538,15 +8614,20 @@ export const noShowCall = async (req: Request, res: Response) => {
       calledBy: new mongoose.Types.ObjectId(scope.sessionUser._id.toString()),
       cancelAfter,
     }
-    await booking.save()
     const shouldCancel = outcome === 'wontShow' || (outcome === 'noAnswer' && Date.now() >= cancelAfter.getTime())
     if (shouldCancel) {
+      // Refund-decision gate BEFORE persisting the call outcome: a
+      // refused call must not leave a wontShow record behind that a
+      // later mark-no-show could ride on.
       const receivable = await getContractReceivable(booking)
       if ((receivable.postedPayments > 0 || receivable.depositPayments > 0)
         && !(await canDecideRefunds(req, scope.sessionUser, booking.supplier.toString()))) {
         res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
         return
       }
+    }
+    await booking.save()
+    if (shouldCancel) {
       await applyNoShow(booking, scope.sessionUser._id.toString(),
         outcome === 'wontShow' ? 'No-show: staff called the client, who said they will not show.' : 'No-show: staff called the client, no answer, waited 2 hours after pickup.')
       try { await notifyDriver(booking) } catch (err) { logger.error('[booking.noShowCall] notify failed', err) }
@@ -8561,6 +8642,13 @@ export const noShowCall = async (req: Request, res: Response) => {
   }
 }
 
+// Serialise the call workflow per booking (double-tap / two staff).
+export const noShowCall = async (req: Request, res: Response) => {
+  const { id } = req.params
+  if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+  await withBookingLock(id, () => noShowCallLocked(req, res))
+}
+
 /** Staff alert queue: pickups passed, car not collected, not cancelled. */
 export const getNoShowQueue = async (req: Request, res: Response) => {
   try {
@@ -8568,10 +8656,17 @@ export const getNoShowQueue = async (req: Request, res: Response) => {
     if (!sessionUser || sessionUser.type === bookcarsTypes.UserType.User) {
       res.status(403).send('Forbidden: You cannot get booking information'); return
     }
+    // The queue carries driver phone numbers: mechanic/read-only roles
+    // hold ReadBookings but have no pickup-call job.
+    if (req.agency?.role === bookcarsTypes.AgencyRole.Mechanic || req.agency?.role === bookcarsTypes.AgencyRole.ReadOnly) {
+      res.status(403).send('Forbidden: The pickup call queue is for staff who handle reservations'); return
+    }
     const filter: mongoose.QueryFilter<env.Booking> = {
       status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
       lifecycle: { $in: [bookcarsTypes.ContractLifecycle.Draft, bookcarsTypes.ContractLifecycle.Confirmed] },
-      from: { $lt: new Date() },
+      // 14-day window: ancient never-collected drafts must not bury
+      // today's pickups under the 200-row oldest-first limit.
+      from: { $lt: new Date(), $gte: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000) },
       deletedAt: null,
     }
     if ([bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)) {
@@ -8586,7 +8681,14 @@ export const getNoShowQueue = async (req: Request, res: Response) => {
     const now = Date.now()
     res.json(rows.map((row) => {
       const cancelAfter = new Date(new Date(row.from).getTime() + 2 * 60 * 60 * 1000)
-      const phase = row.noShowWorkflow?.callOutcome === 'coming' ? 'coming'
+      // 'coming' only holds inside the pickup+2h window and only when
+      // recorded at/after pickup: a client who said coming and still
+      // has not arrived by pickup+2h is cancel-now, not coming forever.
+      const comingValid = row.noShowWorkflow?.callOutcome === 'coming'
+        && !!row.noShowWorkflow?.calledAt
+        && new Date(row.noShowWorkflow.calledAt).getTime() >= new Date(row.from).getTime()
+        && now < cancelAfter.getTime()
+      const phase = comingValid ? 'coming'
         : now >= cancelAfter.getTime() ? 'cancel-now'
           : row.noShowWorkflow?.callOutcome === 'noAnswer' ? 'waiting' : 'call-now'
       const r = row as unknown as Record<string, unknown>
@@ -8611,7 +8713,7 @@ export const recordDamage = async (req: Request, res: Response) => {
     const { id } = req.params
     const body = (req.body || {}) as { devisAmount?: unknown, mechanicName?: unknown, excluded?: unknown, note?: unknown }
     const devisAmount = typeof body.devisAmount === 'number' ? body.devisAmount : Number.NaN
-    if (!mongoose.isValidObjectId(id) || !Number.isFinite(devisAmount) || devisAmount < 0 || exceedsMoneyCeiling(devisAmount)) {
+    if (!mongoose.isValidObjectId(id) || !Number.isFinite(devisAmount) || devisAmount <= 0 || exceedsMoneyCeiling(devisAmount)) {
       res.status(400).send('Invalid booking or devis amount'); return
     }
     const booking = await Booking.findById(id)
@@ -8620,6 +8722,26 @@ export const recordDamage = async (req: Request, res: Response) => {
     if (!scope.ok) { res.status(scope.status).send(scope.message); return }
     if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'act', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
       res.status(403).send('Only an agency Owner or Manager can record damage')
+      return
+    }
+    if (booking.deletedAt) { res.status(409).send(trashedMessage('booking')); return }
+    if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
+      res.status(409).send('DAMAGE_INVALID_STATE: Damage cannot be recorded on a cancelled or temporary booking.')
+      return
+    }
+    const damageLifecycle = booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft
+    if (![bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview, bookcarsTypes.ContractLifecycle.Completed].includes(damageLifecycle)) {
+      res.status(409).send('DAMAGE_INVALID_STATE: Damage is recorded during or after the rental (active, return review or completed), not before pickup.')
+      return
+    }
+    // Never silently overwrite a held/settled devis: that erases the
+    // money history. A released hold may be re-recorded.
+    if (booking.damage?.recordedAt && booking.damage?.depositHoldStatus === 'held') {
+      res.status(409).send('DAMAGE_ALREADY_RECORDED: A damage devis is already recorded and the deposit is held. Settle or release it before recording a new one.')
+      return
+    }
+    if (booking.damage?.recordedAt && booking.damage?.depositHoldStatus === 'settled') {
+      res.status(409).send('DAMAGE_ALREADY_SETTLED: This damage was already settled; the settled devis is kept as history.')
       return
     }
     const cap = Number(booking.insurance?.liabilityCap ?? booking.insurance?.franchiseAmount ?? 7000)
@@ -8656,6 +8778,10 @@ export const settleDamage = async (req: Request, res: Response) => {
       return
     }
     if (!booking.damage?.recordedAt) { res.status(409).send('DAMAGE_NOT_RECORDED: No damage devis recorded on this booking.'); return }
+    if (booking.damage?.depositHoldStatus === 'settled' || booking.damage?.depositHoldStatus === 'released') {
+      res.status(409).send('DAMAGE_ALREADY_SETTLED: This damage hold was already settled or released; the record is kept as history.')
+      return
+    }
     const released = (req.body || {}).released === true
     booking.damage = {
       ...booking.damage,

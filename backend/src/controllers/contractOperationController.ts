@@ -69,7 +69,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition damage closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt')
   if (session) {
     query.session(session)
   }
@@ -1837,6 +1837,15 @@ export const complete = async (req: Request, res: Response) => {
 }
     if ((booking!.lifecycle || bookcarsTypes.ContractLifecycle.Draft) !== bookcarsTypes.ContractLifecycle.ReturnReview) {
  res.status(409).send('Contract must be in return review before completion'); return 
+}
+    // Damage devis with the deposit held (18 Dec rulings): completion
+    // settles/returns the deposit, so it must not run while a damage
+    // hold is undecided - the deposit could be returned in full with
+    // the damage unpaid. Owner/Manager/Accountant settles or releases
+    // the damage hold on the booking first (flag only, no money), then
+    // completion moves the money exactly once.
+    if ((booking as { damage?: { depositHoldStatus?: string } }).damage?.depositHoldStatus === 'held') {
+ res.status(409).send('DAMAGE_HELD: A damage devis is recorded and the deposit is held. Settle or release the damage hold on the booking before completing the contract.'); return 
 }
     const pendingCharges = await ContractCharge.exists({ booking: booking!._id, supplier: booking!.supplier, status: bookcarsTypes.ApprovalDecision.Pending })
     if (pendingCharges) {
