@@ -218,10 +218,12 @@ const UpdateBooking = () => {
   // response reveals it, and only ever offered to Owner/Manager.
   const canOverlapException = agencyPermissions?.role === bookcarsTypes.AgencyRole.Owner
     || agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
-  // Wave 2.1 — the same Owner/Manager gate as the overlap exception:
-  // only they may confirm a pay-later hold (the car is then blocked
-  // indefinitely).
+  // Counter staff confirm reservations (user decision 17 Dec 2026);
+  // the overlap exception above stays Owner/Manager.
   const canConfirmReservation = agencyPermissions?.role === bookcarsTypes.AgencyRole.Owner
+    || agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
+    || agencyPermissions?.role === bookcarsTypes.AgencyRole.CounterAgent
+  const canDeleteBooking = agencyPermissions?.role === bookcarsTypes.AgencyRole.Owner
     || agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
   const [overlapConflict, setOverlapConflict] = useState(false)
   const [overlapReason, setOverlapReason] = useState('')
@@ -979,7 +981,7 @@ const UpdateBooking = () => {
                   <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/')}>
                     {strings.BACK_TO_DASHBOARD}
                   </Button>
-                  {!readOnlyInspection && canConfirmReservation && (
+                  {!readOnlyInspection && canDeleteBooking && (
                     <Button variant="text" className="btn-margin-bottom" color="error" size="small" onClick={handleDelete}>
                       {commonStrings.DELETE}
                     </Button>

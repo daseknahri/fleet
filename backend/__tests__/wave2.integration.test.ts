@@ -333,15 +333,29 @@ describe('W2 2.1 â€” confirm reservation', () => {
     expect(res.body.supplier).toMatchObject({ _id: fixture.supplier._id.toString(), fullName: fixture.supplier.fullName })
   })
 
-  it('a Manager staff confirms, a CounterAgent staff gets 403', async () => {
+  it('Manager and CounterAgent staff confirm; Accountant gets 403; counter cannot move the payment deadline', async () => {
     const fixture = await makeFixture('confirm-roles')
     const manager = await makeStaff(fixture.supplier, bookcarsTypes.AgencyRole.Manager)
     const ok = await confirmAs(manager.token, fixture.booking._id.toString())
     expect(ok.status).toBe(200)
     expect(ok.body.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
+    // User decision 17 Dec 2026: counter staff confirm reservations.
     const fixture2 = await makeFixture('confirm-counter')
     const counter = await makeStaff(fixture2.supplier, bookcarsTypes.AgencyRole.CounterAgent)
-    const denied = await confirmAs(counter.token, fixture2.booking._id.toString())
+    const counterOk = await confirmAs(counter.token, fixture2.booking._id.toString())
+    expect(counterOk.status).toBe(200)
+    expect(counterOk.body.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
+    // Deadline override stays Owner/Manager.
+    const fixture3 = await makeFixture('confirm-counter-deadline')
+    const counter3 = await makeStaff(fixture3.supplier, bookcarsTypes.AgencyRole.CounterAgent)
+    const override = await request(app)
+      .post(`/api/bookings/${fixture3.booking._id.toString()}/confirm-reservation`)
+      .set(env.X_ACCESS_TOKEN, counter3.token)
+      .send({ paymentDueInDays: 1 })
+    expect(override.status).toBe(403)
+    const fixture4 = await makeFixture('confirm-accountant')
+    const accountant = await makeStaff(fixture4.supplier, bookcarsTypes.AgencyRole.Accountant)
+    const denied = await confirmAs(accountant.token, fixture4.booking._id.toString())
     expect(denied.status).toBe(403)
   })
 

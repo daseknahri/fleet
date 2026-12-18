@@ -6915,16 +6915,28 @@ export const confirmReservation = async (req: Request, res: Response) => {
       res.status(scope.status).send(scope.message)
       return
     }
-    // Owner/Manager only: CounterAgent and Accountant may not confirm
-    // a hold — the confirm is a commercial commitment (the car is
+    // Owner/Manager/CounterAgent: counter staff confirm reservations
+    // (user decision 17 Dec 2026). Accountant/Mechanic/ReadOnly may not
+    // confirm a hold — the confirm is a commercial commitment (the car is
     // blocked until the payment deadline — 7 days before pickup by
     // default — and a staff decision after it; R13-LIFE-08). The
     // platform Admin acts as Owner through the middleware; agency
     // Suppliers resolve as Owner.
     const role = req.agency?.role
       || (scope.sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
-    if (role !== bookcarsTypes.AgencyRole.Owner && role !== bookcarsTypes.AgencyRole.Manager) {
-      res.status(403).send('Only an agency Owner or Manager can confirm a reservation')
+    if (role !== bookcarsTypes.AgencyRole.Owner && role !== bookcarsTypes.AgencyRole.Manager
+      && role !== bookcarsTypes.AgencyRole.CounterAgent) {
+      res.status(403).send('Only an agency Owner, Manager or counter agent can confirm a reservation')
+      return
+    }
+    // Moving the payment deadline stays Owner/Manager: counter staff
+    // confirm at the default deadline (pickup - 7 days), they do not
+    // grant payment terms. Money confirmation is a separate endpoint
+    // and stays Manager+Accountant (counter 403 there, unchanged).
+    const deadlineBody = (req.body || {}) as { paymentDueBy?: unknown, paymentDueInDays?: unknown }
+    if (role === bookcarsTypes.AgencyRole.CounterAgent
+      && (deadlineBody.paymentDueBy !== undefined || deadlineBody.paymentDueInDays !== undefined)) {
+      res.status(403).send('Only an agency Owner or Manager can move the payment deadline')
       return
     }
     if (booking.deletedAt) {
