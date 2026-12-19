@@ -161,10 +161,10 @@ const Header = ({
   const [collapsedSections, setCollapsedSections] = useState<string[]>(() => {
     try {
       const saved = window.sessionStorage.getItem(DRAWER_COLLAPSED_KEY)
-      return saved ? (JSON.parse(saved) as string[]) : []
+      return saved ? (JSON.parse(saved) as string[]) : ['fleet-people', 'settings-help']
     } catch {
-      // Session storage unavailable — all sections start expanded.
-      return []
+      // Session storage unavailable — rare sections start collapsed.
+      return ['fleet-people', 'settings-help']
     }
   })
 
@@ -375,16 +375,27 @@ const Header = ({
   // (B-A-09). About / ToS / Contact live inside the System section
   // (B-A-07). No navigation logic changed: every item still navigates
   // and then closes the drawer.
+  // Nav rethink 19 Dec (user: nav too long, with friend testing):
+  // a small agency (Owner/Manager) lives in ~8 screens daily. Those
+  // stay open at the top; money/follow-up next; fleet/people and
+  // settings/help start COLLAPSED (one tap, remembered per session,
+  // filter finds everything). Nothing was deleted: every route is
+  // still here except Notifications, which already has the header
+  // bell (duplicate entry removed). Visible rows for an owner:
+  // 29 -> 11 + 2 collapsed headers.
   const navSections: DrawerNavSection[] = [
     {
-      key: 'operations',
-      label: strings.SECTION_OPERATIONS,
+      key: 'daily',
+      label: strings.SECTION_DAILY,
       items: [
         { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
         { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true },
         { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true , badge: 0 },
         { path: '/approbations', label: strings.APPROVALS, icon: <ApprovalsIcon />, visible: showApprovals },
-        { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: showReports },
+        { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true , badge: 0 },
+        { path: '/clients', label: strings.CLIENTS, icon: <ClientsIcon />, visible: showClients },
+        { path: '/whatsapp-payments', label: strings.WHATSAPP_PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
+        { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: showCash },
       ],
     },
     {
@@ -392,46 +403,36 @@ const Header = ({
       label: strings.SECTION_FINANCE,
       items: [
         { path: '/payments', label: strings.PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
-        { path: '/whatsapp-payments', label: strings.WHATSAPP_PAYMENTS, icon: <PaymentsIcon />, visible: showPayments },
         { path: '/invoices', label: strings.INVOICES, icon: <InvoicesIcon />, visible: showInvoices },
-        { path: '/caisse', label: strings.CASH_JOURNAL, icon: <CashJournalIcon />, visible: showCash },
-        { path: '/bank-details', label: strings.BANK_DETAILS, icon: <BankDetailsIcon />, visible: !!bankDetails?.showBankDetailsPage },
-        { path: '/billing', label: strings.BILLING, icon: <PricingIcon />, visible: showCommercial },
+        { path: '/reports', label: strings.REPORTS, icon: <ReportsIcon />, visible: showReports },
       ],
     },
     {
-      key: 'fleet',
-      label: strings.SECTION_FLEET,
+      key: 'fleet-people',
+      label: strings.SECTION_FLEET_PEOPLE,
       items: [
-        { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true , badge: 0 },
-        { path: '/suppliers', label: strings.COMPANIES, icon: <SuppliersIcon />, visible: showPlatformOnly },
-        { path: '/countries', label: strings.COUNTRIES, icon: <CountriesIcon />, visible: true },
-        { path: '/locations', label: strings.LOCATIONS, icon: <LocationsIcon />, visible: true },
         { path: '/maintenance', label: strings.MAINTENANCE, icon: <MaintenanceIcon />, visible: showMaintenance },
-        { path: '/imports', label: strings.IMPORTS, icon: <ImportsIcon />, visible: showImports },
-      ],
-    },
-    {
-      key: 'people',
-      label: strings.SECTION_PEOPLE,
-      items: [
-        { path: '/users', label: strings.USERS, icon: <UsersIcon />, visible: showPlatformOnly },
-        { path: '/clients', label: strings.CLIENTS, icon: <ClientsIcon />, visible: showClients },
+        { path: '/reminders', label: strings.REMINDERS, icon: <RemindersIcon />, visible: showReminders },
         { path: '/agents', label: strings.AGENTS, icon: <AgentsIcon />, visible: showAgents },
         { path: '/team', label: strings.TEAM, icon: <TeamIcon />, visible: showTeam },
-        { path: '/reminders', label: strings.REMINDERS, icon: <RemindersIcon />, visible: showReminders },
+        { path: '/locations', label: strings.LOCATIONS, icon: <LocationsIcon />, visible: true },
+        { path: '/countries', label: strings.COUNTRIES, icon: <CountriesIcon />, visible: true },
+        { path: '/imports', label: strings.IMPORTS, icon: <ImportsIcon />, visible: showImports },
+        { path: '/suppliers', label: strings.COMPANIES, icon: <SuppliersIcon />, visible: showPlatformOnly },
+        { path: '/users', label: strings.USERS, icon: <UsersIcon />, visible: showPlatformOnly },
       ],
     },
     {
-      key: 'system',
-      label: strings.SECTION_SYSTEM,
+      key: 'settings-help',
+      label: strings.SECTION_SETTINGS_HELP,
       items: [
-        { path: '/notifications', label: strings.NOTIFICATIONS, icon: <NotificationsIcon />, visible: true, badge: notificationCount > 0 ? notificationCount : undefined },
-        { path: '/trash', label: strings.TRASH, icon: <TrashIcon />, visible: showTrash },
-        { path: '/admin-access-log', label: strings.ADMIN_ACCESS_LOG, icon: <AuditLogIcon />, visible: showAuditLog },
         { path: '/settings', label: strings.SETTINGS, icon: <SettingsIcon />, visible: true },
+        { path: '/bank-details', label: strings.BANK_DETAILS, icon: <BankDetailsIcon />, visible: !!bankDetails?.showBankDetailsPage },
+        { path: '/billing', label: strings.BILLING, icon: <PricingIcon />, visible: showCommercial },
         { path: '/pricing', label: strings.PRICING, icon: <PricingIcon />, visible: true },
         { path: '/go-live', label: strings.GO_LIVE, icon: <ApprovalsIcon />, visible: showCommercial },
+        { path: '/trash', label: strings.TRASH, icon: <TrashIcon />, visible: showTrash },
+        { path: '/admin-access-log', label: strings.ADMIN_ACCESS_LOG, icon: <AuditLogIcon />, visible: showAuditLog },
         { path: '/help', label: strings.HELP, icon: <AboutIcon />, visible: true },
         { path: '/about', label: strings.ABOUT, icon: <AboutIcon />, visible: true },
         { path: '/tos', label: strings.TOS, icon: <TosIcon />, visible: true },
@@ -693,9 +694,9 @@ const Header = ({
         <nav className="ga-bottom-nav" aria-label={strings.DASHBOARD}>
           {[
             { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
+            { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true , badge: 0 },
             { path: '/bookings', label: strings.BOOKINGS, icon: <BookingsIcon />, visible: true , badge: 0 },
             { path: '/cars', label: strings.CARS, icon: <CarsIcon />, visible: true , badge: 0 },
-            { path: moneyBadge > 0 ? '/payments' : '/caisse', label: moneyBadge > 0 ? strings.PAYMENTS : strings.CASH_JOURNAL, icon: moneyBadge > 0 ? <PaymentsIcon /> : <CashJournalIcon />, visible: showCash || showPayments, badge: moneyBadge },
           ].filter((item) => item.visible).map((item) => {
             const active = item.path === '/'
               ? location.pathname === '/' || location.pathname === '/dashboard'
@@ -714,7 +715,9 @@ const Header = ({
             )
           })}
           <button type="button" className="ga-bottom-nav__item" onClick={handleSideMenuOpen}>
-            <MenuIcon />
+            {(moneyBadge + notificationCount) > 0 ? (
+              <Badge badgeContent={moneyBadge + notificationCount} color="error"><MenuIcon /></Badge>
+            ) : <MenuIcon />}
             <span>{strings.MORE}</span>
           </button>
         </nav>
