@@ -87,6 +87,10 @@ const CreateCar = () => {
       odometerKm: '',
       insuranceProvider: '',
       insurancePolicyNumber: '',
+      insuranceType: bookcarsTypes.CarInsuranceType.TousRisques,
+      franchiseAmount: '5000',
+      franchiseReducedAmount: '2000',
+      franchiseBuybackDailyRate: '70',
       supplier: undefined,
       minimumAge: String(env.MINIMUM_AGE),
       locations: [],
@@ -173,6 +177,10 @@ const CreateCar = () => {
   const financingFirstDueDate = useWatch({ control, name: 'financingFirstDueDate' })
   const financingNextDueDate = useWatch({ control, name: 'financingNextDueDate' })
   const insuranceExpiryDate = useWatch({ control, name: 'insuranceExpiryDate' })
+  const insuranceType = useWatch({ control, name: 'insuranceType' })
+  const depositWatch = useWatch({ control, name: 'deposit' })
+  const franchiseWatch = useWatch({ control, name: 'franchiseAmount' })
+  const depositBelowFranchise = Number(franchiseWatch) > 0 && depositWatch !== '' && Number(depositWatch) < Number(franchiseWatch)
   const technicalInspectionExpiryDate = useWatch({ control, name: 'technicalInspectionExpiryDate' })
   const vignetteExpiryDate = useWatch({ control, name: 'vignetteExpiryDate' })
   // Scorecard #17: garage block.
@@ -244,6 +252,10 @@ const CreateCar = () => {
         odometerKm: data.odometerKm ? Number(data.odometerKm) : undefined,
         insuranceProvider: data.insuranceProvider || undefined,
         insurancePolicyNumber: data.insurancePolicyNumber || undefined,
+        insuranceType: (data.insuranceType || undefined) as bookcarsTypes.CarInsuranceType | undefined,
+        franchiseAmount: data.franchiseAmount ? Number(data.franchiseAmount) : undefined,
+        franchiseReducedAmount: data.franchiseReducedAmount ? Number(data.franchiseReducedAmount) : undefined,
+        franchiseBuybackDailyRate: data.franchiseBuybackDailyRate ? Number(data.franchiseBuybackDailyRate) : undefined,
         supplier: data.supplier?._id!,
         minimumAge: Number.parseInt(data.minimumAge, 10),
         locations: data.locations.map((l) => l._id),
@@ -982,6 +994,61 @@ const CreateCar = () => {
                 slotProps={{ htmlInput: { maxLength: 100 } }}
               />
             </FormControl>
+            {/* Owner controls (19 Dec 2026): per-car insurance type +
+                franchise + rachat price, editable by Owner/Manager.
+                Starting values are research defaults, never locked. */}
+            <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.INSURANCE_CONTROLS_HELP}</p>
+            <FormControl fullWidth margin="dense">
+              <InputLabel id="insurance-type-label">{strings.INSURANCE_TYPE}</InputLabel>
+              <Select
+                labelId="insurance-type-label"
+                label={strings.INSURANCE_TYPE}
+                value={insuranceType || bookcarsTypes.CarInsuranceType.TousRisques}
+                onChange={(e) => setValue('insuranceType', e.target.value)}
+              >
+                <MenuItem value={bookcarsTypes.CarInsuranceType.RcOnly}>{strings.INSURANCE_RC_ONLY}</MenuItem>
+                <MenuItem value={bookcarsTypes.CarInsuranceType.Cdw}>{strings.INSURANCE_CDW}</MenuItem>
+                <MenuItem value={bookcarsTypes.CarInsuranceType.TousRisques}>{strings.INSURANCE_TOUS_RISQUES}</MenuItem>
+                <MenuItem value={bookcarsTypes.CarInsuranceType.ZeroFranchise}>{strings.INSURANCE_ZERO}</MenuItem>
+              </Select>
+            </FormControl>
+            <FormControl fullWidth margin="dense">
+              <TextField
+                label={`${strings.FRANCHISE_AMOUNT} (${commonStrings.CURRENCY})`}
+                {...register('franchiseAmount')}
+                variant="standard"
+                autoComplete="off"
+                error={!!errors.franchiseAmount}
+                helperText={errors.franchiseAmount?.message}
+                slotProps={{ htmlInput: { type: 'number', min: 0, step: 'any' } }}
+              />
+            </FormControl>
+            <FormControl fullWidth margin="dense">
+              <TextField
+                label={`${strings.FRANCHISE_REDUCED} (${commonStrings.CURRENCY})`}
+                {...register('franchiseReducedAmount')}
+                variant="standard"
+                autoComplete="off"
+                error={!!errors.franchiseReducedAmount}
+                helperText={errors.franchiseReducedAmount?.message}
+                slotProps={{ htmlInput: { type: 'number', min: 0, step: 'any' } }}
+              />
+            </FormControl>
+            <FormControl fullWidth margin="dense">
+              <TextField
+                label={`${strings.FRANCHISE_BUYBACK_DAILY} (${commonStrings.CURRENCY})`}
+                {...register('franchiseBuybackDailyRate')}
+                variant="standard"
+                autoComplete="off"
+                error={!!errors.franchiseBuybackDailyRate}
+                helperText={errors.franchiseBuybackDailyRate?.message}
+                slotProps={{ htmlInput: { type: 'number', min: 0, step: 'any' } }}
+              />
+            </FormControl>
+            {depositBelowFranchise && (
+              <Alert severity="warning" sx={{ mt: 1 }}>{strings.DEPOSIT_BELOW_FRANCHISE_WARNING}</Alert>
+            )}
+
 
             {/* Scorecard #17: garage block — informational only; it never
                 changes booking behaviour (that rides on the fleet status). */}

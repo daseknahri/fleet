@@ -94,6 +94,8 @@ routes.route(routeNames.noShowCall).post(authJwt.verifyToken, agencyAuth.require
 routes.route(routeNames.getNoShowQueue).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), bookingController.getNoShowQueue)
 routes.route(routeNames.recordDamage).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.recordDamage)
 routes.route(routeNames.settleDamage).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordPayments), bookingController.settleDamage)
+// Owner controls (19 Dec 2026): ManageBookings route, controller restricts to Owner/Manager.
+routes.route(routeNames.ownerControls).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.updateOwnerControls)
 
 
 export default routes

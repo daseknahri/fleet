@@ -413,6 +413,22 @@ export const recordDamage = (id: string, data: { devisAmount: number, mechanicNa
 
 export const settleDamage = (id: string, released = false): Promise<bookcarsTypes.Booking> =>
   axiosInstance.post(`/api/bookings/${id}/damage/settle`, { released }, { withCredentials: true }).then((res) => res.data)
+
+// Owner controls (19 Dec 2026): per-booking insurance/franchise/deposit
+// override by Owner/Manager, reason required, audited server-side.
+export interface OwnerControlPatch {
+  insuranceType?: bookcarsTypes.CarInsuranceType
+  franchiseAmount?: number
+  franchiseReducedAmount?: number
+  franchiseBuybackDailyRate?: number
+  liabilityCap?: number | null
+  buybackTaken?: 'none' | 'reduced' | 'zero'
+  depositAmount?: number
+  depositMethod?: bookcarsTypes.DepositMethod
+  reason: string
+}
+export const updateOwnerControls = (id: string, data: OwnerControlPatch): Promise<{ booking: bookcarsTypes.Booking, warnings: string[] }> =>
+  axiosInstance.post(`/api/bookings/${id}/owner-controls`, data, { withCredentials: true }).then((res) => res.data)
 // P0 2026-12-18 — return alerts (agency-shared) + contact/call log.
 export interface ReturnAlertRow {
   _id: string

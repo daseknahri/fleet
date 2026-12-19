@@ -211,12 +211,37 @@ export enum CarInsuranceType {
   ZeroFranchise = 'zeroFranchise',
 }
 
+export type FranchiseBuybackTaken = 'none' | 'reduced' | 'zero'
+
 export interface BookingInsurance {
   type?: CarInsuranceType
   franchiseAmount?: number
-  /** Client liability cap after buyback options (0 = zero franchise). */
+  /** Reduced franchise cap when the rachat/buyback is taken. */
+  franchiseReducedAmount?: number
+  /** Rachat price per day recorded for this car/booking (MAD). */
+  franchiseBuybackDailyRate?: number
+  buybackTaken?: FranchiseBuybackTaken
+  /** Client liability cap after buyback options (0 = zero franchise).
+   * Absent on an RC-only car: there is no collision cover, so the
+   * client owes the full devis unless an Owner/Manager explicitly
+   * overrides the cap per booking (owner-controls ruling 19 Dec 2026). */
   liabilityCap?: number
+  rcOnlyFullLiability?: boolean
   depositAmount?: number
+  /** True when the deposit held is below the franchise: the gap is
+   * unsecured and must be shown to the owner, never silently capped. */
+  depositBelowFranchise?: boolean
+}
+
+/** Owner-controls audit (19 Dec 2026): every per-booking insurance /
+ * franchise / deposit override by an Owner/Manager, old -> new. */
+export interface OwnerControlAuditEntry {
+  at?: Date
+  by?: string
+  reason?: string
+  field?: string
+  oldValue?: string | number | boolean | null
+  newValue?: string | number | boolean | null
 }
 
 export interface BookingDamage {
@@ -753,6 +778,7 @@ export interface Booking {
    * then cancel and free the car; coming = keep waiting. History is
    * never silently deleted. */
   insurance?: BookingInsurance
+  ownerControlAudit?: OwnerControlAuditEntry[]
   damage?: BookingDamage
   /** Owner/Manager rule-break audit (user ruling 18 Dec 2026): e.g.
    * under minimum age / licence issue allowed with warning. */
