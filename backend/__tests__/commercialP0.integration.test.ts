@@ -213,7 +213,7 @@ describe('Commercial API (HTTP)', () => {
       .send({})
     expect(invoiceRes.status).toBe(201)
     expect(invoiceRes.body.number).toMatch(/^SUB-\d{4}-\d{6}$/)
-    expect(invoiceRes.body.totalAmount).toBe(1149)
+    expect(invoiceRes.body.totalAmount).toBe(149) // 149 monthly, setup waived (19 Dec ruling)
     // Entity placeholders are empty in test env: honest, not invented.
     expect(invoiceRes.body.entityComplete).toBe(false)
 
@@ -224,7 +224,7 @@ describe('Commercial API (HTTP)', () => {
     expect(paused.body.status).toBe('paused')
 
     const payload = {
-      amount: 1149,
+      amount: 149,
       method: 'cash',
       invoice: invoiceRes.body._id,
       reference: 'cash-001',
@@ -237,7 +237,7 @@ describe('Commercial API (HTTP)', () => {
     expect(paid.status).toBe(201)
     expect(paid.body.invoice.status).toBe('paid')
     expect(paid.body.subscription.status).toBe('active')
-    expect(paid.body.subscription.setupPaidAt).toBeTruthy()
+    expect(paid.body.subscription.setupPaidAt).toBeFalsy() // setup waived: nothing to mark paid
 
     const replay = await request(app)
       .post('/api/commercial/payments')
