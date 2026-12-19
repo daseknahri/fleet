@@ -14,6 +14,10 @@ export const decideCharge = (bookingId: string, chargeId: string, decision: book
 // GA-PAR-14: withStamp requests the agency stamp in the generated PDF
 // (explicit opt-in per generation; absent = without stamp).
 export const createSnapshot = (bookingId: string, supplierId?: string, withStamp?: boolean) => axiosInstance.post(withSupplier(`${base}/${bookingId}/snapshots`, supplierId), withStamp === undefined ? null : { withStamp }, config()).then((res) => res.data as bookcarsTypes.ContractSnapshot)
+export const fetchPrintContractUrl = async (bookingId: string, supplierId?: string) => {
+  const res = await axiosInstance.get(withSupplier(`${base}/${bookingId}/print-contract`, supplierId), { ...config(), responseType: 'blob' })
+  return URL.createObjectURL(res.data as Blob)
+}
 export const listSnapshots = (bookingId: string, supplierId?: string) => axiosInstance.get(withSupplier(`${base}/${bookingId}/snapshots`, supplierId), config()).then((res) => res.data as bookcarsTypes.ContractSnapshot[])
 export const complete = (bookingId: string, supplierId?: string, depositSettlement?: bookcarsTypes.DepositSettlement, closeWithBalanceReason?: string, depositDisposition?: { kind: string, reason: string }) => {
   // GH-06 — the close-with-balance reason rides in the same POST body

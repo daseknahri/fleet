@@ -815,6 +815,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
               <HelpIcon text={strings.HELP_COMPLETE} />
               {currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed && <Typography variant="caption" color="text.secondary">{strings.COMPLETE_DISABLED_REASON}</Typography>}
               {error && <Alert severity="error" style={{ flexBasis: '100%' }}>{error}</Alert>}
+              <Button variant="contained" disabled={busy} onClick={() => openBlob(() => ContractOperationService.fetchPrintContractUrl(bookingId, supplierId))}>{strings.PRINT_CONTRACT}</Button>
+              <HelpIcon text={strings.HELP_PRINT_CONTRACT} />
               <Button variant="outlined" disabled={busy} onClick={() => makeSnapshot(false)}>{strings.SNAPSHOT}</Button>
               <HelpIcon text={strings.HELP_SNAPSHOT} />
               <Button variant="outlined" disabled={busy} onClick={() => makeSnapshot(true)}>{strings.SNAPSHOT_WITH_STAMP}</Button>

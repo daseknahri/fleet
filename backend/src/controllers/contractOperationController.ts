@@ -37,6 +37,10 @@ import { isSelfApproval } from '../utils/approvalPolicy'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { trashedMessage } from '../utils/trash'
 import { contractSnapshotQrPayload, generateContractQrPng, renderContractSnapshotPdf } from '../utils/contractSnapshotPdf'
+import { renderPrintContractPdf } from '../utils/printContractPdf'
+import Location from '../models/Location'
+import LocationValue from '../models/LocationValue'
+import AdditionalDriver from '../models/AdditionalDriver'
 import { contractTermsSha256 } from '../utils/contractTerms'
 
 const idFrom = (value: unknown): string | undefined => {
@@ -69,7 +73,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition damage closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt channel eligibilityOverride')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition damage closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt channel eligibilityOverride insurance depositMethod additionalDriver _additionalDriver fullInsurance collisionDamageWaiver')
   if (session) {
     query.session(session)
   }
@@ -1341,6 +1345,111 @@ export const createSnapshot = async (req: Request, res: Response) => {
   } catch (err) {
  logger.error('[contractOperations.createSnapshot]', err); res.status(500).send(i18n.t('ERROR')) 
 }
+}
+
+/**
+ * Printable checkpoint contract (FR/AR A4) — available from reservation /
+ * handover, unlike the final snapshot which requires the return inspection.
+ * Read-only: renders current booking/car/driver/agency data, stores nothing.
+ * Missing fields print as blank fill-in lines, never invented.
+ */
+export const printContract = async (req: Request, res: Response) => {
+  try {
+    const booking = await chargeScope(req)
+    if (!isLiveBooking(booking) || booking.deletedAt) {
+      res.sendStatus(404); return
+    }
+    const [supplier, driver, car, inspections] = await Promise.all([
+      User.findById(booking.supplier).select('fullName companyName phone whatsappNumber email fiscalAddress city ice registreCommerce identifiantFiscal patente stampFile contractTermsFr contractTermsAr').lean(),
+      User.findById(booking.driver).select('fullName phone whatsappNumber email birthDate cinNumber cinExpiry passportNumber passportExpiry licenseNumber licenseExpiry location companyName').lean(),
+      Car.findById(booking.car).select('name make model year licensePlate odometerKm fuelPolicy mileage insuranceProvider insurancePolicyNumber insuranceExpiryDate technicalInspectionExpiryDate insuranceType franchiseAmount franchiseReducedAmount').lean(),
+      ContractInspection.find({ booking: booking._id, supplier: booking.supplier, type: bookcarsTypes.InspectionType.Handover }).sort({ occurredAt: 1 }).lean(),
+    ])
+    const locationName = async (id?: unknown): Promise<string | undefined> => {
+      if (!id) return undefined
+      try {
+        const loc = await Location.findById(id as string).select('values').lean()
+        if (!loc?.values?.length) return undefined
+        const values = await LocationValue.find({ _id: { $in: loc.values } }).select('language value').lean()
+        return (values.find((v) => v.language === 'fr') || values[0])?.value
+      } catch { return undefined }
+    }
+    const [pickupLocation, dropOffLocation] = await Promise.all([locationName(booking.pickupLocation), locationName(booking.dropOffLocation)])
+    let additionalDriverName: string | undefined
+    const addId = (booking as unknown as { _additionalDriver?: unknown })._additionalDriver
+    if (addId) {
+      try { additionalDriverName = (await AdditionalDriver.findById(addId as string).select('fullName').lean())?.fullName } catch { additionalDriverName = undefined }
+    }
+    const handover = inspections.length ? inspections[inspections.length - 1] : null
+    const reference = booking.reference || String(booking._id)
+    const qrPayload = contractSnapshotQrPayload(reference, String(booking.supplier))
+    let qrPng: Buffer | null = null
+    try { qrPng = await generateContractQrPng(qrPayload) } catch (e) { logger.error('[contractOperations.printContract] QR failed', e) }
+    let stampImage: Buffer | null = null
+    if (supplier?.stampFile) {
+      try { stampImage = await fs.readFile(path.resolve(env.CDN_CONTRACTS, supplier.stampFile)) } catch (e) { logger.error('[contractOperations.printContract] stamp read failed', e) }
+    }
+    let signatureImage: Buffer | null = null
+    const sigFile = booking.onlineSignature?.file
+      || (handover?.signatureFile && /\.(png|jpe?g)$/i.test(handover.signatureFile) && safeContractFilename(handover.signatureFile) ? undefined : undefined)
+    if (sigFile) {
+      try { signatureImage = await fs.readFile(path.resolve(env.CDN_CONTRACTS, sigFile)) } catch (e) { logger.error('[contractOperations.printContract] signature read failed', e) }
+    } else if (handover?.signatureFile && /\.(png|jpe?g)$/i.test(handover.signatureFile) && safeContractFilename(handover.signatureFile)) {
+      try { signatureImage = await fs.readFile(contractFile(String(booking._id), handover.signatureFile)) } catch (e) { logger.error('[contractOperations.printContract] handover signature read failed', e) }
+    }
+    const ins = (booking as unknown as { insurance?: Record<string, unknown> }).insurance || {}
+    const bytes = await renderPrintContractPdf({
+      reference,
+      generatedAt: new Date(),
+      status: booking.lifecycle || booking.status,
+      agency: {
+        name: supplier?.companyName || supplier?.fullName, phone: supplier?.whatsappNumber || supplier?.phone,
+        email: supplier?.email, address: supplier?.fiscalAddress, city: supplier?.city,
+        ice: supplier?.ice, rc: supplier?.registreCommerce, identifiantFiscal: supplier?.identifiantFiscal, patente: supplier?.patente,
+      },
+      driver: {
+        fullName: driver?.fullName, phone: driver?.whatsappNumber || driver?.phone, email: driver?.email,
+        birthDate: driver?.birthDate, cinNumber: driver?.cinNumber, cinExpiry: driver?.cinExpiry,
+        passportNumber: driver?.passportNumber, passportExpiry: driver?.passportExpiry,
+        licenseNumber: driver?.licenseNumber, licenseExpiry: driver?.licenseExpiry,
+        address: driver?.location, companyName: driver?.companyName,
+      },
+      additionalDriverName,
+      car: {
+        name: car?.name, make: car?.make, model: car?.model, year: car?.year, licensePlate: car?.licensePlate,
+        odometerKm: car?.odometerKm, insuranceProvider: car?.insuranceProvider,
+        insurancePolicyNumber: car?.insurancePolicyNumber, insuranceExpiryDate: car?.insuranceExpiryDate,
+        technicalInspectionExpiryDate: car?.technicalInspectionExpiryDate,
+      },
+      rental: {
+        from: booking.from, to: booking.to, pickupLocation, dropOffLocation,
+        rentalTotal: booking.financialSnapshot?.rentalTotal ?? booking.price,
+        currency: String(booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase(),
+        depositAmount: (ins.depositAmount as number) ?? booking.financialSnapshot?.depositAmount,
+        depositMethod: (booking as unknown as { depositMethod?: string }).depositMethod,
+        insuranceType: (ins.type as string) || car?.insuranceType,
+        franchiseAmount: (ins.franchiseAmount as number) ?? car?.franchiseAmount,
+        franchiseReducedAmount: (ins.franchiseReducedAmount as number) ?? car?.franchiseReducedAmount,
+        buybackTaken: ins.buybackTaken as string,
+        liabilityCap: ins.liabilityCap as number,
+        rcOnlyFullLiability: ins.rcOnlyFullLiability as boolean,
+      },
+      handover: handover ? {
+        occurredAt: handover.occurredAt, odometer: handover.odometer, fuelLevel: handover.fuelLevel,
+        condition: handover.condition, damageNote: handover.damageNote, checklist: handover.checklist,
+      } : null,
+      signatureImage,
+      signedAt: booking.onlineSignature?.signedAt || handover?.occurredAt || null,
+      stampImage, qrPng, qrPayload,
+      terms: { fr: supplier?.contractTermsFr, ar: supplier?.contractTermsAr },
+    })
+    res.type('application/pdf')
+      .set('Cache-Control', 'private, no-store')
+      .set('Content-Disposition', `inline; filename="contrat-${reference}.pdf"`)
+      .send(bytes)
+  } catch (err) {
+    logger.error('[contractOperations.printContract]', err); res.status(500).send(i18n.t('ERROR'))
+  }
 }
 
 export const getSnapshotFile = async (req: Request, res: Response) => {

@@ -3,7 +3,7 @@ import * as env from '../config/env.config'
 import QRCode from 'qrcode'
 import fontkit from '@pdf-lib/fontkit'
 import { amiriRegularFontBytes } from './arabicFontBase64'
-import { shapeArabicLine, splitVisualLineIntoRuns, wrapArabicParagraph, wrapLatinParagraph } from './arabicText'
+import { shapeArabicLine, wrapArabicParagraph, wrapLatinParagraph } from './arabicText'
 
 /**
  * GA-PAR-14 — contract snapshot PDF renderer (generate-on-demand).
@@ -355,13 +355,12 @@ export const renderContractSnapshotPdf = async (input: ContractSnapshotPdfInput)
         // Arabic string drawn whole ("150" -> "051"); a run drawn
         // alone renders correctly (see arabicText.ts quirk note).
         const drawArabicLine = (visual: string, size: number) => {
-          let x = TERMS_RIGHT - arabicFont.widthOfTextAtSize(visual, size)
-          for (const run of splitVisualLineIntoRuns(visual)) {
-            termsPage.drawText(run, {
-              x, y: termsY, size, font: arabicFont, color: TERMS_COLOR,
-            })
-            x += arabicFont.widthOfTextAtSize(run, size)
-          }
+          // fontkit layout() reverses Arabic-dominant strings (render-proven
+          // 19 Dec 2026); draw reversed visual so it reverses back correct.
+          const drawn = [...visual].reverse().join('')
+          termsPage.drawText(drawn, {
+            x: TERMS_RIGHT - arabicFont.widthOfTextAtSize(visual, size), y: termsY, size, font: arabicFont, color: TERMS_COLOR,
+          })
         }
         termsNeed(32)
         drawArabicLine(shapeArabicLine('شروط العقد'), 12)
