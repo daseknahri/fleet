@@ -40,3 +40,47 @@ export const schema = z.object({
 })
 
 export type FormFields = z.infer<typeof schema>
+
+// CreateBooking 400 fix (19 Dec 2026): the create form's required
+// guards. The shared schema above stays permissive for UpdateBooking
+// (an existing booking may legitimately hold Cancelled/Paid) and
+// QuickCreate (its own required checks); creating a NEW staff
+// reservation requires every picker + both dates, and the only
+// creatable status is Pending — the backend 400s Cancelled/Deposit/
+// Paid at create, so the form must never offer or submit them.
+const requiredOption = optionSchema.extend({ _id: z.string().min(1) })
+const requiredSupplier = supplierSchema.extend({ _id: z.string().min(1) })
+
+export const createSchema = schema.extend({
+  supplier: requiredSupplier,
+  driver: requiredOption,
+  pickupLocation: requiredOption,
+  dropOffLocation: requiredOption,
+  car: requiredOption,
+  from: z.date(),
+  to: z.date(),
+  status: z.literal('pending'),
+  channel: z.enum(['whatsapp', 'phone', 'walkIn']),
+}).superRefine((data, ctx) => {
+  if (data.from >= data.to) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: commonStrings.FIELD_NOT_VALID })
+  }
+  // An additional driver without identity fields used to reach the
+  // backend and fail the Mongoose save as a 500; require them here.
+  if (data.additionalDriver) {
+    if (!data.additionalDriverFullName?.trim()) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverFullName'], message: commonStrings.REQUIRED })
+    }
+    if (!data.additionalDriverEmail?.trim()) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverEmail'], message: commonStrings.REQUIRED })
+    }
+    if (!data.additionalDriverPhone?.trim()) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverPhone'], message: commonStrings.REQUIRED })
+    }
+    if (!data.additionalDriverBirthDate) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverBirthDate'], message: commonStrings.REQUIRED })
+    }
+  }
+})
+
+export type CreateFormFields = z.infer<typeof createSchema>

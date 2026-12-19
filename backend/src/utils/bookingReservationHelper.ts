@@ -139,14 +139,24 @@ export const hasPastPickup = (from: Date | string): boolean =>
  * operating day). Unset values fall back to the model defaults
  * (1h lead, 1h minimum, 0–23 window).
  */
-export const validateBookingWindow = async (from: Date, to: Date): Promise<string | null> => {
+export const validateBookingWindow = async (
+  from: Date,
+  to: Date,
+  options?: { exemptLeadTime?: boolean },
+): Promise<string | null> => {
   const settings = await Setting.findOne({}).lean()
   const minPickupHours = settings?.minPickupHours ?? 1
   const minRentalHours = settings?.minRentalHours ?? 1
   const minHour = settings?.minPickupDropoffHour ?? 0
   const maxHour = settings?.maxPickupDropoffHour ?? 23
   const now = new Date()
-  if (from.getTime() - now.getTime() < minPickupHours * 60 * 60 * 1000) {
+  // CreateBooking 400 fix (19 Dec 2026): staff creating a reservation
+  // at the counter (walk-in / WhatsApp / phone) are exempt from the
+  // lead time — the client is here and the operator knows the car is
+  // ready; "pickup now" must not 400 BOOKING_TOO_SOON. The lead time
+  // still binds customer checkout and car search (no exemption
+  // there), and the minimum rental + hour window still bind staff.
+  if (!options?.exemptLeadTime && from.getTime() - now.getTime() < minPickupHours * 60 * 60 * 1000) {
     return `BOOKING_TOO_SOON: Pickup must be at least ${minPickupHours} hour(s) from now.`
   }
   if (to.getTime() - from.getTime() < minRentalHours * 60 * 60 * 1000) {

@@ -84,10 +84,13 @@ export const getLocation = (id: string): Promise<bookcarsTypes.Location> =>
  * @param {number} size
  * @returns {Promise<bookcarsTypes.Result<bookcarsTypes.Location>>}
  */
-export const getLocations = (keyword: string, page: number, size: number): Promise<bookcarsTypes.Result<bookcarsTypes.Location>> =>
+export const getLocations = (keyword: string, page: number, size: number, supplierId?: string): Promise<bookcarsTypes.Result<bookcarsTypes.Location>> =>
   axiosInstance
     .get(
-      `/api/locations/${page}/${size}/${UserService.getLanguage()}/?s=${encodeURIComponent(keyword)}`,
+      // CreateBooking 400 fix: agency-scoped picker — the backend
+      // returns only locations the agency can actually book with
+      // (its own, shared, or assigned to one of its cars).
+      `/api/locations/${page}/${size}/${UserService.getLanguage()}/?s=${encodeURIComponent(keyword)}${supplierId ? `&supplier=${encodeURIComponent(supplierId)}` : ''}`,
       { withCredentials: true }
     )
     .then((res) => res.data)

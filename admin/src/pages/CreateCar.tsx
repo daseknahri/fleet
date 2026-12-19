@@ -92,9 +92,9 @@ const CreateCar = () => {
       franchiseReducedAmount: '2000',
       franchiseBuybackDailyRate: '70',
       supplier: undefined,
-      minimumAge: String(env.MINIMUM_AGE),
+      minimumAge: '23',
       locations: [],
-      dailyPrice: '',
+      dailyPrice: '300',
       discountedDailyPrice: '',
       hourlyPrice: '',
       discountedHourlyPrice: '',
@@ -104,27 +104,27 @@ const CreateCar = () => {
       discountedWeeklyPrice: '',
       monthlyPrice: '',
       discountedMonthlyPrice: '',
-      deposit: '',
+      deposit: '5000',
       available: true,
       // Fleet statuses (scorecard #15): operator-set state of the car.
       operationalStatus: bookcarsTypes.CarOperationalStatus.InService,
       fullyBooked: false,
       comingSoon: false,
       blockOnPay: true,
-      type: '',
-      gearbox: '',
-      seats: '',
-      doors: '',
-      aircon: false,
+      type: bookcarsTypes.CarType.Diesel,
+      gearbox: bookcarsTypes.GearboxType.Manual,
+      seats: '5',
+      doors: '5',
+      aircon: true,
       mileage: '',
-      fuelPolicy: '',
+      fuelPolicy: bookcarsTypes.FuelPolicy.FullToFull,
       cancellation: '',
       amendments: '',
       theftProtection: '',
       collisionDamageWaiver: '',
       fullInsurance: '',
       additionalDriver: '',
-      range: '',
+      range: bookcarsTypes.CarRange.Mini,
       multimedia: [],
       rating: '',
       co2: '',
@@ -397,6 +397,7 @@ const CreateCar = () => {
       <div className="create-car">
         <Paper className="car-form car-form-wrapper" elevation={10} style={visible ? {} : { display: 'none' }}>
           <h1 className="car-form-title">{strings.NEW_CAR_HEADING}</h1>
+          <p className="form-help">{strings.DEFAULTS_HELP}</p>
           <form onSubmit={handleSubmit(onSubmit, onError)}>
             <Avatar
               type={bookcarsTypes.RecordType.Car}
@@ -528,7 +529,7 @@ const CreateCar = () => {
 
             <FormControl fullWidth margin="dense">
               <TextField
-                label={`${strings.DAILY_PRICE} (${commonStrings.CURRENCY})`}
+                label={`${strings.DAILY_PRICE} (${csStrings.CAR_CURRENCY})`}
                 {...register('dailyPrice')}
                 error={!!errors.dailyPrice}
                 helperText={errors.dailyPrice?.message}
@@ -710,7 +711,7 @@ const CreateCar = () => {
 
                 <FormControl fullWidth margin="dense">
                   <TextField
-                    label={`${strings.DISCOUNTED_MONThLY_PRICE} (${commonStrings.CURRENCY})`}
+                    label={`${strings.DISCOUNTED_MONTHLY_PRICE} (${commonStrings.CURRENCY})`}
                     {...register('discountedMonthlyPrice')}
                     variant="standard"
                     autoComplete="off"
@@ -1290,6 +1291,7 @@ const CreateCar = () => {
               <InfoIcon />
               <span>{commonStrings.OPTIONAL}</span>
             </div>
+            <p className="form-help">{strings.EXTRAS_HELP}</p>
 
             <FormControl fullWidth margin="dense" className="checkbox-fc">
               <FormControlLabel
@@ -1389,7 +1391,7 @@ const CreateCar = () => {
 
             <FormControl fullWidth margin="dense">
               <TextField
-                label={`${csStrings.COLLISION_DAMAGE_WAVER} (${csStrings.CAR_CURRENCY})`}
+                label={`${csStrings.COLLISION_DAMAGE_WAIVER} (${csStrings.CAR_CURRENCY})`}
                 {...register('collisionDamageWaiver')}
                 variant="standard"
                 autoComplete="off"

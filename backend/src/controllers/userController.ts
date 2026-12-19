@@ -2834,7 +2834,7 @@ export const getUsers = async (req: Request, res: Response) => {
     const page = strictPage(req.params.page)
     const size = strictSize(req.params.size, 2000)
     const { body }: { body: bookcarsTypes.GetUsersBody } = req
-    const { types, user: userId, filters } = body || ({} as bookcarsTypes.GetUsersBody)
+    const { types, user: userId, filters, supplier: supplierFilter, bookableOnly } = body || ({} as bookcarsTypes.GetUsersBody)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
       sendApiError(req, res, 400, 'INVALID_PAGE_OR_SIZE')
@@ -2877,9 +2877,34 @@ export const getUsers = async (req: Request, res: Response) => {
       ],
     }
 
+    // CreateBooking 400 fix (19 Dec 2026): the driver picker scopes
+    // to the booking agency. Staff/owner are already agency-scoped
+    // below; a platform admin previously saw every client and could
+    // pick another agency's, which 400s at create. An explicit
+    // supplier filter therefore applies the same visibility rule for
+    // admins, and must match the caller's own agency for staff.
+    if (supplierFilter !== undefined && !mongoose.Types.ObjectId.isValid(supplierFilter)) {
+      res.status(400).send('INVALID_SUPPLIER: The agency id is not valid.')
+      return
+    }
+    if (supplierFilter && sessionUser.type === bookcarsTypes.UserType.Admin) {
+      const bookingDriverIds = await Booking.distinct('driver', { supplier: supplierFilter })
+      $match.$and!.push({
+        type: bookcarsTypes.UserType.User,
+        $or: [
+          { supplier: new mongoose.Types.ObjectId(supplierFilter) },
+          { _id: { $in: bookingDriverIds } },
+        ],
+      } as mongoose.QueryFilter<env.User>)
+    }
+
     if ([bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)) {
       const agencyId = agencySupplierId(req)
       if (!agencyId) {
+        res.status(403).send('Agency membership is required')
+        return
+      }
+      if (supplierFilter && supplierFilter !== agencyId) {
         res.status(403).send('Agency membership is required')
         return
       }
@@ -2896,6 +2921,31 @@ export const getUsers = async (req: Request, res: Response) => {
           { _id: { $in: bookingDriverIds } },
         ],
       } as mongoose.QueryFilter<env.User>)
+    }
+
+    // CreateBooking 400 fix: bookableOnly (driver picker) hides
+    // clients the create path would refuse — blocked/blacklisted
+    // (403 CLIENT_BLOCKED) and, when an agency scope is known,
+    // another agency's client (400 'Booking customer not found').
+    // Platform customers (supplier null) stay bookable. The clients
+    // list does not send this flag and still shows everyone.
+    if (bookableOnly === true) {
+      $match.$and!.push({
+        blacklisted: { $ne: true },
+        clientStatus: { $ne: bookcarsTypes.ClientStatus.Blocked },
+      } as mongoose.QueryFilter<env.User>)
+      const scopeAgencyId = sessionUser.type === bookcarsTypes.UserType.Admin
+        ? supplierFilter
+        : agencySupplierId(req)
+      if (scopeAgencyId) {
+        $match.$and!.push({
+          $or: [
+            { supplier: new mongoose.Types.ObjectId(scopeAgencyId) },
+            { supplier: null },
+            { supplier: { $exists: false } },
+          ],
+        } as mongoose.QueryFilter<env.User>)
+      }
     }
 
     if (userId) {

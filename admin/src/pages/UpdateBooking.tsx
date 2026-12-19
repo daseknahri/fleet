@@ -1478,7 +1478,7 @@ const UpdateBooking = () => {
                       }}
                     />
                   }
-                  label={csStrings.COLLISION_DAMAGE_WAVER}
+                  label={csStrings.COLLISION_DAMAGE_WAIVER}
                   className="checkbox-fcl"
                 />
               </FormControl>

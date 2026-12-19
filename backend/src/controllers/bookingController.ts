@@ -251,15 +251,26 @@ export const create = async (req: Request, res: Response) => {
     const pickupLocationId = getId(bookingInput?.pickupLocation as string | { _id?: string })
     const dropOffLocationId = getId(bookingInput?.dropOffLocation as string | { _id?: string })
 
+    // CreateBooking 400 fix: name the actual refusal instead of one
+    // opaque 'Invalid booking or agency scope' for every cause — the
+    // admin toast now surfaces this text to the operator.
     if (!sessionUser || !bookingInput
-      || ![bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff, bookcarsTypes.UserType.Admin].includes(sessionUser.type)
-      || ([bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type) && (!agencyId || submittedSupplierId !== agencyId))
-      || !mongoose.isValidObjectId(supplierId)
-      || !mongoose.isValidObjectId(carId)
-      || !mongoose.isValidObjectId(driverId)
-      || !mongoose.isValidObjectId(pickupLocationId)
-      || !mongoose.isValidObjectId(dropOffLocationId)
-      || (bookingInput.price !== undefined && bookingInput.price !== null && (typeof bookingInput.price !== 'number' || !Number.isFinite(bookingInput.price) || bookingInput.price < 0 || exceedsMoneyCeiling(bookingInput.price)))
+      || ![bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff, bookcarsTypes.UserType.Admin].includes(sessionUser.type)) {
+      res.status(400).send('Invalid booking or agency scope')
+      return
+    }
+    if ([bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type)
+      && (!agencyId || submittedSupplierId !== agencyId)) {
+      res.status(400).send('BOOKING_AGENCY_SCOPE: The booking agency does not match your agency.')
+      return
+    }
+    if (!mongoose.isValidObjectId(supplierId) || !mongoose.isValidObjectId(carId)
+      || !mongoose.isValidObjectId(driverId) || !mongoose.isValidObjectId(pickupLocationId)
+      || !mongoose.isValidObjectId(dropOffLocationId)) {
+      res.status(400).send('BOOKING_FIELDS_REQUIRED: Agency, car, driver, pickup location and drop-off location are all required.')
+      return
+    }
+    if ((bookingInput.price !== undefined && bookingInput.price !== null && (typeof bookingInput.price !== 'number' || !Number.isFinite(bookingInput.price) || bookingInput.price < 0 || exceedsMoneyCeiling(bookingInput.price)))
       || (bookingInput.additionalDriver && !body.additionalDriver)
       || hasInvalidBookingFlags(bookingInput as unknown as Record<string, unknown>)
       || !Object.values(bookcarsTypes.BookingStatus).includes(bookingInput.status)) {
@@ -389,7 +400,9 @@ export const create = async (req: Request, res: Response) => {
     // R10-C06 — the booking settings are enforced server-side
     // (they were UI-only before): lead time, minimum duration
     // and the pickup/drop-off hour window.
-    const windowError = await validateBookingWindow(fromDate, toDate)
+    // Staff create (walk-in/WhatsApp/phone): lead-time exempt, see
+    // validateBookingWindow. Checkout/search keep the lead time.
+    const windowError = await validateBookingWindow(fromDate, toDate, { exemptLeadTime: true })
     if (windowError) {
       res.status(400).send(windowError)
       return

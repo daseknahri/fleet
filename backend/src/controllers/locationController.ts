@@ -810,8 +810,34 @@ export const getLocations = async (req: Request, res: Response) => {
     const keyword = escapeStringRegexp(String(req.query.s || ''))
     const options = 'i'
 
+    // CreateBooking 400 fix (19 Dec 2026): optional agency scope for
+    // the booking location pickers (?supplier=<agencyId>). Only
+    // locations the agency can actually book with are returned: its
+    // own, shared (supplier null), or assigned to one of its cars —
+    // another agency's location used to be pickable and then 400'd
+    // at create ('Vehicle and locations must belong to the booking
+    // agency'). Unscoped calls (public/frontend lists) are unchanged.
+    const supplierParam = typeof req.query.supplier === 'string' ? req.query.supplier : ''
+    let agencyMatch: Record<string, unknown> | null = null
+    if (supplierParam) {
+      if (!mongoose.isValidObjectId(supplierParam)) {
+        res.status(400).send('INVALID_SUPPLIER: The agency id is not valid.')
+        return
+      }
+      const carLocationIds = await Car.distinct('locations', { supplier: supplierParam, deletedAt: null })
+      agencyMatch = {
+        $or: [
+          { supplier: new mongoose.Types.ObjectId(supplierParam) },
+          { supplier: null },
+          { supplier: { $exists: false } },
+          { _id: { $in: carLocationIds } },
+        ],
+      }
+    }
+
     const locations = await Location.aggregate(
       [
+        ...(agencyMatch ? [{ $match: agencyMatch }] : []),
         {
           $lookup: {
             from: 'LocationValue',

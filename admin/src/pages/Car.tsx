@@ -362,7 +362,7 @@ const Car = () => {
                   </li>
                   <li>
                     <Tooltip
-                      title={car.collisionDamageWaiver > -1 ? strings.COLLISION_DAMAGE_WAVER_TOOLTIP : helper.getCollisionDamageWaiver(car.collisionDamageWaiver, language)}
+                      title={car.collisionDamageWaiver > -1 ? strings.COLLISION_DAMAGE_WAIVER_TOOLTIP : helper.getCollisionDamageWaiver(car.collisionDamageWaiver, language)}
                       placement="left"
                     >
                       <div className="car-info-list-item">

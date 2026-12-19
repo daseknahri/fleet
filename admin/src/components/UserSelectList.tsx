@@ -13,6 +13,9 @@ interface UserSelectListProps {
   label?: string
   required?: boolean
   variant?: TextFieldVariants
+  // CreateBooking 400 fix: scope drivers to the booking agency
+  // (bookable clients only — see UserService.getDrivers).
+  supplierId?: string
   onChange?: (values: bookcarsTypes.Option[]) => void
 }
 
@@ -22,6 +25,7 @@ const UserSelectList = ({
   label,
   required,
   variant,
+  supplierId,
   onChange
 }: UserSelectListProps) => {
   const [init, setInit] = useState(false)
@@ -33,8 +37,8 @@ const UserSelectList = ({
   const [selectedOptions, setSelectedOptions] = useState<bookcarsTypes.Option[]>([])
 
   useEffect(() => {
-    const _value = multiple ? value as bookcarsTypes.Option[] : [value as bookcarsTypes.Option]
-    if (value && !bookcarsHelper.arrayEqual(selectedOptions, _value)) {
+    const _value = multiple ? value as bookcarsTypes.Option[] : value ? [value as bookcarsTypes.Option] : []
+    if (!bookcarsHelper.arrayEqual(selectedOptions, _value)) {
       setSelectedOptions(_value)
     }
   }, [multiple, value, selectedOptions])
@@ -45,11 +49,25 @@ const UserSelectList = ({
       return { _id: _id as string, name: fullName, image: avatar }
     })
 
+  // Agency scope changed: drop cached rows so the next open refetches
+  // drivers for the new agency instead of offering stale options.
+  const [lastSupplierId, setLastSupplierId] = useState(supplierId)
+  useEffect(() => {
+    if (supplierId !== lastSupplierId) {
+      setLastSupplierId(supplierId)
+      setInit(false)
+      setDrivers([])
+      setPage(1)
+      setKeyword('')
+      setFetch(false)
+    }
+  }, [supplierId, lastSupplierId])
+
   const fetchData = async (_page: number, _keyword: string, onFetch?: bookcarsTypes.DataEvent<bookcarsTypes.User>) => {
     try {
       setLoading(true)
 
-      const data = await UserService.getDrivers(_keyword, _page, env.PAGE_SIZE)
+      const data = await UserService.getDrivers(_keyword, _page, env.PAGE_SIZE, supplierId)
 
       const _data = data && data.length > 0 ? data[0] : { pageInfo: { totalRecord: 0 }, resultData: [] }
       if (!_data) {

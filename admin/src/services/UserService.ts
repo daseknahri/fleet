@@ -284,11 +284,14 @@ export const getUser = (id?: string): Promise<bookcarsTypes.User | null> => {
  * @param {number} size
  * @returns {Promise<bookcarsTypes.Result<bookcarsTypes.User>>}
  */
-export const getDrivers = (keyword: string, page: number, size: number): Promise<bookcarsTypes.Result<bookcarsTypes.User>> =>
+export const getDrivers = (keyword: string, page: number, size: number, supplierId?: string): Promise<bookcarsTypes.Result<bookcarsTypes.User>> =>
   axiosInstance
     .post(
       `/api/users/${page}/${size}/?s=${encodeURIComponent(keyword)}`,
-      { types: [bookcarsTypes.RecordType.User] },
+      // CreateBooking 400 fix: scope the driver picker to the booking
+      // agency and to bookable clients only (blocked/blacklisted and
+      // another agency's client 400/403 at create).
+      { types: [bookcarsTypes.RecordType.User], supplier: supplierId, bookableOnly: !!supplierId },
       { withCredentials: true }
     )
     .then((res) => res.data)

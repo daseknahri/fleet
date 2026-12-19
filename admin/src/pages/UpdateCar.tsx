@@ -889,7 +889,7 @@ const UpdateCar = () => {
 
                   <FormControl fullWidth margin="dense">
                     <TextField
-                      label={`${strings.DISCOUNTED_MONThLY_PRICE} (${commonStrings.CURRENCY})`}
+                      label={`${strings.DISCOUNTED_MONTHLY_PRICE} (${commonStrings.CURRENCY})`}
                       {...register('discountedMonthlyPrice')}
                       variant="standard"
                       autoComplete="off"
@@ -1567,7 +1567,7 @@ const UpdateCar = () => {
 
               <FormControl fullWidth margin="dense">
                 <TextField
-                  label={`${csStrings.COLLISION_DAMAGE_WAVER} (${csStrings.CAR_CURRENCY})`}
+                  label={`${csStrings.COLLISION_DAMAGE_WAIVER} (${csStrings.CAR_CURRENCY})`}
                   {...register('collisionDamageWaiver')}
                   variant="standard"
                   autoComplete="off"

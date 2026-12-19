@@ -57,11 +57,14 @@ export const error = (err?: unknown, message?: string) => {
   if (err && console?.log) {
     console.log(err)
   }
-  if (message) {
-    toast.error(message)
-  } else {
-    toast.error(commonStrings.GENERIC_ERROR)
-  }
+  // CreateBooking 400 fix (19 Dec 2026): surface the server's own
+  // refusal text (err.response.data) instead of always showing the
+  // generic toast — the operator could not tell WHICH validation
+  // fired (lead time, location scope, status...). An explicit
+  // caller message still wins as the fallback when the server sent
+  // no readable text. Capped so a long body cannot flood the toast.
+  const text = getErrorMessage(err, message || commonStrings.GENERIC_ERROR)
+  toast.error(text.length > 400 ? `${text.slice(0, 400)}…` : text)
 }
 
 /**
@@ -339,11 +342,11 @@ export const getCollisionDamageWaiver = (collisionDamageWaiver: number, language
   const fr = bookcarsHelper.isFrench(language)
 
   if (collisionDamageWaiver === -1) {
-    return `${strings.COLLISION_DAMAGE_WAVER}${fr ? ' : ' : ': '}${strings.UNAVAILABLE}`
+    return `${strings.COLLISION_DAMAGE_WAIVER}${fr ? ' : ' : ': '}${strings.UNAVAILABLE}`
   } if (collisionDamageWaiver === 0) {
-    return `${strings.COLLISION_DAMAGE_WAVER}${fr ? ' : ' : ': '}${strings.INCLUDED}${fr ? 'e' : ''}`
+    return `${strings.COLLISION_DAMAGE_WAIVER}${fr ? ' : ' : ': '}${strings.INCLUDED}${fr ? 'e' : ''}`
   }
-  return `${strings.COLLISION_DAMAGE_WAVER}${fr ? ' : ' : ': '}${bookcarsHelper.formatPrice(collisionDamageWaiver, commonStrings.CURRENCY, language)}${commonStrings.DAILY}`
+  return `${strings.COLLISION_DAMAGE_WAIVER}${fr ? ' : ' : ': '}${bookcarsHelper.formatPrice(collisionDamageWaiver, commonStrings.CURRENCY, language)}${commonStrings.DAILY}`
 }
 
 /**

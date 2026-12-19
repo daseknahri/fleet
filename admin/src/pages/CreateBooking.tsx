@@ -45,7 +45,7 @@ import StatusList from '@/components/StatusList'
 import DateTimePicker from '@/components/DateTimePicker'
 import DatePicker from '@/components/DatePicker'
 import { Option, Supplier } from '@/models/common'
-import { schema, FormFields } from '@/models/BookingForm'
+import { createSchema, CreateFormFields } from '@/models/BookingForm'
 
 import useDirtyFormWarning from '@/hooks/useDirtyFormWarning'
 import '@/assets/css/create-booking.css'
@@ -75,10 +75,17 @@ const CreateBooking = () => {
   const [agentValue, setAgentValue] = useState('')
   // GA-PAR-10: 409-retry overlap exception — hidden until a conflict
   // response reveals it, and only ever offered to Owner/Manager.
+  const [isAdmin, setIsAdmin] = useState(false)
   const canOverlapException = agencyPermissions?.role === bookcarsTypes.AgencyRole.Owner
     || agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
+    || isAdmin
   const [overlapConflict, setOverlapConflict] = useState(false)
   const [overlapReason, setOverlapReason] = useState('')
+  // CreateBooking 400 fix: eligibility override (under minimum age /
+  // licence expiry) — revealed by the server's 409 ELIGIBILITY_WARNING,
+  // Owner/Manager (or platform admin) only, reason recorded server-side.
+  const [eligibilityConflict, setEligibilityConflict] = useState(false)
+  const [eligibilityReason, setEligibilityReason] = useState('')
   // R9-61 - reserved periods of the chosen car (GET /api/car/:id/
   // reserved-periods): greyed-out picker days + the list below the
   // pickers. R9-60 - the submit guard below reads the same list.
@@ -96,8 +103,8 @@ const CreateBooking = () => {
     formState: { errors, isSubmitting, isDirty },
     clearErrors,
     getValues,
-  } = useForm<FormFields>({
-    resolver: zodResolver(schema),
+  } = useForm<CreateFormFields>({
+    resolver: zodResolver(createSchema),
     mode: 'onSubmit',
     defaultValues: {
       supplier: undefined,
@@ -105,7 +112,8 @@ const CreateBooking = () => {
       pickupLocation: undefined,
       dropOffLocation: undefined,
       car: undefined,
-      status: undefined,
+      // Only Pending is creatable (backend 400s Cancelled/Deposit/Paid).
+      status: 'pending',
       channel: 'whatsapp',
       depositMethod: undefined,
       cancellation: false,
@@ -123,6 +131,20 @@ const CreateBooking = () => {
   useDirtyFormWarning(isDirty)
   const supplier = useWatch({ control, name: 'supplier' })
   const supplierId = supplier?._id as string | undefined
+
+  // CreateBooking 400 fix: staff/manager/owner act for their own
+  // agency — auto-set it from the membership context and hide the
+  // free supplier picker (it listed every agency, the suppliers
+  // endpoint is admin-only, and picking another agency 400'd).
+  // Only a platform admin (no agency of their own) picks a supplier.
+  const agencySupplierId = agencyPermissions?.supplier || undefined
+  useEffect(() => {
+    if (agencySupplierId && getValues('supplier')?._id !== agencySupplierId) {
+      setValue('supplier', { _id: agencySupplierId, name: getValues('supplier')?.name || '' } as Supplier)
+    }
+  }, [agencySupplierId, getValues, setValue])
+  const showSupplierPicker = isAdmin
+    || (!!agencyPermissions?.loaded && !agencySupplierId && !isSupplier)
 
   // GA-PAR-07: load the agency's active agents for the picker whenever the
   // booking's supplier is known (the backend re-scopes to the caller's
@@ -182,6 +204,11 @@ const CreateBooking = () => {
   }, [carObj?._id])
 
   const pickupLocation = useWatch({ control, name: 'pickupLocation' })
+  const dropOffLocation = useWatch({ control, name: 'dropOffLocation' })
+  const driver = useWatch({ control, name: 'driver' })
+  const channel = useWatch({ control, name: 'channel' })
+  const depositMethod = useWatch({ control, name: 'depositMethod' })
+  const status = useWatch({ control, name: 'status' })
   const from = useWatch({ control, name: 'from' })
   const to = useWatch({ control, name: 'to' })
   const additionalDriverEnabled = useWatch({ control, name: 'additionalDriver' })
@@ -206,9 +233,16 @@ const CreateBooking = () => {
     return reservedPeriods.some((period) => dayStart < new Date(period.to) && dayEnd > new Date(period.from))
   }
 
-  const onSubmit = async (data: FormFields) => {
+  // Locations the chosen car can actually be picked up / returned at
+  // (the backend 400s any other location). Car payloads carry either
+  // populated locations or raw ids depending on the endpoint.
+  const carLocationIds = (car?: bookcarsTypes.Car): string[] => (car?.locations || [])
+    .map((location) => (typeof location === 'string' ? location : location?._id))
+    .filter((id): id is string => !!id)
+
+  const onSubmit = async (data: CreateFormFields) => {
     if (!carObj || fromError || toError) {
-      helper.error()
+      helper.error(undefined, strings.REQUIRED_FIELDS)
       return
     }
 
@@ -218,7 +252,7 @@ const CreateBooking = () => {
     // (overlapConflict) skips the guard by design.
     if (data.from && data.to && !overlapConflict && reservedPeriods.some((period) => data.from! < new Date(period.to) && data.to! > new Date(period.from))) {
       setOverlapWarning(true)
-      helper.error()
+      helper.error(undefined, strings.OVERLAP_WARNING)
       return
     }
     setOverlapWarning(false)
@@ -277,12 +311,17 @@ const CreateBooking = () => {
       additionalDriver: additionalDriverSet,
     }
 
+    if (agentId && agentValue !== '' && (!Number.isFinite(Number(agentValue)) || Number(agentValue) < 0)) {
+      helper.error(undefined, strings.REQUIRED_FIELDS)
+      return
+    }
+
     // GA-PAR-10: on the retry after a revealed conflict, the same
     // payload is resubmitted with the exception reason attached; the
     // backend re-checks the role and stamps author/time server-side.
     if (overlapConflict) {
       if (!canOverlapException || overlapReason.trim().length < 3 || overlapReason.trim().length > 1000) {
-        helper.error()
+        helper.error(undefined, strings.OVERLAP_REASON)
         return
       }
       booking.overlapException = { reason: overlapReason }
@@ -293,14 +332,23 @@ const CreateBooking = () => {
       const price = await bookcarsHelper.calculateTotalPrice(carObj, from!, to!, carObj.supplier.priceChangeRate || 0, options)
       // R18 — server reprices; a discount is explicit amount + reason.
       const discount = discountAmount.trim() === '' ? 0 : Number(discountAmount)
-      if (!Number.isFinite(discount) || discount < 0 || (discount > 0 && discountReason.trim().length < 3)) {
-        helper.error()
+      if (!Number.isFinite(discount) || discount < 0 || discount > price || (discount > 0 && discountReason.trim().length < 3)) {
+        helper.error(undefined, strings.DISCOUNT_REASON)
         return
       }
       booking.price = Number((price - discount).toFixed(2))
-      const payload = discount > 0
+      const payload: bookcarsTypes.UpsertBookingPayload = discount > 0
         ? { booking, additionalDriver: _additionalDriver, discountAmount: discount, discountReason: discountReason.trim() }
         : { booking, additionalDriver: _additionalDriver }
+      // Eligibility override retry: attach the Owner/Manager reason;
+      // the backend re-checks the role and stamps who/when + warnings.
+      if (eligibilityConflict) {
+        if (!canOverlapException || eligibilityReason.trim().length < 3 || eligibilityReason.trim().length > 1000) {
+          helper.error(undefined, strings.ELIGIBILITY_REASON)
+          return
+        }
+        payload.eligibilityOverride = { reason: eligibilityReason.trim() }
+      }
 
       const _booking = await BookingService.create(payload)
 
@@ -312,9 +360,22 @@ const CreateBooking = () => {
     } catch (err) {
       // GA-PAR-10: a 409 conflict reveals the exception offer to
       // Owner/Manager only; everyone else keeps the plain error.
-      const status = (err as { response?: { status?: number } })?.response?.status
-      if (status === 409 && canOverlapException && !overlapConflict) {
+      // CreateBooking 400 fix: an ELIGIBILITY_WARNING 409 reveals the
+      // eligibility-override offer instead (same Owner/Manager gate);
+      // every other refusal surfaces the server's own text in the
+      // toast via helper.error, so the operator sees the real cause.
+      const httpStatus = (err as { response?: { status?: number } })?.response?.status
+      const serverText = helper.getErrorMessage(err, '')
+      if (httpStatus === 409 && serverText.includes('ELIGIBILITY_WARNING')
+        && canOverlapException && !eligibilityConflict) {
+        setEligibilityConflict(true)
+        helper.error(err)
+        return
+      }
+      if (httpStatus === 409 && !serverText.includes('ELIGIBILITY_WARNING')
+        && canOverlapException && !overlapConflict) {
         setOverlapConflict(true)
+        helper.error(err)
         return
       }
       helper.error(err)
@@ -324,6 +385,7 @@ const CreateBooking = () => {
   const onLoad = (user?: bookcarsTypes.User) => {
     if (user) {
       setVisible(true)
+      setIsAdmin(user.type === bookcarsTypes.RecordType.Admin)
 
       if (user.type === bookcarsTypes.RecordType.Supplier) {
         setValue('supplier', { _id: user._id, name: user.fullName, image: user.avatar } as Supplier)
@@ -386,16 +448,27 @@ const CreateBooking = () => {
         <Paper className="booking-form booking-form-wrapper" elevation={10} style={visible ? {} : { display: 'none' }}>
           <h1 className="booking-form-title">{strings.NEW_BOOKING_HEADING}</h1>
           <p className="form-help">{strings.AFTER_SUBMIT_HELP}</p>
-          <form onSubmit={handleSubmit(onSubmit)}>
-            {!isSupplier && (
+          <form onSubmit={handleSubmit(onSubmit, () => helper.error(undefined, strings.REQUIRED_FIELDS))}>
+            {showSupplierPicker && (
               <FormControl fullWidth margin="dense">
                 <SupplierSelectList
                   label={blStrings.SUPPLIER}
                   required
                   variant="standard"
                   value={prefillSupplier}
-                  onChange={(values) => setValue('supplier', values.length > 0 ? values[0] as Option : undefined)}
+                  onChange={(values) => {
+                    // Agency changed (admin): every agency-scoped
+                    // picker below must be re-picked for the new agency.
+                    setValue('supplier', values.length > 0 ? values[0] as Option : undefined as never)
+                    setValue('driver', undefined as never)
+                    setValue('pickupLocation', undefined as never)
+                    setValue('dropOffLocation', undefined as never)
+                    setValue('car', undefined as never)
+                    setCarObj(undefined)
+                    setPrefillCar(undefined)
+                  }}
                 />
+                {errors.supplier && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
               </FormControl>
             )}
 
@@ -403,16 +476,40 @@ const CreateBooking = () => {
               label={blStrings.DRIVER}
               required
               variant="standard"
-              onChange={(values) => setValue('driver', values.length > 0 ? values[0] as Option : undefined)}
+              supplierId={supplierId}
+              value={driver}
+              onChange={(values) => setValue('driver', values.length > 0 ? values[0] as Option : undefined as never)}
             />
+            {errors.driver && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
 
             <FormControl fullWidth margin="dense">
               <LocationSelectList
                 label={bfStrings.PICK_UP_LOCATION}
                 required
                 variant="standard"
-                onChange={(values) => setValue('pickupLocation', values.length > 0 ? values[0] as Option : undefined)}
+                supplierId={supplierId}
+                value={pickupLocation}
+                onChange={(values) => {
+                  const next = values.length > 0 ? values[0] as Option : undefined
+                  const previousPickup = getValues('pickupLocation')
+                  const currentDropOff = getValues('dropOffLocation')
+                  setValue('pickupLocation', next as never)
+                  // Drop-off defaults to pickup: it follows while it
+                  // is unset or still mirrors the previous pickup.
+                  if (next && (!currentDropOff || currentDropOff._id === previousPickup?._id)) {
+                    setValue('dropOffLocation', next)
+                  }
+                  // A pickup the chosen car does not serve strands
+                  // the car (backend 400) — clear it for re-picking.
+                  if (carObj && next && carLocationIds(carObj).length > 0
+                    && !carLocationIds(carObj).includes(next._id)) {
+                    setValue('car', undefined as never)
+                    setCarObj(undefined)
+                    setPrefillCar(undefined)
+                  }
+                }}
               />
+              {errors.pickupLocation && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
             </FormControl>
 
             <FormControl fullWidth margin="dense">
@@ -420,8 +517,12 @@ const CreateBooking = () => {
                 label={bfStrings.DROP_OFF_LOCATION}
                 required
                 variant="standard"
-                onChange={(values) => setValue('dropOffLocation', values.length > 0 ? values[0] as Option : undefined)}
+                supplierId={supplierId}
+                allowedIds={carObj ? carLocationIds(carObj) : undefined}
+                value={dropOffLocation}
+                onChange={(values) => setValue('dropOffLocation', values.length > 0 ? values[0] as Option : undefined as never)}
               />
+              {errors.dropOffLocation && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
             </FormControl>
 
             <CarSelectList
@@ -431,11 +532,31 @@ const CreateBooking = () => {
               value={prefillCar}
               onChange={(values) => {
                 const _car = values.length > 0 ? values[0] as bookcarsTypes.Car : undefined
-                setValue('car', _car)
+                setValue('car', _car as never)
                 setCarObj(_car)
+                if (_car) {
+                  // A drop-off this car does not serve would 400 —
+                  // reset it to the pickup (the default return).
+                  const ids = carLocationIds(_car)
+                  const currentDropOff = getValues('dropOffLocation')
+                  const currentPickup = getValues('pickupLocation')
+                  if (ids.length > 0 && currentDropOff && !ids.includes(currentDropOff._id)
+                    && currentPickup && ids.includes(currentPickup._id)) {
+                    setValue('dropOffLocation', currentPickup)
+                  }
+                  // Options the new car does not offer must not stay
+                  // switched on (they would still be charged).
+                  const optionKeys = ['cancellation', 'amendments', 'theftProtection', 'collisionDamageWaiver', 'fullInsurance', 'additionalDriver'] as const
+                  optionKeys.forEach((key) => {
+                    if (!helper.carOptionAvailable(_car, key)) {
+                      setValue(key, false)
+                    }
+                  })
+                }
               }}
               required
             />
+            {errors.car && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
 
             <FormControl fullWidth margin="dense">
               <DateTimePicker
@@ -448,11 +569,11 @@ const CreateBooking = () => {
                 required
                 shouldDisableDate={shouldDisableDate}
                 onChange={(date) => {
-                  setValue('from', date || undefined)
+                  setValue('from', (date || undefined) as never)
                   setOverlapWarning(false)
 
                   if (date && to && date > to) {
-                    setValue('to', undefined)
+                    setValue('to', undefined as never)
                   }
                 }}
                 onError={(err: DateTimeValidationError) => {
@@ -475,7 +596,7 @@ const CreateBooking = () => {
                 required
                 shouldDisableDate={shouldDisableDate}
                 onChange={(date) => {
-                  setValue('to', date || undefined)
+                  setValue('to', (date || undefined) as never)
                   setOverlapWarning(false)
                 }}
                 onError={(err: DateTimeValidationError) => {
@@ -513,11 +634,14 @@ const CreateBooking = () => {
             <FormControl fullWidth margin="dense">
               <StatusList
                 disablePaymentStatuses
+                disableCancelled
+                value={status}
                 label={blStrings.STATUS}
                 onChange={(value) => {
-                  const currentValue = getValues('status')
-                  if (currentValue !== value) {
-                    setValue('status', value)
+                  // Only Pending is selectable at create (Deposit/
+                  // Paid/Cancelled disabled); keep the form literal.
+                  if (value === bookcarsTypes.BookingStatus.Pending) {
+                    setValue('status', 'pending')
                   }
                 }}
                 required
@@ -529,7 +653,7 @@ const CreateBooking = () => {
               <InputLabel>{strings.CHANNEL}</InputLabel>
               <Select
                 label={strings.CHANNEL}
-                value={getValues('channel') || 'whatsapp'}
+                value={channel || 'whatsapp'}
                 onChange={(e) => setValue('channel', e.target.value as 'whatsapp' | 'phone' | 'walkIn')}
               >
                 <MenuItem value="whatsapp">{strings.CHANNEL_WHATSAPP}</MenuItem>
@@ -542,7 +666,7 @@ const CreateBooking = () => {
               <InputLabel>{strings.DEPOSIT_METHOD}</InputLabel>
               <Select
                 label={strings.DEPOSIT_METHOD}
-                value={getValues('depositMethod') || ''}
+                value={depositMethod || ''}
                 onChange={(e) => setValue('depositMethod', (e.target.value || undefined) as 'cash' | 'wire' | undefined)}
               >
                 <MenuItem value="">{strings.DEPOSIT_METHOD_NONE}</MenuItem>
@@ -670,7 +794,7 @@ const CreateBooking = () => {
                     disabled={!carObj || !helper.carOptionAvailable(carObj, 'collisionDamageWaiver')}
                   />
                 }
-                label={csStrings.COLLISION_DAMAGE_WAVER}
+                label={csStrings.COLLISION_DAMAGE_WAIVER}
                 className="checkbox-fcl"
               />
             </FormControl>
@@ -781,6 +905,27 @@ const CreateBooking = () => {
                     required
                     value={overlapReason}
                     onChange={(e) => setOverlapReason(e.target.value)}
+                    inputProps={{ maxLength: 1000 }}
+                  />
+                </FormControl>
+              </div>
+            )}
+
+            {eligibilityConflict && canOverlapException && (
+              <div className="overlap-exception">
+                <div className="info">
+                  <InfoIcon />
+                  <span>{strings.ELIGIBILITY_TITLE}</span>
+                </div>
+                <p>{strings.ELIGIBILITY_TEXT}</p>
+                <FormControl fullWidth margin="dense">
+                  <TextField
+                    label={strings.ELIGIBILITY_REASON}
+                    multiline
+                    minRows={2}
+                    required
+                    value={eligibilityReason}
+                    onChange={(e) => setEligibilityReason(e.target.value)}
                     inputProps={{ maxLength: 1000 }}
                   />
                 </FormControl>

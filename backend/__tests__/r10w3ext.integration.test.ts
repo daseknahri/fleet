@@ -720,7 +720,7 @@ describe('R10-C05 — pickup and return reminders reach the customer by email', 
 })
 
 describe('R10-C06 — booking settings are enforced server-side', () => {
-  it('a 24h pickup lead refuses a pickup 2h from now in search, checkout and admin create', async () => {
+  it('a 24h pickup lead refuses search/checkout but staff create is lead-time exempt (walk-in now, 19 Dec 2026)', async () => {
     const f = await makeFixture('c06', { fromOffsetDays: 10, toOffsetDays: 12 })
     const from = new Date(Date.now() + 2 * 3600000)
     const to = new Date(Date.now() + 4 * 3600000)
@@ -756,8 +756,12 @@ describe('R10-C06 — booking settings are enforced server-side', () => {
           collisionDamageWaiver: false, fullInsurance: false, price: 200, additionalDriver: false,
         },
       })
-      expect(created.status).toBe(400)
-      expect(String(created.text)).toContain('BOOKING_TOO_SOON')
+      // Staff create exemption: the operator at the counter can book
+      // a pickup 2h (or 0h) from now despite the 24h customer lead.
+      expect(created.status).toBe(200)
+      if (created.body?._id) {
+        fixtureBookingIds.push(new mongoose.Types.ObjectId(created.body._id))
+      }
     } finally {
       await Setting.updateOne({}, { minPickupHours: originalSetting.minPickupHours })
     }

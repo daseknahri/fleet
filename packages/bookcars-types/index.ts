@@ -1480,6 +1480,10 @@ export interface UpsertBookingPayload {
   // never an arbitrary caller-chosen booking price.
   discountAmount?: number
   discountReason?: string
+  // CreateBooking 400 fix (19 Dec 2026): Owner/Manager eligibility
+  // override (under minimum age / licence expiry) at staff create;
+  // the backend records who/when and the warning reasons.
+  eligibilityOverride?: { reason: string }
 }
 
 export interface LocationName {
@@ -3450,6 +3454,9 @@ export interface GetUsersBody {
   user: string
   types: UserType[]
   filters?: ClientListFilters
+  // CreateBooking 400 fix: driver-picker agency scope + bookable-only.
+  supplier?: string
+  bookableOnly?: boolean
 }
 
 export interface CreatePaymentPayload {

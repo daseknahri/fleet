@@ -174,6 +174,11 @@ const QuickCreate = () => {
   // agency owners act for themselves; staff act for their membership
   // agency, which the backend re-scopes server-side anyway.
   const agencyScopeId = isAgencyOwner ? user?._id : agencyPermissions?.supplier || undefined
+  const canEligibilityOverride = isAdmin
+    || agencyPermissions?.role === bookcarsTypes.AgencyRole.Owner
+    || agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
+  // Booking picker scope (admin picks, agency users are their agency).
+  const bookingScopeId = isAdmin ? undefined : agencyScopeId
 
   // Menu entries follow the Header's own gating pattern (visible while
   // permissions are loading, hidden once loaded without the
@@ -216,16 +221,22 @@ const QuickCreate = () => {
   const [carPlate, setCarPlate] = useState('')
   const [carSupplier, setCarSupplier] = useState<Option | undefined>(undefined)
   const [carLocations, setCarLocations] = useState<Option[]>([])
-  const [carDailyPrice, setCarDailyPrice] = useState('')
-  const [carDeposit, setCarDeposit] = useState('')
-  const [carMinimumAge, setCarMinimumAge] = useState(String(env.MINIMUM_AGE))
-  const [carType, setCarType] = useState('')
-  const [carGearbox, setCarGearbox] = useState('')
-  const [carSeats, setCarSeats] = useState('')
-  const [carDoors, setCarDoors] = useState('')
-  const [carFuelPolicy, setCarFuelPolicy] = useState('')
-  const [carRange, setCarRange] = useState('')
-  const [carAircon, setCarAircon] = useState(false)
+  // Simple defaults (19 Dec 2026): usual Tangier values prefilled,
+  // operator changes only what differs. Same defaults as CreateCar.
+  const [carDailyPrice, setCarDailyPrice] = useState('300')
+  const [carDeposit, setCarDeposit] = useState('5000')
+  const [carMinimumAge, setCarMinimumAge] = useState('23')
+  const [carInsuranceType, setCarInsuranceType] = useState<string>(bookcarsTypes.CarInsuranceType.TousRisques)
+  const [carFranchise, setCarFranchise] = useState('5000')
+  const [carFranchiseReduced, setCarFranchiseReduced] = useState('2000')
+  const [carFranchiseBuyback, setCarFranchiseBuyback] = useState('70')
+  const [carType, setCarType] = useState<string>(bookcarsTypes.CarType.Diesel)
+  const [carGearbox, setCarGearbox] = useState<string>(bookcarsTypes.GearboxType.Manual)
+  const [carSeats, setCarSeats] = useState('5')
+  const [carDoors, setCarDoors] = useState('5')
+  const [carFuelPolicy, setCarFuelPolicy] = useState<string>(bookcarsTypes.FuelPolicy.FullToFull)
+  const [carRange, setCarRange] = useState<string>(bookcarsTypes.CarRange.Mini)
+  const [carAircon, setCarAircon] = useState(true)
   const [carMileage, setCarMileage] = useState('')
   const [carCancellation, setCarCancellation] = useState('')
   const [carAmendments, setCarAmendments] = useState('')
@@ -243,16 +254,20 @@ const QuickCreate = () => {
     setCarPlate('')
     setCarSupplier(undefined)
     setCarLocations([])
-    setCarDailyPrice('')
-    setCarDeposit('')
-    setCarMinimumAge(String(env.MINIMUM_AGE))
-    setCarType('')
-    setCarGearbox('')
-    setCarSeats('')
-    setCarDoors('')
-    setCarFuelPolicy('')
-    setCarRange('')
-    setCarAircon(false)
+    setCarDailyPrice('300')
+    setCarDeposit('5000')
+    setCarMinimumAge('23')
+    setCarInsuranceType(bookcarsTypes.CarInsuranceType.TousRisques)
+    setCarFranchise('5000')
+    setCarFranchiseReduced('2000')
+    setCarFranchiseBuyback('70')
+    setCarType(bookcarsTypes.CarType.Diesel)
+    setCarGearbox(bookcarsTypes.GearboxType.Manual)
+    setCarSeats('5')
+    setCarDoors('5')
+    setCarFuelPolicy(bookcarsTypes.FuelPolicy.FullToFull)
+    setCarRange(bookcarsTypes.CarRange.Mini)
+    setCarAircon(true)
     setCarMileage('')
     setCarCancellation('')
     setCarAmendments('')
@@ -311,6 +326,10 @@ const QuickCreate = () => {
       licensePlate: carPlate,
       supplier: carSupplier,
       minimumAge: carMinimumAge,
+      insuranceType: carInsuranceType,
+      franchiseAmount: carFranchise,
+      franchiseReducedAmount: carFranchiseReduced,
+      franchiseBuybackDailyRate: carFranchiseBuyback,
       locations: carLocations,
       dailyPrice: carDailyPrice,
       discountedDailyPrice: '',
@@ -375,6 +394,10 @@ const QuickCreate = () => {
       licensePlate: carPlate || '',
       supplier: supplierId!,
       minimumAge: Number.parseInt(carMinimumAge, 10),
+      insuranceType: carInsuranceType as bookcarsTypes.CarInsuranceType,
+      franchiseAmount: carFranchise ? Number(carFranchise) : undefined,
+      franchiseReducedAmount: carFranchiseReduced ? Number(carFranchiseReduced) : undefined,
+      franchiseBuybackDailyRate: carFranchiseBuyback ? Number(carFranchiseBuyback) : undefined,
       locations: carLocations.map((l) => l._id),
       dailyPrice: Number(carDailyPrice),
       discountedDailyPrice: getPrice(''),
@@ -530,7 +553,10 @@ const QuickCreate = () => {
   const [bookingTo, setBookingTo] = useState<Date | undefined>(undefined)
   const [bookingFromError, setBookingFromError] = useState(false)
   const [bookingToError, setBookingToError] = useState(false)
-  const [bookingStatus, setBookingStatus] = useState<bookcarsTypes.BookingStatus | undefined>(undefined)
+  // Only Pending is creatable (backend 400s Cancelled/Deposit/Paid).
+  const [bookingStatus, setBookingStatus] = useState<bookcarsTypes.BookingStatus>(bookcarsTypes.BookingStatus.Pending)
+  const [bookingEligibilityConflict, setBookingEligibilityConflict] = useState(false)
+  const [bookingEligibilityReason, setBookingEligibilityReason] = useState('')
   const [bookingMinDate, setBookingMinDate] = useState<Date | undefined>(undefined)
   // R9-61 - reserved periods of the chosen car (greyed-out picker
   // days + the list below the pickers; the submit guard reads it).
@@ -547,7 +573,9 @@ const QuickCreate = () => {
     setBookingTo(undefined)
     setBookingFromError(false)
     setBookingToError(false)
-    setBookingStatus(undefined)
+    setBookingStatus(bookcarsTypes.BookingStatus.Pending)
+    setBookingEligibilityConflict(false)
+    setBookingEligibilityReason('')
     setBookingMinDate(undefined)
     setBookingReservedPeriods([])
     setBookingErrors({})
@@ -605,7 +633,7 @@ const QuickCreate = () => {
     // The page zod schema (BookingForm) plus the page's own required
     // checks — the same validation the full form runs.
     const parsed = bookingSchema.safeParse({
-      supplier: bookingSupplier,
+      supplier: bookingSupplier || (agencyScopeId ? { _id: agencyScopeId, name: '' } : undefined),
       driver: bookingDriver,
       pickupLocation: bookingPickup,
       dropOffLocation: bookingDropOff,
@@ -699,7 +727,19 @@ const QuickCreate = () => {
         options,
       )
       booking.price = price
-      const created = await BookingService.create({ booking, additionalDriver: undefined })
+      if (bookingEligibilityConflict) {
+        if (!canEligibilityOverride || bookingEligibilityReason.trim().length < 3 || bookingEligibilityReason.trim().length > 1000) {
+          helper.error(undefined, createBookingStrings.ELIGIBILITY_REASON)
+          return
+        }
+      }
+      const created = await BookingService.create({
+        booking,
+        additionalDriver: undefined,
+        ...(bookingEligibilityConflict
+          ? { eligibilityOverride: { reason: bookingEligibilityReason.trim() } }
+          : {}),
+      })
       if (created && created._id) {
         resetBooking()
         closeAll()
@@ -708,6 +748,13 @@ const QuickCreate = () => {
         helper.error()
       }
     } catch (err) {
+      // Eligibility 409 reveals the Owner/Manager override offer;
+      // other refusals surface the server text via helper.error.
+      const httpStatus = (err as { response?: { status?: number } })?.response?.status
+      if (httpStatus === 409 && helper.getErrorMessage(err, '').includes('ELIGIBILITY_WARNING')
+        && canEligibilityOverride && !bookingEligibilityConflict) {
+        setBookingEligibilityConflict(true)
+      }
       helper.error(err)
     } finally {
       setSaving(false)
@@ -992,6 +1039,7 @@ const QuickCreate = () => {
       <Dialog open={kind === 'car'} onClose={() => !saving && !carImageLoading && closeAll()} fullWidth maxWidth="sm">
         <DialogTitle>{carStrings.NEW_CAR_HEADING}</DialogTitle>
         <DialogContent className="quick-create__form">
+          <p style={{ fontSize: 13, color: '#555', margin: '0 0 8px' }}>{carStrings.DEFAULTS_HELP}</p>
           <Avatar
             type={bookcarsTypes.RecordType.Car}
             mode="create"
@@ -1044,9 +1092,21 @@ const QuickCreate = () => {
             />
             {carErrors.locations && <FormHelperText error>{carErrors.locations}</FormHelperText>}
           </FormControl>
-          <TextField fullWidth required type="number" label={carStrings.DAILY_PRICE} value={carDailyPrice} onChange={(e) => setCarDailyPrice(e.target.value)} error={!!carErrors.dailyPrice} helperText={carErrors.dailyPrice || ''} inputProps={{ min: 0, step: 'any' }} />
-          <TextField fullWidth required type="number" label={csStrings.DEPOSIT} value={carDeposit} onChange={(e) => setCarDeposit(e.target.value)} error={!!carErrors.deposit} helperText={carErrors.deposit || ''} inputProps={{ min: 0, step: 'any' }} />
+          <TextField fullWidth required type="number" label={`${carStrings.DAILY_PRICE} (${csStrings.CAR_CURRENCY})`} value={carDailyPrice} onChange={(e) => setCarDailyPrice(e.target.value)} error={!!carErrors.dailyPrice} helperText={carErrors.dailyPrice || ''} inputProps={{ min: 0, step: 'any' }} />
+          <TextField fullWidth required type="number" label={`${csStrings.DEPOSIT} (${commonStrings.CURRENCY})`} value={carDeposit} onChange={(e) => setCarDeposit(e.target.value)} error={!!carErrors.deposit} helperText={carErrors.deposit || ''} inputProps={{ min: 0, step: 'any' }} />
           <TextField fullWidth label={carStrings.MINIMUM_AGE} value={carMinimumAge} onChange={(e) => setCarMinimumAge(e.target.value)} error={!!carErrors.minimumAge} helperText={carErrors.minimumAge || ''} />
+          <FormControl fullWidth margin="dense">
+            <InputLabel>{carStrings.INSURANCE_TYPE}</InputLabel>
+            <Select label={carStrings.INSURANCE_TYPE} value={carInsuranceType} onChange={(e) => setCarInsuranceType(e.target.value)}>
+              <MenuItem value={bookcarsTypes.CarInsuranceType.TousRisques}>{carStrings.INSURANCE_TOUS_RISQUES}</MenuItem>
+              <MenuItem value={bookcarsTypes.CarInsuranceType.Cdw}>{carStrings.INSURANCE_CDW}</MenuItem>
+              <MenuItem value={bookcarsTypes.CarInsuranceType.RcOnly}>{carStrings.INSURANCE_RC_ONLY}</MenuItem>
+              <MenuItem value={bookcarsTypes.CarInsuranceType.ZeroFranchise}>{carStrings.INSURANCE_ZERO}</MenuItem>
+            </Select>
+          </FormControl>
+          <TextField fullWidth type="number" label={`${carStrings.FRANCHISE_AMOUNT} (${commonStrings.CURRENCY})`} value={carFranchise} onChange={(e) => setCarFranchise(e.target.value)} error={!!carErrors.franchiseAmount} helperText={carErrors.franchiseAmount || ''} inputProps={{ min: 0, step: 'any' }} />
+          <TextField fullWidth type="number" label={`${carStrings.FRANCHISE_REDUCED} (${commonStrings.CURRENCY})`} value={carFranchiseReduced} onChange={(e) => setCarFranchiseReduced(e.target.value)} error={!!carErrors.franchiseReducedAmount} helperText={carErrors.franchiseReducedAmount || ''} inputProps={{ min: 0, step: 'any' }} />
+          <TextField fullWidth type="number" label={`${carStrings.FRANCHISE_BUYBACK_DAILY} (${csStrings.CAR_CURRENCY})`} value={carFranchiseBuyback} onChange={(e) => setCarFranchiseBuyback(e.target.value)} error={!!carErrors.franchiseBuybackDailyRate} helperText={carErrors.franchiseBuybackDailyRate || ''} inputProps={{ min: 0, step: 'any' }} />
           <FormControl fullWidth margin="dense">
             <CarTypeList label={carStrings.CAR_TYPE} variant="standard" required value={carType} onChange={(value) => setCarType(value)} />
             {carErrors.type && <FormHelperText error>{carErrors.type}</FormHelperText>}
@@ -1072,6 +1132,7 @@ const QuickCreate = () => {
             {carErrors.range && <FormHelperText error>{carErrors.range}</FormHelperText>}
           </FormControl>
           <FormControlLabel control={<Switch checked={carAircon} onChange={(e) => setCarAircon(e.target.checked)} />} label={carStrings.AIRCON} />
+          <p style={{ fontSize: 13, color: '#555', margin: '8px 0 4px' }}>{carStrings.EXTRAS_HELP}</p>
           <TextField fullWidth type="number" label={`${csStrings.MILEAGE} (${csStrings.MILEAGE_UNIT})`} value={carMileage} onChange={(e) => setCarMileage(e.target.value)} error={!!carErrors.mileage} helperText={carErrors.mileage || ''} inputProps={{ min: -1, step: 'any' }} />
           <TextField fullWidth type="number" label={`${csStrings.CANCELLATION} (${commonStrings.CURRENCY})`} value={carCancellation} onChange={(e) => setCarCancellation(e.target.value)} error={!!carErrors.cancellation} helperText={carErrors.cancellation || ''} inputProps={{ min: 0, step: 'any' }} />
           <TextField fullWidth type="number" label={`${csStrings.AMENDMENTS} (${commonStrings.CURRENCY})`} value={carAmendments} onChange={(e) => setCarAmendments(e.target.value)} error={!!carErrors.amendments} helperText={carErrors.amendments || ''} inputProps={{ min: 0, step: 'any' }} />
@@ -1126,7 +1187,13 @@ const QuickCreate = () => {
                 label={blStrings.SUPPLIER}
                 required
                 variant="standard"
-                onChange={(values) => setBookingSupplier(values.length > 0 ? values[0] as Option : undefined)}
+                onChange={(values) => {
+                  setBookingSupplier(values.length > 0 ? values[0] as Option : undefined)
+                  setBookingDriver(undefined)
+                  setBookingPickup(undefined)
+                  setBookingDropOff(undefined)
+                  setBookingCar(undefined)
+                }}
               />
               {bookingErrors.supplier && <FormHelperText error>{bookingErrors.supplier}</FormHelperText>}
             </FormControl>
@@ -1135,6 +1202,8 @@ const QuickCreate = () => {
             label={blStrings.DRIVER}
             required
             variant="standard"
+            supplierId={isAdmin ? bookingSupplier?._id : bookingScopeId}
+            value={bookingDriver}
             onChange={(values) => setBookingDriver(values.length > 0 ? values[0] as Option : undefined)}
           />
           {bookingErrors.driver && <FormHelperText error>{bookingErrors.driver}</FormHelperText>}
@@ -1143,7 +1212,17 @@ const QuickCreate = () => {
               label={bfStrings.PICK_UP_LOCATION}
               required
               variant="standard"
-              onChange={(values) => setBookingPickup(values.length > 0 ? values[0] as Option : undefined)}
+              supplierId={isAdmin ? bookingSupplier?._id : bookingScopeId}
+              value={bookingPickup}
+              onChange={(values) => {
+                const next = values.length > 0 ? values[0] as Option : undefined
+                // Drop-off defaults to pickup (follows while unset
+                // or still mirroring the previous pickup).
+                if (next && (!bookingDropOff || bookingDropOff._id === bookingPickup?._id)) {
+                  setBookingDropOff(next)
+                }
+                setBookingPickup(next)
+              }}
             />
             {bookingErrors.pickupLocation && <FormHelperText error>{bookingErrors.pickupLocation}</FormHelperText>}
           </FormControl>
@@ -1152,17 +1231,27 @@ const QuickCreate = () => {
               label={bfStrings.DROP_OFF_LOCATION}
               required
               variant="standard"
+              supplierId={isAdmin ? bookingSupplier?._id : bookingScopeId}
+              allowedIds={bookingCar ? (bookingCar.locations || []).map((l) => (typeof l === 'string' ? l : l?._id)).filter((id): id is string => !!id) : undefined}
+              value={bookingDropOff}
               onChange={(values) => setBookingDropOff(values.length > 0 ? values[0] as Option : undefined)}
             />
             {bookingErrors.dropOffLocation && <FormHelperText error>{bookingErrors.dropOffLocation}</FormHelperText>}
           </FormControl>
           <CarSelectList
             label={blStrings.CAR}
-            supplier={(isAdmin ? bookingSupplier?._id : isAgencyOwner ? user?._id : undefined)!}
+            supplier={(isAdmin ? bookingSupplier?._id : bookingScopeId)!}
             pickupLocation={bookingPickup?._id!}
             onChange={(values) => {
               const car = values.length > 0 ? values[0] as bookcarsTypes.Car : undefined
               setBookingCar(car)
+              // Drop-off the car does not serve would 400: reset to pickup.
+              if (car && bookingDropOff && bookingPickup) {
+                const ids = (car.locations || []).map((l) => (typeof l === 'string' ? l : l?._id))
+                if (ids.length > 0 && !ids.includes(bookingDropOff._id) && ids.includes(bookingPickup._id)) {
+                  setBookingDropOff(bookingPickup)
+                }
+              }
             }}
             required
           />
@@ -1222,14 +1311,38 @@ const QuickCreate = () => {
           <FormControl fullWidth margin="dense">
             <StatusList
               disablePaymentStatuses
+              disableCancelled
+              value={bookingStatus}
               label={blStrings.STATUS}
               onChange={(value) => {
-                setBookingStatus(value)
+                if (value === bookcarsTypes.BookingStatus.Pending) {
+                  setBookingStatus(value)
+                }
               }}
               required
             />
             {bookingErrors.status && <FormHelperText error>{bookingErrors.status}</FormHelperText>}
           </FormControl>
+          {bookingEligibilityConflict && canEligibilityOverride && (
+            <>
+              <p style={{ fontSize: 13, color: '#555', margin: '8px 0 4px' }}>
+                {createBookingStrings.ELIGIBILITY_TITLE}
+                {' — '}
+                {createBookingStrings.ELIGIBILITY_TEXT}
+              </p>
+              <FormControl fullWidth margin="dense">
+                <TextField
+                  label={createBookingStrings.ELIGIBILITY_REASON}
+                  multiline
+                  minRows={2}
+                  required
+                  value={bookingEligibilityReason}
+                  onChange={(e) => setBookingEligibilityReason(e.target.value)}
+                  inputProps={{ maxLength: 1000 }}
+                />
+              </FormControl>
+            </>
+          )}
         </DialogContent>
         <DialogActions>
           <Button onClick={closeAll} disabled={saving}>{commonStrings.CANCEL}</Button>

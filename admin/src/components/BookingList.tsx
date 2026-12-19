@@ -725,7 +725,7 @@ const BookingList = ({
                       {booking.collisionDamageWaiver && (
                         <div className="extra">
                           <CheckIcon className="extra-icon" />
-                          <span className="extra-title">{csStrings.COLLISION_DAMAGE_WAVER}</span>
+                          <span className="extra-title">{csStrings.COLLISION_DAMAGE_WAIVER}</span>
                           <span className="extra-text">{helper.getCollisionDamageWaiverOption((booking.car as bookcarsTypes.Car).collisionDamageWaiver, days, _language, true)}</span>
                         </div>
                       )}
