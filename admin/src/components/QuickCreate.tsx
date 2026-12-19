@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle,
@@ -460,6 +460,11 @@ const QuickCreate = () => {
   const [clientCin, setClientCin] = useState('')
   const [clientErrors, setClientErrors] = useState<Record<string, string>>({})
   const [clientFormError, setClientFormError] = useState(false)
+  // Create-user 409 fix: the existing record named by a duplicate
+  // refusal (only present when the backend may reveal it).
+  const [clientExisting, setClientExisting] = useState<{ id: string, fullName?: string } | null>(null)
+  const clientEmailRef = useRef<HTMLInputElement>(null)
+  const clientCinRef = useRef<HTMLInputElement>(null)
 
   const resetClient = () => {
     setClientFullName('')
@@ -469,6 +474,7 @@ const QuickCreate = () => {
     setClientCin('')
     setClientErrors({})
     setClientFormError(false)
+    setClientExisting(null)
   }
 
   const submitClient = async () => {
@@ -476,6 +482,7 @@ const QuickCreate = () => {
       helper.error()
       return
     }
+    setClientExisting(null)
     // The page zod schema (UserForm) is the validation the full form
     // runs; birth date is additionally required here because the page
     // marks it required for drivers.
@@ -537,7 +544,25 @@ const QuickCreate = () => {
         setClientFormError(true)
       }
     } catch (err) {
-      helper.error(err)
+      // Create-user 409 fix: a duplicate email / CIN is a field
+      // error with guidance (and an open-existing action when the
+      // backend names the record), never the generic toast.
+      const duplicate = helper.getDuplicateCreateError(err)
+      if (duplicate) {
+        const message = duplicate.field === 'email'
+          ? createUserStrings.EMAIL_ALREADY_EXISTS
+          : duplicate.field === 'passportNumber'
+            ? createUserStrings.PASSPORT_ALREADY_EXISTS
+            : createUserStrings.CIN_ALREADY_EXISTS
+        setClientErrors({ [duplicate.field]: message })
+        setClientExisting(duplicate.existing ?? null)
+        setClientFormError(false)
+        const fieldRef = duplicate.field === 'email' ? clientEmailRef : clientCinRef
+        fieldRef.current?.focus()
+        fieldRef.current?.select()
+      } else {
+        helper.error(err)
+      }
     } finally {
       setSaving(false)
     }
@@ -1152,8 +1177,29 @@ const QuickCreate = () => {
         <DialogTitle>{createUserStrings.CREATE_CLIENT_HEADING}</DialogTitle>
         <DialogContent className="quick-create__form">
           {clientFormError && <Alert severity="error">{commonStrings.GENERIC_ERROR}</Alert>}
+          {clientExisting && (
+            <Alert
+              severity="warning"
+              action={(
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    const existingId = clientExisting.id
+                    resetClient()
+                    closeAll()
+                    navigate(`/update-user?u=${existingId}`)
+                  }}
+                >
+                  {createUserStrings.OPEN_EXISTING_RECORD}
+                </Button>
+              )}
+            >
+              {clientExisting.fullName || createUserStrings.EMAIL_ALREADY_EXISTS}
+            </Alert>
+          )}
           <TextField fullWidth required label={commonStrings.FULL_NAME} value={clientFullName} onChange={(e) => setClientFullName(e.target.value)} error={!!clientErrors.fullName} helperText={clientErrors.fullName || ''} />
-          <TextField fullWidth required type="email" label={commonStrings.EMAIL} value={clientEmail} onChange={(e) => setClientEmail(e.target.value)} error={!!clientErrors.email} helperText={clientErrors.email || ''} />
+          <TextField fullWidth required type="email" label={commonStrings.EMAIL} value={clientEmail} inputRef={clientEmailRef} onChange={(e) => { setClientEmail(e.target.value); setClientExisting(null); if (clientErrors.email) { setClientErrors({ ...clientErrors, email: '' }) } }} error={!!clientErrors.email} helperText={clientErrors.email || ''} />
           <TextField fullWidth label={commonStrings.PHONE} value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} error={!!clientErrors.phone} helperText={clientErrors.phone || ''} />
           <FormControl fullWidth margin="dense">
             <DatePicker
@@ -1169,7 +1215,7 @@ const QuickCreate = () => {
             />
             {clientErrors.birthDate && <FormHelperText error>{clientErrors.birthDate}</FormHelperText>}
           </FormControl>
-          <TextField fullWidth label={commonStrings.CIN_NUMBER} value={clientCin} onChange={(e) => setClientCin(e.target.value)} error={!!clientErrors.cinNumber} helperText={clientErrors.cinNumber || ''} />
+          <TextField fullWidth label={commonStrings.CIN_NUMBER} value={clientCin} inputRef={clientCinRef} onChange={(e) => { setClientCin(e.target.value); setClientExisting(null); if (clientErrors.cinNumber) { setClientErrors({ ...clientErrors, cinNumber: '' }) } }} error={!!clientErrors.cinNumber} helperText={clientErrors.cinNumber || ''} />
         </DialogContent>
         <DialogActions>
           <Button onClick={closeAll} disabled={saving}>{commonStrings.CANCEL}</Button>

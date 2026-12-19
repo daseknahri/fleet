@@ -34,6 +34,8 @@ export type ApiErrorCode =
   | 'INVALID_PICKUP_LOCATION'
   | 'INVALID_SORT'
   | 'INVALID_NOTIFICATION_IDS'
+  | 'EMAIL_ALREADY_EXISTS'
+  | 'DUPLICATE_CLIENT_IDENTITY'
 
 type SupportedLanguage = 'en' | 'fr' | 'ar' | 'es'
 
@@ -164,6 +166,21 @@ const MESSAGES: Record<ApiErrorCode, Record<SupportedLanguage, string>> = {
     ar: 'يجب أن تكون المعرفات مصفوفة',
     es: 'ids debe ser una lista',
   },
+  // Create-user 409 fix (19 Dec 2026): duplicate email / identity on
+  // client create. The body also carries `field` and, only when the
+  // caller may already see the record, `existing` (see userController).
+  EMAIL_ALREADY_EXISTS: {
+    en: 'This email already exists — open the existing client or use another email.',
+    fr: 'Cet e-mail existe déjà — ouvrez le client existant ou utilisez un autre e-mail.',
+    ar: 'هذا البريد موجود مسبقا — افتح العميل الموجود أو استخدم بريدا آخر.',
+    es: 'Este correo ya existe: abre el cliente existente o usa otro correo.',
+  },
+  DUPLICATE_CLIENT_IDENTITY: {
+    en: 'This identity number already exists for this agency — open the existing client or check the number.',
+    fr: 'Ce numéro d’identité existe déjà pour cette agence — ouvrez le client existant ou vérifiez le numéro.',
+    ar: 'رقم الهوية هذا موجود مسبقا لدى هذه الوكالة — افتح العميل الموجود أو تحقق من الرقم.',
+    es: 'Este número de identidad ya existe para esta agencia: abre el cliente existente o comprueba el número.',
+  },
 }
 
 const SUPPORTED: SupportedLanguage[] = ['en', 'fr', 'ar', 'es']
@@ -197,7 +214,13 @@ export const resolveRequestLanguage = (req: Request): SupportedLanguage => {
   return 'en'
 }
 
-export const sendApiError = (req: Request, res: Response, status: number, code: ApiErrorCode) => {
+export const sendApiError = (
+  req: Request,
+  res: Response,
+  status: number,
+  code: ApiErrorCode,
+  extra?: Record<string, unknown>,
+) => {
   const language = resolveRequestLanguage(req)
-  res.status(status).json({ message: MESSAGES[code][language], code })
+  res.status(status).json({ message: MESSAGES[code][language], code, ...extra })
 }

@@ -53,6 +53,56 @@ export const getErrorMessage = (err: unknown, fallback = commonStrings.GENERIC_E
   return fallback
 }
 
+/**
+ * Create-user 409 fix (19 Dec 2026): structured duplicate refusal
+ * from POST /api/create-user (and the identity check on update).
+ * Returns the colliding field and, when the backend may name it, the
+ * existing record — so create forms highlight the field and offer to
+ * open the existing client instead of a generic toast. The legacy
+ * plain-text 409 ('Email already registered', pre-fix backend) maps
+ * to the same shape without an existing record.
+ */
+export interface DuplicateCreateError {
+  code: 'EMAIL_ALREADY_EXISTS' | 'DUPLICATE_CLIENT_IDENTITY',
+  field: string,
+  existing?: { id: string, fullName?: string, type?: string },
+}
+
+export const getDuplicateCreateError = (err: unknown): DuplicateCreateError | null => {
+  if (!err || typeof err !== 'object') {
+    return null
+  }
+  const response = (err as { response?: { status?: number, data?: unknown } }).response
+  const data = response?.data
+  if (data && typeof data === 'object') {
+    const { code, field, existing } = data as {
+      code?: unknown, field?: unknown,
+      existing?: { id?: unknown, fullName?: unknown, type?: unknown },
+    }
+    if (code === 'EMAIL_ALREADY_EXISTS' || code === 'DUPLICATE_CLIENT_IDENTITY') {
+      return {
+        code,
+        field: typeof field === 'string' && field
+          ? field
+          : code === 'EMAIL_ALREADY_EXISTS' ? 'email' : 'cinNumber',
+        ...(existing && typeof existing.id === 'string' && existing.id
+          ? {
+            existing: {
+              id: existing.id,
+              fullName: typeof existing.fullName === 'string' ? existing.fullName : undefined,
+              type: typeof existing.type === 'string' ? existing.type : undefined,
+            },
+          }
+          : {}),
+      }
+    }
+  }
+  if (response?.status === 409 && typeof data === 'string' && /email already registered/i.test(data)) {
+    return { code: 'EMAIL_ALREADY_EXISTS', field: 'email' }
+  }
+  return null
+}
+
 export const error = (err?: unknown, message?: string) => {
   if (err && console?.log) {
     console.log(err)

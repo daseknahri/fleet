@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Input,
@@ -12,6 +12,7 @@ import {
   FormControlLabel,
   Switch,
   Checkbox,
+  Alert,
 } from '@mui/material'
 import { Info as InfoIcon } from '@mui/icons-material'
 import { useForm, useWatch } from 'react-hook-form'
@@ -48,6 +49,11 @@ const CreateUser = () => {
   const [avatar, setAvatar] = useState('')
   const [avatarError, setAvatarError] = useState(false)
   const [license, setLicense] = useState<string | undefined>()
+  // Create-user 409 fix: existing record named by a duplicate
+  // refusal (only when the backend may reveal it) + email focus ref
+  // (the email input is intentionally not react-hook-form registered).
+  const [existingRecord, setExistingRecord] = useState<{ id: string, fullName?: string } | null>(null)
+  const emailInputRef = useRef<HTMLInputElement>(null)
 
   const {
     control,
@@ -219,6 +225,7 @@ const CreateUser = () => {
         payload.consentScope = data.consentGiven ? (data.consentScope || []) : []
       }
 
+      setExistingRecord(null)
       const formStatus = await UserService.create(payload)
 
       if (formStatus === 200) {
@@ -227,7 +234,28 @@ const CreateUser = () => {
         setFormError(true)
       }
     } catch (err) {
-      helper.error(err)
+      // Create-user 409 fix: duplicate email / identity is a field
+      // error with guidance (and an open-existing action when the
+      // backend names the record), never the generic toast.
+      const duplicate = helper.getDuplicateCreateError(err)
+      if (duplicate) {
+        const message = duplicate.field === 'email'
+          ? strings.EMAIL_ALREADY_EXISTS
+          : duplicate.field === 'passportNumber'
+            ? strings.PASSPORT_ALREADY_EXISTS
+            : strings.CIN_ALREADY_EXISTS
+        setError(duplicate.field as 'email' | 'cinNumber' | 'passportNumber', { type: 'server', message })
+        setExistingRecord(duplicate.existing ?? null)
+        setFormError(false)
+        if (duplicate.field === 'email') {
+          emailInputRef.current?.focus()
+          emailInputRef.current?.select()
+        } else {
+          setFocus(duplicate.field as 'cinNumber' | 'passportNumber')
+        }
+      } else {
+        helper.error(err)
+      }
     }
   }
 
@@ -319,10 +347,12 @@ const CreateUser = () => {
                 <InputLabel className="required">{commonStrings.EMAIL}</InputLabel>
                 <Input
                   // {...register('email')}
+                  inputRef={emailInputRef}
                   onChange={(e) => {
                     if (errors.email) {
                       clearErrors('email')
                     }
+                    setExistingRecord(null)
                     setValue('email', e.target.value)
                   }}
                   onBlur={async () => {
@@ -467,7 +497,10 @@ const CreateUser = () => {
 
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{commonStrings.CIN_NUMBER}</InputLabel>
-                    <Input {...register('cinNumber')} type="text" autoComplete="off" />
+                    <Input {...register('cinNumber')} type="text" autoComplete="off" error={!!errors.cinNumber} />
+                    <FormHelperText error={!!errors.cinNumber}>
+                      {errors.cinNumber?.message || ''}
+                    </FormHelperText>
                   </FormControl>
 
                   <FormControl fullWidth margin="dense">
@@ -482,7 +515,10 @@ const CreateUser = () => {
 
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{commonStrings.PASSPORT_NUMBER}</InputLabel>
-                    <Input {...register('passportNumber')} type="text" autoComplete="off" />
+                    <Input {...register('passportNumber')} type="text" autoComplete="off" error={!!errors.passportNumber} />
+                    <FormHelperText error={!!errors.passportNumber}>
+                      {errors.passportNumber?.message || ''}
+                    </FormHelperText>
                   </FormControl>
 
                   <FormControl fullWidth margin="dense">
@@ -667,6 +703,22 @@ const CreateUser = () => {
               </div>
 
               <div className="form-error">
+                {existingRecord && (
+                  <Alert
+                    severity="warning"
+                    action={(
+                      <Button
+                        color="inherit"
+                        size="small"
+                        onClick={() => navigate(`/update-user?u=${existingRecord.id}`)}
+                      >
+                        {strings.OPEN_EXISTING_RECORD}
+                      </Button>
+                    )}
+                  >
+                    {existingRecord.fullName || strings.EMAIL_ALREADY_EXISTS}
+                  </Alert>
+                )}
                 {formError && <Error message={commonStrings.GENERIC_ERROR} />}
                 {avatarError && <Error message={commonStrings.IMAGE_REQUIRED} />}
               </div>

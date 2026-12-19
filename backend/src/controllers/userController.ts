@@ -60,6 +60,50 @@ const isDuplicateEmailError = (err: unknown) =>
   typeof err === 'object' && err !== null && 'code' in err && err.code === 11000
 
 /**
+ * Create-user 409 fix (19 Dec 2026): a duplicate email on the admin
+ * create path answers a structured 409
+ * `{ code: 'EMAIL_ALREADY_EXISTS', message, field: 'email', existing? }`
+ * so the forms can highlight the email field and offer to open the
+ * existing client, instead of a generic toast carrying raw server
+ * text. `existing` ({ id, fullName, type }) is included ONLY when the
+ * caller may already see that record: platform admin, the caller's
+ * own account, or a client of the caller's agency. A duplicate held
+ * by another agency or another account type leaks no identity — the
+ * operator just learns the email is taken. The email index is partial
+ * on live rows, so the lookup ignores trashed records exactly like
+ * the index does.
+ */
+const sendDuplicateEmail = async (
+  req: Request,
+  res: Response,
+  sessionUser: { _id: unknown, type?: string } | undefined,
+  normalizedEmail: string,
+) => {
+  const holder = await User.findOne({ email: normalizedEmail, deletedAt: null })
+    .select('_id fullName type supplier')
+    .lean() as {
+      _id: mongoose.Types.ObjectId,
+      fullName?: string,
+      type?: string,
+      supplier?: mongoose.Types.ObjectId,
+    } | null
+  const agencyId = agencySupplierId(req)
+  const maySee = !!holder && !!sessionUser && (
+    sessionUser.type === bookcarsTypes.UserType.Admin
+    || holder._id.toString() === String(sessionUser._id)
+    || (holder.type === bookcarsTypes.UserType.User
+      && !!agencyId
+      && holder.supplier?.toString() === String(agencyId))
+  )
+  sendApiError(req, res, 409, 'EMAIL_ALREADY_EXISTS', {
+    field: 'email',
+    ...(maySee && holder
+      ? { existing: { id: holder._id.toString(), fullName: holder.fullName, type: holder.type } }
+      : {}),
+  })
+}
+
+/**
  * R15 — mass-assignment allowlist picker. User documents are built
  * ONLY from the fields named here per path; everything else in the
  * payload (`_id`, `supplier` on signup, verification/consent/
@@ -133,12 +177,17 @@ const SIGNIN_LOCKOUT_MS = 15 * 60 * 1000
  * on clients — so the check is explicit and the race window is the
  * same narrow one the F5a plate check had before its index.
  */
-export const findDuplicateClientIdentity = async (
+export interface DuplicateClientIdentity {
+  field: 'cinNumber' | 'passportNumber',
+  existing: { id: string, fullName?: string, type?: string },
+}
+
+export const findDuplicateClientIdentityRecord = async (
   supplierId: string | undefined | null,
   cinNumber: string | undefined,
   passportNumber: string | undefined,
   excludeId?: string,
-): Promise<'cinNumber' | 'passportNumber' | null> => {
+): Promise<DuplicateClientIdentity | null> => {
   const or: Record<string, unknown>[] = []
   if (cinNumber) {
     or.push({ cinNumber })
@@ -159,15 +208,35 @@ export const findDuplicateClientIdentity = async (
   }
   const dup = await User.findOne(filter)
     .collation({ locale: env.DEFAULT_LANGUAGE, strength: 2 })
-    .select('cinNumber passportNumber')
-    .lean()
+    .select('_id fullName type cinNumber passportNumber')
+    .lean() as {
+      _id: mongoose.Types.ObjectId,
+      fullName?: string,
+      type?: string,
+      cinNumber?: string,
+      passportNumber?: string,
+    } | null
   if (!dup) {
     return null
   }
+  // The match is agency-scoped by construction, so naming the
+  // existing client to the caller reveals nothing they cannot
+  // already see in their own client list.
+  const existing = { id: dup._id.toString(), fullName: dup.fullName, type: dup.type }
   if (cinNumber && typeof dup.cinNumber === 'string' && dup.cinNumber.toLowerCase() === cinNumber.toLowerCase()) {
-    return 'cinNumber'
+    return { field: 'cinNumber', existing }
   }
-  return 'passportNumber'
+  return { field: 'passportNumber', existing }
+}
+
+export const findDuplicateClientIdentity = async (
+  supplierId: string | undefined | null,
+  cinNumber: string | undefined,
+  passportNumber: string | undefined,
+  excludeId?: string,
+): Promise<'cinNumber' | 'passportNumber' | null> => {
+  const dup = await findDuplicateClientIdentityRecord(supplierId, cinNumber, passportNumber, excludeId)
+  return dup ? dup.field : null
 }
 
 /**
@@ -388,11 +457,15 @@ export const adminSignup = async (req: Request, res: Response) => {
  */
 export const create = async (req: Request, res: Response) => {
   const { body }: { body: bookcarsTypes.CreateUserPayload } = req
+  // Kept in outer scope so the duplicate-email race fallback in the
+  // catch below can apply the same identity-reveal scope rules.
+  let createSessionUser: env.User | undefined
 
   try {
     // begin of security check
     const sessionUserId = req.user?._id
     const sessionUser = await User.findById(sessionUserId)
+    createSessionUser = sessionUser ?? undefined
     if (!sessionUser || sessionUser.type === bookcarsTypes.UserType.User) {
       logger.error(`[user.create] Unauthorized attempt to create user by user ${sessionUserId}`)
       res.status(403).send('Forbidden: You cannot create user')
@@ -439,6 +512,20 @@ export const create = async (req: Request, res: Response) => {
     const invalidProfile = invalidUserProfileField(body as unknown as Record<string, unknown>)
     if (invalidProfile) {
       res.status(400).send(`Invalid ${invalidProfile}`)
+      return
+    }
+
+    // Create-user 409 fix (19 Dec 2026): pre-check the normalized
+    // email against live rows (the unique index is partial on live
+    // rows) so a duplicate answers the structured 409 naming the
+    // field — and the existing client when in scope — instead of
+    // surfacing only as an E11000 at save time. The catch below keeps
+    // the same shape for the race window.
+    const normalizedEmail = typeof body.email === 'string'
+      ? helper.trim(body.email, ' ').toLowerCase()
+      : body.email
+    if (await User.exists({ email: normalizedEmail, deletedAt: null })) {
+      await sendDuplicateEmail(req, res, sessionUser, normalizedEmail as string)
       return
     }
 
@@ -499,13 +586,18 @@ export const create = async (req: Request, res: Response) => {
         return
       }
       // F5b (W2-07): agency-scoped duplicate CIN / passport.
-      const duplicateField = await findDuplicateClientIdentity(
+      // Create-user 409 fix: structured body naming the field and
+      // the existing client (same agency by construction).
+      const duplicateIdentity = await findDuplicateClientIdentityRecord(
         body.supplier,
         identityTarget.cinNumber,
         identityTarget.passportNumber,
       )
-      if (duplicateField) {
-        res.status(400).send(`Duplicate client identity: ${duplicateField} already exists for this agency`)
+      if (duplicateIdentity) {
+        sendApiError(req, res, 400, 'DUPLICATE_CLIENT_IDENTITY', {
+          field: duplicateIdentity.field,
+          existing: duplicateIdentity.existing,
+        })
         return
       }
     } else {
@@ -815,9 +907,14 @@ export const create = async (req: Request, res: Response) => {
     logger.error(`[user.create] ${i18n.t('ERROR')}`, err)
     // F5b (W2-16): a duplicate email is a 409 naming the problem, not
     // the generic 400. The self-sign-up path keeps its silent 200
-    // (anti-enumeration) and is untouched.
+    // (anti-enumeration) and is untouched. Create-user 409 fix: the
+    // E11000 race fallback answers the same structured body as the
+    // pre-check above.
     if (isDuplicateEmailError(err)) {
-      res.status(409).send('Email already registered')
+      const normalizedEmail = typeof body.email === 'string'
+        ? helper.trim(body.email, ' ').toLowerCase()
+        : ''
+      await sendDuplicateEmail(req, res, createSessionUser, normalizedEmail)
       return
     }
     res.status(500).send(i18n.t('ERROR'))
@@ -1993,14 +2090,17 @@ export const update = async (req: Request, res: Response) => {
       // F5b (W2-07): agency-scoped duplicate CIN / passport, excluding
       // this client (an unchanged own number is not a duplicate).
       if (identity.present.has('cinNumber') || identity.present.has('passportNumber')) {
-        const duplicateField = await findDuplicateClientIdentity(
+        const duplicateIdentity = await findDuplicateClientIdentityRecord(
           user.supplier?.toString(),
           identity.present.has('cinNumber') ? identity.value.cinNumber : undefined,
           identity.present.has('passportNumber') ? identity.value.passportNumber : undefined,
           user._id.toString(),
         )
-        if (duplicateField) {
-          res.status(400).send(`Duplicate client identity: ${duplicateField} already exists for this agency`)
+        if (duplicateIdentity) {
+          sendApiError(req, res, 400, 'DUPLICATE_CLIENT_IDENTITY', {
+            field: duplicateIdentity.field,
+            existing: duplicateIdentity.existing,
+          })
           return
         }
       }
