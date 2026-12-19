@@ -1241,6 +1241,8 @@ export interface AmendBookingPayload {
    * from an agency Owner/Manager, and only stamped when a conflict
    * was actually bypassed. Maintenance conflicts are never bypassed. */
   overlapException?: { reason: string }
+  /** Hardening 19 Dec 2026: Owner/Manager eligibility override when the amendment changes driver/car/dates into a warning. */
+  eligibilityOverride?: { reason: string }
 
   /** F4 / W1 #6 — correction inputs (see bookingAmendmentController):
    * new pickup/drop-off locations, a replacement vehicle, add-on

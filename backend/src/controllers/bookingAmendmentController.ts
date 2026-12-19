@@ -20,7 +20,8 @@ import { clampDeposit } from '../utils/depositDefaults'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/invoiceCreation'
-import { clientBookableRefusal, notifyClientBooking, populateBookingForDetail, resolveOverlapExceptionGate } from './bookingController'
+import { clientBookableRefusal, insuranceSnapshot, notifyClientBooking, populateBookingForDetail, resolveOverlapExceptionGate } from './bookingController'
+import { eligibilityWarnings, uncoveredEligibilityWarnings } from '../utils/contractLifecycle'
 import { trashedMessage } from '../utils/trash'
 
 /**
@@ -368,6 +369,30 @@ export const amend = async (req: Request, res: Response) => {
       }
     }
 
+    // Hardening 19 Dec: an amendment that changes driver, car or
+    // dates re-runs eligibility (higher minimum age, new driver,
+    // licence expiring before the new return). Uncovered warnings
+    // need a recorded Owner/Manager override, same as create/confirm.
+    let amendEligibilityOverride: { reasons: string[], reason: string, by: string, at: Date } | undefined
+    if (driverChanged || carChanged || datesChanged) {
+      const eligDriver = await User.findById(newDriverId).select('birthDate licenseExpiry').lean()
+      const eligCar = targetCar || await Car.findById(newCarId).select('minimumAge').lean()
+      const warnings = uncoveredEligibilityWarnings(
+        eligibilityWarnings(eligDriver as { birthDate?: Date, licenseExpiry?: Date }, (eligCar as { minimumAge?: number } | null)?.minimumAge, newTo, newFrom),
+        booking.eligibilityOverride?.reasons,
+      )
+      if (warnings.length > 0) {
+        const role = req.agency?.role || (sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
+        const overrideReason = typeof (body as { eligibilityOverride?: { reason?: unknown } }).eligibilityOverride?.reason === 'string'
+          ? ((body as { eligibilityOverride: { reason: string } }).eligibilityOverride.reason).trim() : ''
+        if ((sessionUser.type !== bookcarsTypes.UserType.Admin && role !== bookcarsTypes.AgencyRole.Owner && role !== bookcarsTypes.AgencyRole.Manager) || overrideReason.length < 3) {
+          res.status(409).send(`ELIGIBILITY_WARNING: ${warnings.join('; ')}. An Owner or Manager may allow it with eligibilityOverride.reason (recorded who/when).`)
+          return
+        }
+        amendEligibilityOverride = { reasons: [...(booking.eligibilityOverride?.reasons || []), ...warnings], reason: overrideReason.slice(0, 1000), by: sessionUser._id.toString(), at: new Date() }
+      }
+    }
+
     // PAR-10 composition: only a payload-carried exception, gated
     // exactly as on create/update, can bypass a booking conflict.
     const overlapGate = await resolveOverlapExceptionGate(
@@ -593,6 +618,17 @@ export const amend = async (req: Request, res: Response) => {
     }
     if (driverChanged) {
       booking.driver = new mongoose.Types.ObjectId(newDriverId)
+    }
+    if (amendEligibilityOverride) {
+      booking.eligibilityOverride = amendEligibilityOverride
+    }
+    // Hardening 19 Dec: insurance snapshot follows the amended terms.
+    // A car change or CDW/full-insurance toggle that kept the old
+    // snapshot charged the wrong franchise cap at damage time
+    // (removed full insurance still capped at 0, added CDW still
+    // capped at the full franchise).
+    if ((carChanged || optionsChanged) && targetCar) {
+      booking.insurance = insuranceSnapshot(targetCar as never, newOptions)
     }
     if (optionsChanged) {
       booking.cancellation = newOptions.cancellation

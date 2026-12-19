@@ -27,7 +27,7 @@ import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/i
 import { postedStatusOr } from '../utils/postedStatus'
 import { LedgerError, getRecordedPurposeTotal, normalizeLedgerAmount, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions } from '../utils/ledger'
 import * as helper from '../utils/helper'
-import { inspectionTransition, validateInspectionFields } from '../utils/contractLifecycle'
+import { eligibilityWarnings, handoverNeedsStaffConfirmation, inspectionTransition, uncoveredEligibilityWarnings, validateInspectionFields } from '../utils/contractLifecycle'
 import { findBlockingScheduleForHandover, findExpiredDocument } from '../utils/maintenanceSchedule'
 import { BookingConflictError, checkBookingAvailability, reservationStatusOr } from '../utils/bookingReservationHelper'
 import { contentMatchesExtension } from '../utils/fileContent'
@@ -69,7 +69,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition damage closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition damage closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt channel eligibilityOverride')
   if (session) {
     query.session(session)
   }
@@ -387,6 +387,26 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
       // zero-deposit booking (refundableDeposit 0) passes trivially.
       let paymentConfirmed = false
       if (type === bookcarsTypes.InspectionType.Handover) {
+        // Hardening 19 Dec (user ruling 18 Dec): a website reservation
+        // is staff-confirmed before the car leaves - paid website
+        // bookings stay Draft until staff confirm, and handover must
+        // not bypass that confirmation.
+        if (handoverNeedsStaffConfirmation((booking as { channel?: string }).channel, booking!.lifecycle)) {
+          throw new Error('STAFF_CONFIRMATION_REQUIRED: This website reservation has not been confirmed by staff yet. Confirm the reservation first, then hand over the car.')
+        }
+        // Last eligibility gate: terms may have changed since create/
+        // confirm (car/driver/dates amended, licence now expiring
+        // before return). An Owner/Manager records the override via
+        // confirm-reservation; handover never silently waives it.
+        const handoverDriver = await User.findById(booking!.driver).select('birthDate licenseExpiry').session(session).lean()
+        const handoverCarAge = await Car.findById(booking!.car).select('minimumAge').session(session).lean()
+        const handoverWarnings = uncoveredEligibilityWarnings(
+          eligibilityWarnings(handoverDriver as { birthDate?: Date, licenseExpiry?: Date }, (handoverCarAge as { minimumAge?: number } | null)?.minimumAge, new Date(booking!.to), new Date(booking!.from)),
+          (booking as { eligibilityOverride?: { reasons?: string[] } }).eligibilityOverride?.reasons,
+        )
+        if (handoverWarnings.length > 0) {
+          throw new Error(`ELIGIBILITY_WARNING: ${handoverWarnings.join('; ')}. An Owner or Manager must record an eligibility override (confirm-reservation with eligibilityOverride.reason) before handover.`)
+        }
         // R13-PAY-03 — an open Stripe dispute blocks handover: the
         // customer charged the payment back, so the car must not leave
         // until the dispute closes (won) or the leg is reversed
@@ -684,6 +704,9 @@ throw new Error('CONTRACT_OPERATION_FAILED')
 }
     // F3 / W1 #11 — handover refused until the payment is confirmed;
     // the message carries the outstanding balance for the UI.
+    if (code.startsWith('STAFF_CONFIRMATION_REQUIRED') || code.startsWith('ELIGIBILITY_WARNING')) {
+ res.status(409).send(code); return
+}
     if (code.startsWith('PAYMENT_NOT_CONFIRMED')) {
  res.status(409).send(code); return 
 }

@@ -32,6 +32,8 @@ import * as logger from '../utils/logger'
 import { sendApiError } from '../utils/apiError'
 import { strictPage, strictSize } from '../utils/pagination'
 import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, overlaps, reservesCar, saveBookingWithAvailability, saveBookingsWithAvailability, validateBookingWindow, withCarLock } from '../utils/bookingReservationHelper'
+import { eligibilityWarnings, uncoveredEligibilityWarnings } from '../utils/contractLifecycle'
+export { eligibilityWarnings }
 import { casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
@@ -245,31 +247,6 @@ export const insuranceSnapshot = (vehicle: { insuranceType?: bookcarsTypes.CarIn
       ? reducedAmount
       : franchiseAmount
   return { type: vehicle.insuranceType || bookcarsTypes.CarInsuranceType.TousRisques, franchiseAmount, liabilityCap, depositAmount: clampMoney(vehicle.deposit, 0) }
-}
-
-// Eligibility warnings (18 Dec 2026): under car minimum age (default
-// 23) or licence expiring before return. Owner/Manager may override
-// with a recorded reason; everyone else gets the warning as a 409.
-export const eligibilityWarnings = (driver: { birthDate?: Date | string, licenseExpiry?: Date | string }, minimumAge: number | undefined, to: Date, from?: Date): string[] => {
-  const warnings: string[] = []
-  const minAge = Number(minimumAge || 23)
-  if (driver.birthDate) {
-    const birth = new Date(driver.birthDate)
-    if (!Number.isNaN(birth.getTime())) {
-      // Age at pickup, not today: a driver who turns the minimum age
-      // before a future pickup is eligible for that rental.
-      const ageAt = from && !Number.isNaN(from.getTime()) ? from.getTime() : Date.now()
-      const age = Math.floor((ageAt - birth.getTime()) / (365.25 * 24 * 60 * 60 * 1000))
-      if (age < minAge) warnings.push(`Driver age ${age} is under the minimum ${minAge}`)
-    }
-  }
-  if (driver.licenseExpiry) {
-    const expiry = new Date(driver.licenseExpiry)
-    if (!Number.isNaN(expiry.getTime()) && expiry.getTime() < to.getTime()) {
-      warnings.push('Driver licence expires before the rental return date')
-    }
-  }
-  return warnings
 }
 
 export const create = async (req: Request, res: Response) => {
@@ -7225,9 +7202,37 @@ export const confirmReservation = async (req: Request, res: Response) => {
       booking.paymentDueBy = override.value
       return true
     }
+    // Hardening 19 Dec: eligibility is rechecked even on the
+    // already-confirmed retry - terms may have changed since the
+    // first confirm (extension past licence expiry, car change),
+    // and this endpoint is where an Owner/Manager records the
+    // override the handover gate asks for. Returns false when the
+    // response has been sent (409).
+    const checkConfirmEligibility = async (): Promise<boolean> => {
+      const eligDriver = await User.findById(booking.driver).select('birthDate licenseExpiry').lean()
+      const eligCar = await Car.findById(booking.car).select('minimumAge').lean()
+      const warnings = uncoveredEligibilityWarnings(
+        eligibilityWarnings(eligDriver as { birthDate?: Date, licenseExpiry?: Date }, (eligCar as { minimumAge?: number } | null)?.minimumAge, new Date(booking.to), new Date(booking.from)),
+        booking.eligibilityOverride?.reasons,
+      )
+      if (warnings.length === 0) return true
+      const overrideReason = typeof (req.body as { eligibilityOverride?: { reason?: unknown } })?.eligibilityOverride?.reason === 'string'
+        ? ((req.body as { eligibilityOverride: { reason: string } }).eligibilityOverride.reason).trim() : ''
+      if ((role !== bookcarsTypes.AgencyRole.Owner && role !== bookcarsTypes.AgencyRole.Manager) || overrideReason.length < 3) {
+        res.status(409).send(`ELIGIBILITY_WARNING: ${warnings.join('; ')}. An Owner or Manager may allow it with eligibilityOverride.reason (recorded who/when).`)
+        return false
+      }
+      booking.eligibilityOverride = { reasons: [...(booking.eligibilityOverride?.reasons || []), ...warnings], reason: overrideReason.slice(0, 1000), by: scope.sessionUser._id.toString(), at: new Date() }
+      return true
+    }
     // Safe retry: already confirmed. An explicit deadline in the
     // body still updates it (audited in the server log).
     if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Confirmed) {
+      const eligBefore = booking.eligibilityOverride?.at
+      if (!(await checkConfirmEligibility())) return
+      if (booking.eligibilityOverride?.at && booking.eligibilityOverride.at !== eligBefore) {
+        await booking.save()
+      }
       const parsed = parseDeadlineOverride()
       if (!parsed.ok) {
         res.status(400).send('Invalid payment deadline: expected a future date no later than pickup')
@@ -7255,9 +7260,13 @@ export const confirmReservation = async (req: Request, res: Response) => {
     }
     // Eligibility warning at staff confirmation (website bookings
     // included): Owner/Manager override recorded, counter cannot.
-    if (!booking.eligibilityOverride?.at) {
+    {
       const confirmCar = await Car.findById(booking.car).select('minimumAge').lean()
-      const warnings = eligibilityWarnings(confirmDriver as { birthDate?: Date, licenseExpiry?: Date }, (confirmCar as { minimumAge?: number } | null)?.minimumAge, new Date(booking.to), new Date(booking.from))
+      const allWarnings = eligibilityWarnings(confirmDriver as { birthDate?: Date, licenseExpiry?: Date }, (confirmCar as { minimumAge?: number } | null)?.minimumAge, new Date(booking.to), new Date(booking.from))
+      // Hardening 19 Dec: a recorded override covers only the warnings
+      // it recorded; a new warning (car/driver/dates changed since)
+      // needs a fresh Owner/Manager override.
+      const warnings = uncoveredEligibilityWarnings(allWarnings, booking.eligibilityOverride?.reasons)
       if (warnings.length > 0) {
         const overrideReason = typeof (req.body as { eligibilityOverride?: { reason?: unknown } })?.eligibilityOverride?.reason === 'string'
           ? ((req.body as { eligibilityOverride: { reason: string } }).eligibilityOverride.reason).trim() : ''
@@ -8424,7 +8433,7 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
       return
     }
     if (booking.breakdown?.closedAt) { res.status(409).send('BREAKDOWN_ALREADY_CLOSED: This booking was already closed for breakdown.'); return }
-    const body = (req.body || {}) as { reason?: unknown, replacement?: { car?: unknown, from?: unknown, to?: unknown, pickupLocation?: unknown, dropOffLocation?: unknown } }
+    const body = (req.body || {}) as { reason?: unknown, eligibilityOverride?: { reason?: unknown }, replacement?: { car?: unknown, from?: unknown, to?: unknown, pickupLocation?: unknown, dropOffLocation?: unknown } }
     const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 1000) : undefined
     let replacement: env.Booking | undefined
     if (body.replacement) {
@@ -8460,6 +8469,20 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
         res.status(400).send('BREAKDOWN_REPLACEMENT_INVALID: Replacement start cannot be in the past.')
         return
       }
+      // Hardening 19 Dec: the replacement car may carry a higher
+      // minimum age than the broken car. Same rule as create/confirm:
+      // uncovered warnings need a recorded Owner/Manager override
+      // (the actor here is already Owner/Manager).
+      const replacementDriver = await User.findById(booking.driver).select('birthDate licenseExpiry').lean()
+      const replacementWarnings = uncoveredEligibilityWarnings(
+        eligibilityWarnings(replacementDriver as { birthDate?: Date, licenseExpiry?: Date }, (vehicle as { minimumAge?: number }).minimumAge, toDate, fromDate),
+        booking.eligibilityOverride?.reasons,
+      )
+      const replacementOverrideReason = typeof body.eligibilityOverride?.reason === 'string' ? body.eligibilityOverride.reason.trim() : ''
+      if (replacementWarnings.length > 0 && replacementOverrideReason.length < 3) {
+        res.status(409).send(`ELIGIBILITY_WARNING: ${replacementWarnings.join('; ')}. Allow it with eligibilityOverride.reason (recorded who/when) to start the replacement rental.`)
+        return
+      }
       const supplierForPricing = await User.findById(booking.supplier).select('priceChangeRate').lean()
       const price = Number(Number(bookcarsHelper.calculateTotalPrice(
         vehicle as unknown as bookcarsTypes.Car, fromDate, toDate, supplierForPricing?.priceChangeRate || 0,
@@ -8492,6 +8515,27 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
         from: fromDate,
         to: toDate,
         breakdown: { previousBooking: booking._id, settlementStatus: 'held', reason },
+        eligibilityOverride: replacementWarnings.length > 0
+          ? { reasons: replacementWarnings, reason: replacementOverrideReason.slice(0, 1000), by: scope.sessionUser._id.toString(), at: new Date() }
+          : booking.eligibilityOverride,
+        // Hardening 19 Dec: replacement carries a financial snapshot
+        // like a staff create, so its deposit/total are contract
+        // figures, not re-derived from the car on every read/amend.
+        financialSnapshot: {
+          version: 1,
+          baseCurrency: env.BASE_CURRENCY,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.PayLater,
+          rentalTotal: price,
+          oneWayFee: 0,
+          depositAmount: clampDeposit(Number((Number(vehicle.deposit || 0) * (1 + (supplierForPricing?.priceChangeRate || 0) / 100)).toFixed(2))),
+          amountDueNow: 0,
+          amountDueNowInPaymentCurrency: 0,
+          quotedAt: new Date(),
+          fxRate: 1,
+          fxSource: 'identity',
+          fxAt: new Date(),
+        },
       })
       await withCarLock([carId], async () => {
         await checkBookingAvailability(replacement as env.Booking, [(replacement as env.Booking)._id], { includePendingBookings: true, bookingConflictsOnly: true })
@@ -8500,17 +8544,30 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
       await ensureDraftInvoice(replacement as env.Booking)
     }
     // Close the first reservation: history + money held, no cancel/refund.
-    booking.lifecycle = bookcarsTypes.ContractLifecycle.Completed
-    booking.breakdown = {
-      closedAt: new Date(),
-      closedBy: new mongoose.Types.ObjectId(scope.sessionUser._id.toString()),
-      reason,
-      replacementBooking: replacement?._id,
-      settlementStatus: 'held',
+    // Hardening 19 Dec: if closing fails after the replacement was
+    // saved, remove the orphan replacement instead of leaving a
+    // second live rental holding a car for a breakdown that never
+    // closed (a retry would create another).
+    let closedSaved = false
+    try {
+      booking.lifecycle = bookcarsTypes.ContractLifecycle.Completed
+      booking.breakdown = {
+        closedAt: new Date(),
+        closedBy: new mongoose.Types.ObjectId(scope.sessionUser._id.toString()),
+        reason,
+        replacementBooking: replacement?._id,
+        settlementStatus: 'held',
+      }
+      await booking.save()
+      closedSaved = true
+      // Car damaged/unavailable until staff return it to service.
+      await Car.updateOne({ _id: booking.car }, { $set: { operationalStatus: bookcarsTypes.CarOperationalStatus.Maintenance, available: false } })
+    } catch (closeErr) {
+      if (replacement && !closedSaved) {
+        await Booking.deleteOne({ _id: replacement._id }).catch(() => undefined)
+      }
+      throw closeErr
     }
-    await booking.save()
-    // Car damaged/unavailable until staff return it to service.
-    await Car.updateOne({ _id: booking.car }, { $set: { operationalStatus: bookcarsTypes.CarOperationalStatus.Maintenance, available: false } })
     res.json({ booking, replacement: replacement || null })
   } catch (err) {
     if (err instanceof BookingConflictError) { res.status(409).send(err.message); return }
@@ -8528,7 +8585,7 @@ export const breakdownBooking = async (req: Request, res: Response) => {
 }
 
 /** Mark held breakdown money arranged/settled (Owner/Manager/Accountant). */
-export const settleBreakdown = async (req: Request, res: Response) => {
+const settleBreakdownLocked = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
     if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
@@ -8540,6 +8597,7 @@ export const settleBreakdown = async (req: Request, res: Response) => {
       res.status(403).send('Only an agency Owner, Manager or Accountant can settle breakdown money')
       return
     }
+    if (booking.deletedAt) { res.status(409).send(trashedMessage('booking')); return }
     if (!booking.breakdown?.closedAt && !booking.breakdown?.previousBooking) {
       res.status(409).send('BREAKDOWN_NOT_HELD: This booking has no breakdown money held.')
       return
@@ -8708,7 +8766,7 @@ export const getNoShowQueue = async (req: Request, res: Response) => {
  * by Owner/Manager/Accountant. Amounts configurable per car; friend
  * confirmation pending on the real franchise figures.
  */
-export const recordDamage = async (req: Request, res: Response) => {
+const recordDamageLocked = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
     const body = (req.body || {}) as { devisAmount?: unknown, mechanicName?: unknown, excluded?: unknown, note?: unknown }
@@ -8744,7 +8802,8 @@ export const recordDamage = async (req: Request, res: Response) => {
       res.status(409).send('DAMAGE_ALREADY_SETTLED: This damage was already settled; the settled devis is kept as history.')
       return
     }
-    const cap = Number(booking.insurance?.liabilityCap ?? booking.insurance?.franchiseAmount ?? 7000)
+    const rawCap = Number(booking.insurance?.liabilityCap ?? booking.insurance?.franchiseAmount ?? 7000)
+    const cap = Number.isFinite(rawCap) && rawCap >= 0 ? rawCap : 7000
     const excluded = body.excluded === true
     const clientLiability = excluded ? devisAmount : Math.min(devisAmount, cap)
     booking.damage = {
@@ -8765,7 +8824,7 @@ export const recordDamage = async (req: Request, res: Response) => {
   }
 }
 
-export const settleDamage = async (req: Request, res: Response) => {
+const settleDamageLocked = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
     if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
@@ -8777,6 +8836,7 @@ export const settleDamage = async (req: Request, res: Response) => {
       res.status(403).send('Only an agency Owner, Manager or Accountant can settle damage / release the deposit hold')
       return
     }
+    if (booking.deletedAt) { res.status(409).send(trashedMessage('booking')); return }
     if (!booking.damage?.recordedAt) { res.status(409).send('DAMAGE_NOT_RECORDED: No damage devis recorded on this booking.'); return }
     if (booking.damage?.depositHoldStatus === 'settled' || booking.damage?.depositHoldStatus === 'released') {
       res.status(409).send('DAMAGE_ALREADY_SETTLED: This damage hold was already settled or released; the record is kept as history.')
@@ -8795,4 +8855,26 @@ export const settleDamage = async (req: Request, res: Response) => {
     logger.error(`[booking.settleDamage] ${i18n.t('ERROR')} ${req.params.id}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
+}
+
+// Hardening 19 Dec 2026 - serialise damage/breakdown-settle per booking
+// like breakdown/no-show already are: concurrent record/settle calls
+// must not both pass the held/settled checks and overwrite each
+// other's money history (settled vs released flip, lost devis).
+export const settleBreakdown = async (req: Request, res: Response) => {
+  const { id } = req.params
+  if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+  await withBookingLock(id, () => settleBreakdownLocked(req, res))
+}
+
+export const recordDamage = async (req: Request, res: Response) => {
+  const { id } = req.params
+  if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+  await withBookingLock(id, () => recordDamageLocked(req, res))
+}
+
+export const settleDamage = async (req: Request, res: Response) => {
+  const { id } = req.params
+  if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+  await withBookingLock(id, () => settleDamageLocked(req, res))
 }

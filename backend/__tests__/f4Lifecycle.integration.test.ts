@@ -264,7 +264,7 @@ describe('F4 / W1 #4 — back-to-back rentals do not conflict', () => {
 })
 
 describe('F4 / W1 #5 — the lifecycle middle has a producer', () => {
-  it('provider finalisation confirms a Draft booking (lifecycle Confirmed)', async () => {
+  it('provider finalisation pays a Draft booking but lifecycle stays Draft until staff confirm (18 Dec 2026 ruling)', async () => {
     const fixture = await makeFixture('finalize-confirmed')
     const booking = await Booking.create({
       supplier: fixture.supplier._id, car: fixture.car._id, driver: fixture.driver._id,
@@ -286,7 +286,7 @@ describe('F4 / W1 #5 — the lifecycle middle has a producer', () => {
     expect(finalized).toBe(true)
     const saved = await Booking.findById(booking._id).lean()
     expect(saved?.status).toBe(bookcarsTypes.BookingStatus.PaidInFull)
-    expect(saved?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
+    expect(saved?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Draft)
     const payments = await RentalPayment.find({ booking: booking._id }).lean()
     expect(payments).toHaveLength(2)
   })

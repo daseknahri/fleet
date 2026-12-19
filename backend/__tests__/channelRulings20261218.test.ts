@@ -1,6 +1,7 @@
 import { describe, expect, test } from '@jest/globals'
 import * as bookcarsTypes from ':bookcars-types'
 import { eligibilityWarnings, insuranceSnapshot, situationActionAllowed } from '../src/controllers/bookingController'
+import { handoverNeedsStaffConfirmation, uncoveredEligibilityWarnings } from '../src/utils/contractLifecycle'
 
 // User rulings 18 Dec 2026: channel, deposit cash/wire, breakdown,
 // no-show 2h, insurance franchise, eligibility override.
@@ -84,5 +85,24 @@ describe('situationActionAllowed (owner/manager act, accountant settles, counter
   test('platform admin bypasses both', () => {
     expect(situationActionAllowed(undefined, 'act', true)).toBe(true)
     expect(situationActionAllowed(undefined, 'settle', true)).toBe(true)
+  })
+})
+
+describe('hardening 19 Dec 2026', () => {
+  test('website Draft needs staff confirmation before handover; staff channels and confirmed do not', () => {
+    expect(handoverNeedsStaffConfirmation(bookcarsTypes.BookingChannel.Website, bookcarsTypes.ContractLifecycle.Draft)).toBe(true)
+    expect(handoverNeedsStaffConfirmation(bookcarsTypes.BookingChannel.Website, undefined)).toBe(true)
+    expect(handoverNeedsStaffConfirmation(bookcarsTypes.BookingChannel.Website, bookcarsTypes.ContractLifecycle.Confirmed)).toBe(false)
+    expect(handoverNeedsStaffConfirmation(bookcarsTypes.BookingChannel.WhatsApp, bookcarsTypes.ContractLifecycle.Draft)).toBe(false)
+    expect(handoverNeedsStaffConfirmation(bookcarsTypes.BookingChannel.WalkIn, bookcarsTypes.ContractLifecycle.Draft)).toBe(false)
+    expect(handoverNeedsStaffConfirmation(undefined, bookcarsTypes.ContractLifecycle.Draft)).toBe(false)
+  })
+  test('a recorded override covers only its own warnings', () => {
+    const age = 'Driver age 21 is under the minimum 23'
+    const licence = 'Driver licence expires before the rental return date'
+    expect(uncoveredEligibilityWarnings([age], [age])).toEqual([])
+    expect(uncoveredEligibilityWarnings([age, licence], [age])).toEqual([licence])
+    expect(uncoveredEligibilityWarnings([licence], undefined)).toEqual([licence])
+    expect(uncoveredEligibilityWarnings([], [age])).toEqual([])
   })
 })

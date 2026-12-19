@@ -37,6 +37,54 @@ import * as bookcarsTypes from ':bookcars-types'
  * booking that is still `Pending` hands over only when nothing is
  * outstanding (`paymentConfirmed`).
  */
+/**
+ * Hardening 19 Dec 2026 - website reservations are staff-confirmed
+ * (user ruling 18 Dec): a paid website booking stays Draft until
+ * staff confirm it, so handover from Draft would bypass that human
+ * confirmation (and the eligibility check that rides on it). Staff
+ * channels keep the established Draft handover (walk-in collected
+ * and handed over at the counter in one visit).
+ */
+export const handoverNeedsStaffConfirmation = (
+  channel: bookcarsTypes.BookingChannel | string | undefined,
+  lifecycle: bookcarsTypes.ContractLifecycle | undefined,
+): boolean => channel === bookcarsTypes.BookingChannel.Website
+  && (lifecycle || bookcarsTypes.ContractLifecycle.Draft) === bookcarsTypes.ContractLifecycle.Draft
+
+/**
+ * Warnings not already covered by a recorded Owner/Manager override.
+ * An override recorded for one warning (e.g. age) must not silently
+ * cover a different warning that appears later (licence expiry after
+ * an extension, a higher minimum age after a car change).
+ */
+export const uncoveredEligibilityWarnings = (
+  warnings: string[],
+  overrideReasons: string[] | undefined,
+): string[] => warnings.filter((w) => !(overrideReasons || []).includes(w))
+
+// Eligibility warnings (18 Dec 2026): under car minimum age (default
+// 23) or licence expiring before return. Owner/Manager may override
+// with a recorded reason; everyone else gets the warning as a 409.
+export const eligibilityWarnings = (driver: { birthDate?: Date | string, licenseExpiry?: Date | string }, minimumAge: number | undefined, to: Date, from?: Date): string[] => {
+  const warnings: string[] = []
+  const minAge = Number(minimumAge || 23)
+  if (driver.birthDate) {
+    const birth = new Date(driver.birthDate)
+    if (!Number.isNaN(birth.getTime())) {
+      const ageAt = from && !Number.isNaN(from.getTime()) ? from.getTime() : Date.now()
+      const age = Math.floor((ageAt - birth.getTime()) / (365.25 * 24 * 60 * 60 * 1000))
+      if (age < minAge) warnings.push(`Driver age ${age} is under the minimum ${minAge}`)
+    }
+  }
+  if (driver.licenseExpiry) {
+    const expiry = new Date(driver.licenseExpiry)
+    if (!Number.isNaN(expiry.getTime()) && expiry.getTime() < to.getTime()) {
+      warnings.push('Driver licence expires before the rental return date')
+    }
+  }
+  return warnings
+}
+
 export const inspectionTransition = (
   lifecycle: bookcarsTypes.ContractLifecycle | undefined,
   type: bookcarsTypes.InspectionType,
