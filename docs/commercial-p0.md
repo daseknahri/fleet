@@ -14,9 +14,12 @@ checkout promise.
   while paused/suspended/cancelled (HTTP 402). Reads, existing
   bookings, payments and exports are never blocked. `off` silences
   warnings. A typo reads as `warn`, never as `enforce`.
-- Founding price defaults (149 MAD/mo + 1,000 setup) are **proposed
-  and unruled** until `BC_SUBSCRIPTION_PRICE_RULED=true`. The public
-  pricing page (`/for-agencies`) labels them proposed until then.
+- Founding price **ruled for the start 19 Dec 2026**: 149 MAD/mo is
+  OK at start, money collection later; setup waived for the first
+  agencies (default `BC_SUBSCRIPTION_SETUP_MAD=0`, env can set a real
+  setup fee later). `BC_SUBSCRIPTION_PRICE_RULED` defaults true; set
+  it false to label the price proposed again. No payment activation
+  follows from this ruling.
 - Invoicing-entity and RIB env placeholders stay empty until the
   real entity exists. No ICE/RC/IF/RIB is ever invented; SaaS
   invoices issued before then carry `entityComplete=false` and are
@@ -29,12 +32,12 @@ checkout promise.
 
 | Var | Default | Meaning |
 |---|---|---|
-| `BC_SUBSCRIPTION_MONTHLY_MAD` | 149 | Monthly licence (proposed) |
-| `BC_SUBSCRIPTION_SETUP_MAD` | 1000 | One-off setup (proposed) |
+| `BC_SUBSCRIPTION_MONTHLY_MAD` | 149 | Monthly licence (ruled for start 19 Dec 2026) |
+| `BC_SUBSCRIPTION_SETUP_MAD` | 0 | One-off setup (waived for first agencies) |
 | `BC_SUBSCRIPTION_TRIAL_DAYS` | 30 | Trial length |
 | `BC_SUBSCRIPTION_GRACE_DAYS` | 14 | Grace after due date |
 | `BC_SUBSCRIPTION_ENFORCEMENT` | warn | warn / enforce / off |
-| `BC_SUBSCRIPTION_PRICE_RULED` | false | Owner ruled the price |
+| `BC_SUBSCRIPTION_PRICE_RULED` | true | Owner ruled the price (19 Dec 2026, for the start) |
 | `BC_PLATFORM_ENTITY_*` | empty | NAME/ICE/RC/IF/PATENTE/ADDRESS/CITY |
 | `BC_PLATFORM_ACCOUNT_HOLDER` / `BC_PLATFORM_BANK_NAME` / `BC_PLATFORM_RIB` | empty | Manual payment destination (API returns masked tail only) |
 | `BC_SMTP_MODE` | inferred | `catcher` (mailpit capture) or `real` |

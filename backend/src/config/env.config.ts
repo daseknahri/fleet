@@ -68,19 +68,19 @@ export const DOCUMENT_PREFIX = /^[A-Z0-9]{1,8}$/.test(documentPrefixRaw) ? docum
 /**
  * Commercial P0 (17 Dec 2026) — platform subscription / invoicing
  * entity / SMTP-mode / go-live config. All optional with honest
- * defaults: founding price 149 MAD/mo + 1,000 setup is PROPOSED and
- * unruled (BC_SUBSCRIPTION_PRICE_RULED stays false until the owner
- * rules it), enforcement is warn/report only unless explicitly set
+ * defaults: founding price 149 MAD/mo ruled for the start 19 Dec
+ * 2026 (money collection later), setup waived for the first agencies
+ * (default 0), enforcement is warn/report only unless explicitly set
  * to 'enforce', and entity/RIB placeholders stay empty — no ICE/RC/
  * RIB is ever invented. Parsing lives in utils/commercial.ts.
  */
 export const SUBSCRIPTION_MONTHLY_MAD = __env__('BC_SUBSCRIPTION_MONTHLY_MAD', false, '149')
-export const SUBSCRIPTION_SETUP_MAD = __env__('BC_SUBSCRIPTION_SETUP_MAD', false, '1000')
+export const SUBSCRIPTION_SETUP_MAD = __env__('BC_SUBSCRIPTION_SETUP_MAD', false, '0')
 export const SUBSCRIPTION_CURRENCY = __env__('BC_SUBSCRIPTION_CURRENCY', false, '')
 export const SUBSCRIPTION_TRIAL_DAYS = __env__('BC_SUBSCRIPTION_TRIAL_DAYS', false, '30')
 export const SUBSCRIPTION_GRACE_DAYS = __env__('BC_SUBSCRIPTION_GRACE_DAYS', false, '14')
 export const SUBSCRIPTION_ENFORCEMENT = __env__('BC_SUBSCRIPTION_ENFORCEMENT', false, 'warn')
-export const SUBSCRIPTION_PRICE_RULED = __env__('BC_SUBSCRIPTION_PRICE_RULED', false, 'false')
+export const SUBSCRIPTION_PRICE_RULED = __env__('BC_SUBSCRIPTION_PRICE_RULED', false, 'true')
 export const PLATFORM_ENTITY_NAME = __env__('BC_PLATFORM_ENTITY_NAME', false, '')
 export const PLATFORM_ENTITY_ICE = __env__('BC_PLATFORM_ENTITY_ICE', false, '')
 export const PLATFORM_ENTITY_RC = __env__('BC_PLATFORM_ENTITY_RC', false, '')
@@ -1351,6 +1351,7 @@ export interface Booking extends Document {
     settledBy?: Types.ObjectId
   }
   insurance?: bookcarsTypes.BookingInsurance
+  ownerControlAudit?: bookcarsTypes.OwnerControlAuditEntry[]
   damage?: bookcarsTypes.BookingDamage
   eligibilityOverride?: { reasons?: string[], reason?: string, by?: string, at?: Date }
   noShowWorkflow?: {

@@ -627,7 +627,10 @@ export const amend = async (req: Request, res: Response) => {
     // snapshot charged the wrong franchise cap at damage time
     // (removed full insurance still capped at 0, added CDW still
     // capped at the full franchise).
-    if ((carChanged || optionsChanged) && targetCar) {
+    if ((carChanged || optionsChanged) && targetCar && !(booking.ownerControlAudit && booking.ownerControlAudit.length > 0)) {
+      // Owner-controls ruling 19 Dec 2026: a per-booking Owner/Manager
+      // override (audited) is per-client truth - an amend must not
+      // silently wipe it back to the car defaults.
       booking.insurance = insuranceSnapshot(targetCar as never, newOptions)
     }
     if (optionsChanged) {

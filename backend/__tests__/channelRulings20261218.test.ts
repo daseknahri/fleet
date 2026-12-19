@@ -6,9 +6,9 @@ import { handoverNeedsStaffConfirmation, uncoveredEligibilityWarnings } from '..
 // User rulings 18 Dec 2026: channel, deposit cash/wire, breakdown,
 // no-show 2h, insurance franchise, eligibility override.
 describe('insuranceSnapshot (franchise liability cap)', () => {
-  test('default franchise 7000, CDW buyback reduces to 300, full insurance zero', () => {
-    expect(insuranceSnapshot({ deposit: 5000 }, {}).liabilityCap).toBe(7000)
-    expect(insuranceSnapshot({ deposit: 5000 }, { collisionDamageWaiver: true }).liabilityCap).toBe(300)
+  test('research starting defaults (19 Dec 2026): franchise 5000, CDW rachat reduces to 2000, full insurance zero', () => {
+    expect(insuranceSnapshot({ deposit: 5000 }, {}).liabilityCap).toBe(5000)
+    expect(insuranceSnapshot({ deposit: 5000 }, { collisionDamageWaiver: true }).liabilityCap).toBe(2000)
     expect(insuranceSnapshot({ deposit: 5000 }, { fullInsurance: true }).liabilityCap).toBe(0)
   })
   test('per-car configurable amounts win', () => {
@@ -16,20 +16,25 @@ describe('insuranceSnapshot (franchise liability cap)', () => {
       { insuranceType: bookcarsTypes.CarInsuranceType.Cdw, franchiseAmount: 4000, franchiseReducedAmount: 500, deposit: 4000 },
       { collisionDamageWaiver: true },
     )
-    expect(snap).toEqual({ type: 'cdw', franchiseAmount: 4000, liabilityCap: 500, depositAmount: 4000 })
+    expect(snap).toEqual({
+      type: 'cdw', franchiseAmount: 4000, franchiseReducedAmount: 500,
+      franchiseBuybackDailyRate: 70, buybackTaken: 'reduced',
+      liabilityCap: 500, rcOnlyFullLiability: false,
+      depositAmount: 4000, depositBelowFranchise: false,
+    })
   })
   test('damage liability is min(devis, cap), full devis when excluded', () => {
     const cap = insuranceSnapshot({}, {}).liabilityCap as number
-    expect(Math.min(9000, cap)).toBe(7000)
+    expect(Math.min(9000, cap)).toBe(5000)
     expect(Math.min(1200, cap)).toBe(1200)
   })
 })
 
 describe('insuranceSnapshot hardening (question hunt 18 Dec night)', () => {
   test('negative/NaN franchise never becomes negative/NaN liability', () => {
-    expect(insuranceSnapshot({ franchiseAmount: -500 }, {}).liabilityCap).toBe(7000)
-    expect(insuranceSnapshot({ franchiseAmount: Number.NaN }, {}).liabilityCap).toBe(7000)
-    expect(insuranceSnapshot({ franchiseReducedAmount: -1 }, { collisionDamageWaiver: true }).liabilityCap).toBe(300)
+    expect(insuranceSnapshot({ franchiseAmount: -500 }, {}).liabilityCap).toBe(5000)
+    expect(insuranceSnapshot({ franchiseAmount: Number.NaN }, {}).liabilityCap).toBe(5000)
+    expect(insuranceSnapshot({ franchiseReducedAmount: -1 }, { collisionDamageWaiver: true }).liabilityCap).toBe(2000)
   })
   test('CDW-reduced cap never exceeds the full franchise', () => {
     expect(insuranceSnapshot({ franchiseAmount: 1000, franchiseReducedAmount: 5000 }, { collisionDamageWaiver: true }).liabilityCap).toBe(1000)

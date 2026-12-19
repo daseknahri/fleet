@@ -7,6 +7,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  MenuItem,
   Switch,
   TextField,
 } from '@mui/material'
@@ -83,6 +84,19 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
   const [excluded, setExcluded] = useState(false)
   const [damageNote, setDamageNote] = useState('')
   const [damageError, setDamageError] = useState('')
+
+  // Owner-controls override state (empty = unchanged)
+  const [ocDeposit, setOcDeposit] = useState('')
+  const [ocDepositMethod, setOcDepositMethod] = useState('')
+  const [ocFranchise, setOcFranchise] = useState('')
+  const [ocReduced, setOcReduced] = useState('')
+  const [ocBuybackDaily, setOcBuybackDaily] = useState('')
+  const [ocCap, setOcCap] = useState('')
+  const [ocCapFull, setOcCapFull] = useState(false)
+  const [ocBuybackTaken, setOcBuybackTaken] = useState('')
+  const [ocReason, setOcReason] = useState('')
+  const [ocError, setOcError] = useState('')
+  const [ocWarnings, setOcWarnings] = useState<string[]>([])
 
   // No-show queue state
   const [queueOpen, setQueueOpen] = useState(false)
@@ -235,6 +249,47 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
         })
       },
     })
+  }
+
+  // ---- Owner controls (19 Dec 2026) ------------------------------
+  const submitOwnerControls = async () => {
+    if (!booking._id) {
+      return
+    }
+    const patch: BookingService.OwnerControlPatch = { reason: ocReason.trim() }
+    const num = (v: string) => (v.trim() === '' ? undefined : Number(v))
+    patch.depositAmount = num(ocDeposit)
+    patch.franchiseAmount = num(ocFranchise)
+    patch.franchiseReducedAmount = num(ocReduced)
+    patch.franchiseBuybackDailyRate = num(ocBuybackDaily)
+    if (ocDepositMethod) {
+      patch.depositMethod = ocDepositMethod as bookcarsTypes.DepositMethod
+    }
+    if (ocBuybackTaken) {
+      patch.buybackTaken = ocBuybackTaken as 'none' | 'reduced' | 'zero'
+    }
+    if (ocCapFull) {
+      patch.liabilityCap = null
+    } else if (ocCap.trim() !== '') {
+      patch.liabilityCap = Number(ocCap)
+    }
+    const hasChange = Object.keys(patch).some((k) => k !== 'reason' && (patch as unknown as Record<string, unknown>)[k] !== undefined)
+    if (patch.reason.length < 3 || !hasChange) {
+      setOcError(strings.OWNER_REASON_REQUIRED)
+      return
+    }
+    setOcError('')
+    try {
+      await run('owner-controls', async () => {
+        const result = await BookingService.updateOwnerControls(booking._id as string, patch)
+        setOcWarnings(result.warnings || [])
+        setOcDeposit(''); setOcDepositMethod(''); setOcFranchise(''); setOcReduced('')
+        setOcBuybackDaily(''); setOcCap(''); setOcCapFull(false); setOcBuybackTaken(''); setOcReason('')
+        return strings.OWNER_DONE
+      })
+    } catch (err) {
+      setOcError(helper.getErrorMessage(err))
+    }
   }
 
   // ---- No-show ---------------------------------------------------
@@ -415,6 +470,50 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
             {canAct && !damageEligible && <p style={reasonSx}>{strings.DAMAGE_NOT_ELIGIBLE}</p>}
           </>
         )}
+      </div>
+
+      {/* Owner controls per client (19 Dec 2026) */}
+      <div style={sectionSx}>
+        <h4 style={{ margin: '0 0 4px' }}>{strings.OWNER_TITLE}</h4>
+        <p style={{ margin: 0, fontSize: 13 }}>{strings.OWNER_HELP}</p>
+        {insurance?.depositAmount !== undefined && (
+          <p style={{ margin: '6px 0 0' }}>{`${strings.OWNER_DEPOSIT} : ${money(Number(insurance.depositAmount))}${booking.depositMethod ? ` (${booking.depositMethod === bookcarsTypes.DepositMethod.Wire ? strings.OWNER_WIRE : strings.OWNER_CASH})` : ''}`}</p>
+        )}
+        {insurance?.rcOnlyFullLiability && <Alert severity="warning" sx={{ mt: 1 }}>{strings.OWNER_RC_FULL}</Alert>}
+        {insurance?.depositBelowFranchise && <Alert severity="warning" sx={{ mt: 1 }}>{strings.OWNER_DEPOSIT_BELOW}</Alert>}
+        {!!booking.ownerControlAudit?.length && (
+          <p style={reasonSx}>{strings.OWNER_AUDIT_COUNT.replace('{count}', String(booking.ownerControlAudit.length))}</p>
+        )}
+        {ocWarnings.map((w) => <Alert key={w} severity="warning" sx={{ mt: 1 }}>{w}</Alert>)}
+        <TextField label={strings.OWNER_DEPOSIT} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocDeposit} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcDeposit(e.target.value)} />
+        <TextField select label={strings.OWNER_DEPOSIT_METHOD} fullWidth margin="dense" value={ocDepositMethod} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcDepositMethod(e.target.value)}>
+          <MenuItem value="">{strings.BUYBACK_NONE}</MenuItem>
+          <MenuItem value={bookcarsTypes.DepositMethod.Cash}>{strings.OWNER_CASH}</MenuItem>
+          <MenuItem value={bookcarsTypes.DepositMethod.Wire}>{strings.OWNER_WIRE}</MenuItem>
+        </TextField>
+        <TextField label={strings.OWNER_FRANCHISE} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocFranchise} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcFranchise(e.target.value)} />
+        <TextField label={strings.OWNER_REDUCED} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocReduced} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcReduced(e.target.value)} />
+        <TextField label={strings.OWNER_BUYBACK_DAILY} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocBuybackDaily} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcBuybackDaily(e.target.value)} />
+        <TextField select label={strings.OWNER_BUYBACK_TAKEN} fullWidth margin="dense" value={ocBuybackTaken} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcBuybackTaken(e.target.value)}>
+          <MenuItem value="">{strings.BUYBACK_NONE}</MenuItem>
+          <MenuItem value="none">{strings.BUYBACK_NONE}</MenuItem>
+          <MenuItem value="reduced">{strings.BUYBACK_REDUCED}</MenuItem>
+          <MenuItem value="zero">{strings.BUYBACK_ZERO}</MenuItem>
+        </TextField>
+        <TextField label={strings.OWNER_CAP} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocCap} disabled={!!busy || !canAct || closedStatus || ocCapFull} onChange={(e) => setOcCap(e.target.value)} />
+        <FormControlLabel
+          control={<Switch checked={ocCapFull} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcCapFull(e.target.checked)} />}
+          label={strings.OWNER_CAP_FULL}
+          sx={{ minHeight: 44 }}
+        />
+        <TextField label={strings.OWNER_REASON} fullWidth margin="dense" multiline minRows={2} inputProps={{ maxLength: 1000 }} value={ocReason} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcReason(e.target.value)} />
+        {ocError && <Alert severity="error" sx={{ mt: 1 }}>{ocError}</Alert>}
+        <div style={buttonsSx}>
+          <Button variant="contained" className="btn-primary" sx={btnSx} disabled={!!busy || !canAct || closedStatus} onClick={submitOwnerControls}>
+            {strings.OWNER_APPLY}
+          </Button>
+        </div>
+        {!canAct && <p style={reasonSx}>{strings.OWNER_MANAGER_ONLY}</p>}
       </div>
 
       {/* No-show */}

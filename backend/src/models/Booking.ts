@@ -80,9 +80,25 @@ const bookingSchema = new Schema<env.Booking>(
     insurance: {
       type: { type: String, enum: Object.values(bookcarsTypes.CarInsuranceType) },
       franchiseAmount: { type: Number, min: 0 },
+      franchiseReducedAmount: { type: Number, min: 0 },
+      franchiseBuybackDailyRate: { type: Number, min: 0 },
+      buybackTaken: { type: String, enum: ['none', 'reduced', 'zero'] },
+      // Absent liabilityCap + rcOnlyFullLiability = RC-only car, client
+      // owes the full devis (no collision cover to cap it).
       liabilityCap: { type: Number, min: 0 },
+      rcOnlyFullLiability: { type: Boolean },
       depositAmount: { type: Number, min: 0 },
+      depositBelowFranchise: { type: Boolean },
     },
+    // Owner-controls audit (19 Dec 2026): per-booking override history.
+    ownerControlAudit: [{
+      at: { type: Date },
+      by: { type: Schema.Types.ObjectId, ref: 'User' },
+      reason: { type: String, maxlength: 1000 },
+      field: { type: String, maxlength: 100 },
+      oldValue: { type: Schema.Types.Mixed },
+      newValue: { type: Schema.Types.Mixed },
+    }],
     damage: {
       devisAmount: { type: Number, min: 0 },
       mechanicName: { type: String, maxlength: 200 },

@@ -48,6 +48,7 @@ import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
 import { defaultPaymentDueBy, flagWhatsAppClaimsRefundOwed, getPendingWireRefundAmount, getPurposeRemaining, getRentDebitsSince, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
 import { clampDeposit } from '../utils/depositDefaults'
+import { applyOwnerControlOverride, buildInsuranceSnapshot, damageLiability } from '../utils/ownerControls'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
@@ -228,26 +229,11 @@ export const hasInvalidBookingFlags = (
  * @param {Response} res
  * @returns {unknown}
  */
-// Insurance snapshot (18 Dec 2026): franchise = client liability cap.
-// Defaults pending friend confirmation: franchise 7,000 MAD, reduced
-// (CDW buyback) 300 MAD, full insurance option = zero cap.
-export const insuranceSnapshot = (vehicle: { insuranceType?: bookcarsTypes.CarInsuranceType, franchiseAmount?: number, franchiseReducedAmount?: number, deposit?: number }, opts: { collisionDamageWaiver?: boolean, fullInsurance?: boolean }): bookcarsTypes.BookingInsurance => {
-  // Clamp legacy/bad car config: a negative or NaN franchise must never
-  // become a negative/NaN client liability, and the CDW-reduced cap can
-  // never exceed the full franchise (buyback must not make it worse).
-  const clampMoney = (v: unknown, fallback: number): number => {
-    const n = Number(v ?? fallback)
-    return Number.isFinite(n) && n >= 0 ? n : fallback
-  }
-  const franchiseAmount = clampMoney(vehicle.franchiseAmount, 7000)
-  const reducedAmount = Math.min(clampMoney(vehicle.franchiseReducedAmount, 300), franchiseAmount)
-  const liabilityCap = vehicle.insuranceType === bookcarsTypes.CarInsuranceType.ZeroFranchise || opts.fullInsurance
-    ? 0
-    : opts.collisionDamageWaiver
-      ? reducedAmount
-      : franchiseAmount
-  return { type: vehicle.insuranceType || bookcarsTypes.CarInsuranceType.TousRisques, franchiseAmount, liabilityCap, depositAmount: clampMoney(vehicle.deposit, 0) }
-}
+// Insurance snapshot (18 Dec 2026; owner controls 19 Dec 2026):
+// per-car owner-set insurance type / franchise / rachat, frozen on
+// the booking. RC-only = full devis (no cap). Logic + research
+// starting defaults live in utils/ownerControls.
+export const insuranceSnapshot = buildInsuranceSnapshot
 
 export const create = async (req: Request, res: Response) => {
   try {
@@ -8802,10 +8788,10 @@ const recordDamageLocked = async (req: Request, res: Response) => {
       res.status(409).send('DAMAGE_ALREADY_SETTLED: This damage was already settled; the settled devis is kept as history.')
       return
     }
-    const rawCap = Number(booking.insurance?.liabilityCap ?? booking.insurance?.franchiseAmount ?? 7000)
-    const cap = Number.isFinite(rawCap) && rawCap >= 0 ? rawCap : 7000
     const excluded = body.excluded === true
-    const clientLiability = excluded ? devisAmount : Math.min(devisAmount, cap)
+    // RC-only snapshot = full devis; excluded = full devis; otherwise
+    // min(devis, owner-set cap). See utils/ownerControls.
+    const clientLiability = damageLiability(devisAmount, excluded, booking.insurance as never)
     booking.damage = {
       devisAmount,
       mechanicName: typeof body.mechanicName === 'string' ? body.mechanicName.trim().slice(0, 200) : undefined,
@@ -8877,4 +8863,107 @@ export const settleDamage = async (req: Request, res: Response) => {
   const { id } = req.params
   if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
   await withBookingLock(id, () => settleDamageLocked(req, res))
+}
+
+/**
+ * Owner controls (user ruling 19 Dec 2026): insurance/franchise/
+ * deposit depend on car AND client. Owner/Manager adjusts this
+ * booking's snapshot (deposit amount + cash/wire method, franchise,
+ * rachat taken, liability cap, insurance type) with a required
+ * reason; every change is audited who/when/old/new. Deposit below
+ * franchise warns, never silently caps. Refused once damage is
+ * recorded (the devis liability basis must not move under it) and
+ * when the new deposit is below deposit money already collected.
+ */
+const updateOwnerControlsLocked = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params
+    if (!mongoose.isValidObjectId(id)) {
+    res.status(400).send('Invalid booking')
+    return
+  }
+    const booking = await Booking.findById(id)
+    if (!booking) {
+    res.sendStatus(404)
+    return
+  }
+    const scope = await authorizeStaffBooking(req, booking, 'adjust owner controls')
+    if (!scope.ok) {
+    res.status(scope.status).send(scope.message)
+    return
+  }
+    if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'act', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
+      res.status(403).send('OWNER_CONTROL_FORBIDDEN: Only an agency Owner or Manager can adjust insurance, franchise or deposit for a booking.')
+      return
+    }
+    if (booking.deletedAt) {
+    res.status(409).send(trashedMessage('booking'))
+    return
+  }
+    if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
+      res.status(409).send('OWNER_CONTROL_INVALID_STATE: A cancelled or temporary booking cannot be adjusted.')
+      return
+    }
+    if (booking.damage?.recordedAt && booking.damage?.depositHoldStatus !== 'released') {
+      res.status(409).send('OWNER_CONTROL_DAMAGE_RECORDED: Damage is already recorded on this booking; settle or release it before changing franchise/deposit.')
+      return
+    }
+    let result
+    try {
+      result = applyOwnerControlOverride(
+        booking.insurance as never,
+        booking.depositMethod as never,
+        (req.body || {}) as never,
+        scope.sessionUser._id.toString(),
+      )
+    } catch (err) {
+      res.status(400).send(err instanceof Error ? err.message : 'Invalid owner control override')
+      return
+    }
+    if (result.audit.some((entry) => entry.field === 'depositAmount')) {
+      const receivable = await getContractReceivable(booking)
+      if ((result.insurance.depositAmount ?? 0) < receivable.depositPayments) {
+        res.status(409).send(`OWNER_CONTROL_DEPOSIT_COLLECTED: Deposit money already collected (${receivable.depositPayments}) is more than the new deposit (${result.insurance.depositAmount}); refund the difference first, then lower the deposit.`)
+        return
+      }
+      // The financial snapshot deposit is the contract figure the
+      // receivable respects as-is: the owner-set deposit replaces the
+      // clamped quote, it is not re-clamped below the franchise.
+      if (booking.financialSnapshot) {
+        booking.financialSnapshot.depositAmount = result.insurance.depositAmount
+      } else {
+        booking.financialSnapshot = {
+          version: 1,
+          baseCurrency: env.BASE_CURRENCY,
+          paymentCurrency: env.BASE_CURRENCY,
+          mode: bookcarsTypes.CheckoutPaymentMode.PayLater,
+          rentalTotal: booking.price,
+          depositAmount: result.insurance.depositAmount,
+          amountDueNow: 0,
+          amountDueNowInPaymentCurrency: 0,
+          quotedAt: new Date(),
+          fxRate: 1,
+          fxSource: 'identity',
+          fxAt: new Date(),
+        } as never
+      }
+    }
+    booking.insurance = result.insurance as never
+    booking.depositMethod = result.depositMethod as never
+    booking.ownerControlAudit = [...(booking.ownerControlAudit || []), ...result.audit] as never
+    await booking.save()
+    res.json({ booking, warnings: result.warnings })
+  } catch (err) {
+    logger.error(`[booking.updateOwnerControls] ${i18n.t('ERROR')} ${req.params.id}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+export const updateOwnerControls = async (req: Request, res: Response) => {
+  const { id } = req.params
+  if (!mongoose.isValidObjectId(id)) {
+    res.status(400).send('Invalid booking')
+    return
+  }
+  await withBookingLock(id, () => updateOwnerControlsLocked(req, res))
 }

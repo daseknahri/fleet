@@ -76,11 +76,11 @@ afterAll(async () => {
 })
 
 describe('Commercial config defaults (unit)', () => {
-  it('founding price proposed, warn-only, entity incomplete by default', () => {
+  it('founding price ruled for start (19 Dec 2026): 149, setup waived, warn-only, entity incomplete by default', () => {
     const config = commercialConfigFromEnv({})
     expect(config.monthlyAmount).toBe(149)
-    expect(config.setupAmount).toBe(1000)
-    expect(config.priceRuled).toBe(false)
+    expect(config.setupAmount).toBe(0)
+    expect(config.priceRuled).toBe(true)
     expect(config.enforcement).toBe('warn')
     expect(config.entity.complete).toBe(false)
     expect(config.manualPayment.ribConfigured).toBe(false)
@@ -203,7 +203,7 @@ describe('Commercial API (HTTP)', () => {
     expect(created.status).toBe(200)
     expect(created.body.status).toBe('trial')
     expect(created.body.monthlyAmount).toBe(149)
-    expect(created.body.setupAmount).toBe(1000)
+    expect(created.body.setupAmount).toBe(0)
   })
 
   it('invoice + cash payment pays, extends and reactivates; replay is idempotent', async () => {

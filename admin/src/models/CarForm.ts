@@ -45,6 +45,11 @@ export const schema = z.object({
   odometerKm: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   insuranceProvider: z.string().optional(),
   insurancePolicyNumber: z.string().optional(),
+  // Owner controls (19 Dec 2026): per-car insurance/franchise, editable.
+  insuranceType: z.string().optional(),
+  franchiseAmount: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  franchiseReducedAmount: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  franchiseBuybackDailyRate: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   supplier: supplierSchema.optional(),
   minimumAge: z.string()
     // F5b (W2-22): the minimum age is required server-side — an empty

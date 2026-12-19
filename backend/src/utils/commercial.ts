@@ -26,7 +26,9 @@ export interface CommercialConfig {
   trialDays: number
   graceDays: number
   enforcement: EnforcementMode
-  /** Founding price is proposed/unruled until the owner rules it. */
+  /** Founding price ruled for the start 19 Dec 2026: 149 MAD/mo,
+   * setup waived for the first agencies (default 0). Money
+   * collection comes later; enforcement stays warn-only. */
   priceRuled: boolean
   entity: {
     name: string
@@ -104,7 +106,8 @@ export const isDeliverableEmail = (value: string | undefined | null): boolean =>
 
 /**
  * Build the commercial config from an env-like map. Pure so tests can
- * prove defaults (149 + 1000 proposed, warn-only) without booting.
+ * prove defaults (149 ruled for start, setup waived default 0,
+ * warn-only) without booting.
  */
 export const commercialConfigFromEnv = (envMap: Record<string, string | undefined>): CommercialConfig => {
   const entity = {
@@ -118,15 +121,17 @@ export const commercialConfigFromEnv = (envMap: Record<string, string | undefine
   }
   const rib = (envMap.BC_PLATFORM_RIB || '').replace(/\s+/g, '')
   return {
-    // Proposed founding price (unruled): configurable, never presented
-    // as a ruled/final price while BC_SUBSCRIPTION_PRICE_RULED != true.
+    // Founding price ruled for the start (user 19 Dec 2026): 149
+    // MAD/mo is OK at start, money later; setup waived for the first
+    // agencies, so the default setup is 0 (env can set a real setup
+    // fee later without a code change).
     monthlyAmount: clampAmount(envMap.BC_SUBSCRIPTION_MONTHLY_MAD, 149),
-    setupAmount: clampAmount(envMap.BC_SUBSCRIPTION_SETUP_MAD, 1000),
+    setupAmount: clampAmount(envMap.BC_SUBSCRIPTION_SETUP_MAD, 0),
     currency: (envMap.BC_SUBSCRIPTION_CURRENCY || envMap.BC_BASE_CURRENCY || 'MAD').trim().toUpperCase().slice(0, 8) || 'MAD',
     trialDays: clampInt(envMap.BC_SUBSCRIPTION_TRIAL_DAYS, 30, 0, 365),
     graceDays: clampInt(envMap.BC_SUBSCRIPTION_GRACE_DAYS, 14, 0, 90),
     enforcement: parseEnforcementMode(envMap.BC_SUBSCRIPTION_ENFORCEMENT),
-    priceRuled: (envMap.BC_SUBSCRIPTION_PRICE_RULED || '').trim().toLowerCase() === 'true',
+    priceRuled: (envMap.BC_SUBSCRIPTION_PRICE_RULED || '').trim().toLowerCase() !== 'false',
     entity: {
       ...entity,
       // A SaaS invoice is only a fiscal document once the invoicing
