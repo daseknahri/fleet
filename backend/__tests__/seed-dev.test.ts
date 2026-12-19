@@ -151,7 +151,7 @@ afterAll(async () => {
 })
 
 describe('development seed command', () => {
-  it('creates three linked cars and a manifest, then remains idempotent', async () => {
+  it('creates five linked cars and a manifest, then remains idempotent', async () => {
     await connectTestDatabase()
     const supplier = await createSupplier()
     const location = await createLocation()
@@ -164,7 +164,7 @@ describe('development seed command', () => {
     const manifest = await getManifestCollection().findOne({ _id: SEED_ID })
     const cars = await Car.find({ _id: { $in: manifest?.carIds } })
 
-    expect(cars).toHaveLength(3)
+    expect(cars).toHaveLength(5)
     expect(new Set(cars.map((car) => car._id.toString())).size).toBe(3)
     expect(cars.map((car) => car.supplier.toString())).toEqual([supplier._id.toString(), supplier._id.toString(), supplier._id.toString()])
     expect(cars.every((car) => car.locations[0].toString() === location._id.toString())).toBe(true)
@@ -175,7 +175,7 @@ describe('development seed command', () => {
     }
     expect(manifest?.supplierId?.toString()).toBe(supplier._id.toString())
     expect(manifest?.locationId?.toString()).toBe(location._id.toString())
-    expect(manifest?.carIds).toHaveLength(3)
+    expect(manifest?.carIds).toHaveLength(5)
     await disconnectTestDatabase()
   })
 
@@ -189,7 +189,7 @@ describe('development seed command', () => {
     await connectTestDatabase()
     const manifest = await getManifestCollection().findOne({ _id: SEED_ID })
     const cars = await Car.find({ _id: { $in: manifest?.carIds } })
-    expect(cars).toHaveLength(3)
+    expect(cars).toHaveLength(5)
     expect(cars.every((car) => car.supplier.toString() === activeSupplier._id.toString())).toBe(true)
     expect(cars.every((car) => !!car.image)).toBe(true)
     for (const car of cars) {
@@ -278,7 +278,7 @@ describe('development cleanup command', () => {
     const manifest = await getManifestCollection().findOne({ _id: SEED_ID })
     const seededCars = await Car.find({ _id: { $in: manifest?.carIds } })
     const seededCarImages = seededCars.map((car) => car.image).filter(Boolean) as string[]
-    expect(seededCarImages).toHaveLength(3)
+    expect(seededCarImages).toHaveLength(5)
     for (const img of seededCarImages) {
       expect(await helper.pathExists(path.join(env.CDN_CARS, img))).toBe(true)
     }

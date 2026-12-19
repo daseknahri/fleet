@@ -260,8 +260,8 @@ describe('Wave D auth P3-6/8/11 + R14#15/#22 — guards', () => {
     const res = await request(app).post('/api/send-email')
       .set('Origin', env.FRONTEND_HOST)
       .send({ from: 'visitor@example.com', subject: 'x', message: 'y'.repeat(1200000) })
-    // app error handler maps PayloadTooLargeError to 400
-    expect(res.status).toBe(400)
+    // R18: app error handler maps PayloadTooLargeError to 413
+    expect(res.status).toBe(413)
   })
 
   it('verify-recaptcha accepts the token in the body', async () => {

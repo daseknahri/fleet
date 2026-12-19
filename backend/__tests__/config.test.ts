@@ -170,21 +170,24 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
         expect(loaded.COOKIE_SECRET).toBe('test-cookie-secret-r13-0123456789abc')
     })
 
-    // R13-ROB-10 - provider keys left at their placeholder literals
-    // fail boot in production only; dev and tests boot with them.
+    // R13-ROB-10 + provider-disabled mode (14 Dec): placeholder keys
+    // with the provider flag unset boot with the provider DISABLED
+    // (cash-first launch); explicitly enabling a provider with
+    // placeholder credentials fails boot in any environment.
     it('placeholder provider keys boot fine outside production (ROB-10)', async () => {
-        // Unset the runner's provider keys so the placeholder defaults apply.
-        const loaded = await loadOrThrow({ BC_STRIPE_SECRET_KEY: undefined, BC_PAYPAL_CLIENT_ID: undefined, BC_PAYPAL_CLIENT_SECRET: undefined })
+        // Unset keys AND enabled flags so placeholder defaults apply.
+        const loaded = await loadOrThrow({ BC_STRIPE_SECRET_KEY: undefined, BC_PAYPAL_CLIENT_ID: undefined, BC_PAYPAL_CLIENT_SECRET: undefined, BC_STRIPE_ENABLED: undefined, BC_PAYPAL_ENABLED: undefined })
+        expect(loaded.STRIPE_ENABLED).toBe(false)
+        expect(loaded.PAYPAL_ENABLED).toBe(false)
         expect(loaded.STRIPE_SECRET_KEY).toBe('STRIPE_SECRET_KEY')
         expect(loaded.PAYPAL_CLIENT_ID).toBe('PAYPAL_CLIENT_ID')
         expect(loaded.PAYPAL_CLIENT_SECRET).toBe('PAYPAL_CLIENT_SECRET')
     })
 
-    it('placeholder provider keys fail boot in production (ROB-10)', async () => {
-        // Unset the runner's dummy-but-wellformed provider keys so the
-        // placeholder defaults are what production boot sees.
+    it('placeholder provider keys fail boot in production when enabled (ROB-10)', async () => {
         const { loaded, failure } = await loadEnvConfigWith({
             NODE_ENV: 'production',
+            BC_STRIPE_ENABLED: 'true',
             BC_STRIPE_SECRET_KEY: undefined,
             BC_PAYPAL_CLIENT_ID: undefined,
             BC_PAYPAL_CLIENT_SECRET: undefined,
@@ -193,7 +196,7 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
         })
         expect(loaded).toBeUndefined()
         expect(failure).toBeInstanceOf(Error)
-        expect((failure as Error).message).toMatch(/placeholder/)
+        expect((failure as Error).message).toMatch(/missing or invalid|placeholder/)
     })
 
     it('real provider keys boot in production (ROB-10)', async () => {

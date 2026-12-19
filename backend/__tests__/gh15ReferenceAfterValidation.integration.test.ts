@@ -243,7 +243,7 @@ describe('GH-15 reference after validation', () => {
     expect(suffix(bookingB!.reference as string)).toBe(suffixA + 1)
   })
 
-  test('R3-04 update does not re-allocate: the reference is unchanged', async () => {
+  test('R3-04 update does not re-allocate: snapshot terms lock refuses the date move, reference unchanged', async () => {
     const now = Date.now()
     const resA = await adminCreate(new Date(now + 50 * DAY), new Date(now + 52 * DAY))
     expect(resA.status).toBe(200)
@@ -251,9 +251,9 @@ describe('GH-15 reference after validation', () => {
     fixtureBookingIds.push(new mongoose.Types.ObjectId(bookingId))
     const referenceBefore = resA.body.reference as string
 
-    // Move only `to` (extend): `from` unchanged, so the GH-16 guard
-    // does not trip, and the booking carries no snapshot, so the
-    // checkout-terms lock does not refuse the change.
+    // Move only `to` (extend). Staff create now stamps a financial
+    // snapshot (P0 18 Dec), so the checkout-terms lock refuses a direct
+    // date move (409, use Amend/Extend) and burns no reference.
     const res = await request(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -263,7 +263,8 @@ describe('GH-15 reference after validation', () => {
           _id: bookingId,
         },
       })
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(409)
+    expect(res.text).toContain('Checkout terms are locked')
     const after = await Booking.findById(bookingId).lean()
     expect(after?.reference).toBe(referenceBefore)
   })
@@ -285,6 +286,7 @@ describe('GH-15 reference after validation', () => {
         reason: 'R3-04 test: move the contract window',
       })
     expect(res.status).toBe(200)
+
     const after = await Booking.findById(bookingId).lean()
     expect(after?.reference).toBe(referenceBefore)
   })

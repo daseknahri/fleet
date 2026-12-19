@@ -117,12 +117,10 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
   // 1,500 deposit recorded before handover (R15-B5) covers it.
   // R13-LIFE-07 — the collected deposit completes below with an
   // explicit disposition (no settlement supplied).
-  await postRentalPayment({
-    bookingId: booking._id.toString(), date: new Date(), amount: 150,
-    currency: 'MAD', method: types.RentalPaymentMethod.Cash,
-    purpose: types.RentalPaymentPurpose.Charge,
-    source: types.RentalPaymentSource.Manual, actorId: supplier._id,
-  })
+  // P0 18 Dec netting: rent paid (300) exceeds the 2-day rental total
+  // (200), so the overpayment already covers part of the approved 150
+  // charge; a manual Charge credit for the full 150 would double-collect
+  // (OVERPAYMENT). Completion nets it; no Charge post here.
   // The pending charge was decided (rejected) after the first snapshot,
   // so completion demands a fresh one (Wave 2.8 C5).
   const snapshot2 = await request(app).post(`${base}/snapshots`).set(env.X_ACCESS_TOKEN, token)

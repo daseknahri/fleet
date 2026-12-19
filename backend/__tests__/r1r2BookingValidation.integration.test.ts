@@ -122,21 +122,21 @@ describe('R-1/R-2 booking read + list validation', () => {
   test('getBookings with page 0 returns a specific 400', async () => {
     const res = await list('0', '5', listPayload())
     expect(res.status).toBe(400)
-    expect(res.text).toBe('Invalid page or size')
+    expect(JSON.parse(res.text).message).toBe('Invalid page or size')
   })
 
   test('getBookings with bad page/size combinations returns a specific 400', async () => {
     for (const [page, size] of [['-1', '5'], ['1', '0'], ['abc', 'def'], ['1', '-1']] as const) {
       const res = await list(page, size, listPayload())
       expect(res.status).toBe(400)
-      expect(res.text).toBe('Invalid page or size')
+      expect(JSON.parse(res.text).message).toBe('Invalid page or size')
     }
   })
 
   test('getBookings with missing statuses returns a specific 400', async () => {
     const res = await list('1', '5', { suppliers: [supplierId] })
     expect(res.status).toBe(400)
-    expect(res.text).toBe('Invalid booking statuses')
+    expect(JSON.parse(res.text).message).toBe('Invalid booking statuses')
   })
 
   test('R7-15: a date-only to includes bookings returning on the to day (end of wall day)', async () => {
