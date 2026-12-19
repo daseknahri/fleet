@@ -69,6 +69,8 @@ const strings = new LocalizedStrings({
     LIFECYCLE_RETURN_REVIEW: 'Retour à vérifier',
     LIFECYCLE_COMPLETED: 'Terminée',
     LIFECYCLE_CANCELLED: 'Annulée',
+    DANGER_ZONE_TITLE: 'Zone sensible',
+    DANGER_ZONE_HINT: 'Ces actions annulent ou suppriment cette réservation. Chacune demande une confirmation d’abord.',
   },
   en: {
     TOTAL: 'Total:',
@@ -137,6 +139,8 @@ const strings = new LocalizedStrings({
     LIFECYCLE_RETURN_REVIEW: 'Return to check',
     LIFECYCLE_COMPLETED: 'Completed',
     LIFECYCLE_CANCELLED: 'Cancelled',
+    DANGER_ZONE_TITLE: 'Danger zone',
+    DANGER_ZONE_HINT: 'These actions cancel or delete this booking. Each one asks for confirmation first.',
   },
   ar: {
     TOTAL: 'المجموع:',
@@ -205,6 +209,8 @@ const strings = new LocalizedStrings({
     LIFECYCLE_RETURN_REVIEW: 'إرجاع للفحص',
     LIFECYCLE_COMPLETED: 'مكتملة',
     LIFECYCLE_CANCELLED: 'ملغاة',
+    DANGER_ZONE_TITLE: 'منطقة الخطر',
+    DANGER_ZONE_HINT: 'هذه الإجراءات تلغي هذا الحجز أو تحذفه. كل إجراء يطلب التأكيد أولاً.',
   },
   es: {
     TOTAL: 'Total:',
@@ -273,6 +279,8 @@ const strings = new LocalizedStrings({
     LIFECYCLE_RETURN_REVIEW: 'Devolución por revisar',
     LIFECYCLE_COMPLETED: 'Completada',
     LIFECYCLE_CANCELLED: 'Cancelada',
+    DANGER_ZONE_TITLE: 'Zona de peligro',
+    DANGER_ZONE_HINT: 'Estas acciones cancelan o eliminan esta reserva. Cada una pide confirmación primero.',
   },
 })
 

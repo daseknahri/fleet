@@ -279,16 +279,110 @@ div.booking div.col-2 section.car-list article {
     flex: 1 1 44%;
   }
 
-  /* Save stays reachable: sticky action row above bottom nav. */
-  div.booking .booking-main .buttons {
-    position: sticky;
-    bottom: calc(var(--ga-bottom-nav-h) + env(safe-area-inset-bottom, 0px) + 8px);
-    z-index: 20;
-    padding: 10px;
-    margin-inline: -6px;
-    border: 1px solid var(--ga-border);
-    border-radius: var(--ga-radius);
-    background: rgb(255 255 255 / 97%);
-    box-shadow: 0 8px 24px rgb(22 33 29 / 14%);
+}
+
+/* 19 Dec ruling — sticky next-action bar + danger zone.
+   The bar sticks directly under the app header (64px desktop,
+   56px <=960px, matching header.css) so the one next lifecycle
+   action and Save stay reachable on the long detail page without
+   covering form fields or the mobile keyboard. Cancel / no-show /
+   Delete sit in a quiet danger zone at the end of the main column,
+   outlined at natural width — never a giant filled red block. */
+div.booking .booking-next-bar {
+  position: sticky;
+  top: 64px;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  border: 1px solid var(--ga-border);
+  border-radius: var(--ga-radius);
+  background: var(--ga-surface);
+  box-shadow: 0 8px 24px rgb(22 33 29 / 12%);
+}
+
+div.booking .booking-next-bar__label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ga-muted);
+}
+
+div.booking .booking-next-bar__hint {
+  font-size: 12px;
+  color: var(--ga-muted);
+}
+
+div.booking .booking-next-bar button {
+  min-height: 44px;
+  margin: 0 !important;
+}
+
+div.booking .booking-next-bar button.booking-next-bar__save {
+  margin-inline-start: auto !important;
+}
+
+/* Anchor target of the Handover/Return/Complete jump: clear the
+   header + sticky bar instead of sliding underneath them. */
+div.booking #contract-operations {
+  scroll-margin-top: 148px;
+}
+
+div.booking .booking-danger-zone {
+  padding: 18px;
+  border: 1px solid var(--ga-border);
+  border-inline-start: 3px solid var(--ga-danger-solid);
+  border-radius: var(--ga-radius);
+  background: var(--ga-surface);
+  box-shadow: var(--ga-shadow);
+}
+
+div.booking .booking-danger-zone h2 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ga-danger);
+}
+
+div.booking .booking-danger-zone p {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--ga-muted);
+}
+
+div.booking .booking-danger-zone__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+div.booking .booking-danger-zone__actions button {
+  min-height: 44px;
+  margin: 0 !important;
+  flex: 0 1 auto;
+  /* Theme overrides MUI error colour (Delete rendered green);
+     danger actions read red but stay quiet/outlined. */
+  color: var(--ga-danger);
+  border-color: var(--ga-danger-solid);
+}
+
+@media only screen and (width <=960px) {
+  div.booking .booking-next-bar {
+    top: 56px;
+  }
+
+  div.booking .booking-next-bar__primary {
+    flex: 1 1 auto;
+  }
+
+  div.booking .booking-next-bar__hint {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  div.booking #contract-operations {
+    scroll-margin-top: 140px;
   }
 }

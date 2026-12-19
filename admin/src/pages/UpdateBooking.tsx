@@ -849,6 +849,21 @@ const UpdateBooking = () => {
     : nextAction === 'return' ? coStrings.RETURN
     : nextAction === 'complete' ? coStrings.COMPLETE
     : ''
+  // 19 Dec ruling — hierarchy: the one next action lives in a sticky
+  // bar (below), Cancel / no-show / Delete are demoted to a quiet
+  // danger zone at the end of the main column. Guards are exactly the
+  // ones the old top button row used; handlers/dialogs unchanged.
+  const showCancelBooking = !!booking && !readOnlyInspection
+    && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
+    && ![bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview, bookcarsTypes.ContractLifecycle.Completed].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle)
+  const showNoShow = !!booking && !readOnlyInspection
+    && [bookcarsTypes.ContractLifecycle.Draft, bookcarsTypes.ContractLifecycle.Confirmed].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle)
+    && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
+    && new Date(booking.from).getTime() < Date.now()
+  const showDeleteBooking = !readOnlyInspection && canDeleteBooking
+  const showDangerZone = showCancelBooking || showNoShow || showDeleteBooking
+  const showNextAction = !!nextAction && !isAccountant
+  const showStickyBar = showNextAction || !readOnlyInspection
   const scrollToContractOperations = () => {
     const target = document.getElementById('contract-operations')
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -918,25 +933,7 @@ const UpdateBooking = () => {
                 {feedbackStrings.RECORD_PAYMENT}
               </Button>
             )}
-            {nextAction && !isAccountant && (
-              <>
-                <span className="booking-state-strip__next">{strings.NEXT_ACTION}</span>
-                {nextAction === 'confirm' ? (
-                  <>
-                    <Button variant="contained" className="btn-primary" size="small" onClick={handleConfirmReservation} disabled={confirmBusy || readOnlyInspection || !canConfirmReservation || ![bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved].includes(booking.status)}>
-                      {strings.CONFIRM_RESERVATION}
-                    </Button>
-                    {!canConfirmReservation && (
-                      <span style={{ fontSize: 12, opacity: 0.75 }}>{strings.CONFIRM_RESERVATION_OWNER_ONLY}</span>
-                    )}
-                  </>
-                ) : (
-                  <Button variant="contained" className="btn-primary" size="small" onClick={scrollToContractOperations}>
-                    {nextActionLabel}
-                  </Button>
-                )}
-              </>
-            )}
+            {/* Next action moved to the sticky bar below (19 Dec). */}
           </div>
           {actionSuccess && <Alert severity="success" sx={{ mt: 1 }} onClose={() => setActionSuccess('')}>{actionSuccess}</Alert>}
           {readOnlyInspection && (
@@ -974,16 +971,47 @@ const UpdateBooking = () => {
             </div>
           )}
           </div>
+          {/* 19 Dec ruling — sticky next-action bar: the one next
+              lifecycle action (primary) + Save stay reachable while
+              scrolling the long detail page. Save submits the edit
+              form via the form attribute, so it lives outside it. */}
+          {showStickyBar && (
+            <div className="booking-next-bar" data-testid="booking-next-bar">
+              {showNextAction && (
+                <>
+                  <span className="booking-next-bar__label">{strings.NEXT_ACTION}</span>
+                  {nextAction === 'confirm' ? (
+                    <>
+                      <Button variant="contained" className="btn-primary booking-next-bar__primary" size="small" onClick={handleConfirmReservation} disabled={confirmBusy || readOnlyInspection || !canConfirmReservation || ![bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved].includes(booking.status)}>
+                        {strings.CONFIRM_RESERVATION}
+                      </Button>
+                      {!canConfirmReservation && (
+                        <span className="booking-next-bar__hint">{strings.CONFIRM_RESERVATION_OWNER_ONLY}</span>
+                      )}
+                    </>
+                  ) : (
+                    <Button variant="contained" className="btn-primary booking-next-bar__primary" size="small" onClick={scrollToContractOperations}>
+                      {nextActionLabel}
+                    </Button>
+                  )}
+                </>
+              )}
+              {!readOnlyInspection && (
+                <Button variant={showNextAction ? 'outlined' : 'contained'} className={`${showNextAction ? 'btn-secondary' : 'btn-primary'} booking-next-bar__save`} size="small" type="submit" form="booking-edit-form" disabled={isSubmitting}>
+                  {commonStrings.SAVE}
+                </Button>
+              )}
+            </div>
+          )}
           <div className="booking-grid">
           <div className="booking-main">
           <div className="col-1">
-            <form onSubmit={handleSubmit(onSubmit)}>
-              {/* R13-FE-05 — the full action stack moved above the form fields (was below the fieldset): staff reach SAVE / DELETE / CONFIRM without scrolling past the form. The SAVE submit button stays inside the form, so submit wiring is unchanged. */}
+            <form id="booking-edit-form" onSubmit={handleSubmit(onSubmit)}>
+              {/* 19 Dec — secondary actions only here: Save + the next
+                  action live in the sticky bar, Cancel / no-show /
+                  Delete in the danger zone below the form. */}
               <div>
                 <div className="buttons">
-                  <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" type="submit" disabled={isSubmitting || readOnlyInspection}>
-                    {commonStrings.SAVE}
-                  </Button>
 
                   {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
                     && ![bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled, bookcarsTypes.ContractLifecycle.ReturnReview].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle) && (
@@ -991,20 +1019,7 @@ const UpdateBooking = () => {
                       {strings.AMEND_BOOKING}
                     </Button>
                   )}
-                  {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
-                    && ![bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview, bookcarsTypes.ContractLifecycle.Completed].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle) && (
-                    <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleOpenCancel}>
-                      {strings.CANCEL_BOOKING}
-                    </Button>
-                  )}
-                  {/* R15 — Confirm lives once, in the state strip. */}
-                  {!readOnlyInspection && booking && [bookcarsTypes.ContractLifecycle.Draft, bookcarsTypes.ContractLifecycle.Confirmed].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle)
-                    && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
-                    && new Date(booking.from).getTime() < Date.now() && (
-                    <Button variant="outlined" className="btn-margin-bottom" color="error" size="small" onClick={handleMarkNoShow}>
-                      {strings.NO_SHOW}
-                    </Button>
-                  )}
+                  {/* R15/19 Dec — Confirm lives once, in the sticky bar. */}
                   {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status) && (
                     <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleResendConfirmation}>
                       {strings.RESEND_CONFIRMATION}
@@ -1013,11 +1028,6 @@ const UpdateBooking = () => {
                   <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/')}>
                     {strings.BACK_TO_DASHBOARD}
                   </Button>
-                  {!readOnlyInspection && canDeleteBooking && (
-                    <Button variant="text" className="btn-margin-bottom" color="error" size="small" onClick={handleDelete}>
-                      {commonStrings.DELETE}
-                    </Button>
-                  )}
                 </div>
               </div>
               {/* R11-N05 — read-only inspection mode: the fieldset
@@ -1579,6 +1589,29 @@ const UpdateBooking = () => {
 
             </form>
           </div>
+          {showDangerZone && (
+            <section className="booking-danger-zone" data-testid="booking-danger-zone" aria-label={strings.DANGER_ZONE_TITLE}>
+              <h2>{strings.DANGER_ZONE_TITLE}</h2>
+              <p>{strings.DANGER_ZONE_HINT}</p>
+              <div className="booking-danger-zone__actions">
+                {showCancelBooking && (
+                  <Button variant="outlined" color="error" size="small" onClick={handleOpenCancel}>
+                    {strings.CANCEL_BOOKING}
+                  </Button>
+                )}
+                {showNoShow && (
+                  <Button variant="outlined" color="error" size="small" onClick={handleMarkNoShow}>
+                    {strings.NO_SHOW}
+                  </Button>
+                )}
+                {showDeleteBooking && (
+                  <Button variant="text" color="error" size="small" onClick={handleDelete}>
+                    {commonStrings.DELETE}
+                  </Button>
+                )}
+              </div>
+            </section>
+          )}
           </div>
           <aside className="booking-aside">
           {agencyPermissions?.can(AgencyPermission.ManageBookings) && (
@@ -1610,7 +1643,7 @@ const UpdateBooking = () => {
                         </Button>
                       )}
                       {signingLink && (
-                        <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleRevokeSigningLink} disabled={signingBusy}>
+                        <Button variant="outlined" className="btn-margin-bottom" color="error" size="small" onClick={handleRevokeSigningLink} disabled={signingBusy}>
                           {strings.SIGNING_REVOKE}
                         </Button>
                       )}
