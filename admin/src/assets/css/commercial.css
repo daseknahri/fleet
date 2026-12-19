@@ -73,7 +73,16 @@
 .commercial-badge.warning { background: #fff4e0; color: #5d3b00; }
 .commercial-help-item { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid rgb(0 0 0 / 8%); }
 .commercial-help-item:last-child { border-bottom: none; }
-.commercial-help-item input[type='checkbox'] { width: 28px; height: 28px; flex: none; margin-top: 4px; }
+.commercial-help-item label.commercial-help-check {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+  flex: none;
+  cursor: pointer;
+}
+.commercial-help-item input[type='checkbox'] { width: 24px; height: 24px; flex: none; margin-top: 8px; accent-color: #0b6b4f; cursor: pointer; }
 .commercial-help-item .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .commercial-help-item a {
   display: inline-flex;

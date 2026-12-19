@@ -195,7 +195,7 @@ div.checkout .btn-checkout {
   border: 0;
   border-radius: 5px;
   color: #fff;
-  height: 42px;
+  min-height: 44px;
   min-width: 164px;
   margin: 0;
   white-space: nowrap;
@@ -209,7 +209,7 @@ div.checkout .btn-checkout {
 }
 
 div.checkout .btn-cancel {
-  height: 42px;
+  min-height: 44px;
   min-width: 164px;
   font-size: 18px;
   line-height: 24px;

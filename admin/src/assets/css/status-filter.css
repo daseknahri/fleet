@@ -44,3 +44,20 @@ div.status-filter div.filter-actions span.uncheckall {
   cursor: pointer;
   color: #0064c8;
 }
+
+/* UI perfection 19 Dec: 44px rows, readable checkbox. */
+div.status-filter ul.status-list li {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 8px;
+  margin-bottom: 4px;
+  text-align: start;
+}
+
+div.status-filter ul.status-list li input[type='checkbox'].status-checkbox {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: #0b6b4f;
+}

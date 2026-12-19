@@ -57,12 +57,14 @@ const Help = () => {
         <section className="commercial-card">
           {items.map((item) => (
             <div className="commercial-help-item" key={item.id}>
-              <input
-                type="checkbox"
-                checked={Boolean(done[item.id])}
-                onChange={(e) => toggle(item.id, e.target.checked)}
-                aria-label={item.title}
-              />
+              <label className="commercial-help-check">
+                <input
+                  type="checkbox"
+                  checked={Boolean(done[item.id])}
+                  onChange={(e) => toggle(item.id, e.target.checked)}
+                  aria-label={item.title}
+                />
+              </label>
               <div className="grow">
                 <strong>{item.title}</strong>
                 <p>{item.body}</p>

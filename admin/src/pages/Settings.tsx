@@ -251,8 +251,10 @@ const Settings = () => {
     <Layout onLoad={onLoad} strict>
       {visible && user && (
         <div className="settings">
+          <h1 className="settings-page-title">{strings.PAGE_TITLE}</h1>
 
           <Paper className="settings-form settings-form-wrapper" elevation={10}>
+            <h2 className="settings-form-title">{strings.PROFILE_SECTION}</h2>
             <form onSubmit={handleSubmit(onSubmit)}>
               <Avatar
                 type={user.type}
@@ -295,7 +297,7 @@ const Settings = () => {
               </FormControl>
               <FormControl fullWidth margin="dense">
                 <InputLabel htmlFor="settings-bio">{commonStrings.BIO}</InputLabel>
-                <Input id="settings-bio" {...register('bio')} type="text" autoComplete="off" />
+                <Input id="settings-bio" {...register('bio')} type="text" autoComplete="off" multiline minRows={2} />
               </FormControl>
               <div className="buttons">
                 <Button variant="contained" className="btn-primary btn-margin btn-margin-bottom" size="small" onClick={() => navigate('/change-password')}>
@@ -312,7 +314,7 @@ const Settings = () => {
           </Paper>
 
           <Paper className="settings-net settings-net-wrapper" elevation={10}>
-            <h1 className="settings-form-title">{strings.NETWORK_SETTINGS}</h1>
+            <h2 className="settings-form-title">{strings.NETWORK_SETTINGS}</h2>
             <FormControl component="fieldset">
               <FormControlLabel
                 control={(
@@ -355,7 +357,7 @@ const Settings = () => {
 
           {(admin || isSupplier) && (
             <Paper className="settings-net settings-net-wrapper" elevation={10}>
-              <h1 className="settings-form-title">{strings.AGENCY_SECTION}</h1>
+              <h2 className="settings-form-title">{strings.AGENCY_SECTION}</h2>
               <p>{strings.AGENCY_SECTION_DESC}</p>
               {isSupplier && returnSettings && (
                 <div>
@@ -388,7 +390,7 @@ const Settings = () => {
           )}
 
           <Paper className="settings-net settings-net-wrapper" elevation={10}>
-            <h1 className="settings-form-title">{strings.SECURITY_SECTION}</h1>
+            <h2 className="settings-form-title">{strings.SECURITY_SECTION}</h2>
             <p>{strings.SECURITY_SECTION_DESC}</p>
             <div className="buttons">
               <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" onClick={() => navigate('/change-password')}>
@@ -398,7 +400,7 @@ const Settings = () => {
           </Paper>
 
           <Paper className="settings-net settings-net-wrapper" elevation={10}>
-            <h1 className="settings-form-title">{strings.CONNECTIONS_SECTION}</h1>
+            <h2 className="settings-form-title">{strings.CONNECTIONS_SECTION}</h2>
             <p>{strings.CONNECTIONS_DESC}</p>
             {connections && (
               <div>
@@ -411,7 +413,7 @@ const Settings = () => {
           </Paper>
 
           <Paper className="settings-net settings-net-wrapper" elevation={10}>
-            <h1 className="settings-form-title">{sectionStrings.GUIDE_TITLE}</h1>
+            <h2 className="settings-form-title">{sectionStrings.GUIDE_TITLE}</h2>
             <p>{sectionStrings.GUIDE_SUBTITLE}</p>
             <SectionGuide />
           </Paper>

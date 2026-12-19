@@ -62,7 +62,7 @@ return null
                 {`${stageLabel(alert.stage)} · ${alert.reference} · ${alert.car || ''} · ${alert.clientName || ''}${alert.clientPhone ? ` · ${alert.clientPhone}` : ''}`}
               </Typography>
               <Typography variant="body2">
-                {`${new Date(alert.returnAt).toLocaleString()} · ${strings.BALANCE.replace('{amount}', formatAmount(alert.cashToCollect))}`}
+                {`${new Date(alert.returnAt).toLocaleString(document.documentElement.lang || undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })} · ${strings.BALANCE.replace('{amount}', formatAmount(alert.cashToCollect))}`}
               </Typography>
               <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ mt: 1 }}>
                 {alert.clientPhone && (

@@ -634,3 +634,69 @@ textarea {
 }
 
 .supplier-badge-info { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* UI perfection 19 Dec 2026 - tap targets + focus on the plain-CSS
+   surfaces MUI theme cannot reach. Filter rows measured 13px native
+   checkboxes in ~20px rows; "uncheck all" and link-buttons were
+   text-height only. */
+div.filter-elements div.filter-element {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 8px;
+}
+
+div.filter-elements div.filter-element input[type='checkbox'],
+div.filter-elements div.filter-element input[type='radio'] {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: #0b6b4f;
+  cursor: pointer;
+}
+
+div.filter-elements div.filter-element span {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+div.filter-actions span.uncheckall {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 10px;
+}
+
+.btn-lnk {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #0b6b4f;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Date/time picker fields measured 31px tall. */
+.MuiPickersInputBase-root {
+  min-height: 44px;
+}
+
+.MuiPickersSectionList-root {
+  padding-block: 11px;
+}

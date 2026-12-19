@@ -128,16 +128,18 @@ div.booking .booking-state-strip {
 div.booking .booking-state-strip__chip {
   font-weight: 700;
   font-size: 13px;
-  padding: 4px 10px;
-  border-radius: 999px;
+  line-height: 1.45;
+  padding: 8px 12px;
+  border-radius: 12px;
   background: #e7eceb;
   color: #344140;
-  white-space: nowrap;
+  text-align: start;
 }
 
 div.booking .booking-state-strip__next {
   font-size: 13px;
-  color: #687676;
+  font-weight: 600;
+  color: #4c5a54;
 }
 
 /* R17 — booking detail layout. The old flex-row put the summary,

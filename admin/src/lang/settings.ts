@@ -5,6 +5,8 @@ const strings = new LocalizedStrings({
   fr: {
     SETTINGS_UPDATED: 'Paramètres modifiés avec succès.',
     NETWORK_SETTINGS: 'Paramètres Réseau',
+    PAGE_TITLE: 'Paramètres',
+    PROFILE_SECTION: 'Profil',
     SETTINGS_EMAIL_NOTIFICATIONS: 'Activer les notifications par email',
     SETTINGS_EMAIL_RETURNS_DUE: 'Retours à échéance',
     SETTINGS_EMAIL_CAR_DUE_DATES: 'Échéances des voitures (huile, assurance, visite)',
@@ -40,6 +42,8 @@ const strings = new LocalizedStrings({
   en: {
     SETTINGS_UPDATED: 'Settings updated successfully.',
     NETWORK_SETTINGS: 'Network settings',
+    PAGE_TITLE: 'Settings',
+    PROFILE_SECTION: 'Profile',
     SETTINGS_EMAIL_NOTIFICATIONS: 'Enable email notifications',
     SETTINGS_EMAIL_RETURNS_DUE: 'Returns due',
     SETTINGS_EMAIL_CAR_DUE_DATES: 'Car due dates (oil, insurance, visite)',
@@ -75,6 +79,8 @@ const strings = new LocalizedStrings({
   ar: {
     SETTINGS_UPDATED: 'تم تحديث الإعدادات بنجاح.',
     NETWORK_SETTINGS: 'إعدادات الشبكة',
+    PAGE_TITLE: 'الإعدادات',
+    PROFILE_SECTION: 'الملف الشخصي',
     SETTINGS_EMAIL_NOTIFICATIONS: 'تفعيل الإشعارات عبر البريد الإلكتروني',
     SETTINGS_EMAIL_RETURNS_DUE: 'المرتجعات المستحقة',
     SETTINGS_EMAIL_CAR_DUE_DATES: 'مواعيد استحقاق السيارات (الزيت، التأمين، الفحص)',
@@ -110,6 +116,8 @@ const strings = new LocalizedStrings({
   es: {
     SETTINGS_UPDATED: 'Configuración actualizada correctamente.',
     NETWORK_SETTINGS: 'Configuración de red',
+    PAGE_TITLE: 'Configuración',
+    PROFILE_SECTION: 'Perfil',
     SETTINGS_EMAIL_NOTIFICATIONS: 'Habilitar notificaciones por correo electrónico',
     SETTINGS_EMAIL_RETURNS_DUE: 'Devoluciones vencidas',
     SETTINGS_EMAIL_CAR_DUE_DATES: 'Vencimientos del coche (aceite, seguro, inspección)',

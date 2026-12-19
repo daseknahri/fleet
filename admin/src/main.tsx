@@ -166,6 +166,22 @@ const theme = createTheme(
       MuiCssBaseline: {
         styleOverrides: {
           body: { backgroundColor: '#f6f7f5', color: '#16211d' },
+          // UI perfection 19 Dec: honour reduced-motion everywhere.
+          '@media (prefers-reduced-motion: reduce)': {
+            '*, *::before, *::after': {
+              animationDuration: '0.01ms !important',
+              animationIterationCount: '1 !important',
+              transitionDuration: '0.01ms !important',
+              scrollBehavior: 'auto !important',
+            },
+          },
+        },
+      },
+      MuiButtonBase: {
+        styleOverrides: {
+          root: {
+            '&.Mui-focusVisible': { outline: '2px solid #0b6b4f', outlineOffset: 2 },
+          },
         },
       },
       MuiButton: {
@@ -193,6 +209,9 @@ const theme = createTheme(
         styleOverrides: {
           root: { fontWeight: 650, borderRadius: 999 },
           sizeSmall: { height: 26, fontSize: '0.8rem' },
+          // A chip you can tap is a button: 44px bar. Status chips
+          // (not clickable) keep their compact height.
+          clickable: { minHeight: 44 },
         },
       },
       MuiPaper: {
@@ -215,6 +234,12 @@ const theme = createTheme(
             '& .MuiOutlinedInput-notchedOutline': { borderColor: '#a7b5ad' },
             '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#5d6d66' },
             '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#0b6b4f', borderWidth: 2 },
+            // size=small outlined fields measured 40px (search bars,
+            // cash/invoice filters) - below the 44px tap bar.
+            '&.MuiInputBase-sizeSmall': {
+              minHeight: 44,
+              '& .MuiOutlinedInput-input': { paddingBlock: 11 },
+            },
           },
           input: { fontSize: '1rem' },
         },
@@ -223,6 +248,20 @@ const theme = createTheme(
         styleOverrides: {
           root: { fontSize: '1rem', minHeight: 44 },
           input: { fontSize: '1rem' },
+        },
+      },
+      MuiInput: {
+        styleOverrides: {
+          // Standard-variant fields measured 31-32px tall (Settings
+          // profile, create-booking) and native selects 24px (Team
+          // role pickers, payment filters): both under the tap bar.
+          root: { minHeight: 44 },
+          input: { paddingBlock: 11 },
+        },
+      },
+      MuiNativeSelect: {
+        styleOverrides: {
+          select: { minHeight: 44, paddingBlock: 11, boxSizing: 'border-box' },
         },
       },
       MuiInputLabel: {
@@ -280,10 +319,13 @@ const theme = createTheme(
         styleOverrides: { root: { borderRadius: 12, fontSize: '0.92rem' } },
       },
       MuiCheckbox: {
-        styleOverrides: { root: { padding: 11 } },
+        styleOverrides: { root: { padding: 12 } },
       },
       MuiRadio: {
-        styleOverrides: { root: { padding: 11 } },
+        styleOverrides: { root: { padding: 12 } },
+      },
+      MuiAccordionSummary: {
+        styleOverrides: { root: { minHeight: 48 } },
       },
       MuiSwitch: {
         styleOverrides: {

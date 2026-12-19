@@ -776,3 +776,19 @@
     padding-bottom: 4px;
   }
 }
+
+/* UI perfection 19 Dec: zero counts stay quiet so the real count wins. */
+.agency-dashboard__queue-zero.MuiButton-root {
+  color: #4c5a54;
+  border-color: #dde4df;
+  background: #f6f7f5;
+  font-weight: 550;
+}
+
+@media (max-width: 600px) {
+  /* UI perfection 19 Dec: Customise was squeezed to 99px and its icon
+     clipped; it keeps its natural width, the primary action flexes. */
+  .agency-dashboard__heading-actions .MuiButton-root:first-child {
+    flex: 0 0 auto;
+  }
+}

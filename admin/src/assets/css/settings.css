@@ -104,3 +104,13 @@ div.settings .buttons button {
   flex: 1 1 auto;
   margin: 0 !important;
 }
+
+.settings-page-title {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--ga-ink);
+  text-align: start;
+}

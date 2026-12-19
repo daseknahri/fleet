@@ -2,24 +2,28 @@ div.accordion-container {
   background: #fff;
   margin: 10px 0;
   border: 1px solid #dadada;
-  border-radius: 5px;
-  font-size: 13px;
+  border-radius: 10px;
+  font-size: 14px;
   user-select: none;
 }
 
 div.accordion-container span.accordion {
   cursor: pointer;
-  padding: 2px;
-  transition: 0.4s;
-  display: inline-block;
+  padding: 10px 12px;
+  transition: background-color 0.18s ease;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
   width: 100%;
-  text-align: center;
-  color: rgb(0 0 0 / 60%);
-  font-weight: 400;
-  font-size: 13px;
-  line-height: 2em;
+  min-height: 48px;
+  text-align: start;
+  color: #344140;
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1.4;
   background: #fff;
-  border-radius: 5px;
+  border-radius: 10px;
 }
 
 div.accordion-container span.accordion-active {

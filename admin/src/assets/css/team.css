@@ -106,5 +106,5 @@
 [dir="rtl"] .agency-team__heading,
 [dir="rtl"] .agency-team__table-head,
 [dir="rtl"] .agency-team__row {
-  text-align: right;
+  text-align: end;
 }

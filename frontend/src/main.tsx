@@ -289,6 +289,22 @@ const theme = createTheme(
           body: {
             backgroundColor: '#f6f7f5',
           },
+          // UI perfection 19 Dec: honour reduced-motion everywhere.
+          '@media (prefers-reduced-motion: reduce)': {
+            '*, *::before, *::after': {
+              animationDuration: '0.01ms !important',
+              animationIterationCount: '1 !important',
+              transitionDuration: '0.01ms !important',
+              scrollBehavior: 'auto !important',
+            },
+          },
+        },
+      },
+      MuiButtonBase: {
+        styleOverrides: {
+          root: {
+            '&.Mui-focusVisible': { outline: '2px solid #0b6b4f', outlineOffset: 2 },
+          },
         },
       },
       MuiButton: {
@@ -300,6 +316,9 @@ const theme = createTheme(
             borderRadius: 10,
             boxShadow: 'none',
             fontWeight: 600,
+          },
+          sizeSmall: {
+            minHeight: 44,
           },
         },
       },
@@ -325,8 +344,59 @@ const theme = createTheme(
       MuiCheckbox: {
         styleOverrides: {
           root: {
-            padding: 11,
+            padding: 12,
           },
+        },
+      },
+      MuiRadio: {
+        styleOverrides: {
+          root: {
+            padding: 12,
+          },
+        },
+      },
+      // UI perfection 19 Dec: same 44px tap bar as admin for the
+      // standard/native/small input variants and clickable chips.
+      MuiInput: {
+        styleOverrides: {
+          root: { minHeight: 44 },
+          input: { paddingBlock: 11 },
+        },
+      },
+      MuiNativeSelect: {
+        styleOverrides: {
+          select: { minHeight: 44, paddingBlock: 11, boxSizing: 'border-box' },
+        },
+      },
+      MuiOutlinedInput: {
+        styleOverrides: {
+          root: {
+            minHeight: 48,
+            '&.MuiInputBase-sizeSmall': {
+              minHeight: 44,
+              '& .MuiOutlinedInput-input': { paddingBlock: 11 },
+            },
+          },
+        },
+      },
+      MuiChip: {
+        styleOverrides: {
+          clickable: { minHeight: 44 },
+        },
+      },
+      MuiTab: {
+        styleOverrides: {
+          root: { minHeight: 48, textTransform: 'none' },
+        },
+      },
+      MuiMenuItem: {
+        styleOverrides: {
+          root: { minHeight: 44 },
+        },
+      },
+      MuiListItemButton: {
+        styleOverrides: {
+          root: { minHeight: 48 },
         },
       },
       MuiFormControl: {
