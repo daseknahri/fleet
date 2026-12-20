@@ -262,7 +262,7 @@ const strings = new LocalizedStrings({
     FRANCHISE_REDUCED: 'التحمّل المخفّض بعد الشراء',
     FRANCHISE_BUYBACK_DAILY: 'ثمن شراء التحمّل / يوم',
     INSURANCE_CONTROLS_HELP: 'إعدادات المالك لهذه السيارة: قابلة للتعديل في أي وقت. RC فقط = بدون سقف، الزبون يدفع كل مبلغ الإصلاح إلا إذا عدّل المالك ذلك في الحجز.',
-    DEPOSIT_BELOW_FRANCHISE_WARNING: 'تنبيه: الكفالة أقل من التحمّل. الفرق غير مضمون إذا لم يدفع الزبون ثمن الأضرار.',
+    DEPOSIT_BELOW_FRANCHISE_WARNING: 'تنبيه: الوديعة أقل من التحمّل. الفرق غير مضمون إذا لم يدفع الزبون ثمن الأضرار.',
     GARAGE_HEADING: 'الكراج',
     GARAGE_NAME: 'اسم الكراج',
     GARAGE_SINCE: 'في الكراج منذ',
