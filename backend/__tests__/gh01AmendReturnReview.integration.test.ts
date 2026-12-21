@@ -176,6 +176,26 @@ describe('R8-16 / R8-43 / R8-44 — amend guards on Active + vehicle re-selectio
     expect(new Date(response.body.from).getTime()).toBe(new Date(fixture.now + 1 * DAY).getTime())
   })
 
+  it('Amend-409 21 Dec: minute-truncated untouched `from` on Active extension is not a from-move', async () => {
+    const fixture = await makeFixture('active-truncated-from', bookcarsTypes.ContractLifecycle.Active)
+    // Stored pickup carries seconds (37s); the admin datetime-local
+    // input can only send the minute. That truncation alone must not
+    // 409 FROM_AFTER_HANDOVER on a pure extension.
+    const storedFrom = new Date(fixture.now - 2 * DAY)
+    storedFrom.setSeconds(37, 123)
+    await Booking.updateOne({ _id: fixture.booking._id }, { $set: { from: storedFrom } })
+    const truncatedFrom = new Date(storedFrom)
+    truncatedFrom.setSeconds(0, 0)
+    const response = await amendAsAdmin(fixture.booking._id.toString(), {
+      reason: 'Extend the rental by one day',
+      from: truncatedFrom.toISOString(),
+      to: new Date(fixture.now + 3 * DAY).toISOString(),
+    })
+    expect(response.status).toBe(200)
+    expect(new Date(response.body.from).getTime()).toBe(storedFrom.getTime())
+    expect(new Date(response.body.to).getTime()).toBe(new Date(fixture.now + 3 * DAY).getTime())
+  })
+
   it('R8-43 (D9) refuses any `to` shortening on Active, even to a future date', async () => {
     const fixture = await makeFixture('active-shorten', bookcarsTypes.ContractLifecycle.Active)
     const originalTo = new Date(fixture.booking.to)

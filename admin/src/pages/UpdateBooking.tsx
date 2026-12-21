@@ -398,9 +398,14 @@ const UpdateBooking = () => {
     }
     setAmendBusy(true)
     try {
+      // Amend-409 fix (21 Dec 2026): datetime-local has minute
+      // precision, so an untouched field must send the booking's exact
+      // stored instant - otherwise truncation alone counts as moving
+      // `from` and an Active contract 409s FROM_AFTER_HANDOVER even
+      // for a pure extension.
       const payload: bookcarsTypes.AmendBookingPayload = {
-        from: new Date(amendFrom),
-        to: new Date(amendTo),
+        from: amendFrom === toLocalInput(booking.from) ? new Date(booking.from) : new Date(amendFrom),
+        to: amendTo === toLocalInput(booking.to) ? new Date(booking.to) : new Date(amendTo),
         reason: amendReason.trim(),
       }
       // GA-PAR-11 x PAR-10: an exception composes only when the operator
@@ -416,13 +421,29 @@ const UpdateBooking = () => {
       helper.info(commonStrings.UPDATED)
     } catch (err) {
       const data = (err as { response?: { data?: { message?: string, conflict?: { reference?: string, clientName?: string, from?: string }, maxFreeTo?: string } } })?.response?.data
-      if (data?.conflict) {
-        setAmendConflict(data.message || '')
-        if (data.maxFreeTo) {
-          setAmendNext({ from: data.maxFreeTo, to: data.conflict.from || data.maxFreeTo, status: booking.status, reference: data.conflict.reference })
-        }
+      // Amend-409 fix (21 Dec 2026): EVERY refusal shows inline in the
+      // dialog (plain language by code), not only availability
+      // conflicts - a toast alone left the operator with a silent 409
+      // in the console and no idea which rule fired.
+      const rawMessage = data?.message || helper.getErrorMessage(err)
+      const plainByCode: Record<string, string> = {
+        AMENDMENT_FROM_AFTER_HANDOVER: strings.AMEND_ERR_FROM_AFTER_HANDOVER,
+        AMENDMENT_SHORTEN_ACTIVE: strings.AMEND_ERR_SHORTEN_ACTIVE,
+        AMENDMENT_PAST_TO: strings.AMEND_ERR_SHORTEN_ACTIVE,
+        AMENDMENT_CORRECTION_AFTER_HANDOVER: strings.AMEND_ERR_FROM_AFTER_HANDOVER,
+        AMENDMENT_DATE_AFTER_RETURN: strings.AMEND_ERR_DATE_AFTER_RETURN,
+        AMENDMENT_TERMINAL: strings.AMEND_ERR_TERMINAL,
+        AMENDMENT_ISSUED_INVOICE: strings.AMEND_ERR_ISSUED_INVOICE,
+        AMENDMENT_NO_CHANGE: strings.AMEND_ERR_NO_CHANGE,
+        AMENDMENT_PAST_FROM: strings.AMEND_ERR_PAST_FROM,
+        ELIGIBILITY_WARNING: strings.AMEND_ERR_ELIGIBILITY,
       }
-      helper.error(err, data?.message || helper.getErrorMessage(err))
+      const code = rawMessage.split(':')[0].trim()
+      setAmendConflict(plainByCode[code] || rawMessage)
+      if (data?.conflict && data.maxFreeTo) {
+        setAmendNext({ from: data.maxFreeTo, to: data.conflict.from || data.maxFreeTo, status: booking.status, reference: data.conflict.reference })
+      }
+      helper.error(err, plainByCode[code] || rawMessage)
     } finally {
       setAmendBusy(false)
     }
@@ -1712,8 +1733,11 @@ const UpdateBooking = () => {
                 const newTotal = oldDays > 0 && newDays > 0 ? ((basisTotal - oneWayFee) / oldDays) * newDays + oneWayFee : basisTotal
                 return (
                   <>
-                    <TextField label={strings.AMEND_NEW_FROM} type="datetime-local" fullWidth margin="dense" InputLabelProps={{ shrink: true }} value={amendFrom} onChange={(e) => setAmendFrom(e.target.value)} />
-                    <TextField label={strings.AMEND_NEW_TO} type="datetime-local" fullWidth margin="dense" InputLabelProps={{ shrink: true }} value={amendTo} onChange={(e) => setAmendTo(e.target.value)} />
+                    {/* Amend-409 fix: after handover the pickup is history and the
+                        return can only extend - disable/min the fields up front
+                        with the reason, instead of a silent 409 on submit. */}
+                    <TextField label={strings.AMEND_NEW_FROM} type="datetime-local" fullWidth margin="dense" InputLabelProps={{ shrink: true }} value={amendFrom} disabled={booking.lifecycle === bookcarsTypes.ContractLifecycle.Active || booking.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview} helperText={(booking.lifecycle === bookcarsTypes.ContractLifecycle.Active || booking.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview) ? strings.AMEND_ERR_FROM_AFTER_HANDOVER : ''} onChange={(e) => { setAmendFrom(e.target.value); setAmendConflict('') }} />
+                    <TextField label={strings.AMEND_NEW_TO} type="datetime-local" fullWidth margin="dense" InputLabelProps={{ shrink: true }} value={amendTo} inputProps={booking.lifecycle === bookcarsTypes.ContractLifecycle.Active ? { min: toLocalInput(booking.to) } : undefined} helperText={booking.lifecycle === bookcarsTypes.ContractLifecycle.Active ? strings.AMEND_ERR_SHORTEN_ACTIVE : ''} onChange={(e) => { setAmendTo(e.target.value); setAmendConflict('') }} />
                     <TextField label={strings.AMEND_REASON} multiline minRows={2} fullWidth margin="dense" required inputProps={{ maxLength: 1000 }} value={amendReason} onChange={(e) => setAmendReason(e.target.value)} />
                     {amendConflict && <Alert severity="error" sx={{ mt: 1 }}>{amendConflict}</Alert>}
                     <div style={{ marginTop: 8 }}>

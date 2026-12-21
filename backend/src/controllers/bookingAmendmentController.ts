@@ -219,8 +219,16 @@ export const amend = async (req: Request, res: Response) => {
       return
     }
 
-    const newFrom = body.from ? new Date(body.from) : new Date(booking.from)
-    const newTo = body.to ? new Date(body.to) : new Date(booking.to)
+    // Amend-409 fix (21 Dec 2026): admin datetime-local inputs carry
+    // minute precision, so an untouched field arrives truncated to the
+    // minute. A value inside the same minute as the stored instant is
+    // the SAME instant, not a move - snap it back, otherwise a pure
+    // extension on an Active contract 409s FROM_AFTER_HANDOVER.
+    const snapToStoredMinute = (value: Date, stored: Date): Date => (
+      Math.floor(value.getTime() / 60000) === Math.floor(stored.getTime() / 60000) ? new Date(stored) : value
+    )
+    const newFrom = body.from ? snapToStoredMinute(new Date(body.from), new Date(booking.from)) : new Date(booking.from)
+    const newTo = body.to ? snapToStoredMinute(new Date(body.to), new Date(booking.to)) : new Date(booking.to)
     if (Number.isNaN(newFrom.getTime()) || Number.isNaN(newTo.getTime()) || newFrom >= newTo) {
       res.status(400).send('Invalid rental dates')
       return
