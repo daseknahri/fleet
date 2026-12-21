@@ -842,6 +842,14 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     }
     for (const doc of car.documents || []) {
       if (!doc?.expiryDate) continue
+      // Car-level date authoritative for known kinds (see
+      // expiredDocumentOf): no stale-file reminder after renewal.
+      const carLevelByKind: Record<string, Date | string | undefined> = {
+        insurance: car.insuranceExpiryDate,
+        technicalInspection: car.technicalInspectionExpiryDate,
+        vignette: car.vignetteExpiryDate,
+      }
+      if (doc.kind && doc.kind in carLevelByKind && carLevelByKind[doc.kind]) continue
       const date = new Date(doc.expiryDate)
       if (date.getTime() > horizon30.getTime()) continue
       const label = doc.kind ? `${doc.kind} document` : 'Document'

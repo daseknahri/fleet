@@ -170,6 +170,16 @@ export const normalizeFinancing = (financing: bookcarsTypes.CarFinancingPayload 
 
 export const normalizeDocumentDate = (value: Date | string | null | undefined): Date | undefined => (isClearValue(value) ? undefined : new Date(value as string))
 
+// 21 Dec 2026 - car-level expiry and filed-document expiry are one
+// fact for the known kinds. Updating the car date syncs filed docs
+// of that kind; uploading a renewed doc updates the car date. This
+// stops an old vignette file blocking after renewal (and vice versa).
+export const CAR_DOCUMENT_KIND_FIELDS: Record<string, 'insuranceExpiryDate' | 'technicalInspectionExpiryDate' | 'vignetteExpiryDate'> = {
+  [bookcarsTypes.CarDocumentKind.Insurance]: 'insuranceExpiryDate',
+  [bookcarsTypes.CarDocumentKind.TechnicalInspection]: 'technicalInspectionExpiryDate',
+  [bookcarsTypes.CarDocumentKind.Vignette]: 'vignetteExpiryDate',
+}
+
 // Scorecard #17: garage block validation + normalisation, following the
 // GA-PAR-08 financing discipline — per-field shape only, plus the one
 // cross-field rule the scorecard states: expectedBack >= since when both
@@ -1409,6 +1419,18 @@ export const update = async (req: Request, res: Response) => {
       if (vignetteExpiryDate !== undefined) {
         car.vignetteExpiryDate = normalizeDocumentDate(vignetteExpiryDate)
       }
+      // Sync filed docs of each edited kind to the car-level date.
+      for (const [kind, field] of Object.entries(CAR_DOCUMENT_KIND_FIELDS)) {
+        const payload = { insuranceExpiryDate, technicalInspectionExpiryDate, vignetteExpiryDate }[field]
+        if (payload !== undefined && Array.isArray(car.documents)) {
+          for (const doc of car.documents) {
+            if (doc.kind === kind) {
+              doc.expiryDate = car[field]
+            }
+          }
+          car.markModified('documents')
+        }
+      }
       // Scorecard #17: garage block, following the financing merge
       // discipline — absent leaves the stored block untouched, null clears
       // the whole block, an object merges field by field (null/'' clears
@@ -2336,6 +2358,23 @@ export const uploadCarDocument = async (req: Request, res: Response) => {
     const filename = `cardoc_${car._id.toString()}_${nanoid(12)}${ext}`
     const filepath = path.join(env.CDN_CAR_DOCUMENTS, filename)
     await asyncFs.writeFile(filepath, file.buffer)
+
+    // Sync with the car-level date for known kinds: a renewed upload
+    // moves the car date; an upload without a date inherits it.
+    const kindField = CAR_DOCUMENT_KIND_FIELDS[kind]
+    if (kindField) {
+      if (expiryDate) {
+        car[kindField] = expiryDate
+        for (const doc of car.documents || []) {
+          if (doc.kind === kind) {
+            doc.expiryDate = expiryDate
+          }
+        }
+        car.markModified('documents')
+      } else if (car[kindField]) {
+        expiryDate = car[kindField]
+      }
+    }
 
     const document: bookcarsTypes.CarDocument = {
       kind,

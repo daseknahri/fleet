@@ -40,6 +40,28 @@ describe('R8-47 (D11) — the expiry day is the last valid day', () => {
     })).toEqual({ label: 'Registration document', date })
   })
 
+  it('renewed car-level vignette overrides an old filed vignette', () => {
+    expect(expiredDocumentOf({
+      vignetteExpiryDate: noonUtc(365),
+      documents: [{ kind: 'vignette', expiryDate: noonUtc(-4) }],
+    })).toBeNull()
+  })
+
+  it('filed vignette still blocks when no car-level date is set', () => {
+    const date = noonUtc(-4)
+    expect(expiredDocumentOf({
+      documents: [{ kind: 'vignette', expiryDate: date }],
+    })).toEqual({ label: 'Vignette', date })
+  })
+
+  it('expired car-level vignette blocks even with a fresh filed copy', () => {
+    const date = noonUtc(-1)
+    expect(expiredDocumentOf({
+      vignetteExpiryDate: date,
+      documents: [{ kind: 'vignette', expiryDate: noonUtc(365) }],
+    })).toEqual({ label: 'Vignette', date })
+  })
+
   it('a missing date never blocks', () => {
     expect(expiredDocumentOf({})).toBeNull()
     expect(expiredDocumentOf(null)).toBeNull()

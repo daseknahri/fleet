@@ -192,13 +192,35 @@ export const expiredDocumentOf = (car: {
       return { label, date }
     }
   }
+  // 21 Dec 2026 - one source of truth per known kind: the car-level
+  // expiry field (insurance / technical / vignette) is authoritative
+  // when set. An old filed copy of the same kind (e.g. last year's
+  // vignette PDF) must not keep blocking after the owner renewed the
+  // car-level date. Filed docs still block when no car-level date is
+  // set for their kind, and 'other' documents always count.
+  const carLevelByKind: Record<string, Date | string | null | undefined> = {
+    insurance: car.insuranceExpiryDate,
+    technicalInspection: car.technicalInspectionExpiryDate,
+    vignette: car.vignetteExpiryDate,
+  }
+  const kindLabels: Record<string, string> = {
+    insurance: 'Insurance',
+    technicalInspection: 'Technical inspection',
+    vignette: 'Vignette',
+  }
   for (const doc of car.documents || []) {
     if (!doc?.expiryDate) {
       continue
     }
+    if (doc.kind && doc.kind in carLevelByKind && carLevelByKind[doc.kind]) {
+      continue
+    }
     const date = new Date(doc.expiryDate)
     if (wallDay(date) < todayWallDay) {
-      return { label: doc.kind ? `${doc.kind} document` : 'Document', date }
+      const label = doc.kind
+        ? (kindLabels[doc.kind] || `${doc.kind} document`)
+        : 'Document'
+      return { label, date }
     }
   }
   return null

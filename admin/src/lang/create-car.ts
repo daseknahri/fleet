@@ -164,7 +164,7 @@ const strings = new LocalizedStrings({
     REMAINING_AMOUNT: 'Remaining amount',
     AUTO_DEBIT: 'Auto-debit',
     DOCUMENTS_HEADING: 'Documents',
-    DOCUMENTS_HELP: 'Car expiry dates: the system reminds 30 days before and blocks rental if expired. The date next to a file above is only that file\'s date.',
+    DOCUMENTS_HELP: 'Car expiry dates: the system reminds 30 days before and blocks rental if expired. Changing a date here also updates the filed document of the same kind, and uploading a renewed document updates this date.',
     INSURANCE_EXPIRY: 'Insurance expiry',
     TECHNICAL_INSPECTION_EXPIRY: 'Technical visit expiry',
     VIGNETTE_EXPIRY: 'Vignette expiry',
