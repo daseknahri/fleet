@@ -2994,6 +2994,17 @@ export const getUsers = async (req: Request, res: Response) => {
         $or: [
           { supplier: new mongoose.Types.ObjectId(supplierFilter) },
           { _id: { $in: bookingDriverIds } },
+          // Driver-picker fix (21 Dec 2026): a client the admin just
+          // created has no agency link yet (CreateUser sends no
+          // supplier for admins) and no booking history, so it
+          // vanished from the picker the moment the agency was
+          // selected. The create path accepts platform customers
+          // (supplier null) and links them to the agency on first
+          // booking, so bookableOnly must list them. The plain
+          // clients list (no bookableOnly) stays agency-strict.
+          ...(bookableOnly === true
+            ? [{ supplier: null }, { supplier: { $exists: false } }]
+            : []),
         ],
       } as mongoose.QueryFilter<env.User>)
     }
@@ -3019,6 +3030,13 @@ export const getUsers = async (req: Request, res: Response) => {
         $or: [
           { supplier: new mongoose.Types.ObjectId(agencyId) },
           { _id: { $in: bookingDriverIds } },
+          // Same driver-picker fix as the admin branch above:
+          // unlinked platform clients are bookable (create links
+          // them on first booking), so the picker lists them;
+          // the plain clients list stays agency-strict.
+          ...(bookableOnly === true
+            ? [{ supplier: null }, { supplier: { $exists: false } }]
+            : []),
         ],
       } as mongoose.QueryFilter<env.User>)
     }

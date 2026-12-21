@@ -19,6 +19,7 @@ import Setting from '../src/models/Setting'
 // and the location/driver pickers must be agency-scoped.
 
 let ownerToken: string
+let adminToken: string
 let supplierId: string
 let otherSupplierId: string
 let carId: string
@@ -133,6 +134,18 @@ beforeAll(async () => {
   await makeDriver('Blocked', {
     supplier: supplier._id, clientStatus: bookcarsTypes.ClientStatus.Blocked,
   })
+  // Driver-picker fix (21 Dec 2026): a client created by the platform
+  // admin has no agency link and no booking yet ('saad' in the bug
+  // report) — it must still appear once the agency is selected.
+  await makeDriver('Unlinked', {})
+  const admin = await User.create({
+    email: `${prefix}-admin-${rand()}@test.bookcars.ma`, fullName: `${prefix} Admin`,
+    language: 'en', type: bookcarsTypes.UserType.Admin,
+    active: true, verified: true, blacklisted: false,
+    password: await authHelper.hashPassword('Un1tTest5'),
+  } as any)
+  fixtureUserIds.push(admin._id)
+  adminToken = await authHelper.encryptJWT({ id: admin._id.toString() })
 })
 
 afterAll(async () => {
@@ -228,8 +241,33 @@ describe('CreateBooking 400 fix', () => {
     const names = (res.body[0].resultData as { fullName: string }[]).map((row) => row.fullName)
     expect(names).toContain(`${prefix} Driver`)
     expect(names).toContain(`${prefix} Young`)
+    expect(names).toContain(`${prefix} Unlinked`)
     expect(names).not.toContain(`${prefix} Foreign`)
     expect(names).not.toContain(`${prefix} Blocked`)
+  })
+
+  test('admin driver picker: unlinked new client shows after agency selected, foreign/blocked hidden', async () => {
+    const res = await request(app)
+      .post(`/api/users/1/100/?s=${encodeURIComponent(prefix)}`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ types: [bookcarsTypes.UserType.User], supplier: supplierId, bookableOnly: true })
+    expect(res.status).toBe(200)
+    const names = (res.body[0].resultData as { fullName: string }[]).map((row) => row.fullName)
+    expect(names).toContain(`${prefix} Unlinked`)
+    expect(names).toContain(`${prefix} Driver`)
+    expect(names).not.toContain(`${prefix} Foreign`)
+    expect(names).not.toContain(`${prefix} Blocked`)
+  })
+
+  test('plain clients list stays agency-strict: unlinked client hidden without bookableOnly', async () => {
+    const res = await request(app)
+      .post(`/api/users/1/100/?s=${encodeURIComponent(prefix)}`)
+      .set(env.X_ACCESS_TOKEN, ownerToken)
+      .send({ types: [bookcarsTypes.UserType.User], supplier: supplierId })
+    expect(res.status).toBe(200)
+    const names = (res.body[0].resultData as { fullName: string }[]).map((row) => row.fullName)
+    expect(names).toContain(`${prefix} Driver`)
+    expect(names).not.toContain(`${prefix} Unlinked`)
   })
 
   test('driver picker scope for another agency is refused for agency callers', async () => {
