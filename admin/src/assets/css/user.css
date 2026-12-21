@@ -80,8 +80,8 @@ div.user div.col-1 .user-actions {
 
   div.user div.col-1 section.user-avatar-sec {
     position: relative;
-    left: 50%;
-    transform: translateX(-30%);
+    display: flex;
+    justify-content: center;
   }
 
   div.user div.col-2 {
@@ -118,3 +118,13 @@ div.user div.col-1 div.client-identity .client-blocked {
   color: #B3261E;
   font-weight: 600;
 }
+
+/* Detail layout hardening 21 Dec: card detail pane, padded table pane,
+   RTL mirror via logical inset, nothing clipped at the edge. */
+@media only screen and (width >= 960px) {
+  div.user div.col-1 { width: 340px; overflow: auto; padding-inline: 16px; box-sizing: border-box; }
+  div.user div.col-2 { inset-inline-start: 340px; inset-inline-end: 0; padding: 16px; box-sizing: border-box; overflow: auto; background: #f7f8f7; }
+  [dir="rtl"] div.user div.col-2 { left: 0; right: 340px; }
+}
+div.user div.col-1 { overflow-wrap: anywhere; }
+div.user div.col-2 { min-width: 0; }

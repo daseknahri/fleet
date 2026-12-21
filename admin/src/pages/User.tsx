@@ -356,6 +356,7 @@ const User = () => {
                 hideDates={env.isMobile}
                 checkboxSelection={!env.isMobile}
                 hideSupplierColumn={supplier}
+                hideDriverColumn={!supplier}
                 language={loggedUser.language}
               />
             )}

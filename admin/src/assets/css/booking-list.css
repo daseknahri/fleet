@@ -403,3 +403,17 @@ div.bs-list span.bp {
   min-height: 44px;
 }
 .booking-card__meta { gap: 0; }
+
+/* Detail-page (client/car) booking table hardening, 21 Dec:
+   clean card, no squeezed/clipped columns, RTL-safe. */
+div.bs-list { width: 100%; min-width: 0; align-items: stretch; }
+div.bs-list .booking-grid {
+  background: #fff; border: 1px solid #e3e6e3; border-radius: 12px;
+  overflow: hidden; box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
+}
+div.bs-list .MuiDataGrid-columnHeaders { background: #f4f6f4; font-weight: 700; }
+div.bs-list .MuiDataGrid-cell { white-space: normal; line-height: 1.35; padding-block: 6px; }
+div.bs-list .MuiDataGrid-row:hover { background: #f7faf7; }
+div.bs-list .booking-ref, div.bs-list span.bp { unicode-bidi: isolate; white-space: nowrap; }
+div.bs-list .booking-status-cell { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+div.bs-list .lifecycle-label { font-size: 11px; color: #667; }

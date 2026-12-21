@@ -322,3 +322,13 @@ div.car section.car-sec div.license-plate {
     right: 400px;
   }
 }
+
+/* Detail layout hardening 21 Dec: card detail pane, padded table pane,
+   RTL mirror via logical inset, nothing clipped at the edge. */
+@media only screen and (width >= 960px) {
+  div.car div.col-1 { width: 380px; overflow: auto; padding-inline: 16px; box-sizing: border-box; }
+  div.car div.col-2 { inset-inline-start: 380px; inset-inline-end: 0; padding: 16px; box-sizing: border-box; overflow: auto; background: #f7f8f7; }
+  [dir="rtl"] div.car div.col-2 { left: 0; right: 380px; }
+}
+div.car div.col-1 { overflow-wrap: anywhere; }
+div.car div.col-2 { min-width: 0; }

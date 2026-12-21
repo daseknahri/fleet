@@ -58,6 +58,7 @@ interface BookingListProps {
   containerClassName?: string
   hideDates?: boolean
   hideCarColumn?: boolean
+  hideDriverColumn?: boolean
   hideSupplierColumn?: boolean
   language?: string
   loading?: boolean
@@ -76,6 +77,7 @@ const BookingList = ({
   containerClassName,
   hideDates,
   hideCarColumn,
+  hideDriverColumn,
   hideSupplierColumn,
   language,
   checkboxSelection,
@@ -159,8 +161,12 @@ const BookingList = ({
           suppliers,
           statuses,
           filter: filter || undefined,
-          car: _car || car,
-          user: (_user && _user._id) || undefined,
+          // Detail pages pin the list to one car/driver via props.
+          // Props win over component state: effects firing before the
+          // state sync used to fetch unfiltered and overwrite the
+          // filtered rows (car page showed every reservation).
+          car: _car || bookingCar || undefined,
+          user: ((_user && _user._id) || (bookingUser && bookingUser._id)) || undefined,
         }
 
         const data = await BookingService.getBookings(
@@ -221,7 +227,7 @@ const BookingList = ({
     setCar(bookingCar || '')
 
     if (bookingCar) {
-      fetchData(page, user, bookingCar)
+      fetchData(page)
     }
   }, [bookingCar]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -233,20 +239,20 @@ const BookingList = ({
     setUser(bookingUser)
 
     if (bookingUser) {
-      fetchData(page, bookingUser, car)
+      fetchData(page)
     }
   }, [bookingUser]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (suppliers && statuses && loggedUser) {
-      fetchData(page, user)
+      fetchData(page)
     }
   }, [page]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (suppliers && statuses && loggedUser) {
       if (page === 0) {
-        fetchData(0, user)
+        fetchData(0)
       } else {
         const _paginationModel = bookcarsHelper.clone(paginationModel)
         _paginationModel.page = 0
@@ -287,7 +293,7 @@ const BookingList = ({
         minWidth: 150,
         sortable: false,
         renderCell: ({ row }: GridRenderCellParams<bookcarsTypes.Booking>) => (
-          <span>
+          <span dir="ltr" className="booking-ref">
             {row.reference || (row._id || '').slice(-8).toUpperCase()}
             {row.overlapException && (
               <Tooltip title={`${strings.OVERLAP_EXCEPTION}: ${row.overlapException.reason}`}>
@@ -345,7 +351,7 @@ const BookingList = ({
         minWidth: 108,
         align: 'right',
         headerAlign: 'right',
-        renderCell: ({ value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => <span className="bp">{value}</span>,
+        renderCell: ({ value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => <span className="bp" dir="ltr">{value}</span>,
         valueGetter: (value: number) => bookcarsHelper.formatPrice(value, commonStrings.CURRENCY, _language),
       },
       {
@@ -437,8 +443,12 @@ const BookingList = ({
       },
     ]
 
+    if (hideDriverColumn) {
+      _columns.splice(1, 1)
+    }
+
     if (hideDates) {
-      _columns.splice(1, 2)
+      _columns.splice(hideDriverColumn ? 1 : 2, 2)
     }
 
     if (!hideCarColumn) {
@@ -477,7 +487,7 @@ const BookingList = ({
       setColumns(_columns)
 
       if (page === 0) {
-        fetchData(0, user)
+        fetchData(0)
       } else {
         const _paginationModel = bookcarsHelper.clone(paginationModel)
         _paginationModel.page = 0

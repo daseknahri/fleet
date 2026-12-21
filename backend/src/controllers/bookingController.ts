@@ -4905,6 +4905,10 @@ export const getBookings = async (req: Request, res: Response) => {
       sendApiError(req, res, 400, 'INVALID_BOOKING_KEYWORD')
       return
     }
+    if (body.user !== undefined && body.user !== null && body.user !== '' && !helper.isValidObjectId(body.user)) {
+      sendApiError(req, res, 400, 'INVALID_BOOKING_FILTER')
+      return
+    }
     if (body.car !== undefined && body.car !== null && body.car !== '' && !helper.isValidObjectId(body.car)) {
       sendApiError(req, res, 400, 'INVALID_BOOKING_CAR')
       return
@@ -4925,7 +4929,7 @@ export const getBookings = async (req: Request, res: Response) => {
     let suppliers = body.suppliers.map((id) => new mongoose.Types.ObjectId(id))
     const {
       statuses,
-      // user,
+      user,
       car,
     } = body
     // R7-15 — the from/to bounds go through parseDateRange (R6-14):
@@ -4978,9 +4982,13 @@ export const getBookings = async (req: Request, res: Response) => {
       $match.$and!.push({ 'driver._id': { $eq: new mongoose.Types.ObjectId(sessionUser._id) } })
     }
 
-    // if (user) {
-    //   $match.$and!.push({ 'driver._id': { $eq: new mongoose.Types.ObjectId(user) } })
-    // }
+    // Driver/client detail page: only that driver's reservations.
+    // (Was commented out, so the client page listed every booking.)
+    // A plain User session is already pinned to itself above, so a
+    // foreign id here can only narrow to empty, never widen.
+    if (user) {
+      $match.$and!.push({ 'driver._id': { $eq: new mongoose.Types.ObjectId(user) } })
+    }
     if (car) {
       $match.$and!.push({ 'car._id': { $eq: new mongoose.Types.ObjectId(car) } })
     }
