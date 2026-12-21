@@ -791,3 +791,86 @@ export const signatureInkMetrics = (strokes: SignaturePoint[][]): SignatureInkMe
       && (boxWidth >= SIGNATURE_MIN_BOX_WIDTH || boxHeight >= SIGNATURE_MIN_BOX_HEIGHT),
   }
 }
+
+/**
+ * Car financing schedule (21 Dec 2026 ruling: keep financing, work it
+ * well). The usual shape: a down payment paid upfront, then one fixed
+ * monthly instalment for durationMonths, first due on firstDueDate.
+ * Everything else is derived so the owner never maintains nextDueDate
+ * or remainingAmount by hand:
+ *  - financedAmount = purchasePrice - downPayment (what the loan covers)
+ *  - totalInstalments = instalmentAmount x durationMonths
+ *  - paymentsMade = monthly due dates strictly before today
+ *    (a payment due today is still to pay)
+ *  - nextDueDate = first due date today or later, null when finished
+ *  - remainingAmount = instalment x paymentsLeft
+ * A manually entered remainingAmount/nextDueDate still wins when the
+ * schedule inputs (instalment/duration/firstDueDate) are incomplete.
+ */
+export interface FinancingSchedule {
+  financedAmount?: number
+  totalInstalments?: number
+  paymentsMade?: number
+  paymentsLeft?: number
+  nextDueDate?: Date
+  lastDueDate?: Date
+  remainingAmount?: number
+  finished: boolean
+}
+
+const addMonths = (date: Date, months: number): Date => {
+  const d = new Date(date.getTime())
+  const day = d.getDate()
+  d.setDate(1)
+  d.setMonth(d.getMonth() + months)
+  const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
+  d.setDate(Math.min(day, lastDay))
+  return d
+}
+
+export const financingSchedule = (
+  financing?: bookcarsTypes.CarFinancing | null,
+  now: Date = new Date(),
+): FinancingSchedule => {
+  if (!financing) {
+    return { finished: false }
+  }
+  const round2 = (n: number) => Math.round(n * 100) / 100
+  const schedule: FinancingSchedule = { finished: false }
+  if (financing.purchasePrice !== undefined) {
+    schedule.financedAmount = round2(Math.max(0, financing.purchasePrice - (financing.downPayment || 0)))
+  }
+  const instalment = financing.instalmentAmount
+  const duration = financing.durationMonths
+  const firstDue = financing.firstDueDate ? new Date(financing.firstDueDate) : undefined
+  if (instalment !== undefined && duration !== undefined && duration > 0) {
+    schedule.totalInstalments = round2(instalment * duration)
+  }
+  if (instalment !== undefined && duration !== undefined && duration > 0 && firstDue && !Number.isNaN(firstDue.getTime())) {
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    let made = 0
+    for (let i = 0; i < duration; i += 1) {
+      if (addMonths(firstDue, i) < today) {
+        made += 1
+      } else {
+        break
+      }
+    }
+    schedule.paymentsMade = made
+    schedule.paymentsLeft = duration - made
+    schedule.lastDueDate = addMonths(firstDue, duration - 1)
+    schedule.finished = made >= duration
+    if (!schedule.finished) {
+      schedule.nextDueDate = addMonths(firstDue, made)
+    }
+    schedule.remainingAmount = round2(instalment * schedule.paymentsLeft)
+  } else {
+    if (financing.nextDueDate) {
+      schedule.nextDueDate = new Date(financing.nextDueDate)
+    }
+    if (financing.remainingAmount !== undefined) {
+      schedule.remainingAmount = financing.remainingAmount
+    }
+  }
+  return schedule
+}

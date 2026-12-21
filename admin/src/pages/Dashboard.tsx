@@ -687,9 +687,20 @@ const Dashboard = () => {
   const creditData = useMemo(() => {
     const financed = carsBlock.data.filter((car) => !!car.financing)
     const horizon = endOfDay(addDays(new Date(), 30)).getTime()
-    const due = financed
-      .filter((car) => car.financing?.nextDueDate && new Date(car.financing.nextDueDate).getTime() <= horizon)
-      .sort((a, b) => new Date(a.financing!.nextDueDate!).getTime() - new Date(b.financing!.nextDueDate!).getTime())
+    // Derived schedule: next due rolls forward monthly from the first
+    // due date, so the reminder never goes stale (21 Dec 2026).
+    const withSchedule = financed.map((car) => ({ car, schedule: bookcarsHelper.financingSchedule(car.financing) }))
+    const due = withSchedule
+      .filter(({ schedule }) => schedule.nextDueDate && schedule.nextDueDate.getTime() <= horizon)
+      .sort((a, b) => a.schedule.nextDueDate!.getTime() - b.schedule.nextDueDate!.getTime())
+      .map(({ car, schedule }) => ({
+        ...car,
+        financing: {
+          ...car.financing,
+          nextDueDate: schedule.nextDueDate,
+          remainingAmount: schedule.remainingAmount ?? car.financing?.remainingAmount,
+        },
+      }))
     const total = round2(due.reduce((sum, car) => sum + Number(car.financing?.instalmentAmount || 0), 0))
     return { exists: financed.length > 0, due, total }
   }, [carsBlock.data])

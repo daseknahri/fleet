@@ -202,7 +202,7 @@ const ClientDocuments = ({ user, className, onChange }: ClientDocumentsProps) =>
                 aria-label={commonStrings.VIEW_DOCUMENT}
                 onClick={() => {
                   const url = `${env.API_HOST.replace(/\/$/, '')}/api/client-document/${user._id}/${encodeURIComponent(doc.file)}`
-                  helper.downloadURI(url)
+                  void helper.openAuthenticatedDocument(url)
                 }}
               >
                 <ViewIcon className="icon" />

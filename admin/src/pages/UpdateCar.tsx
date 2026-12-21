@@ -18,6 +18,7 @@ import { Info as InfoIcon } from '@mui/icons-material'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as bookcarsTypes from ':bookcars-types'
+import * as bookcarsHelper from ':bookcars-helper'
 import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import AccessDenied from '@/components/AccessDenied'
@@ -188,6 +189,21 @@ const UpdateCar = () => {
   // Scorecard #17: garage block.
   const garageSince = useWatch({ control, name: 'garageSince' })
   const garageExpectedBack = useWatch({ control, name: 'garageExpectedBack' })
+  const garageNameWatch = useWatch({ control, name: 'garageName' })
+  const [showGarageFields, setShowGarageFields] = useState(false)
+  const hasGarage = !!(garageNameWatch || garageSince || garageExpectedBack)
+  const financingPurchasePriceWatch = useWatch({ control, name: 'financingPurchasePrice' })
+  const financingDownPaymentWatch = useWatch({ control, name: 'financingDownPayment' })
+  const financingInstalmentWatch = useWatch({ control, name: 'financingInstalmentAmount' })
+  const financingDurationWatch = useWatch({ control, name: 'financingDurationMonths' })
+  const showLoanFields = !!financingType && financingType !== bookcarsTypes.CarFinancingType.Cash
+  const loanSchedule = bookcarsHelper.financingSchedule({
+    purchasePrice: financingPurchasePriceWatch ? Number(financingPurchasePriceWatch) : undefined,
+    downPayment: financingDownPaymentWatch ? Number(financingDownPaymentWatch) : undefined,
+    instalmentAmount: financingInstalmentWatch ? Number(financingInstalmentWatch) : undefined,
+    durationMonths: financingDurationWatch ? Number(financingDurationWatch) : undefined,
+    firstDueDate: financingFirstDueDate || undefined,
+  })
 
   const handleBeforeUpload = () => {
     setLoading(true)
@@ -994,6 +1010,7 @@ const UpdateCar = () => {
               <InfoIcon />
               <span>{strings.FINANCING_HEADING}</span>
             </div>
+            <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.FINANCING_HELP}</p>
 
             <FormControl fullWidth margin="dense">
               <InputLabel>{strings.FINANCING_TYPE}</InputLabel>
@@ -1024,6 +1041,7 @@ const UpdateCar = () => {
               />
             </FormControl>
 
+            {showLoanFields && (<>
             <FormControl fullWidth margin="dense">
               <TextField
                 label={strings.LENDER}
@@ -1115,11 +1133,21 @@ const UpdateCar = () => {
               />
             </FormControl>
 
+            {showLoanFields && loanSchedule.paymentsLeft !== undefined && (
+              <Alert severity={loanSchedule.finished ? 'success' : 'info'} sx={{ mt: 1 }}>
+                {loanSchedule.finished
+                  ? strings.FINANCING_FINISHED
+                  : `${loanSchedule.paymentsLeft} ${strings.FINANCING_PAYMENTS_LEFT} · ${strings.REMAINING_AMOUNT}: ${loanSchedule.remainingAmount} ${commonStrings.CURRENCY} · ${strings.NEXT_DUE_DATE}: ${loanSchedule.nextDueDate?.toISOString().slice(0, 10)}`}
+              </Alert>
+            )}
+            </>)}
+
             {/* GA-PAR-08: document expiry dates */}
             <div className="info">
               <InfoIcon />
               <span>{strings.DOCUMENTS_HEADING}</span>
             </div>
+            <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.DOCUMENTS_HELP}</p>
 
             <FormControl fullWidth margin="dense">
               <DatePicker
@@ -1234,6 +1262,11 @@ const UpdateCar = () => {
               <InfoIcon />
               <span>{strings.GARAGE_HEADING}</span>
             </div>
+            <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.GARAGE_HELP}</p>
+            {!hasGarage && !showGarageFields && (
+              <Button size="small" onClick={() => setShowGarageFields(true)}>{`+ ${strings.GARAGE_ADD}`}</Button>
+            )}
+            {(hasGarage || showGarageFields) && (<>
 
             <FormControl fullWidth margin="dense">
               <TextField
@@ -1267,6 +1300,8 @@ const UpdateCar = () => {
                 <FormHelperText error>{errors.garageExpectedBack.message}</FormHelperText>
               )}
             </FormControl>
+
+            </>)}
 
             {/* Scorecard #18: service state — oil/filter change km
                 tracking, informational only; it never changes booking

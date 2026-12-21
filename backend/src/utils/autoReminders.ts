@@ -1,5 +1,6 @@
 import type { SendMailOptions } from 'nodemailer'
 import * as bookcarsTypes from ':bookcars-types'
+import * as bookcarsHelper from ':bookcars-helper'
 import * as env from '../config/env.config'
 import Booking from '../models/Booking'
 import Car from '../models/Car'
@@ -795,7 +796,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
   // -- Expiry: car document dates within 30 days + open maintenance
   // schedules due (F7 merged date+mileage status). ---------------------
   const cars = await Car.find({ supplier: supplierId, deletedAt: null })
-    .select('name licensePlate insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
+    .select('name licensePlate insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents financing').lean()
   for (const car of cars) {
     // R8-46 (D10) — the dedupe key depends on whether the document
     // is already expired (wall days, the R8-47 boundary): an expired
@@ -823,6 +824,20 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         subjectId: String(car._id),
         dedupeKey: expiryDedupeKey(label, date),
         vars: { doc: label, date: dateKey(date), car: carLabel(car) },
+      })
+    }
+    // Credit payment reminder (21 Dec 2026): derived monthly schedule,
+    // warn 7 days before each due date, repeat weekly while overdue.
+    const loan = bookcarsHelper.financingSchedule(car.financing as bookcarsTypes.CarFinancing | undefined, now)
+    if (loan.nextDueDate && loan.nextDueDate.getTime() <= now.getTime() + 7 * 24 * 60 * 60 * 1000) {
+      const overdue = wallDay(loan.nextDueDate) < wallDay(now)
+      counts.expiries += await fanoutEvent(supplierId, recipients, owner, {
+        templateKey: 'auto.expiry',
+        kind: 'expiry',
+        subjectType: 'car',
+        subjectId: String(car._id),
+        dedupeKey: `credit:${car._id}:${dateKey(loan.nextDueDate)}${overdue ? `:overdue:${isoWeekKey(now)}` : ''}`,
+        vars: { doc: 'Credit payment', date: dateKey(loan.nextDueDate), car: carLabel(car) },
       })
     }
     for (const doc of car.documents || []) {

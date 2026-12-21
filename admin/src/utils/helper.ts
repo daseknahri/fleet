@@ -860,6 +860,37 @@ export const downloadURI = (uri: string, name: string = '') => {
 }
 
 /**
+ * Open a private document (car/client/license) in a new tab.
+ * A plain <a> navigation sends no Origin header, so the API cannot
+ * recognise the admin session cookie and answers 403 - the eye button
+ * looked dead. Fetch the file with credentials (Origin is sent), then
+ * open the blob. The tab is opened synchronously so popup blockers
+ * allow it.
+ */
+export const openAuthenticatedDocument = async (uri: string): Promise<void> => {
+  const tab = window.open('', '_blank')
+  try {
+    const res = await fetch(uri, { credentials: 'include' })
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`)
+    }
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    if (tab) {
+      tab.location.href = url
+    } else {
+      downloadURI(url)
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  } catch (err) {
+    if (tab) {
+      tab.close()
+    }
+    error(err)
+  }
+}
+
+/**
  * Get car range label.
  *
  * @param {string} range

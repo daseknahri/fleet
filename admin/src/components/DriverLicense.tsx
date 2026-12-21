@@ -112,7 +112,7 @@ const DriverLicense = ({
                 aria-label={commonStrings.VIEW_DOCUMENT}
                 onClick={() => {
                   const url = `${env.API_HOST.replace(/\/$/, '')}/api/user-license/${user._id}/${encodeURIComponent(license)}`
-                  helper.downloadURI(url)
+                  void helper.openAuthenticatedDocument(url)
                 }}
               >
                 <ViewIcon className="icon" />

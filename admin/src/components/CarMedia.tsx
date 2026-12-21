@@ -202,9 +202,10 @@ const CarMedia = ({ car, className, onChange }: CarMediaProps) => {
             />
             <IconButton
               size="small"
+              aria-label={commonStrings.VIEW_DOCUMENT}
               onClick={() => {
                 const url = `${env.API_HOST.replace(/\/$/, '')}/api/car-document/${car._id}/${encodeURIComponent(doc.file)}`
-                helper.downloadURI(url)
+                void helper.openAuthenticatedDocument(url)
               }}
             >
               <ViewIcon className="icon" />
@@ -232,6 +233,8 @@ const CarMedia = ({ car, className, onChange }: CarMediaProps) => {
           size="small"
           type="date"
           variant="standard"
+          label={strings.CAR_DOCUMENT_EXPIRY}
+          InputLabelProps={{ shrink: true }}
           value={expiryDate}
           onChange={(e) => setExpiryDate(e.target.value)}
           className="car-media-expiry"
