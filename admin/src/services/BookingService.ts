@@ -429,9 +429,19 @@ export interface NoShowQueueRow { booking: bookcarsTypes.Booking, cancelAfter: s
 // caller abort signal, and response-shape validation: a non-array
 // body (proxy/HTML error page with a 200, shape drift) throws, and
 // malformed rows are dropped instead of crashing the render.
-export const getNoShowQueue = (signal?: AbortSignal): Promise<NoShowQueueRow[]> =>
+export const getNoShowQueue = (signal?: AbortSignal, supplierId?: string): Promise<NoShowQueueRow[]> =>
   axiosInstance
-    .get(`/api/no-show-queue/${UserService.getLanguage()}`, { withCredentials: true, signal, timeout: 15000 })
+    // 22 Dec 2026 400 fix: a platform admin must name the agency
+    // (Wave 2.11 selector) or the route refuses 400 'Agency is
+    // required' — the booking's supplier is that agency. Staff /
+    // supplier callers are scoped by membership server-side and the
+    // selector is ignored for them.
+    .get(`/api/no-show-queue/${UserService.getLanguage()}`, {
+      withCredentials: true,
+      signal,
+      timeout: 15000,
+      params: supplierId ? { supplier: supplierId } : undefined,
+    })
     .then((res) => {
       if (!Array.isArray(res.data)) {
         throw new Error('NOSHOW_QUEUE_BAD_RESPONSE')

@@ -8998,10 +8998,17 @@ export const getNoShowQueue = async (req: Request, res: Response) => {
       from: { $lt: new Date(), $gte: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000) },
       deletedAt: null,
     }
-    if ([bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)) {
-      const supplierId = agencySupplierId(req)
-      if (!supplierId) { res.status(403).send('Agency membership is required'); return }
-      filter.supplier = new mongoose.Types.ObjectId(supplierId)
+    // Scope to one agency for every caller: supplier/staff by
+    // membership, platform admin by the explicit selector the
+    // middleware required (22 Dec 2026: without it the admin got
+    // 400 and the queue hung; with it the queue must still be that
+    // agency's pickups, not every agency's).
+    const queueSupplierId = agencySupplierId(req)
+    if ([bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType) && !queueSupplierId) {
+      res.status(403).send('Agency membership is required'); return
+    }
+    if (queueSupplierId && mongoose.isValidObjectId(queueSupplierId)) {
+      filter.supplier = new mongoose.Types.ObjectId(queueSupplierId)
     }
     // maxTimeMS: a slow query must fail as a visible 500 (admin shows
     // it with Retry) instead of hanging past the client timeout.

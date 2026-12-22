@@ -52,7 +52,12 @@ routes.route(routeNames.delete).post(authJwt.verifyToken, agencyAuth.requireAgen
 // the same capability as the delete they replace (no new capability).
 routes.route(routeNames.trash).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.trashUsers)
 routes.route(routeNames.restore).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.restoreUsers)
-routes.route(routeNames.getTrashed).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.getTrashedUsers)
+// 22 Dec 2026 400 fix: trashed-clients is user management like
+// getUsers above — platform-wide for the admin (incl. unlinked
+// clients), agency-scoped in the controller for supplier/staff.
+// Without the flag the admin Trash clients tab 400'd 'Agency is
+// required' because the UI sends no selector there.
+routes.route(routeNames.getTrashed).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients, { allowPlatformAdminAll: true }), userController.getTrashedUsers)
 routes.route(routeNames.trashWarning).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients), userController.getUserTrashWarning)
 routes.route(routeNames.verifyRecaptcha).post(rateLimiter, userController.verifyRecaptcha)
 // Wave D (R14 #23) — body-token form (no token in the URL path).

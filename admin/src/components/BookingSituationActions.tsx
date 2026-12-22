@@ -343,7 +343,7 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
     setQueueStatus('loading')
     setQueueError('')
     try {
-      const rows = await BookingService.getNoShowQueue(controller.signal)
+      const rows = await BookingService.getNoShowQueue(controller.signal, idOf(booking.supplier))
       if (queueRequestRef.current !== request) {
         return // superseded, closed or unmounted: ignore the late result
       }
