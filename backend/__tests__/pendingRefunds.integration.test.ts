@@ -256,6 +256,10 @@ describe('GH-11 — pending wire/manual refunds list', () => {
     expect(wire!.amount).toBe(200)
     expect(wire!.method).toBe(bookcarsTypes.RentalPaymentMethod.BankTransfer)
     expect(wire!.wireRefundPending).toBe(true)
+    // 22 Dec 2026: the wire debit with no bank movement is the
+    // refund still to send - it must not net the row or the split
+    // to zero while the customer has received nothing.
+    expect(wire!.methods).toEqual([{ method: bookcarsTypes.RentalPaymentMethod.BankTransfer, amount: 200 }])
   })
 
   it('excludes refunded bookings and zero-amount pendings', async () => {
@@ -280,8 +284,9 @@ describe('GH-11 — pending wire/manual refunds list', () => {
   it('R6-33 a Posted debit nets against its method in the per-method split', async () => {
     // Own booking: 2000 cash rent leg, then a 500 manual refund
     // debit against it — the split must show cash 1500, not 2000.
-    // The row amount stays the cancellation-record figure (2000):
-    // row-amount staleness is B12 5c, carried, not this pack.
+    // 22 Dec 2026: the row amount is 1500 too. R18 nets manual
+    // refund debits against the amount still owed (the old
+    // expectation of the 2000 record figure predated R18).
     await makeCancelled('r633-debit', {
       reason: 'Customer asked to cancel', refundDecision: 'manual', refundStatus: 'pending',
       rentPaid: 2000, depositPaid: 0, refundedRent: 0, refundedDeposit: 0,
@@ -303,7 +308,7 @@ describe('GH-11 — pending wire/manual refunds list', () => {
     expect(row!.methods).toHaveLength(1)
     expect(row!.methods[0]).toEqual({ method: bookcarsTypes.RentalPaymentMethod.Cash, amount: 1500 })
     expect(row!.method).toBe(bookcarsTypes.RentalPaymentMethod.Cash)
-    expect(row!.amount).toBe(2000)
+    expect(row!.amount).toBe(1500)
   })
 
   it('R13-LIFE-02 a no-show remainder row shows only the remainder, not the kept day + forfeited deposit', async () => {

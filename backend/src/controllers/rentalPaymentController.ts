@@ -1203,6 +1203,30 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       .sort({ 'cancellationRecord.cancelledAt': 1 })
       .lean()
     const rows: PendingRefundRow[] = []
+    // Per-method split of what is still owed: Posted credits minus
+    // Posted debits, except a bank-transfer debit with no bank
+    // movement - that wire has not been sent, so it must not shrink
+    // the split (22 Dec 2026, same rule as the R18 netting above).
+    const methodsSplit = async (bookingId: mongoose.Types.ObjectId) => {
+      const posted = await RentalPayment.find({
+        booking: bookingId,
+        $or: postedStatusOr,
+      }).select('_id method amount direction').lean()
+      const byMethod = new Map<bookcarsTypes.RentalPaymentMethod, number>()
+      for (const payment of posted) {
+        if (payment.direction === bookcarsTypes.RentalPaymentDirection.Debit
+          && payment.method === bookcarsTypes.RentalPaymentMethod.BankTransfer
+          && !(await CashMovement.exists({ rentalPayment: payment._id }))) {
+          continue
+        }
+        const method = payment.method as bookcarsTypes.RentalPaymentMethod
+        const signed = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -Number(payment.amount || 0) : Number(payment.amount || 0)
+        byMethod.set(method, (byMethod.get(method) || 0) + signed)
+      }
+      return [...byMethod.entries()]
+        .map(([method, total]) => ({ method, amount: round2(total) }))
+        .sort((a, b) => b.amount - a.amount)
+    }
     for (const booking of bookings) {
       const record = (booking as unknown as { cancellationRecord?: {
         reason?: string, cancelledAt?: Date, refundDecision?: bookcarsTypes.CancelRefundDecision,
@@ -1242,20 +1266,31 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       // cancellation shrinks/clears this row. Reversal debits carry
       // reversedFrom and are already reflected in refundedRent/
       // refundedDeposit/wirePending, so they are excluded here.
-      const manualDebitRows = await RentalPayment.aggregate<{ total: number }>([
-        {
-          $match: {
-            booking: booking._id,
-            direction: bookcarsTypes.RentalPaymentDirection.Debit,
-            purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, bookcarsTypes.RentalPaymentPurpose.Deposit] },
-            $or: [{ reversedFrom: { $exists: false } }, { reversedFrom: null }],
-            ...(record.cancelledAt ? { createdAt: { $gte: new Date(record.cancelledAt) } } : {}),
-          },
-        },
-        { $match: { $or: postedStatusOr } },
-        { $group: { _id: null, total: { $sum: '$amount' } } },
-      ])
-      const manualDebits = round2(Number(manualDebitRows[0]?.total || 0))
+      // 22 Dec 2026 — a bank-transfer debit with NO bank movement is
+      // not money sent: it is the wire refund still to send (the
+      // legacy Posted shape of a wire reversal, or a wire recorded
+      // before the bank session existed). Netting it cleared the
+      // row while the customer had received nothing, so wire debits
+      // count only once a CashMovement proves the money left.
+      const manualDebitPayments = await RentalPayment.find({
+        booking: booking._id,
+        direction: bookcarsTypes.RentalPaymentDirection.Debit,
+        purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, bookcarsTypes.RentalPaymentPurpose.Deposit] },
+        $and: [
+          { $or: [{ reversedFrom: { $exists: false } }, { reversedFrom: null }] },
+          { $or: postedStatusOr },
+        ],
+        ...(record.cancelledAt ? { createdAt: { $gte: new Date(record.cancelledAt) } } : {}),
+      }).select('_id amount method').lean()
+      let manualDebitsTotal = 0
+      for (const debit of manualDebitPayments) {
+        if (debit.method === bookcarsTypes.RentalPaymentMethod.BankTransfer
+          && !(await CashMovement.exists({ rentalPayment: debit._id }))) {
+          continue
+        }
+        manualDebitsTotal += Number(debit.amount || 0)
+      }
+      const manualDebits = round2(manualDebitsTotal)
       const grossAmount = Number.isFinite(pendingRefundAmount)
         ? round2(Math.max(0, pendingRefundAmount + wirePendingAmount))
         : wirePendingAmount > 0 && (record.refundDecision === 'full' || record.refundDecision === 'partial')
@@ -1278,20 +1313,7 @@ export const pendingRefunds = async (req: Request, res: Response) => {
       // pack).
       // R9-33 — the shared postedStatusOr predicate, not a literal
       // Posted: legacy null/missing-status rows count too.
-      const posted = await RentalPayment.find({
-        booking: booking._id,
-        $or: postedStatusOr,
-      }).select('method amount direction').lean()
-      const byMethod = new Map<bookcarsTypes.RentalPaymentMethod, number>()
-      for (const payment of posted) {
-        const method = payment.method as bookcarsTypes.RentalPaymentMethod
-        // R6-33 — a Posted debit subtracts from its method's split.
-        const signed = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -Number(payment.amount || 0) : Number(payment.amount || 0)
-        byMethod.set(method, (byMethod.get(method) || 0) + signed)
-      }
-      const methods = [...byMethod.entries()]
-        .map(([method, total]) => ({ method, amount: round2(total) }))
-        .sort((a, b) => b.amount - a.amount)
+      const methods = await methodsSplit(booking._id)
       // Wire-pending, exactly as executeStaffCancel flags it: a
       // `full`-decision wire reversal with no bank movement.
       // R13-LIFE-02 — a no-show record's wire rent still to send is
@@ -1375,19 +1397,7 @@ export const pendingRefunds = async (req: Request, res: Response) => {
         continue
       }
       const receivable = await getContractReceivable(booking as unknown as Parameters<typeof getContractReceivable>[0])
-      const posted = await RentalPayment.find({
-        booking: booking._id,
-        $or: postedStatusOr,
-      }).select('method amount direction').lean()
-      const byMethod = new Map<bookcarsTypes.RentalPaymentMethod, number>()
-      for (const payment of posted) {
-        const method = payment.method as bookcarsTypes.RentalPaymentMethod
-        const signed = payment.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -Number(payment.amount || 0) : Number(payment.amount || 0)
-        byMethod.set(method, (byMethod.get(method) || 0) + signed)
-      }
-      const methods = [...byMethod.entries()]
-        .map(([method, total]) => ({ method, amount: round2(total) }))
-        .sort((a, b) => b.amount - a.amount)
+      const methods = await methodsSplit(booking._id)
       rows.push({
         booking: booking as unknown as bookcarsTypes.Booking,
         amount,

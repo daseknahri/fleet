@@ -632,13 +632,20 @@ const amendAsAdmin = (bookingId: string, body: object) =>
   request(app).post(`/api/bookings/${bookingId}/amend`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
 
 describe('W2 2.4 â€” deposit settlement posts in complete()', () => {
-  const settleFixture = async (label: string) => {
+  const settleFixture = async (label: string, rentPaid = 500) => {
     const fixture = await makeFixture(label, { status: bookcarsTypes.BookingStatus.Paid })
-    await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 1000, 'stripe', `pi_w2_settle_${label}`)
+    await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, rentPaid, 'stripe', `pi_w2_settle_${label}`)
     await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250, bookcarsTypes.RentalPaymentMethod.Cash)
     await openSession(fixture.supplierToken, bookcarsTypes.CashAccountType.Cash, 0)
     const api = await toReturnReview(fixture)
-    // R13-LIFE-12: the return lands before from, so the early-return re-price leaves an overpayment; completes below carry the disposition.
+    // 22 Dec 2026: the return lands before from, so the early-return
+    // re-price halves the 1000 rental to 500. Paying the full 1000
+    // left a 500 rent overpayment that already covered the 100
+    // charge, so keeping 100 from the deposit double-collected it
+    // and complete() rightly refused (DEPOSIT_SETTLEMENT_KEPT_MISMATCH,
+    // expected kept 0). The default fixture pays the re-priced 500:
+    // no overpayment, the charge is kept from the deposit for real.
+    // The netting case is covered explicitly below with rentPaid 1000.
     const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.ExtraKm, amount: 100, currency: 'MAD', reason: 'Extra kilometres driven' })
     expect(charge.status).toBe(201)
     const decided = await api.decideCharge(charge.body._id, { decision: bookcarsTypes.ApprovalDecision.Approved, note: 'Confirmed at return' })
@@ -651,7 +658,7 @@ describe('W2 2.4 â€” deposit settlement posts in complete()', () => {
 
   it('posts the return reversal and the kept Charge credit, stamps settledAt and the settlement payment ids', async () => {
     const { fixture, api, chargeId } = await settleFixture('settle-ok')
-    const res = await api.complete({ depositSettlement: { heldAmount: 250, keptAmount: 100, returnedAmount: 150, method: 'cash', note: 'W2 settlement' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
+    const res = await api.complete({ depositSettlement: { heldAmount: 250, keptAmount: 100, returnedAmount: 150, method: 'cash', note: 'W2 settlement' } })
     expect(res.status).toBe(200)
     expect(res.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
     const payments = await RentalPayment.find({ booking: fixture.booking._id }).lean()
@@ -668,6 +675,27 @@ describe('W2 2.4 â€” deposit settlement posts in complete()', () => {
     expect(booking?.depositSettlement?.returnedPaymentIds?.length).toBe(1)
     expect(booking?.depositSettlement?.keptPaymentIds?.length).toBe(1)
     expect(booking?.depositSettlement?.keptPaymentIds?.[0]?.toString()).toBe(kept?._id.toString())
+  })
+
+  it('rent overpayment covers the charge: kept 0, deposit returned in full, no Charge credit', async () => {
+    // Rent paid 1000, early-return re-price 500, charge 100: the 500
+    // overpayment already covers the charge, so nothing is kept from
+    // the deposit (keeping 100 would double-collect). The remaining
+    // 400 overpayment is dispositioned keep.
+    const { fixture, api, chargeId } = await settleFixture('settle-netting', 1000)
+    const refused = await api.complete({ depositSettlement: { heldAmount: 250, keptAmount: 100, returnedAmount: 150, method: 'cash' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
+    expect(refused.status).toBe(409)
+    expect(String(refused.text)).toContain('DEPOSIT_SETTLEMENT_KEPT_MISMATCH')
+    const res = await api.complete({ depositSettlement: { heldAmount: 250, keptAmount: 0, returnedAmount: 250, method: 'cash' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
+    expect(res.status).toBe(200)
+    expect(res.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
+    const payments = await RentalPayment.find({ booking: fixture.booking._id }).lean()
+    expect(payments.find((payment) => payment.purpose === bookcarsTypes.RentalPaymentPurpose.Charge)).toBeUndefined()
+    const charge = await ContractCharge.findById(chargeId).lean()
+    expect(charge?.settledAt).toBeTruthy()
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.depositSettlement?.keptPaymentIds?.length).toBe(0)
+    expect(booking?.depositSettlement?.returnedPaymentIds?.length).toBe(1)
   })
 
   it('refuses a settlement whose held amount does not match the posted deposits', async () => {

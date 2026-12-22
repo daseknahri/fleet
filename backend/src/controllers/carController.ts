@@ -33,6 +33,7 @@ import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '..
 import { isTestName } from '../utils/seedGuard'
 import { isSupplierFullyHidden, maskSupplierIdentity } from '../utils/publicSupplier'
 import MaintenanceExpense from '../models/MaintenanceExpense'
+import { getFinancingPaidByCar } from '../utils/financingPaid'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import Reminder from '../models/Reminder'
@@ -2539,6 +2540,13 @@ export const getCar = async (req: Request, res: Response) => {
       // prices it (the server remains authoritative).
       const returnSettings = await AgencyReturnSettings.findOne({ supplier: car.supplier._id }).select('oneWayFee').lean()
       ;(car as unknown as Record<string, unknown>).oneWayFee = Number(returnSettings?.oneWayFee || 0)
+      // 22 Dec arrears: recorded Loan payment total for the car-form
+      // schedule summary. Agency/admin only - getCar is public and
+      // the agency's loan payments are not public data.
+      if ((isAgencyCaller || isAdminCaller) && car.financing && car.financing.type !== bookcarsTypes.CarFinancingType.Cash) {
+        const paidByCar = await getFinancingPaidByCar([car._id])
+        ;(car as unknown as Record<string, unknown>).financingPaidAmount = paidByCar.get(car._id.toString()) || 0
+      }
 
       res.json(car)
       return
@@ -2874,10 +2882,21 @@ export const getCars = async (req: Request, res: Response) => {
       settingsRows.map((settings): [string, number] => [settings.supplier.toString(), Number(settings.oneWayFee || 0)]),
     )
 
+    // 22 Dec arrears: recorded Loan payment totals for financed cars
+    // on this page, one aggregate for the page (dashboard credit
+    // queue derives arrears from it). Missing car = 0 recorded.
+    const financedCarIds = data[0].resultData
+      .filter((car) => car.financing && car.financing.type !== bookcarsTypes.CarFinancingType.Cash)
+      .map((car) => car._id)
+    const financingPaidByCar = await getFinancingPaidByCar(financedCarIds)
+
     for (const car of data[0].resultData) {
       const { _id, fullName, avatar } = car.supplier
       car.supplier = { _id, fullName, avatar }
       car.oneWayFee = oneWayFeeBySupplier.get(car.supplier._id?.toString()) || 0
+      if (car.financing && car.financing.type !== bookcarsTypes.CarFinancingType.Cash) {
+        car.financingPaidAmount = financingPaidByCar.get(car._id.toString()) || 0
+      }
       // GA-PAR-22: lists carry the trash scalars but never the history (§3).
       delete (car as Record<string, unknown>).trashHistory
       // Fleet statuses (scorecard #15): derived display status of the

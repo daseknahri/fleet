@@ -201,11 +201,13 @@ const CreateCar = () => {
   const financingDurationWatch = useWatch({ control, name: 'financingDurationMonths' })
   const showLoanFields = !!financingType && financingType !== bookcarsTypes.CarFinancingType.Cash
   const loanSchedule = bookcarsHelper.financingSchedule({
+    type: (financingType || undefined) as bookcarsTypes.CarFinancingType | undefined,
     purchasePrice: financingPurchasePriceWatch ? Number(financingPurchasePriceWatch) : undefined,
     downPayment: financingDownPaymentWatch ? Number(financingDownPaymentWatch) : undefined,
     instalmentAmount: financingInstalmentWatch ? Number(financingInstalmentWatch) : undefined,
     durationMonths: financingDurationWatch ? Number(financingDurationWatch) : undefined,
     firstDueDate: financingFirstDueDate || undefined,
+    autoDebit: financingAutoDebit || undefined,
   })
 
 
@@ -965,10 +967,10 @@ const CreateCar = () => {
             </FormControl>
 
             {showLoanFields && loanSchedule.paymentsLeft !== undefined && (
-              <Alert severity={loanSchedule.finished ? 'success' : 'info'} sx={{ mt: 1 }}>
+              <Alert severity={loanSchedule.finished ? 'success' : (loanSchedule.overdueAmount || 0) > 0 ? 'warning' : 'info'} sx={{ mt: 1 }}>
                 {loanSchedule.finished
                   ? strings.FINANCING_FINISHED
-                  : `${loanSchedule.paymentsLeft} ${strings.FINANCING_PAYMENTS_LEFT} · ${strings.REMAINING_AMOUNT}: ${loanSchedule.remainingAmount} ${commonStrings.CURRENCY} · ${strings.NEXT_DUE_DATE}: ${loanSchedule.nextDueDate?.toISOString().slice(0, 10)}`}
+                  : `${loanSchedule.paymentsLeft} ${strings.FINANCING_PAYMENTS_LEFT} · ${strings.REMAINING_AMOUNT}: ${loanSchedule.remainingAmount} ${commonStrings.CURRENCY} · ${strings.NEXT_DUE_DATE}: ${loanSchedule.nextDueDate?.toISOString().slice(0, 10)}${(loanSchedule.overdueAmount || 0) > 0 ? ` · ${strings.FINANCING_OVERDUE}: ${loanSchedule.overdueAmount} ${commonStrings.CURRENCY} (${loanSchedule.overdueDays} ${strings.FINANCING_OVERDUE_DAYS})` : ''}`}
               </Alert>
             )}
             </>)}
