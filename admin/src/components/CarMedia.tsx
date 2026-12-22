@@ -30,6 +30,10 @@ interface CarMediaProps {
   car: bookcarsTypes.Car
   className?: string
   onChange?: (car: bookcarsTypes.Car) => void
+  /** 22 Dec 2026 documents merge: 'gallery' = photos only (top of
+   * UpdateCar), 'documents' = filed papers only (inside the one
+   * Documents section, under the expiry dates), 'all' = both. */
+  section?: 'all' | 'gallery' | 'documents'
 }
 
 /** F5b (W2-14): localised labels — raw enum values are never rendered. */
@@ -56,7 +60,7 @@ const CAR_GALLERY_MAX_IMAGES = 8
  * privately stored (insurance, technical inspection, vignette, other)
  * and downloaded through the authenticated document route.
  */
-const CarMedia = ({ car, className, onChange }: CarMediaProps) => {
+const CarMedia = ({ car, className, onChange, section = 'all' }: CarMediaProps) => {
   const [images, setImages] = useState<string[]>(car.images || [])
   const [documents, setDocuments] = useState<bookcarsTypes.CarDocument[]>(car.documents || [])
   const [kind, setKind] = useState<string>(bookcarsTypes.CarDocumentKind.Insurance)
@@ -167,6 +171,7 @@ const CarMedia = ({ car, className, onChange }: CarMediaProps) => {
 
   return (
     <div className={`car-media ${className || ''}`}>
+      {section !== 'documents' && (<>
       <Typography variant="subtitle2" className="car-media-title">{strings.GALLERY_HEADING}</Typography>
       {images.length === 0 && (
         <Typography variant="body2" className="car-media-empty">—</Typography>
@@ -188,6 +193,8 @@ const CarMedia = ({ car, className, onChange }: CarMediaProps) => {
         <span className="car-media-upload-label">{galleryFull ? strings.CAR_GALLERY_MAX : commonStrings.UPLOAD_DOCUMENT}</span>
       </div>
       <input id={galleryInputId} type="file" accept="image/*" hidden onChange={handleGalleryChange} />
+      </>)}
+      {section !== 'gallery' && (<>
 
       <Typography variant="subtitle2" className="car-media-title">{strings.CAR_DOCUMENTS_HEADING}<HelpIcon text={helpStrings.CAR_C30} /></Typography>
       {documents.length === 0 && (
@@ -247,6 +254,7 @@ const CarMedia = ({ car, className, onChange }: CarMediaProps) => {
         <span className="car-media-upload-label">{commonStrings.UPLOAD_DOCUMENT}</span>
       </div>
       <input id={documentInputId} type="file" hidden onChange={handleDocumentChange} />
+      </>)}
     </div>
   )
 }

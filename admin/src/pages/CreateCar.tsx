@@ -999,6 +999,7 @@ const CreateCar = () => {
               <span>{strings.DOCUMENTS_HEADING}</span>
             </div>
             <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.DOCUMENTS_HELP}</p>
+            <p style={{ fontSize: 13, margin: '4px 0 0' }}>{strings.DOCUMENTS_AFTER_SAVE}</p>
 
             <FormControl fullWidth margin="dense">
               <DatePicker

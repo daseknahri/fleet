@@ -635,9 +635,10 @@ const UpdateCar = () => {
               <span>{helpStrings.CAR_C1}</span>
               </div>
 
-              {/* F5b (W2-14): gallery + car documents — managed here (the
-                  car must exist first, so CreateCar has no gallery). */}
-              {car && <CarMedia car={car} />}
+              {/* Gallery only here. Filed documents live in the one
+                  Documents section below, under the expiry dates
+                  (22 Dec 2026 merge — no duplicate sections). */}
+              {car && <CarMedia car={car} section="gallery" />}
 
               <FormControl fullWidth margin="dense">
                 <InputLabel className="required">{strings.NAME}</InputLabel>
@@ -1208,6 +1209,11 @@ const UpdateCar = () => {
                 language={(user && user.language) || env.DEFAULT_LANGUAGE}
               />
             </FormControl>
+
+            {/* Filed papers in the same section: upload/list here,
+                dates above — one place for insurance/inspection/
+                vignette (upload syncs the date, date syncs file). */}
+            {car && <CarMedia car={car} section="documents" />}
 
             {/* F5b (W2-19): insurance policy data — provider + policy
                 number live next to the insurance expiry date above. */}
