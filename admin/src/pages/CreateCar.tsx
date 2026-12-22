@@ -28,6 +28,7 @@ import { strings as csStrings } from '@/lang/cars'
 import { strings } from '@/lang/create-car'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
+import { FinancingGuide, DepositFranchiseGuide } from '@/components/CarMoneyGuide'
 import * as CarService from '@/services/CarService'
 import * as helper from '@/utils/helper'
 import Error from '@/components/Error'
@@ -319,22 +320,31 @@ const CreateCar = () => {
         tankCapacityLitres: data.tankCapacityLitres ? Number(data.tankCapacityLitres) : undefined,
         // GA-PAR-08: financing block — sent only when at least one field
         // is set; empty fields are omitted, never sent as empty strings.
-        financing: (data.financingType || data.financingPurchasePrice || data.financingLender || data.financingInstalmentAmount
-          || data.financingDownPayment || data.financingDurationMonths || data.financingFirstDueDate || data.financingNextDueDate
-          || data.financingRemainingAmount || data.financingAutoDebit)
-          ? {
-            type: data.financingType || undefined,
-            purchasePrice: data.financingPurchasePrice ? Number(data.financingPurchasePrice) : undefined,
-            lender: data.financingLender || undefined,
-            instalmentAmount: data.financingInstalmentAmount ? Number(data.financingInstalmentAmount) : undefined,
-            downPayment: data.financingDownPayment ? Number(data.financingDownPayment) : undefined,
-            durationMonths: data.financingDurationMonths ? Number(data.financingDurationMonths) : undefined,
-            firstDueDate: data.financingFirstDueDate || undefined,
-            nextDueDate: data.financingNextDueDate || undefined,
-            remainingAmount: data.financingRemainingAmount ? Number(data.financingRemainingAmount) : undefined,
-            autoDebit: data.financingAutoDebit || undefined,
-          }
-          : undefined,
+        // 22 Dec guide: Cash / no type = no loan tracking, so stale
+        // loan fields (filled, then type switched) are never sent -
+        // a type-less block with instalments would otherwise count
+        // as financed on the dashboard and in reminders.
+        financing: (() => {
+          const isLoan = !!data.financingType && data.financingType !== bookcarsTypes.CarFinancingType.Cash
+          const hasInput = !!(data.financingType || data.financingPurchasePrice
+            || (isLoan && (data.financingLender || data.financingInstalmentAmount || data.financingDownPayment
+              || data.financingDurationMonths || data.financingFirstDueDate || data.financingNextDueDate
+              || data.financingRemainingAmount || data.financingAutoDebit)))
+          return hasInput
+            ? {
+              type: data.financingType || undefined,
+              purchasePrice: data.financingPurchasePrice ? Number(data.financingPurchasePrice) : undefined,
+              lender: isLoan ? data.financingLender || undefined : undefined,
+              instalmentAmount: isLoan && data.financingInstalmentAmount ? Number(data.financingInstalmentAmount) : undefined,
+              downPayment: isLoan && data.financingDownPayment ? Number(data.financingDownPayment) : undefined,
+              durationMonths: isLoan && data.financingDurationMonths ? Number(data.financingDurationMonths) : undefined,
+              firstDueDate: isLoan ? data.financingFirstDueDate || undefined : undefined,
+              nextDueDate: isLoan ? data.financingNextDueDate || undefined : undefined,
+              remainingAmount: isLoan && data.financingRemainingAmount ? Number(data.financingRemainingAmount) : undefined,
+              autoDebit: isLoan ? data.financingAutoDebit || undefined : undefined,
+            }
+            : undefined
+        })(),
         insuranceExpiryDate: data.insuranceExpiryDate || undefined,
         technicalInspectionExpiryDate: data.technicalInspectionExpiryDate || undefined,
         vignetteExpiryDate: data.vignetteExpiryDate || undefined,
@@ -844,6 +854,10 @@ const CreateCar = () => {
               <span>{strings.FINANCING_HEADING}</span><HelpIcon text={helpStrings.CAR_C14} />
             </div>
             <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.FINANCING_HELP}</p>
+            <FinancingGuide
+              type={financingType || undefined}
+              incomplete={showLoanFields && !(Number(financingInstalmentWatch) > 0 && Number(financingDurationWatch) >= 1 && !!financingFirstDueDate)}
+            />
 
             <FormControl fullWidth margin="dense">
               <InputLabel>{strings.FINANCING_TYPE}</InputLabel>
@@ -1097,6 +1111,7 @@ const CreateCar = () => {
             {depositBelowFranchise && (
               <Alert severity="warning" sx={{ mt: 1 }}>{strings.DEPOSIT_BELOW_FRANCHISE_WARNING}</Alert>
             )}
+            <DepositFranchiseGuide />
 
 
             {/* Scorecard #17: garage block — informational only; it never

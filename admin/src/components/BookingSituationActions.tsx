@@ -391,6 +391,10 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
       <div style={sectionSx}>
         <h4 style={{ margin: '0 0 4px' }}>{strings.DAMAGE_TITLE}</h4>
         <p style={{ margin: 0, fontSize: 13 }}>{strings.DAMAGE_HELP}</p>
+        <details style={{ margin: '6px 0 0', fontSize: 13 }} data-testid="damage-deposit-guide">
+          <summary style={{ cursor: 'pointer', fontWeight: 600 }}>{strings.DAMAGE_GUIDE_TITLE}</summary>
+          <p style={{ margin: '6px 0 0', lineHeight: 1.5 }}>{strings.DAMAGE_DEPOSIT_GUIDE}</p>
+        </details>
         <p style={{ margin: '6px 0 0' }}>{`${strings.INSURANCE_TYPE} : ${insuranceTypeLabel}`}</p>
         {insurance?.franchiseAmount !== undefined && (
           <p style={{ margin: '2px 0 0' }}>{`${strings.INSURANCE_FRANCHISE} : ${money(Number(insurance.franchiseAmount))}`}</p>
