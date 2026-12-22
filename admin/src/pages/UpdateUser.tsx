@@ -71,6 +71,7 @@ const UpdateUser = () => {
       email: '',
       birthDate: undefined,
       phone: '',
+      whatsappNumber: '',
       location: '',
       bio: '',
       payLater: false,
@@ -95,6 +96,7 @@ const UpdateUser = () => {
   const type = useWatch({ control, name: 'type' })
   const fullName = useWatch({ control, name: 'fullName' })
   const email = useWatch({ control, name: 'email' })
+  const phone = useWatch({ control, name: 'phone' })
   const birthDate = useWatch({ control, name: 'birthDate' })
   const blacklisted = useWatch({ control, name: 'blacklisted' })
   const cinExpiry = useWatch({ control, name: 'cinExpiry' })
@@ -185,6 +187,7 @@ const UpdateUser = () => {
               setValue('email', _user.email || '')
               setValue('fullName', _user.fullName || '')
               setValue('phone', _user.phone || '')
+              setValue('whatsappNumber', _user.whatsappNumber || '')
               setValue('location', _user.location || '')
               setValue('bio', _user.bio || '')
               setValue('birthDate', _user.birthDate ? new Date(_user.birthDate) : undefined)
@@ -266,7 +269,15 @@ const UpdateUser = () => {
       const language = UserService.getLanguage()
       const payload: bookcarsTypes.UpdateUserPayload = {
         _id: user._id as string,
+        // Adding a real email to a phone-only client is the one email
+        // edit this form makes; an existing email stays read-only here.
+        email: type === bookcarsTypes.RecordType.User && !user.email && data.email?.trim()
+          ? data.email.trim()
+          : undefined,
         phone: data.phone || '',
+        whatsappNumber: type === bookcarsTypes.RecordType.User
+          ? (data.whatsappNumber?.trim() || data.phone || '')
+          : undefined,
         location: data.location || '',
         bio: data.bio || '',
         fullName: data.fullName,
@@ -405,12 +416,19 @@ const UpdateUser = () => {
               </FormControl>
 
               <FormControl fullWidth margin="dense">
-                <InputLabel className="required">{commonStrings.EMAIL}<HelpIcon text={helpStrings.USER_U3} /></InputLabel>
+                <InputLabel className={driver && !user.email ? '' : 'required'}>{commonStrings.EMAIL}<HelpIcon text={helpStrings.USER_U3} /></InputLabel>
                 <Input
                   {...register('email')}
                   type="text"
-                  disabled
+                  autoComplete="off"
+                  disabled={!(driver && !user.email)}
+                  error={!!errors.email}
                 />
+                {driver && !user.email && (
+                  <FormHelperText error={!!errors.email}>
+                    {errors.email?.message || commonStrings.EMAIL_OPTIONAL_CLIENT}
+                  </FormHelperText>
+                )}
               </FormControl>
 
               <FormControl fullWidth margin="dense">
@@ -719,7 +737,7 @@ const UpdateUser = () => {
 
               <p className="form-help">{helpStrings.USER_U4}</p>
                   <FormControl fullWidth margin="dense">
-                <InputLabel>{commonStrings.PHONE}</InputLabel>
+                <InputLabel className={driver && !email?.trim() ? 'required' : ''}>{commonStrings.PHONE}</InputLabel>
                 <Input
                   {...register('phone', {
                     onBlur: () => trigger('phone'),
@@ -734,9 +752,32 @@ const UpdateUser = () => {
                   }}
                 />
                 <FormHelperText error={!!errors.phone}>
-                  {errors.phone?.message || ''}
+                  {errors.phone?.message || (driver && !email?.trim() ? commonStrings.PHONE_REQUIRED_NO_EMAIL : '')}
                 </FormHelperText>
               </FormControl>
+
+              {driver && (
+                <FormControl fullWidth margin="dense">
+                  <InputLabel>{commonStrings.WHATSAPP_CLIENT}</InputLabel>
+                  <Input
+                    {...register('whatsappNumber', {
+                      onBlur: () => trigger('whatsappNumber'),
+                    })}
+                    type="text"
+                    autoComplete="off"
+                    placeholder={phone || ''}
+                    error={!!errors.whatsappNumber}
+                    onChange={() => {
+                      if (errors.whatsappNumber) {
+                        clearErrors('whatsappNumber')
+                      }
+                    }}
+                  />
+                  <FormHelperText error={!!errors.whatsappNumber}>
+                    {errors.whatsappNumber?.message || commonStrings.WHATSAPP_CLIENT_HINT}
+                  </FormHelperText>
+                </FormControl>
+              )}
 
               <p className="form-help">{helpStrings.USER_U13}</p>
                   <FormControl fullWidth margin="dense">
@@ -757,7 +798,7 @@ const UpdateUser = () => {
                 />
               </FormControl>
 
-              {activate && (
+              {activate && !!user.email && (
                 <FormControl fullWidth margin="dense" className="resend-activation-link">
                   <p className="form-help">{helpStrings.USER_U18}</p>
                     <Button
@@ -770,9 +811,11 @@ const UpdateUser = () => {
               )}
 
               <div className="buttons">
-                <Button variant="contained" className="btn-primary btn-margin btn-margin-bottom" size="small" onClick={() => navigate(`/change-password?u=${user._id}`)}>
-                  {commonStrings.RESET_PASSWORD}
-                </Button>
+                {!(driver && !user.email) && (
+                  <Button variant="contained" className="btn-primary btn-margin btn-margin-bottom" size="small" onClick={() => navigate(`/change-password?u=${user._id}`)}>
+                    {commonStrings.RESET_PASSWORD}
+                  </Button>
+                )}
 
                 <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={isSubmitting}>
                   {commonStrings.SAVE}

@@ -44,6 +44,7 @@ import { supportsTransactions } from '../utils/ledger'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
 import { issueAccountToken, peekAccountToken, consumeAccountToken, revokeAccountTokens, hashAccountToken } from '../utils/accountToken'
 import { contactMailGate } from '../utils/commercial'
+import { normalizeWhatsAppNumber } from '../utils/whatsappNumber'
 
 /**
  * Get status message as HTML.
@@ -118,9 +119,16 @@ const sendDuplicateEmail = async (
 // Validate up front and answer 400 naming the field. Empty phone
 // stays allowed (the model allows it); absent optional fields stay
 // absent. Returns the invalid field name, or null.
-export const invalidUserProfileField = (body: Record<string, unknown>): string | null => {
+export const invalidUserProfileField = (
+  body: Record<string, unknown>,
+  // Phone-only walk-in client (ruling 21 Dec 2026): the admin create
+  // path passes emailOptional for client records only. Self-signup
+  // never does - a login account always needs a real email.
+  options: { emailOptional?: boolean } = {},
+): string | null => {
   const email = typeof body.email === 'string' ? helper.trim(body.email, ' ').toLowerCase() : body.email
-  if (!helper.isValidEmail(email)) {
+  const emailAbsent = email === undefined || email === null || email === ''
+  if (emailAbsent ? !options.emailOptional : !helper.isValidEmail(email)) {
     return 'email'
   }
   if (typeof body.fullName !== 'string' || body.fullName.trim().length === 0 || body.fullName.trim().length > 200) {
@@ -129,6 +137,10 @@ export const invalidUserProfileField = (body: Record<string, unknown>): string |
   if (body.phone !== undefined && body.phone !== null && body.phone !== ''
     && (typeof body.phone !== 'string' || body.phone.trim().length > 32 || !helper.isValidPhone(body.phone.trim()))) {
     return 'phone'
+  }
+  if (body.whatsappNumber !== undefined && body.whatsappNumber !== null && body.whatsappNumber !== ''
+    && (typeof body.whatsappNumber !== 'string' || !normalizeWhatsAppNumber(body.whatsappNumber).ok)) {
+    return 'whatsappNumber'
   }
   if (body.language !== undefined && body.language !== null
     && (typeof body.language !== 'string' || !/^[a-z]{2}$/i.test(body.language.trim()))) {
@@ -139,6 +151,28 @@ export const invalidUserProfileField = (body: Record<string, unknown>): string |
     return 'birthDate'
   }
   return null
+}
+
+/**
+ * Client WhatsApp (ruling 21 Dec 2026): the stored value is the
+ * normalised WhatsApp number, defaulting to the client's phone when
+ * no separate WhatsApp was given. A phone that does not normalise
+ * (non-Moroccan local shape) is kept as typed rather than dropped -
+ * it is still the number staff call. Returns '' only when neither a
+ * WhatsApp nor a phone exists.
+ */
+export const resolveClientWhatsApp = (whatsappNumber: unknown, phone: unknown): string => {
+  const explicit = typeof whatsappNumber === 'string' ? whatsappNumber.trim() : ''
+  if (explicit) {
+    const normalized = normalizeWhatsAppNumber(explicit)
+    return normalized.ok ? normalized.value : explicit
+  }
+  const phoneValue = typeof phone === 'string' ? phone.trim() : ''
+  if (!phoneValue) {
+    return ''
+  }
+  const normalized = normalizeWhatsAppNumber(phoneValue)
+  return normalized.ok && normalized.value ? normalized.value : phoneValue
 }
 
 const pickUserFields = (body: Record<string, unknown>, fields: string[]): Record<string, unknown> => {
@@ -509,9 +543,30 @@ export const create = async (req: Request, res: Response) => {
     // end of security check
 
     // R26 — malformed profile input is a 400, never a model 500.
-    const invalidProfile = invalidUserProfileField(body as unknown as Record<string, unknown>)
+    // Phone-only walk-in client: email is optional for client records
+    // when a phone is present; supplier/admin accounts (login
+    // accounts) always require a real email, and no email is ever
+    // invented for a client who has none.
+    const isClientRecord = targetType === bookcarsTypes.UserType.User
+    const hasEmail = typeof body.email === 'string' && helper.trim(body.email, ' ').length > 0
+    const hasPhone = typeof body.phone === 'string' && body.phone.trim().length > 0
+    const invalidProfile = invalidUserProfileField(
+      body as unknown as Record<string, unknown>,
+      { emailOptional: isClientRecord && hasPhone },
+    )
     if (invalidProfile) {
       res.status(400).send(`Invalid ${invalidProfile}`)
+      return
+    }
+    if (isClientRecord && !hasEmail && !hasPhone) {
+      res.status(400).send('Phone is required when the client has no email (phone)')
+      return
+    }
+    // A password without an email would create a login nobody can use
+    // (sign-in is by email) - refuse it instead of storing a dead
+    // credential on a phone-only client record.
+    if (!hasEmail && body.password) {
+      res.status(400).send('Email is required to set a password (email)')
       return
     }
 
@@ -521,11 +576,11 @@ export const create = async (req: Request, res: Response) => {
     // field — and the existing client when in scope — instead of
     // surfacing only as an E11000 at save time. The catch below keeps
     // the same shape for the race window.
-    const normalizedEmail = typeof body.email === 'string'
+    const normalizedEmail = hasEmail && typeof body.email === 'string'
       ? helper.trim(body.email, ' ').toLowerCase()
-      : body.email
-    if (await User.exists({ email: normalizedEmail, deletedAt: null })) {
-      await sendDuplicateEmail(req, res, sessionUser, normalizedEmail as string)
+      : undefined
+    if (normalizedEmail && await User.exists({ email: normalizedEmail, deletedAt: null })) {
+      await sendDuplicateEmail(req, res, sessionUser, normalizedEmail)
       return
     }
 
@@ -640,7 +695,13 @@ export const create = async (req: Request, res: Response) => {
         : []
     const user = new User({
       ...pickUserFields(body as unknown as Record<string, unknown>, [...commonFields, ...targetFields]),
-      email: typeof body.email === 'string' ? helper.trim(body.email, ' ').toLowerCase() : body.email,
+      // Absent email stays absent on a phone-only client (never ''
+      // or an invented address) so the partial unique index and
+      // every mail path see "no email", not a fake one.
+      ...(normalizedEmail ? { email: normalizedEmail } : {}),
+      ...(isClientRecord
+        ? { whatsappNumber: resolveClientWhatsApp(body.whatsappNumber, body.phone) }
+        : {}),
       ...(passwordHash ? { password: passwordHash } : {}),
       ...(targetType === bookcarsTypes.UserType.User && body.supplier ? { supplier: body.supplier } : {}),
       type: targetType,
@@ -863,7 +924,10 @@ export const create = async (req: Request, res: Response) => {
       }
     }
 
-    if (body.password) {
+    if (body.password || !user.email) {
+      // Phone-only client: no activation token and no mail - there is
+      // no login account to activate. The record is bookable as-is;
+      // adding a real email later (update) enables activation then.
       res.sendStatus(200)
       return
     }
@@ -1086,7 +1150,7 @@ export const resend = async (req: Request, res: Response) => {
         const activationOrResetLink = `${helper.joinURL(
           user.type === bookcarsTypes.UserType.User ? env.FRONTEND_HOST : env.ADMIN_HOST,
           reset ? 'reset-password' : 'activate',
-        )}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(rawToken)}`
+        )}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email || '')}&t=${encodeURIComponent(rawToken)}`
 
         const mailOptions: SendMailOptions = {
           from: env.SMTP_FROM,
@@ -1967,7 +2031,61 @@ export const update = async (req: Request, res: Response) => {
     if (fullName) {
       user.fullName = fullName
     }
-    user.phone = phone
+    // Phone-only client (ruling 21 Dec 2026): the merged record must
+    // always keep a reachable contact. Clearing the phone of a client
+    // with no email (and no email being added in this same update) is
+    // a 400, never a contactless record. An omitted phone keeps the
+    // stored one instead of wiping it.
+    const payloadEmail = typeof body.email === 'string' ? helper.trim(body.email, ' ').toLowerCase() : ''
+    const mergedPhone = phone !== undefined ? phone : user.phone
+    if (user.type === bookcarsTypes.UserType.User && !user.email && !payloadEmail
+      && !(typeof mergedPhone === 'string' && mergedPhone.trim())) {
+      res.status(400).send('Phone is required when the client has no email (phone)')
+      return
+    }
+    if (phone !== undefined && mergedPhone && (typeof mergedPhone !== 'string' || mergedPhone.trim().length > 32
+      || !helper.isValidPhone(mergedPhone.trim()))) {
+      res.status(400).send('Invalid phone')
+      return
+    }
+    // Adding a real email to a phone-only client: admin or the owning
+    // agency only (never self-service - the record has no login yet),
+    // format-checked, duplicate-checked with the same structured 409
+    // as create. The account stays unverified/password-less until the
+    // activation link is resent to the new address. An email change
+    // on a record that already has one is NOT done here (existing
+    // confirm-email flow owns that) and the payload value is ignored.
+    if (user.type === bookcarsTypes.UserType.User && !user.email && payloadEmail) {
+      if (sessionUser.type !== bookcarsTypes.UserType.Admin && !isAuthorizedSupplierUser) {
+        res.status(403).send('Forbidden: You cannot add an email to this client')
+        return
+      }
+      if (!helper.isValidEmail(payloadEmail)) {
+        res.status(400).send('Invalid email')
+        return
+      }
+      if (await User.exists({ email: payloadEmail, deletedAt: null, _id: { $ne: user._id } })) {
+        await sendDuplicateEmail(req, res, sessionUser, payloadEmail)
+        return
+      }
+      user.email = payloadEmail
+    }
+    // Client WhatsApp: explicit value wins (normalised, invalid is a
+    // 400); an explicit empty value or a missing stored value defaults
+    // to the phone. Supplier WhatsApp keeps its own endpoint.
+    if (user.type === bookcarsTypes.UserType.User) {
+      if (body.whatsappNumber !== undefined) {
+        if (typeof body.whatsappNumber !== 'string'
+          || (body.whatsappNumber.trim() && !normalizeWhatsAppNumber(body.whatsappNumber).ok)) {
+          res.status(400).send('Invalid whatsappNumber')
+          return
+        }
+        user.whatsappNumber = resolveClientWhatsApp(body.whatsappNumber, mergedPhone)
+      } else if (!user.whatsappNumber && mergedPhone) {
+        user.whatsappNumber = resolveClientWhatsApp(undefined, mergedPhone)
+      }
+    }
+    user.phone = mergedPhone
     user.location = location
     user.bio = bio
     user.birthDate = birthDate ? new Date(birthDate) : undefined
@@ -2129,6 +2247,16 @@ export const update = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[user.update] ${i18n.t('ERROR')}`, { body: req.body, err })
+    // Add-email race: same structured 409 as create, not a 500.
+    if (isDuplicateEmailError(err) && typeof req.body?.email === 'string' && req.body.email.trim()) {
+      await sendDuplicateEmail(
+        req,
+        res,
+        req.user ? { _id: req.user._id, type: req.user.type } : undefined,
+        helper.trim(req.body.email, ' ').toLowerCase(),
+      )
+      return
+    }
     res.status(500).send(i18n.t('ERROR'))
   }
 }
@@ -2300,6 +2428,7 @@ export const getUser = async (req: Request, res: Response) => {
       supplier: 1,
       email: 1,
       phone: 1,
+      whatsappNumber: 1,
       fullName: 1,
       verified: 1,
       language: 1,
@@ -2961,6 +3090,8 @@ export const getUsers = async (req: Request, res: Response) => {
             // F5b (W2-04): keyword search also matches phone and the
             // identity numbers.
             { phone: { $regex: keyword, $options: options } },
+            // Phone-only clients are found by their WhatsApp too.
+            { whatsappNumber: { $regex: keyword, $options: options } },
             { cinNumber: { $regex: keyword, $options: options } },
             { passportNumber: { $regex: keyword, $options: options } },
             { licenseNumber: { $regex: keyword, $options: options } },
@@ -3107,6 +3238,7 @@ export const getUsers = async (req: Request, res: Response) => {
             supplier: 1,
             email: 1,
             phone: 1,
+            whatsappNumber: 1,
             fullName: 1,
             verified: 1,
             language: 1,
@@ -4383,6 +4515,7 @@ export const getTrashedUsers = async (req: Request, res: Response) => {
             supplier: 1,
             email: 1,
             phone: 1,
+            whatsappNumber: 1,
             fullName: 1,
             verified: 1,
             language: 1,

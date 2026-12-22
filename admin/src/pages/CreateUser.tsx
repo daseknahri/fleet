@@ -75,6 +75,7 @@ const CreateUser = () => {
       fullName: '',
       email: '',
       phone: '',
+      whatsappNumber: '',
       location: '',
       bio: '',
       payLater: false,
@@ -106,6 +107,8 @@ const CreateUser = () => {
   const consentScope = useWatch({ control, name: 'consentScope' })
   const payLater = useWatch({ control, name: 'payLater' })
   const licenseRequired = useWatch({ control, name: 'licenseRequired' })
+  const phone = useWatch({ control, name: 'phone' })
+  const email = useWatch({ control, name: 'email' })
   const notifyAdminOnNewCar = useWatch({ control, name: 'notifyAdminOnNewCar' })
 
   const onBeforeUpload = () => {
@@ -186,8 +189,13 @@ const CreateUser = () => {
       const supplier = admin ? undefined : user._id
 
       const payload: bookcarsTypes.CreateUserPayload = {
-        email: data.email,
+        // Phone-only walk-in client: no email is sent (never invented).
+        email: data.email?.trim() || undefined,
         phone: data.phone || '',
+        // WhatsApp defaults to the phone; a separate number wins.
+        whatsappNumber: type === bookcarsTypes.UserType.User
+          ? (data.whatsappNumber?.trim() || data.phone || undefined)
+          : undefined,
         location: data.location || '',
         bio: data.bio || '',
         fullName: data.fullName,
@@ -346,7 +354,7 @@ const CreateUser = () => {
               </FormControl>
 
               <FormControl fullWidth margin="dense">
-                <InputLabel className="required">{commonStrings.EMAIL}</InputLabel>
+                <InputLabel className={driver ? '' : 'required'}>{commonStrings.EMAIL}</InputLabel>
                 <Input
                   // {...register('email')}
                   inputRef={emailInputRef}
@@ -362,11 +370,11 @@ const CreateUser = () => {
                   }}
                   type="text"
                   autoComplete="off"
-                  required
+                  required={!driver}
                   error={!!errors.email}
                 />
                 <FormHelperText error={!!errors.email}>
-                  {errors.email?.message || helpStrings.USER_U3}
+                  {errors.email?.message || (driver ? commonStrings.EMAIL_OPTIONAL_CLIENT : helpStrings.USER_U3)}
                 </FormHelperText>
               </FormControl>
 
@@ -554,7 +562,7 @@ const CreateUser = () => {
 
               <p className="form-help">{helpStrings.USER_U4}</p>
                   <FormControl fullWidth margin="dense">
-                <InputLabel>{commonStrings.PHONE}</InputLabel>
+                <InputLabel className={driver && !email?.trim() ? 'required' : ''}>{commonStrings.PHONE}</InputLabel>
                 <Input
                   {...register('phone', {
                     onBlur: () => trigger('phone'),
@@ -569,9 +577,32 @@ const CreateUser = () => {
                   }}
                 />
                 <FormHelperText error={!!errors.phone}>
-                  {errors.phone?.message || ''}
+                  {errors.phone?.message || (driver && !email?.trim() ? commonStrings.PHONE_REQUIRED_NO_EMAIL : '')}
                 </FormHelperText>
               </FormControl>
+
+              {driver && (
+                <FormControl fullWidth margin="dense">
+                  <InputLabel>{commonStrings.WHATSAPP_CLIENT}</InputLabel>
+                  <Input
+                    {...register('whatsappNumber', {
+                      onBlur: () => trigger('whatsappNumber'),
+                    })}
+                    type="text"
+                    autoComplete="off"
+                    placeholder={phone || ''}
+                    error={!!errors.whatsappNumber}
+                    onChange={() => {
+                      if (errors.whatsappNumber) {
+                        clearErrors('whatsappNumber')
+                      }
+                    }}
+                  />
+                  <FormHelperText error={!!errors.whatsappNumber}>
+                    {errors.whatsappNumber?.message || commonStrings.WHATSAPP_CLIENT_HINT}
+                  </FormHelperText>
+                </FormControl>
+              )}
 
               <p className="form-help">{helpStrings.USER_U13}</p>
                   <FormControl fullWidth margin="dense">

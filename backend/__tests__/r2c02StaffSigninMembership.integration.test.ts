@@ -59,10 +59,10 @@ afterAll(async () => {
 describe('R2-C02 \u2014 Staff sign-in membership check', () => {
   it('Staff with 0 active memberships gets 204, no token (mobile) and no cookie (web)', async () => {
     const staff = await makeUser('staff-none', bookcarsTypes.UserType.Staff)
-    const mobileRes = await signin(staff.email, 'admin', true)
+    const mobileRes = await signin(staff.email as string, 'admin', true)
     expect(mobileRes.status).toBe(204)
     expect(mobileRes.body.accessToken).toBeUndefined()
-    const webRes = await signin(staff.email, 'admin', false)
+    const webRes = await signin(staff.email as string, 'admin', false)
     expect(webRes.status).toBe(204)
     expect(webRes.headers['set-cookie']).toBeUndefined()
   })
@@ -71,7 +71,7 @@ describe('R2-C02 \u2014 Staff sign-in membership check', () => {
     const staff = await makeUser('staff-two', bookcarsTypes.UserType.Staff)
     await addMembership(staff._id, supplierA._id)
     await addMembership(staff._id, supplierB._id)
-    const res = await signin(staff.email, 'admin', true)
+    const res = await signin(staff.email as string, 'admin', true)
     expect(res.status).toBe(204)
     expect(res.body.accessToken).toBeUndefined()
   })
@@ -79,7 +79,7 @@ describe('R2-C02 \u2014 Staff sign-in membership check', () => {
   it('Staff with exactly 1 active membership signs in (regression lock)', async () => {
     const staff = await makeUser('staff-one', bookcarsTypes.UserType.Staff)
     await addMembership(staff._id, supplierA._id)
-    const res = await signin(staff.email, 'admin', true)
+    const res = await signin(staff.email as string, 'admin', true)
     expect(res.status).toBe(200)
     expect(res.body.accessToken).toBeTruthy()
   })
@@ -88,21 +88,21 @@ describe('R2-C02 \u2014 Staff sign-in membership check', () => {
     const staff = await makeUser('staff-suspended', bookcarsTypes.UserType.Staff)
     await addMembership(staff._id, supplierA._id)
     await addMembership(staff._id, supplierB._id, bookcarsTypes.AgencyMembershipStatus.Suspended)
-    const res = await signin(staff.email, 'admin', true)
+    const res = await signin(staff.email as string, 'admin', true)
     expect(res.status).toBe(200)
     expect(res.body.accessToken).toBeTruthy()
   })
 
   it('Supplier with no memberships signs in (Staff-only check)', async () => {
     const supplier = await makeUser('supplier-none', bookcarsTypes.UserType.Supplier)
-    const res = await signin(supplier.email, 'admin', true)
+    const res = await signin(supplier.email as string, 'admin', true)
     expect(res.status).toBe(200)
     expect(res.body.accessToken).toBeTruthy()
   })
 
   it('Customer sign-in is unaffected', async () => {
     const customer = await makeUser('customer', bookcarsTypes.UserType.User)
-    const res = await signin(customer.email, 'frontend', true)
+    const res = await signin(customer.email as string, 'frontend', true)
     expect(res.status).toBe(200)
     expect(res.body.accessToken).toBeTruthy()
   })

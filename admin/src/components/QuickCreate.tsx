@@ -456,6 +456,7 @@ const QuickCreate = () => {
   const [clientFullName, setClientFullName] = useState('')
   const [clientEmail, setClientEmail] = useState('')
   const [clientPhone, setClientPhone] = useState('')
+  const [clientWhatsapp, setClientWhatsapp] = useState('')
   const [clientBirthDate, setClientBirthDate] = useState<Date | undefined>(undefined)
   const [clientCin, setClientCin] = useState('')
   const [clientErrors, setClientErrors] = useState<Record<string, string>>({})
@@ -470,6 +471,7 @@ const QuickCreate = () => {
     setClientFullName('')
     setClientEmail('')
     setClientPhone('')
+    setClientWhatsapp('')
     setClientBirthDate(undefined)
     setClientCin('')
     setClientErrors({})
@@ -490,6 +492,7 @@ const QuickCreate = () => {
       fullName: clientFullName,
       email: clientEmail,
       phone: clientPhone,
+      whatsappNumber: clientWhatsapp,
       type: bookcarsTypes.UserType.User,
       birthDate: clientBirthDate,
       cinNumber: clientCin,
@@ -498,8 +501,8 @@ const QuickCreate = () => {
     if (!clientFullName.trim()) {
       errors.fullName = commonStrings.REQUIRED
     }
-    if (!clientEmail.trim()) {
-      errors.email = commonStrings.REQUIRED
+    if (!clientEmail.trim() && !clientPhone.trim()) {
+      errors.phone = commonStrings.PHONE_REQUIRED_NO_EMAIL
     }
     if (!clientBirthDate) {
       errors.birthDate = commonStrings.REQUIRED
@@ -517,8 +520,10 @@ const QuickCreate = () => {
     // is the same value for agency owners and the backend-accepted value
     // for staff. Platform admins send no supplier, like the page.
     const payload: bookcarsTypes.CreateUserPayload = {
-      email: clientEmail,
+      // Phone-only walk-in client: no email sent, WhatsApp = phone.
+      email: clientEmail.trim() || undefined,
       phone: clientPhone || '',
+      whatsappNumber: clientWhatsapp.trim() || clientPhone || undefined,
       location: '',
       bio: '',
       fullName: clientFullName,
@@ -1199,8 +1204,9 @@ const QuickCreate = () => {
             </Alert>
           )}
           <TextField fullWidth required label={commonStrings.FULL_NAME} value={clientFullName} onChange={(e) => setClientFullName(e.target.value)} error={!!clientErrors.fullName} helperText={clientErrors.fullName || ''} />
-          <TextField fullWidth required type="email" label={commonStrings.EMAIL} value={clientEmail} inputRef={clientEmailRef} onChange={(e) => { setClientEmail(e.target.value); setClientExisting(null); if (clientErrors.email) { setClientErrors({ ...clientErrors, email: '' }) } }} error={!!clientErrors.email} helperText={clientErrors.email || ''} />
-          <TextField fullWidth label={commonStrings.PHONE} value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} error={!!clientErrors.phone} helperText={clientErrors.phone || ''} />
+          <TextField fullWidth type="email" label={commonStrings.EMAIL} value={clientEmail} inputRef={clientEmailRef} onChange={(e) => { setClientEmail(e.target.value); setClientExisting(null); if (clientErrors.email) { setClientErrors({ ...clientErrors, email: '' }) } }} error={!!clientErrors.email} helperText={clientErrors.email || commonStrings.EMAIL_OPTIONAL_CLIENT} />
+          <TextField fullWidth required={!clientEmail.trim()} label={commonStrings.PHONE} value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} error={!!clientErrors.phone} helperText={clientErrors.phone || (!clientEmail.trim() ? commonStrings.PHONE_REQUIRED_NO_EMAIL : '')} />
+          <TextField fullWidth label={commonStrings.WHATSAPP_CLIENT} value={clientWhatsapp} placeholder={clientPhone} onChange={(e) => setClientWhatsapp(e.target.value)} error={!!clientErrors.whatsappNumber} helperText={clientErrors.whatsappNumber || commonStrings.WHATSAPP_CLIENT_HINT} />
           <FormControl fullWidth margin="dense">
             <DatePicker
               label={commonStrings.BIRTH_DATE}

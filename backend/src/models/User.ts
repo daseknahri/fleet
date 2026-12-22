@@ -14,8 +14,21 @@ const userSchema = new Schema<env.User>(
     email: {
       type: String,
       lowercase: true,
-      required: [true, "can't be blank"],
-      validate: [validator.isEmail, 'is not valid'],
+      // Phone-only walk-in client (ruling 21 Dec 2026): a client record
+      // (type=User) with a phone needs no email and none is invented.
+      // Every other record type, and a client with no phone, still
+      // requires a real email. Absent stays absent (never '' / null),
+      // so the partial unique index below only covers string emails.
+      required: [
+        function (this: { type?: string, phone?: string }) {
+          return !(this.type === bookcarsTypes.UserType.User && !!this.phone?.trim())
+        },
+        "can't be blank",
+      ],
+      validate: [
+        (value: string) => !value || validator.isEmail(value),
+        'is not valid',
+      ],
       trim: true,
     },
     phone: {
@@ -157,9 +170,11 @@ const userSchema = new Schema<env.User>(
       type: Boolean,
       default: true,
     },
-    // WhatsApp payment flow: the agency number customers send bank
-    // transfer proof to. Empty/absent = feature hidden for this
-    // agency; never defaulted to an invented number.
+    // WhatsApp number. On a supplier record: the agency number
+    // customers send bank transfer proof to (empty/absent = feature
+    // hidden, never an invented number). On a client record: the
+    // client's own WhatsApp, defaulted to their phone at create/update
+    // when not given separately (ruling 21 Dec 2026).
     whatsappNumber: {
       type: String,
       trim: true,
@@ -486,7 +501,14 @@ userSchema.index({ type: 1, expireAt: 1, email: 1, _id: 1 })
 // old index and change nothing.
 userSchema.index(
   { email: 1 },
-  { unique: true, name: 'email_1', partialFilterExpression: { deletedAt: null } },
+  {
+    unique: true,
+    name: 'email_1',
+    // Phone-only clients carry no email at all: without the $type
+    // clause Mongo would index the missing field as null and the
+    // second phone-only client would 11000 against the first.
+    partialFilterExpression: { deletedAt: null, email: { $type: 'string' } },
+  },
 )
 
 const User = model<env.User>('User', userSchema)

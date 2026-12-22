@@ -68,7 +68,7 @@ beforeAll(async () => {
     active: true, verified: true, blacklisted: false,
   })
   driverId = driver._id.toString()
-  driverEmail = driver.email
+  driverEmail = driver.email as string
   fixtureUserIds.push(driver._id)
   const valueEn = await LocationValue.create({ language: 'en', value: 'GH-15 Casablanca Airport' })
   fixtureLocationValueIds.push(valueEn._id)

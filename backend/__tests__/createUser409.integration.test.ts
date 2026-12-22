@@ -62,7 +62,7 @@ beforeAll(async () => {
     type: bookcarsTypes.UserType.Supplier, payLater: true,
   })
   ownerId = owner._id.toString()
-  ownerEmail = owner.email
+  ownerEmail = owner.email as string
   ownerToken = await authHelper.encryptJWT({ id: ownerId })
 
   const other = await makeUser('other-agency', {
