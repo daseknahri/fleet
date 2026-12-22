@@ -963,6 +963,13 @@ const UpdateBooking = () => {
               [bookcarsTypes.BookingStatus.Reserved]: commonStrings.BOOKING_STATUS_RESERVED,
               [bookcarsTypes.BookingStatus.Cancelled]: commonStrings.BOOKING_STATUS_CANCELLED,
             } as Record<string, string>)[booking.status as string] || booking.status}</span>
+            {moneyRow && moneyRow.outstanding > 0.005
+              && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Completed
+              && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled && (
+              <span className="booking-state-strip__chip booking-state-strip__chip--rent-due" data-testid="rent-due-chip">
+                {commonStrings.BOOKING_RENT_DUE_UNPAID.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language))}
+              </span>
+            )}
             {moneyRow && (
               <span className="booking-state-strip__chip">
                 {`${strings.MONEY_PAID.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.paidRent, moneyRow.currency, language))} · ${strings.MONEY_REMAINING.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language))} · ${strings.MONEY_DEPOSIT_HELD.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.depositHeld, moneyRow.currency, language))} · ${strings.MONEY_DEPOSIT_DUE.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.depositDue, moneyRow.currency, language))} · ${strings.MONEY_TO_COLLECT.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.cashToCollect, moneyRow.currency, language))}`}

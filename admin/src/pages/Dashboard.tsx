@@ -45,6 +45,7 @@ import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
 import { formatAmount as formatSharedAmount, uiLocale, AGENCY_TIME_ZONE, agencyDayStartMs, agencyDayEndMs, agencyDateParts, agencyDateInputBoundsMs } from '@/utils/format'
 import { strings } from '@/lang/dashboard'
+import { strings as commonStrings } from '@/lang/common'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
 
@@ -936,9 +937,16 @@ const Dashboard = () => {
     const confirmed = booking.lifecycle !== bookcarsTypes.ContractLifecycle.Draft
       && booking.status !== bookcarsTypes.BookingStatus.Pending
       && booking.status !== bookcarsTypes.BookingStatus.Reserved
-    const remaining = bookingMoneyRemaining(booking).cashToCollect
-    const paid = remaining <= 0.005 || booking.status === bookcarsTypes.BookingStatus.PaidInFull
-    return `${confirmed ? strings.CONFIRMED : strings.UNCONFIRMED} · ${paid ? strings.PAID : strings.UNPAID_AMOUNT.replace('{amount}', formatAmount(remaining))}`
+    const money = bookingMoneyRemaining(booking)
+    // Ruling 21 Dec 2026 — rent unpaid at handover (deposit collected)
+    // is named as rent due with its amount in every queue, not folded
+    // into a generic unpaid total. rentOutstanding is the server
+    // read-model; the local money math is the fallback.
+    const rentDue = typeof booking.rentOutstanding === 'number' ? booking.rentOutstanding : money.outstanding
+    const paid = money.cashToCollect <= 0.005 || booking.status === bookcarsTypes.BookingStatus.PaidInFull
+    if (paid) return `${confirmed ? strings.CONFIRMED : strings.UNCONFIRMED} · ${strings.PAID}`
+    if (rentDue > 0.005) return `${confirmed ? strings.CONFIRMED : strings.UNCONFIRMED} · ${commonStrings.BOOKING_RENT_DUE_UNPAID.replace('{amount}', formatAmount(rentDue))}`
+    return `${confirmed ? strings.CONFIRMED : strings.UNCONFIRMED} · ${strings.UNPAID_AMOUNT.replace('{amount}', formatAmount(money.cashToCollect))}`
   }
 
   const bookingRow = (booking: Booking, dateField: 'from' | 'to', dateLabel: string, extra?: string, tone?: 'danger' | 'warning') => {
@@ -1222,7 +1230,7 @@ const Dashboard = () => {
                   <>
                     <Typography className="agency-dashboard__panel-copy">{`${strings.PAYMENT_OVERDUE}: ${overdueRows.length}`}{overdueRows.length > 5 && <Button size="small" onClick={() => navigate('/payments')}>{strings.VIEW_ALL}</Button>}</Typography>
                     <div className="agency-dashboard__booking-list">
-                      {overdueRows.slice(0, 5).map((row) => bookingRow(row.booking, 'to', strings.RETURN_LABEL, `${strings.PAYMENT_OVERDUE} · ${formatAmount(row.outstandingBalance)}`, 'danger'))}
+                      {overdueRows.slice(0, 5).map((row) => bookingRow(row.booking, 'to', strings.RETURN_LABEL, `${strings.PAYMENT_OVERDUE} · ${commonStrings.BOOKING_RENT_DUE_UNPAID.replace('{amount}', formatAmount(row.outstandingBalance))}`, 'danger'))}
                     </div>
                   </>
                 )}
@@ -1297,7 +1305,11 @@ const Dashboard = () => {
         : <Chip size="small" label={strings.PAID_IN_FULL} className="agency-dashboard__status" />
     }
     if (booking.status === bookcarsTypes.BookingStatus.Deposit) {
-      return <Chip size="small" color="warning" label={strings.PARTIALLY_PAID} />
+      // Ruling 21 Dec 2026: deposit in, rent still due — name it.
+      const rentDue = typeof booking.rentOutstanding === 'number' ? booking.rentOutstanding : bookingMoneyRemaining(booking).outstanding
+      return rentDue > 0.005
+        ? <Chip size="small" color="warning" label={commonStrings.BOOKING_RENT_DUE_UNPAID.replace('{amount}', formatAmount(rentDue))} />
+        : <Chip size="small" color="warning" label={strings.PARTIALLY_PAID} />
     }
     const posted = postedRentByBooking.get(booking._id || '') || 0
     const total = rentalTotalOf(booking)

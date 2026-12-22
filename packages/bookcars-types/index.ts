@@ -832,6 +832,12 @@ export interface Booking {
    * stored; attached by getBookings so the list can show 'Rent paid —
    * deposit due' for Paid bookings whose deposit is still outstanding. */
   depositPaid?: number
+  /** Ruling 21 Dec 2026 — rent still owed (rental total minus posted
+   * Rent/Charge payments, clamped at 0). Display-only read-model
+   * field, never stored; attached by getBookings so list/dashboard
+   * can label 'Rent due — unpaid {amount}' after a handover with
+   * the rent unpaid (deposit collected). */
+  rentOutstanding?: number
   cancellation?: boolean
   amendments?: boolean
   theftProtection?: boolean

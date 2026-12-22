@@ -35,8 +35,10 @@ div.booking-status span.bs,
 .bs-icon-void { color: #44524c; }
 .bs-pending { background: #fdeeda; color: #8a4b00; }
 .bs-icon-pending { color: #8a4b00; }
-.bs-deposit { background: var(--ga-success-tint); color: var(--ga-success); }
-.bs-icon-deposit { color: var(--ga-success); }
+/* Ruling 21 Dec 2026: deposit collected but rent still due is a
+   warning state, not a success — same AA pair as Pending. */
+.bs-deposit { background: #fdeeda; color: #8a4b00; }
+.bs-icon-deposit { color: #8a4b00; }
 .bs-paid { background: var(--ga-success-tint); color: var(--ga-success); }
 .bs-icon-paid { color: var(--ga-success); }
 .bs-paidinfull { background: var(--ga-primary); color: #fff; }

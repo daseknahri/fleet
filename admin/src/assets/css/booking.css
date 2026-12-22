@@ -136,6 +136,7 @@ div.booking .booking-state-strip__chip {
   text-align: start;
 }
 
+div.booking .booking-state-strip__chip--rent-due { background: #fdeeda; color: #8a4b00; font-weight: 700; }
 div.booking .booking-state-strip__next {
   font-size: 13px;
   font-weight: 600;
