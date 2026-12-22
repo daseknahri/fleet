@@ -152,7 +152,7 @@ export const globalSearch = async (req: Request, res: Response) => {
       }))
     }
 
-    // Clients: name, email or CIN number.
+    // Clients: name, email, phone/WhatsApp (phone-only walk-ins) or CIN.
     if (hasAgencyPermission(req.agency, AgencyPermission.ReadClients)) {
       const clients = await User
         .find({
@@ -163,6 +163,8 @@ export const globalSearch = async (req: Request, res: Response) => {
           $or: [
             { fullName: { $regex: pattern, $options: options } },
             { email: { $regex: pattern, $options: options } },
+            { phone: { $regex: pattern, $options: options } },
+            { whatsappNumber: { $regex: pattern, $options: options } },
             { cinNumber: { $regex: pattern, $options: options } },
           ],
         })
@@ -172,7 +174,7 @@ export const globalSearch = async (req: Request, res: Response) => {
       result.clients = clients.map((client) => ({
         id: client._id.toString(),
         label: client.fullName,
-        subtitle: client.email,
+        subtitle: client.email || client.whatsappNumber || client.phone || '',
         link: `/update-user?u=${client._id.toString()}`,
       }))
     }

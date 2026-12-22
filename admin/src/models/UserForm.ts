@@ -10,8 +10,12 @@ export const schema = z.object({
   // F5b (W2-22): the full name must be non-blank — the server requires
   // it and an empty name used to pass zod and fail server-side generic.
   fullName: z.string().refine((val) => val.trim().length > 0, { message: commonStrings.FIELD_NOT_VALID }),
-  email: z.string().email({ message: commonStrings.EMAIL_NOT_VALID }),
+  // Phone-only walk-in client: email may be empty (never invented);
+  // the superRefine below requires a phone instead for clients and
+  // keeps email mandatory for login accounts (supplier/admin).
+  email: z.string().refine((val) => !val.trim() || z.string().email().safeParse(val.trim()).success, { message: commonStrings.EMAIL_NOT_VALID }),
   phone: z.string().refine((val) => !val || isMobilePhone(val), { message: commonStrings.PHONE_NOT_VALID }).optional(),
+  whatsappNumber: z.string().refine((val) => !val || isMobilePhone(val), { message: commonStrings.PHONE_NOT_VALID }).optional(),
   location: z.string().optional(),
   bio: z.string().optional(),
   type: z.enum([...bookcarsHelper.getAllUserTypes()] as [string, ...string[]]),
@@ -43,6 +47,21 @@ export const schema = z.object({
   supplierCarLimit: z.string().refine((val) => !val || /^\d+$/.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   notifyAdminOnNewCar: z.boolean().optional()
 }).superRefine((data, ctx) => {
+  const isClient = data.type === bookcarsTypes.UserType.User
+  if (!data.email?.trim() && isClient && !data.phone?.trim()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['phone'],
+      message: commonStrings.PHONE_REQUIRED_NO_EMAIL,
+    })
+  }
+  if (!data.email?.trim() && !isClient) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['email'],
+      message: commonStrings.REQUIRED,
+    })
+  }
   // F5b (W2-18): a company client needs a company name — the same rule
   // the server enforces (clientType is always set by the form).
   if (data.clientType === bookcarsTypes.ClientType.Company && !data.companyName?.trim()) {

@@ -675,8 +675,8 @@ export const notify = async (driver: env.User, bookingId: string, user: env.User
     await counter.save()
   }
 
-  // mail
-  if (user.enableEmailNotifications) {
+  // mail (a phone-only record has no address to mail)
+  if (user.enableEmailNotifications && user.email) {
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: user.email,
@@ -738,6 +738,12 @@ export const notifyClientBooking = async (booking: { _id: unknown, driver?: unkn
  * @returns {unknown}
  */
 export const confirm = async (user: env.User, supplier: env.User, booking: env.Booking, payLater: boolean, opts?: { dedupeKey?: string }) => {
+  // Phone-only client: no confirmation email exists to send. Return
+  // false (callers log-and-continue) instead of claiming a delivery
+  // to an invented/absent address.
+  if (!user.email) {
+    return false
+  }
   const { language } = user
   // F1 / W1 #2: upstream's 7-locale map, plus `ar` (Gestion Auto added an
   // Arabic UI but location values are conventionally en/fr/es — a bare
@@ -1578,8 +1584,16 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
     }
     let customerId = booking.customerId
     if (!customerId) {
-      const customers = await stripeAPI.customers.list({ email: driver.email })
-      const customer = customers.data[0] || await stripeAPI.customers.create({ email: driver.email, name: driver.fullName })
+      // Phone-only driver: listing Stripe customers by an undefined
+      // email could return (and reuse) somebody else's customer.
+      const customers = driver.email
+        ? await stripeAPI.customers.list({ email: driver.email })
+        : { data: [] as { id: string }[] }
+      const customer = customers.data[0] || await stripeAPI.customers.create({
+        ...(driver.email ? { email: driver.email } : {}),
+        name: driver.fullName,
+        ...(driver.phone ? { phone: driver.phone } : {}),
+      })
       customerId = customer.id
       booking.customerId = customer.id
       driver.customerId = customer.id
@@ -1589,7 +1603,7 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
     const intent = await stripeAPI.paymentIntents.create({
       amount: expectedMinor,
       currency: paymentCurrency.toLowerCase(),
-      receipt_email: driver.email,
+      ...(driver.email ? { receipt_email: driver.email } : {}),
       description,
       customer: customerId,
       metadata: { bookingId: booking._id.toString(), kind: 'pay-balance' },
@@ -2382,7 +2396,7 @@ export const checkout = async (req: Request, res: Response) => {
           html: `<p>
           ${i18n.t('HELLO')}${user.fullName},<br><br>
           ${i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
-          ${helper.joinURL(env.FRONTEND_HOST, 'activate')}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(rawToken)}<br><br>
+          ${helper.joinURL(env.FRONTEND_HOST, 'activate')}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email || '')}&t=${encodeURIComponent(rawToken)}<br><br>
           ${i18n.t('REGARDS')}<br>
           </p>`,
         }
@@ -2628,15 +2642,23 @@ export const checkout = async (req: Request, res: Response) => {
       let session: Stripe.Checkout.Session | undefined
       let pendingPaymentIntent: Stripe.PaymentIntent | undefined
       try {
-        const customers = await stripeAPI.customers.list({ email: user.email })
-        const customer = customers.data[0] || await stripeAPI.customers.create({ email: user.email, name: user.fullName })
+        // Never list Stripe customers by an undefined email (could
+        // reuse somebody else's customer for a phone-only client).
+        const customers = user.email
+          ? await stripeAPI.customers.list({ email: user.email })
+          : { data: [] as { id: string }[] }
+        const customer = customers.data[0] || await stripeAPI.customers.create({
+          ...(user.email ? { email: user.email } : {}),
+          name: user.fullName,
+          ...(user.phone ? { phone: user.phone } : {}),
+        })
         const name = bookcarsHelper.truncateString(`${env.WEBSITE_NAME} - ${carObj.name}`, 250)
         const description = bookcarsHelper.truncateString(`${env.WEBSITE_NAME} - ${carObj.name} - ${fromDate.toISOString()} - ${toDate.toISOString()}`, 500)
         if (paymentFlow === 'paymentSheet') {
           pendingPaymentIntent = await stripeAPI.paymentIntents.create({
             amount: toMinorUnits(amountDueNowInPaymentCurrency, paymentCurrency),
             currency: paymentCurrency.toLowerCase(),
-            receipt_email: user.email,
+            ...(user.email ? { receipt_email: user.email } : {}),
             description,
             customer: customer.id,
             metadata: { bookingId: booking._id.toString() },
@@ -2854,8 +2876,8 @@ export const notifyDriver = async (booking: env.Booking) => {
     await counter.save()
   }
 
-  // mail
-  if (driver.enableEmailNotifications) {
+  // mail (phone-only client: in-app notification above still lands)
+  if (driver.enableEmailNotifications && driver.email) {
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: driver.email,

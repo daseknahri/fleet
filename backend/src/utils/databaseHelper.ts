@@ -224,7 +224,7 @@ const canonicalFilter = (value: unknown): string => {
  */
 export const prepareUserEmailIndex = async (): Promise<void> => {
   const indexName = 'email_1'
-  const desiredFilter = { deletedAt: null }
+  const desiredFilter = { deletedAt: null, email: { $type: 'string' } }
   let indexes: Awaited<ReturnType<typeof User.collection.indexes>>
   try {
     indexes = await User.collection.indexes()
@@ -245,11 +245,11 @@ export const prepareUserEmailIndex = async (): Promise<void> => {
   }
   const filter = (existing as { partialFilterExpression?: unknown }).partialFilterExpression
   if (existing.unique === true && canonicalFilter(filter) === canonicalFilter(desiredFilter)) {
-    logger.info(`User email index "${indexName}" is already the partial index (deletedAt: null)`)
+    logger.info(`User email index "${indexName}" is already the partial index (deletedAt: null, string emails only)`)
     return
   }
   await User.collection.dropIndex(existing.name)
-  logger.info(`Dropped legacy User email index "${existing.name}" (global unique); the partial index (deletedAt: null) is recreated by createIndexes()`)
+  logger.info(`Dropped legacy User email index "${existing.name}"; the partial index (deletedAt: null, string emails only) is recreated by createIndexes()`)
 }
 
 /**

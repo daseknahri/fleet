@@ -1682,8 +1682,12 @@ export interface SignUpPayload {
 export type Contract = { language: string, file: string | null }
 
 export interface CreateUserPayload {
+  /** Optional for a phone-only walk-in client (phone required then);
+   * never an invented address. Login accounts always carry one. */
   email?: string
   phone: string
+  /** Client WhatsApp; empty/absent defaults to the phone server-side. */
+  whatsappNumber?: string
   location: string
   bio: string
   fullName: string

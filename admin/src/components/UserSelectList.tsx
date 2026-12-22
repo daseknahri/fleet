@@ -45,8 +45,11 @@ const UserSelectList = ({
 
   const getDrivers = (users: bookcarsTypes.User[]): bookcarsTypes.Option[] =>
     users.map((user) => {
-      const { _id, fullName, avatar } = user
-      return { _id: _id as string, name: fullName, image: avatar }
+      const { _id, fullName, avatar, phone, whatsappNumber } = user
+      // Phone-only walk-ins have no email to tell same-name clients
+      // apart: the picker label carries their phone/WhatsApp.
+      const contact = phone || whatsappNumber
+      return { _id: _id as string, name: contact ? `${fullName} — ${contact}` : fullName, image: avatar }
     })
 
   // Agency scope changed: drop cached rows so the next open refetches

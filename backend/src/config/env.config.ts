@@ -1090,7 +1090,9 @@ if (process.env.NODE_ENV === 'production') {
 export interface User extends Document {
   supplier?: Types.ObjectId
   fullName: string
-  email: string
+  // Absent on phone-only walk-in clients (type=User with a phone);
+  // every login-capable account carries a real email.
+  email?: string
   phone?: string
   password?: string
   birthDate?: Date

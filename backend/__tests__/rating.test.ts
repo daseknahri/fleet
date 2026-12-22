@@ -66,7 +66,7 @@ beforeAll(async () => {
   })
   await driver.save()
   DRIVER_ID = driver._id.toString()
-  DRIVER_EMAIL = driver.email
+  DRIVER_EMAIL = driver.email as string
 
   LOCATION_ID = await testHelper.createLocation('Rating Location EN', 'Rating Location FR')
 

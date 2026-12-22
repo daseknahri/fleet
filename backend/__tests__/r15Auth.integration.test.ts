@@ -380,7 +380,7 @@ describe('R15 token lifecycle + account state', () => {
     expect(await consumeAccountToken(user._id, 'legacy-plain-token-value', ['activate'])).toBeNull()
 
     const first = await issueAccountToken(user._id, 'password-reset')
-    const resend = await request(app).post(`/api/resend/frontend/${encodeURIComponent(user.email)}/true`)
+    const resend = await request(app).post(`/api/resend/frontend/${encodeURIComponent(user.email as string)}/true`)
     expect(resend.status).toBe(200)
     expect((await User.findById(user._id).lean())?.active).toBe(true)
     expect(await peekAccountToken(user._id, first, ['password-reset'])).toBeNull()
@@ -405,7 +405,7 @@ describe('R15 token lifecycle + account state', () => {
   it('blacklisted/deactivated cannot sign in; legacy active:false can; staff active:false cannot; verifyToken rejects mustChange', async () => {
     const blacklisted = await makeUser('blacklisted', bookcarsTypes.UserType.User, { blacklisted: true })
     const res1 = await request(app).post('/api/sign-in/frontend')
-      .send({ email: blacklisted.email.toUpperCase(), password: 'Secret123' })
+      .send({ email: (blacklisted.email as string).toUpperCase(), password: 'Secret123' })
     expect(res1.status).toBe(204)
     // Legacy row: active defaults false and no deactivation stamp —
     // the customer must not be locked out (gate repair decision).
