@@ -8,6 +8,8 @@ import * as bookcarsHelper from ':bookcars-helper'
 import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 import { strings } from '@/lang/cars'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as trashStrings } from '@/lang/trash'
 import { strings as commonStrings } from '@/lang/common'
 import * as SupplierService from '@/services/SupplierService'
@@ -197,7 +199,7 @@ const Cars = () => {
         <div className="cars">
           <div className="cars-head">
             <div className="cars-head__title">
-              <h1 className="page-title">{commonStrings.CARS}</h1>
+              <h1 className="page-title">{commonStrings.CARS}<HelpIcon text={helpStrings.CAR_C31} /></h1>
               {rowCount > 0 && <span className="bookings-head__count">{rowCount}</span>}
             </div>
             <div className="cars-head__actions">

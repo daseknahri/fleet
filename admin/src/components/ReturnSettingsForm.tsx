@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react'
 import { Button, Paper, TextField, Typography } from '@mui/material'
 import * as bookcarsTypes from ':bookcars-types'
 import { strings } from '@/lang/setting'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as commonStrings } from '@/lang/common'
 import * as AgencyReturnSettingsService from '@/services/AgencyReturnSettingsService'
 import * as helper from '@/utils/helper'
@@ -84,7 +86,7 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
 
   return (
     <Paper className="supplier-form-update" elevation={10} sx={{ mt: 2, p: 2 }}>
-      <Typography variant="h6" component="h2">{strings.RETURN_SETTINGS}</Typography>
+      <Typography variant="h6" component="h2">{strings.RETURN_SETTINGS}<HelpIcon text={helpStrings.HELP_RETURN_RATES} /></Typography>
       <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', marginTop: 8 }}>
         {field(strings.INCLUDED_KM_PER_DAY, 'includedKmPerDay')}
         {field(strings.EXTRA_KM_PRICE, 'extraKmPrice')}

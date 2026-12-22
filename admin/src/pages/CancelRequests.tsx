@@ -27,6 +27,8 @@ import AccessDenied from '@/components/AccessDenied'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import env from '@/config/env.config'
 import { strings } from '@/lang/cancel-requests'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import * as helper from '@/utils/helper'
@@ -231,7 +233,7 @@ const CancelRequests = () => {
       {user && (
         <div className="agency-dashboard">
           <div className="agency-dashboard__heading">
-            <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}</Typography>
+            <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}<HelpIcon text={helpStrings.BK_H31} /></Typography>
           </div>
           {!canManageBookings ? (
             <AccessDenied />

@@ -18,6 +18,8 @@ import * as bookcarsHelper from ':bookcars-helper'
 import Layout from '@/components/Layout'
 import env from '@/config/env.config'
 import { strings as commonStrings } from '@/lang/common'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as csStrings } from '@/lang/create-supplier'
 import { visuallyHidden } from '@mui/utils'
 import * as SupplierService from '@/services/SupplierService'
@@ -43,11 +45,16 @@ const UpdateSupplier = () => {
   const [loading, setLoading] = useState(false)
   const [noMatch, setNoMatch] = useState(false)
   const [avatar, setAvatar] = useState('')
-  const [avatarError, setAvatarError] = useState(false)
-  // GA-PAR-14: agency stamp image for the contract snapshot PDF.
-  const [stampFile, setStampFile] = useState('')
-  const [stampUrl, setStampUrl] = useState('')
-  const [stampBusy, setStampBusy] = useState(false)
+  const [avatarError, setAvatarError] = useState(false)
+
+  // GA-PAR-14: agency stamp image for the contract snapshot PDF.
+
+  const [stampFile, setStampFile] = useState('')
+
+  const [stampUrl, setStampUrl] = useState('')
+
+  const [stampBusy, setStampBusy] = useState(false)
+
   const stampInput = useRef<HTMLInputElement>(null)
 
   const {
@@ -228,13 +235,18 @@ const UpdateSupplier = () => {
               setValue('fiscalAddress', _supplier.fiscalAddress || '')
               setValue('city', _supplier.city || '')
               setValue('vatEnabled', !!_supplier.vatEnabled)
-              setValue('vatRate', _supplier.vatRate?.toString() || '')
+              setValue('vatRate', _supplier.vatRate?.toString() || '')
+
               setValue('contractTermsFr', _supplier.contractTermsFr || '')
               setValue('contractTermsAr', _supplier.contractTermsAr || '')
-              setStampFile(_supplier.stampFile || '')
-              if (_supplier.stampFile) {
-                SupplierService.fetchStampUrl(_supplier._id as string).then(setStampUrl).catch(() => { /* stamp preview is best-effort */ })
-              }
+              setStampFile(_supplier.stampFile || '')
+
+              if (_supplier.stampFile) {
+
+                SupplierService.fetchStampUrl(_supplier._id as string).then(setStampUrl).catch(() => { /* stamp preview is best-effort */ })
+
+              }
+
               setVisible(true)
               setLoading(false)
             } else {
@@ -577,7 +589,7 @@ const UpdateSupplier = () => {
               </div>
 
               <FormControl fullWidth margin="dense">
-                <InputLabel htmlFor="us-ice">{csStrings.FISCAL_ICE}</InputLabel>
+                <InputLabel htmlFor="us-ice">{csStrings.FISCAL_ICE}<HelpIcon text={helpStrings.DASH_HELP_FISCAL} /></InputLabel>
                 <Input
  id="us-ice"
                 {...register('ice')}
@@ -653,7 +665,7 @@ const UpdateSupplier = () => {
               </FormControl>
 
               <FormControl fullWidth margin="dense">
-                <InputLabel htmlFor="us-rib">{csStrings.FISCAL_RIB}</InputLabel>
+                <InputLabel htmlFor="us-rib">{csStrings.FISCAL_RIB}<HelpIcon text={helpStrings.DASH_HELP_RIB} /></InputLabel>
                 <Input
  id="us-rib"
                 {...register('rib')}
@@ -726,7 +738,7 @@ const UpdateSupplier = () => {
               </FormControl>
 
               <FormControl fullWidth margin="dense">
-                <InputLabel htmlFor="us-vat-rate">{csStrings.FISCAL_VAT_RATE}</InputLabel>
+                <InputLabel htmlFor="us-vat-rate">{csStrings.FISCAL_VAT_RATE}<HelpIcon text={helpStrings.DASH_HELP_VAT} /></InputLabel>
                 <Input
  id="us-vat-rate"
                 {...register('vatRate')}
@@ -746,7 +758,7 @@ const UpdateSupplier = () => {
 
               <div className="info">
                 <InfoIcon />
-                <span>{csStrings.STAMP_HEADING}</span>
+                <span>{csStrings.STAMP_HEADING}</span><HelpIcon text={helpStrings.DASH_HELP_STAMP_TERMS} />
               </div>
 
               <input ref={stampInput} hidden type="file" accept="image/png,image/jpeg" onChange={onStampUpload} />

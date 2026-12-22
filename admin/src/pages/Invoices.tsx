@@ -23,6 +23,8 @@ import * as UserService from '@/services/UserService'
 import { useSearchParams } from 'react-router-dom'
 import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale, AGENCY_TIME_ZONE, MAX_MONEY_AMOUNT } from '@/utils/format'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import * as helper from '@/utils/helper'
 import { strings } from '@/lang/invoices'
 import { invoiceWhatsAppUrl } from '@/utils/whatsapp'
@@ -506,7 +508,7 @@ const Invoices = () => {
         <div className="agency-invoices">
           <Box className="agency-invoices__heading">
             <div>
-              <Typography component="h1" className="agency-invoices__title">{strings.TITLE}</Typography>
+              <Typography component="h1" className="agency-invoices__title">{strings.TITLE}<HelpIcon text={`${helpStrings.HELP_INVOICE_TOTALS} ${helpStrings.HELP_INVOICE_HELD}`} /></Typography>
               <Typography className="agency-invoices__subtitle">{strings.SUBTITLE}</Typography>
             </div>
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>

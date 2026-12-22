@@ -32,6 +32,7 @@ import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
 import Const from '@/config/const'
 import { strings as commonStrings } from '@/lang/common'
+import { strings as helpStrings } from '@/lang/help-texts'
 import { strings } from '@/lang/cars'
 import { strings as trashStrings } from '@/lang/trash'
 import * as helper from '@/utils/helper'
@@ -584,7 +585,7 @@ const CarList = ({
                             <li className="car-maintenance">
                               <div className="car-info-list-item">
                                 <InfoIcon />
-                                <span className="car-info-list-text">{car.garage.garageName ? `${strings.GARAGE_AT_GARAGE} — ${car.garage.garageName}` : strings.GARAGE_AT_GARAGE}</span>
+                                <span className="car-info-list-text">{car.garage.garageName ? `${strings.GARAGE_AT_GARAGE} — ${car.garage.garageName}` : strings.GARAGE_AT_GARAGE}{' — '}{helpStrings.GARAGE_CAR_WARNING}</span>
                               </div>
                             </li>
                           )}
@@ -608,7 +609,7 @@ const CarList = ({
                               </div>
                             </li>
                           )}
-                          {car.service && car.service.nextOilChangeKm != null && car.mileage >= car.service.nextOilChangeKm && (
+                          {car.service && car.service.nextOilChangeKm != null && car.odometerKm != null && car.odometerKm >= car.service.nextOilChangeKm && (
                             <li className="car-maintenance">
                               <div className="car-info-list-item">
                                 <InfoIcon />
@@ -616,7 +617,14 @@ const CarList = ({
                               </div>
                             </li>
                           )}
-                          {car.service && (car.service.lastFilterChangeKm != null || car.service.nextFilterChangeKm != null) && (
+                          {car.service && car.service.nextOilChangeKm != null && car.odometerKm == null && (
+                    <li className="car-maintenance">
+                      <div className="car-info-list-item">
+                        <span className="car-info-list-text">{helpStrings.ODOMETER_UNKNOWN}</span>
+                      </div>
+                    </li>
+                  )}
+                  {car.service && (car.service.lastFilterChangeKm != null || car.service.nextFilterChangeKm != null) && (
                             <li>
                               <div className="car-info-list-item">
                                 <InfoIcon />
@@ -629,7 +637,7 @@ const CarList = ({
                               </div>
                             </li>
                           )}
-                          {car.service && car.service.nextFilterChangeKm != null && car.mileage >= car.service.nextFilterChangeKm && (
+                          {car.service && car.service.nextFilterChangeKm != null && car.odometerKm != null && car.odometerKm >= car.service.nextFilterChangeKm && (
                             <li className="car-maintenance">
                               <div className="car-info-list-item">
                                 <InfoIcon />

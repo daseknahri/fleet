@@ -17,6 +17,8 @@ import {
 } from '@mui/icons-material'
 import * as bookcarsTypes from ':bookcars-types'
 import { strings as commonStrings } from '@/lang/common'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import * as UserService from '@/services/UserService'
 import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
@@ -167,7 +169,7 @@ const ClientDocuments = ({ user, className, onChange }: ClientDocumentsProps) =>
 
   return (
     <div className={`client-documents ${className || ''}`}>
-      <Typography variant="subtitle2" className="client-documents-title">{commonStrings.CLIENT_DOCUMENTS}</Typography>
+      <Typography variant="subtitle2" className="client-documents-title">{commonStrings.CLIENT_DOCUMENTS}<HelpIcon text={helpStrings.USER_U15} /></Typography>
       {documents.length === 0 && (
         <Typography variant="body2" className="client-documents-empty">—</Typography>
       )}

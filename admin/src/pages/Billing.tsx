@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import * as bookcarsTypes from ':bookcars-types'
 import Layout from '@/components/Layout'
 import { strings } from '@/lang/commercial'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import * as CommercialService from '@/services/CommercialService'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import * as helper from '@/utils/helper'
@@ -86,7 +88,7 @@ const Billing = () => {
   return (
     <Layout onLoad={() => {}} strict>
       <div className="commercial-page">
-        <h1>{strings.BILLING_TITLE}</h1>
+        <h1>{strings.BILLING_TITLE}<HelpIcon text={helpStrings.HELP_SUBSCRIPTION_149} /></h1>
         <p className="subtitle">{strings.BILLING_SUBTITLE}</p>
         {error && (
           <div className="commercial-alert block" role="alert">

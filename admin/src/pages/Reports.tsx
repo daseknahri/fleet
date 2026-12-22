@@ -6,6 +6,8 @@ import Layout from '@/components/Layout'
 import * as ReportService from '@/services/ReportService'
 import * as UserService from '@/services/UserService'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { formatAmount as formatSharedAmount } from '@/utils/format'
 import * as SupplierService from '@/services/SupplierService'
 import * as CarService from '@/services/CarService'
@@ -334,7 +336,7 @@ const Reports = () => {
       <div className="agency-dashboard">
         <Box className="agency-dashboard__heading">
           <div>
-            <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}</Typography>
+            <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}<HelpIcon text={`${helpStrings.HELP_REPORTS_BASIS} ${helpStrings.DASH_HELP_REVENUE} ${helpStrings.DASH_HELP_DEPOSITS} ${helpStrings.DASH_HELP_MARGIN} ${helpStrings.DASH_HELP_UTILIZATION}`} /></Typography>
             <Typography>{strings.SUBTITLE}</Typography>
           </div>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>

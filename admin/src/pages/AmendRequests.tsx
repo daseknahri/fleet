@@ -22,6 +22,8 @@ import AccessDenied from '@/components/AccessDenied'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import env from '@/config/env.config'
 import { strings } from '@/lang/amend-requests'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as commonStrings } from '@/lang/common'
 import * as helper from '@/utils/helper'
 import * as langHelper from '@/utils/langHelper'
@@ -216,7 +218,7 @@ const AmendRequests = () => {
     <Layout onLoad={onLoad} strict>
       {user && (
         <div className="amend-requests">
-          <h2>{strings.TITLE}</h2>
+          <h2>{strings.TITLE}<HelpIcon text={helpStrings.BK_H31} /></h2>
           {!canManageBookings ? (
             <AccessDenied />
           ) : (

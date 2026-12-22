@@ -3,7 +3,7 @@ import * as langHelper from '@/utils/langHelper'
 
 const strings = new LocalizedStrings({
   fr: {
-    EMPTY_LIST: 'Pas de notifications',
+    EMPTY_LIST: 'Rien pour le moment. Les nouvelles réservations, paiements déclarés et échéances apparaîtront ici. Une notification n’est pas une preuve de paiement : vérifiez toujours l’argent reçu.',
     VIEW: 'Consulter',
     MARK_AS_READ: 'Marquer comme lu',
     MARK_AS_UNREAD: 'Marquer comme non lu',
@@ -14,7 +14,7 @@ const strings = new LocalizedStrings({
     DELETE_NOTIFICATIONS: 'Êtes-vous sûr de vouloir supprimer ces notifications ?',
   },
   en: {
-    EMPTY_LIST: 'No notifications',
+    EMPTY_LIST: 'Nothing yet. New reservations, declared payments and due dates will appear here. A notification is not proof of payment: always verify money received.',
     VIEW: 'View',
     MARK_AS_READ: 'Mark as read',
     MARK_AS_UNREAD: 'Mark as unread',
@@ -25,7 +25,7 @@ const strings = new LocalizedStrings({
     DELETE_NOTIFICATIONS: 'Are you sure you want to delete these notifications?',
   },
   ar: {
-    EMPTY_LIST: 'لا توجد إشعارات',
+    EMPTY_LIST: 'لا شيء حاليًا. ستظهر هنا الحجوزات الجديدة والمدفوعات المعلنة والاستحقاقات. الإشعار ليس دليل دفع: تحقق دائمًا من المال المستلم.',
     VIEW: 'عرض',
     MARK_AS_READ: 'تحديد كمقروء',
     MARK_AS_UNREAD: 'تحديد كغير مقروء',
@@ -36,7 +36,7 @@ const strings = new LocalizedStrings({
     DELETE_NOTIFICATIONS: 'هل تريد حذف هذه الإشعارات؟',
   },
   es: {
-    EMPTY_LIST: 'No hay notificaciones',
+    EMPTY_LIST: 'Nada por ahora. Las nuevas reservas, pagos declarados y vencimientos aparecerán aquí. Una notificación no es prueba de pago: verifique siempre el dinero recibido.',
     VIEW: 'Ver',
     MARK_AS_READ: 'Marcar como leído',
     MARK_AS_UNREAD: 'Marcar como no leído',

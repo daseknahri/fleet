@@ -12,6 +12,8 @@ import * as helper from '@/utils/helper'
 import * as UserService from '@/services/UserService'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { strings } from '@/lang/team'
+import { strings as helpStrings } from '@/lang/help-texts'
+import { useAgencyPermissions } from '@/context/AgencyPermissionContext'
 
 import '@/assets/css/team.css'
 
@@ -69,6 +71,10 @@ const Team = () => {
   const [form, setForm] = useState<MembershipForm>(emptyForm)
 
   const canManage = useMemo(() => isAdmin || isAgencyOwner, [isAdmin, isAgencyOwner])
+  // Help+simplify: Manager sees Team read-only (backend canReadMemberships
+  // = Owner+Manager, manage = Owner only) instead of a dead end.
+  const agencyPermissions = useAgencyPermissions()
+  const isManager = agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
 
   const loadAgencies = useCallback(async () => {
     if (!isAdmin) {
@@ -137,13 +143,15 @@ const Team = () => {
     }
     if ((isAdmin || isAgencyOwner) && selectedAgencyId) {
       void loadMemberships(selectedAgencyId)
-    } else if (!isAdmin && !isAgencyOwner) {
+    } else if (isManager) {
+      void loadMemberships('')
+    } else if (!isAdmin && !isAgencyOwner && agencyPermissions?.loaded) {
       // QA 12 Dec — team administration is owner/manager only; other
       // staff get the unauthorized state without a 403 request.
       setLoading(false)
       setUnauthorized(true)
     }
-  }, [selectedAgencyId, isAdmin, isAgencyOwner, isRtl, loadMemberships, userKnown])
+  }, [selectedAgencyId, isAdmin, isAgencyOwner, isManager, agencyPermissions?.loaded, isRtl, loadMemberships, userKnown])
 
   const handleCreate = async () => {
     if (!form.email || !form.fullName || !form.password || !form.role) {
@@ -267,6 +275,7 @@ const Team = () => {
             </Alert>
           )}
           {unauthorized && <Alert severity="warning">{strings.UNAUTHORIZED}</Alert>}
+          {isManager && !canManage && <Alert severity="info">{helpStrings.TEAM_READONLY_NOTE}</Alert>}
 
           {isAdmin && (
             <div className="agency-team__agency-picker">
@@ -395,6 +404,14 @@ const Team = () => {
                 fullWidth
                 required
                 label={strings.ROLE}
+                helperText={({
+                  [bookcarsTypes.AgencyRole.Manager]: helpStrings.DASH_HELP_ROLE_MANAGER,
+                  [bookcarsTypes.AgencyRole.CounterAgent]: helpStrings.DASH_HELP_ROLE_COUNTER,
+                  [bookcarsTypes.AgencyRole.Accountant]: helpStrings.DASH_HELP_ROLE_ACCOUNTANT,
+                  [bookcarsTypes.AgencyRole.Mechanic]: helpStrings.DASH_HELP_ROLE_MECHANIC,
+                  [bookcarsTypes.AgencyRole.ReadOnly]: helpStrings.DASH_HELP_ROLE_READONLY,
+                  [bookcarsTypes.AgencyRole.Owner]: helpStrings.DASH_HELP_ROLE_OWNER,
+                } as Record<string, string>)[form.role]}
                 value={form.role}
                 onChange={(event) => setForm({ ...form, role: event.target.value as bookcarsTypes.AgencyRole })}
               >
@@ -405,7 +422,10 @@ const Team = () => {
                 ))}
               </TextField>
               <Typography variant="caption" color="text.secondary">
-                {strings.PASSWORD_HINT}
+                {helpStrings.DASH_PASSWORD_HINT}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" display="block">
+                {helpStrings.DASH_HELP_STATUS}
               </Typography>
             </DialogContent>
             <DialogActions>

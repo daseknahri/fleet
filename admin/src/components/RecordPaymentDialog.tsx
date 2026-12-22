@@ -4,6 +4,8 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as RentalPaymentService from '@/services/RentalPaymentService'
 import * as UserService from '@/services/UserService'
 import { strings } from '@/lang/payments'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { formatAmount as formatSharedAmount, MAX_MONEY_AMOUNT } from '@/utils/format'
 
@@ -113,7 +115,7 @@ const RecordPaymentDialog = ({ open, bookingId, bookingReference, initialAmount,
 
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth="xs">
-      <DialogTitle>{feedbackStrings.RECORD_PAYMENT}</DialogTitle>
+      <DialogTitle>{feedbackStrings.RECORD_PAYMENT}<HelpIcon text={`${helpStrings.HELP_RECORD_PAYMENT} ${helpStrings.HELP_PARTIAL_OVERPAY} ${helpStrings.HELP_DEPOSIT_METHOD}`} /></DialogTitle>
       <DialogContent sx={{ display: 'grid', gap: 2, pt: 1 }}>
         <Typography>{`${feedbackStrings.BOOKING}: ${bookingReference}`}</Typography>
         {remaining !== null && (

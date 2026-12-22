@@ -21,6 +21,7 @@ import * as RentalPaymentService from '@/services/RentalPaymentService'
 import * as UserService from '@/services/UserService'
 import * as helper from '@/utils/helper'
 import { strings } from '@/lang/payments'
+import { strings as helpStrings } from '@/lang/help-texts'
 import { strings as commonStrings } from '@/lang/common'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
@@ -866,7 +867,17 @@ const Payments = () => {
   const purposeLabel = (purpose: bookcarsTypes.RentalPaymentPurpose) => purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? strings.DEPOSIT : purpose === bookcarsTypes.RentalPaymentPurpose.Charge ? strings.CHARGE : purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash ? strings.CHARGE_CASH : strings.RENT
   const statusLabel = (status?: bookcarsTypes.RentalPaymentStatus) => status === bookcarsTypes.RentalPaymentStatus.Reversed ? strings.REVERSED : status === bookcarsTypes.RentalPaymentStatus.Pending ? strings.PENDING : status === bookcarsTypes.RentalPaymentStatus.Rejected ? strings.REJECTED : status === bookcarsTypes.RentalPaymentStatus.RefundOwed ? strings.REFUND_OWED : strings.POSTED
   const setField = (key: keyof PaymentForm) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    setForm((current) => ({ ...current, [key]: event.target.value }))
+    setForm((current) => {
+      const next = { ...current, [key]: event.target.value }
+      // Help+simplify: deposit is cash/wire only — never offer or
+      // keep card/other for a deposit purpose.
+      if (next.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit
+        && next.method !== bookcarsTypes.RentalPaymentMethod.Cash
+        && next.method !== bookcarsTypes.RentalPaymentMethod.BankTransfer) {
+        next.method = bookcarsTypes.RentalPaymentMethod.Cash
+      }
+      return next
+    })
   }
 
   return (
@@ -875,7 +886,7 @@ const Payments = () => {
       <div className="agency-payments">
         <div className="agency-payments__heading">
           <div>
-            <Typography component="h1" className="agency-payments__title">{strings.TITLE}<HelpIcon text={strings.HELP_PAYMENTS} /></Typography>
+            <Typography component="h1" className="agency-payments__title">{strings.TITLE}<HelpIcon text={`${strings.HELP_PAYMENTS} ${helpStrings.HELP_PAYMENTS_CARDS}`} /></Typography>
             <Typography className="agency-payments__subtitle">{strings.SUBTITLE}</Typography>
           </div>
           {canRecordPayments && <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => openNew()} disabled={!eligibleBookings.length}>{strings.ADD}</Button>}
@@ -895,7 +906,7 @@ const Payments = () => {
           <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.DEPOSITS_HELD_TOTAL}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : depositsHeldTotal === null ? '—' : formatAmount(depositsHeldTotal)}</strong></CardContent></Card>
           <Card><CardContent><span className="agency-payments__summary-icon"><ReceiptLongRoundedIcon /></span><small>{strings.ENTRIES}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : paymentsTotal}</strong></CardContent></Card>
           <Card><CardContent><span className="agency-payments__summary-icon agency-payments__summary-icon--warning"><WarningAmberRoundedIcon /></span><small>{strings.OVERDUE}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : overdueTotal === null ? '—' : formatAmount(overdueTotal)}</strong></CardContent></Card>
-          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.COLLECTIONS}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : !collections ? '—' : `${formatAmount(collections.collected)} / ${formatAmount(collections.contractAmount)}`}</strong>{collections && <small>{strings.COLLECTION_RATE}: {collections.collectionRatePct === null ? '—' : `${collections.collectionRatePct.toFixed(2)}%`}</small>}</CardContent></Card>
+          <Card><CardContent><span className="agency-payments__summary-icon"><PaymentsRoundedIcon /></span><small>{strings.COLLECTIONS}</small><strong>{loading ? (<span className="agency-payments__loading"><CircularProgress size={16} /> {commonStrings.LOADING}</span>) : !collections ? '—' : `${formatAmount(collections.collected)} / ${formatAmount(collections.contractAmount)}`}</strong>{collections && <small>{strings.COLLECTION_RATE}: {collections.collectionRatePct === null ? '—' : `${collections.collectionRatePct.toFixed(0)}%`}</small>}</CardContent></Card>
         </div>
         <div className="agency-payments__tabs" role="tablist">
           <Button variant={activeTab === 'receivables' ? 'contained' : 'outlined'} size="small" onClick={() => setActiveTab('receivables')}>{strings.TAB_RECEIVABLES}</Button>
@@ -904,7 +915,7 @@ const Payments = () => {
         </div>
         {activeTab === 'receivables' && (
         <section className="agency-payments__panel agency-payments__receivables">
-          <div className="agency-payments__panel-title">{strings.RECEIVABLES}<HelpIcon text={strings.HELP_RECEIVABLES} /></div>
+          <div className="agency-payments__panel-title">{strings.RECEIVABLES}<HelpIcon text={`${strings.HELP_RECEIVABLES} ${helpStrings.HELP_RECEIVABLE_ROW} ${helpStrings.HELP_DUE_DATES}`} /></div>
           {clientIdFilter && (
             <div className="agency-payments__client-filter" title={strings.CLEAR_CLIENT_FILTER}>
               <Chip
@@ -929,7 +940,7 @@ const Payments = () => {
               <MenuItem value="age-30-plus">{strings.FILTER_AGE_30_PLUS}</MenuItem>
             </TextField>
           </div>
-          <div className="agency-payments__table-head agency-payments__receivables-head"><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.OUTSTANDING}</span><span>{strings.PAID}</span><span>{strings.DEPOSIT}</span><span>{strings.DEPOSIT_HELD}</span><span>{strings.DUE}</span><span>{strings.AGE}</span><span>{strings.LAST_REMINDED}</span><span>{strings.ACTIONS}</span></div>
+          <div className="agency-payments__table-head agency-payments__receivables-head"><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.OUTSTANDING}</span><span>{strings.PAID}</span><span>{strings.DEPOSIT_DUE}</span><span>{strings.DEPOSIT_HELD}</span><span>{strings.DUE}</span><span>{strings.AGE}</span><span>{strings.LAST_REMINDED}</span><span>{strings.ACTIONS}</span></div>
           {loading ? <div className="agency-payments__empty"><CircularProgress size={20} /> {commonStrings.LOADING}</div> : visibleReceivableRows.length === 0 ? (
             <div className="agency-payments__empty"><WarningAmberRoundedIcon /><p>{strings.NO_OVERDUE}</p></div>
           ) : visibleReceivableRows.map((row) => (
@@ -939,7 +950,7 @@ const Payments = () => {
               <span data-label={strings.VEHICLE}>{carName(row.booking)}</span>
               <strong data-label={strings.OUTSTANDING}>{formatAmount(row.outstandingBalance)}</strong>
               <span data-label={strings.PAID}>{formatAmount(row.paidRent)}{row.overpaidAmount ? (<><br /><small>{strings.OVERPAID}: {formatAmount(row.overpaidAmount)}</small></>) : null}</span>
-              <span data-label={strings.DEPOSIT}>{formatAmount(row.depositDue)}</span>
+              <span data-label={strings.DEPOSIT_DUE}>{formatAmount(row.depositDue)}</span>
               <span data-label={strings.DEPOSIT_HELD}>{formatAmount(row.depositHeld)}</span>
               <span data-label={strings.DUE}>{formatDate(new Date(row.paymentDueAt || row.dueAt || row.booking.to))}</span>
               <span data-label={strings.AGE}>{ageLabel(row)}</span>
@@ -1068,7 +1079,7 @@ const Payments = () => {
         )}
       </Menu>
       <Dialog open={dialogOpen} onClose={() => { if (!saving) { setDialogOpen(false); setRefundBooking(null) } }} fullWidth maxWidth="sm">
-        <DialogTitle>{editingPayment ? strings.EDIT_PAYMENT : strings.NEW}</DialogTitle>
+        <DialogTitle>{editingPayment ? strings.EDIT_PAYMENT : strings.NEW}<HelpIcon text={`${helpStrings.HELP_RECORD_PAYMENT} ${helpStrings.HELP_PARTIAL_OVERPAY} ${helpStrings.HELP_CHARGE_KEPT_VS_CASH}`} /></DialogTitle>
         <DialogContent className="agency-payments__form">
           {formError && <Alert severity="error">{strings.SAVE_ERROR}</Alert>}
           <TextField select fullWidth required label={strings.BOOKING} value={form.booking} onChange={setField('booking')}>
@@ -1090,8 +1101,10 @@ const Payments = () => {
           <div className="agency-payments__form-grid">
             <TextField fullWidth required type="date" label={strings.DATE_FIELD} value={form.date} onChange={setField('date')} InputLabelProps={{ shrink: true }} />
             <TextField fullWidth required type="number" label={strings.AMOUNT} value={form.amount} onChange={setField('amount')} inputProps={{ min: 0.01, step: 0.01, max: Math.min(cap ?? MAX_MONEY_AMOUNT, MAX_MONEY_AMOUNT) }} />
-            <TextField select fullWidth required label={strings.METHOD} value={form.method} onChange={setField('method')}>
-              {Object.values(bookcarsTypes.RentalPaymentMethod).map((method) => <MenuItem key={method} value={method}>{methodLabel(method)}</MenuItem>)}
+            <TextField select fullWidth required label={strings.METHOD} value={form.method} onChange={setField('method')} helperText={form.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? helpStrings.HELP_DEPOSIT_METHOD : undefined}>
+              {(form.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit
+                ? [bookcarsTypes.RentalPaymentMethod.Cash, bookcarsTypes.RentalPaymentMethod.BankTransfer]
+                : Object.values(bookcarsTypes.RentalPaymentMethod)).map((method) => <MenuItem key={method} value={method}>{methodLabel(method)}</MenuItem>)}
             </TextField>
             <TextField fullWidth label={strings.REFERENCE} value={form.reference} onChange={setField('reference')} inputProps={{ maxLength: 160 }} />
           </div>

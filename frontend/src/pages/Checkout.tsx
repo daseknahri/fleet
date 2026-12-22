@@ -601,14 +601,21 @@ const Checkout = () => {
         // same-location guest previously saw an inflated total plus a
         // spurious fee row.
         _oneWayFee = (dropOffLocationId !== pickupLocationId && _car.oneWayFee) ? await PaymentService.convertPrice(_car.oneWayFee) : 0
-        _depositPrice = _car.deposit > 0 ? await PaymentService.convertPrice(_car.deposit) : 0
+        // Help+simplify (M-P0-4): display the same clamped deposit
+        // the backend takes: clamp(deposit x (1+rate)) into
+        // [1,500, 5,000] MAD (0 stays 0), then convert for display.
+        const depositMad = _car.deposit > 0
+          ? Math.min(5000, Math.max(1500, _car.deposit * (1 + priceChangeRate / 100)))
+          : 0
+        _depositPrice = depositMad > 0 ? await PaymentService.convertPrice(depositMad) : 0
       } catch {
         _price = bookcarsHelper.calculateTotalPrice(_car, _from, _to, priceChangeRate)
         _oneWayFee = (dropOffLocationId !== pickupLocationId && _car.oneWayFee) ? _car.oneWayFee : 0
-        _depositPrice = _car.deposit > 0 ? _car.deposit : 0
+        _depositPrice = _car.deposit > 0
+          ? Math.min(5000, Math.max(1500, _car.deposit * (1 + priceChangeRate / 100)))
+          : 0
         setConversionFallback(true)
       }
-      _depositPrice += _depositPrice * (priceChangeRate / 100)
 
       const included = (val: number) => val === 0
 
@@ -1181,6 +1188,9 @@ const Checkout = () => {
                           never saw the cancellation terms. */}
                       <div className="payment-info-row">
                         <div className="payment-info-title">{strings.CANCELLATION_POLICY}</div>
+                      </div>
+                      <div className="payment-info-row">
+                        <div className="payment-info-title">{strings.HELP_CHECKOUT_EQUATION}</div>
                       </div>
                       {conversionFallback && (
                         <div className="price-conversion-fallback">{csStrings.PRICES_IN_BASE_CURRENCY}</div>

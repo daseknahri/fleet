@@ -68,6 +68,7 @@ import HelpIcon from '@/components/HelpIcon'
 
 import * as UserService from '@/services/UserService'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
+import { strings as helpStrings } from '@/lang/help-texts'
 import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale, MAX_MONEY_AMOUNT } from '@/utils/format'
 
 import * as helper from '@/utils/helper'
@@ -1594,7 +1595,7 @@ return
 
           <div>
 
-            <Typography component="h1" className="agency-maintenance__title">{strings.TITLE}<HelpIcon text={strings.HELP_EXPENSE_FORM} /></Typography>
+            <Typography component="h1" className="agency-maintenance__title">{strings.TITLE}<HelpIcon text={`${strings.HELP_EXPENSE_FORM} ${helpStrings.HELP_EXPENSE_PAID}`} /></Typography>
 
             <Typography className="agency-maintenance__subtitle">{strings.SUBTITLE}</Typography>
 

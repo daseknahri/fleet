@@ -45,6 +45,7 @@ import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
 import { formatAmount as formatSharedAmount, uiLocale, AGENCY_TIME_ZONE, agencyDayStartMs, agencyDayEndMs, agencyDateParts, agencyDateInputBoundsMs } from '@/utils/format'
 import { strings } from '@/lang/dashboard'
+import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
 
 import '@/assets/css/dashboard.css'
@@ -966,7 +967,7 @@ const Dashboard = () => {
           <span className="agency-dashboard__metric-icon"><PaymentsRoundedIcon /></span>
           {renderCustomControls('kpi', 'amounts')}
         </div>
-        <Typography className="agency-dashboard__metric-label">{strings.CONTRACT_AMOUNTS}<HelpIcon text={strings.HELP_AMOUNTS} /></Typography>
+        <Typography className="agency-dashboard__metric-label">{strings.CONTRACT_AMOUNTS}<HelpIcon text={`${strings.HELP_AMOUNTS} ${helpStrings.HELP_DASHBOARD_MONEY}`} /></Typography>
         {summaryMode ? blockBody(summaryBlock.status, () => void loadSummary(), (
           <>
             <Tooltip title={strings.AMOUNTS_TOOLTIP}>
@@ -1059,7 +1060,7 @@ const Dashboard = () => {
           <span className="agency-dashboard__metric-icon"><KeyRoundedIcon /></span>
           {renderCustomControls('kpi', 'treasury')}
         </div>
-        <Typography className="agency-dashboard__metric-label">{strings.TREASURY}</Typography>
+        <Typography className="agency-dashboard__metric-label">{strings.TREASURY}<HelpIcon text={helpStrings.DASH_HELP_TREASURY} /></Typography>
         {blockBody(cashBlock.status, () => void loadCash(), (
           openCashSessions.length === 0 ? (
             <Typography className="agency-dashboard__metric-detail">{strings.NO_OPEN_SESSION}</Typography>
@@ -1112,7 +1113,7 @@ const Dashboard = () => {
     <Card className="agency-dashboard__panel" key="credit">
       <CardContent>
         <div className="agency-dashboard__panel-heading">
-          <Typography component="h2" className="agency-dashboard__panel-title">{strings.CREDIT_DUE}</Typography>
+          <Typography component="h2" className="agency-dashboard__panel-title">{strings.CREDIT_DUE}<HelpIcon text={`${helpStrings.DASH_HELP_CREDIT} ${helpStrings.HELP_CREDIT_DUE_30D}`} /></Typography>
           <span>{partialChip(carsBlock.partial)}{renderCustomControls('attention', 'credit')}</span>
         </div>
         {blockBody(carsBlock.status, () => void loadCars(supplierIdsRef.current), (
@@ -1398,6 +1399,7 @@ const Dashboard = () => {
             <Button variant="outlined" startIcon={<TuneRoundedIcon />} onClick={() => setCustomizeMode((v) => !v)}>
               {customizeMode ? strings.CUSTOMIZE_DONE : strings.CUSTOMIZE}
             </Button>
+            <HelpIcon text={helpStrings.DASH_HELP_CUSTOMIZE} />
             {canManageBookings && (
               <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => navigate('/create-booking')} className="agency-dashboard__primary-action">
                 {strings.NEW_BOOKING}
@@ -1411,18 +1413,31 @@ const Dashboard = () => {
         <Card className="agency-dashboard__panel">
           <CardContent>
             <div className="agency-dashboard__panel-heading">
-              <Typography component="h2" className="agency-dashboard__panel-title">{strings.ACTION_QUEUE}</Typography>
+              <Typography component="h2" className="agency-dashboard__panel-title">{strings.ACTION_QUEUE}<HelpIcon text={helpStrings.DASH_HELP_QUEUE} /></Typography>
               {queue.status === 'error' && (
                 <span className="agency-dashboard__inline-error">{strings.QUEUE_LOAD_ERROR} <Button size="small" onClick={() => void loadQueue(supplierIdsRef.current)}>{strings.RETRY}</Button></span>
               )}
             </div>
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              <Button className={queue.approvals ? undefined : 'agency-dashboard__queue-zero'} variant={queue.approvals ? 'contained' : 'outlined'} color={queue.approvals ? 'warning' : 'inherit'} onClick={() => navigate('/approbations')}>{`${strings.PENDING_APPROVALS}: ${queue.status === 'loading' ? '…' : queue.approvals ?? '—'}`}</Button>
-              <Button className={queue.cancels ? undefined : 'agency-dashboard__queue-zero'} variant={queue.cancels ? 'contained' : 'outlined'} color={queue.cancels ? 'warning' : 'inherit'} onClick={() => navigate('/cancel-requests')}>{`${strings.CANCEL_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.cancels ?? '—'}`}</Button>
-              <Button className={queue.amends ? undefined : 'agency-dashboard__queue-zero'} variant={queue.amends ? 'contained' : 'outlined'} color={queue.amends ? 'warning' : 'inherit'} onClick={() => navigate('/amend-requests')}>{`${strings.AMEND_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.amends ?? '—'}`}</Button>
-              <Button className={queue.refunds ? undefined : 'agency-dashboard__queue-zero'} variant={queue.refunds ? 'contained' : 'outlined'} color={queue.refunds ? 'error' : 'inherit'} onClick={() => navigate('/payments')}>{`${strings.PENDING_REFUNDS}: ${queue.status === 'loading' ? '…' : queue.refunds ?? '—'}`}</Button>
-              <Button className={queue.whatsapp ? undefined : 'agency-dashboard__queue-zero'} variant={queue.whatsapp ? 'contained' : 'outlined'} color={queue.whatsapp ? 'warning' : 'inherit'} onClick={() => navigate('/whatsapp-payments')}>{`${strings.PENDING_WHATSAPP}: ${queue.status === 'loading' ? '…' : queue.whatsapp ?? '—'}`}</Button>
+              {(queue.status === 'loading' || (queue.approvals ?? 0) > 0) && (
+                <Button className={queue.approvals ? undefined : 'agency-dashboard__queue-zero'} variant={queue.approvals ? 'contained' : 'outlined'} color={queue.approvals ? 'warning' : 'inherit'} onClick={() => navigate('/approbations')}>{`${strings.PENDING_APPROVALS}: ${queue.status === 'loading' ? '…' : queue.approvals ?? '—'}`}</Button>
+              )}
+              {(queue.status === 'loading' || (queue.cancels ?? 0) > 0) && (
+                <Button className={queue.cancels ? undefined : 'agency-dashboard__queue-zero'} variant={queue.cancels ? 'contained' : 'outlined'} color={queue.cancels ? 'warning' : 'inherit'} onClick={() => navigate('/cancel-requests')}>{`${strings.CANCEL_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.cancels ?? '—'}`}</Button>
+              )}
+              {(queue.status === 'loading' || (queue.amends ?? 0) > 0) && (
+                <Button className={queue.amends ? undefined : 'agency-dashboard__queue-zero'} variant={queue.amends ? 'contained' : 'outlined'} color={queue.amends ? 'warning' : 'inherit'} onClick={() => navigate('/amend-requests')}>{`${strings.AMEND_REQUESTS}: ${queue.status === 'loading' ? '…' : queue.amends ?? '—'}`}</Button>
+              )}
+              {(queue.status === 'loading' || (queue.refunds ?? 0) > 0) && (
+                <Button className={queue.refunds ? undefined : 'agency-dashboard__queue-zero'} variant={queue.refunds ? 'contained' : 'outlined'} color={queue.refunds ? 'error' : 'inherit'} onClick={() => navigate('/payments')}>{`${strings.PENDING_REFUNDS}: ${queue.status === 'loading' ? '…' : queue.refunds ?? '—'}`}</Button>
+              )}
+              {(queue.status === 'loading' || (queue.whatsapp ?? 0) > 0) && (
+                <Button className={queue.whatsapp ? undefined : 'agency-dashboard__queue-zero'} variant={queue.whatsapp ? 'contained' : 'outlined'} color={queue.whatsapp ? 'warning' : 'inherit'} onClick={() => navigate('/whatsapp-payments')}>{`${strings.PENDING_WHATSAPP}: ${queue.status === 'loading' ? '…' : queue.whatsapp ?? '—'}`}</Button>
+              )}
             </Stack>
+            {queue.status === 'ready' && !queue.approvals && !queue.cancels && !queue.amends && !queue.refunds && !queue.whatsapp && (
+              <Typography color="text.secondary">{helpStrings.NO_DECISIONS_TODAY}</Typography>
+            )}
             <Typography component="h3" className="agency-dashboard__panel-title" sx={{ mt: 2 }}>{`${strings.PAYMENT_DEADLINES} (${bookingsBlock.status === 'ready' ? paymentDeadlines.length : '…'})`}</Typography>
             {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
               paymentDeadlines.length === 0

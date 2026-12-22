@@ -34,7 +34,7 @@ const strings = new LocalizedStrings({
     CONFIRM_RETURN_BODY: 'تسجيل الإرجاع بعدّاد {odometer} ووقود {fuel}٪؟ ينتقل العقد إلى فحص الإرجاع.',
     CONFIRM_CHARGE_BODY: '{decision} هذه الرسوم {amount} {currency} ({reason})؟',
     CONFIRM_CREATE_CHARGES_BODY: 'إنشاء {count} رسوم مختارة بمجموع {amount} {currency}؟ ما تزال تحتاج موافقة قبل الفوترة.',
-    CONFIRM_COMPLETE_BODY: 'إنهاء هذا العقد؟ التأمين المحتجز {held}، المحفوظ {kept}، المسترد {returned}. سيُغلق العقد.',
+    CONFIRM_COMPLETE_BODY: 'إنهاء هذا العقد؟ مبلغ الضمان المحتجز {held}، المحفوظ {kept}، المسترد {returned}. سيُغلق العقد.',
     SUCCESS_HANDOVER: 'سُجّل التسليم — السيارة خارجة.',
     SUCCESS_RETURN: 'سُجّل الإرجاع — تحقق من التسوية بعد ذلك.',
     SUCCESS_CHARGE: 'سُجّل قرار الرسوم.',

@@ -19,6 +19,8 @@ import env from '@/config/env.config'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as ulStrings } from '@/lang/user-list'
 import { strings as trashStrings } from '@/lang/trash'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import * as UserService from '@/services/UserService'
 import * as RentalPaymentService from '@/services/RentalPaymentService'
 import * as helper from '@/utils/helper'
@@ -252,6 +254,11 @@ const User = () => {
                 {user.location}
               </Typography>
             )}
+            {user.email && (
+              <Typography variant="h6" className="user-info">
+                {user.email}
+              </Typography>
+            )}
             {user.phone && (
               <Typography variant="h6" className="user-info">
                 {user.phone}
@@ -260,9 +267,10 @@ const User = () => {
             {user.license && (
               <div className="license">
                 <span>{commonStrings.LICENSE}</span>
-                <Link href={`${bookcarsHelper.trimEnd(env.API_HOST, '/')}/api/user-license/${user._id}/${encodeURIComponent(user.license)}`} target="_blank" rel="noreferrer">
-                  {user.license}
-                </Link>
+                <Button size="small" onClick={() => { void helper.openAuthenticatedDocument(`${env.API_HOST.replace(/\/$/, '')}/api/user-license/${user._id}/${encodeURIComponent(user.license!)}`) }}>
+                  {commonStrings.VIEW_DOCUMENT}
+                </Button>
+                <HelpIcon text={helpStrings.USER_U6} />
               </div>
             )}
             {user.type === bookcarsTypes.UserType.User && (
@@ -303,7 +311,7 @@ const User = () => {
                 {balance && (
                   <>
                     <Typography variant="body2" className="user-info">
-                      {`${commonStrings.BALANCE_DUE}: `}
+                      {`${commonStrings.BALANCE_DUE}: `}<HelpIcon text={helpStrings.USER_U16} />
                       <Link href={`/payments?clientId=${user._id}`}>
                         {bookcarsHelper.formatPrice(balance.outstanding, commonStrings.CURRENCY, loggedUser.language || env.DEFAULT_LANGUAGE)}
                       </Link>

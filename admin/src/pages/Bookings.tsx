@@ -9,6 +9,7 @@ import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import env from '@/config/env.config'
 import { strings } from '@/lang/bookings'
+import { strings as helpStrings } from '@/lang/help-texts'
 import { strings as trashStrings } from '@/lang/trash'
 import { strings as cancelStrings } from '@/lang/cancel-requests'
 import { strings as amendStrings } from '@/lang/amend-requests'
@@ -154,7 +155,7 @@ const Bookings = () => {
         <div className="bookings">
           <div className="bookings-head">
             <div className="bookings-head__title">
-              <Typography component="h1" className="bookings__title">{strings.TITLE}</Typography>
+              <Typography component="h1" className="bookings__title">{strings.TITLE}<HelpIcon text={`${helpStrings.BK_H14} ${helpStrings.BK_H16}`} /></Typography>
               {rowCount !== null && <span className="bookings-head__count">{rowCount}</span>}
               <HelpIcon text={strings.HELP_BOOKINGS} />
             </div>

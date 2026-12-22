@@ -20,6 +20,8 @@ import AccessDenied from '@/components/AccessDenied'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import env from '@/config/env.config'
 import { strings } from '@/lang/whatsapp-payments'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as commonStrings } from '@/lang/common'
 import * as helper from '@/utils/helper'
 import * as langHelper from '@/utils/langHelper'
@@ -202,7 +204,7 @@ const WhatsAppPayments = () => {
       {user && (
         <div className="agency-dashboard">
           <div className="agency-dashboard__heading">
-            <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}</Typography>
+            <Typography component="h1" className="agency-dashboard__title">{strings.TITLE}<HelpIcon text={helpStrings.HELP_WHATSAPP_CONFIRM} /></Typography>
           </div>
           {!canReadPayments ? (
             <AccessDenied />

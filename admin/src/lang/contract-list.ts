@@ -3,7 +3,7 @@ import * as langHelper from '@/utils/langHelper'
 
 const strings = new LocalizedStrings({
   fr: {
-    TITLE: 'Contrats',
+    TITLE: 'Réservations',
     UPLOAD_CONTRACT: 'Charger un contrat',
     DELETE_CONTRACT: 'Supprimer le contrat',
   },

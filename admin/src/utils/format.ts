@@ -23,8 +23,12 @@ export const uiLocale = () => {
   return language === 'ar' ? 'ar-MA' : language === 'fr' ? 'fr-MA' : language === 'es' ? 'es-ES' : 'en-GB'
 }
 
+// Help+simplify 21 Dec 2026 (M-P0-7): wrap every amount in a bidi
+// isolate (U+2066..U+2069) so number+currency+sign never reorder
+// inside an Arabic sentence (the "MAD 500 1" bug class). UI only:
+// backend formatPrice (PDF/email) is deliberately untouched.
 export const formatAmount = (amount: number | undefined | null, currency?: string) => (
-  `${new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0)} ${currency || env.CURRENCY}`
+  `\u2066${new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0)} ${currency || env.CURRENCY}\u2069`
 )
 
 export const formatDateTime = (value: Date | string | undefined | null) => (value

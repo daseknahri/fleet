@@ -94,8 +94,8 @@ const NOUNS: Record<string, Triple> = {
   'dashboard request': ['demande tableau de bord', 'طلب لوحة التحكم', 'solicitud del panel'],
   decision: ['décision', 'القرار', 'decisión'],
   'delivery channel': ['canal d’envoi', 'قناة الإرسال', 'canal de envío'],
-  'deposit disposition': ['disposition de la caution', 'تصرف الوديعة', 'disposición de la fianza'],
-  'deposit settlement': ['règlement de la caution', 'تسوية الوديعة', 'liquidación de la fianza'],
+  'deposit disposition': ['disposition de la caution', 'تصرف مبلغ الضمان', 'disposición de la fianza'],
+  'deposit settlement': ['règlement de la caution', 'تسوية مبلغ الضمان', 'liquidación de la fianza'],
   'document reference': ['référence de document', 'مرجع الوثيقة', 'referencia de documento'],
   'document status': ['statut du document', 'حالة الوثيقة', 'estado del documento'],
   'draft invoice void': ['annulation de brouillon de facture', 'إلغاء مسودة الفاتورة', 'anulación de borrador de factura'],
@@ -236,7 +236,7 @@ const EXACT: Record<string, Triple> = {
   'Sign in as the driver, or provide the driver details to check out.': ['Connectez-vous en tant que conducteur ou fournissez ses coordonnées pour continuer.', 'سجل الدخول كسائق أو قدم بياناته للمتابعة.', 'Inicia sesión como conductor o proporciona sus datos para continuar.'],
   'Driver does not meet the minimum age requirement': ['Le conducteur n’a pas l’âge minimum requis.', 'السائق لا يستوفي الحد الأدنى للعمر.', 'El conductor no cumple la edad mínima.'],
   'Pick-up and drop-off locations must be available for this vehicle': ['Les lieux de prise en charge et de retour doivent être disponibles pour ce véhicule.', 'يجب أن تكون مواقع الاستلام والتسليم متاحة لهذه السيارة.', 'Los lugares de recogida y devolución deben estar disponibles para este vehículo.'],
-  'The selected deposit payment is not available': ['Le paiement de caution sélectionné n’est pas disponible.', 'دفع الوديعة المختار غير متاح.', 'El pago de fianza seleccionado no está disponible.'],
+  'The selected deposit payment is not available': ['Le paiement de caution sélectionné n’est pas disponible.', 'دفع مبلغ الضمان المختار غير متاح.', 'El pago de fianza seleccionado no está disponible.'],
   'The selected checkout amount must be greater than zero': ['Le montant sélectionné doit être supérieur à zéro.', 'يجب أن يكون المبلغ المختار أكبر من صفر.', 'El importe seleccionado debe ser mayor que cero.'],
   'Currency conversion is temporarily unavailable; please retry checkout': ['Conversion de devise temporairement indisponible ; réessayez.', 'تحويل العملة غير متاح مؤقتا؛ حاول مجددا.', 'Conversión de moneda no disponible temporalmente; inténtalo de nuevo.'],
   'Pay later is not available for this agency': ['Le paiement différé n’est pas disponible pour cette agence.', 'الدفع لاحقا غير متاح لهذه الوكالة.', 'El pago aplazado no está disponible para esta agencia.'],
@@ -462,6 +462,63 @@ const TEMPLATES: Array<[RegExp, Triple]> = [
   [/^A reason of at least 3 characters is required$/, ['Un motif d’au moins 3 caractères est requis.', 'يلزم سبب من 3 أحرف على الأقل.', 'Se requiere un motivo de al menos 3 caracteres.']],
 ]
 
+
+// Help+simplify 21 Dec 2026: coded refusals (CODE: English sentence)
+// get a plain localized sentence by code, so an AR/FR operator never
+// sees a raw English code at the moment he is blocked. Amounts/dates
+// in the original sentence are dropped only where the code alone
+// carries the action; the UI shows the money plan separately.
+const CODED: Record<string, Triple> = {
+  AMENDMENT_TERMINAL: ['Cette réservation est terminée ou annulée : elle ne peut plus être modifiée.', 'هذا الحجز منتهٍ أو ملغي: لا يمكن تعديله.', 'Esta reserva está completada o cancelada: ya no se puede modificar.'],
+  AMENDMENT_FROM_AFTER_HANDOVER: ['La voiture est déjà sortie : la date de départ ne peut plus changer, seul le retour peut être repoussé.', 'السيارة خرجت بالفعل: تاريخ الانطلاق لا يتغير، والرجوع يمكن تأجيله فقط.', 'El coche ya salió: la fecha de inicio no puede cambiar, solo puede retrasarse la devolución.'],
+  AMENDMENT_SHORTEN_ACTIVE: ['La voiture est sortie : le retour peut seulement être repoussé, pas avancé. Pour raccourcir, enregistrez le retour.', 'السيارة خرجت: الرجوع يمكن تأجيله فقط لا تقديمه. للتقصير سجّل الرجوع.', 'El coche está fuera: la devolución solo puede retrasarse, no adelantarse. Para acortar, registre la devolución.'],
+  AMENDMENT_CORRECTION_AFTER_HANDOVER: ['Correction impossible après la remise des clés.', 'التصحيح غير ممكن بعد تسليم المفاتيح.', 'Corrección no posible tras la entrega de llaves.'],
+  AMENDMENT_DATE_AFTER_RETURN: ['La voiture est déjà revenue : les dates ne peuvent plus changer.', 'السيارة رجعت بالفعل: التواريخ لا يمكن تغييرها.', 'El coche ya volvió: las fechas ya no pueden cambiar.'],
+  AMENDMENT_PAST_FROM: ['La nouvelle date de départ ne peut pas être dans le passé.', 'تاريخ الانطلاق الجديد لا يمكن أن يكون في الماضي.', 'La nueva fecha de inicio no puede estar en el pasado.'],
+  AMENDMENT_PAST_TO: ['La nouvelle date de retour ne peut pas être dans le passé.', 'تاريخ الرجوع الجديد لا يمكن أن يكون في الماضي.', 'La nueva fecha de devolución no puede estar en el pasado.'],
+  AMENDMENT_NO_CHANGE: ['Rien n’a changé : modifiez une date puis appliquez.', 'لم يتغير شيء: غيّر تاريخاً ثم طبّق.', 'Nada cambió: cambie una fecha y aplique.'],
+  AMENDMENT_ISSUED_INVOICE: ['Une facture est émise pour cette réservation : annulez-la avant de modifier.', 'صدرت فاتورة لهذا الحجز: ألغِها قبل التعديل.', 'Hay una factura emitida para esta reserva: anúlela antes de modificar.'],
+  AMENDMENT_REASON: ['Motif de modification requis (3 à 1000 caractères).', 'سبب التعديل مطلوب (3 إلى 1000 حرف).', 'Motivo de modificación requerido (3 a 1000 caracteres).'],
+  PAYMENT_NOT_CONFIRMED: ['L’argent n’est pas encore confirmé par le gérant/comptable : la remise des clés est bloquée.', 'المال لم يؤكده المسير/المحاسب بعد: تسليم المفاتيح ممنوع.', 'El dinero aún no está confirmado por el gerente/contable: la entrega de llaves está bloqueada.'],
+  DEPOSIT_NOT_COLLECTED: ['La caution n’est pas encore encaissée (espèces ou virement) : la remise des clés est bloquée.', 'مبلغ الضمان لم يُقبض بعد (نقداً أو بتحويل): تسليم المفاتيح ممنوع.', 'La fianza aún no está cobrada (efectivo o transferencia): la entrega de llaves está bloqueada.'],
+  DEPOSIT_METHOD: ['La caution se paie en espèces ou par virement uniquement — pas de chèque, pas de carte.', 'مبلغ الضمان نقداً أو بتحويل بنكي فقط — لا شيك ولا بطاقة.', 'La fianza se paga solo en efectivo o transferencia, sin cheque ni tarjeta.'],
+  CAR_NOT_BOOKABLE: ['Cette voiture ne peut pas être louée maintenant (maintenance, arrêtée ou indisponible). Vérifiez son statut dans Voitures.', 'هذه السيارة لا يمكن كراؤها الآن (صيانة أو متوقفة أو غير متاحة). تحقق من حالتها في «السيارات».', 'Este coche no se puede alquilar ahora (mantenimiento, detenido o no disponible). Revise su estado en Coches.'],
+  CAR_LOCATION_MISMATCH: ['Cette voiture n’est pas à ce lieu de départ. Choisissez son lieu ou une autre voiture.', 'هذه السيارة ليست في مكان الانطلاق هذا. اختر مكانها أو سيارة أخرى.', 'Este coche no está en este lugar de recogida. Elija su lugar u otro coche.'],
+  MAINTENANCE_BLOCKS_HANDOVER: ['La voiture est en maintenance : remise des clés bloquée.', 'السيارة في الصيانة: تسليم المفاتيح ممنوع.', 'El coche está en mantenimiento: entrega de llaves bloqueada.'],
+  EXPIRED_DOCUMENT_BLOCKS_HANDOVER: ['Un papier de la voiture est expiré : remise des clés bloquée jusqu’au renouvellement.', 'ورقة من أوراق السيارة منتهية: تسليم المفاتيح ممنوع حتى التجديد.', 'Un papel del coche está vencido: entrega bloqueada hasta renovarlo.'],
+  HANDOVER_AFTER_SCHEDULED_RETURN: ['L’heure de retour prévue est déjà passée : modifiez les dates avant la remise.', 'وقت الرجوع المخطط فات بالفعل: عدّل التواريخ قبل التسليم.', 'La hora de devolución prevista ya pasó: cambie las fechas antes de entregar.'],
+  CONFIRM_PAST_PICKUP: ['L’heure de départ est déjà passée : modifiez les dates ou annulez.', 'وقت الانطلاق فات بالفعل: عدّل التواريخ أو ألغِ.', 'La hora de recogida ya pasó: cambie las fechas o cancele.'],
+  STAFF_CONFIRMATION_REQUIRED: ['Confirmez d’abord la réservation (bouton Confirmer), puis remettez les clés.', 'أكّد الحجز أولاً (زر التأكيد) ثم سلّم المفاتيح.', 'Confirme primero la reserva (botón Confirmar) y luego entregue las llaves.'],
+  NO_SHOW_TOO_EARLY: ['Trop tôt pour l’absence : l’heure de départ n’est pas encore passée. Appelez le client d’abord.', 'مبكر جداً لعدم الحضور: وقت الانطلاق لم يفت بعد. اتصل بالزبون أولاً.', 'Demasiado pronto para la no presentación: la hora de recogida aún no pasó. Llame primero al cliente.'],
+  NO_SHOW_INVALID_STATE: ['Absence impossible dans l’état actuel de cette réservation.', 'عدم الحضور غير ممكن في حالة الحجز الحالية.', 'No presentación no posible en el estado actual de esta reserva.'],
+  CLIENT_BLOCKED: ['Ce client est bloqué : aucune nouvelle réservation. Un responsable doit le débloquer d’abord.', 'هذا الزبون محظور: لا حجز جديد. يجب أن يرفع مسؤول الحظر أولاً.', 'Este cliente está bloqueado: sin reservas nuevas. Un responsable debe desbloquearlo primero.'],
+  CLIENT_TRASHED: ['La fiche de ce client est à la corbeille : restaurez-la avant de réserver.', 'ملف هذا الزبون في المهملات: استرجعه قبل الحجز.', 'La ficha de este cliente está en la papelera: restáurela antes de reservar.'],
+  CREATE_PAST_FROM: ['La date de départ ne peut pas être dans le passé.', 'تاريخ الانطلاق لا يمكن أن يكون في الماضي.', 'La fecha de inicio no puede estar en el pasado.'],
+  UPDATE_PAST_FROM: ['La date de départ ne peut pas être déplacée dans le passé.', 'تاريخ الانطلاق لا يمكن نقله إلى الماضي.', 'La fecha de inicio no puede moverse al pasado.'],
+  DISCOUNT_AMOUNT: ['Remise invalide : vérifiez le montant (il ne peut pas dépasser le total).', 'التخفيض غير صالح: تحقق من المبلغ (لا يمكن أن يتجاوز المجموع).', 'Descuento no válido: revise el importe (no puede superar el total).'],
+  DISCOUNT_REASON: ['Motif de la remise requis.', 'سبب التخفيض مطلوب.', 'Motivo del descuento requerido.'],
+  DISCOUNT_APPROVAL_REQUIRED: ['Cette remise nécessite l’approbation du gérant/propriétaire d’abord.', 'هذا التخفيض يحتاج موافقة المسير/المالك أولاً.', 'Este descuento necesita aprobación del gerente/propietario primero.'],
+  CANCEL_VIA_WORKFLOW: ['Utilisez le bouton Annuler (avec le plan de remboursement), pas le statut.', 'استعمل زر الإلغاء (مع خطة إرجاع المال) لا الحالة.', 'Use el botón Cancelar (con el plan de reembolso), no el estado.'],
+  CANCEL_REASON: ['Motif d’annulation requis (3 à 1000 caractères).', 'سبب الإلغاء مطلوب (3 إلى 1000 حرف).', 'Motivo de cancelación requerido (3 a 1000 caracteres).'],
+  CANCEL_REFUND_DECISION: ['Choisissez d’abord la décision de remboursement.', 'اختر أولاً قرار إرجاع المال.', 'Elija primero la decisión de reembolso.'],
+  CANCEL_AFTER_HANDOVER: ['La voiture est déjà sortie : annulation impossible, enregistrez le retour.', 'السيارة خرجت بالفعل: الإلغاء غير ممكن، سجّل الرجوع.', 'El coche ya salió: cancelación no posible, registre la devolución.'],
+  CANCEL_NO_CASH_SESSION: ['Aucune session de caisse ouverte : ouvrez la caisse avant un remboursement en espèces.', 'لا جلسة صندوق مفتوحة: افتح الصندوق قبل إرجاع نقدي.', 'Sin sesión de caja abierta: abra la caja antes de un reembolso en efectivo.'],
+  VOID_WITH_PAYMENTS: ['Impossible d’annuler : des paiements sont liés. Remboursez ou déliez d’abord.', 'لا يمكن الإلغاء: مدفوعات مرتبطة. أرجع المال أو افصلها أولاً.', 'No se puede anular: hay pagos vinculados. Reembolse o desvincule primero.'],
+  OVERPAYMENT: ['Montant supérieur au reste à payer : enregistrez au maximum le reste affiché.', 'المبلغ أكبر من المتبقي: سجّل المتبقي المعروض كحد أقصى.', 'Importe superior al pendiente: registre como máximo el pendiente mostrado.'],
+  EXPENSE_OVERPAY: ['Montant supérieur au reste de cette dépense.', 'المبلغ أكبر من متبقي هذه المصاريف.', 'Importe superior al resto de este gasto.'],
+  AMOUNT_TOO_LARGE: ['Montant trop grand : vérifiez les chiffres (maximum 10 000 000 MAD).', 'المبلغ كبير جداً: تحقق من الأرقام (الحد الأقصى 10000000 درهم).', 'Importe demasiado grande: revise las cifras (máximo 10.000.000 MAD).'],
+  BALANCE_OUTSTANDING: ['Il reste un solde dû : réglez-le ou écrivez pourquoi le contrat se termine avec un solde.', 'يبقى مبلغ مستحق: سوِّه أو اكتب لماذا ينتهي العقد مع مبلغ مستحق.', 'Queda un saldo debido: liquídelo o escriba por qué el contrato termina con saldo.'],
+  BREAKDOWN_INVALID_STATE: ['Panne impossible dans l’état actuel : la voiture doit être sortie (réservation en cours).', 'العطل غير ممكن في الحالة الحالية: يجب أن تكون السيارة خرجت (حجز جارٍ).', 'Avería no posible en el estado actual: el coche debe estar fuera (reserva en curso).'],
+  DEPOSIT_SETTLEMENT_REQUIRED: ['Réglez la caution (rendu / gardé) avant de terminer le contrat.', 'سوِّ مبلغ الضمان (مُرجع / محتفظ به) قبل إنهاء العقد.', 'Liquide la fianza (devuelta / retenida) antes de completar el contrato.'],
+  DEPOSIT_SETTLEMENT_HELD_MISMATCH: ['Le montant détenu ne correspond pas à la caution encaissée : vérifiez les paiements.', 'المبلغ المحتجز لا يطابق مبلغ الضمان المقبوض: تحقق من الأداءات.', 'El importe retenido no coincide con la fianza cobrada: revise los pagos.'],
+  DEPOSIT_SETTLEMENT_KEPT_MISMATCH: ['Le montant gardé ne correspond pas aux frais approuvés : vérifiez les frais.', 'المبلغ المحتفظ به لا يطابق الرسوم الموافق عليها: تحقق من الرسوم.', 'El importe conservado no coincide con los cargos aprobados: revise los cargos.'],
+  DEPOSIT_SETTLEMENT_NO_CASH_SESSION: ['Aucune session de caisse ouverte pour rendre la caution en espèces : ouvrez la caisse.', 'لا جلسة صندوق مفتوحة لإرجاع مبلغ الضمان نقداً: افتح الصندوق.', 'Sin sesión de caja abierta para devolver la fianza en efectivo: abra la caja.'],
+  DEPOSIT_SETTLEMENT_NO_BANK_SESSION: ['Aucune session bancaire ouverte : le remboursement par virement restera en attente.', 'لا جلسة بنكية مفتوحة: إرجاع المال بتحويل سيبقى في الانتظار.', 'Sin sesión bancaria abierta: el reembolso por transferencia quedará pendiente.'],
+  DEPOSIT_DISPOSITION_CONFLICT: ['Choisissez soit le règlement de la caution, soit son sort hors système — pas les deux.', 'اختر إما تسوية مبلغ الضمان أو مصيره خارج النظام — لا الاثنين.', 'Elija la liquidación de la fianza o su destino fuera del sistema, no ambos.'],
+  OVERLAP_EXCEPTION_FORBIDDEN: ['Seul le propriétaire/gérant peut forcer un chevauchement de dates.', 'المالك/المسير فقط يمكنه فرض تعارض التواريخ.', 'Solo el propietario/gerente puede forzar un solape de fechas.'],
+  OVERLAP_EXCEPTION_REASON: ['Motif de l’exception requis (3 à 1000 caractères).', 'سبب الاستثناء مطلوب (3 إلى 1000 حرف).', 'Motivo de la excepción requerido (3 a 1000 caracteres).'],
+}
+
 export interface LocalizedError {
   message: string
   code: string
@@ -489,6 +546,10 @@ export const localizeErrorMessage = (raw: string, status: number, lang: Lang): L
     code: code || slugCode(text),
     specific,
   })
+
+  if (code && CODED[code]) {
+return done(pick(CODED[code], lang))
+  }
 
   const exact = EXACT[text] || EXACT[message]
   if (exact) {

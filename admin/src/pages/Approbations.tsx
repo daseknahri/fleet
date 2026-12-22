@@ -9,6 +9,8 @@ import * as SupplierService from '@/services/SupplierService'
 import * as helper from '@/utils/helper'
 import * as bookcarsTypes from ':bookcars-types'
 import { strings } from '@/lang/approvals'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import env from '@/config/env.config'
@@ -228,7 +230,7 @@ const Approbations = () => {
       <div className="agency-dashboard approbations">
         <Box className="agency-dashboard__heading">
           <div>
-            <Typography component="h1" className="agency-dashboard__title">{`${strings.TITLE} (${approvals.filter((a) => a.status === bookcarsTypes.ApprovalDecision.Pending).length})`}</Typography>
+            <Typography component="h1" className="agency-dashboard__title">{`${strings.TITLE} (${approvals.filter((a) => a.status === bookcarsTypes.ApprovalDecision.Pending).length})`}</Typography><HelpIcon text={helpStrings.HELP_APPROVAL_THRESHOLD} />
             <Typography>{strings.SUBTITLE}</Typography>
           </div>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>

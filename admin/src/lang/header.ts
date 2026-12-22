@@ -5,7 +5,7 @@ const strings = new LocalizedStrings({
   fr: {
     DASHBOARD: 'Tableau de bord',
     SCHEDULER: 'Planning',
-    BOOKINGS: 'Contrats',
+    BOOKINGS: 'Réservations',
     PAYMENTS: 'Paiements',
     WHATSAPP_PAYMENTS: 'Paiements WhatsApp',
     INVOICES: 'Factures',
@@ -54,7 +54,7 @@ const strings = new LocalizedStrings({
   ar: {
     DASHBOARD: 'لوحة التحكم',
     SCHEDULER: 'التخطيط',
-    BOOKINGS: 'العقود',
+    BOOKINGS: 'الحجوزات',
     PAYMENTS: 'المدفوعات',
     WHATSAPP_PAYMENTS: 'مدفوعات واتساب',
     INVOICES: 'الفواتير',
@@ -103,7 +103,7 @@ const strings = new LocalizedStrings({
   en: {
     DASHBOARD: 'Dashboard',
     SCHEDULER: 'Planning',
-    BOOKINGS: 'Bookings',
+    BOOKINGS: 'Reservations',
     PAYMENTS: 'Payments',
     WHATSAPP_PAYMENTS: 'WhatsApp payments',
     INVOICES: 'Invoices',

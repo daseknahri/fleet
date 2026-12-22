@@ -14,6 +14,8 @@ import * as SupplierService from '@/services/SupplierService'
 import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 import { strings } from '@/lang/cash-journal'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 
 import '@/assets/css/cash-journal.css'
@@ -539,7 +541,7 @@ const CashJournal = () => {
       {cashDenied ? <AccessDenied /> : (
       <div className="agency-cash">
         <div className="agency-cash__heading">
-          <Typography component="h1" className="agency-cash__title">{strings.TITLE}</Typography>
+          <Typography component="h1" className="agency-cash__title">{strings.TITLE}<HelpIcon text={`${helpStrings.HELP_CASH_EQUATION} ${helpStrings.HELP_CASH_CLOSE}`} /></Typography>
           <Typography className="agency-cash__subtitle">{strings.SUBTITLE}</Typography>
           <div className="agency-cash__session">
             <TextField select size="small" label={strings.ACCOUNT} value={accountFocus} onChange={(event) => setAccountFocus(event.target.value as bookcarsTypes.CashAccountType)} SelectProps={{ native: true }}>

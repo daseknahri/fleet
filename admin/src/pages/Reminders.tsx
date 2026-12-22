@@ -15,6 +15,8 @@ import * as CarService from '@/services/CarService'
 import * as UserService from '@/services/UserService'
 import * as helper from '@/utils/helper'
 import { strings } from '@/lang/reminders'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 
 import '@/assets/css/reminders.css'
 
@@ -280,7 +282,7 @@ const Reminders = () => {
       <div className="agency-reminders">
         <div className="agency-reminders__heading">
           <div>
-            <Typography variant="h4" className="agency-reminders__title">{strings.TITLE}</Typography>
+            <Typography variant="h4" className="agency-reminders__title">{strings.TITLE}<HelpIcon text={`${helpStrings.DASH_REMINDERS_SUBTITLE} ${helpStrings.DASH_HELP_NOTIFY_AHEAD} ${helpStrings.DASH_HELP_CHANNELS}`} /></Typography>
             <Typography className="agency-reminders__subtitle">{strings.SUBTITLE}</Typography>
           </div>
           <Box className="agency-reminders__toolbar">

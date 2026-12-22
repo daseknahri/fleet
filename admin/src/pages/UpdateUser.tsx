@@ -21,6 +21,8 @@ import * as bookcarsHelper from ':bookcars-helper'
 import Layout from '@/components/Layout'
 import env from '@/config/env.config'
 import { strings as commonStrings } from '@/lang/common'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as csStrings } from '@/lang/create-supplier'
 import { strings } from '@/lang/update-user'
 import * as helper from '@/utils/helper'
@@ -357,7 +359,7 @@ const UpdateUser = () => {
 
               {admin && (
                 <FormControl fullWidth margin="dense" style={{ marginTop: supplier ? 0 : 39 }}>
-                  <InputLabel className="required">{commonStrings.TYPE}</InputLabel>
+                  <InputLabel className="required">{commonStrings.TYPE}<HelpIcon text={helpStrings.USER_U1} /></InputLabel>
                   <Select
                     label={commonStrings.TYPE}
                     value={type}
@@ -398,12 +400,12 @@ const UpdateUser = () => {
                   }}
                 />
                 <FormHelperText error={!!errors.fullName}>
-                  {errors.fullName?.message || ''}
+                  {errors.fullName?.message || helpStrings.USER_U2}
                 </FormHelperText>
               </FormControl>
 
               <FormControl fullWidth margin="dense">
-                <InputLabel className="required">{commonStrings.EMAIL}</InputLabel>
+                <InputLabel className="required">{commonStrings.EMAIL}<HelpIcon text={helpStrings.USER_U3} /></InputLabel>
                 <Input
                   {...register('email')}
                   type="text"
@@ -446,10 +448,11 @@ const UpdateUser = () => {
                       }}
                       language={(user && user.language) || env.DEFAULT_LANGUAGE}
                     />
-                    <FormHelperText error={!!errors.birthDate}>{errors.birthDate?.message || ''}</FormHelperText>
+                    <FormHelperText error={!!errors.birthDate}>{errors.birthDate?.message || helpStrings.USER_U5}</FormHelperText>
                   </FormControl>
 
                   <DriverLicense user={user} className="driver-license-field" />
+                  <p className="form-help">{helpStrings.USER_U6}</p>
 
                   <div className="info">
                     <InfoIcon />
@@ -471,7 +474,7 @@ const UpdateUser = () => {
                   </FormControl>
 
                   <FormControl fullWidth margin="dense">
-                    <InputLabel>{commonStrings.CLIENT_STATUS}</InputLabel>
+                    <InputLabel>{commonStrings.CLIENT_STATUS}<HelpIcon text={helpStrings.USER_U8} /></InputLabel>
                     <Select
                       label={commonStrings.CLIENT_STATUS}
                       value={clientStatus || bookcarsTypes.ClientStatus.Active}
@@ -491,7 +494,7 @@ const UpdateUser = () => {
                         <InputLabel className="required">{commonStrings.COMPANY_NAME}</InputLabel>
                         <Input {...register('companyName')} type="text" autoComplete="off" error={!!errors.companyName} required />
                         <FormHelperText error={!!errors.companyName}>
-                          {errors.companyName?.message || ''}
+                          {errors.companyName?.message || helpStrings.USER_U7}
                         </FormHelperText>
                       </FormControl>
 
@@ -517,7 +520,7 @@ const UpdateUser = () => {
                           color="primary"
                         />
                       )}
-                      label={commonStrings.CONSENT_GIVEN}
+                      label={<>{commonStrings.CONSENT_GIVEN}<HelpIcon text={helpStrings.USER_U9} /></>}
                     />
                   </FormControl>
 
@@ -552,7 +555,7 @@ const UpdateUser = () => {
                   )}
 
                   <FormControl fullWidth margin="dense">
-                    <InputLabel>{commonStrings.CIN_NUMBER}</InputLabel>
+                    <InputLabel>{commonStrings.CIN_NUMBER}<HelpIcon text={helpStrings.USER_U10} /></InputLabel>
                     <Input {...register('cinNumber')} type="text" autoComplete="off" />
                   </FormControl>
 
@@ -567,7 +570,7 @@ const UpdateUser = () => {
                   </FormControl>
 
                   <FormControl fullWidth margin="dense">
-                    <InputLabel>{commonStrings.PASSPORT_NUMBER}</InputLabel>
+                    <InputLabel>{commonStrings.PASSPORT_NUMBER}<HelpIcon text={helpStrings.USER_U11} /></InputLabel>
                     <Input {...register('passportNumber')} type="text" autoComplete="off" />
                   </FormControl>
 
@@ -581,6 +584,7 @@ const UpdateUser = () => {
                     />
                   </FormControl>
 
+                  <p className="form-help">{helpStrings.USER_U12}</p>
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{commonStrings.LICENSE_NUMBER}</InputLabel>
                     <Input {...register('licenseNumber')} type="text" autoComplete="off" />
@@ -615,7 +619,7 @@ const UpdateUser = () => {
                           color="primary"
                         />
                       )}
-                      label={commonStrings.PAY_LATER}
+                      label={<>{commonStrings.PAY_LATER}<HelpIcon text={helpStrings.USER_U14} /></>}
                     />
                   </FormControl>
 
@@ -713,7 +717,8 @@ const UpdateUser = () => {
                 <span>{commonStrings.OPTIONAL}</span>
               </div>
 
-              <FormControl fullWidth margin="dense">
+              <p className="form-help">{helpStrings.USER_U4}</p>
+                  <FormControl fullWidth margin="dense">
                 <InputLabel>{commonStrings.PHONE}</InputLabel>
                 <Input
                   {...register('phone', {
@@ -733,7 +738,8 @@ const UpdateUser = () => {
                 </FormHelperText>
               </FormControl>
 
-              <FormControl fullWidth margin="dense">
+              <p className="form-help">{helpStrings.USER_U13}</p>
+                  <FormControl fullWidth margin="dense">
                 <InputLabel>{commonStrings.LOCATION}</InputLabel>
                 <Input
                   {...register('location')}
@@ -753,7 +759,8 @@ const UpdateUser = () => {
 
               {activate && (
                 <FormControl fullWidth margin="dense" className="resend-activation-link">
-                  <Button
+                  <p className="form-help">{helpStrings.USER_U18}</p>
+                    <Button
                     variant="outlined"
                     onClick={handleResendActivationLink}
                   >

@@ -7,6 +7,8 @@ import { strings as commonStrings } from '@/lang/common'
 import * as ContractOperationService from '@/services/ContractOperationService'
 import { contractWhatsAppUrl } from '@/utils/whatsapp'
 import HelpIcon from '@/components/HelpIcon'
+import { strings as helpStrings } from '@/lang/help-texts'
+import { strings as paymentStrings } from '@/lang/payments'
 import * as helper from '@/utils/helper'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 import SignaturePad from '@/components/SignaturePad'
@@ -582,7 +584,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
         {loading ? <Typography>{strings.LOADING}</Typography> : (
           <>
             <Divider sx={{ my: 1 }} />
-            <Typography variant="subtitle1" component="h3">{strings.INSPECTIONS}<HelpIcon text={strings.HELP_INSPECTIONS} /></Typography>
+            <Typography variant="subtitle1" component="h3">{strings.INSPECTIONS}<HelpIcon text={`${strings.HELP_INSPECTIONS} ${helpStrings.BK_H22} ${helpStrings.BK_H23} ${helpStrings.BK_H24}`} /></Typography>
             {!inspections.length && <Typography color="text.secondary">{strings.EMPTY}</Typography>}
             {inspections.map((x) => (
               <div key={x._id} style={{ marginBottom: 4 }}>
@@ -632,8 +634,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
             )}
             <Divider sx={{ my: 1 }} />
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
-              <TextField label={strings.ODOMETER} type="number" required value={form.odometer} onChange={(e) => setForm({ ...form, odometer: e.target.value })} />
-              <TextField label={strings.FUEL} type="number" required value={form.fuelLevel} onChange={(e) => setForm({ ...form, fuelLevel: e.target.value })} />
+              <TextField label={strings.ODOMETER} type="number" required value={form.odometer} onChange={(e) => setForm({ ...form, odometer: e.target.value })} inputProps={{ min: 0 }} helperText={helpStrings.CAR_C28_ODO} />
+              <TextField label={strings.FUEL} type="number" required value={form.fuelLevel} onChange={(e) => setForm({ ...form, fuelLevel: e.target.value })} inputProps={{ min: 0, max: 100 }} error={form.fuelLevel !== '' && (Number(form.fuelLevel) < 0 || Number(form.fuelLevel) > 100)} helperText={helpStrings.BK_H23} />
               <TextField label={strings.CONDITION} value={form.condition} onChange={(e) => setForm({ ...form, condition: e.target.value })} />
               <TextField label={strings.DAMAGE} value={form.damageNote} onChange={(e) => setForm({ ...form, damageNote: e.target.value })} />
             </div>
@@ -741,7 +743,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
               </>
             )}
             <Divider sx={{ my: 1 }} />
-            <Typography variant="subtitle1" component="h3">{strings.CHARGES}<HelpIcon text={strings.HELP_CHARGES} /></Typography>
+            <Typography variant="subtitle1" component="h3">{strings.CHARGES}<HelpIcon text={`${strings.HELP_CHARGES} ${helpStrings.BK_H25} ${helpStrings.HELP_CHARGE_KEPT_VS_CASH}`} /></Typography>
             {!charges.length && <Typography color="text.secondary">{strings.EMPTY}</Typography>}
             {charges.map((x) => (
               <div key={x._id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -757,13 +759,13 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', marginTop: 8 }}>
               <FormControl><InputLabel id={currencyLabelId}>{strings.CURRENCY}</InputLabel><Select label={strings.CURRENCY} labelId={currencyLabelId} value={chargeForm.currency} onChange={(e) => setChargeForm({ ...chargeForm, currency: e.target.value })}><MenuItem value="MAD">MAD</MenuItem><MenuItem value="EUR">EUR</MenuItem><MenuItem value="USD">USD</MenuItem></Select></FormControl>
               <FormControl><InputLabel id={typeLabelId}>{strings.TYPE}</InputLabel><Select label={strings.TYPE} labelId={typeLabelId} value={chargeForm.type} onChange={(e) => setChargeForm({ ...chargeForm, type: e.target.value as bookcarsTypes.ContractChargeType })}><MenuItem value={bookcarsTypes.ContractChargeType.Damage}>{strings.CHARGE_DAMAGE}</MenuItem><MenuItem value={bookcarsTypes.ContractChargeType.Fee}>{strings.CHARGE_FEE}</MenuItem><MenuItem value={bookcarsTypes.ContractChargeType.ExtraKm}>{strings.CHARGE_EXTRA_KM}</MenuItem><MenuItem value={bookcarsTypes.ContractChargeType.Fuel}>{strings.CHARGE_FUEL}</MenuItem><MenuItem value={bookcarsTypes.ContractChargeType.Wash}>{strings.CHARGE_WASH}</MenuItem></Select></FormControl>
-              <TextField label={strings.AMOUNT} type="number" value={chargeForm.amount} onChange={(e) => setChargeForm({ ...chargeForm, amount: e.target.value })} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
-              <TextField label={strings.REASON} value={chargeForm.reason} onChange={(e) => setChargeForm({ ...chargeForm, reason: e.target.value })} />
+              <TextField label={strings.AMOUNT} type="number" value={chargeForm.amount} onChange={(e) => setChargeForm({ ...chargeForm, amount: e.target.value })} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} error={chargeForm.amount !== '' && Number(chargeForm.amount) <= 0} helperText={helpStrings.BK_H25} />
+              <TextField label={strings.REASON} value={chargeForm.reason} onChange={(e) => setChargeForm({ ...chargeForm, reason: e.target.value })} helperText={chargeForm.reason.length > 0 && chargeForm.reason.length < 3 ? helpStrings.BK_H25 : undefined} />
             </div>
-            <Button sx={{ mt: 1 }} disabled={busy || !chargeForm.amount || chargeForm.reason.length < 3} onClick={createCharge}>{strings.ADD_CHARGE}</Button>
+            <Button sx={{ mt: 1 }} disabled={busy || !chargeForm.amount || Number(chargeForm.amount) <= 0 || chargeForm.reason.length < 3} onClick={createCharge}>{strings.ADD_CHARGE}</Button>
             {hasPendingCharge && <Alert severity="warning" sx={{ mt: 1 }}>{strings.AWAITING_APPROVAL}</Alert>}
             <Divider sx={{ my: 1 }} />
-            <Typography variant="subtitle1" component="h3">{strings.SETTLEMENT}<HelpIcon text={strings.HELP_SETTLEMENT} /></Typography>
+            <Typography variant="subtitle1" component="h3">{strings.SETTLEMENT}<HelpIcon text={`${strings.HELP_SETTLEMENT} ${helpStrings.BK_H26}`} /></Typography>
             <Button disabled={busy} variant="outlined" onClick={loadPreview}>{strings.PREVIEW_SETTLEMENT}</Button>
             {preview && (
               <>
@@ -789,15 +791,21 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
               </>
             )}
             <Divider sx={{ my: 1 }} />
-            <Typography variant="subtitle1" component="h3">{strings.DEPOSIT_SETTLEMENT}<HelpIcon text={strings.HELP_DEPOSIT} /></Typography>
+            <Typography variant="subtitle1" component="h3">{strings.DEPOSIT_SETTLEMENT}<HelpIcon text={`${strings.HELP_DEPOSIT} ${helpStrings.BK_H27}`} /></Typography>
             {(depositAmount === undefined || depositAmount === null || Number(depositAmount) <= 0) && <Alert severity="warning" sx={{ mt: 1 }}>{strings.DEPOSIT_NONE_COLLECTED}</Alert>}
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', marginTop: 8 }}>
               <TextField label={strings.DEPOSIT_HELD} type="number" value={deposit.held} onChange={(e) => setDeposit({ ...deposit, held: e.target.value })} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
               <TextField label={strings.DEPOSIT_KEPT} type="number" value={deposit.kept} onChange={(e) => setDeposit({ ...deposit, kept: e.target.value })} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
               <TextField label={strings.DEPOSIT_RETURNED} type="number" value={deposit.held !== '' ? Number(deposit.held) - Number(deposit.kept || 0) : ''} InputProps={{ readOnly: true }} />
-              <TextField label={strings.DEPOSIT_METHOD} value={deposit.method} onChange={(e) => setDeposit({ ...deposit, method: e.target.value })} />
+              <TextField select label={strings.DEPOSIT_METHOD} value={deposit.method} onChange={(e) => setDeposit({ ...deposit, method: e.target.value })} helperText={helpStrings.HELP_DEPOSIT_METHOD}>
+                <MenuItem value="">{strings.DEPOSIT_DISPOSITION_NONE}</MenuItem>
+                <MenuItem value="cash">{paymentStrings.CASH}</MenuItem>
+                <MenuItem value="wire">{paymentStrings.BANK}</MenuItem>
+              </TextField>
               <TextField label={strings.DEPOSIT_NOTE} value={deposit.note} onChange={(e) => setDeposit({ ...deposit, note: e.target.value })} />
             </div>
+            <Typography variant="body2" color="text.secondary">{helpStrings.BK_H27}</Typography>
+            {deposit.held !== '' && Number(deposit.kept || 0) > Number(deposit.held) && <Alert severity="error" sx={{ mt: 1 }}>{helpStrings.BK_H27}</Alert>}
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', marginTop: 8 }}>
               <FormControl><InputLabel id={dispositionLabelId}>{strings.DEPOSIT_DISPOSITION}</InputLabel><Select label={strings.DEPOSIT_DISPOSITION} labelId={dispositionLabelId} value={depositDisposition.kind} onChange={(e) => setDepositDisposition({ ...depositDisposition, kind: e.target.value })}><MenuItem value="">{strings.DEPOSIT_DISPOSITION_NONE}</MenuItem><MenuItem value="returned-outside-system">{strings.DEPOSIT_DISPOSITION_RETURNED}</MenuItem><MenuItem value="waived">{strings.DEPOSIT_DISPOSITION_WAIVED}</MenuItem></Select></FormControl>
               <TextField label={strings.DEPOSIT_DISPOSITION_REASON} value={depositDisposition.reason} onChange={(e) => setDepositDisposition({ ...depositDisposition, reason: e.target.value })} helperText={strings.DEPOSIT_DISPOSITION_REASON_HINT} disabled={!depositDisposition.kind} />
@@ -812,7 +820,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
               ) : (
                 <Button variant="contained" disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview} onClick={askComplete}>{strings.COMPLETE}</Button>
               )}
-              <HelpIcon text={strings.HELP_COMPLETE} />
+              <HelpIcon text={`${strings.HELP_COMPLETE} ${helpStrings.BK_H28}`} />
               {currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed && <Typography variant="caption" color="text.secondary">{strings.COMPLETE_DISABLED_REASON}</Typography>}
               {error && <Alert severity="error" style={{ flexBasis: '100%' }}>{error}</Alert>}
               <Button variant="contained" disabled={busy} onClick={() => openBlob(() => ContractOperationService.fetchPrintContractUrl(bookingId, supplierId))}>{strings.PRINT_CONTRACT}</Button>

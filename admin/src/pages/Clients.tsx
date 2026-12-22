@@ -17,6 +17,8 @@ import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissi
 import AccessDenied from '@/components/AccessDenied'
 import env from '@/config/env.config'
 import { strings } from '@/lang/clients'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as trashStrings } from '@/lang/trash'
 import Search from '@/components/Search'
@@ -44,7 +46,7 @@ const Clients = () => {
         <div className="agency-clients">
           <div className="agency-clients__heading">
             <div>
-              <Typography component="h1" className="agency-clients__title">{strings.TITLE}</Typography>
+              <Typography component="h1" className="agency-clients__title">{strings.TITLE}<HelpIcon text={helpStrings.USER_U17} /></Typography>
               <Typography className="agency-clients__subtitle">{strings.SUBTITLE}</Typography>
             </div>
             {canManageClients && (

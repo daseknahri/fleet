@@ -33,6 +33,9 @@ import { strings as bfStrings } from '@/lang/booking-filter'
 import { strings as csStrings } from '@/lang/cars'
 import coStrings from '@/lang/contract-operations'
 import { strings } from '@/lang/booking'
+import { strings as helpStrings } from '@/lang/help-texts'
+import { strings as paymentStrings } from '@/lang/payments'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as trashStrings } from '@/lang/trash'
 import { visuallyHidden } from '@mui/utils'
 import * as helper from '@/utils/helper'
@@ -256,6 +259,9 @@ const UpdateBooking = () => {
   // Wave 2.3 — the refund plan, loaded when the cancel dialog opens so
   // staff see the amounts at stake BEFORE confirming the cancel.
   const [refundPlan, setRefundPlan] = useState<bookcarsTypes.RefundPlan | null>(null)
+  // Help+simplify: failed loads must not look like zero/free.
+  const [refundPlanLoadFailed, setRefundPlanLoadFailed] = useState(false)
+  const [moneyLoadFailed, setMoneyLoadFailed] = useState(false)
   // Wave 2.1 — confirm-reservation busy flag.
   const [confirmBusy, setConfirmBusy] = useState(false)
   const [resendBusy, setResendBusy] = useState(false)
@@ -460,6 +466,7 @@ const UpdateBooking = () => {
     setCancelReason('')
     setCancelRefundDecision('')
     setRefundPlan(null)
+    setRefundPlanLoadFailed(false)
     setOpenCancelDialog(true)
     // Wave 2.3 — load the plan so the dialog shows it before confirm.
     // Advisory only: a failed load must not block the dialog (the
@@ -468,6 +475,7 @@ const UpdateBooking = () => {
       setRefundPlan(await BookingService.getRefundPlan(booking._id))
     } catch {
       setRefundPlan(null)
+      setRefundPlanLoadFailed(true)
     }
   }
 
@@ -482,9 +490,9 @@ const UpdateBooking = () => {
     const paid = moneyRow?.paidRent ?? Math.max(0, total - (moneyRow?.outstanding ?? total))
     setConfirmRequest({
       title: strings.CONFIRM_RESERVATION,
-      body: strings.CONFIRM_CONTEXT
+      body: `${strings.CONFIRM_CONTEXT
         .replace('{paid}', bookcarsHelper.formatPrice(paid, commonStrings.CURRENCY, language))
-        .replace('{total}', bookcarsHelper.formatPrice(total, commonStrings.CURRENCY, language)),
+        .replace('{total}', bookcarsHelper.formatPrice(total, commonStrings.CURRENCY, language))} ${helpStrings.BK_H17}`, 
       confirmLabel: strings.CONFIRM_RESERVATION,
       onConfirm: async () => {
         setConfirmBusy(true)
@@ -500,11 +508,21 @@ const UpdateBooking = () => {
   }
 
   // R15 — no-show on the booking detail (was Payments-menu only).
-  const handleMarkNoShow = () => {
+  const handleMarkNoShow = async () => {
     if (!booking?._id) return
+    // Help+simplify: show the actual money before confirming — rent
+    // collected, deposit held (forfeited), first day kept.
+    let amounts = ''
+    try {
+      const plan = await BookingService.getRefundPlan(booking._id)
+      const firstDay = plan.firstDayRent ?? plan.keptPerD2 ?? 0
+      amounts = ` ${strings.CANCEL_REFUND_PLAN_RENT}: ${bookcarsHelper.formatPrice(plan.rentPaid, plan.currency, language)} · ${strings.CANCEL_REFUND_PLAN_DEPOSIT}: ${bookcarsHelper.formatPrice(plan.depositPaid, plan.currency, language)}${firstDay > 0 ? ` · ${strings.CANCEL_REFUND_PLAN_KEPT_D2}: ${bookcarsHelper.formatPrice(firstDay, plan.currency, language)}` : ''}. ${helpStrings.HELP_NO_SHOW_MONEY}`
+    } catch {
+      amounts = ` ${helpStrings.LOAD_FAILED_RETRY} ${helpStrings.HELP_NO_SHOW_MONEY}`
+    }
     setConfirmRequest({
       title: strings.NO_SHOW,
-      body: strings.NO_SHOW_BODY,
+      body: `${strings.NO_SHOW_BODY}${amounts}`,
       confirmLabel: strings.NO_SHOW,
       danger: true,
       onConfirm: async () => {
@@ -758,7 +776,7 @@ const UpdateBooking = () => {
                     currency: row.currency,
                   } : null)
                 })
-                .catch(() => { setCompletedOutstanding(null); setMoneyRow(null) })
+                .catch(() => { setCompletedOutstanding(null); setMoneyRow(null); setMoneyLoadFailed(true) })
               setPrice(_booking.price)
               // GA-PAR-07: initialise the apporteur picker from the stored
               // snapshot and load the agency's active agents.
@@ -769,7 +787,7 @@ const UpdateBooking = () => {
               setAgentValue('')
               AgentService.list((_booking.supplier as bookcarsTypes.User)._id as string)
                 .then((list) => setAgents(list.filter((agent) => agent.active)))
-                .catch(() => setAgents([]))
+                .catch(() => { setAgents([]); setMoneyLoadFailed(true) })
               setLoading(false)
               setVisible(true)
               setIsSupplier(_user.type === bookcarsTypes.RecordType.Supplier)
@@ -920,6 +938,7 @@ const UpdateBooking = () => {
               {`${strings.PAYMENT_DUE_BY} : ${formatAgencyDateTime(booking.paymentDueBy)}`}
               {moneyRow && moneyRow.outstanding > 0 ? ` — ${strings.MONEY_REMAINING.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language))}` : ''}
               {new Date(booking.paymentDueBy).getTime() < Date.now() && (moneyRow?.outstanding ?? 0) > 0 ? ` (${strings.PAYMENT_OVERDUE_WORD})` : ''}
+              <HelpIcon text={helpStrings.BK_H18} />
             </p>
           )}
           {/* R13-FE-05 — state strip above the edit form: lifecycle +
@@ -949,6 +968,10 @@ const UpdateBooking = () => {
                 {`${strings.MONEY_PAID.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.paidRent, moneyRow.currency, language))} · ${strings.MONEY_REMAINING.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language))} · ${strings.MONEY_DEPOSIT_HELD.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.depositHeld, moneyRow.currency, language))} · ${strings.MONEY_DEPOSIT_DUE.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.depositDue, moneyRow.currency, language))} · ${strings.MONEY_TO_COLLECT.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.cashToCollect, moneyRow.currency, language))}`}
               </span>
             )}
+            <HelpIcon text={`${helpStrings.BK_H15} ${helpStrings.BK_H32}`} />
+            {moneyLoadFailed && !moneyRow && (
+              <span className="booking-state-strip__chip">{helpStrings.LOAD_FAILED_RETRY}</span>
+            )}
             {!readOnlyInspection && booking.status !== bookcarsTypes.BookingStatus.Cancelled && booking.status !== bookcarsTypes.BookingStatus.Void && (
               <Button variant="contained" className="btn-primary" size="small" onClick={() => setRecordPaymentOpen(true)}>
                 {feedbackStrings.RECORD_PAYMENT}
@@ -956,6 +979,7 @@ const UpdateBooking = () => {
             )}
             {/* Next action moved to the sticky bar below (19 Dec). */}
           </div>
+          {carObj?.garage && <Alert severity="warning" sx={{ mt: 1 }}>{helpStrings.GARAGE_CAR_WARNING}</Alert>}
           {actionSuccess && <Alert severity="success" sx={{ mt: 1 }} onClose={() => setActionSuccess('')}>{actionSuccess}</Alert>}
           {readOnlyInspection && (
             <Alert severity="info" sx={{ mt: 1 }}>{isAccountant ? bsStrings.ACCOUNTANT_READ_ONLY : strings.READ_ONLY_NOTICE}</Alert>
@@ -1614,6 +1638,7 @@ const UpdateBooking = () => {
             <section className="booking-danger-zone" data-testid="booking-danger-zone" aria-label={strings.DANGER_ZONE_TITLE}>
               <h2>{strings.DANGER_ZONE_TITLE}</h2>
               <p>{strings.DANGER_ZONE_HINT}</p>
+              <p>{helpStrings.BK_H30}</p>
               <div className="booking-danger-zone__actions">
                 {showCancelBooking && (
                   <Button variant="outlined" color="error" size="small" onClick={handleOpenCancel}>
@@ -1638,7 +1663,7 @@ const UpdateBooking = () => {
           {agencyPermissions?.can(AgencyPermission.ManageBookings) && (
             <div className="col-1">
               <div className="signing-panel">
-                <h3>{strings.SIGNING_TITLE}</h3>
+                <h3>{strings.SIGNING_TITLE}<HelpIcon text={helpStrings.BK_H29} /></h3>
                 {booking.onlineSignature?.signedAt ? (
                   <p>{`${strings.SIGNING_SIGNED} — ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</p>
                 ) : (
@@ -1725,6 +1750,7 @@ const UpdateBooking = () => {
           <Dialog maxWidth="sm" fullWidth open={openAmendDialog} onClose={() => setOpenAmendDialog(false)}>
             <DialogTitle className="dialog-header">{strings.AMEND_TITLE}</DialogTitle>
             <DialogContent>
+              <p className="form-help">{helpStrings.BK_H19}</p>
               {(() => {
                 const oldDays = bookcarsHelper.days(booking.from, booking.to)
                 const basisTotal = booking.financialSnapshot?.rentalTotal ?? booking.price ?? 0
@@ -1781,6 +1807,9 @@ const UpdateBooking = () => {
           <Dialog maxWidth="sm" fullWidth open={openCancelDialog} onClose={() => setOpenCancelDialog(false)}>
             <DialogTitle className="dialog-header">{strings.CANCEL_TITLE}</DialogTitle>
             <DialogContent>
+              <p className="form-help">{helpStrings.HELP_CANCEL_MONEY}</p>
+              <p className="form-help">{helpStrings.BK_H20}</p>
+              {refundPlanLoadFailed && <Alert severity="error">{helpStrings.LOAD_FAILED_RETRY}</Alert>}
               <TextField label={strings.CANCEL_REASON} multiline minRows={2} fullWidth margin="dense" required inputProps={{ maxLength: 1000 }} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
               <FormControl fullWidth margin="dense">
                 <InputLabel>{strings.CANCEL_REFUND_DECISION}</InputLabel>
@@ -1798,8 +1827,8 @@ const UpdateBooking = () => {
               {refundPlan && (
                 <div>
                   <p>{strings.CANCEL_REFUND_PLAN}: {strings.CANCEL_REFUND_PLAN_RENT} {bookcarsHelper.formatPrice(refundPlan.rentPaid, refundPlan.currency, language)} · {strings.CANCEL_REFUND_PLAN_DEPOSIT} {bookcarsHelper.formatPrice(refundPlan.depositPaid, refundPlan.currency, language)} · {strings.CANCEL_REFUND_PLAN_OUTSTANDING} {bookcarsHelper.formatPrice(refundPlan.outstandingBalance, refundPlan.currency, language)}</p>
-                  <p>{strings.CANCEL_REFUND_PLAN_TOTAL}: {refundPlan.totalRefund} {refundPlan.currency}{refundPlan.byMethod.map((split) => ` · ${split.method} ${split.amount}`).join('')}</p>
-                  {(refundPlan.keptPerD2 ?? 0) > 0 && <p>{strings.CANCEL_REFUND_PLAN_KEPT_D2}: {refundPlan.keptPerD2} {refundPlan.currency}</p>}
+                  <p>{strings.CANCEL_REFUND_PLAN_TOTAL}: {bookcarsHelper.formatPrice(refundPlan.totalRefund, refundPlan.currency, language)}{refundPlan.byMethod.map((split) => ` · ${({ cash: paymentStrings.CASH, bankTransfer: paymentStrings.BANK, card: paymentStrings.CARD, other: paymentStrings.OTHER } as Record<string, string>)[split.method] || split.method} ${bookcarsHelper.formatPrice(split.amount, refundPlan.currency, language)}`).join('')}</p>
+                  {(refundPlan.keptPerD2 ?? 0) > 0 && <p>{strings.CANCEL_REFUND_PLAN_KEPT_D2}: {bookcarsHelper.formatPrice(refundPlan.keptPerD2 ?? 0, refundPlan.currency, language)}</p>}
                   {refundPlan.approvalRequired && <p>{strings.CANCEL_REFUND_PLAN_APPROVAL}</p>}
                   {!refundPlan.cashSessionOpen && <p>{strings.CANCEL_REFUND_PLAN_NO_CASH}</p>}
                   {refundPlan && !refundPlan.cashSessionOpen && (

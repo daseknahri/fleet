@@ -31,6 +31,8 @@ import { strings as blStrings } from '@/lang/booking-list'
 import { strings as bfStrings } from '@/lang/booking-filter'
 import { strings as csStrings } from '@/lang/cars'
 import { strings } from '@/lang/create-booking'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import * as UserService from '@/services/UserService'
 import * as BookingService from '@/services/BookingService'
 import * as CarService from '@/services/CarService'
@@ -41,7 +43,6 @@ import SupplierSelectList from '@/components/SupplierSelectList'
 import UserSelectList from '@/components/UserSelectList'
 import LocationSelectList from '@/components/LocationSelectList'
 import CarSelectList from '@/components/CarSelectList'
-import StatusList from '@/components/StatusList'
 import DateTimePicker from '@/components/DateTimePicker'
 import DatePicker from '@/components/DatePicker'
 import { Option, Supplier } from '@/models/common'
@@ -91,6 +92,10 @@ const CreateBooking = () => {
   // pickers. R9-60 - the submit guard below reads the same list.
   const [reservedPeriods, setReservedPeriods] = useState<bookcarsTypes.CarReservedPeriod[]>([])
   const [reservedLoading, setReservedLoading] = useState(false)
+  // Help+simplify: a failed reserved-periods load must never look
+  // like a free car (B-P0-2) — it blocks submit until a retry loads.
+  const [reservedLoadFailed, setReservedLoadFailed] = useState(false)
+  const [agentsLoadFailed, setAgentsLoadFailed] = useState(false)
   const [overlapWarning, setOverlapWarning] = useState(false)
   const [discountAmount, setDiscountAmount] = useState('')
   const [discountReason, setDiscountReason] = useState('')
@@ -164,6 +169,7 @@ const CreateBooking = () => {
       .catch(() => {
         if (!cancelled) {
           setAgents([])
+          setAgentsLoadFailed(true)
         }
       })
     return () => {
@@ -182,6 +188,7 @@ const CreateBooking = () => {
       return undefined
     }
     setReservedLoading(true)
+    setReservedLoadFailed(false)
     CarService.getReservedPeriods(carId)
       .then((periods) => {
         if (!cancelled) {
@@ -191,6 +198,7 @@ const CreateBooking = () => {
       .catch(() => {
         if (!cancelled) {
           setReservedPeriods([])
+          setReservedLoadFailed(true)
         }
       })
       .finally(() => {
@@ -208,7 +216,6 @@ const CreateBooking = () => {
   const driver = useWatch({ control, name: 'driver' })
   const channel = useWatch({ control, name: 'channel' })
   const depositMethod = useWatch({ control, name: 'depositMethod' })
-  const status = useWatch({ control, name: 'status' })
   const from = useWatch({ control, name: 'from' })
   const to = useWatch({ control, name: 'to' })
   const additionalDriverEnabled = useWatch({ control, name: 'additionalDriver' })
@@ -447,6 +454,7 @@ const CreateBooking = () => {
       <div className="create-booking">
         <Paper className="booking-form booking-form-wrapper" elevation={10} style={visible ? {} : { display: 'none' }}>
           <h1 className="booking-form-title">{strings.NEW_BOOKING_HEADING}</h1>
+          <p className="form-help">{helpStrings.BK_H01}</p>
           <p className="form-help">{strings.AFTER_SUBMIT_HELP}</p>
           <form onSubmit={handleSubmit(onSubmit, () => helper.error(undefined, strings.REQUIRED_FIELDS))}>
             {showSupplierPicker && (
@@ -481,6 +489,7 @@ const CreateBooking = () => {
               onChange={(values) => setValue('driver', values.length > 0 ? values[0] as Option : undefined as never)}
             />
             {errors.driver && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
+            <p className="form-help">{helpStrings.BK_H02}</p>
 
             <FormControl fullWidth margin="dense">
               <LocationSelectList
@@ -523,6 +532,7 @@ const CreateBooking = () => {
                 onChange={(values) => setValue('dropOffLocation', values.length > 0 ? values[0] as Option : undefined as never)}
               />
               {errors.dropOffLocation && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
+              <p className="form-help">{helpStrings.BK_H03}</p>
             </FormControl>
 
             <CarSelectList
@@ -557,6 +567,8 @@ const CreateBooking = () => {
               required
             />
             {errors.car && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
+            <p className="form-help">{helpStrings.BK_H04}</p>
+            {carObj?.garage && <FormHelperText error>{helpStrings.GARAGE_CAR_WARNING}</FormHelperText>}
 
             <FormControl fullWidth margin="dense">
               <DateTimePicker
@@ -611,13 +623,16 @@ const CreateBooking = () => {
             </FormControl>
 
             <p className="form-help">{strings.DATES_HELP}</p>
-            <p className="form-help">{strings.STATUS_HELP}</p>
+            <p className="form-help">{helpStrings.BK_H05}</p>
+            <p className="form-help">{helpStrings.BK_H07}</p>
 
             {carObj && (
               <div className="reserved-periods">
                 <div className="reserved-periods-title">{strings.RESERVED_PERIODS_TITLE}</div>
-                <p className="form-help">{strings.RESERVED_PERIODS_HELP}</p>
-                {!reservedLoading && reservedPeriods.length === 0 ? (
+                <p className="form-help">{helpStrings.BK_H06}</p>
+                {reservedLoadFailed ? (
+                  <FormHelperText error>{helpStrings.RESERVED_PERIODS_LOAD_FAILED}</FormHelperText>
+                ) : !reservedLoading && reservedPeriods.length === 0 ? (
                   <p className="form-help">{strings.RESERVED_PERIODS_EMPTY}</p>
                 ) : (
                   <ul className="reserved-periods-list">
@@ -631,23 +646,6 @@ const CreateBooking = () => {
               </div>
             )}
 
-            <FormControl fullWidth margin="dense">
-              <StatusList
-                disablePaymentStatuses
-                disableCancelled
-                value={status}
-                label={blStrings.STATUS}
-                onChange={(value) => {
-                  // Only Pending is selectable at create (Deposit/
-                  // Paid/Cancelled disabled); keep the form literal.
-                  if (value === bookcarsTypes.BookingStatus.Pending) {
-                    setValue('status', 'pending')
-                  }
-                }}
-                required
-              />
-              {errors.status && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
-            </FormControl>
 
             <FormControl fullWidth margin="dense">
               <InputLabel>{strings.CHANNEL}</InputLabel>
@@ -660,6 +658,7 @@ const CreateBooking = () => {
                 <MenuItem value="phone">{strings.CHANNEL_PHONE}</MenuItem>
                 <MenuItem value="walkIn">{strings.CHANNEL_WALKIN}</MenuItem>
               </Select>
+              <FormHelperText>{helpStrings.BK_H08}</FormHelperText>
             </FormControl>
 
             <FormControl fullWidth margin="dense">
@@ -673,6 +672,7 @@ const CreateBooking = () => {
                 <MenuItem value="cash">{strings.DEPOSIT_CASH}</MenuItem>
                 <MenuItem value="wire">{strings.DEPOSIT_WIRE}</MenuItem>
               </Select>
+              <FormHelperText>{helpStrings.HELP_DEPOSIT_METHOD}</FormHelperText>
             </FormControl>
 
             <FormControl fullWidth margin="dense">
@@ -697,6 +697,7 @@ const CreateBooking = () => {
                   </MenuItem>
                 ))}
               </Select>
+              <FormHelperText>{agentsLoadFailed ? helpStrings.LOAD_FAILED_RETRY : helpStrings.BK_H09}</FormHelperText>
             </FormControl>
 
             {agentId && (
@@ -741,7 +742,9 @@ const CreateBooking = () => {
             <div className="info">
               <InfoIcon />
               <span>{commonStrings.OPTIONAL}</span>
+              <HelpIcon text={helpStrings.BK_H10} />
             </div>
+            <p className="form-help">{helpStrings.BK_H10}</p>
 
             <FormControl fullWidth margin="dense" className="checkbox-fc">
               <FormControlLabel
@@ -833,6 +836,7 @@ const CreateBooking = () => {
                   <DriverIcon />
                   <span>{csStrings.ADDITIONAL_DRIVER}</span>
                 </div>
+                <p className="form-help">{helpStrings.BK_H11}</p>
                 <FormControl fullWidth margin="dense">
                   <InputLabel className="required">{commonStrings.FULL_NAME}</InputLabel>
                   <Input
@@ -897,6 +901,7 @@ const CreateBooking = () => {
                   <span>{strings.OVERLAP_EXCEPTION_TITLE}</span>
                 </div>
                 <p>{strings.OVERLAP_EXCEPTION_TEXT}</p>
+                <p className="form-help">{helpStrings.BK_H13}</p>
                 <FormControl fullWidth margin="dense">
                   <TextField
                     label={strings.OVERLAP_REASON}
@@ -935,7 +940,7 @@ const CreateBooking = () => {
             {overlapWarning && <FormHelperText error>{strings.OVERLAP_WARNING}</FormHelperText>}
 
             <FormControl fullWidth margin="dense">
-              <TextField type="number" label={strings.DISCOUNT_AMOUNT} value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
+              <TextField type="number" label={strings.DISCOUNT_AMOUNT} value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} helperText={helpStrings.HELP_DISCOUNT} />
             </FormControl>
             {discountAmount.trim() !== '' && Number(discountAmount) > 0 && (
               <FormControl fullWidth margin="dense">
@@ -945,7 +950,7 @@ const CreateBooking = () => {
 
             <div>
               <div className="buttons">
-                <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={isSubmitting}>
+                <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={isSubmitting || reservedLoadFailed}>
                   {commonStrings.CREATE}
                 </Button>
                 <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/')}>

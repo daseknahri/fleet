@@ -22,7 +22,7 @@ export const strings = new LocalizedStrings({
   },
   ar: {
     TITLE: 'إرجاعات للمعالجة', TOMORROW: 'إرجاع غدًا', RETURN_DAY: 'إرجاع اليوم', LATE: 'متأخر — السيارة لم تُرجع',
-    BALANCE: 'المستحق {amount} (الرصيد + التأمين المستحق)', CALL: 'اتصال', WHATSAPP: 'واتساب', EXTEND: 'تمديد', RETURN: 'إرجاع / فتح الحجز',
+    BALANCE: 'المستحق {amount} (الرصيد + مبلغ الضمان المستحق)', CALL: 'اتصال', WHATSAPP: 'واتساب', EXTEND: 'تمديد', RETURN: 'إرجاع / فتح الحجز',
     ACK: 'تم الاستلام', SNOOZE: 'تأجيل ساعة', OUTCOME_PROMPT: 'النتيجة (مثال: أكد العميل 18:00، تمديد، لا رد)',
     BUFFER_NOTE: 'لا يوجد وقت تحضير بين الإيجارات (0 دقيقة).',
   },

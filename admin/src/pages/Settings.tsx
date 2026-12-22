@@ -30,6 +30,8 @@ import { schema, FormFields } from '@/models/SettingsForm'
 import SettingForm from '@/components/SettingForm'
 import SectionGuide from '@/components/SectionGuide'
 import { strings as sectionStrings } from '@/lang/section-help'
+import { strings as helpStrings } from '@/lang/help-texts'
+import { useAgencyPermissions } from '@/context/AgencyPermissionContext'
 
 import '@/assets/css/settings.css'
 
@@ -49,6 +51,7 @@ const Settings = () => {
   const [returnSettings, setReturnSettings] = useState<bookcarsTypes.AgencyReturnSettings | null>(null)
 
   const isSupplier = user?.type === bookcarsTypes.UserType.Supplier
+  const agencyPermissions = useAgencyPermissions()
 
   const { register, handleSubmit, formState: { errors, isSubmitting }, clearErrors, setValue } = useForm<FormFields>({
     resolver: zodResolver(schema),
@@ -275,6 +278,8 @@ const Settings = () => {
               <FormControl fullWidth margin="dense">
                 <InputLabel className="required" htmlFor="settings-email">{commonStrings.EMAIL}</InputLabel>
                 <Input id="settings-email" {...register('email')} type="text" disabled />
+                <FormHelperText>{helpStrings.DASH_HELP_EMAIL_LOCKED}</FormHelperText>
+                {agencyPermissions?.role && <FormHelperText>{helpStrings.DASH_MY_ROLE.replace('{role}', agencyPermissions.role)}</FormHelperText>}
               </FormControl>
               <FormControl fullWidth margin="dense" error={!!errors.phone}>
                 <InputLabel htmlFor="settings-phone">{commonStrings.PHONE}</InputLabel>
@@ -315,6 +320,7 @@ const Settings = () => {
 
           <Paper className="settings-net settings-net-wrapper" elevation={10}>
             <h2 className="settings-form-title">{strings.NETWORK_SETTINGS}</h2>
+            <p>{helpStrings.DASH_HELP_EMAIL_TOGGLES}</p>
             <FormControl component="fieldset">
               <FormControlLabel
                 control={(
@@ -399,9 +405,10 @@ const Settings = () => {
             </div>
           </Paper>
 
+          {(admin || isSupplier) && (
           <Paper className="settings-net settings-net-wrapper" elevation={10}>
             <h2 className="settings-form-title">{strings.CONNECTIONS_SECTION}</h2>
-            <p>{strings.CONNECTIONS_DESC}</p>
+            <p>{helpStrings.DASH_CONNECTIONS_DESC}</p>
             {connections && (
               <div>
                 <p>{`${strings.CONN_STRIPE}: ${connections.stripe ? strings.CONN_CONFIGURED : strings.CONN_NOT_CONFIGURED}`}</p>
@@ -411,6 +418,7 @@ const Settings = () => {
               </div>
             )}
           </Paper>
+          )}
 
           <Paper className="settings-net settings-net-wrapper" elevation={10}>
             <h2 className="settings-form-title">{sectionStrings.GUIDE_TITLE}</h2>

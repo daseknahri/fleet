@@ -23,6 +23,8 @@ import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissi
 import AccessDenied from '@/components/AccessDenied'
 import env from '@/config/env.config'
 import { strings as commonStrings } from '@/lang/common'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings as csStrings } from '@/lang/create-supplier'
 import { strings } from '@/lang/create-user'
 import * as helper from '@/utils/helper'
@@ -339,7 +341,7 @@ const CreateUser = () => {
                   }}
                 />
                 <FormHelperText error={!!errors.fullName}>
-                  {errors.fullName?.message || ''}
+                  {errors.fullName?.message || helpStrings.USER_U2}
                 </FormHelperText>
               </FormControl>
 
@@ -364,7 +366,7 @@ const CreateUser = () => {
                   error={!!errors.email}
                 />
                 <FormHelperText error={!!errors.email}>
-                  {errors.email?.message || ''}
+                  {errors.email?.message || helpStrings.USER_U3}
                 </FormHelperText>
               </FormControl>
 
@@ -385,7 +387,7 @@ const CreateUser = () => {
                       }}
                       language={(user && user.language) || env.DEFAULT_LANGUAGE}
                     />
-                    <FormHelperText error={!!errors.birthDate}>{errors.birthDate?.message || ''}</FormHelperText>
+                    <FormHelperText error={!!errors.birthDate}>{errors.birthDate?.message || helpStrings.USER_U5}</FormHelperText>
                   </FormControl>
 
                   <DriverLicense
@@ -394,6 +396,7 @@ const CreateUser = () => {
                       setLicense(filename)
                     }}
                   />
+                  <p className="form-help">{helpStrings.USER_U6}</p>
 
                   <div className="info">
                     <InfoIcon />
@@ -415,7 +418,7 @@ const CreateUser = () => {
                   </FormControl>
 
                   <FormControl fullWidth margin="dense">
-                    <InputLabel>{commonStrings.CLIENT_STATUS}</InputLabel>
+                    <InputLabel>{commonStrings.CLIENT_STATUS}<HelpIcon text={helpStrings.USER_U8} /></InputLabel>
                     <Select
                       label={commonStrings.CLIENT_STATUS}
                       value={clientStatus || bookcarsTypes.ClientStatus.Active}
@@ -435,7 +438,7 @@ const CreateUser = () => {
                         <InputLabel className="required">{commonStrings.COMPANY_NAME}</InputLabel>
                         <Input {...register('companyName')} type="text" autoComplete="off" error={!!errors.companyName} required />
                         <FormHelperText error={!!errors.companyName}>
-                          {errors.companyName?.message || ''}
+                          {errors.companyName?.message || helpStrings.USER_U7}
                         </FormHelperText>
                       </FormControl>
 
@@ -461,7 +464,7 @@ const CreateUser = () => {
                           color="primary"
                         />
                       )}
-                      label={commonStrings.CONSENT_GIVEN}
+                      label={<>{commonStrings.CONSENT_GIVEN}<HelpIcon text={helpStrings.USER_U9} /></>}
                     />
                   </FormControl>
 
@@ -499,7 +502,7 @@ const CreateUser = () => {
                     <InputLabel>{commonStrings.CIN_NUMBER}</InputLabel>
                     <Input {...register('cinNumber')} type="text" autoComplete="off" error={!!errors.cinNumber} />
                     <FormHelperText error={!!errors.cinNumber}>
-                      {errors.cinNumber?.message || ''}
+                      {errors.cinNumber?.message || helpStrings.USER_U10}
                     </FormHelperText>
                   </FormControl>
 
@@ -517,7 +520,7 @@ const CreateUser = () => {
                     <InputLabel>{commonStrings.PASSPORT_NUMBER}</InputLabel>
                     <Input {...register('passportNumber')} type="text" autoComplete="off" error={!!errors.passportNumber} />
                     <FormHelperText error={!!errors.passportNumber}>
-                      {errors.passportNumber?.message || ''}
+                      {errors.passportNumber?.message || helpStrings.USER_U11}
                     </FormHelperText>
                   </FormControl>
 
@@ -531,6 +534,7 @@ const CreateUser = () => {
                     />
                   </FormControl>
 
+                  <p className="form-help">{helpStrings.USER_U12}</p>
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{commonStrings.LICENSE_NUMBER}</InputLabel>
                     <Input {...register('licenseNumber')} type="text" autoComplete="off" />
@@ -548,7 +552,8 @@ const CreateUser = () => {
                 </>
               )}
 
-              <FormControl fullWidth margin="dense">
+              <p className="form-help">{helpStrings.USER_U4}</p>
+                  <FormControl fullWidth margin="dense">
                 <InputLabel>{commonStrings.PHONE}</InputLabel>
                 <Input
                   {...register('phone', {
@@ -568,7 +573,8 @@ const CreateUser = () => {
                 </FormHelperText>
               </FormControl>
 
-              <FormControl fullWidth margin="dense">
+              <p className="form-help">{helpStrings.USER_U13}</p>
+                  <FormControl fullWidth margin="dense">
                 <InputLabel>{commonStrings.LOCATION}</InputLabel>
                 <Input
                   {...register('location')}
@@ -600,7 +606,7 @@ const CreateUser = () => {
                           color="primary"
                         />
                       )}
-                      label={commonStrings.PAY_LATER}
+                      label={<>{commonStrings.PAY_LATER}<HelpIcon text={helpStrings.USER_U14} /></>}
                     />
                   </FormControl>
 

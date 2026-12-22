@@ -6,7 +6,7 @@ import * as langHelper from '@/utils/langHelper'
 const strings = new LocalizedStrings({
   fr: {
     TITLE: 'Corbeille',
-    TAB_BOOKINGS: 'Contrats',
+    TAB_BOOKINGS: 'Réservations',
     TAB_CLIENTS: 'Clients',
     TAB_CARS: 'Voitures',
     TRASHED_AT: 'Supprimé le',

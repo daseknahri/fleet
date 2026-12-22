@@ -72,6 +72,7 @@ const strings = new LocalizedStrings({
     OPTIONS_LOAD_ERROR: 'Impossible de charger les options de réservation. Vérifiez votre connexion et réessayez.',
     OPTIONS_PRICE_ERROR: 'Le prix n’a pas pu être mis à jour. Veuillez réessayer.',
     CANCELLATION_POLICY: 'Demande d’annulation gratuite jusqu’à 24 h avant la prise en charge (l’agence confirme) — dans les dernières 24 h, le premier jour de location est conservé',
+    HELP_CHECKOUT_EQUATION: 'Ex. loyer 900 + caution remboursable 1 500. Payer à la prise en charge : 0 maintenant, 2 400 à la prise en charge. Caution en ligne : 1 500 maintenant, 900 à la prise en charge. La caution revient au retour si la voiture est en bon état.',
     OPTIONS_NONE_AVAILABLE: 'Aucune option disponible pour cette voiture.',
 
     RENT_TOTAL: 'Location (total)',
@@ -85,12 +86,12 @@ const strings = new LocalizedStrings({
   ar: {
     BOOKING_HEADING: 'احجز الآن', BOOKING_OPTIONS: 'خيارات الحجز', BOOKING_DETAILS: 'تفاصيل الحجز', DAYS: 'أيام', CAR: 'مركبة', SUPPLIER: 'المورد', COST: 'التكلفة', ONE_WAY_FEE: 'رسوم الاتجاه الواحد', DRIVER_DETAILS: 'بيانات السائق', EMAIL_INFO: 'ستتلقى رسالة تأكيد على هذا العنوان.', PHONE_INFO: 'للتواصل معك عند الحاجة.', PAYMENT: 'دفع آمن', CARD_NUMBER: 'رقم البطاقة', CARD_NUMBER_NOT_VALID: 'رقم بطاقة غير صالح', CARD_EXPIRY_NOT_VALID: 'تاريخ انتهاء غير صالح', CVV_NOT_VALID: 'رمز أمان غير صالح', BOOK: 'احجز الآن', SIGN_IN: 'تسجيل الدخول؟', SECURE_PAYMENT_INFO: 'بياناتك محمية بالدفع الآمن عبر SSL.', SUCCESS: 'تم الدفع بنجاح. أرسلنا إليك رسالة تأكيد.', PAY_LATER_SUCCESS: 'تم الحجز بنجاح. أرسلنا إليك رسالة تأكيد.', PAYMENT_OPTIONS: 'خيارات الدفع', PAY_LATER: 'الدفع عند الاستلام', PAY_LATER_INFO: 'ادفع المبلغ كاملًا عند استلام السيارة. قد يطبق تأمين مسترد. بعد الإرسال، تؤكد الوكالة الحجز عبر واتساب (تحويل بنكي + إثبات، أو الدفع عند الاستلام).',
     PAYMENT_ONLINE_UNAVAILABLE: 'الدفع عبر الإنترنت غير متاح بعد: خيارات الدفع عبر الإنترنت أدناه معطّلة. اختر «الدفع عند الاستلام» لإرسال طلبك.',
-    PAYMENT_WHATSAPP_CONFIRMATION: 'بعد الإرسال، تؤكد الوكالة حجزك عبر واتساب: سترسل لك تعليمات الدفع بالتحويل البنكي وإرسال الإثبات عبر واتساب، أو تدفع عند استلام السيارة.', PAY_DEPOSIT: 'ادفع التأمين المسترد عبر الإنترنت وأكد الحجز', DEPOSIT_DUE_AT_PICKUP: 'التأمين المستحق عند الاستلام', DUE_NOW: 'يُدفع الآن', DUE_AT_PICKUP: 'يُدفع عند الاستلام', DEPOSIT_INCLUDED: 'التأمين (مشمول)', PAY_DEPOSIT_INFO: 'ادفع التأمين المسترد لتأكيد الحجز. يبقى مبلغ الإيجار كاملًا مستحقًا عند الاستلام.', DEPOSIT: 'التأمين المسترد', PAY_ONLINE: 'ادفع مبلغ الإيجار عبر الإنترنت واحجز السيارة', PAY_ONLINE_INFO: 'ادفع الإيجار عبر الإنترنت الآن للتأكيد. لا يبقى إيجار مستحق عند الاستلام؛ التأمين المسترد فقط.', PAY_ONLINE_DEPOSIT_DUE: 'مبلغ التأمين المسترد عند الاستلام: {amount}', PAY_IN_FULL: 'ادفع كامل المبلغ عبر الإنترنت واحجز السيارة', PAY_IN_FULL_INFO: 'التأمين المسترد مشمول. لا شيء مستحق عند الاستلام. طلب إلغاء مجاني حتى 24 ساعة قبل الاستلام (تؤكده الوكالة) — وفي آخر 24 ساعة يُحتفظ بأجرة اليوم الأول.', PAYMENT_FAILED: 'فشل الدفع.', TRY_AGAIN: 'إعادة محاولة الدفع', PAYPAL_NOT_CHARGED: 'لم يتم الدفع — لم يُخصم منك أي مبلغ. يمكنك إعادة المحاولة.', PAYPAL_REFUNDED: 'تم خصم المبلغ لكن تعذّر ربطه بحجزك، فتم استرداده. يمكنك إعادة المحاولة.', PAYPAL_SUPPORT_REVIEW: 'تعذّر علينا تأكيد دفعتك. إذا خرج مبلغ من حسابك، اتصل بالوكالة مع بريدك الإلكتروني والسيارة وتواريخ الإيجار وسنتحقق — لا تدفع مرة أخرى الآن.', PAYPAL_CANCELLED: 'تم إلغاء الدفع — لم يُخصم منك أي مبلغ. بيانات حجزك ما زالت هنا.', PAYPAL_ERROR: 'تعذّر الوصول إلى PayPal — لم يُخصم منك أي مبلغ. يرجى إعادة المحاولة.', PAYPAL_ORDER_FAILED: 'تعذّر بدء دفع PayPal — لم يُخصم منك أي مبلغ. يرجى إعادة المحاولة.', CHECKING: 'جار التحقق...', LICENSE_REQUIRED: 'رخصة قيادة مطلوبة', LICENSE_REUPLOAD_WARNING: 'تمت استعادة بياناتك، لكن رخصة القيادة لم تُحفظ — يرجى رفعها مجددًا قبل الحجز.', PRICE_FOR: 'السعر لمدة', DAY: 'يوم', PICK_UP_CHECKLIST_TITLE: 'قائمة استلام السيارة', PICK_UP_CHECKLIST_ARRIVE_ON_TIME_TITLE: 'الوصول في الوقت المحدد', PICK_UP_CHECKLIST_ARRIVE_ON_TIME_CONTENT: 'تأكد من الوصول في موعد الاستلام المحدد.', PICK_UP_CHECKLIST_DOCUMENTS_TITLE: 'المستندات المطلوبة', PICK_UP_CHECKLIST_DOCUMENTS_CONTENT: 'ستحتاج إلى جواز سفر أو بطاقة هوية ورخصة قيادة.',
+    PAYMENT_WHATSAPP_CONFIRMATION: 'بعد الإرسال، تؤكد الوكالة حجزك عبر واتساب: سترسل لك تعليمات الدفع بالتحويل البنكي وإرسال الإثبات عبر واتساب، أو تدفع عند استلام السيارة.', PAY_DEPOSIT: 'ادفع مبلغ الضمان عبر الإنترنت وأكد الحجز', DEPOSIT_DUE_AT_PICKUP: 'مبلغ الضمان المستحق عند الاستلام', DUE_NOW: 'يُدفع الآن', DUE_AT_PICKUP: 'يُدفع عند الاستلام', DEPOSIT_INCLUDED: 'مبلغ الضمان (مشمول)', PAY_DEPOSIT_INFO: 'ادفع مبلغ الضمان لتأكيد الحجز. يبقى مبلغ الإيجار كاملًا مستحقًا عند الاستلام.', DEPOSIT: 'مبلغ الضمان', PAY_ONLINE: 'ادفع مبلغ الإيجار عبر الإنترنت واحجز السيارة', PAY_ONLINE_INFO: 'ادفع الإيجار عبر الإنترنت الآن للتأكيد. لا يبقى إيجار مستحق عند الاستلام؛ مبلغ الضمان فقط.', PAY_ONLINE_DEPOSIT_DUE: 'مبلغ الضمان عند الاستلام: {amount}', PAY_IN_FULL: 'ادفع كامل المبلغ عبر الإنترنت واحجز السيارة', PAY_IN_FULL_INFO: 'مبلغ الضمان مشمول. لا شيء مستحق عند الاستلام. طلب إلغاء مجاني حتى 24 ساعة قبل الاستلام (تؤكده الوكالة) — وفي آخر 24 ساعة يُحتفظ بأجرة اليوم الأول.', PAYMENT_FAILED: 'فشل الدفع.', TRY_AGAIN: 'إعادة محاولة الدفع', PAYPAL_NOT_CHARGED: 'لم يتم الدفع — لم يُخصم منك أي مبلغ. يمكنك إعادة المحاولة.', PAYPAL_REFUNDED: 'تم خصم المبلغ لكن تعذّر ربطه بحجزك، فتم استرداده. يمكنك إعادة المحاولة.', PAYPAL_SUPPORT_REVIEW: 'تعذّر علينا تأكيد دفعتك. إذا خرج مبلغ من حسابك، اتصل بالوكالة مع بريدك الإلكتروني والسيارة وتواريخ الإيجار وسنتحقق — لا تدفع مرة أخرى الآن.', PAYPAL_CANCELLED: 'تم إلغاء الدفع — لم يُخصم منك أي مبلغ. بيانات حجزك ما زالت هنا.', PAYPAL_ERROR: 'تعذّر الوصول إلى PayPal — لم يُخصم منك أي مبلغ. يرجى إعادة المحاولة.', PAYPAL_ORDER_FAILED: 'تعذّر بدء دفع PayPal — لم يُخصم منك أي مبلغ. يرجى إعادة المحاولة.', CHECKING: 'جار التحقق...', LICENSE_REQUIRED: 'رخصة قيادة مطلوبة', LICENSE_REUPLOAD_WARNING: 'تمت استعادة بياناتك، لكن رخصة القيادة لم تُحفظ — يرجى رفعها مجددًا قبل الحجز.', PRICE_FOR: 'السعر لمدة', DAY: 'يوم', PICK_UP_CHECKLIST_TITLE: 'قائمة استلام السيارة', PICK_UP_CHECKLIST_ARRIVE_ON_TIME_TITLE: 'الوصول في الوقت المحدد', PICK_UP_CHECKLIST_ARRIVE_ON_TIME_CONTENT: 'تأكد من الوصول في موعد الاستلام المحدد.', PICK_UP_CHECKLIST_DOCUMENTS_TITLE: 'المستندات المطلوبة', PICK_UP_CHECKLIST_DOCUMENTS_CONTENT: 'ستحتاج إلى جواز سفر أو بطاقة هوية ورخصة قيادة.',
     INVALID_REQUEST: 'البريد الإلكتروني مسجل بالفعل أو خطأ آخر في التحقق.',
     CHECKOUT_VALIDATION_ERROR: 'يرجى التحقق من بيانات حجزك وإعادة المحاولة.',
     CHECKOUT_INVALID_DRIVER: 'بيانات السائق غير مكتملة. يرجى التحقق منها وإعادة المحاولة.',
     CHECKOUT_MINIMUM_AGE: 'السائق لا يستوفي الحد الأدنى للعمر المطلوب لهذه السيارة.',
-    CHECKOUT_DEPOSIT_UNAVAILABLE: 'خيار دفع التأمين غير متاح لهذه السيارة.',
+    CHECKOUT_DEPOSIT_UNAVAILABLE: 'خيار دفع مبلغ الضمان غير متاح لهذه السيارة.',
     CHECKOUT_AMOUNT_INVALID: 'يجب أن يكون مبلغ الدفع أكبر من صفر.',
     CHECKOUT_INVALID_DATES: 'تواريخ الإيجار غير صالحة. يرجى اختيار تواريخ جديدة.',
     CHECKOUT_ACCOUNT_MISMATCH: 'هذا البريد الإلكتروني يخص حسابًا موجودًا لكن الاسم أو الهاتف لا يطابقانه. سجّل الدخول إلى ذلك الحساب أو صحّح البريد الإلكتروني.',
@@ -105,11 +106,12 @@ const strings = new LocalizedStrings({
     OPTIONS_LOAD_ERROR: 'تعذّر تحميل خيارات الحجز. تحقق من اتصالك وحاول مرة أخرى.',
     OPTIONS_PRICE_ERROR: 'تعذّر تحديث السعر. يرجى إعادة المحاولة.',
     CANCELLATION_POLICY: 'طلب إلغاء مجاني حتى 24 ساعة قبل الاستلام (تؤكده الوكالة) — وفي آخر 24 ساعة يُحتفظ بأجرة اليوم الأول',
+    HELP_CHECKOUT_EQUATION: 'مثال: إيجار 900 + مبلغ ضمان قابل للاسترجاع 1500 درهم. الدفع عند الاستلام: 0 الآن و2400 عند الاستلام. مبلغ الضمان عبر الإنترنت: 1500 الآن و900 عند الاستلام. يرجع مبلغ الضمان عند الإرجاع إذا كانت السيارة بحالة جيدة.',
     OPTIONS_NONE_AVAILABLE: 'لا تتوفر إضافات اختيارية لهذه السيارة.',
 
     RENT_TOTAL: 'الإيجار (المجموع)',
     RENT_DUE_AT_PICKUP: 'الإيجار المستحق عند الاستلام',
-    CAUTION_AT_PICKUP: 'منه التأمين المسترد',
+    CAUTION_AT_PICKUP: 'منه مبلغ الضمان',
     ACCOUNT_DISCLOSURE: 'سيُنشأ حساب لهذا البريد لإدارة حجزك؛ وإن كان لديك حساب، سيصلك رابط تسجيل دخول.',
     BOOK_PAY_LATER: 'احجز — ادفع عند الاستلام',
     BOOK_ONLINE: 'المتابعة إلى الدفع',
@@ -184,6 +186,7 @@ const strings = new LocalizedStrings({
     OPTIONS_LOAD_ERROR: 'Booking options could not be loaded. Check your connection and try again.',
     OPTIONS_PRICE_ERROR: 'The price could not be updated. Please try again.',
     CANCELLATION_POLICY: 'Free cancellation request until 24h before pickup (agency confirms) — inside 24h, the first day’s rent is kept',
+    HELP_CHECKOUT_EQUATION: 'E.g. rent 900 + refundable deposit 1,500. Pay at pickup: 0 now, 2,400 at pickup. Deposit online: 1,500 now, 900 at pickup. The deposit comes back at return if the car is in good condition.',
     OPTIONS_NONE_AVAILABLE: 'No optional extras available for this car.',
 
     RENT_TOTAL: 'Rent (total)',
@@ -263,6 +266,7 @@ const strings = new LocalizedStrings({
     OPTIONS_LOAD_ERROR: 'No se pudieron cargar las opciones de reserva. Compruebe su conexión e inténtelo de nuevo.',
     OPTIONS_PRICE_ERROR: 'No se pudo actualizar el precio. Inténtelo de nuevo.',
     CANCELLATION_POLICY: 'Solicitud de cancelación gratuita hasta 24 h antes de la recogida (la agencia confirma): dentro de las 24 h se conserva el primer día',
+    HELP_CHECKOUT_EQUATION: 'Ej.: alquiler 900 + fianza reembolsable 1.500. Pagar en la recogida: 0 ahora, 2.400 en la recogida. Fianza en línea: 1.500 ahora, 900 en la recogida. La fianza vuelve a la devolución si el coche está en buen estado.',
     OPTIONS_NONE_AVAILABLE: 'No hay extras opcionales disponibles para este coche.',
 
     RENT_TOTAL: 'Alquiler (total)',

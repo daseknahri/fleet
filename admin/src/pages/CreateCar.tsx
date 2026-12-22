@@ -26,6 +26,8 @@ import env from '@/config/env.config'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as csStrings } from '@/lang/cars'
 import { strings } from '@/lang/create-car'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import * as CarService from '@/services/CarService'
 import * as helper from '@/utils/helper'
 import Error from '@/components/Error'
@@ -105,7 +107,7 @@ const CreateCar = () => {
       discountedWeeklyPrice: '',
       monthlyPrice: '',
       discountedMonthlyPrice: '',
-      deposit: '5000',
+      deposit: '1500', // 5x the 300 MAD/day prefill, clamped 1,500-5,000 (HELP_DEPOSIT_DEFAULT)
       available: true,
       // Fleet statuses (scorecard #15): operator-set state of the car.
       operationalStatus: bookcarsTypes.CarOperationalStatus.InService,
@@ -181,7 +183,10 @@ const CreateCar = () => {
   const insuranceType = useWatch({ control, name: 'insuranceType' })
   const depositWatch = useWatch({ control, name: 'deposit' })
   const franchiseWatch = useWatch({ control, name: 'franchiseAmount' })
-  const depositBelowFranchise = Number(franchiseWatch) > 0 && depositWatch !== '' && Number(depositWatch) < Number(franchiseWatch)
+  const franchiseApplies = insuranceType !== bookcarsTypes.CarInsuranceType.RcOnly && insuranceType !== bookcarsTypes.CarInsuranceType.ZeroFranchise
+  const depositBelowFranchise = franchiseApplies && Number(franchiseWatch) > 0 && depositWatch !== '' && Number(depositWatch) < Number(franchiseWatch)
+  const franchiseReducedWatch = useWatch({ control, name: 'franchiseReducedAmount' })
+  const franchiseReducedInvalid = franchiseApplies && Number(franchiseWatch) > 0 && franchiseReducedWatch !== '' && Number(franchiseReducedWatch) >= Number(franchiseWatch)
   const technicalInspectionExpiryDate = useWatch({ control, name: 'technicalInspectionExpiryDate' })
   const vignetteExpiryDate = useWatch({ control, name: 'vignetteExpiryDate' })
   // Scorecard #17: garage block.
@@ -269,9 +274,9 @@ const CreateCar = () => {
         insuranceProvider: data.insuranceProvider || undefined,
         insurancePolicyNumber: data.insurancePolicyNumber || undefined,
         insuranceType: (data.insuranceType || undefined) as bookcarsTypes.CarInsuranceType | undefined,
-        franchiseAmount: data.franchiseAmount ? Number(data.franchiseAmount) : undefined,
-        franchiseReducedAmount: data.franchiseReducedAmount ? Number(data.franchiseReducedAmount) : undefined,
-        franchiseBuybackDailyRate: data.franchiseBuybackDailyRate ? Number(data.franchiseBuybackDailyRate) : undefined,
+        franchiseAmount: (data.insuranceType !== bookcarsTypes.CarInsuranceType.RcOnly && data.insuranceType !== bookcarsTypes.CarInsuranceType.ZeroFranchise && data.franchiseAmount) ? Number(data.franchiseAmount) : undefined,
+        franchiseReducedAmount: (data.insuranceType !== bookcarsTypes.CarInsuranceType.RcOnly && data.insuranceType !== bookcarsTypes.CarInsuranceType.ZeroFranchise && data.franchiseReducedAmount) ? Number(data.franchiseReducedAmount) : undefined,
+        franchiseBuybackDailyRate: (data.insuranceType !== bookcarsTypes.CarInsuranceType.RcOnly && data.insuranceType !== bookcarsTypes.CarInsuranceType.ZeroFranchise && data.franchiseBuybackDailyRate) ? Number(data.franchiseBuybackDailyRate) : undefined,
         supplier: data.supplier?._id!,
         minimumAge: Number.parseInt(data.minimumAge, 10),
         locations: data.locations.map((l) => l._id),
@@ -431,6 +436,7 @@ const CreateCar = () => {
             <div className="info">
               <InfoIcon />
               <span>{strings.RECOMMENDED_IMAGE_SIZE}</span>
+              <span>{helpStrings.CAR_C1}</span>
             </div>
 
             <FormControl fullWidth margin="dense">
@@ -444,7 +450,7 @@ const CreateCar = () => {
                 error={!!errors.name}
               />
               <FormHelperText error={!!errors.name}>
-                {errors.name?.message || ''}
+                {errors.name?.message || helpStrings.CAR_C2}
               </FormHelperText>
             </FormControl>
 
@@ -458,7 +464,7 @@ const CreateCar = () => {
                 error={!!errors.licensePlate}
               />
               <FormHelperText error={!!errors.licensePlate}>
-                {errors.licensePlate?.message || ''}
+                {errors.licensePlate?.message || helpStrings.CAR_C3}
               </FormHelperText>
             </FormControl>
 
@@ -490,7 +496,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.year}
-                helperText={errors.year?.message}
+                helperText={errors.year?.message || helpStrings.CAR_C4}
                 onChange={() => {
                   if (errors.year) {
                     clearErrors('year')
@@ -533,6 +539,7 @@ const CreateCar = () => {
               )}
             </FormControl>
 
+            <p className="form-help">{helpStrings.CAR_C6}</p>
             <FormControl fullWidth margin="dense">
               <LocationSelectList
                 label={strings.LOCATIONS}
@@ -543,12 +550,13 @@ const CreateCar = () => {
               />
             </FormControl>
 
+            <p className="form-help">{helpStrings.CAR_C7}</p>
             <FormControl fullWidth margin="dense">
               <TextField
                 label={`${strings.DAILY_PRICE} (${csStrings.CAR_CURRENCY})`}
                 {...register('dailyPrice')}
                 error={!!errors.dailyPrice}
-                helperText={errors.dailyPrice?.message}
+                helperText={errors.dailyPrice?.message || helpStrings.CAR_C8}
                 required
                 variant="standard"
                 autoComplete="off"
@@ -567,7 +575,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.discountedDailyPrice}
-                helperText={errors.discountedDailyPrice?.message}
+                helperText={errors.discountedDailyPrice?.message || helpStrings.CAR_C9}
                 onChange={() => {
                   if (errors.discountedDailyPrice) {
                     clearErrors('discountedDailyPrice')
@@ -585,7 +593,7 @@ const CreateCar = () => {
                     color="primary"
                   />
                 )}
-                label={strings.IS_DATE_BASED_PRICE}
+                label={<>{strings.IS_DATE_BASED_PRICE}<HelpIcon text={helpStrings.CAR_C10} /></>}
                 className="checkbox-fcl"
               />
             </FormControl>
@@ -618,7 +626,7 @@ const CreateCar = () => {
                     label={`${strings.HOURLY_PRICE} (${commonStrings.CURRENCY})`}
                     {...register('hourlyPrice')}
                     error={!!errors.hourlyPrice}
-                    helperText={errors.hourlyPrice?.message}
+                    helperText={errors.hourlyPrice?.message || helpStrings.CAR_C11}
                     variant="standard"
                     autoComplete="off"
                     onChange={() => {
@@ -636,7 +644,7 @@ const CreateCar = () => {
                     variant="standard"
                     autoComplete="off"
                     error={!!errors.discountedHourlyPrice}
-                    helperText={errors.discountedHourlyPrice?.message}
+                    helperText={errors.discountedHourlyPrice?.message || helpStrings.CAR_C9}
                     onChange={() => {
                       if (errors.discountedHourlyPrice) {
                         clearErrors('discountedHourlyPrice')
@@ -652,7 +660,7 @@ const CreateCar = () => {
                     variant="standard"
                     autoComplete="off"
                     error={!!errors.biWeeklyPrice}
-                    helperText={errors.biWeeklyPrice?.message}
+                    helperText={errors.biWeeklyPrice?.message || helpStrings.CAR_C11}
                     onChange={() => {
                       if (errors.biWeeklyPrice) {
                         clearErrors('biWeeklyPrice')
@@ -668,7 +676,7 @@ const CreateCar = () => {
                     variant="standard"
                     autoComplete="off"
                     error={!!errors.discountedBiWeeklyPrice}
-                    helperText={errors.discountedBiWeeklyPrice?.message}
+                    helperText={errors.discountedBiWeeklyPrice?.message || helpStrings.CAR_C9}
                     onChange={() => {
                       if (errors.discountedBiWeeklyPrice) {
                         clearErrors('discountedBiWeeklyPrice')
@@ -684,7 +692,7 @@ const CreateCar = () => {
                     variant="standard"
                     autoComplete="off"
                     error={!!errors.weeklyPrice}
-                    helperText={errors.weeklyPrice?.message}
+                    helperText={errors.weeklyPrice?.message || helpStrings.CAR_C11}
                     onChange={() => {
                       if (errors.weeklyPrice) {
                         clearErrors('weeklyPrice')
@@ -700,7 +708,7 @@ const CreateCar = () => {
                     variant="standard"
                     autoComplete="off"
                     error={!!errors.discountedWeeklyPrice}
-                    helperText={errors.discountedWeeklyPrice?.message}
+                    helperText={errors.discountedWeeklyPrice?.message || helpStrings.CAR_C9}
                     onChange={() => {
                       if (errors.discountedWeeklyPrice) {
                         clearErrors('discountedWeeklyPrice')
@@ -716,7 +724,7 @@ const CreateCar = () => {
                     variant="standard"
                     autoComplete="off"
                     error={!!errors.monthlyPrice}
-                    helperText={errors.monthlyPrice?.message}
+                    helperText={errors.monthlyPrice?.message || helpStrings.CAR_C11}
                     onChange={() => {
                       if (errors.monthlyPrice) {
                         clearErrors('monthlyPrice')
@@ -732,7 +740,7 @@ const CreateCar = () => {
                     variant="standard"
                     autoComplete="off"
                     error={!!errors.discountedMonthlyPrice}
-                    helperText={errors.discountedMonthlyPrice?.message}
+                    helperText={errors.discountedMonthlyPrice?.message || helpStrings.CAR_C9}
                     onChange={() => {
                       if (errors.discountedMonthlyPrice) {
                         clearErrors('discountedMonthlyPrice')
@@ -751,7 +759,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.deposit}
-                helperText={errors.deposit?.message}
+                helperText={errors.deposit?.message || `${helpStrings.CAR_C12} ${helpStrings.HELP_DEPOSIT_DEFAULT}`}
                 onChange={() => {
                   if (errors.deposit) {
                     clearErrors('deposit')
@@ -823,7 +831,7 @@ const CreateCar = () => {
                   variant="standard"
                   autoComplete="off"
                   error={!!errors.tankCapacityLitres}
-                  helperText={errors.tankCapacityLitres?.message}
+                  helperText={errors.tankCapacityLitres?.message || helpStrings.CAR_C13}
                   slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.1 } }}
                 />
               </FormControl>
@@ -831,7 +839,7 @@ const CreateCar = () => {
             {/* GA-PAR-08: financing block */}
             <div className="info">
               <InfoIcon />
-              <span>{strings.FINANCING_HEADING}</span>
+              <span>{strings.FINANCING_HEADING}</span><HelpIcon text={helpStrings.CAR_C14} />
             </div>
             <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.FINANCING_HELP}</p>
 
@@ -859,7 +867,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.financingPurchasePrice}
-                helperText={errors.financingPurchasePrice?.message}
+                helperText={errors.financingPurchasePrice?.message || helpStrings.CAR_C15}
                 slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.01 } }}
               />
             </FormControl>
@@ -881,7 +889,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.financingInstalmentAmount}
-                helperText={errors.financingInstalmentAmount?.message}
+                helperText={errors.financingInstalmentAmount?.message || helpStrings.CAR_C16}
                 slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.01 } }}
               />
             </FormControl>
@@ -893,7 +901,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.financingDownPayment}
-                helperText={errors.financingDownPayment?.message}
+                helperText={errors.financingDownPayment?.message || helpStrings.CAR_C15}
                 slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.01 } }}
               />
             </FormControl>
@@ -905,7 +913,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.financingDurationMonths}
-                helperText={errors.financingDurationMonths?.message}
+                helperText={errors.financingDurationMonths?.message || helpStrings.CAR_C16}
                 slotProps={{ htmlInput: { type: 'number', min: 0, step: 1 } }}
               />
             </FormControl>
@@ -937,7 +945,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.financingRemainingAmount}
-                helperText={errors.financingRemainingAmount?.message}
+                helperText={errors.financingRemainingAmount?.message || helpStrings.CAR_C17}
                 slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.01 } }}
               />
             </FormControl>
@@ -1027,6 +1035,7 @@ const CreateCar = () => {
                 franchise + rachat price, editable by Owner/Manager.
                 Starting values are research defaults, never locked. */}
             <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.INSURANCE_CONTROLS_HELP}</p>
+            <p className="form-help">{helpStrings.CAR_C21}</p>
             <FormControl fullWidth margin="dense">
               <InputLabel id="insurance-type-label">{strings.INSURANCE_TYPE}</InputLabel>
               <Select
@@ -1045,10 +1054,11 @@ const CreateCar = () => {
               <TextField
                 label={`${strings.FRANCHISE_AMOUNT} (${commonStrings.CURRENCY})`}
                 {...register('franchiseAmount')}
+                disabled={!franchiseApplies}
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.franchiseAmount}
-                helperText={errors.franchiseAmount?.message}
+                helperText={errors.franchiseAmount?.message || helpStrings.CAR_C22}
                 slotProps={{ htmlInput: { type: 'number', min: 0, step: 'any' } }}
               />
             </FormControl>
@@ -1056,10 +1066,11 @@ const CreateCar = () => {
               <TextField
                 label={`${strings.FRANCHISE_REDUCED} (${commonStrings.CURRENCY})`}
                 {...register('franchiseReducedAmount')}
+                disabled={!franchiseApplies}
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.franchiseReducedAmount}
-                helperText={errors.franchiseReducedAmount?.message}
+                helperText={errors.franchiseReducedAmount?.message || helpStrings.CAR_C23}
                 slotProps={{ htmlInput: { type: 'number', min: 0, step: 'any' } }}
               />
             </FormControl>
@@ -1067,13 +1078,20 @@ const CreateCar = () => {
               <TextField
                 label={`${strings.FRANCHISE_BUYBACK_DAILY} (${commonStrings.CURRENCY})`}
                 {...register('franchiseBuybackDailyRate')}
+                disabled={!franchiseApplies}
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.franchiseBuybackDailyRate}
-                helperText={errors.franchiseBuybackDailyRate?.message}
+                helperText={errors.franchiseBuybackDailyRate?.message || helpStrings.CAR_C23}
                 slotProps={{ htmlInput: { type: 'number', min: 0, step: 'any' } }}
               />
             </FormControl>
+            {franchiseReducedInvalid && (
+              <Alert severity="error" sx={{ mt: 1 }}>{helpStrings.FRANCHISE_REDUCED_INVALID}</Alert>
+            )}
+            {!franchiseApplies && (
+              <p className="form-help">{helpStrings.FRANCHISE_NOT_APPLICABLE}</p>
+            )}
             {depositBelowFranchise && (
               <Alert severity="warning" sx={{ mt: 1 }}>{strings.DEPOSIT_BELOW_FRANCHISE_WARNING}</Alert>
             )}
@@ -1131,7 +1149,7 @@ const CreateCar = () => {
                 behaviour (that rides on the fleet status). */}
             <div className="info">
               <InfoIcon />
-              <span>{strings.SERVICE_HEADING}</span>
+              <span>{strings.SERVICE_HEADING}</span><HelpIcon text={helpStrings.CAR_C25} />
             </div>
 
             <FormControl fullWidth margin="dense">
@@ -1141,7 +1159,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.serviceLastOilChangeKm}
-                helperText={errors.serviceLastOilChangeKm?.message}
+                helperText={errors.serviceLastOilChangeKm?.message || helpStrings.CAR_C25}
                 onChange={() => {
                   if (errors.serviceLastOilChangeKm) {
                     clearErrors('serviceLastOilChangeKm')
@@ -1157,7 +1175,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.serviceLastFilterChangeKm}
-                helperText={errors.serviceLastFilterChangeKm?.message}
+                helperText={errors.serviceLastFilterChangeKm?.message || helpStrings.CAR_C25}
                 onChange={() => {
                   if (errors.serviceLastFilterChangeKm) {
                     clearErrors('serviceLastFilterChangeKm')
@@ -1173,7 +1191,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.serviceNextOilChangeKm}
-                helperText={errors.serviceNextOilChangeKm?.message}
+                helperText={errors.serviceNextOilChangeKm?.message || helpStrings.CAR_C25}
                 onChange={() => {
                   if (errors.serviceNextOilChangeKm) {
                     clearErrors('serviceNextOilChangeKm')
@@ -1189,7 +1207,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.serviceNextFilterChangeKm}
-                helperText={errors.serviceNextFilterChangeKm?.message}
+                helperText={errors.serviceNextFilterChangeKm?.message || helpStrings.CAR_C25}
                 onChange={() => {
                   if (errors.serviceNextFilterChangeKm) {
                     clearErrors('serviceNextFilterChangeKm')
@@ -1207,7 +1225,7 @@ const CreateCar = () => {
                     color="primary"
                   />
                 }
-                label={strings.AVAILABLE}
+                label={<>{strings.AVAILABLE}<HelpIcon text={helpStrings.CAR_C26} /></>}
                 className="checkbox-fcl"
               />
             </FormControl>
@@ -1312,6 +1330,7 @@ const CreateCar = () => {
               />
             </FormControl>
 
+            <p className="form-help">{helpStrings.CAR_C27}</p>
             <FormControl fullWidth margin="dense">
               <FuelPolicyList
                 label={csStrings.FUEL_POLICY}
@@ -1322,6 +1341,8 @@ const CreateCar = () => {
               />
             </FormControl>
 
+            <details>
+              <summary>{helpStrings.ADVANCED_SECTION}</summary>
             <div className="info">
               <InfoIcon />
               <span>{commonStrings.OPTIONAL}</span>
@@ -1349,7 +1370,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.mileage}
-                helperText={errors.mileage?.message}
+                helperText={errors.mileage?.message || helpStrings.CAR_C28}
                 onChange={() => {
                   if (errors.mileage) {
                     clearErrors('mileage')
@@ -1367,7 +1388,7 @@ const CreateCar = () => {
                 variant="standard"
                 autoComplete="off"
                 error={!!errors.odometerKm}
-                helperText={errors.odometerKm?.message}
+                helperText={errors.odometerKm?.message || helpStrings.CAR_C28_ODO}
                 onChange={() => {
                   if (errors.odometerKm) {
                     clearErrors('odometerKm')
@@ -1472,8 +1493,10 @@ const CreateCar = () => {
               />
             </FormControl>
 
-            <div className="buttons">
-              <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={loading || isSubmitting}>
+</details>
+
+                        <div className="buttons">
+              <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={loading || isSubmitting || franchiseReducedInvalid}>
                 {commonStrings.CREATE}
               </Button>
               <Button

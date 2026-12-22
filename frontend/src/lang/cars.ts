@@ -306,7 +306,7 @@ const strings = new LocalizedStrings({
     PRICE_PER_DAY: 'السعر لليوم:',
     GEARBOX: 'ناقل الحركة',
     ENGINE: 'المحرك',
-    DEPOSIT: 'التأمين المسترد',
+    DEPOSIT: 'مبلغ الضمان',
     LESS_THAN_VALUE_1: `أقل من ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue1}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
     LESS_THAN_VALUE_2: `أقل من ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue2}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,
     LESS_THAN_VALUE_3: `أقل من ${PaymentService.currencyRTL() ? currency : ''}${depositFilterValue3}${!PaymentService.currencyRTL() ? (` ${currency}`) : ''}`,

@@ -17,6 +17,8 @@ import {
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
+import { strings as helpStrings } from '@/lang/help-texts'
+import HelpIcon from '@/components/HelpIcon'
 import { strings } from '@/lang/create-car'
 import * as CarService from '@/services/CarService'
 import * as helper from '@/utils/helper'
@@ -187,7 +189,7 @@ const CarMedia = ({ car, className, onChange }: CarMediaProps) => {
       </div>
       <input id={galleryInputId} type="file" accept="image/*" hidden onChange={handleGalleryChange} />
 
-      <Typography variant="subtitle2" className="car-media-title">{strings.CAR_DOCUMENTS_HEADING}</Typography>
+      <Typography variant="subtitle2" className="car-media-title">{strings.CAR_DOCUMENTS_HEADING}<HelpIcon text={helpStrings.CAR_C30} /></Typography>
       {documents.length === 0 && (
         <Typography variant="body2" className="car-media-empty">—</Typography>
       )}
