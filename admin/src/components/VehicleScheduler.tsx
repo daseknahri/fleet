@@ -5,7 +5,6 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as helper from '@/utils/helper'
 import * as BookingService from '@/services/BookingService'
 import * as CarService from '@/services/CarService'
-import * as MaintenanceScheduleService from '@/services/MaintenanceScheduleService'
 import { strings as bookingsStrings } from '@/lang/bookings'
 import {
   AGENCY_TIME_ZONE,
@@ -46,7 +45,6 @@ interface AgencyDate { year: number, month: number, day: number } // month 0-bas
 
 const MAINTENANCE_COLOR = '#7b1fa2'
 const MAINTENANCE_TEXT_COLOR = '#ffffff'
-const BOOKING_CAP = 10000
 const CAR_CAP = 1000
 
 const STRINGS: Record<string, Record<string, string>> = {
@@ -59,6 +57,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     emptyCars: 'Aucun véhicule trouvé pour cette agence.',
     error: 'Impossible de charger les réservations.', retry: 'Réessayer', loading: 'Chargement…',
     more: 'de plus', newBookingOn: 'Nouvelle réservation le', free: 'Libre',
+    deletedCar: 'Véhicule supprimé', deletedClient: 'Client supprimé',
   },
   en: {
     vehicles: 'Vehicles', month: 'Month', week: 'Week', day: 'Day', today: 'Today',
@@ -69,6 +68,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     emptyCars: 'No vehicles found for this agency.',
     error: 'Could not load bookings.', retry: 'Retry', loading: 'Loading…',
     more: 'more', newBookingOn: 'New booking on', free: 'Free',
+    deletedCar: 'Deleted vehicle', deletedClient: 'Deleted client',
   },
   ar: {
     vehicles: 'السيارات', month: 'الشهر', week: 'الأسبوع', day: 'اليوم', today: 'اليوم',
@@ -79,6 +79,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     emptyCars: 'لا توجد سيارات لهذه الوكالة.',
     error: 'تعذر تحميل الحجوزات.', retry: 'إعادة المحاولة', loading: 'جارٍ التحميل…',
     more: 'أخرى', newBookingOn: 'حجز جديد في', free: 'متاحة',
+    deletedCar: 'سيارة محذوفة', deletedClient: 'عميل محذوف',
   },
   es: {
     vehicles: 'Vehículos', month: 'Mes', week: 'Semana', day: 'Día', today: 'Hoy',
@@ -89,6 +90,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     emptyCars: 'Sin vehículos para esta agencia.',
     error: 'No se pudieron cargar las reservas.', retry: 'Reintentar', loading: 'Cargando…',
     more: 'más', newBookingOn: 'Nueva reserva el', free: 'Libre',
+    deletedCar: 'Vehículo eliminado', deletedClient: 'Cliente eliminado',
   },
 }
 
@@ -129,12 +131,10 @@ interface CalEvent {
   textColor: string
 }
 
-const carOf = (booking: bookcarsTypes.Booking): bookcarsTypes.Car | undefined => (
-  booking.car && typeof booking.car !== 'string' ? booking.car : undefined
-)
-const driverNameOf = (booking: bookcarsTypes.Booking): string => (
-  booking.driver && typeof booking.driver !== 'string' ? booking.driver.fullName || '' : ''
-)
+// Calendar truth endpoint: car/driver are null when that document
+// was deleted; the raw carId/driverId keep the booking visible.
+const carOf = (booking: bookcarsTypes.CalendarBooking) => booking.car || undefined
+const driverNameOf = (booking: bookcarsTypes.CalendarBooking): string => booking.driver?.fullName || ''
 
 const VehicleScheduler = ({ suppliers, statuses, filter, language, canCreate }: VehicleSchedulerProps) => {
   const navigate = useNavigate()
@@ -145,9 +145,9 @@ const VehicleScheduler = ({ suppliers, statuses, filter, language, canCreate }: 
   const today = useMemo<AgencyDate>(() => agencyDateParts(new Date()), [])
   const [view, setView] = useState<CalendarView>(() => (window.matchMedia('(max-width:767px)').matches ? 'day' : 'vehicles'))
   const [selected, setSelected] = useState<AgencyDate>(today)
-  const [bookings, setBookings] = useState<bookcarsTypes.Booking[]>([])
+  const [bookings, setBookings] = useState<bookcarsTypes.CalendarBooking[]>([])
   const [cars, setCars] = useState<bookcarsTypes.Car[]>([])
-  const [schedules, setSchedules] = useState<bookcarsTypes.MaintenanceSchedule[]>([])
+  const [schedules, setSchedules] = useState<bookcarsTypes.CalendarMaintenance[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
   const [partial, setPartial] = useState(false)
@@ -180,33 +180,36 @@ return { start: selected, end: selected }
     if (suppliers.length === 0 || statuses.length === 0) {
       seqRef.current += 1
       setBookings([])
+      setSchedules([])
+      setPartial(false)
       setLoading(false)
       setError(false)
       return undefined
     }
     const seq = ++seqRef.current
     setLoading(true)
-    const payload: bookcarsTypes.GetBookingsPayload = {
+    // Calendar truth endpoint 22 Dec 2026: one lightweight call for
+    // the exact visible window (date-only bounds = Casablanca wall
+    // days server-side), bookings + maintenance + honest truncation
+    // flags. NO `user` pin (P0-1): the backend re-pins Supplier/
+    // Staff to their agency and plain User sessions to themselves.
+    const payload: bookcarsTypes.CalendarBookingsPayload = {
       suppliers,
       statuses,
-      // P0-1: NO `user` pin — the calendar shows every client's
-      // bookings for the agency, not only the logged-in driver's.
-      filter: {
-        from: new Date(boundsOf(range.start).start),
-        to: new Date(boundsOf(range.end).end), // end-of-day, inclusive
-        pickupLocation: filter?.pickupLocation || undefined,
-        dropOffLocation: filter?.dropOffLocation || undefined,
-        keyword: filter?.keyword || undefined,
-      },
+      from: dateKey(range.start),
+      to: dateKey(range.end),
+      pickupLocation: filter?.pickupLocation || undefined,
+      dropOffLocation: filter?.dropOffLocation || undefined,
+      keyword: filter?.keyword || undefined,
     }
-    BookingService.getBookings(payload, 1, BOOKING_CAP)
+    BookingService.getCalendarBookings(payload)
       .then((data) => {
         if (seqRef.current !== seq) {
 return
 } // stale response, a newer fetch owns the screen
-        const rows = data?.[0]?.resultData || []
-        setBookings(rows)
-        setPartial(rows.length >= BOOKING_CAP)
+        setBookings(data?.bookings || [])
+        setSchedules(data?.maintenance || [])
+        setPartial(Boolean(data?.truncated || data?.maintenanceTruncated))
         setError(false)
       })
       .catch(() => {
@@ -240,7 +243,10 @@ return
 }
         const rows = result?.[0]?.resultData || []
         setCars(rows.filter((car) => car._id))
-        setCarsPartial(rows.length >= CAR_CAP)
+        // Honest truncation: exact total vs rows returned (no
+        // false-positive banner at exactly CAR_CAP cars).
+        const pageInfo = result?.[0]?.pageInfo as unknown as { totalRecords: number }[] | undefined
+        setCarsPartial((pageInfo?.[0]?.totalRecords || rows.length) > rows.length)
       })
       .catch(() => {
  if (!cancelled) {
@@ -252,23 +258,6 @@ setCars([])
 }
   }, [suppliers, retryNonce])
 
-  useEffect(() => {
-    let cancelled = false
-    MaintenanceScheduleService.list()
-      .then((rows) => {
- if (!cancelled) {
-setSchedules(rows || [])
-} 
-})
-      .catch(() => {
- if (!cancelled) {
-setSchedules([])
-} 
-})
-    return () => {
- cancelled = true 
-}
-  }, [suppliers])
 
   const timeFmt = useMemo(() => new Intl.DateTimeFormat(locale, {
     timeZone: AGENCY_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false,
@@ -280,18 +269,18 @@ setSchedules([])
   const events = useMemo<CalEvent[]>(() => {
     const list: CalEvent[] = bookings.map((booking) => {
       const car = carOf(booking)
-      const client = driverNameOf(booking) || '—'
+      const client = driverNameOf(booking) || t.deletedClient
       const plate = car?.licensePlate || ''
       const fromMs = new Date(booking.from).getTime()
       const toMs = new Date(booking.to).getTime()
       return {
-        id: booking._id as string,
+        id: booking._id,
         kind: 'booking' as const,
         title: `${client} · ${timeFmt.format(new Date(fromMs))}${plate ? ` · ${plate}` : ''}`,
-        tooltip: `${client} — ${car?.name || ''}${plate ? ` (${plate})` : ''} · ${dateTimeFmt.format(new Date(fromMs))} → ${dateTimeFmt.format(new Date(toMs))} · ${helper.getBookingStatus(booking.status)}`,
+        tooltip: `${client} — ${car?.name || t.deletedCar}${plate ? ` (${plate})` : ''} · ${dateTimeFmt.format(new Date(fromMs))} → ${dateTimeFmt.format(new Date(toMs))} · ${helper.getBookingStatus(booking.status)}`,
         fromMs,
         toMs,
-        carId: car?._id || (typeof booking.car === 'string' ? booking.car : undefined),
+        carId: car?._id || booking.carId,
         color: helper.getBookingStatusBackgroundColor(booking.status),
         textColor: helper.getBookingStatusTextColor(booking.status),
       }
@@ -300,12 +289,9 @@ setSchedules([])
       if (schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Completed) {
 continue
 }
-      if (!schedule.nextDueDate) {
-continue
-} // km-only: no calendar day
       const due = agencyDateParts(new Date(schedule.nextDueDate))
       const b = boundsOf(due)
-      const car = schedule.car && typeof schedule.car !== 'string' ? schedule.car : undefined
+      const car = schedule.car || undefined
       list.push({
         id: `maintenance-${schedule._id}`,
         kind: 'maintenance',
@@ -313,13 +299,13 @@ continue
         tooltip: `${t.maintenance} — ${schedule.title}${car ? ` (${car.name}${car.licensePlate ? ` ${car.licensePlate}` : ''})` : ''}`,
         fromMs: b.start,
         toMs: b.end + 1,
-        carId: car?._id || (typeof schedule.car === 'string' ? schedule.car : undefined),
+        carId: car?._id || schedule.carId,
         color: MAINTENANCE_COLOR,
         textColor: MAINTENANCE_TEXT_COLOR,
       })
     }
     return list.sort((a, b) => a.fromMs - b.fromMs)
-  }, [bookings, schedules, timeFmt, dateTimeFmt, t.maintenance])
+  }, [bookings, schedules, timeFmt, dateTimeFmt, t.maintenance, t.deletedCar, t.deletedClient])
 
   const eventsOn = useCallback((d: AgencyDate) => {
     const b = boundsOf(d)
@@ -410,9 +396,11 @@ return fmt(selected, { weekday: 'long', day: 'numeric', month: 'long', year: 'nu
     bookings.forEach((booking) => {
       const car = carOf(booking)
       if (car?._id && !rows.has(car._id)) {
-        rows.set(car._id, { id: car._id, label: car.name, plate: car.licensePlate || '' })
-      } else if (!car && typeof booking.car === 'string' && !rows.has(booking.car)) {
-        rows.set(booking.car, { id: booking.car, label: '—', plate: '' })
+        rows.set(car._id, { id: car._id, label: car.name || t.deletedCar, plate: car.licensePlate || '' })
+      } else if (!car && booking.carId && !rows.has(booking.carId)) {
+        // Deleted car (or car outside the fleet fetch): the booking
+        // keeps its own row, labelled honestly, never hidden.
+        rows.set(booking.carId, { id: booking.carId, label: t.deletedCar, plate: '' })
       }
     })
     const rowList = [...rows.values()].sort((a, b) => a.label.localeCompare(b.label))

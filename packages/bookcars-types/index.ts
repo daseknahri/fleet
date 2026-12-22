@@ -1472,6 +1472,63 @@ export interface GetBookingsPayload {
   filter?: Filter
 }
 
+// Calendar truth endpoint 22 Dec 2026 — dedicated lightweight
+// projection for the vehicle scheduler (replaces page 1 x 10,000
+// full bookings). `car`/`driver`/`supplier` are null when that
+// document was deleted; the raw *Id fields always carry the
+// booking's own references so the row is never hidden.
+export interface CalendarBookingsPayload {
+  suppliers: string[]
+  statuses: string[]
+  // Visible window bounds: date-only = Casablanca wall day
+  // (from = local midnight, to = end of that wall day).
+  from: string
+  to: string
+  keyword?: string
+  pickupLocation?: string
+  dropOffLocation?: string
+}
+
+export interface CalendarBooking {
+  _id: string
+  reference?: string
+  status: BookingStatus
+  from: Date
+  to: Date
+  channel?: BookingChannel
+  supplierId: string
+  carId: string
+  driverId: string
+  pickupLocationId?: string
+  dropOffLocationId?: string
+  supplier: { _id: string, fullName?: string } | null
+  car: { _id: string, name?: string, licensePlate?: string } | null
+  driver: { _id: string, fullName?: string } | null
+}
+
+export interface CalendarMaintenance {
+  _id: string
+  title: string
+  status: MaintenanceScheduleStatus
+  nextDueDate: Date
+  carId: string
+  car: { _id: string, name?: string, licensePlate?: string } | null
+  dueByMileage?: boolean
+}
+
+export interface CalendarBookingsResult {
+  bookings: CalendarBooking[]
+  // Exact match count for the window/filters, even when truncated.
+  totalBookings: number
+  // True only when totalBookings exceeds the returned rows — the
+  // UI banner is driven by this flag, never by rows >= cap.
+  truncated: boolean
+  limit: number
+  maintenance: CalendarMaintenance[]
+  totalMaintenance: number
+  maintenanceTruncated: boolean
+}
+
 export interface AdditionalDriver {
   fullName: string
   email: string

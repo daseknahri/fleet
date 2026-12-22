@@ -163,6 +163,22 @@ export const getBookings = (payload: bookcarsTypes.GetBookingsPayload, page: num
     .then((res) => res.data)
 
 /**
+ * Calendar truth endpoint 22 Dec 2026: lightweight scheduler
+ * projection for one visible window (overlap, Casablanca wall
+ * days), with exact totals + honest truncation flags and
+ * maintenance due in the window. Deleted car/driver/supplier
+ * bookings stay visible (null sub-documents + raw *Id fields).
+ */
+export const getCalendarBookings = (payload: bookcarsTypes.CalendarBookingsPayload): Promise<bookcarsTypes.CalendarBookingsResult> =>
+  axiosInstance
+    .post(
+      '/api/calendar-bookings',
+      payload,
+      { withCredentials: true }
+    )
+    .then((res) => res.data)
+
+/**
  * GA-PAR-11: Amend / extend a Booking (contract amendment workflow).
  *
  * @param {string} id
