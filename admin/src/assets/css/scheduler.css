@@ -1,127 +1,402 @@
+/* Calendar heavy fix 21 Dec 2026 — compact filter toolbar above a
+   full-width calendar (was a permanent 320px left panel), plus the
+   purpose-built Vehicles/Month/Week/Day calendar styles. Logical
+   properties throughout so RTL mirrors without extra rules. */
+
 div.scheduler {
-  position: absolute;
-  bottom: 0;
-  right: 0;
-  left: 0;
+  padding: 12px;
 }
 
-@media only screen and (width <=960px) {
+div.scheduler div.scheduler-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+div.scheduler div.scheduler-filters .cl-new-booking {
+  min-height: 44px;
+}
+
+div.scheduler div.scheduler-filters .cl-supplier-filter,
+div.scheduler div.scheduler-filters .cl-status-filter,
+div.scheduler div.scheduler-filters .cl-scheduler-filter {
+  flex: 1 1 260px;
+  max-width: 420px;
+  margin: 0;
+  background: #fafafa;
+}
+
+div.scheduler div.scheduler-filters label.accordion {
+  background: #fafafa;
+}
+
+/* ---- calendar shell ---- */
+
+.cal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.cal-nav,
+.cal-views {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cal-period {
+  font-weight: 600;
+  font-size: 16px;
+  margin-inline-start: 6px;
+  text-transform: capitalize;
+}
+
+.cal-loading {
+  color: #555;
+  font-size: 13px;
+}
+
+.cal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.cal-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cal-legend-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid rgb(0 0 0 / 25%);
+  flex: none;
+}
+
+.cal-help {
+  color: #555;
+  margin-bottom: 10px;
+}
+
+.cal-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #fdecea;
+  color: #7a1f1a;
+  border: 1px solid #f5c6c2;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.cal-chip,
+.cal-bar {
+  display: block;
+  width: 100%;
+  border: 1px solid rgb(0 0 0 / 18%);
+  border-radius: 6px;
+  padding: 2px 6px;
+  margin-bottom: 3px;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  min-height: 24px;
+}
+
+.cal-chip:hover,
+.cal-bar:hover,
+.cal-day-row:hover {
+  filter: brightness(0.96);
+}
+
+.cal-chip:focus-visible,
+.cal-bar:focus-visible,
+.cal-day-row:focus-visible,
+.cal-plus:focus-visible,
+.cal-day-number:focus-visible,
+.cal-more:focus-visible {
+  outline: 2px solid #0b6b4f;
+  outline-offset: 1px;
+}
+
+.cal-plus {
+  border: none;
+  background: transparent;
+  color: #0b6b4f;
+  font-size: 16px;
+  line-height: 1;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  cursor: pointer;
+  flex: none;
+}
+
+.cal-plus:hover {
+  background: #e6f2ec;
+}
+
+.cal-day-number {
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+  min-height: 32px;
+  text-align: start;
+}
+
+.cal-more {
+  border: none;
+  background: transparent;
+  color: #0064c8;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 6px;
+  min-height: 28px;
+}
+
+.cal-today-cell {
+  background: #eef7f2;
+}
+
+.cal-today-col {
+  background: #eef7f2;
+  font-weight: 700;
+}
+
+/* ---- vehicles grid ---- */
+
+.cal-vehicles {
+  overflow-x: auto;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+}
+
+.cal-vehicles-head,
+.cal-vehicles-row {
+  display: grid;
+  min-width: 900px;
+}
+
+.cal-vehicles-head {
+  background: #fafafa;
+  border-bottom: 1px solid #ddd;
+  font-size: 12px;
+  text-align: center;
+}
+
+.cal-vehicles-corner,
+.cal-vehicles-car {
+  position: sticky;
+  inset-inline-start: 0;
+  background: #fff;
+  z-index: 2;
+  padding: 6px 10px;
+  text-align: start;
+  border-inline-end: 1px solid #ddd;
+}
+
+.cal-vehicles-corner {
+  background: #fafafa;
+  font-weight: 600;
+}
+
+.cal-vehicles-day {
+  padding: 6px 0;
+  border-inline-start: 1px solid #eee;
+}
+
+.cal-vehicles-row {
+  border-bottom: 1px solid #eee;
+  align-items: start;
+}
+
+.cal-vehicles-car {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  grid-column: 1;
+  grid-row: 1 / -1;
+  align-self: stretch;
+}
+
+.cal-vehicles-car-name {
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-vehicles-car-plate {
+  font-size: 12px;
+  color: #555;
+}
+
+.cal-free {
+  font-size: 12px;
+  color: #0b6b4f;
+}
+
+.cal-vehicles-cell {
+  border-inline-start: 1px solid #f0f0f0;
+  align-self: stretch;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.cal-vehicles-cell .cal-plus {
+  opacity: 0;
+}
+
+.cal-vehicles-cell:hover .cal-plus,
+.cal-vehicles-cell:focus-within .cal-plus {
+  opacity: 1;
+}
+
+.cal-bar {
+  margin: 3px 2px;
+  z-index: 1;
+  align-self: center;
+}
+
+/* ---- month ---- */
+
+.cal-month-head,
+.cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.cal-month-head {
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  padding: 6px 0;
+  text-transform: capitalize;
+}
+
+.cal-month-grid {
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.cal-month-cell {
+  min-height: 118px;
+  padding: 4px;
+  border-inline-start: 1px solid #eee;
+  border-top: 1px solid #eee;
+  min-width: 0;
+}
+
+.cal-out-month {
+  background: #fafafa;
+  color: #777;
+}
+
+.cal-month-cell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cal-month-cell .cal-plus {
+  opacity: 0;
+}
+
+.cal-month-cell:hover .cal-plus,
+.cal-month-cell:focus-within .cal-plus {
+  opacity: 1;
+}
+
+/* ---- week ---- */
+
+.cal-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.cal-week-col {
+  min-height: 220px;
+  padding: 4px;
+  border-inline-start: 1px solid #eee;
+  min-width: 0;
+}
+
+.cal-week-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-transform: capitalize;
+}
+
+/* ---- day ---- */
+
+.cal-day-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cal-day-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  text-align: start;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-inline-start: 6px solid #ccc;
+  border-radius: 8px;
+  padding: 12px;
+  cursor: pointer;
+  font: inherit;
+  min-height: 44px;
+}
+
+.cal-day-time {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@media only screen and (width <=767px) {
   div.scheduler {
-    top: 56px;
-    overflow-y: auto;
+    padding: 8px;
   }
 
-  div.scheduler div.col-1 {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
+  .cal-month-cell {
+    min-height: 84px;
   }
 
-  div.scheduler div.col-2 {
-    display: flex;
+  .cal-week {
+    grid-template-columns: repeat(7, minmax(120px, 1fr));
+    overflow-x: auto;
   }
 
-  div.scheduler div.col-1 .cl-supplier-filter label.accordion,
-  div.scheduler div.col-1 .cl-status-filter label.accordion,
-  div.scheduler div.col-1 .cl-scheduler-filter label.accordion {
-    background: #fff;
+  .cal-period {
+    font-size: 14px;
   }
-
-  div.scheduler div.col-1 .cl-supplier-filter,
-  div.scheduler div.col-1 .cl-status-filter,
-  div.scheduler div.col-1 .cl-scheduler-filter {
-    margin: 5px 10px;
-    background-color: #fff;
-    max-width: 480px;
-    width: calc(100% - 20px);
-  }
-
-  div.scheduler div.col-1 .cl-scheduler-filter div.panel,
-  div.scheduler div.col-1 .cl-scheduler-filter div.panel-collapse {
-    padding-inline-end: 15px;
-    padding-inline-start: 15px;
-  }
-
-  div.scheduler div.col-1 .cl-new-booking {
-    width: calc(100% - 20px);
-    max-width: 480px;
-    margin: 15px 10px 5px;
-  }
-}
-
-@media only screen and (width >=960px) {
-  div.scheduler {
-    top: 64px;
-  }
-
-  div.scheduler div.col-1 {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 320px;
-    padding-block: 12px 0;
-    padding-inline: 12px 0;
-    background: #fefefe;
-    overflow: auto;
-  }
-
-  div.scheduler div.col-2 {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    left: 320px;
-  }
-
-  div.scheduler div.col-1 .cl-supplier-filter label.accordion,
-  div.scheduler div.col-1 .cl-status-filter label.accordion,
-  div.scheduler div.col-1 .cl-scheduler-filter label.accordion {
-    background: #fafafa;
-  }
-
-  div.scheduler div.col-1 .cl-supplier-filter,
-  div.scheduler div.col-1 .cl-status-filter,
-  div.scheduler div.col-1 .cl-scheduler-filter {
-    margin-block: 10px 10px;
-    margin-inline: 0 10px;
-    background-color: #fafafa;
-  }
-
-  div.scheduler div.col-1 .cl-scheduler-filter div.panel,
-  div.scheduler div.col-1 .cl-scheduler-filter div.panel-collapse {
-    padding-inline-end: 15px;
-    padding-inline-start: 15px;
-  }
-
-  div.scheduler div.col-1 .cl-status-filter,
-  div.scheduler div.col-1 .cl-scheduler-filter {
-    margin-bottom: 10px;
-  }
-
-  div.scheduler div.col-1 .cl-new-booking {
-    width: 290px;
-    margin-inline-start: 5px;
-  }
-}
-
-/* GA hardening Wave 5: WCAG AA contrast for the scheduler toolbar — the
-   vendored scheduler renders its info button at #0288d1 (3.85:1) on white.
-   (Out-of-month day numbers were fixed at the source in MonthTable.tsx:
-   #ccc -> #595959; today's white-on-#1a1a1a number is untouched.) */
-div.scheduler .MuiButton-textInfo {
-  color: #01579b;
-}
-
-/* FRAR D-AR-04: mirror the filter column / grid split in RTL. */
-[dir="rtl"] div.scheduler div.col-1 {
-  left: auto;
-  right: 0;
-  padding-block: 12px 0;
-  padding-inline: 0 12px;
-}
-
-[dir="rtl"] div.scheduler div.col-2 {
-  left: 0;
-  right: 320px;
 }

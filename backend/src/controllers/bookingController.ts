@@ -34,7 +34,7 @@ import { strictPage, strictSize } from '../utils/pagination'
 import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, overlaps, reservesCar, saveBookingWithAvailability, saveBookingsWithAvailability, validateBookingWindow, withCarLock } from '../utils/bookingReservationHelper'
 import { eligibilityWarnings, uncoveredEligibilityWarnings } from '../utils/contractLifecycle'
 export { eligibilityWarnings }
-import { casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
+import { bookingDateOverlapClauses, casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
 import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
 import BankDetails from '../models/BankDetails'
@@ -5032,12 +5032,16 @@ export const getBookings = async (req: Request, res: Response) => {
           { to: { $gte: dateBetweenStart } },
         ],
       })
-    } else if (from) {
-      $match.$and!.push({ from: { $gte: from } }) // $from >= from
-    }
-
-    if (to) {
-      $match.$and!.push({ to: { $lte: to } })// $to < to
+    } else {
+      // Calendar heavy fix 21 Dec 2026 — OVERLAP, not containment:
+      // a booking belongs to the [from, to] window when it overlaps
+      // it (starts <= window end AND ends > window start). The old
+      // containment match hid month-crossing rentals from the
+      // calendar (20 Dec -> 5 Jan invisible in December) and cut
+      // returns on the `to` day. dateBetween above is already
+      // overlap and stays authoritative when present (the old extra
+      // `to` cap on top of it hid long rentals from the day view).
+      $match.$and!.push(...bookingDateOverlapClauses(from, to))
     }
     if (pickupLocation) {
       $match.$and!.push({ 'pickupLocation._id': { $eq: new mongoose.Types.ObjectId(pickupLocation) } })
@@ -5059,6 +5063,7 @@ export const getBookings = async (req: Request, res: Response) => {
             { 'supplier.fullName': { $regex: keyword, $options: options } },
             { 'driver.fullName': { $regex: keyword, $options: options } },
             { 'car.name': { $regex: keyword, $options: options } },
+            { 'car.licensePlate': { $regex: keyword, $options: options } },
           ],
         })
       }

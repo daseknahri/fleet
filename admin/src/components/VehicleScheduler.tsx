@@ -1,100 +1,231 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { useMediaQuery, Typography } from '@mui/material'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button, Typography, useMediaQuery } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
-import { fr, enUS, es, arMA } from 'date-fns/locale'
-import { Scheduler } from '@/components/scheduler/index'
-import {
-  ProcessedEvent,
-  RemoteQuery,
-  SchedulerRef,
-} from '@/components/scheduler/types'
 import * as bookcarsTypes from ':bookcars-types'
 import * as helper from '@/utils/helper'
 import * as BookingService from '@/services/BookingService'
 import * as CarService from '@/services/CarService'
 import * as MaintenanceScheduleService from '@/services/MaintenanceScheduleService'
 import { strings as bookingsStrings } from '@/lang/bookings'
+import {
+  AGENCY_TIME_ZONE,
+  agencyDateInputBoundsMs,
+  agencyDateParts,
+} from '@/utils/format'
+
+// Calendar heavy fix 21 Dec 2026 — purpose-built calendar replacing the
+// vendored scheduler on this page. Root causes fixed here:
+//  P0-1 the fetch pinned `user` (logged-in user) as the booking driver,
+//       so other clients' bookings never showed. The payload carries
+//       NO user pin now; the backend still re-pins Supplier/Staff
+//       sessions to their agency and plain User sessions to themselves.
+//  P0-2/P0-3 Grid/Month inversion + date reset: one component owns
+//       view + selectedDate state above all four views; nothing
+//       remounts on a view switch, so the shown month never resets.
+//  P1-1 overlap window: the fetch window is the exact visible range
+//       (Casablanca day bounds, end-of-day) and the backend matches
+//       overlap, so month-crossing bookings show in both months.
+//  P1-3 sequence-guarded fetch with visible error + retry; previous
+//       data stays on screen while refetching.
+//  P1-4 every date is an Africa/Casablanca agency date (Intl), never
+//       browser-local. Week starts Monday. Month paging clamps the
+//       day (no setMonth overflow), arrows are plain buttons (no
+//       drag-over navigation).
 
 interface VehicleSchedulerProps {
   suppliers: string[]
   statuses: string[]
-  filter?: bookcarsTypes.Filter
-  user?: bookcarsTypes.User
+  filter?: bookcarsTypes.Filter | null
   language: string
-  // F8 / W5 C2 — create-from-slot is offered only when the viewer may
-  // manage bookings (Scheduler.tsx passes its canManageBookings).
   canCreate?: boolean
-  // F8 / W5 C3 — vehicle-by-day grid: one month table per vehicle.
-  grid?: boolean
 }
 
-// Maintenance blocks render as one-day, non-bookable events in a
-// colour no booking status uses (F8 / W5 C1).
+type CalendarView = 'vehicles' | 'month' | 'week' | 'day'
+
+interface AgencyDate { year: number, month: number, day: number } // month 0-based
+
 const MAINTENANCE_COLOR = '#7b1fa2'
 const MAINTENANCE_TEXT_COLOR = '#ffffff'
+const BOOKING_CAP = 10000
+const CAR_CAP = 1000
 
-const carLabelOf = (car: bookcarsTypes.Car | string | undefined) => {
-  if (!car) return ''
-  if (typeof car === 'string') return car
-  return car.licensePlate ? `${car.name} (${car.licensePlate})` : car.name
+const STRINGS: Record<string, Record<string, string>> = {
+  fr: {
+    vehicles: 'Véhicules', month: 'Mois', week: 'Semaine', day: 'Jour', today: "Aujourd'hui",
+    prev: 'Période précédente', next: 'Période suivante', maintenance: 'Entretien',
+    help: 'Cliquez sur une réservation pour ouvrir son contrat. Le bouton + sur un jour libre crée une réservation. Les couleurs sont les statuts ci-dessus.',
+    empty: 'Aucune réservation sur cette période.',
+    emptyStatuses: 'Aucun statut coché : cochez au moins un statut pour voir les réservations.',
+    emptyCars: 'Aucun véhicule trouvé pour cette agence.',
+    error: 'Impossible de charger les réservations.', retry: 'Réessayer', loading: 'Chargement…',
+    more: 'de plus', newBookingOn: 'Nouvelle réservation le', free: 'Libre',
+  },
+  en: {
+    vehicles: 'Vehicles', month: 'Month', week: 'Week', day: 'Day', today: 'Today',
+    prev: 'Previous period', next: 'Next period', maintenance: 'Maintenance',
+    help: 'Click a booking to open its contract. The + button on a free day creates a booking. Colours are the statuses above.',
+    empty: 'No bookings in this period.',
+    emptyStatuses: 'No status checked: tick at least one status to see bookings.',
+    emptyCars: 'No vehicles found for this agency.',
+    error: 'Could not load bookings.', retry: 'Retry', loading: 'Loading…',
+    more: 'more', newBookingOn: 'New booking on', free: 'Free',
+  },
+  ar: {
+    vehicles: 'السيارات', month: 'الشهر', week: 'الأسبوع', day: 'اليوم', today: 'اليوم',
+    prev: 'الفترة السابقة', next: 'الفترة التالية', maintenance: 'الصيانة',
+    help: 'انقر على حجز لفتح عقده. زر + في يوم فارغ ينشئ حجزًا جديدًا. الألوان هي الحالات أعلاه.',
+    empty: 'لا توجد حجوزات في هذه الفترة.',
+    emptyStatuses: 'لم يتم اختيار أي حالة: اختر حالة واحدة على الأقل لرؤية الحجوزات.',
+    emptyCars: 'لا توجد سيارات لهذه الوكالة.',
+    error: 'تعذر تحميل الحجوزات.', retry: 'إعادة المحاولة', loading: 'جارٍ التحميل…',
+    more: 'أخرى', newBookingOn: 'حجز جديد في', free: 'متاحة',
+  },
+  es: {
+    vehicles: 'Vehículos', month: 'Mes', week: 'Semana', day: 'Día', today: 'Hoy',
+    prev: 'Período anterior', next: 'Período siguiente', maintenance: 'Mantenimiento',
+    help: 'Haga clic en una reserva para abrir su contrato. El botón + en un día libre crea una reserva. Los colores son los estados de arriba.',
+    empty: 'Sin reservas en este período.',
+    emptyStatuses: 'Ningún estado marcado: marque al menos uno para ver las reservas.',
+    emptyCars: 'Sin vehículos para esta agencia.',
+    error: 'No se pudieron cargar las reservas.', retry: 'Reintentar', loading: 'Cargando…',
+    more: 'más', newBookingOn: 'Nueva reserva el', free: 'Libre',
+  },
 }
 
-const dayStart = (value: Date | string) => {
-  const d = new Date(value)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate())
+const pad = (n: number) => String(n).padStart(2, '0')
+const dateKey = (d: AgencyDate) => `${d.year}-${pad(d.month + 1)}-${pad(d.day)}`
+const boundsOf = (d: AgencyDate) => agencyDateInputBoundsMs(dateKey(d))
+const daysInMonth = (year: number, month: number) => new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+
+const addDays = (d: AgencyDate, n: number): AgencyDate => {
+  const t = new Date(Date.UTC(d.year, d.month, d.day + n))
+  return { year: t.getUTCFullYear(), month: t.getUTCMonth(), day: t.getUTCDate() }
 }
 
-const VehicleScheduler = (
-  {
-    suppliers,
-    statuses,
-    filter: filterFromProps,
-    user,
-    language,
-    canCreate,
-    grid,
-  }: VehicleSchedulerProps
-) => {
+// Month step with day clamping: 31 Jan -> next -> 28 Feb, never 3 Mar.
+const addMonths = (d: AgencyDate, n: number): AgencyDate => {
+  const total = d.year * 12 + d.month + n
+  const year = Math.floor(total / 12)
+  const month = total - year * 12
+  return { year, month, day: Math.min(d.day, daysInMonth(year, month)) }
+}
+
+const mondayOf = (d: AgencyDate): AgencyDate => {
+  const dow = new Date(Date.UTC(d.year, d.month, d.day)).getUTCDay() // 0 Sun
+  return addDays(d, -((dow + 6) % 7))
+}
+
+const sameDate = (a: AgencyDate, b: AgencyDate) => a.year === b.year && a.month === b.month && a.day === b.day
+
+interface CalEvent {
+  id: string
+  kind: 'booking' | 'maintenance'
+  title: string
+  tooltip: string
+  fromMs: number
+  toMs: number
+  carId?: string
+  color: string
+  textColor: string
+}
+
+const carOf = (booking: bookcarsTypes.Booking): bookcarsTypes.Car | undefined => (
+  booking.car && typeof booking.car !== 'string' ? booking.car : undefined
+)
+const driverNameOf = (booking: bookcarsTypes.Booking): string => (
+  booking.driver && typeof booking.driver !== 'string' ? booking.driver.fullName || '' : ''
+)
+
+const VehicleScheduler = ({ suppliers, statuses, filter, language, canCreate }: VehicleSchedulerProps) => {
   const navigate = useNavigate()
-  const [filter, setFilter] = useState<bookcarsTypes.Filter>()
-  const [init, setInit] = useState(true)
-  // F8 / W5 C6 — the bookings fetch is capped at 10,000 rows (and the
-  // grid's car fetch at 1,000): when the cap binds, the calendar shows
-  // a partial-data banner instead of silently omitting rows.
+  const t = STRINGS[language] || STRINGS.en
+  const locale = language === 'ar' ? 'ar-MA' : language === 'fr' ? 'fr-MA' : language === 'es' ? 'es-ES' : 'en-GB'
+  const isMobile = useMediaQuery('(max-width:767px)')
+
+  const today = useMemo<AgencyDate>(() => agencyDateParts(new Date()), [])
+  const [view, setView] = useState<CalendarView>(() => (window.matchMedia('(max-width:767px)').matches ? 'day' : 'vehicles'))
+  const [selected, setSelected] = useState<AgencyDate>(today)
+  const [bookings, setBookings] = useState<bookcarsTypes.Booking[]>([])
+  const [cars, setCars] = useState<bookcarsTypes.Car[]>([])
+  const [schedules, setSchedules] = useState<bookcarsTypes.MaintenanceSchedule[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState(false)
   const [partial, setPartial] = useState(false)
   const [carsPartial, setCarsPartial] = useState(false)
-  // F8 / W5 C1 — open maintenance schedules for the visible agencies,
-  // rendered as non-bookable blocks (F7's merged due status is already
-  // on the list payload: a schedule is a block until Completed).
-  const [schedules, setSchedules] = useState<bookcarsTypes.MaintenanceSchedule[]>([])
-  // F8 / W5 C3 — grid resources (one per vehicle). The vendored
-  // scheduler store takes resources as initial-only state, so the
-  // <Scheduler> below is keyed by grid mode and remounts on toggle.
-  const [resources, setResources] = useState<{ carId: string, text: string, subtext?: string }[]>([])
+  const [retryNonce, setRetryNonce] = useState(0)
+  const seqRef = useRef(0)
 
-  const schedulerRef = React.useRef<SchedulerRef>(null)
+  // Visible range (agency dates, inclusive both ends).
+  const range = useMemo<{ start: AgencyDate, end: AgencyDate }>(() => {
+    if (view === 'day') {
+return { start: selected, end: selected }
+}
+    if (view === 'week') {
+      const mon = mondayOf(selected)
+      return { start: mon, end: addDays(mon, 6) }
+    }
+    if (view === 'vehicles') {
+      return {
+        start: { year: selected.year, month: selected.month, day: 1 },
+        end: { year: selected.year, month: selected.month, day: daysInMonth(selected.year, selected.month) },
+      }
+    }
+    // month: 6 Monday-start weeks covering the month
+    const first = mondayOf({ year: selected.year, month: selected.month, day: 1 })
+    return { start: first, end: addDays(first, 41) }
+  }, [view, selected])
 
-  // B-A-18: phones open on the single-day view — the month grid is only
-  // horizontal scroll at 360px. The view prop is initial-only in the
-  // vendored scheduler, so this is the mount-time default.
-  const isMobileView = useMediaQuery('(max-width:767px)')
-
-  useEffect(() => {
-    setFilter(filterFromProps)
-  }, [filterFromProps])
-
-  useEffect(() => {
-    let cancelled = false
-    MaintenanceScheduleService.list()
-      .then((rows) => { if (!cancelled) setSchedules(rows || []) })
-      .catch(() => { if (!cancelled) setSchedules([]) })
-    return () => { cancelled = true }
-  }, [suppliers])
 
   useEffect(() => {
-    if (!grid) {
-      setResources([])
-      setCarsPartial(false)
+    if (suppliers.length === 0 || statuses.length === 0) {
+      seqRef.current += 1
+      setBookings([])
+      setLoading(false)
+      setError(false)
+      return undefined
+    }
+    const seq = ++seqRef.current
+    setLoading(true)
+    const payload: bookcarsTypes.GetBookingsPayload = {
+      suppliers,
+      statuses,
+      // P0-1: NO `user` pin — the calendar shows every client's
+      // bookings for the agency, not only the logged-in driver's.
+      filter: {
+        from: new Date(boundsOf(range.start).start),
+        to: new Date(boundsOf(range.end).end), // end-of-day, inclusive
+        pickupLocation: filter?.pickupLocation || undefined,
+        dropOffLocation: filter?.dropOffLocation || undefined,
+        keyword: filter?.keyword || undefined,
+      },
+    }
+    BookingService.getBookings(payload, 1, BOOKING_CAP)
+      .then((data) => {
+        if (seqRef.current !== seq) {
+return
+} // stale response, a newer fetch owns the screen
+        const rows = data?.[0]?.resultData || []
+        setBookings(rows)
+        setPartial(rows.length >= BOOKING_CAP)
+        setError(false)
+      })
+      .catch(() => {
+        if (seqRef.current !== seq) {
+return
+}
+        setError(true) // previous bookings stay visible under the banner
+      })
+      .finally(() => {
+        if (seqRef.current === seq) {
+setLoading(false)
+}
+      })
+    return undefined
+  }, [range, suppliers, statuses, filter, retryNonce])
+
+  useEffect(() => {
+    if (suppliers.length === 0) {
+      setCars([])
       return undefined
     }
     let cancelled = false
@@ -102,359 +233,456 @@ const VehicleScheduler = (
       suppliers,
       includeAlreadyBookedCars: true,
       includeComingSoonCars: true,
-    }, 1, 1000)
+    }, 1, CAR_CAP)
       .then((result) => {
-        if (cancelled) return
+        if (cancelled) {
+return
+}
         const rows = result?.[0]?.resultData || []
-        setCarsPartial(rows.length >= 1000)
-        setResources(rows.filter((car) => car._id).map((car) => ({
-          carId: car._id as string,
-          text: carLabelOf(car),
-          subtext: car.licensePlate || undefined,
-        })))
+        setCars(rows.filter((car) => car._id))
+        setCarsPartial(rows.length >= CAR_CAP)
       })
-      .catch(() => { if (!cancelled) setResources([]) })
-    return () => { cancelled = true }
-  }, [grid, suppliers])
-
-  const fetchBookings = useCallback(async (query: RemoteQuery): Promise<ProcessedEvent[]> => {
-    const emptyEvents: ProcessedEvent[] = [
-      {
-        event_id: '1',
-        title: 'Dummy Event',
-        start: new Date(1970, 0, 1),
-        end: new Date(1970, 0, 2),
-      }
-    ]
-
-    const dateBetween = new Date(query.end.getTime() - Math.ceil(query.end.getTime() - query.start.getTime()) / 2)
-    dateBetween.setHours(10, 0, 0, 0)
-
-    const payload: bookcarsTypes.GetBookingsPayload = {
-      suppliers,
-      statuses,
-      filter: {
-        from: query.view !== 'day' ? new Date(query.start.getFullYear(), query.start.getMonth() - 1, 1) : undefined,
-        dateBetween: query.view === 'day' ? dateBetween : undefined,
-        to: query.view === 'month' ? new Date(query.end.getFullYear(), query.end.getMonth() + 1, 0) : new Date(query.end.getFullYear(), query.end.getMonth() + 2, 0),
-        pickupLocation: filter?.pickupLocation,
-        dropOffLocation: filter?.dropOffLocation,
-        keyword: filter?.keyword,
-      },
-      user: (user && user._id) || undefined,
-    }
-
-    const data = await BookingService.getBookings(payload, 1, 10000)
-    const _data = data && data.length > 0 ? data[0] : { pageInfo: { totalRecord: 0 }, resultData: [] }
-    if (!_data) {
-      helper.error()
-      setPartial(false)
-      return emptyEvents
-    }
-    const bookings = _data.resultData
-    // F8 / W5 C6 — the fetch is capped at 10,000 rows; a full page
-    // means the calendar may be missing bookings.
-    setPartial(bookings.length >= 10000)
-
-    const events = bookings.map((booking): ProcessedEvent => ({
-      event_id: booking._id as string,
-      title: `${(booking.car as bookcarsTypes.Car).name} / ${(booking.supplier as bookcarsTypes.User).fullName} / ${helper.getBookingStatus(booking.status)}`,
-      start: new Date(booking.from),
-      end: new Date(booking.to),
-      color: helper.getBookingStatusBackgroundColor(booking.status),
-      textColor: helper.getBookingStatusTextColor(booking.status),
-      // F8 / W5 C3 — the grid matches events to their vehicle row.
-      carId: typeof booking.car === 'string' ? booking.car : (booking.car as bookcarsTypes.Car | undefined)?._id,
-    }))
-
-    // F8 / W5 C1 — maintenance blocks: one-day, non-bookable events on
-    // the schedule's due date (F7 merged status: date leg + mileage
-    // leg; Completed schedules are not blocks). A block is identified
-    // by its `maintenance-` event id; clicking it opens /maintenance.
-    for (const schedule of schedules) {
-      if (schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Completed) continue
-      // GAP-MAINT-P0-1 — a km-only schedule has no due date and cannot
-      // be placed on a calendar day; the mileage leg is shown in the
-      // maintenance list, not on this grid.
-      if (!schedule.nextDueDate) continue
-      const start = dayStart(schedule.nextDueDate)
-      const end = new Date(start)
-      end.setDate(end.getDate() + 1)
-      const carId = typeof schedule.car === 'string' ? schedule.car : (schedule.car as bookcarsTypes.Car | undefined)?._id
-      events.push({
-        event_id: `maintenance-${schedule._id}`,
-        title: `Maintenance — ${schedule.title} (${carLabelOf(schedule.car as bookcarsTypes.Car | string | undefined) || '?'})`,
-        start,
-        end,
-        color: MAINTENANCE_COLOR,
-        textColor: MAINTENANCE_TEXT_COLOR,
-        carId,
-        maintenance: true,
-      })
-    }
-
-    setInit(false)
-
-    if (events.length === 0) {
-      return emptyEvents
-    }
-    return events
-  }, [filter, statuses, suppliers, user, schedules])
+      .catch(() => {
+ if (!cancelled) {
+setCars([])
+} 
+})
+    return () => {
+ cancelled = true 
+}
+  }, [suppliers, retryNonce])
 
   useEffect(() => {
-    const fetchEvents = async () => {
-      schedulerRef.current?.scheduler?.handleState(fetchBookings, 'getRemoteEvents')
-    }
+    let cancelled = false
+    MaintenanceScheduleService.list()
+      .then((rows) => {
+ if (!cancelled) {
+setSchedules(rows || [])
+} 
+})
+      .catch(() => {
+ if (!cancelled) {
+setSchedules([])
+} 
+})
+    return () => {
+ cancelled = true 
+}
+  }, [suppliers])
 
-    if (!init && statuses.length > 0 && suppliers.length > 0) {
-      fetchEvents()
-    }
-  }, [statuses, suppliers, filter, schedules]) // eslint-disable-line react-hooks/exhaustive-deps
+  const timeFmt = useMemo(() => new Intl.DateTimeFormat(locale, {
+    timeZone: AGENCY_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false,
+  }), [locale])
+  const dateTimeFmt = useMemo(() => new Intl.DateTimeFormat(locale, {
+    timeZone: AGENCY_TIME_ZONE, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+  }), [locale])
 
-  // F8 / W5 C2 — create-from-slot: a free cell navigates to the booking
-  // form prefilled with the slot (and the vehicle in grid mode). The
-  // form itself still validates availability; an overlapping slot is
-  // refused there with the usual 409, including the F7 overdue-
-  // maintenance block. No drag/resize editing is enabled.
-  const handleCellClick = useCallback((start: Date, end: Date, resourceKey?: string, resourceVal?: string | number) => {
-    if (!canCreate) return
-    const params = new URLSearchParams()
-    if (resourceKey === 'carId' && resourceVal) {
-      params.set('car', String(resourceVal))
-    }
-    params.set('from', start.toISOString())
-    params.set('to', end.toISOString())
-    navigate(`/create-booking?${params.toString()}`)
-  }, [canCreate, navigate])
-
-  const getTranslations = (_language: string) => {
-    if (_language === 'fr') {
+  const events = useMemo<CalEvent[]>(() => {
+    const list: CalEvent[] = bookings.map((booking) => {
+      const car = carOf(booking)
+      const client = driverNameOf(booking) || '—'
+      const plate = car?.licensePlate || ''
+      const fromMs = new Date(booking.from).getTime()
+      const toMs = new Date(booking.to).getTime()
       return {
-        navigation: {
-          month: 'Mois',
-          week: 'Semaine',
-          day: 'Jour',
-          today: "Aujourd'hui",
-          agenda: 'Agenda',
-        },
-        navigationAria: {
-          prevDay: 'Jour précédent',
-          nextDay: 'Jour suivant',
-          selectedDay: 'Date sélectionnée',
-          prevWeek: 'Semaine précédente',
-          nextWeek: 'Semaine suivante',
-          selectedWeek: 'Semaine sélectionnée',
-          prevMonth: 'Mois précédent',
-          nextMonth: 'Mois suivant',
-          selectedMonth: 'Mois sélectionné',
-        },
-        form: {
-          addTitle: 'Ajouter un événement',
-          editTitle: 'Modifier un événement',
-          confirm: 'Confirmer',
-          delete: 'Supprimer',
-          cancel: 'Annuler',
-        },
-        event: {
-          title: 'Titre',
-          subtitle: 'Sous-titre',
-          start: 'Début',
-          end: 'Fin',
-          allDay: 'Toute la journée',
-        },
-        validation: {
-          required: 'Obligatoire',
-          invalidEmail: 'E-mail non valide',
-          onlyNumbers: 'Seuls les chiffres sont autorisés',
-          min: (min: number) => `Minimum de ${min} lettres`,
-          max: (max: number) => `Maximum de ${max} lettres`,
-        },
-        moreEvents: 'Plus...',
-        noDataToDisplay: 'Aucune donnée à afficher',
-        loading: 'Chargement...',
-        close: 'Fermer',
+        id: booking._id as string,
+        kind: 'booking' as const,
+        title: `${client} · ${timeFmt.format(new Date(fromMs))}${plate ? ` · ${plate}` : ''}`,
+        tooltip: `${client} — ${car?.name || ''}${plate ? ` (${plate})` : ''} · ${dateTimeFmt.format(new Date(fromMs))} → ${dateTimeFmt.format(new Date(toMs))} · ${helper.getBookingStatus(booking.status)}`,
+        fromMs,
+        toMs,
+        carId: car?._id || (typeof booking.car === 'string' ? booking.car : undefined),
+        color: helper.getBookingStatusBackgroundColor(booking.status),
+        textColor: helper.getBookingStatusTextColor(booking.status),
       }
+    })
+    for (const schedule of schedules) {
+      if (schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Completed) {
+continue
+}
+      if (!schedule.nextDueDate) {
+continue
+} // km-only: no calendar day
+      const due = agencyDateParts(new Date(schedule.nextDueDate))
+      const b = boundsOf(due)
+      const car = schedule.car && typeof schedule.car !== 'string' ? schedule.car : undefined
+      list.push({
+        id: `maintenance-${schedule._id}`,
+        kind: 'maintenance',
+        title: `${t.maintenance} — ${schedule.title}`,
+        tooltip: `${t.maintenance} — ${schedule.title}${car ? ` (${car.name}${car.licensePlate ? ` ${car.licensePlate}` : ''})` : ''}`,
+        fromMs: b.start,
+        toMs: b.end + 1,
+        carId: car?._id || (typeof schedule.car === 'string' ? schedule.car : undefined),
+        color: MAINTENANCE_COLOR,
+        textColor: MAINTENANCE_TEXT_COLOR,
+      })
     }
+    return list.sort((a, b) => a.fromMs - b.fromMs)
+  }, [bookings, schedules, timeFmt, dateTimeFmt, t.maintenance])
 
-    if (_language === 'es') {
-      return {
-        navigation: {
-          month: 'Mes',
-          week: 'Semana',
-          day: 'Día',
-          today: 'Hoy',
-          agenda: 'Agenda'
-        },
-        navigationAria: {
-          prevDay: 'Día anterior',
-          nextDay: 'Día siguiente',
-          selectedDay: 'Fecha seleccionada',
-          prevWeek: 'Semana anterior',
-          nextWeek: 'Semana siguiente',
-          selectedWeek: 'Semana seleccionada',
-          prevMonth: 'Mes anterior',
-          nextMonth: 'Mes siguiente',
-          selectedMonth: 'Mes seleccionado',
-        },
-        form: {
-          addTitle: 'Agregar evento',
-          editTitle: 'Editar evento',
-          confirm: 'Confirmar',
-          delete: 'Eliminar',
-          cancel: 'Cancelar'
-        },
-        event: {
-          title: 'Título',
-          subtitle: 'Subtítulo',
-          start: 'Inicio',
-          end: 'Fin',
-          allDay: 'Todo el día'
-        },
-        validation: {
-          required: 'Obligatorio',
-          invalidEmail: 'Correo electrónico no válido',
-          onlyNumbers: 'Solo se permiten números',
-          min: (min: number) => `Mínimo ${min} letras`,
-          max: (max: number) => `Máximo ${max} letras`
-        },
-        moreEvents: 'Más...',
-        noDataToDisplay: 'Sin datos para mostrar',
-        loading: 'Cargando...',
-        close: 'Cerrar',
-      }
-    }
+  const eventsOn = useCallback((d: AgencyDate) => {
+    const b = boundsOf(d)
+    return events.filter((e) => e.fromMs <= b.end && e.toMs > b.start)
+  }, [events])
 
-    if (_language === 'ar') {
-      return {
-        navigation: {
-          month: 'شهر',
-          week: 'أسبوع',
-          day: 'يوم',
-          today: 'اليوم',
-          agenda: 'الأجندة',
-        },
-        navigationAria: {
-          prevDay: 'اليوم السابق',
-          nextDay: 'اليوم التالي',
-          selectedDay: 'التاريخ المحدد',
-          prevWeek: 'الأسبوع السابق',
-          nextWeek: 'الأسبوع التالي',
-          selectedWeek: 'الأسبوع المحدد',
-          prevMonth: 'الشهر السابق',
-          nextMonth: 'الشهر التالي',
-          selectedMonth: 'الشهر المحدد',
-        },
-        form: {
-          addTitle: 'إضافة حدث',
-          editTitle: 'تعديل الحدث',
-          confirm: 'تأكيد',
-          delete: 'حذف',
-          cancel: 'إلغاء',
-        },
-        event: {
-          title: 'العنوان',
-          subtitle: 'العنوان الفرعي',
-          start: 'البداية',
-          end: 'النهاية',
-          allDay: 'طوال اليوم',
-        },
-        validation: {
-          required: 'مطلوب',
-          invalidEmail: 'بريد إلكتروني غير صالح',
-          onlyNumbers: 'يسمح بالأرقام فقط',
-          min: (min: number) => `الحد الأدنى ${min} حرف`,
-          max: (max: number) => `الحد الأقصى ${max} حرف`,
-        },
-        moreEvents: 'المزيد...',
-        noDataToDisplay: 'لا توجد بيانات لعرضها',
-        loading: 'جار التحميل...',
-        close: 'إغلاق',
-      }
-    }
-
-    // default to english
-    return {
-      navigation: {
-        month: 'Month',
-        week: 'Week',
-        day: 'Day',
-        today: 'Today',
-        agenda: 'Agenda',
-      },
-      navigationAria: {
-        prevDay: 'previous day',
-        nextDay: 'next day',
-        selectedDay: 'selected date',
-        prevWeek: 'previous week',
-        nextWeek: 'next week',
-        selectedWeek: 'selected week',
-        prevMonth: 'previous month',
-        nextMonth: 'next month',
-        selectedMonth: 'selected month',
-      },
-      form: {
-        addTitle: 'Add Event',
-        editTitle: 'Edit Event',
-        confirm: 'Confirm',
-        delete: 'Delete',
-        cancel: 'Cancel',
-      },
-      event: {
-        title: 'Title',
-        subtitle: 'Subtitle',
-        start: 'Start',
-        end: 'End',
-        allDay: 'All Day',
-      },
-      validation: {
-        required: 'Required',
-        invalidEmail: 'Invalid Email',
-        onlyNumbers: 'Only Numbers Allowed',
-        min: (min: number) => `Minimum ${min} letters`,
-        max: (max: number) => `Maximum ${max} letters`,
-      },
-      moreEvents: 'More...',
-      noDataToDisplay: 'No data to display',
-      loading: 'Loading...',
-      close: 'Close',
-    }
+  const openEvent = (e: CalEvent) => {
+    if (e.kind === 'maintenance') {
+navigate('/maintenance')
+} else {
+navigate(`/update-booking?b=${e.id}`)
+}
   }
 
+  const createOn = (d: AgencyDate, carId?: string) => {
+    if (!canCreate) {
+return
+}
+    const start = boundsOf(d).start + 9 * 3600 * 1000
+    const params = new URLSearchParams()
+    if (carId) {
+params.set('car', carId)
+}
+    params.set('from', new Date(start).toISOString())
+    params.set('to', new Date(start + 24 * 3600 * 1000).toISOString())
+    navigate(`/create-booking?${params.toString()}`)
+  }
+
+  const step = (dir: 1 | -1) => {
+    if (view === 'day') {
+setSelected((s) => addDays(s, dir))
+} else if (view === 'week') {
+setSelected((s) => addDays(s, dir * 7))
+} else {
+setSelected((s) => addMonths(s, dir))
+}
+  }
+
+  const periodLabel = useMemo(() => {
+    const fmt = (d: AgencyDate, opts: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, {
+      timeZone: AGENCY_TIME_ZONE, ...opts,
+    }).format(new Date(boundsOf(d).start + 12 * 3600 * 1000))
+    if (view === 'day') {
+return fmt(selected, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+}
+    if (view === 'week') {
+      return `${fmt(range.start, { day: 'numeric', month: 'short' })} – ${fmt(range.end, { day: 'numeric', month: 'short', year: 'numeric' })}`
+    }
+    return fmt(selected, { month: 'long', year: 'numeric' })
+  }, [view, selected, range, locale])
+
+  const chip = (e: CalEvent) => (
+    <button
+      key={e.id}
+      type="button"
+      className="cal-chip"
+      style={{ backgroundColor: e.color, color: e.textColor }}
+      title={e.tooltip}
+      onClick={() => openEvent(e)}
+    >
+      {e.title}
+    </button>
+  )
+
+  const plusBtn = (d: AgencyDate, carId?: string) => (canCreate ? (
+    <button
+      type="button"
+      className="cal-plus"
+      aria-label={`${t.newBookingOn} ${dateKey(d)}`}
+      title={`${t.newBookingOn} ${dateKey(d)}`}
+      onClick={() => createOn(d, carId)}
+    >
+      +
+    </button>
+  ) : null)
+
+  // ---- Vehicles view: true vehicle x day grid ----
+  const renderVehicles = () => {
+    const dim = daysInMonth(selected.year, selected.month)
+    const monthStart = boundsOf({ year: selected.year, month: selected.month, day: 1 }).start
+    const monthEnd = boundsOf({ year: selected.year, month: selected.month, day: dim }).end
+    // Rows: fleet cars + any car referenced by a booking but missing
+    // from the fleet fetch, so a booking is never row-less/hidden.
+    const rows = new Map<string, { id: string, label: string, plate: string }>()
+    cars.forEach((car) => rows.set(car._id as string, {
+      id: car._id as string, label: car.name, plate: car.licensePlate || '',
+    }))
+    bookings.forEach((booking) => {
+      const car = carOf(booking)
+      if (car?._id && !rows.has(car._id)) {
+        rows.set(car._id, { id: car._id, label: car.name, plate: car.licensePlate || '' })
+      } else if (!car && typeof booking.car === 'string' && !rows.has(booking.car)) {
+        rows.set(booking.car, { id: booking.car, label: '—', plate: '' })
+      }
+    })
+    const rowList = [...rows.values()].sort((a, b) => a.label.localeCompare(b.label))
+    if (rowList.length === 0) {
+      return <Typography sx={{ p: 2 }}>{t.emptyCars}</Typography>
+    }
+    const dayCol = (ms: number) => {
+      const p = agencyDateParts(new Date(ms))
+      if (p.year !== selected.year || p.month !== selected.month) {
+        return ms < monthStart ? 1 : dim
+      }
+      return p.day
+    }
+    return (
+      <div className="cal-vehicles" role="grid" aria-label={t.vehicles}>
+        <div className="cal-vehicles-head" style={{ gridTemplateColumns: `180px repeat(${dim}, minmax(38px, 1fr))` }}>
+          <div className="cal-vehicles-corner">{t.vehicles}</div>
+          {Array.from({ length: dim }, (_, i) => {
+            const d = { year: selected.year, month: selected.month, day: i + 1 }
+            return (
+              <div key={i} className={`cal-vehicles-day${sameDate(d, today) ? ' cal-today-col' : ''}`}>
+                {i + 1}
+              </div>
+            )
+          })}
+        </div>
+        {rowList.map((row) => {
+          const rowEvents = events.filter((e) => e.carId === row.id && e.fromMs <= monthEnd && e.toMs > monthStart)
+          // Greedy lane assignment so overlapping bars stack, never hide.
+          const laneEnds: number[] = []
+          const placed = rowEvents.map((e) => {
+            const startDay = dayCol(Math.max(e.fromMs, monthStart))
+            const endDay = dayCol(Math.min(e.toMs - 1, monthEnd))
+            let lane = laneEnds.findIndex((end) => end < startDay)
+            if (lane === -1) {
+              lane = laneEnds.length
+              laneEnds.push(endDay)
+            } else {
+              laneEnds[lane] = endDay
+            }
+            return { e, startDay, endDay, lane }
+          })
+          const lanes = Math.max(1, laneEnds.length)
+          return (
+            <div
+              key={row.id}
+              className="cal-vehicles-row"
+              style={{
+                gridTemplateColumns: `180px repeat(${dim}, minmax(38px, 1fr))`,
+                minHeight: lanes * 28 + 8,
+              }}
+            >
+              <div className="cal-vehicles-car" title={`${row.label}${row.plate ? ` (${row.plate})` : ''}`}>
+                <span className="cal-vehicles-car-name">{row.label}</span>
+                {row.plate && <span className="cal-vehicles-car-plate">{row.plate}</span>}
+                {rowEvents.length === 0 && <span className="cal-free">{t.free}</span>}
+              </div>
+              {Array.from({ length: dim }, (_, i) => (
+                <div
+                  key={i}
+                  className={`cal-vehicles-cell${sameDate({ year: selected.year, month: selected.month, day: i + 1 }, today) ? ' cal-today-col' : ''}`}
+                  style={{ gridColumn: i + 2, gridRow: `1 / span ${lanes}` }}
+                >
+                  {plusBtn({ year: selected.year, month: selected.month, day: i + 1 }, row.id)}
+                </div>
+              ))}
+              {placed.map(({ e, startDay, endDay, lane }) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  className="cal-bar"
+                  style={{
+                    backgroundColor: e.color,
+                    color: e.textColor,
+                    gridColumn: `${startDay + 1} / ${endDay + 2}`,
+                    gridRow: lane + 1,
+                  }}
+                  title={e.tooltip}
+                  onClick={() => openEvent(e)}
+                >
+                  {e.title}
+                </button>
+              ))}
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+
+  const renderMonth = () => {
+    const cells = Array.from({ length: 42 }, (_, i) => addDays(range.start, i))
+    const weekdayFmt = new Intl.DateTimeFormat(locale, { timeZone: AGENCY_TIME_ZONE, weekday: 'short' })
+    return (
+      <div className="cal-month">
+        <div className="cal-month-head">
+          {cells.slice(0, 7).map((d) => (
+            <div key={dateKey(d)}>{weekdayFmt.format(new Date(boundsOf(d).start + 12 * 3600 * 1000))}</div>
+          ))}
+        </div>
+        <div className="cal-month-grid">
+          {cells.map((d) => {
+            const dayEvents = eventsOn(d)
+            const inMonth = d.month === selected.month
+            return (
+              <div
+                key={dateKey(d)}
+                className={`cal-month-cell${inMonth ? '' : ' cal-out-month'}${sameDate(d, today) ? ' cal-today-cell' : ''}`}
+              >
+                <div className="cal-month-cell-head">
+                  <button
+                    type="button"
+                    className="cal-day-number"
+                    onClick={() => {
+ setSelected(d); setView('day') 
+}}
+                  >
+                    {d.day}
+                  </button>
+                  {plusBtn(d)}
+                </div>
+                {dayEvents.slice(0, 4).map(chip)}
+                {dayEvents.length > 4 && (
+                  <button
+                    type="button"
+                    className="cal-more"
+                    onClick={() => {
+ setSelected(d); setView('day') 
+}}
+                  >
+                    {`+${dayEvents.length - 4} ${t.more}`}
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  const renderWeek = () => {
+    const days = Array.from({ length: 7 }, (_, i) => addDays(range.start, i))
+    const headFmt = new Intl.DateTimeFormat(locale, { timeZone: AGENCY_TIME_ZONE, weekday: 'short', day: 'numeric', month: 'short' })
+    return (
+      <div className="cal-week">
+        {days.map((d) => (
+          <div key={dateKey(d)} className={`cal-week-col${sameDate(d, today) ? ' cal-today-cell' : ''}`}>
+            <div className="cal-week-head">
+              <button type="button" className="cal-day-number" onClick={() => {
+ setSelected(d); setView('day') 
+}}>
+                {headFmt.format(new Date(boundsOf(d).start + 12 * 3600 * 1000))}
+              </button>
+              {plusBtn(d)}
+            </div>
+            {eventsOn(d).map(chip)}
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  const renderDay = () => {
+    const dayEvents = eventsOn(selected)
+    if (dayEvents.length === 0) {
+return <Typography sx={{ p: 2 }}>{t.empty}</Typography>
+}
+    return (
+      <div className="cal-day-list">
+        {dayEvents.map((e) => (
+          <button
+            key={e.id}
+            type="button"
+            className="cal-day-row"
+            style={{ borderInlineStartColor: e.color }}
+            title={e.tooltip}
+            onClick={() => openEvent(e)}
+          >
+            <span className="cal-day-time">
+              {`${timeFmt.format(new Date(e.fromMs))} → ${dateTimeFmt.format(new Date(e.toMs))}`}
+            </span>
+            <span className="cal-day-title">{e.tooltip}</span>
+          </button>
+        ))}
+      </div>
+    )
+  }
+
+  const legendStatuses = [
+    bookcarsTypes.BookingStatus.Pending,
+    bookcarsTypes.BookingStatus.Reserved,
+    bookcarsTypes.BookingStatus.Deposit,
+    bookcarsTypes.BookingStatus.Paid,
+    bookcarsTypes.BookingStatus.Cancelled,
+    bookcarsTypes.BookingStatus.Void,
+  ]
+
+  const views: { key: CalendarView, label: string }[] = [
+    { key: 'vehicles', label: t.vehicles },
+    { key: 'month', label: t.month },
+    { key: 'week', label: t.week },
+    { key: 'day', label: t.day },
+  ]
+
   return (
-    <>
+    <div className="cal" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+      <div className="cal-toolbar">
+        <div className="cal-nav">
+          <Button size="small" variant="outlined" aria-label={t.prev} onClick={() => step(-1)}>‹</Button>
+          <Button size="small" variant="outlined" onClick={() => setSelected(today)}>{t.today}</Button>
+          <Button size="small" variant="outlined" aria-label={t.next} onClick={() => step(1)}>›</Button>
+          <span className="cal-period">{periodLabel}</span>
+          {loading && <span className="cal-loading" aria-live="polite">{t.loading}</span>}
+        </div>
+        <div className="cal-views" role="group" aria-label={t.month}>
+          {views.map((v) => (
+            <Button
+              key={v.key}
+              size="small"
+              variant={view === v.key ? 'contained' : 'outlined'}
+              aria-pressed={view === v.key}
+              onClick={() => setView(v.key)}
+            >
+              {v.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      <div className="cal-legend">
+        {legendStatuses.map((status) => (
+          <span key={status} className="cal-legend-item">
+            <span
+              className="cal-legend-dot"
+              style={{ backgroundColor: helper.getBookingStatusBackgroundColor(status) }}
+            />
+            {helper.getBookingStatus(status)}
+          </span>
+        ))}
+        <span className="cal-legend-item">
+          <span className="cal-legend-dot" style={{ backgroundColor: MAINTENANCE_COLOR }} />
+          {t.maintenance}
+        </span>
+      </div>
+      <Typography variant="body2" className="cal-help">{t.help}</Typography>
+
       {(partial || carsPartial) && (
         <Typography sx={{ p: 1 }} color="warning.main">{bookingsStrings.PARTIAL_DATA}</Typography>
       )}
-      <Scheduler
-      key={grid ? 'grid' : 'month'}
-      ref={schedulerRef}
-      view={isMobileView ? 'day' : 'month'}
-      locale={language === 'fr' ? fr : language === 'es' ? es : language === 'ar' ? arMA : enUS}
-      direction={language === 'ar' ? 'rtl' : 'ltr'}
-      disableViewer
-      editable={false}
-      draggable={false}
-      agenda={false}
-      resources={resources}
-      resourceFields={{ idField: 'carId', textField: 'text', subTextField: 'subtext' }}
-      resourceViewMode="default"
-      onCellClick={canCreate ? handleCellClick : undefined}
-      onEventClick={(event: ProcessedEvent) => {
-        if (typeof event.event_id === 'string' && event.event_id.startsWith('maintenance-')) {
-          window.open('/maintenance', '_blank')!.focus()
-          return
-        }
-        const url = `/update-booking?b=${event.event_id}`
-        window.open(url, '_blank')!.focus()
-      }}
-      getRemoteEvents={fetchBookings}
-      translations={getTranslations(language)}
-      height={window.innerHeight - (64 + 41 + 33 + 10)}
-      onClickMore={(date: Date, goToDay: (d: Date) => void) => {
-        goToDay(date)
-      }}
-    />
-    </>
+      {error && (
+        <div className="cal-error" role="alert">
+          <span>{t.error}</span>
+          <Button size="small" variant="contained" onClick={() => setRetryNonce((n) => n + 1)}>{t.retry}</Button>
+        </div>
+      )}
+      {statuses.length === 0 && (
+        <Typography sx={{ p: 2 }}>{t.emptyStatuses}</Typography>
+      )}
+      {statuses.length > 0 && !loading && !error && bookings.length === 0 && view !== 'day' && (
+        <Typography sx={{ p: 2 }}>{t.empty}</Typography>
+      )}
+
+      <div className={`cal-body${isMobile ? ' cal-body-mobile' : ''}`}>
+        {view === 'vehicles' && renderVehicles()}
+        {view === 'month' && renderMonth()}
+        {view === 'week' && renderWeek()}
+        {view === 'day' && renderDay()}
+      </div>
+    </div>
   )
 }
 

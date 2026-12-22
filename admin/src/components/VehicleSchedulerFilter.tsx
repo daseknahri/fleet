@@ -36,29 +36,35 @@ const VehicleSchedulerFilter = ({
     setKeyword(e.target.value)
   }
 
+  // Calendar heavy fix 21 Dec 2026: clearing the search (or a
+  // location) applies immediately — before, the x only cleared the
+  // text and the invisible applied filter kept hiding bookings until
+  // Search was pressed again.
+  const submit = (next: { pickupLocation: string, dropOffLocation: string, keyword: string }) => {
+    if (!onSubmit) {
+return
+}
+    const filter: bookcarsTypes.Filter | null = (!next.pickupLocation && !next.dropOffLocation && !next.keyword)
+      ? null
+      : next
+    onSubmit(bookcarsHelper.clone(filter))
+  }
+
   const handlePickupLocationChange = (locations: bookcarsTypes.Option[]) => {
-    setPickupLocation(locations.length > 0 ? locations[0]._id : '')
+    const value = locations.length > 0 ? locations[0]._id : ''
+    setPickupLocation(value)
+    submit({ pickupLocation: value, dropOffLocation, keyword })
   }
 
   const handleDropOffLocationChange = (locations: bookcarsTypes.Option[]) => {
-    setDropOffLocation(locations.length > 0 ? locations[0]._id : '')
+    const value = locations.length > 0 ? locations[0]._id : ''
+    setDropOffLocation(value)
+    submit({ pickupLocation, dropOffLocation: value, keyword })
   }
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement> | React.KeyboardEvent<HTMLElement>) => {
     e.preventDefault()
-
-    let filter: bookcarsTypes.Filter | null = {
-      pickupLocation,
-      dropOffLocation,
-      keyword
-    }
-
-    if (!pickupLocation && !dropOffLocation && !keyword) {
-      filter = null
-    }
-    if (onSubmit) {
-      onSubmit(bookcarsHelper.clone(filter))
-    }
+    submit({ pickupLocation, dropOffLocation, keyword })
   }
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
@@ -101,6 +107,7 @@ const VehicleSchedulerFilter = ({
                     aria-label={commonStrings.CLEAR}
                     onClick={() => {
                       setKeyword('')
+                      submit({ pickupLocation, dropOffLocation, keyword: '' })
                       inputRef.current?.focus()
                     }}
                   >

@@ -120,3 +120,25 @@ export const casablancaWeekBounds = (date: Date = new Date()): [Date, Date] => {
     casablancaDayStartForWall(nextMonday.getUTCFullYear(), nextMonday.getUTCMonth() + 1, nextMonday.getUTCDate()),
   ]
 }
+
+/** Calendar heavy fix 21 Dec 2026 — overlap (not containment) match
+ *  clauses for a [from, to] booking-list/calendar window: a booking
+ *  belongs to the window when it starts no later than the window end
+ *  AND ends after the window start. The old containment match
+ *  (booking.from >= from AND booking.to <= to) hid every rental that
+ *  crossed the window edge — e.g. 20 Dec -> 5 Jan was invisible in
+ *  the December calendar, and a return during the `to` day was cut
+ *  at midnight. Either bound may be absent (open-ended window). */
+export const bookingDateOverlapClauses = (
+  from: Date | null,
+  to: Date | null,
+): Record<string, Record<string, Date>>[] => {
+  const clauses: Record<string, Record<string, Date>>[] = []
+  if (from) {
+    clauses.push({ to: { $gt: from } })
+  }
+  if (to) {
+    clauses.push({ from: { $lte: to } })
+  }
+  return clauses
+}

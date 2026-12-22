@@ -39,10 +39,15 @@ div.status-filter div.filter-actions {
   padding-bottom: 10px;
 }
 
-div.status-filter div.filter-actions span.uncheckall {
+div.status-filter div.filter-actions button.uncheckall {
   text-decoration: underline;
   cursor: pointer;
   color: #0064c8;
+  background: none;
+  border: none;
+  font: inherit;
+  min-height: 44px;
+  padding: 0 12px;
 }
 
 /* UI perfection 19 Dec: 44px rows, readable checkbox. */
