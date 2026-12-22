@@ -1417,9 +1417,9 @@ export interface Booking extends Document {
     /** R13-LIFE-05 — the amount staff actually refunded, as validated
      * against the plan by markManualRefundDone. */
     refundedAmount?: number
-    /** R13-LIFE-02 — the deposit remainder owed back on a no-show
-     * (depositPaid − forfeitedAmount); 0 when the full deposit is
-     * forfeited. Read by the pending-refunds list + chase. */
+    /** R13-LIFE-02 — legacy deposit remainder owed back on
+     * pre-21-Dec-2026 no-shows; new no-shows reverse the
+     * remainder and record 0. Read by pending-refunds + chase. */
     pendingRefundAmount?: number
     /** R11-N01 — the first day's rent kept under D2 (cancel inside 24h). */
     keptPerD2?: number

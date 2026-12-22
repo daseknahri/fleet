@@ -148,7 +148,7 @@ export const clientBookableRefusal = (driver: {
 /**
  * R18 — DecideRefunds (Owner/Manager/platform admin) gates every refund
  * outcome that keeps money beyond the D2 policy, completes a manual
- * refund, or forfeits a paid no-show deposit. Counter agents keep the
+ * refund, or marks a paid booking as a no-show. Counter agents keep the
  * full-per-policy ('full') cancel path only.
  */
 export const canDecideRefunds = async (
@@ -189,7 +189,7 @@ export const canDeleteBookings = async (
 
 const DELETE_BOOKINGS_FORBIDDEN = 'DELETE_BOOKINGS_FORBIDDEN: Only an agency Owner or Manager may trash, restore or purge a booking. Ask an Owner/Manager.'
 
-const DECIDE_REFUNDS_FORBIDDEN = 'DECIDE_REFUNDS_FORBIDDEN: Only an agency Owner or Manager may decide a refund that keeps money beyond policy, complete a manual refund, or forfeit a paid no-show deposit. Use the full-per-policy refund, or ask an Owner/Manager.'
+const DECIDE_REFUNDS_FORBIDDEN = 'DECIDE_REFUNDS_FORBIDDEN: Only an agency Owner or Manager may decide a refund that keeps money beyond policy, complete a manual refund, or mark a paid booking as a no-show. Use the full-per-policy refund, or ask an Owner/Manager.'
 
 // R25 — paid-option and money flags must be JSON booleans. A string
 // 'false' is truthy, so !!flag / calculateTotalPrice charged the
@@ -5511,6 +5511,24 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
   const firstDayRent = days > 0 ? round2(receivable.rentalTotalInclVat / days) : 0
   const d2Applies = !!from && !Number.isNaN(from.getTime()) && now.getTime() > from.getTime() - 24 * 60 * 60 * 1000
   const keptPerD2 = d2Applies ? Math.min(firstDayRent, rentPaid) : 0
+  // Ruling 21 Dec 2026 — no-show cap: the TOTAL kept is at most the
+  // first day's rent. Rent kept counts first; the deposit only tops
+  // up a shortfall (rent paid below the first day), and a configured
+  // noShowFeeAmount can only lower that top-up, never raise the
+  // total above the first day. The rest of the deposit paid is
+  // refunded. Computed here so the dialog plan staff see is the
+  // plan applyNoShow enforces.
+  const noShowSettings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('noShowFeeAmount').lean()
+  const configuredNoShowFee = Number(noShowSettings?.noShowFeeAmount || 0)
+  const noShowKeptRent = Math.min(firstDayRent, rentPaid)
+  const noShowForfeitedAmount = round2(Math.min(
+    depositPaid,
+    Math.max(0, firstDayRent - noShowKeptRent),
+    configuredNoShowFee > 0 ? configuredNoShowFee : Number.POSITIVE_INFINITY,
+  ))
+  const noShowDepositRefund = round2(Math.max(0, depositPaid - noShowForfeitedAmount))
+  const noShowKeptAmount = round2(noShowKeptRent + noShowForfeitedAmount)
+  const noShowTotalRefund = round2(Math.max(0, rentPaid - noShowKeptRent) + noShowDepositRefund)
   // The legs a 'full' (full-per-policy) refund reverses. The
   // per-method split below reflects exactly those legs, so the cash leg
   // staff must prepare — and the CANCEL_NO_CASH_SESSION gate that reads
@@ -5555,6 +5573,10 @@ const computeRefundPlan = async (booking: env.Booking): Promise<{
       firstDayRent,
       d2Applies,
       keptPerD2,
+      noShowKeptAmount,
+      noShowForfeitedAmount,
+      noShowDepositRefund,
+      noShowTotalRefund,
       byMethod: [...byMethod.entries()].map(([method, amount]) => ({ method, amount })),
       // Wave D ADM-01 residual — pass the plan currency (foreign
       // totals fail closed instead of comparing raw units to MAD).
@@ -7551,24 +7573,20 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
  */
 /**
  * R10-C14 — the shared no-show application: used by markNoShow
- * (staff) and the auto-no-show pass (C10). R13-LIFE-02 (user decision
- * 7 Dec, research pick option 1 + option 3's bookkeeping fix): a
- * no-show is a late cancellation, so the deposit already paid is
- * forfeited and the rent is refunded per D2 — the first day's rent is
- * kept (a no-show is by definition inside the 24 h window) and the
- * rest goes back through the cancel path's reversal legs. The
- * forfeiture is the configured noShowFeeAmount capped at the deposit
- * paid, else the full deposit paid. When a configured fee is below
- * the deposit, the remainder is recorded as owed
- * (pendingRefundAmount) and the record sits at refundStatus
- * 'pending' until staff return it — it is never promised as a credit
- * the code does not record. Also clears any pending amend request
- * (C16) and the cancel request, and writes the cancellationRecord
- * with the forfeiture and the refund. Refunds run BEFORE the status
- * flip, so a failed provider refund (or a cash refund with no open
- * cash session) cancels nothing: the booking stays live and the
- * error names the legs already refunded, exactly like the staff
- * cancel. The deposit leg is never reversed.
+ * (staff) and the auto-no-show pass (C10). Ruling 21 Dec 2026
+ * (supersedes R13-LIFE-02's full-deposit forfeiture): the total
+ * kept on a no-show is capped at the first day's rent. Rent above
+ * the first day is refunded per D2, the deposit only tops up a
+ * shortfall when the rent paid is below the first day (a
+ * configured noShowFeeAmount can only lower that top-up), and the
+ * rest of the deposit paid is refunded through the same reversal
+ * legs — never left as a pending manual remainder. Also clears
+ * any pending amend request (C16) and the cancel request, and
+ * writes the cancellationRecord with the kept top-up and the
+ * refunds. Refunds run BEFORE the status flip, so a failed
+ * provider refund (or a cash refund with no open cash session)
+ * cancels nothing: the booking stays live and the error names
+ * the legs already refunded, exactly like the staff cancel.
  */
 // R15-B9 — same per-booking lock as the staff cancel (reentrant).
 export const applyNoShow = async (booking: env.Booking, actorId: string, reason?: string): Promise<void> =>
@@ -7581,30 +7599,45 @@ const applyNoShowLocked = async (booking: env.Booking, actorId: string, reason?:
   const { plan, fullReversalLegs } = await computeRefundPlan(booking)
   const rentPaid = plan.rentPaid
   const depositPaid = plan.depositPaid
-  const settings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('noShowFeeAmount').lean()
-  const configuredFee = Number(settings?.noShowFeeAmount || 0)
-  const forfeitedAmount = configuredFee > 0 ? Math.min(configuredFee, depositPaid) : depositPaid
-  // The deposit leg stays forfeited (no reversal) and Charge credits
-  // stay put: only the rent legs go back, oldest-first up to
-  // rentPaid − keptPerD2, the straddling rent leg partially.
-  const rentLegs = fullReversalLegs.filter(({ payment }) => (payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Rent)
-  // R13-LIFE-02 — a cash rent refund needs an open Cash session to
+  const round2 = (n: number) => Number(n.toFixed(2))
+  const forfeitedAmount = plan.noShowForfeitedAmount ?? 0
+  const depositRefund = round2(Math.max(0, depositPaid - forfeitedAmount))
+  // Rent legs refund per D2 (above the first day); deposit legs
+  // refund oldest-first up to depositRefund, the straddling leg
+  // partially, so only the top-up shortfall stays kept. Charge
+  // credits stay put (voided below when unsettled).
+  let depositRemaining = depositRefund
+  const refundLegs: FullReversalLeg[] = []
+  for (const leg of fullReversalLegs) {
+    const purpose = leg.payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent
+    if (purpose === bookcarsTypes.RentalPaymentPurpose.Rent) {
+      refundLegs.push(leg)
+      continue
+    }
+    if (purpose !== bookcarsTypes.RentalPaymentPurpose.Deposit || depositRemaining <= 0) {
+      continue
+    }
+    const amount = Math.min(leg.amount, depositRemaining)
+    refundLegs.push({ payment: leg.payment, amount })
+    depositRemaining = round2(depositRemaining - amount)
+  }
+  // A cash refund (rent or deposit) needs an open Cash session to
   // hand the money back through, like the staff cancel: refuse
-  // BEFORE any money moves, so the auto pass leaves the booking for
-  // staff instead of refunding cash with no drawer record.
-  const cashToRefund = rentLegs
+  // BEFORE any money moves, so the auto pass leaves the booking
+  // for staff instead of refunding cash with no drawer record.
+  const cashToRefund = refundLegs
     .filter(({ payment }) => payment.method === bookcarsTypes.RentalPaymentMethod.Cash)
     .reduce((sum, { amount }) => sum + amount, 0)
   if (cashToRefund > 0 && !plan.cashSessionOpen) {
     throw new Error(`NO_SHOW_NO_CASH_SESSION: This no-show refunds ${cashToRefund} ${plan.currency} in cash, but no cash session is open. Open a cash session first, then mark the no-show.`)
   }
   // R15-B7 — the no-show money movement carries the same >=10,000
-  // MAD approval gate as the staff cancel: the rent refund PLUS the
-  // forfeited deposit is the amount at stake. Unapproved, nothing
+  // MAD approval gate as the staff cancel: the refund (rent +
+  // deposit remainder) PLUS the kept deposit top-up is at stake. Unapproved, nothing
   // moves — staff mark-no-show answers 409 and the auto pass leaves
   // the booking for staff (its catch logs and moves on).
-  const rentRefundTotal = Number(rentLegs.reduce((sum, { amount }) => sum + amount, 0).toFixed(2))
-  const noShowGateAmount = Number((rentRefundTotal + forfeitedAmount).toFixed(2))
+  const refundTotal = Number(refundLegs.reduce((sum, { amount }) => sum + amount, 0).toFixed(2))
+  const noShowGateAmount = Number((refundTotal + forfeitedAmount).toFixed(2))
   if (noShowGateAmount > 0 && approvalRequiredFor(noShowGateAmount, plan.currency)) {
     const gate = await findLatestApproval(booking.supplier, 'booking-cancel', booking._id.toString())
     const approved = !!gate && gate.status === bookcarsTypes.ApprovalDecision.Approved && (gate.amount || 0) >= noShowGateAmount
@@ -7618,7 +7651,7 @@ const applyNoShowLocked = async (booking: env.Booking, actorId: string, reason?:
           amount: noShowGateAmount,
           currency: plan.currency,
           requestedBy: new mongoose.Types.ObjectId(actorId),
-          reason: `No-show of booking ${booking.reference || booking._id.toString()}: refund ${rentRefundTotal} ${plan.currency} rent and forfeit ${forfeitedAmount} ${plan.currency} deposit${insufficient ? ` — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${noShowGateAmount - (gate.amount || 0)} ${plan.currency}` : ''}`,
+          reason: `No-show of booking ${booking.reference || booking._id.toString()}: refund ${refundTotal} ${plan.currency} (rent above the first day + deposit remainder) and keep ${forfeitedAmount} ${plan.currency} of the deposit toward the first day${insufficient ? ` — top-up: approved for ${gate.amount || 0} ${plan.currency}, shortfall ${noShowGateAmount - (gate.amount || 0)} ${plan.currency}` : ''}`,
         })
       }
       if (gate?.status === bookcarsTypes.ApprovalDecision.Rejected) {
@@ -7631,18 +7664,25 @@ const applyNoShowLocked = async (booking: env.Booking, actorId: string, reason?:
     }
   }
   let refundedRent = 0
+  let refundedDeposit = 0
   const refundProviderReferences: string[] = []
   const reversedWireReversalIds: mongoose.Types.ObjectId[] = []
-  for (const { payment, amount: reversalAmount } of rentLegs) {
+  for (const { payment, amount: reversalAmount } of refundLegs) {
     try {
       const reversal = await reverseRentalPayment({
         paymentId: payment._id,
         actorId,
         idempotencyKey: `noshow-refund-${booking._id.toString()}-${payment._id.toString()}`,
-        note: `No-show rent refund of booking ${booking.reference || booking._id.toString()} (D2: first day's rent kept)`,
+        note: (payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Deposit
+          ? `No-show deposit refund of booking ${booking.reference || booking._id.toString()} (first-day cap: rest of the deposit returned)`
+          : `No-show rent refund of booking ${booking.reference || booking._id.toString()} (D2: first day's rent kept)`,
         ...(reversalAmount < Number(payment.amount || 0) ? { amount: reversalAmount } : {}),
       })
-      refundedRent = Number((refundedRent + reversalAmount).toFixed(2))
+      if ((payment.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === bookcarsTypes.RentalPaymentPurpose.Deposit) {
+        refundedDeposit = Number((refundedDeposit + reversalAmount).toFixed(2))
+      } else {
+        refundedRent = Number((refundedRent + reversalAmount).toFixed(2))
+      }
       if (payment.method === bookcarsTypes.RentalPaymentMethod.BankTransfer) {
         reversedWireReversalIds.push(reversal._id)
       }
@@ -7651,7 +7691,7 @@ const applyNoShowLocked = async (booking: env.Booking, actorId: string, reason?:
       }
     } catch (err) {
       if (err instanceof LedgerError && err.code === 'REFUND_FAILED') {
-        throw new Error(`REFUND_FAILED: The provider refund could not be completed (${err.message}). ${refundedRent > 0 ? `${refundedRent} ${plan.currency} of rent was already refunded and is recorded on the payments; ` : ''}Nothing was cancelled; retry the no-show once the provider refund succeeds.`)
+        throw new Error(`REFUND_FAILED: The provider refund could not be completed (${err.message}). ${refundedRent + refundedDeposit > 0 ? `${Number((refundedRent + refundedDeposit).toFixed(2))} ${plan.currency} was already refunded and is recorded on the payments; ` : ''}Nothing was cancelled; retry the no-show once the provider refund succeeds.`)
       }
       throw err
     }
@@ -7667,13 +7707,13 @@ const applyNoShowLocked = async (booking: env.Booking, actorId: string, reason?:
       break
     }
   }
-  // R13-LIFE-02 (option 3) — the remainder below a configured fee is
-  // money owed back, recorded on the record so the pending-refunds
-  // list + chase can see it.
-  const round2 = (n: number) => Number(n.toFixed(2))
-  const pendingRefundAmount = round2(Math.max(0, depositPaid - forfeitedAmount))
-  const refundDecision: bookcarsTypes.CancelRefundDecision = refundedRent > 0 ? 'full' : pendingRefundAmount > 0 ? 'manual' : 'none'
-  const refundStatus: bookcarsTypes.CancelRefundStatus = wireRefundPending || pendingRefundAmount > 0 ? 'pending' : refundedRent > 0 ? 'refunded' : 'none'
+  // Ruling 21 Dec 2026 — the deposit remainder is reversed above,
+  // not owed by hand: pendingRefundAmount stays 0 (the field keeps
+  // the pending-refunds math on the wire-pending figure alone).
+  const pendingRefundAmount = 0
+  const refundedTotal = Number((refundedRent + refundedDeposit).toFixed(2))
+  const refundDecision: bookcarsTypes.CancelRefundDecision = refundedTotal > 0 ? 'full' : 'none'
+  const refundStatus: bookcarsTypes.CancelRefundStatus = wireRefundPending ? 'pending' : refundedTotal > 0 ? 'refunded' : 'none'
   // R13-LIFE-04 — void the unsettled charges with the shared
   // terminal-cancel cleanup, AFTER the refund loop succeeded: a
   // no-show must still be recordable, and a Pending charge has no
@@ -7708,7 +7748,7 @@ const applyNoShowLocked = async (booking: env.Booking, actorId: string, reason?:
     rentPaid,
     depositPaid,
     refundedRent,
-    refundedDeposit: 0,
+    refundedDeposit,
     refundedCharge: 0,
     refundProviderReferences,
     // R11-N01 — first day's rent kept per D2 (0 when D2 does not apply).
@@ -7717,8 +7757,8 @@ const applyNoShowLocked = async (booking: env.Booking, actorId: string, reason?:
     // voided with this no-show (Pending + Approved, both unsettled).
     ...(voidedChargeIds.length > 0 ? { voidedChargeIds } : {}),
     forfeitedAmount,
-    // R13-LIFE-02 — the deposit remainder owed back (0 when the full
-    // deposit is forfeited).
+    // Ruling 21 Dec 2026 — always 0 on a new no-show: the deposit
+    // remainder is reversed above, never owed by hand.
     pendingRefundAmount,
     ...(refundStatus === 'refunded' ? { refundedAt: new Date() } : {}),
   }
@@ -7767,9 +7807,10 @@ export const markNoShow = async (req: Request, res: Response) => {
       res.status(409).send('NO_SHOW_INVALID_STATE: Only a booking that has not been handed over can be marked as a no-show. The car has already been collected or the contract has moved on; settle it through the return flow instead.')
       return
     }
-    // R10-C14 — a paid booking CAN be no-showed now: the deposit
-    // already paid is forfeited and recorded by applyNoShow, so
-    // no new charge and no refund decision are needed. The F4-2
+    // R10-C14 — a paid booking CAN be no-showed now: applyNoShow
+    // keeps at most the first day in total and refunds the rest
+    // (ruling 21 Dec 2026), so no new charge and no refund
+    // decision are needed. The F4-2
     // refusal (NO_SHOW_PAID_BOOKING) is replaced by that rule.
     // Placed after the lifecycle check on purpose, so a
     // handed-over paid booking still answers NO_SHOW_INVALID_STATE.
@@ -7779,7 +7820,7 @@ export const markNoShow = async (req: Request, res: Response) => {
     // the pickup time, then cancel and free the car.
     const cancelAfterMs = new Date(booking.from).getTime() + 2 * 60 * 60 * 1000
     // A wontShow recorded BEFORE pickup is a cancellation, not a
-    // no-show: it must not unlock early no-show forfeiture.
+    // no-show: it must not unlock an early no-show charge.
     const wontShowAtPickup = booking.noShowWorkflow?.callOutcome === 'wontShow'
       && !!booking.noShowWorkflow?.calledAt
       && new Date(booking.noShowWorkflow.calledAt).getTime() >= new Date(booking.from).getTime()
@@ -8667,7 +8708,7 @@ const noShowCallLocked = async (req: Request, res: Response) => {
     }
     // Before pickup, "will not show" is a cancellation under the
     // cancellation policy (free until 24h before), not a no-show with
-    // first-day kept + deposit forfeiture.
+    // first-day cap + deposit remainder refund.
     if (outcome !== 'coming' && Date.now() < new Date(booking.from).getTime()) {
       res.status(409).send('NO_SHOW_TOO_EARLY: The pickup time has not arrived. If the client will not come, cancel the reservation under the cancellation policy instead of recording a no-show.')
       return

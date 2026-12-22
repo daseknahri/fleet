@@ -995,8 +995,8 @@ describe('R10-C13 — staff cancel with a partial refund, and marking a manual r
   })
 })
 
-describe('R10-C14 — a no-show forfeits the deposit already paid', () => {
-  it('a paid no-show forfeits the full deposit; a configured fee forfeits exactly that amount', async () => {
+describe('R10-C14 + ruling 21 Dec 2026 — a no-show keeps at most the first day from the deposit', () => {
+  it('deposit-only no-show keeps the top-up toward the first day; a configured fee lowers it and the rest is refunded', async () => {
     const f = await makeFixture('c14', { fromOffsetDays: -1, toOffsetDays: 2 })
     await postPaid(f.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250)
     const marked = await request(app).post(`/api/bookings/${f.booking._id.toString()}/mark-no-show`)
@@ -1005,8 +1005,12 @@ describe('R10-C14 — a no-show forfeits the deposit already paid', () => {
     const stored = await Booking.findById(f.booking._id).lean()
     expect(stored?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Cancelled)
     expect(stored?.noShowAt).toBeTruthy()
-    expect(stored?.cancellationRecord?.refundDecision).toBe('none')
-    expect(stored?.cancellationRecord?.forfeitedAmount).toBe(250)
+    // No rent paid, 3 days at 200 MAD, first day 66.67, deposit
+    // 250: only 66.67 is kept in total, 183.33 goes back.
+    expect(stored?.cancellationRecord?.refundDecision).toBe('full')
+    expect(stored?.cancellationRecord?.forfeitedAmount).toBeCloseTo(66.67, 2)
+    expect(stored?.cancellationRecord?.refundedDeposit).toBeCloseTo(183.33, 2)
+    expect(stored?.cancellationRecord?.pendingRefundAmount).toBe(0)
     const g = await makeFixture('c14b', { fromOffsetDays: -1, toOffsetDays: 2 })
     await AgencyReturnSettings.findOneAndUpdate(
       { supplier: g.supplier._id }, { noShowFeeAmount: 100 }, { upsert: true, new: true },
@@ -1015,7 +1019,14 @@ describe('R10-C14 — a no-show forfeits the deposit already paid', () => {
     const marked2 = await request(app).post(`/api/bookings/${g.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, admin2Token).send()
     expect(marked2.status).toBe(200)
-    expect((await Booking.findById(g.booking._id).lean())?.cancellationRecord?.forfeitedAmount).toBe(100)
+    const storedG = await Booking.findById(g.booking._id).lean()
+    // A configured fee of 100 never raises the kept total above
+    // the 66.67 first day; the rest is refunded, not owed.
+    expect(storedG?.cancellationRecord?.forfeitedAmount).toBeCloseTo(66.67, 2)
+    expect(storedG?.cancellationRecord?.refundedDeposit).toBeCloseTo(183.33, 2)
+    expect(storedG?.cancellationRecord?.pendingRefundAmount).toBe(0)
+    expect(storedG?.cancellationRecord?.refundDecision).toBe('full')
+    expect(storedG?.cancellationRecord?.refundStatus).toBe('refunded')
   })
 })
 

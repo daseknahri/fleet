@@ -562,13 +562,12 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     expect(invalid.text).toContain('NO_SHOW_INVALID_STATE')
   })
 
-  it('marks a paid booking as a no-show and forfeits the deposit already paid', async () => {
+  it('marks a paid booking as a no-show, keeps only the first day and refunds the deposit', async () => {
     // R10-C14 - the old NO_SHOW_PAID_BOOKING refusal is gone: a paid
-    // no-show succeeds and forfeits the deposit already held (no new
-    // charge - the money is already in hand), recorded as a forfeiture.
-    // R13-LIFE-02 - the rent is refunded per D2: 3 days at 1000 MAD
-    // keeps the first day (333.33) and returns 666.67; the deposit
-    // stays forfeited. The cash rent refund needs the open session.
+    // no-show succeeds with no new charge. Ruling 21 Dec 2026: the
+    // total kept is capped at the first day - 3 days at 1000 MAD
+    // keeps 333.33 of rent, returns 666.67 rent AND the full 250
+    // deposit (forfeitedAmount 0). The cash refunds need the session.
     const paid = await makeFixture('no-show-paid', {
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
@@ -585,8 +584,8 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     expect(stored!.noShowAt).toBeTruthy()
     expect(stored!.cancellationRecord?.refundDecision).toBe('full')
     expect(stored!.cancellationRecord?.refundStatus).toBe('refunded')
-    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(250)
-    expect(stored!.cancellationRecord?.refundedDeposit).toBe(0)
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(0)
+    expect(stored!.cancellationRecord?.refundedDeposit).toBe(250)
     expect(stored!.cancellationRecord?.keptPerD2).toBeCloseTo(333.33, 2)
     expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
     expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
@@ -603,7 +602,8 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     expect(markedLegacy.status).toBe(200)
     const storedLegacy = await Booking.findById(legacy.booking._id).lean()
     expect(storedLegacy!.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
-    expect(storedLegacy!.cancellationRecord?.forfeitedAmount).toBe(250)
+    expect(storedLegacy!.cancellationRecord?.forfeitedAmount).toBe(0)
+    expect(storedLegacy!.cancellationRecord?.refundedDeposit).toBe(250)
     expect(storedLegacy!.cancellationRecord?.refundDecision).toBe('full')
     expect(storedLegacy!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
   })
@@ -616,14 +616,14 @@ const setRates = async (fixture: any, rates: Record<string, unknown>) => {
   return settings
 }
 
-describe('R13-LIFE-02 — a no-show forfeits the deposit and refunds rent per D2', () => {
+describe('R13-LIFE-02 + ruling 21 Dec 2026 — a no-show keeps at most the first day and refunds the rest', () => {
   const markNoShow = (bookingId: string) =>
     request(app).post(`/api/bookings/${bookingId}/mark-no-show`).set(env.X_ACCESS_TOKEN, adminToken)
 
   it('a card-paid no-show refunds rent per D2 and needs no cash session', async () => {
-    // 3 days at 1000 MAD: the first day (333.33) is kept, 666.67 goes
-    // back; the 250 deposit stays forfeited. Card money needs no
-    // drawer, so no cash session is required.
+    // 3 days at 1000 MAD: the first day (333.33) is kept in total,
+    // 666.67 rent and the full 250 deposit go back. Card money
+    // needs no drawer, so no cash session is required.
     const paid = await makeFixture('life02-card', {
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
@@ -635,24 +635,26 @@ describe('R13-LIFE-02 — a no-show forfeits the deposit and refunds rent per D2
     const stored = await Booking.findById(paid.booking._id).lean()
     expect(stored!.cancellationRecord?.refundDecision).toBe('full')
     expect(stored!.cancellationRecord?.refundStatus).toBe('refunded')
-    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(250)
-    expect(stored!.cancellationRecord?.refundedDeposit).toBe(0)
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(0)
+    expect(stored!.cancellationRecord?.refundedDeposit).toBe(250)
     expect(stored!.cancellationRecord?.keptPerD2).toBeCloseTo(333.33, 2)
     expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
     expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
     expect(stored!.cancellationRecord?.refundProviderReferences).toContain('re_f4ops_test')
-    // The rent leg keeps the first day Posted; the refunded part is
-    // a Reversed debit; the deposit leg stays Posted in full.
+    // The rent leg keeps the first day Posted; the refunded rent
+    // and the full deposit are Reversed debits (916.67 in total);
+    // the deposit credit leg is Reversed, nothing of it is kept.
     const legs = await RentalPayment.find({ booking: paid.booking._id }).sort({ createdAt: 1 }).lean()
     const rentLeg = legs.find((l) => l.purpose === bookcarsTypes.RentalPaymentPurpose.Rent && l.direction === bookcarsTypes.RentalPaymentDirection.Credit)
     expect(Number(rentLeg?.amount)).toBeCloseTo(333.33, 2)
     expect(rentLeg?.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
-    const reversal = legs.find((l) => l.direction === bookcarsTypes.RentalPaymentDirection.Debit)
-    expect(Number(reversal?.amount)).toBeCloseTo(666.67, 2)
-    expect(reversal?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
-    const depositLeg = legs.find((l) => l.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit)
+    const reversals = legs.filter((l) => l.direction === bookcarsTypes.RentalPaymentDirection.Debit)
+    expect(reversals).toHaveLength(2)
+    expect(reversals.reduce((sum, l) => sum + Number(l.amount || 0), 0)).toBeCloseTo(916.67, 2)
+    expect(reversals.every((l) => l.status === bookcarsTypes.RentalPaymentStatus.Reversed)).toBe(true)
+    const depositLeg = legs.find((l) => l.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit && l.direction === bookcarsTypes.RentalPaymentDirection.Credit)
     expect(Number(depositLeg?.amount)).toBe(250)
-    expect(depositLeg?.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
+    expect(depositLeg?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)
   })
 
   it('a cash rent refund with no open cash session is refused before any money moves', async () => {
@@ -684,7 +686,11 @@ describe('R13-LIFE-02 — a no-show forfeits the deposit and refunds rent per D2
     expect(legs.every((l) => l.status === bookcarsTypes.RentalPaymentStatus.Posted)).toBe(true)
   })
 
-  it('a configured fee below the deposit records the remainder as owed, and the queue shows only the remainder', async () => {
+  it('a configured fee never raises the kept total above the first day; the deposit is refunded, not owed', async () => {
+    // Ruling 21 Dec 2026: rent paid in full already covers the
+    // first day, so even with a configured 100 fee nothing of the
+    // 250 deposit is kept - it is reversed back, pending stays 0
+    // and no pending-refunds row is opened.
     const paid = await makeFixture('life02-remainder', {
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
@@ -695,40 +701,65 @@ describe('R13-LIFE-02 — a no-show forfeits the deposit and refunds rent per D2
     const marked = await markNoShow(paid.booking._id.toString())
     expect(marked.status).toBe(200)
     const stored = await Booking.findById(paid.booking._id).lean()
-    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(100)
-    // 250 deposit − 100 fee = 150 still owed: the record sits at
-    // pending until staff return it (it is not a phantom credit).
-    expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(150)
-    expect(stored!.cancellationRecord?.refundStatus).toBe('pending')
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(0)
+    expect(stored!.cancellationRecord?.refundedDeposit).toBe(250)
+    expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
+    expect(stored!.cancellationRecord?.refundStatus).toBe('refunded')
     expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
     const rows = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
     expect(rows.status).toBe(200)
-    const row = (rows.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())
-    expect(row).toBeDefined()
-    // 150 — not the generic 583.33 (kept first day + forfeited
-    // deposit would both read as owed).
-    expect(row.amount).toBe(150)
-    expect(row.wireRefundPending).toBe(false)
-    // Marking the manual refund done moves the remainder into the
-    // refunded deposit and clears the pending figure.
-    const done = await request(app).post(`/api/bookings/${paid.booking._id.toString()}/mark-manual-refund-done`)
-      .set(env.X_ACCESS_TOKEN, adminToken).send({ refundedAmount: 150 })
-    expect(done.status).toBe(200)
-    const cleared = await Booking.findById(paid.booking._id).lean()
-    expect(cleared!.cancellationRecord?.refundStatus).toBe('refunded')
-    expect(cleared!.cancellationRecord?.refundedDeposit).toBe(150)
-    expect(cleared!.cancellationRecord?.pendingRefundAmount).toBe(0)
-    expect(cleared!.cancellationRecord?.refundedAt).toBeTruthy()
-    const rowsAfter = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
-    expect((rowsAfter.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())).toBeUndefined()
+    expect((rows.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())).toBeUndefined()
   })
 
-  it('a wire rent refund with no bank session stays wire-pending', async () => {
+  it('rent paid below the first day: the deposit only tops up to the first day, the rest is refunded', async () => {
+    // 3 days at 1000 MAD, first day 333.33. Rent paid 100, deposit
+    // paid 250: kept = 100 rent + 233.33 deposit top-up = 333.33
+    // in total; 16.67 of the deposit goes back, no rent refund.
+    const paid = await makeFixture('life02-topup', {
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      fromOffsetDays: -1, toOffsetDays: 2,
+    })
+    await postRentalPayment({
+      bookingId: paid.booking._id.toString(), date: new Date(), amount: 100,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Card,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+      source: bookcarsTypes.RentalPaymentSource.Stripe, providerReference: `pi_r13life_topup_rent_${rand()}`,
+      actorId: adminId,
+    })
+    await postRentalPayment({
+      bookingId: paid.booking._id.toString(), date: new Date(), amount: 250,
+      currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Card,
+      purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+      source: bookcarsTypes.RentalPaymentSource.Stripe, providerReference: `pi_r13life_topup_dep_${rand()}`,
+      actorId: adminId,
+    })
+    // The dialog plan carries the same capped amounts.
+    const plan = await request(app).get(`/api/bookings/${paid.booking._id.toString()}/refund-plan`).set(env.X_ACCESS_TOKEN, adminToken)
+    expect(plan.status).toBe(200)
+    expect(plan.body.noShowKeptAmount).toBeCloseTo(333.33, 2)
+    expect(plan.body.noShowForfeitedAmount).toBeCloseTo(233.33, 2)
+    expect(plan.body.noShowDepositRefund).toBeCloseTo(16.67, 2)
+    expect(plan.body.noShowTotalRefund).toBeCloseTo(16.67, 2)
+    const marked = await markNoShow(paid.booking._id.toString())
+    expect(marked.status).toBe(200)
+    const stored = await Booking.findById(paid.booking._id).lean()
+    expect(stored!.cancellationRecord?.keptPerD2).toBe(100)
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBeCloseTo(233.33, 2)
+    expect(stored!.cancellationRecord?.refundedRent).toBe(0)
+    expect(stored!.cancellationRecord?.refundedDeposit).toBeCloseTo(16.67, 2)
+    expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
+    expect(stored!.cancellationRecord?.refundDecision).toBe('full')
+    expect(stored!.cancellationRecord?.refundStatus).toBe('refunded')
+  })
+
+  it('a wire rent refund with no bank session stays wire-pending; the cash deposit is refunded through the open cash session', async () => {
     const paid = await makeFixture('life02-wire', {
       status: bookcarsTypes.BookingStatus.Paid,
       lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
       fromOffsetDays: -1, toOffsetDays: 2,
     })
+    await openCashSession(paid)
     await payWireRent(paid)
     await postRentalPayment({
       bookingId: paid.booking._id.toString(), date: new Date(), amount: 250,
@@ -742,13 +773,15 @@ describe('R13-LIFE-02 — a no-show forfeits the deposit and refunds rent per D2
     expect(stored!.cancellationRecord?.refundStatus).toBe('pending')
     expect(stored!.cancellationRecord?.refundDecision).toBe('full')
     expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
+    expect(stored!.cancellationRecord?.forfeitedAmount).toBe(0)
+    expect(stored!.cancellationRecord?.refundedDeposit).toBe(250)
     expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
     const rows = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
     expect(rows.status).toBe(200)
     const row = (rows.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())
     expect(row).toBeDefined()
-    // The wire rent still to send — the deposit is forfeited, so the
-    // remainder contributes 0.
+    // Only the wire rent is still to send — the deposit remainder
+    // was refunded in cash through the open session.
     expect(row.amount).toBeCloseTo(666.67, 2)
     expect(row.wireRefundPending).toBe(true)
   })

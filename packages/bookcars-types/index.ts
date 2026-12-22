@@ -659,7 +659,7 @@ export interface AgencyReturnSettings {
   lateFeePerDay?: number
   /** R10-C11 — flat one-way fee charged at checkout when drop-off differs from pickup. */
   oneWayFee?: number
-  /** R10-C14 — no-show fee cap: the forfeiture is min(this, deposit paid); unset = full deposit. */
+  /** R10-C14 — no-show fee: an optional LOWER cap on the deposit top-up toward the first day (ruling 21 Dec 2026: total kept never exceeds the first day; unset = top-up only). */
   noShowFeeAmount?: number
   createdAt?: Date
   updatedAt?: Date
@@ -975,7 +975,7 @@ export interface BookingCancellationRecord {
   /** R10-C13 — the partial-refund amount + reason, when refundDecision is 'partial'. */
   partialRefundAmount?: number
   partialRefundReason?: string
-  /** R10-C14 — deposit forfeited on a no-show: min(configured no-show fee, deposit paid). */
+  /** R10-C14 — deposit kept on a no-show: only the top-up toward the first day when rent paid is below it (ruling 21 Dec 2026), further capped by a configured no-show fee; the rest of the deposit is refunded. */
   forfeitedAmount?: number
   /** R13-LIFE-04 — charges voided by the shared terminal-cancel
    * cleanup (staff cancel / status flip / no-show). */
@@ -1034,6 +1034,17 @@ export interface RefundPlan {
   /** R11-N01 — the rent kept per D2 (min(firstDayRent, rentPaid) when
    *  d2Applies, else 0). Deducted from totalRefund. */
   keptPerD2?: number
+  /** Ruling 21 Dec 2026 — no-show cap: total kept (rent kept +
+   *  deposit top-up), never more than the first day's rent. */
+  noShowKeptAmount?: number
+  /** Deposit kept as top-up toward the first day (0 when the rent
+   *  paid already covers the first day). */
+  noShowForfeitedAmount?: number
+  /** Rest of the deposit paid, refunded on a no-show. */
+  noShowDepositRefund?: number
+  /** Rent above the first day + deposit remainder: total refunded
+   *  on a no-show. */
+  noShowTotalRefund?: number
   /** The refund split by payment method (cash / wire / card). */
   byMethod: RefundPlanMethodSplit[]
   /** True when totalRefund reaches the approvals threshold (10,000 MAD). */

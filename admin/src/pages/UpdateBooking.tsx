@@ -510,13 +510,17 @@ const UpdateBooking = () => {
   // R15 — no-show on the booking detail (was Payments-menu only).
   const handleMarkNoShow = async () => {
     if (!booking?._id) return
-    // Help+simplify: show the actual money before confirming — rent
-    // collected, deposit held (forfeited), first day kept.
+    // Ruling 21 Dec 2026 — show the actual money before confirming:
+    // rent + deposit collected, total kept (first day max), deposit
+    // refunded and total refunded, from the backend no-show plan.
     let amounts = ''
     try {
       const plan = await BookingService.getRefundPlan(booking._id)
       const firstDay = plan.firstDayRent ?? plan.keptPerD2 ?? 0
-      amounts = ` ${strings.CANCEL_REFUND_PLAN_RENT}: ${bookcarsHelper.formatPrice(plan.rentPaid, plan.currency, language)} · ${strings.CANCEL_REFUND_PLAN_DEPOSIT}: ${bookcarsHelper.formatPrice(plan.depositPaid, plan.currency, language)}${firstDay > 0 ? ` · ${strings.CANCEL_REFUND_PLAN_KEPT_D2}: ${bookcarsHelper.formatPrice(firstDay, plan.currency, language)}` : ''}. ${helpStrings.HELP_NO_SHOW_MONEY}`
+      const keptTotal = plan.noShowKeptAmount ?? Math.min(firstDay, plan.rentPaid + plan.depositPaid)
+      const depositRefund = plan.noShowDepositRefund ?? plan.depositPaid
+      const totalRefund = plan.noShowTotalRefund ?? Math.max(0, plan.rentPaid + plan.depositPaid - keptTotal)
+      amounts = ` ${strings.CANCEL_REFUND_PLAN_RENT}: ${bookcarsHelper.formatPrice(plan.rentPaid, plan.currency, language)} · ${strings.CANCEL_REFUND_PLAN_DEPOSIT}: ${bookcarsHelper.formatPrice(plan.depositPaid, plan.currency, language)} · ${strings.NO_SHOW_KEPT}: ${bookcarsHelper.formatPrice(keptTotal, plan.currency, language)} · ${strings.NO_SHOW_DEPOSIT_REFUND}: ${bookcarsHelper.formatPrice(depositRefund, plan.currency, language)} · ${strings.CANCEL_REFUND_PLAN_TOTAL}: ${bookcarsHelper.formatPrice(totalRefund, plan.currency, language)}. ${helpStrings.HELP_NO_SHOW_MONEY}`
     } catch {
       amounts = ` ${helpStrings.LOAD_FAILED_RETRY} ${helpStrings.HELP_NO_SHOW_MONEY}`
     }

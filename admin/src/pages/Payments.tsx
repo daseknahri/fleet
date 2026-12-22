@@ -825,7 +825,23 @@ const Payments = () => {
   }
 
   const handleMarkNoShow = async (bookingId?: string) => {
-    if (!bookingId || noShowId || !globalThis.window.confirm(strings.NO_SHOW_CONFIRM)) {
+    if (!bookingId || noShowId) {
+      return
+    }
+    // Ruling 21 Dec 2026 — show the actual amounts (kept = first
+    // day max, deposit remainder + total refunded) before confirming.
+    let confirmText = strings.NO_SHOW_CONFIRM
+    try {
+      const plan = await BookingService.getRefundPlan(bookingId)
+      const firstDay = plan.firstDayRent ?? plan.keptPerD2 ?? 0
+      const keptTotal = plan.noShowKeptAmount ?? Math.min(firstDay, plan.rentPaid + plan.depositPaid)
+      const depositRefund = plan.noShowDepositRefund ?? plan.depositPaid
+      const totalRefund = plan.noShowTotalRefund ?? Math.max(0, plan.rentPaid + plan.depositPaid - keptTotal)
+      confirmText = `${strings.NO_SHOW_CONFIRM} ${strings.NO_SHOW_KEPT}: ${formatAmount(keptTotal)} · ${strings.NO_SHOW_DEPOSIT_REFUND}: ${formatAmount(depositRefund)} · ${strings.NO_SHOW_TOTAL_REFUND}: ${formatAmount(totalRefund)}`
+    } catch {
+      // Advisory only: the backend enforces the cap at mark time.
+    }
+    if (!globalThis.window.confirm(confirmText)) {
       return
     }
     setNoShowId(bookingId)
