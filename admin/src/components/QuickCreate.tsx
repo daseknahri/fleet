@@ -230,6 +230,9 @@ const QuickCreate = () => {
   const [carFranchise, setCarFranchise] = useState('5000')
   const [carFranchiseReduced, setCarFranchiseReduced] = useState('2000')
   const [carFranchiseBuyback, setCarFranchiseBuyback] = useState('70')
+  // Buyback hidden until needed (user 22 Dec 2026) — fixed franchise
+  // amount is the Morocco daily rule; CDW type auto-shows the fields.
+  const [showCarBuyback, setShowCarBuyback] = useState(false)
   const [carType, setCarType] = useState<string>(bookcarsTypes.CarType.Diesel)
   const [carGearbox, setCarGearbox] = useState<string>(bookcarsTypes.GearboxType.Manual)
   const [carSeats, setCarSeats] = useState('5')
@@ -1135,8 +1138,13 @@ const QuickCreate = () => {
             </Select>
           </FormControl>
           <TextField fullWidth type="number" label={`${carStrings.FRANCHISE_AMOUNT} (${commonStrings.CURRENCY})`} value={carFranchise} onChange={(e) => setCarFranchise(e.target.value)} error={!!carErrors.franchiseAmount} helperText={carErrors.franchiseAmount || ''} inputProps={{ min: 0, step: 'any' }} />
-          <TextField fullWidth type="number" label={`${carStrings.FRANCHISE_REDUCED} (${commonStrings.CURRENCY})`} value={carFranchiseReduced} onChange={(e) => setCarFranchiseReduced(e.target.value)} error={!!carErrors.franchiseReducedAmount} helperText={carErrors.franchiseReducedAmount || ''} inputProps={{ min: 0, step: 'any' }} />
-          <TextField fullWidth type="number" label={`${carStrings.FRANCHISE_BUYBACK_DAILY} (${csStrings.CAR_CURRENCY})`} value={carFranchiseBuyback} onChange={(e) => setCarFranchiseBuyback(e.target.value)} error={!!carErrors.franchiseBuybackDailyRate} helperText={carErrors.franchiseBuybackDailyRate || ''} inputProps={{ min: 0, step: 'any' }} />
+          {carInsuranceType !== bookcarsTypes.CarInsuranceType.Cdw && (
+            <Button size="small" aria-expanded={showCarBuyback} onClick={() => setShowCarBuyback(!showCarBuyback)}>{`${showCarBuyback ? '−' : '+'} ${carStrings.BUYBACK_OPTIONAL}`}</Button>
+          )}
+          {(showCarBuyback || carInsuranceType === bookcarsTypes.CarInsuranceType.Cdw || !!carErrors.franchiseReducedAmount || !!carErrors.franchiseBuybackDailyRate) && (<>
+            <TextField fullWidth type="number" label={`${carStrings.FRANCHISE_REDUCED} (${commonStrings.CURRENCY})`} value={carFranchiseReduced} onChange={(e) => setCarFranchiseReduced(e.target.value)} error={!!carErrors.franchiseReducedAmount} helperText={carErrors.franchiseReducedAmount || ''} inputProps={{ min: 0, step: 'any' }} />
+            <TextField fullWidth type="number" label={`${carStrings.FRANCHISE_BUYBACK_DAILY} (${csStrings.CAR_CURRENCY})`} value={carFranchiseBuyback} onChange={(e) => setCarFranchiseBuyback(e.target.value)} error={!!carErrors.franchiseBuybackDailyRate} helperText={carErrors.franchiseBuybackDailyRate || ''} inputProps={{ min: 0, step: 'any' }} />
+          </>)}
           <FormControl fullWidth margin="dense">
             <CarTypeList label={carStrings.CAR_TYPE} variant="standard" required value={carType} onChange={(value) => setCarType(value)} />
             {carErrors.type && <FormHelperText error>{carErrors.type}</FormHelperText>}

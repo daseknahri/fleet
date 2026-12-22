@@ -95,6 +95,11 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
   const [ocCapFull, setOcCapFull] = useState(false)
   const [ocBuybackTaken, setOcBuybackTaken] = useState('')
   const [ocReason, setOcReason] = useState('')
+  // Buyback (rachat) is not used in Morocco daily work — the fixed
+  // franchise amount is the rule (user 22 Dec 2026). Hide the trio
+  // until needed; auto-show when a buyback is actually taken on this
+  // booking or a value has been typed (never hide a pending change).
+  const [showBuyback, setShowBuyback] = useState(false)
   const [ocError, setOcError] = useState('')
   const [ocWarnings, setOcWarnings] = useState<string[]>([])
 
@@ -496,14 +501,27 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
           <MenuItem value={bookcarsTypes.DepositMethod.Wire}>{strings.OWNER_WIRE}</MenuItem>
         </TextField>
         <TextField label={strings.OWNER_FRANCHISE} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocFranchise} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcFranchise(e.target.value)} />
-        <TextField label={strings.OWNER_REDUCED} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocReduced} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcReduced(e.target.value)} />
-        <TextField label={strings.OWNER_BUYBACK_DAILY} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocBuybackDaily} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcBuybackDaily(e.target.value)} />
-        <TextField select label={strings.OWNER_BUYBACK_TAKEN} fullWidth margin="dense" value={ocBuybackTaken} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcBuybackTaken(e.target.value)}>
-          <MenuItem value="">{strings.BUYBACK_NONE}</MenuItem>
-          <MenuItem value="none">{strings.BUYBACK_NONE}</MenuItem>
-          <MenuItem value="reduced">{strings.BUYBACK_REDUCED}</MenuItem>
-          <MenuItem value="zero">{strings.BUYBACK_ZERO}</MenuItem>
-        </TextField>
+        {(() => {
+          const buybackInUse = insurance?.buybackTaken === 'reduced' || insurance?.buybackTaken === 'zero'
+          const buybackVisible = showBuyback || buybackInUse || !!ocReduced || !!ocBuybackDaily || !!ocBuybackTaken
+          return (<>
+            {!buybackInUse && (
+              <div style={buttonsSx}>
+                <Button size="small" sx={btnSx} aria-expanded={buybackVisible} onClick={() => setShowBuyback(!showBuyback)}>{`${buybackVisible ? '−' : '+'} ${strings.OWNER_BUYBACK_OPTIONAL}`}</Button>
+              </div>
+            )}
+            {buybackVisible && (<>
+              <TextField label={strings.OWNER_REDUCED} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocReduced} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcReduced(e.target.value)} />
+              <TextField label={strings.OWNER_BUYBACK_DAILY} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocBuybackDaily} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcBuybackDaily(e.target.value)} />
+              <TextField select label={strings.OWNER_BUYBACK_TAKEN} fullWidth margin="dense" value={ocBuybackTaken} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcBuybackTaken(e.target.value)}>
+                <MenuItem value="">{strings.BUYBACK_NONE}</MenuItem>
+                <MenuItem value="none">{strings.BUYBACK_NONE}</MenuItem>
+                <MenuItem value="reduced">{strings.BUYBACK_REDUCED}</MenuItem>
+                <MenuItem value="zero">{strings.BUYBACK_ZERO}</MenuItem>
+              </TextField>
+            </>)}
+          </>)
+        })()}
         <TextField label={strings.OWNER_CAP} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocCap} disabled={!!busy || !canAct || closedStatus || ocCapFull} onChange={(e) => setOcCap(e.target.value)} />
         <FormControlLabel
           control={<Switch checked={ocCapFull} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcCapFull(e.target.checked)} />}
