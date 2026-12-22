@@ -4,6 +4,7 @@ import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
 import { checkoutRateLimiter } from '../middlewares/rateLimiter'
 import * as bookingController from '../controllers/bookingController'
+import * as calendarController from '../controllers/calendarController'
 import * as bookingAmendmentController from '../controllers/bookingAmendmentController'
 import * as returnAlertController from '../controllers/returnAlertController'
 import subscriptionEnforcement from '../middlewares/subscriptionEnforcement'
@@ -52,6 +53,7 @@ routes.route(routeNames.snoozeReturnAlert).post(authJwt.verifyToken, agencyAuth.
 routes.route(routeNames.contactLogReturnAlert).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.contactLogReturnAlert)
 routes.route(routeNames.contactLogBooking).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.contactLogBooking)
 routes.route(routeNames.getBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), bookingController.getBookings)
+routes.route(routeNames.getCalendarBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), calendarController.getCalendarBookings)
 routes.route(routeNames.hasBookings).get(authJwt.verifyToken, bookingController.hasBookings)
 routes.route(routeNames.cancelBooking).post(authJwt.verifyTokenOptional, checkoutRateLimiter, bookingController.cancelBooking)
 // F3 / W1 #1 + #9 + #3 — staff cancel workflow (ManageBookings, same

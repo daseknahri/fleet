@@ -22,6 +22,9 @@ const routes = {
   submitRating: '/api/bookings/:id/rate',
   getRating: '/api/bookings/:id/rating',
   getBookings: '/api/bookings/:page/:size/:language',
+  // Calendar truth endpoint 22 Dec 2026 — dedicated lightweight
+  // scheduler projection (see controllers/calendarController.ts).
+  getCalendarBookings: '/api/calendar-bookings',
   hasBookings: '/api/has-bookings/:driver',
   cancelBooking: '/api/cancel-booking/:id',
   // F3 / W1 #1 + #9 — staff cancel workflow, cancel-request queue
