@@ -2107,6 +2107,11 @@ export interface Car {
   // the credit-due card and the three expiry dates for the
   // expiring-documents card, straight from this payload shape.
   financing?: CarFinancing
+  // 22 Dec 2026 arrears: derived, never stored - sum of the car's
+  // recorded Loan payment expenses, attached by getCars/getCar so the
+  // dashboard credit queue can show real arrears (financingSchedule's
+  // recordedPaidAmount). Absent = not attached by that endpoint.
+  financingPaidAmount?: number
   insuranceExpiryDate?: Date
   technicalInspectionExpiryDate?: Date
   vignetteExpiryDate?: Date

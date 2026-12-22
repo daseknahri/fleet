@@ -14,6 +14,7 @@ import { getPendingWireRefundAmount, getRentDebitsSince } from './ledger'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { resolveScheduleDue } from './maintenanceSchedule'
+import { getFinancingPaidByCar } from './financingPaid'
 import { staleWorkOrderCutoff, workOrderStaleDays } from './workOrderStale'
 import { casablancaDayBounds, casablancaDayBoundsShifted, casablancaWeekBounds, wallDay } from './casablancaDate'
 import { renderNotificationTemplate } from './notificationTemplates'
@@ -797,6 +798,15 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
   // schedules due (F7 merged date+mileage status). ---------------------
   const cars = await Car.find({ supplier: supplierId, deletedAt: null })
     .select('name licensePlate insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents financing').lean()
+  // 22 Dec arrears: recorded Loan payment totals per financed car,
+  // one aggregate for the pass. Missing car = 0 recorded, so past
+  // instalments remind as overdue until recorded (auto-debit cars
+  // are assumed paid on their date inside financingSchedule).
+  const financingPaidByCar = await getFinancingPaidByCar(
+    cars
+      .filter((car) => car.financing && car.financing.type !== bookcarsTypes.CarFinancingType.Cash)
+      .map((car) => car._id),
+  )
   for (const car of cars) {
     // R8-46 (D10) — the dedupe key depends on whether the document
     // is already expired (wall days, the R8-47 boundary): an expired
@@ -826,18 +836,35 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         vars: { doc: label, date: dateKey(date), car: carLabel(car) },
       })
     }
-    // Credit payment reminder (21 Dec 2026): derived monthly schedule,
-    // warn 7 days before each due date, repeat weekly while overdue.
-    const loan = bookcarsHelper.financingSchedule(car.financing as bookcarsTypes.CarFinancing | undefined, now)
+    // Credit payment reminder (21 Dec 2026, arrears 22 Dec): derived
+    // monthly schedule against recorded Loan payment expenses. Warn
+    // 7 days before the oldest unpaid due date; once it passes
+    // unpaid, nextDueDate stays on that date (arrears), so the
+    // dedupe key is stable and the reminder repeats weekly - and
+    // only weekly - until a payment is recorded. Recording a payment
+    // that clears the oldest instalment moves the key to the next
+    // due date. Cash / paid-off / zero-instalment cars have no
+    // nextDueDate and never remind.
+    const loan = bookcarsHelper.financingSchedule(
+      car.financing as bookcarsTypes.CarFinancing | undefined,
+      now,
+      financingPaidByCar.get(car._id.toString()) || 0,
+    )
     if (loan.nextDueDate && loan.nextDueDate.getTime() <= now.getTime() + 7 * 24 * 60 * 60 * 1000) {
-      const overdue = wallDay(loan.nextDueDate) < wallDay(now)
+      const overdue = (loan.overdueAmount || 0) > 0
       counts.expiries += await fanoutEvent(supplierId, recipients, owner, {
         templateKey: 'auto.expiry',
         kind: 'expiry',
         subjectType: 'car',
         subjectId: String(car._id),
         dedupeKey: `credit:${car._id}:${dateKey(loan.nextDueDate)}${overdue ? `:overdue:${isoWeekKey(now)}` : ''}`,
-        vars: { doc: 'Credit payment', date: dateKey(loan.nextDueDate), car: carLabel(car) },
+        vars: {
+          doc: overdue
+            ? `Credit payment overdue (${loan.overdueAmount} MAD, ${loan.overdueDays} days)`
+            : 'Credit payment',
+          date: dateKey(loan.nextDueDate),
+          car: carLabel(car),
+        },
       })
     }
     for (const doc of car.documents || []) {

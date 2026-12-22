@@ -794,27 +794,54 @@ export const signatureInkMetrics = (strokes: SignaturePoint[][]): SignatureInkMe
 
 /**
  * Car financing schedule (21 Dec 2026 ruling: keep financing, work it
- * well). The usual shape: a down payment paid upfront, then one fixed
- * monthly instalment for durationMonths, first due on firstDueDate.
- * Everything else is derived so the owner never maintains nextDueDate
- * or remainingAmount by hand:
+ * well; 22 Dec arrears hardening). The usual shape: a down payment
+ * (prepaid) upfront, then one fixed monthly instalment for
+ * durationMonths, first due on firstDueDate. Everything else is
+ * derived so the owner never maintains nextDueDate or
+ * remainingAmount by hand:
  *  - financedAmount = purchasePrice - downPayment (what the loan covers)
  *  - totalInstalments = instalmentAmount x durationMonths
- *  - paymentsMade = monthly due dates strictly before today
- *    (a payment due today is still to pay)
- *  - nextDueDate = first due date today or later, null when finished
- *  - remainingAmount = instalment x paymentsLeft
- * A manually entered remainingAmount/nextDueDate still wins when the
- * schedule inputs (instalment/duration/firstDueDate) are incomplete.
+ *  - nextDueDate = oldest instalment not fully paid. It is in the
+ *    PAST when the car is in arrears (the old date-only derivation
+ *    always rolled it forward, so overdue could never fire).
+ *  - remainingAmount = totalInstalments - paidAmount
+ *  - overdueAmount / overdueCount / overdueSince / overdueDays =
+ *    instalments whose due date is strictly before today and which
+ *    recorded payments do not cover (due today is due, not overdue).
+ *  - amountDueWithin30Days = arrears + instalments due in the next
+ *    30 days, less what is already paid toward them.
+ *
+ * `recordedPaidAmount` is the sum of the car's recorded Loan payment
+ * expenses (backend-attached `financingPaidAmount`). Pass it whenever
+ * it is known - including 0, which means "nothing recorded", so past
+ * instalments read as arrears until the owner records them. Omit it
+ * (car-form preview) or tick autoDebit and past instalments are
+ * assumed paid on their date, the pre-arrears behaviour.
+ *
+ * Edge cases: cash type never schedules (stale loan fields on a cash
+ * car must not remind); zero/negative/NaN instalment or duration and
+ * an invalid first due date fall back to the manual
+ * nextDueDate/remainingAmount pair (guarded: never negative, a manual
+ * remaining of 0 is paid off); month-end anchors clamp without
+ * drifting (31 Jan -> 28 Feb -> 31 Mar, each date derived from the
+ * first due date); paid-off is remaining <= 0 from recorded payments,
+ * never merely "the calendar ran out" when payments are recorded.
  */
 export interface FinancingSchedule {
   financedAmount?: number
   totalInstalments?: number
   paymentsMade?: number
   paymentsLeft?: number
+  paymentsDue?: number
   nextDueDate?: Date
   lastDueDate?: Date
   remainingAmount?: number
+  paidAmount?: number
+  overdueCount?: number
+  overdueAmount?: number
+  overdueSince?: Date
+  overdueDays?: number
+  amountDueWithin30Days?: number
   finished: boolean
 }
 
@@ -831,46 +858,131 @@ const addMonths = (date: Date, months: number): Date => {
 export const financingSchedule = (
   financing?: bookcarsTypes.CarFinancing | null,
   now: Date = new Date(),
+  recordedPaidAmount?: number,
 ): FinancingSchedule => {
   if (!financing) {
     return { finished: false }
   }
   const round2 = (n: number) => Math.round(n * 100) / 100
+  const finite = (n: number | undefined): number | undefined => (
+    n !== undefined && Number.isFinite(n) ? n : undefined
+  )
+  const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+  const dayDiff = (from: Date, to: Date) => Math.round(
+    (Date.UTC(to.getFullYear(), to.getMonth(), to.getDate())
+      - Date.UTC(from.getFullYear(), from.getMonth(), from.getDate())) / 86400000,
+  )
+  const today = dayStart(now)
   const schedule: FinancingSchedule = { finished: false }
-  if (financing.purchasePrice !== undefined) {
-    schedule.financedAmount = round2(Math.max(0, financing.purchasePrice - (financing.downPayment || 0)))
+  const purchasePrice = finite(financing.purchasePrice)
+  const downPayment = Math.max(0, finite(financing.downPayment) || 0)
+  if (purchasePrice !== undefined) {
+    schedule.financedAmount = round2(Math.max(0, purchasePrice - downPayment))
   }
-  const instalment = financing.instalmentAmount
-  const duration = financing.durationMonths
-  const firstDue = financing.firstDueDate ? new Date(financing.firstDueDate) : undefined
-  if (instalment !== undefined && duration !== undefined && duration > 0) {
-    schedule.totalInstalments = round2(instalment * duration)
+  // Cash: no loan, whatever stale loan fields the record still carries.
+  if (financing.type === bookcarsTypes.CarFinancingType.Cash) {
+    return {
+      ...schedule,
+      financedAmount: purchasePrice !== undefined ? 0 : undefined,
+      remainingAmount: 0,
+      overdueCount: 0,
+      overdueAmount: 0,
+      overdueDays: 0,
+      amountDueWithin30Days: 0,
+      finished: true,
+    }
   }
-  if (instalment !== undefined && duration !== undefined && duration > 0 && firstDue && !Number.isNaN(firstDue.getTime())) {
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    let made = 0
-    for (let i = 0; i < duration; i += 1) {
-      if (addMonths(firstDue, i) < today) {
-        made += 1
-      } else {
-        break
+  const instalment = finite(financing.instalmentAmount)
+  const duration = finite(financing.durationMonths)
+  const firstDueRaw = financing.firstDueDate ? new Date(financing.firstDueDate) : undefined
+  const firstDue = firstDueRaw && !Number.isNaN(firstDueRaw.getTime()) ? dayStart(firstDueRaw) : undefined
+  const validSchedule = instalment !== undefined && instalment > 0
+    && duration !== undefined && Number.isInteger(duration) && duration >= 1 && duration <= 600
+    && firstDue !== undefined
+  if (!validSchedule) {
+    // Manual fallback (legacy records): guarded, never negative.
+    const manualRemaining = finite(financing.remainingAmount)
+    const manualNextRaw = financing.nextDueDate ? new Date(financing.nextDueDate) : undefined
+    const manualNext = manualNextRaw && !Number.isNaN(manualNextRaw.getTime()) ? dayStart(manualNextRaw) : undefined
+    if (manualRemaining !== undefined) {
+      schedule.remainingAmount = round2(Math.max(0, manualRemaining))
+    }
+    if (schedule.remainingAmount === 0) {
+      schedule.finished = true
+      schedule.overdueCount = 0
+      schedule.overdueAmount = 0
+      schedule.overdueDays = 0
+      schedule.amountDueWithin30Days = 0
+      return schedule
+    }
+    if (manualNext) {
+      schedule.nextDueDate = manualNext
+      const dueAmount = round2(Math.min(
+        schedule.remainingAmount ?? Number.POSITIVE_INFINITY,
+        instalment !== undefined && instalment > 0 ? instalment : (schedule.remainingAmount ?? 0),
+      ))
+      const overdueDays = Math.max(0, dayDiff(manualNext, today))
+      schedule.overdueDays = overdueDays
+      schedule.overdueCount = overdueDays > 0 ? 1 : 0
+      schedule.overdueAmount = overdueDays > 0 ? dueAmount : 0
+      if (overdueDays > 0) {
+        schedule.overdueSince = manualNext
       }
+      schedule.amountDueWithin30Days = dayDiff(today, manualNext) <= 30 ? dueAmount : 0
     }
-    schedule.paymentsMade = made
-    schedule.paymentsLeft = duration - made
-    schedule.lastDueDate = addMonths(firstDue, duration - 1)
-    schedule.finished = made >= duration
-    if (!schedule.finished) {
-      schedule.nextDueDate = addMonths(firstDue, made)
+    return schedule
+  }
+  const total = round2(instalment * duration)
+  schedule.totalInstalments = total
+  schedule.lastDueDate = addMonths(firstDue, duration - 1)
+  let duePastCount = 0
+  let dueToDateCount = 0
+  let dueWithin30Count = 0
+  const horizon30 = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30)
+  for (let i = 0; i < duration; i += 1) {
+    const due = addMonths(firstDue, i)
+    if (due < today) {
+      duePastCount += 1
     }
-    schedule.remainingAmount = round2(instalment * schedule.paymentsLeft)
-  } else {
-    if (financing.nextDueDate) {
-      schedule.nextDueDate = new Date(financing.nextDueDate)
+    if (due <= today) {
+      dueToDateCount += 1
     }
-    if (financing.remainingAmount !== undefined) {
-      schedule.remainingAmount = financing.remainingAmount
+    if (due <= horizon30) {
+      dueWithin30Count += 1
+    } else {
+      break
     }
   }
+  const recorded = finite(recordedPaidAmount)
+  const assumedPaid = instalment * duePastCount
+  const paidRaw = financing.autoDebit || recorded === undefined
+    ? assumedPaid
+    : Math.max(0, recorded)
+  const paid = round2(Math.min(total, paidRaw))
+  schedule.paidAmount = paid
+  schedule.paymentsDue = dueToDateCount
+  // Full instalments covered; a partial payment leaves its instalment
+  // as the oldest unpaid one (nextDueDate / overdueSince).
+  schedule.paymentsMade = Math.min(duration, Math.floor((paid + 0.005) / instalment))
+  schedule.paymentsLeft = duration - schedule.paymentsMade
+  schedule.remainingAmount = round2(Math.max(0, total - paid))
+  schedule.finished = schedule.remainingAmount <= 0
+  if (!schedule.finished) {
+    schedule.nextDueDate = addMonths(firstDue, schedule.paymentsMade)
+  }
+  schedule.overdueAmount = round2(Math.max(0, Math.min(total, instalment * duePastCount) - paid))
+  schedule.overdueCount = schedule.overdueAmount > 0
+    ? Math.max(0, duePastCount - schedule.paymentsMade)
+    : 0
+  if (schedule.overdueAmount > 0 && schedule.nextDueDate) {
+    schedule.overdueSince = schedule.nextDueDate
+    schedule.overdueDays = Math.max(0, dayDiff(schedule.nextDueDate, today))
+  } else {
+    schedule.overdueDays = 0
+  }
+  schedule.amountDueWithin30Days = round2(Math.max(
+    0,
+    Math.min(total, instalment * dueWithin30Count) - paid,
+  ))
   return schedule
 }

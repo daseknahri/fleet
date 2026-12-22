@@ -684,26 +684,36 @@ const Dashboard = () => {
     [carsBlock.data, onRentCarIds],
   )
 
-  // Credit due (GA-PAR-08 financing): omitted entirely when no car in the
-  // payload carries a financing block.
+  // Credit due (GA-PAR-08 financing, arrears 22 Dec 2026): omitted
+  // entirely when no car carries a loan (cash cars never queue).
+  // The schedule runs against recorded Loan payment expenses
+  // (financingPaidAmount from getCars; missing = 0 recorded), so a
+  // missed instalment stays in the queue as arrears - amount and
+  // days late - instead of rolling forward as if paid. Auto-debit
+  // cars are assumed paid on their date. Total = arrears + what
+  // falls due in the next 30 days, not one instalment per car.
   const creditData = useMemo(() => {
-    const financed = carsBlock.data.filter((car) => !!car.financing)
+    const financed = carsBlock.data.filter(
+      (car) => !!car.financing && car.financing.type !== bookcarsTypes.CarFinancingType.Cash,
+    )
     const horizon = endOfDay(addDays(new Date(), 30)).getTime()
-    // Derived schedule: next due rolls forward monthly from the first
-    // due date, so the reminder never goes stale (21 Dec 2026).
-    const withSchedule = financed.map((car) => ({ car, schedule: bookcarsHelper.financingSchedule(car.financing) }))
+    const withSchedule = financed.map((car) => ({
+      car,
+      schedule: bookcarsHelper.financingSchedule(car.financing, new Date(), car.financingPaidAmount ?? 0),
+    }))
     const due = withSchedule
       .filter(({ schedule }) => schedule.nextDueDate && schedule.nextDueDate.getTime() <= horizon)
       .sort((a, b) => a.schedule.nextDueDate!.getTime() - b.schedule.nextDueDate!.getTime())
       .map(({ car, schedule }) => ({
         ...car,
+        schedule,
         financing: {
           ...car.financing,
           nextDueDate: schedule.nextDueDate,
           remainingAmount: schedule.remainingAmount ?? car.financing?.remainingAmount,
         },
       }))
-    const total = round2(due.reduce((sum, car) => sum + Number(car.financing?.instalmentAmount || 0), 0))
+    const total = round2(due.reduce((sum, car) => sum + (car.schedule.amountDueWithin30Days || 0), 0))
     return { exists: financed.length > 0, due, total }
   }, [carsBlock.data])
 
@@ -1129,8 +1139,7 @@ const Dashboard = () => {
             <>
               <div className="agency-dashboard__booking-list">
                 {creditData.due.map((car) => {
-                  const dueMs = new Date(car.financing!.nextDueDate!).getTime()
-                  const overdue = dueMs < startOfDay(new Date()).getTime()
+                  const overdue = (car.schedule.overdueAmount || 0) > 0
                   return (
                     <div className="agency-dashboard__attention-row" key={car._id}>
                       <span className="agency-dashboard__booking-info">
@@ -1149,7 +1158,13 @@ const Dashboard = () => {
                         <span>{strings.REMAINING_AMOUNT}</span>
                         <strong>{car.financing?.remainingAmount !== undefined ? formatAmount(Number(car.financing.remainingAmount)) : '—'}</strong>
                       </span>
-                      {overdue && <Chip size="small" color="error" label={strings.OVERDUE_CONTRACTS} />}
+                      {overdue && (
+                        <Chip
+                          size="small"
+                          color="error"
+                          label={`${strings.CREDIT_OVERDUE}: ${formatAmount(car.schedule.overdueAmount || 0)} · ${car.schedule.overdueDays || 0} ${strings.CREDIT_OVERDUE_DAYS}`}
+                        />
+                      )}
                     </div>
                   )
                 })}
