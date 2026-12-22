@@ -1,10 +1,13 @@
-import React, { ReactNode, useEffect, useRef } from 'react'
+import React, { ReactNode, useEffect, useRef, useState } from 'react'
 
 import '@/assets/css/accordion.css'
 
 interface AccordionProps {
   title?: string
   className?: string
+  // Legacy name, kept for every existing caller: `collapse` means the
+  // panel starts EXPANDED (panel-collapse = no max-height cap).
+  // Falsy/absent = starts collapsed. Filter collapse 22 Dec 2026.
   collapse?: boolean
   offsetHeight?: number
   children: ReactNode
@@ -18,10 +21,11 @@ const Accordion = ({
   children
 }: AccordionProps) => {
   const accordionRef = useRef<HTMLSpanElement>(null)
+  const [expanded, setExpanded] = useState(!!collapse)
 
-  const handleAccordionClick = (e: React.MouseEvent<HTMLElement>) => {
-    e.currentTarget.classList.toggle('accordion-active')
-    const panel = e.currentTarget.nextElementSibling as HTMLDivElement
+  const toggle = (header: HTMLElement) => {
+    header.classList.toggle('accordion-active')
+    const panel = header.nextElementSibling as HTMLDivElement
     const _collapse = panel.classList.contains('panel-collapse')
 
     if (panel.style.maxHeight || _collapse) {
@@ -31,8 +35,21 @@ const Accordion = ({
       }
 
       panel.style.maxHeight = ''
+      setExpanded(false)
     } else {
       panel.style.maxHeight = `${panel.scrollHeight + offsetHeight}px`
+      setExpanded(true)
+    }
+  }
+
+  const handleAccordionClick = (e: React.MouseEvent<HTMLElement>) => {
+    toggle(e.currentTarget)
+  }
+
+  const handleAccordionKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      toggle(e.currentTarget)
     }
   }
 
@@ -42,12 +59,11 @@ const Accordion = ({
     }
   }, [collapse])
 
-  useEffect(() => {
-    if (collapse && accordionRef.current) {
-      const panel = accordionRef.current.nextElementSibling as HTMLDivElement
-      panel.style.maxHeight = `${panel.scrollHeight + offsetHeight}px`
-    }
-  }, [offsetHeight]) // eslint-disable-line react-hooks/exhaustive-deps
+  // No mount effect pinning panel max-height to scrollHeight: an
+  // expanded panel (panel-collapse) already takes its natural
+  // height, and pinning it measured 0 while the panel was inside a
+  // hidden filter container — the fields then stayed invisible
+  // after the container was opened (22 Dec 2026).
 
   return (
     <div className={`${className ? `${className} ` : ''}accordion-container`}>
@@ -55,8 +71,10 @@ const Accordion = ({
         ref={accordionRef}
         className="accordion"
         onClick={handleAccordionClick}
+        onKeyDown={handleAccordionKeyDown}
         role="button"
         tabIndex={0}
+        aria-expanded={expanded}
       >
         {title}
       </span>
