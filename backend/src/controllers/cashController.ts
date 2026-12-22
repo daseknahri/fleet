@@ -13,6 +13,7 @@ import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminResour
 import { normalizeLedgerAmount } from '../utils/ledger'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { approvalRequiredFor, findLatestApproval, produceApprovalRequest } from '../utils/approvalProducer'
+import { selfDecisionAllowed } from '../utils/approvalPolicy'
 import { postedStatusOr } from '../utils/postedStatus'
 import { parseDateRange } from '../utils/casablancaDate'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
@@ -664,7 +665,11 @@ export const confirmMovement = async (req: Request, res: Response) => {
       const gateOk = !!gate
         && gate.status === bookcarsTypes.ApprovalDecision.Approved
         && (gate.amount || 0) >= Math.abs(newDiscrepancy)
-        && gate.decidedBy?.toString() !== user._id.toString()
+        // 2026-12-22 owner ruling: the owner confirmer may rely on
+        // their own approved gate (solo agency, no second person);
+        // staff still need a different decider.
+        && (gate.decidedBy?.toString() !== user._id.toString()
+          || selfDecisionAllowed(req.agency?.role, 'approved', user.type))
       if (!gateOk) {
         throw new Error(`Post-close confirmation would move the discrepancy to ${newDiscrepancy.toFixed(2)} ${currency}, above the approved ${(oldDiscrepancy ?? 0).toFixed(2)} ${currency} — an Owner/Manager other than the confirmer must approve it in /approbations first`)
       }
@@ -942,7 +947,11 @@ export const close = async (req: Request, res: Response) => {
           })
           throw new Error(`Closing discrepancy approval is insufficient: approved for ${discrepancyGate.amount || 0} ${session.currency} but the discrepancy is ${absDiscrepancy} ${session.currency} — a top-up approval request has been opened.`)
         }
-        if (discrepancyGate.decidedBy?.toString() === user._id.toString()) {
+        if (discrepancyGate.decidedBy?.toString() === user._id.toString()
+          && !selfDecisionAllowed(req.agency?.role, 'approved', user.type)) {
+          // 2026-12-22 owner ruling: an owner closer may self-approve
+          // (audited in the queue); a staff closer still needs the
+          // owner/manager as second person.
           throw new Error(`Closing discrepancy of ${discrepancy.toFixed(2)} ${session.currency} cannot be approved by the closer — an Owner/Manager other than the closer must decide it`)
         }
       }

@@ -479,8 +479,18 @@ export const create = async (req: Request, res: Response) => {
         // creates the booking at full price and discounts via update
         // (where the approval queue anchors on the booking), or an
         // approved discount for this car covers it.
-        if (!(await canDecideRefunds(req, { _id: String(sessionUser._id), type: sessionUser.type }, supplierId))) {
-          res.status(409).send(`DISCOUNT_APPROVAL_REQUIRED: A discount of ${discountAmount} MAD needs Owner/Manager approval first.`)
+        // 2026-12-22 owner ruling: only the owner principal may
+        // self-approve a >= threshold discount at create (no booking
+        // exists yet to anchor a queue request; the discount amount +
+        // reason are stored on the booking as the audit record). A
+        // Manager discount this size must go through the approval
+        // queue: create at full price, then discount via update
+        // where the owner decides - the manager's second person.
+        const ownerSelfDiscount = req.agency?.role === bookcarsTypes.AgencyRole.Owner
+          && sessionUser.type !== bookcarsTypes.UserType.Admin
+          && req.agency?.supplierId === supplierId
+        if (!ownerSelfDiscount) {
+          res.status(409).send(`DISCOUNT_APPROVAL_REQUIRED: A discount of ${discountAmount} MAD needs owner approval first. Create the booking at full price, then apply the discount via update so the owner can approve it.`)
           return
         }
       }

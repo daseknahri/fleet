@@ -12,7 +12,9 @@ import { createInAppNotification, resolveReminderRecipients } from './reminderNo
  * The policy itself lives in ./approvalPolicy (owner-approved
  * defaults 2026-11-17 + Decision Pack GA-P10-DECISIONS-01 section 1):
  * triggers refund / discount / price override / manual charge above
- * 10,000 MAD, approver Owner + Manager, no self-approval, blocking.
+ * 10,000 MAD, approver Owner + Manager, blocking. Self-approval:
+ * owner yes (audited, solo agency has no second person), manager
+ * and platform admin no - see approvalPolicy 1.4 (2026-12-22).
  * This module is the producer that opens queue requests for the
  * invoice-issued and contract-charge-created triggers; the rental
  * payment (refund) and booking (price override) triggers wire in

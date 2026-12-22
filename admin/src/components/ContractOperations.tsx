@@ -12,6 +12,8 @@ import { strings as paymentStrings } from '@/lang/payments'
 import * as helper from '@/utils/helper'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 import SignaturePad from '@/components/SignaturePad'
+import { useUserContext, UserContextType } from '@/context/UserContext'
+import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate, MAX_MONEY_AMOUNT } from '@/utils/format'
 
 interface Props {
@@ -118,6 +120,21 @@ const localizedContractError = (err: unknown): string => {
 }
 
 const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, amendmentHistory, earlyReturn, whatsApp, onCompleted, onLifecycleChange }: Props) => {
+  const { user } = useUserContext() as UserContextType
+  const agencyPermissions = useAgencyPermissions()
+  // 2026-12-22 owner ruling: owner principal may approve own charge
+  // (audited); staff creator needs owner/manager second person;
+  // platform admin is vendor, never principal.
+  const isOwnerPrincipal = agencyPermissions?.role === bookcarsTypes.AgencyRole.Owner
+    && user?.type !== bookcarsTypes.UserType.Admin
+  const chargeCreatorId = (charge: bookcarsTypes.ContractCharge) => (
+    typeof charge.requestedBy === 'string' ? charge.requestedBy : charge.requestedBy?._id
+  )
+  const isOwnCharge = (charge: bookcarsTypes.ContractCharge) => !!user?._id && chargeCreatorId(charge) === user._id
+  const canDecideCharges = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.DecideInvoices)
+  const chargePersonName = (person: bookcarsTypes.ContractCharge['requestedBy']) => (
+    typeof person === 'object' && person?.fullName ? person.fullName : undefined
+  )
   const [inspections, setInspections] = useState<bookcarsTypes.ContractInspection[]>([])
   const [charges, setCharges] = useState<bookcarsTypes.ContractCharge[]>([])
   const [loading, setLoading] = useState(true)
@@ -543,13 +560,13 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   }, type === 'handover' ? strings.SUCCESS_HANDOVER : strings.SUCCESS_RETURN)
   const askDecide = (charge: bookcarsTypes.ContractCharge, decision: bookcarsTypes.ApprovalDecision) => ask({
     title: decision === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVE : strings.REJECT,
-    body: strings.CONFIRM_CHARGE_BODY
+    body: `${isOwnCharge(charge) && decision === bookcarsTypes.ApprovalDecision.Approved ? `${strings.SELF_OWNER_CHARGE} ` : ''}${strings.CONFIRM_CHARGE_BODY}`
       .replace('{decision}', decision === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVE : strings.REJECT)
       .replace('{amount}', String(charge.amount)).replace('{currency}', charge.currency)
       .replace('{reason}', charge.reason || '—'),
     confirmLabel: decision === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVE : strings.REJECT,
     danger: decision === bookcarsTypes.ApprovalDecision.Rejected,
-    requireReason: decision === bookcarsTypes.ApprovalDecision.Rejected,
+    requireReason: decision === bookcarsTypes.ApprovalDecision.Rejected || isOwnCharge(charge),
     onConfirm: async (reason) => { await decide(charge, decision, reason) },
   }, strings.SUCCESS_CHARGE)
   const askConfirmSettlement = () => {
@@ -747,11 +764,26 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
             {!charges.length && <Typography color="text.secondary">{strings.EMPTY}</Typography>}
             {charges.map((x) => (
               <div key={x._id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <Typography variant="body2">{`${chargeTypeLabel(x.type)} | ${x.amount} ${x.currency} | ${x.reason} | ${chargeStatusLabel(x.status)}`}</Typography>
-                {x.status === bookcarsTypes.ApprovalDecision.Pending && (
+                <Typography variant="body2">
+                  {`${chargeTypeLabel(x.type)} | ${x.amount} ${x.currency} | ${x.reason} | ${chargeStatusLabel(x.status)}`}
+                  {chargePersonName(x.requestedBy) ? ` | ${chargePersonName(x.requestedBy)}` : ''}
+                  {x.requestedBy && x.decidedBy && chargeCreatorId(x) === (typeof x.decidedBy === 'string' ? x.decidedBy : x.decidedBy._id)
+                    ? ` | ${strings.SELF_APPROVED_LABEL}` : ''}
+                </Typography>
+                {x.status === bookcarsTypes.ApprovalDecision.Pending && !canDecideCharges && (
+                  <Typography variant="body2" color="text.secondary">{strings.WAITING_OWNER_MANAGER}</Typography>
+                )}
+                {x.status === bookcarsTypes.ApprovalDecision.Pending && canDecideCharges && (
                   <>
-                    <Button size="small" disabled={busy} onClick={() => askDecide(x, bookcarsTypes.ApprovalDecision.Approved)}>{strings.APPROVE}</Button>
+                    {(!isOwnCharge(x) || isOwnerPrincipal) && (
+                      <Button size="small" disabled={busy} onClick={() => askDecide(x, bookcarsTypes.ApprovalDecision.Approved)}>
+                        {isOwnCharge(x) ? strings.APPROVE_OWN : strings.APPROVE}
+                      </Button>
+                    )}
                     <Button size="small" disabled={busy} onClick={() => askDecide(x, bookcarsTypes.ApprovalDecision.Rejected)}>{strings.REJECT}</Button>
+                    {isOwnCharge(x) && !isOwnerPrincipal && (
+                      <Typography variant="body2" color="text.secondary">{strings.SELF_STAFF_CHARGE}</Typography>
+                    )}
                   </>
                 )}
               </div>

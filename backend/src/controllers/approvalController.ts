@@ -12,7 +12,7 @@ import Booking from '../models/Booking'
 import Invoice from '../models/Invoice'
 import RentalPayment from '../models/RentalPayment'
 import CashSession from '../models/CashSession'
-import { APPROVAL_SUBJECT_TYPES, isSelfApproval } from '../utils/approvalPolicy'
+import { APPROVAL_SUBJECT_TYPES, isSelfApproval, selfDecisionAllowed, stampSelfApprovalNote } from '../utils/approvalPolicy'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { refreshBookingPaymentStatus } from '../utils/ledger'
 import { notifyApprovalCreated } from '../utils/approvalProducer'
@@ -268,10 +268,14 @@ export const decide = async (req: Request, res: Response) => {
     if (!existing) {
  res.sendStatus(404); return 
 }
-    // Approvals policy, decision 1.4: a single decider, and the
-    // requester can never decide their own request.
-    if (isSelfApproval(existing.requestedBy, user._id)) {
- res.status(403).send('The requester cannot decide their own approval request'); return 
+    // Approvals policy, decision 1.4 rethought 2026-12-22 (owner
+    // ruling): the Owner may approve their own request, stamped as
+    // owner self-approval - a solo agency has no second person. The
+    // platform admin (vendor) and a Manager approving their own
+    // request stay refused. Self-reject allowed for any decider.
+    const selfDecision = isSelfApproval(existing.requestedBy, user._id)
+    if (selfDecision && !selfDecisionAllowed(req.agency?.role, decision, user.type)) {
+ res.status(403).send('You cannot approve your own approval request - the owner must decide'); return
 }
     // GA-PAR-22 (§2.5): a charge/invoice on a trashed booking cannot be
     // decided — restore the booking first. The wall sits before the
@@ -304,8 +308,12 @@ export const decide = async (req: Request, res: Response) => {
       decidedAt,
     }
     const trimmedReason = String(reason || '').trim()
-    if (trimmedReason) {
-      decisionUpdate.decisionReason = trimmedReason
+    if (selfDecision && decision === 'approved' && trimmedReason.length < 3) {
+res.status(400).send('SELF_APPROVAL_REASON: Approving your own request as owner requires a reason (3 to 1000 characters), recorded in history.'); return
+}
+    const decisionReason = stampSelfApprovalNote(trimmedReason, selfDecision && decision === 'approved')
+    if (decisionReason) {
+      decisionUpdate.decisionReason = decisionReason
     }
     const approval = await Approval.findOneAndUpdate(
       { _id: req.params.id, ...scope(req), status: bookcarsTypes.ApprovalDecision.Pending },

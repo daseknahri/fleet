@@ -69,6 +69,12 @@ const Approbations = () => {
   // requesters, whose click then 403d at the backend. Buttons appear
   // only once loaded AND the decider permission is present.
   const canDecide = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.DecideInvoices)
+  // 2026-12-22 owner ruling: the owner principal may approve their
+  // own request (audited as owner self-approval) - a solo agency has
+  // no second person. Staff (manager) still need the owner; the
+  // platform admin is the vendor, never the principal.
+  const isOwnerPrincipal = agencyPermissions?.role === bookcarsTypes.AgencyRole.Owner
+    && user?.type !== bookcarsTypes.UserType.Admin
   const [approvals, setApprovals] = useState<ApprovalService.Approval[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -191,14 +197,15 @@ const Approbations = () => {
 
   const decide = (approval: ApprovalService.Approval, decision: bookcarsTypes.ApprovalDecision.Approved | bookcarsTypes.ApprovalDecision.Rejected) => {
     const isApprove = decision === bookcarsTypes.ApprovalDecision.Approved
+    const isOwn = !!approval.requestedBy && !!user?._id && approval.requestedBy === user._id
     setConfirmSuccess(isApprove ? strings.APPROVED_OK : strings.REJECTED_OK)
     setConfirmRequest({
       title: isApprove ? strings.APPROVE : strings.REJECT,
-      body: (isApprove ? strings.CONFIRM_APPROVE_BODY : strings.CONFIRM_REJECT_BODY)
+      body: `${isOwn && isApprove ? `${strings.OWNER_SELF_APPROVE} ` : ''}${(isApprove ? strings.CONFIRM_APPROVE_BODY : strings.CONFIRM_REJECT_BODY)}`
         .replace('{subject}', subjectHeading(approval)).replace('{amount}', formatAmount(approval)),
       confirmLabel: isApprove ? strings.APPROVE : strings.REJECT,
       danger: !isApprove,
-      requireReason: !isApprove,
+      requireReason: !isApprove || isOwn,
       onConfirm: async (reason) => {
         setBusy(true)
         setActionError('')
@@ -298,14 +305,23 @@ const Approbations = () => {
                   {approval.status !== bookcarsTypes.ApprovalDecision.Pending && (
                     <Typography variant="body2">
                       {`${strings.DECIDED_BY}: ${personName(approval.decidedBy)} · ${strings.DECIDED_AT}: ${formatDateTime(approval.decidedAt)}`}
+                      {approval.requestedBy && approval.decidedBy && approval.requestedBy === approval.decidedBy && (
+                        <Chip size="small" sx={{ ml: 1 }} label={strings.SELF_APPROVED_LABEL} />
+                      )}
                     </Typography>
+                  )}
+                  {approval.status === bookcarsTypes.ApprovalDecision.Pending && !canDecide && (
+                    <Alert severity="info" sx={{ mt: 1 }}>
+                      {approval.requestedBy && user?._id && approval.requestedBy === user._id
+                        ? strings.WAITING_OWNER_MANAGER_OWN : strings.WAITING_OWNER_MANAGER}
+                    </Alert>
                   )}
                   {approval.reason && <Typography variant="body2">{`${strings.REASON}: ${scrubIds(approval.reason)}`}</Typography>}
                   {approval.decisionReason && <Typography variant="body2">{`${strings.DECISION_REASON}: ${scrubIds(approval.decisionReason)}`}</Typography>}
                   {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && approval.requestedBy && user?._id && approval.requestedBy === user._id && (
-                    <Alert severity="info" sx={{ mt: 1 }}>{strings.SELF_APPROVE}</Alert>
+                    <Alert severity="info" sx={{ mt: 1 }}>{isOwnerPrincipal ? strings.OWNER_SELF_APPROVE : strings.SELF_APPROVE}</Alert>
                   )}
-                  {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && !(approval.requestedBy && user?._id && approval.requestedBy === user._id) && (
+                  {approval.status === bookcarsTypes.ApprovalDecision.Pending && canDecide && (
                     <Box sx={{ display: 'flex', gap: 1, mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
                       <TextField
                         size="small"
@@ -314,7 +330,11 @@ const Approbations = () => {
                         onChange={(e) => setDecisionReasons((current) => ({ ...current, [approval._id]: e.target.value }))}
                         sx={{ minWidth: 240, flex: '1 1 240px' }}
                       />
-                      <Button variant="contained" color="success" disabled={busy} onClick={() => decide(approval, bookcarsTypes.ApprovalDecision.Approved)}>{strings.APPROVE}</Button>
+                      {(!(approval.requestedBy && user?._id && approval.requestedBy === user._id) || isOwnerPrincipal) && (
+                        <Button variant="contained" color="success" disabled={busy} onClick={() => decide(approval, bookcarsTypes.ApprovalDecision.Approved)}>
+                          {approval.requestedBy && user?._id && approval.requestedBy === user._id ? strings.APPROVE_OWN : strings.APPROVE}
+                        </Button>
+                      )}
                       <Button variant="outlined" color="error" disabled={busy} onClick={() => decide(approval, bookcarsTypes.ApprovalDecision.Rejected)}>{strings.REJECT}</Button>
                     </Box>
                   )}

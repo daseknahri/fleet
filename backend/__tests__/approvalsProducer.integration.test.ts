@@ -461,7 +461,7 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
       expect(decided.body.status).toBe(bookcarsTypes.ApprovalDecision.Approved)
     })
 
-    it('a manual refund at/above 10,000 MAD stays pending until a non-requester approves it', async () => {
+    it('a manual refund at/above 10,000 MAD stays pending until approved; the owner may self-approve (2026-12-22 ruling)', async () => {
       const booking = await makeBooking(20000, 'refund')
       const rent = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
         .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 20000, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `ga-q10-refund-rent-${suffix}` })
@@ -484,14 +484,15 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
       const blocked = await request(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
       expect(blocked.status).toBe(409)
 
-      const selfDecide = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
-        .send({ decision: 'approved', reason: 'self attempt' })
-      expect(selfDecide.status).toBe(403)
-
-      const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
-        .send({ decision: 'approved', reason: 'policy refund approve' })
+      // 2026-12-22 owner ruling: tokenA is the agency owner (the
+      // principal) - self-approval is allowed and stamped, a solo
+      // agency has no second person. Manager self-approval stays
+      // refused (charge test above).
+      const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
+        .send({ decision: 'approved', reason: 'owner self approve' })
       expect(decided.status).toBe(200)
       expect(decided.body.status).toBe(bookcarsTypes.ApprovalDecision.Approved)
+      expect(decided.body.decisionReason).toContain('[Owner self-approval]')
 
       const confirmed = await request(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
       expect(confirmed.status).toBe(200)

@@ -16,13 +16,23 @@
  *    Amounts are compared in MAD: the gate converts the record's own
  *    currency at its stored rate (see toMad below); a non-MAD amount
  *    with no usable rate fails closed (requires approval).
- * 3. Approver - the agency manager / owner, never the requester. That
- *    is the DecideInvoices permission: Owner holds every permission
- *    and Manager holds DecideInvoices; Accountant and CounterAgent do
- *    not. The routes enforce it; the decide endpoints also refuse the
- *    requester (4).
- * 4. Self-approval - never allowed, on any decide path (the approvals
- *    queue decide endpoint and the contract-charge decide endpoint).
+ * 3. Approver - the agency manager / owner. That is the
+ *    DecideInvoices permission: Owner holds every permission and
+ *    Manager holds DecideInvoices; Accountant and CounterAgent do
+ *    not. The routes enforce it.
+ * 4. Self-approval - rethought 2026-12-22 (owner ruling: "owner can
+ *    approve his charges, who is the second person, it does not
+ *    exist in most cases"). Four-eyes controls EMPLOYEES, not the
+ *    principal: a Manager can never approve their own charge /
+ *    refund / discount (the owner is their second person), but the
+ *    Owner - and the platform admin acting as owner - MAY approve
+ *    their own, explicitly, and the decision is stamped as owner
+ *    self-approval in the decision note (requestedBy == decidedBy
+ *    stays visible in history). In a solo agency there is no second
+ *    person; blocking the owner deadlocked charge approval, deposit
+ *    settlement and contract completion. Rejecting your own pending
+ *    item is allowed for any decider - withdrawing your own mistake
+ *    never needs a second person.
  * 5. Effect - BLOCKING. The item waits in the queue until approved:
  *    an invoice cannot take payments while its request is pending or
  *    rejected, a manual refund stays a pending ledger entry until its
@@ -79,3 +89,26 @@ export const approvalRequiredFor = (amount: number, currency?: string, fxRate?: 
 export const isSelfApproval = (requestedBy: unknown, deciderId: unknown) => (
   !!requestedBy && !!deciderId && String(requestedBy) === String(deciderId)
 )
+
+/**
+ * 2026-12-22 owner ruling - may this decider decide their OWN item?
+ * The agency Owner (role 'owner', never the platform admin - the
+ * vendor is not the principal) is the principal and may
+ * self-approve, audited. Any decider may self-REJECT (withdraw
+ * their own pending item). A Manager approving their own item stays
+ * refused: the owner is the manager's second person.
+ */
+export const selfDecisionAllowed = (role: unknown, decision: unknown, userType?: unknown) => (
+  decision === 'rejected' || (role === 'owner' && userType !== 'admin')
+)
+
+/** Audit stamp prefixed to the decision note on owner self-approval. */
+export const OWNER_SELF_APPROVAL_STAMP = '[Owner self-approval]'
+
+export const stampSelfApprovalNote = (note: string | undefined, selfApproved: boolean) => {
+  if (!selfApproved) {
+    return note || undefined
+  }
+  const trimmed = (note || '').trim()
+  return trimmed ? `${OWNER_SELF_APPROVAL_STAMP} ${trimmed}` : OWNER_SELF_APPROVAL_STAMP
+}

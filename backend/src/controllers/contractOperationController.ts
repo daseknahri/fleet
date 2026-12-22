@@ -33,7 +33,7 @@ import { BookingConflictError, checkBookingAvailability } from '../utils/booking
 import { contentMatchesExtension } from '../utils/fileContent'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import { emailCustomer } from '../utils/autoReminders'
-import { isSelfApproval } from '../utils/approvalPolicy'
+import { isSelfApproval, selfDecisionAllowed, stampSelfApprovalNote } from '../utils/approvalPolicy'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { trashedMessage } from '../utils/trash'
 import { contractSnapshotQrPayload, generateContractQrPng, renderContractSnapshotPdf } from '../utils/contractSnapshotPdf'
@@ -867,7 +867,8 @@ export const createCharge = async (req: Request, res: Response) => {
 }
     // R10-C09 — a Completed contract CAN take a charge now: a cost
     // found after completion (e.g. damage) is charged on the
-    // booking with a second-person decision (decideCharge) and a
+    // booking with an owner/manager decision (decideCharge; the
+    // owner may self-approve, staff need a second person) and a
     // reopened receivable (getContractReceivable counts it, the
     // weekly chase covers Completed-with-balance rows). The R7-32
     // refusal is replaced by that rule; the lifecycle stays
@@ -938,19 +939,28 @@ export const decideCharge = async (req: Request, res: Response) => {
     if (!charge) {
  res.sendStatus(404); return 
 }
-    // Approvals policy, decision 1.4 (owner-approved defaults
-    // 2026-11-17): the requester can never decide their own charge -
-    // the same rule as the approvals queue decide endpoint, which
-    // this path bypasses (it settles the charge record directly).
-    if (isSelfApproval(charge.requestedBy, actor)) {
-      res.status(403).send('The requester cannot decide their own contract charge'); return
+    // Approvals policy, decision 1.4 rethought 2026-12-22 (owner
+    // ruling): four-eyes controls employees, not the principal. The
+    // Owner (never the platform admin - vendor, not principal) may
+    // approve their own charge - in a solo agency there is no second
+    // person - and the decision is stamped as owner self-approval.
+    // A Manager approving their own charge stays refused (the owner
+    // is their second person). Self-reject is allowed for any
+    // decider: withdrawing your own mistake needs no second person.
+    const selfDecision = isSelfApproval(charge.requestedBy, actor)
+    if (selfDecision && !selfDecisionAllowed(req.agency?.role, decision, req.user?.type)) {
+      res.status(403).send('You cannot approve your own contract charge - the owner must decide'); return
     }
+    if (selfDecision && decision === bookcarsTypes.ApprovalDecision.Approved && note.length < 3) {
+      res.status(400).send('SELF_APPROVAL_REASON: Approving your own charge as owner requires a reason (3 to 1000 characters), recorded in history.'); return
+    }
+    const decisionNote = stampSelfApprovalNote(note, selfDecision && decision === bookcarsTypes.ApprovalDecision.Approved)
     // Wave D B21 — conditional decide: two deciders racing used to
     // flip Approved/Rejected last-writer-wins. Only the Pending ->
     // decided transition wins; the loser gets a 409.
     const decided = await ContractCharge.findOneAndUpdate(
       { _id: charge._id, booking: booking._id, supplier: booking.supplier, status: bookcarsTypes.ApprovalDecision.Pending },
-      { $set: { status: decision, decidedBy: actor, decidedAt: new Date(), decisionNote: note || undefined } },
+      { $set: { status: decision, decidedBy: actor, decidedAt: new Date(), decisionNote } },
       { new: true },
     )
     if (!decided) {
@@ -966,7 +976,7 @@ export const decideCharge = async (req: Request, res: Response) => {
         subject: charge._id.toString(),
         status: charge.status,
         decidedBy: actor,
-        reason: note || undefined,
+        reason: decisionNote,
       })
     } catch (mirrorErr) {
       logger.error('[contractOperations.decideCharge] approval mirror failed', mirrorErr)
