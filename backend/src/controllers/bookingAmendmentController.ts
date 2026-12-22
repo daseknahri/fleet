@@ -23,6 +23,7 @@ import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/i
 import { clientBookableRefusal, insuranceSnapshot, notifyClientBooking, populateBookingForDetail, resolveOverlapExceptionGate } from './bookingController'
 import { eligibilityWarnings, uncoveredEligibilityWarnings } from '../utils/contractLifecycle'
 import { trashedMessage } from '../utils/trash'
+import { storedDeliveryLeg } from '../utils/bookingDelivery'
 
 /**
  * GA-PAR-11 — contract amendment / extension workflow.
@@ -442,7 +443,14 @@ export const amend = async (req: Request, res: Response) => {
     // unchanged locations keep the charged fee; corrected locations
     // recompute it from the agency settings (same rule as checkout).
     const oldOneWayFee = Math.max(0, Number(booking.oneWayFee || 0))
-    const basisExOneWay = Math.max(0, basisTotal - oldOneWayFee)
+    // Delivery/collection fees (22 Dec 2026) are flat like the
+    // one-way fee: excluded from the daily basis (an extension must
+    // not re-charge the delivery per added day) and re-added as-is.
+    // The legs themselves are edited through booking update, never
+    // here, so the stored fees carry over unchanged.
+    const deliveryFee = storedDeliveryLeg(booking.delivery).fee
+    const collectionFee = storedDeliveryLeg(booking.returnCollection).fee
+    const basisExOneWay = Math.max(0, basisTotal - oldOneWayFee - deliveryFee - collectionFee)
     let newOneWayFee = oldOneWayFee
     if (locationsChanged) {
       if (newPickupLocationId === newDropOffLocationId) {
@@ -474,7 +482,7 @@ export const amend = async (req: Request, res: Response) => {
     let newTotal: number
     let newDepositAmount: number | undefined
     if (carChanged && targetCar) {
-      newTotal = Number((bookcarsHelper.calculateTotalPrice(targetCar as unknown as bookcarsTypes.Car, newFrom, newTo, priceChangeRate, newOptions) + newOneWayFee).toFixed(exponent))
+      newTotal = Number((bookcarsHelper.calculateTotalPrice(targetCar as unknown as bookcarsTypes.Car, newFrom, newTo, priceChangeRate, newOptions) + newOneWayFee + deliveryFee + collectionFee).toFixed(exponent))
       // NEW-P2-01 — clamp the deposit the amended snapshot carries into the [1,500–5,000] MAD cap (0 stays 0: deposit-free stays deposit-free), same as checkout.
       newDepositAmount = clampDeposit(Number((Number(targetCar.deposit || 0) * (1 + priceChangeRate / 100)).toFixed(2)))
     } else {
@@ -504,7 +512,7 @@ export const amend = async (req: Request, res: Response) => {
         }
         optionDeltaMinor = toMinorUnits(optionDeltaRaw, currency)
       }
-      newTotal = (baseMinor + optionDeltaMinor + toMinorUnits(newOneWayFee, currency)) / (10 ** exponent)
+      newTotal = (baseMinor + optionDeltaMinor + toMinorUnits(newOneWayFee + deliveryFee + collectionFee, currency)) / (10 ** exponent)
     }
     // R15-B11 — removing per-day options priced at current rates
     // from a low manual basis could price the rental negative;
@@ -684,6 +692,8 @@ export const amend = async (req: Request, res: Response) => {
         version: (typeof snapshot.version === 'number' ? snapshot.version : 1) + 1,
         rentalTotal: newTotal,
         oneWayFee: newOneWayFee,
+        deliveryFee,
+        collectionFee,
         // R6-35 — a kept deposit stays: the snapshot deposit is the
         // money actually held, not the new car's deposit.
         ...(keepOriginalDeposit ? {} : (newDepositAmount !== undefined ? { depositAmount: newDepositAmount } : {})),
@@ -697,6 +707,8 @@ export const amend = async (req: Request, res: Response) => {
         mode: bookcarsTypes.CheckoutPaymentMode.PayLater,
         rentalTotal: newTotal,
         oneWayFee: newOneWayFee,
+        deliveryFee,
+        collectionFee,
         // R6-35 — no snapshot to keep from: the posted total is the
         // deposit actually held.
         depositAmount: keepOriginalDeposit ? depositPaymentsBefore : (newDepositAmount !== undefined ? Math.max(newDepositAmount, depositPaymentsBefore) : carriedDepositAmount),

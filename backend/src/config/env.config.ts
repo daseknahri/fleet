@@ -1318,6 +1318,8 @@ export interface AgencyReturnSettings extends Document {
   lateFeePerHour?: number
   lateFeePerDay?: number
   oneWayFee?: number
+  deliveryFee?: number
+  collectionFee?: number
   noShowFeeAmount?: number
 }
 
@@ -1467,6 +1469,10 @@ export interface Booking extends Document {
   price: number
   /** R10-C11 — flat one-way fee collected at checkout (0 when same-location). */
   oneWayFee?: number
+  /** Delivery to the customer at pickup time (22 Dec 2026). */
+  delivery?: bookcarsTypes.BookingDelivery
+  /** Collection from the customer at return time (22 Dec 2026). */
+  returnCollection?: bookcarsTypes.BookingDelivery
   /** R8-07 — the fixed baseline price reductions are measured against
    * (coordinator decision D2): captured lazily on the first reduction
    * of a snapshot-less booking; unset bookings keep their current

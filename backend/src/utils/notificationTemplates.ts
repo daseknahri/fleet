@@ -24,15 +24,15 @@ type TemplateFn = (vars: TemplateVars) => RenderedTemplate
 
 const templates: Record<bookcarsTypes.NotificationTemplateKey, Record<TemplateLocale, TemplateFn>> = {
   'auto.pickup': {
-    en: (v) => ({ subject: `Pickup ${v.when}: ${v.car} — ${v.driver}`, body: `Pickup ${v.when} (${v.date}): ${v.car} for ${v.driver}.` }),
-    fr: (v) => ({ subject: `Prise en charge ${v.whenFr}: ${v.car} — ${v.driver}`, body: `Prise en charge ${v.whenFr} (${v.date}) : ${v.car} pour ${v.driver}.` }),
-    ar: (v) => ({ subject: `استلام ${v.whenAr}: ${v.car} — ${v.driver}`, body: `استلام ${v.whenAr} (${v.date}): ${v.car} للسائق ${v.driver}.` }),
-    es: (v) => ({ subject: `Recogida ${v.whenEs}: ${v.car} — ${v.driver}`, body: `Recogida ${v.whenEs} (${v.date}): ${v.car} para ${v.driver}.` }),
+    en: (v) => ({ subject: `Pickup ${v.when}: ${v.car} — ${v.driver}`, body: `Pickup ${v.when} (${v.date}): ${v.car} for ${v.driver}.${v.delivery ? ` DELIVER TO CUSTOMER: ${v.delivery}.` : ''}` }),
+    fr: (v) => ({ subject: `Prise en charge ${v.whenFr}: ${v.car} — ${v.driver}`, body: `Prise en charge ${v.whenFr} (${v.date}) : ${v.car} pour ${v.driver}.${v.delivery ? ` LIVRER AU CLIENT : ${v.delivery}.` : ''}` }),
+    ar: (v) => ({ subject: `استلام ${v.whenAr}: ${v.car} — ${v.driver}`, body: `استلام ${v.whenAr} (${v.date}): ${v.car} للسائق ${v.driver}.${v.delivery ? ` التوصيل إلى الزبون: ${v.delivery}.` : ''}` }),
+    es: (v) => ({ subject: `Recogida ${v.whenEs}: ${v.car} — ${v.driver}`, body: `Recogida ${v.whenEs} (${v.date}): ${v.car} para ${v.driver}.${v.delivery ? ` ENTREGAR AL CLIENTE: ${v.delivery}.` : ''}` }),
   },
   'auto.return': {
     // P0 2026-12-18 — return time, client phone and balance ride along.
-    en: (v) => ({ subject: `Return ${v.when} ${v.time}: ${v.car} — ${v.driver}`, body: `Return ${v.when} (${v.date} ${v.time}): ${v.car} from ${v.driver}${v.phone ? ` (${v.phone})` : ''}. Balance to collect: ${v.amount} ${v.currency} (outstanding + deposit due).` }),
-    fr: (v) => ({ subject: `Retour ${v.whenFr} ${v.time}: ${v.car} — ${v.driver}`, body: `Retour ${v.whenFr} (${v.date} ${v.time}) : ${v.car} de ${v.driver}${v.phone ? ` (${v.phone})` : ''}. Solde à encaisser : ${v.amount} ${v.currency} (impayé + caution due).` }),
+    en: (v) => ({ subject: `Return ${v.when} ${v.time}: ${v.car} — ${v.driver}`, body: `Return ${v.when} (${v.date} ${v.time}): ${v.car} from ${v.driver}${v.phone ? ` (${v.phone})` : ''}. Balance to collect: ${v.amount} ${v.currency} (outstanding + deposit due).${v.collection ? ` COLLECT FROM CUSTOMER: ${v.collection}.` : ''}` }),
+    fr: (v) => ({ subject: `Retour ${v.whenFr} ${v.time}: ${v.car} — ${v.driver}`, body: `Retour ${v.whenFr} (${v.date} ${v.time}) : ${v.car} de ${v.driver}${v.phone ? ` (${v.phone})` : ''}. Solde à encaisser : ${v.amount} ${v.currency} (impayé + caution due).${v.collection ? ` REPRENDRE CHEZ LE CLIENT : ${v.collection}.` : ''}` }),
     ar: (v) => ({ subject: `إرجاع ${v.whenAr} ${v.time}: ${v.car} — ${v.driver}`, body: `إرجاع ${v.whenAr} (${v.date} ${v.time}): ${v.car} من ${v.driver}${v.phone ? ` (${v.phone})` : ''}. المبلغ المستحق: ${v.amount} ${v.currency}.` }),
     es: (v) => ({ subject: `Devolución ${v.whenEs} ${v.time}: ${v.car} — ${v.driver}`, body: `Devolución ${v.whenEs} (${v.date} ${v.time}): ${v.car} de ${v.driver}${v.phone ? ` (${v.phone})` : ''}. Saldo a cobrar: ${v.amount} ${v.currency}.` }),
   },

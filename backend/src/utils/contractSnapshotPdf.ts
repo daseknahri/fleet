@@ -90,6 +90,10 @@ export interface ContractSnapshotPdfCharge {
 export interface ContractSnapshotPdfInput {
   reference: string
   rentalTotal?: number
+  /** Delivery to the customer (22 Dec 2026), when requested. */
+  delivery?: { address?: string, phone?: string, fee: number } | null
+  /** Collection from the customer (22 Dec 2026), when requested. */
+  collection?: { address?: string, phone?: string, fee: number } | null
   currency: string
   inspections: ContractSnapshotPdfInspection[]
   charges: ContractSnapshotPdfCharge[]
@@ -222,6 +226,12 @@ export const renderContractSnapshotPdf = async (input: ContractSnapshotPdfInput)
     `Contract: ${input.reference}`,
     `Generated: ${new Date(input.generatedAt).toISOString()}`,
     `Rental total: ${input.rentalTotal ?? '-'} ${input.currency}`,
+    ...(input.delivery
+      ? [`Delivery to customer: ${input.delivery.address || '-'}${input.delivery.phone ? ` (${input.delivery.phone})` : ''} - fee ${input.delivery.fee} ${input.currency} (included in rental total)`]
+      : []),
+    ...(input.collection
+      ? [`Collection from customer: ${input.collection.address || '-'}${input.collection.phone ? ` (${input.collection.phone})` : ''} - fee ${input.collection.fee} ${input.currency} (included in rental total)`]
+      : []),
     '',
     'Inspections:',
     ...input.inspections.map((x) => `${x.type} | ${new Date(x.occurredAt).toISOString()} | odometer ${x.odometer ?? '-'} | fuel ${x.fuelLevel ?? '-'} | ${x.condition || ''} | damage ${x.damageNote || '-'}`),

@@ -69,6 +69,8 @@ import { deleteOrphanGuest } from '../utils/orphanGuest'
 import { resolveLocationTranslation } from '../utils/locationHelper'
 import { isBookingOverdue } from '../utils/contractLifecycle'
 import { resolveBookingAgentSnapshot } from '../utils/agentCommission'
+import { deliveryLegsEqual, parseDeliveryLeg, storedDeliveryLeg } from '../utils/bookingDelivery'
+import type { ParsedDeliveryLeg } from '../utils/bookingDelivery'
 
 /**
  * GA-PAR-10 — overlap-exception gate for the admin create/update funnels.
@@ -428,9 +430,24 @@ export const create = async (req: Request, res: Response) => {
         additionalDriver: bookingInput.additionalDriver,
       },
     )
-    const createReturnSettings = await AgencyReturnSettings.findOne({ supplier: supplierId }).select('oneWayFee').lean()
+    const createReturnSettings = await AgencyReturnSettings.findOne({ supplier: supplierId }).select('oneWayFee deliveryFee collectionFee').lean()
     const createOneWayFee = pickupLocationId !== dropOffLocationId ? Number(createReturnSettings?.oneWayFee || 0) : 0
-    const serverPrice = Number((Number(serverBasePrice || 0) + createOneWayFee).toFixed(2))
+    // Delivery-to-customer / collection-from-customer (22 Dec 2026):
+    // staff tick the leg, type the address (home/hotel/airport) and
+    // may edit the fee; an untouched fee falls back to the agency
+    // default, else 0. Fees fold into the server price exactly like
+    // the one-way fee, so receivable/invoice/unpaid labels cover them.
+    const createDelivery = parseDeliveryLeg('delivery', bookingInput.delivery, createReturnSettings?.deliveryFee)
+    if (!createDelivery.ok) {
+      res.status(400).send(createDelivery.message)
+      return
+    }
+    const createCollection = parseDeliveryLeg('collection', bookingInput.returnCollection, createReturnSettings?.collectionFee)
+    if (!createCollection.ok) {
+      res.status(400).send(createCollection.message)
+      return
+    }
+    const serverPrice = Number((Number(serverBasePrice || 0) + createOneWayFee + createDelivery.leg.fee + createCollection.leg.fee).toFixed(2))
     // R29 — money ceiling on the server-computed total too: a car
     // price / priceChangeRate fat-finger must not mint an absurd
     // contract even though the caller never typed the total.
@@ -522,6 +539,8 @@ export const create = async (req: Request, res: Response) => {
       price: staffPrice,
       originalPrice: serverPrice,
       oneWayFee: createOneWayFee,
+      delivery: createDelivery.leg,
+      returnCollection: createCollection.leg,
       cancellation: !!bookingInput.cancellation,
       amendments: !!bookingInput.amendments,
       theftProtection: !!bookingInput.theftProtection,
@@ -554,6 +573,8 @@ export const create = async (req: Request, res: Response) => {
         mode: bookcarsTypes.CheckoutPaymentMode.PayLater,
         rentalTotal: staffPrice,
         oneWayFee: createOneWayFee,
+        deliveryFee: createDelivery.leg.fee,
+        collectionFee: createCollection.leg.fee,
         depositAmount: clampDeposit(Number((Number(vehicle.deposit || 0) * (1 + (supplierForPricing?.priceChangeRate || 0) / 100)).toFixed(2))),
         amountDueNow: 0,
         amountDueNowInPaymentCurrency: 0,
@@ -2575,6 +2596,10 @@ export const checkout = async (req: Request, res: Response) => {
     // payload unconditionally — the booking below is built field-by-field
     // and never copies it, so normal conflict rules apply and no
     // exception record can be persisted from checkout.
+    // Delivery/collection (22 Dec 2026) is staff-set only for now: the
+    // storefront location flow is agency locations, and online delivery
+    // needs the operator's zone/fee ruling first — a forged delivery
+    // payload here is ignored by the same allowlist construction.
     const booking = new Booking({
       supplier: supplier._id,
       car: carObj._id,
@@ -3188,6 +3213,72 @@ export const update = async (req: Request, res: Response) => {
         return
       }
 
+      // Delivery-to-customer / collection-from-customer (22 Dec 2026).
+      // This edit door is how staff add/change a leg after creation
+      // (the client calls: "bring it to the hotel instead"). Absent
+      // leg = untouched; a present leg is validated and its fee delta
+      // re-folds into price + snapshot below (version bump + history
+      // row + draft-invoice refresh, issued invoice refuses — the
+      // amendment money discipline). A cancel flip in the same submit
+      // wins and the leg change is ignored.
+      let deliveryUpdate: {
+        delivery: ParsedDeliveryLeg
+        collection: ParsedDeliveryLeg
+        delta: number
+        changed: boolean
+      } | undefined
+      const deliveryPayloadPresent = Object.prototype.hasOwnProperty.call(body.booking, 'delivery')
+        || Object.prototype.hasOwnProperty.call(body.booking, 'returnCollection')
+      if (deliveryPayloadPresent && status !== bookcarsTypes.BookingStatus.Cancelled) {
+        const storedDelivery = storedDeliveryLeg(booking.delivery)
+        const storedCollection = storedDeliveryLeg(booking.returnCollection)
+        const legSettings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('deliveryFee collectionFee').lean()
+        const parsedDelivery = Object.prototype.hasOwnProperty.call(body.booking, 'delivery')
+          ? parseDeliveryLeg('delivery', body.booking.delivery, storedDelivery.requested ? storedDelivery.fee : legSettings?.deliveryFee)
+          : { ok: true as const, leg: storedDelivery }
+        if (!parsedDelivery.ok) {
+          res.status(400).send(parsedDelivery.message)
+          return
+        }
+        const parsedCollection = Object.prototype.hasOwnProperty.call(body.booking, 'returnCollection')
+          ? parseDeliveryLeg('collection', body.booking.returnCollection, storedCollection.requested ? storedCollection.fee : legSettings?.collectionFee)
+          : { ok: true as const, leg: storedCollection }
+        if (!parsedCollection.ok) {
+          res.status(400).send(parsedCollection.message)
+          return
+        }
+        const deliveryChanged = !deliveryLegsEqual(storedDelivery, parsedDelivery.leg)
+        const collectionChanged = !deliveryLegsEqual(storedCollection, parsedCollection.leg)
+        if (deliveryChanged || collectionChanged) {
+          const legLifecycle = booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft
+          // The car is already with the client (Active): the delivery
+          // leg is history, but collection can still be arranged.
+          // Once it is back (ReturnReview) or the contract is done,
+          // both legs are history.
+          if (legLifecycle === bookcarsTypes.ContractLifecycle.Completed
+            || legLifecycle === bookcarsTypes.ContractLifecycle.Cancelled
+            || legLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview
+            || (deliveryChanged && legLifecycle === bookcarsTypes.ContractLifecycle.Active)) {
+            res.status(409).send('DELIVERY_LOCKED: Delivery/collection can no longer be changed on this contract (the car is already out or back).')
+            return
+          }
+        }
+        const delta = Number(((parsedDelivery.leg.fee + parsedCollection.leg.fee) - (storedDelivery.fee + storedCollection.fee)).toFixed(2))
+        if (delta !== 0) {
+          const activeInvoiceForDelivery = await findActiveInvoice(booking._id, booking.supplier)
+          if (activeInvoiceForDelivery && activeInvoiceForDelivery.status === bookcarsTypes.InvoiceStatus.Issued) {
+            res.status(409).send(`DELIVERY_ISSUED_INVOICE: Delivery/collection fee change refused because invoice ${activeInvoiceForDelivery.number} is already issued. Void the invoice first.`)
+            return
+          }
+        }
+        deliveryUpdate = {
+          delivery: parsedDelivery.leg,
+          collection: parsedCollection.leg,
+          delta,
+          changed: deliveryChanged || collectionChanged,
+        }
+      }
+
       // Wave 2.8 (C8) — a snapshot-less booking in Active / ReturnReview
       // / Completed must not have its rental terms rewritten here: the
       // dates, car and locations are history once the car is out (or
@@ -3250,6 +3341,12 @@ export const update = async (req: Request, res: Response) => {
         const updateSupplier = await User.findById(booking.supplier).select('priceChangeRate').lean()
         const updateReturnSettings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('oneWayFee').lean()
         const updateOneWayFee = submittedPickupLocationId !== submittedDropOffLocationId ? Number(updateReturnSettings?.oneWayFee || 0) : 0
+        // Delivery/collection fees are flat like the one-way fee: the
+        // expected total carries the NEW leg fees (the submitted price
+        // still carries the old ones; the delta is applied below).
+        const updateLegFees = deliveryUpdate
+          ? deliveryUpdate.delivery.fee + deliveryUpdate.collection.fee
+          : storedDeliveryLeg(booking.delivery).fee + storedDeliveryLeg(booking.returnCollection).fee
         const expectedPrice = updateVehicle ? Number((Number(bookcarsHelper.calculateTotalPrice(
           updateVehicle as unknown as bookcarsTypes.Car, fromDate, toDate,
           updateSupplier?.priceChangeRate || 0,
@@ -3258,7 +3355,7 @@ export const update = async (req: Request, res: Response) => {
             theftProtection: !!body.booking.theftProtection, collisionDamageWaiver: !!body.booking.collisionDamageWaiver,
             fullInsurance: !!body.booking.fullInsurance, additionalDriver: !!body.booking.additionalDriver,
           },
-        ) || 0) + updateOneWayFee).toFixed(2)) : priceBeforeUpdate
+        ) || 0) + updateOneWayFee + updateLegFees).toFixed(2)) : priceBeforeUpdate
         const stepReduction = Number((Math.min(priceBeforeUpdate, expectedPrice) === expectedPrice && expectedPrice < priceBeforeUpdate
           ? expectedPrice - newPrice
           : priceBeforeUpdate - newPrice).toFixed(2))
@@ -3511,6 +3608,59 @@ export const update = async (req: Request, res: Response) => {
       booking.fullInsurance = fullInsurance
       booking.additionalDriver = additionalDriver
       booking.price = booking.financialSnapshot?.rentalTotal ?? (price as number)
+      // Delivery/collection apply (22 Dec 2026): legs stored verbatim
+      // (validated above), the fee delta moves price + snapshot total
+      // together, originalPrice moves by the same delta so the
+      // cumulative-discount baseline is untouched, and a history row
+      // records the change. Address/phone-only edits (delta 0) still
+      // record history but do not bump the snapshot version.
+      if (deliveryUpdate?.changed) {
+        const legSummary = (leg: ParsedDeliveryLeg) => (leg.requested
+          ? `${leg.address || ''}${leg.phone ? ` (${leg.phone})` : ''} — fee ${leg.fee}`
+          : 'not requested')
+        const totalBeforeDelivery = Number(booking.price || 0)
+        const deliveryBeforeSummary = legSummary(storedDeliveryLeg(booking.delivery))
+        const collectionBeforeSummary = legSummary(storedDeliveryLeg(booking.returnCollection))
+        booking.delivery = deliveryUpdate.delivery
+        booking.returnCollection = deliveryUpdate.collection
+        if (deliveryUpdate.delta !== 0) {
+          booking.price = Number((totalBeforeDelivery + deliveryUpdate.delta).toFixed(2))
+          if (booking.originalPrice !== undefined && booking.originalPrice !== null) {
+            booking.originalPrice = Number((Number(booking.originalPrice) + deliveryUpdate.delta).toFixed(2))
+          }
+          if (hasRealSnapshot && booking.financialSnapshot) {
+            booking.financialSnapshot = {
+              ...booking.financialSnapshot,
+              version: (typeof booking.financialSnapshot.version === 'number' ? booking.financialSnapshot.version : 1) + 1,
+              rentalTotal: booking.price,
+              deliveryFee: deliveryUpdate.delivery.fee,
+              collectionFee: deliveryUpdate.collection.fee,
+              quotedAt: new Date(),
+            }
+          }
+        }
+        if (!booking.amendmentHistory) {
+          booking.amendmentHistory = []
+        }
+        booking.amendmentHistory.push({
+          at: new Date(),
+          by: new mongoose.Types.ObjectId(sessionUser._id.toString()),
+          reason: 'Delivery/collection update',
+          fromBefore: new Date(booking.from),
+          toBefore: new Date(booking.to),
+          fromAfter: new Date(booking.from),
+          toAfter: new Date(booking.to),
+          rentalTotalBefore: totalBeforeDelivery,
+          rentalTotalAfter: Number(booking.price || 0),
+          priceDelta: deliveryUpdate.delta,
+          correction: {
+            deliveryBefore: deliveryBeforeSummary,
+            deliveryAfter: legSummary(deliveryUpdate.delivery),
+            collectionBefore: collectionBeforeSummary,
+            collectionAfter: legSummary(deliveryUpdate.collection),
+          },
+        } as never)
+      }
       if (!booking.financialSnapshot) {
         booking.isDeposit = isDeposit || false
         booking.isPayedInFull = isPayedInFull || false
@@ -3630,7 +3780,7 @@ export const update = async (req: Request, res: Response) => {
       // reach here (their price is locked to the snapshot above), and
       // an Issued invoice never reaches here either (only Drafts are
       // refreshed). Best-effort: the update itself succeeded.
-      if (!hasRealSnapshot && Number(booking.price) !== priceBeforeUpdate) {
+      if ((!hasRealSnapshot || (deliveryUpdate?.delta || 0) !== 0) && Number(booking.price) !== priceBeforeUpdate) {
         try {
           const activeInvoice = await findActiveInvoice(booking._id, booking.supplier)
           if (activeInvoice && activeInvoice.status === bookcarsTypes.InvoiceStatus.Draft) {

@@ -58,6 +58,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     error: 'Impossible de charger les réservations.', retry: 'Réessayer', loading: 'Chargement…',
     more: 'de plus', newBookingOn: 'Nouvelle réservation le', free: 'Libre',
     deletedCar: 'Véhicule supprimé', deletedClient: 'Client supprimé',
+    deliverTo: 'Livrer à', collectFrom: 'Reprendre chez',
   },
   en: {
     vehicles: 'Vehicles', month: 'Month', week: 'Week', day: 'Day', today: 'Today',
@@ -69,6 +70,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     error: 'Could not load bookings.', retry: 'Retry', loading: 'Loading…',
     more: 'more', newBookingOn: 'New booking on', free: 'Free',
     deletedCar: 'Deleted vehicle', deletedClient: 'Deleted client',
+    deliverTo: 'Deliver to', collectFrom: 'Collect from',
   },
   ar: {
     vehicles: 'السيارات', month: 'الشهر', week: 'الأسبوع', day: 'اليوم', today: 'اليوم',
@@ -80,6 +82,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     error: 'تعذر تحميل الحجوزات.', retry: 'إعادة المحاولة', loading: 'جارٍ التحميل…',
     more: 'أخرى', newBookingOn: 'حجز جديد في', free: 'متاحة',
     deletedCar: 'سيارة محذوفة', deletedClient: 'عميل محذوف',
+    deliverTo: 'التوصيل إلى', collectFrom: 'الاسترجاع من',
   },
   es: {
     vehicles: 'Vehículos', month: 'Mes', week: 'Semana', day: 'Día', today: 'Hoy',
@@ -91,6 +94,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     error: 'No se pudieron cargar las reservas.', retry: 'Reintentar', loading: 'Cargando…',
     more: 'más', newBookingOn: 'Nueva reserva el', free: 'Libre',
     deletedCar: 'Vehículo eliminado', deletedClient: 'Cliente eliminado',
+    deliverTo: 'Entregar a', collectFrom: 'Recoger de',
   },
 }
 
@@ -273,11 +277,15 @@ setCars([])
       const plate = car?.licensePlate || ''
       const fromMs = new Date(booking.from).getTime()
       const toMs = new Date(booking.to).getTime()
+      const legNote = [
+        booking.delivery?.requested ? `${t.deliverTo} ${booking.delivery.address || ''}` : '',
+        booking.returnCollection?.requested ? `${t.collectFrom} ${booking.returnCollection.address || ''}` : '',
+      ].filter(Boolean).join(' · ')
       return {
         id: booking._id,
         kind: 'booking' as const,
-        title: `${client} · ${timeFmt.format(new Date(fromMs))}${plate ? ` · ${plate}` : ''}`,
-        tooltip: `${client} — ${car?.name || t.deletedCar}${plate ? ` (${plate})` : ''} · ${dateTimeFmt.format(new Date(fromMs))} → ${dateTimeFmt.format(new Date(toMs))} · ${helper.getBookingStatus(booking.status)}`,
+        title: `${client} · ${timeFmt.format(new Date(fromMs))}${plate ? ` · ${plate}` : ''}${booking.delivery?.requested ? ` · ${t.deliverTo}` : booking.returnCollection?.requested ? ` · ${t.collectFrom}` : ''}`,
+        tooltip: `${client} — ${car?.name || t.deletedCar}${plate ? ` (${plate})` : ''} · ${dateTimeFmt.format(new Date(fromMs))} → ${dateTimeFmt.format(new Date(toMs))} · ${helper.getBookingStatus(booking.status)}${legNote ? ` · ${legNote}` : ''}`,
         fromMs,
         toMs,
         carId: car?._id || booking.carId,
@@ -305,7 +313,7 @@ continue
       })
     }
     return list.sort((a, b) => a.fromMs - b.fromMs)
-  }, [bookings, schedules, timeFmt, dateTimeFmt, t.maintenance, t.deletedCar, t.deletedClient])
+  }, [bookings, schedules, timeFmt, dateTimeFmt, t.maintenance, t.deletedCar, t.deletedClient, t.deliverTo, t.collectFrom])
 
   const eventsOn = useCallback((d: AgencyDate) => {
     const b = boundsOf(d)

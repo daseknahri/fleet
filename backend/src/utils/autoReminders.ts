@@ -327,6 +327,11 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         date: dateKey(booking.from),
         car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
         driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
+        // Delivery to customer (22 Dec 2026): staff must know to take
+        // the car to the client, not wait at the agency.
+        delivery: booking.delivery?.requested
+          ? `${booking.delivery.address || ''}${booking.delivery.phone ? ` (${booking.delivery.phone})` : ''}`
+          : undefined,
       },
     })
     // R10-C05 — the customer leg: the driver gets the same pickup
@@ -347,7 +352,11 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         whenEs: when === 'today' ? 'hoy' : 'mañana',
         date: dateKey(booking.from),
         car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
-        location: locationLabel(booking.pickupLocation, pickupDriverLanguage),
+        // Delivery: the car comes to the client — never tell them to
+        // come to the agency.
+        location: booking.delivery?.requested && booking.delivery.address
+          ? booking.delivery.address
+          : locationLabel(booking.pickupLocation, pickupDriverLanguage),
       },
     }, `pickup-customer:${booking._id}:${dateKey(booking.from)}`) ? 1 : 0)
   }
@@ -420,6 +429,9 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         phone,
         amount: receivable.cashToCollect,
         currency: receivable.currency,
+        collection: booking.returnCollection?.requested
+          ? `${booking.returnCollection.address || ''}${booking.returnCollection.phone ? ` (${booking.returnCollection.phone})` : ''}`
+          : undefined,
       },
     })
     const returnDriverLanguage = (booking.driver as { language?: string } | undefined)?.language || 'en'
@@ -436,7 +448,9 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         whenEs: when === 'today' ? 'hoy' : 'mañana',
         date: dateKey(booking.to),
         car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
-        location: locationLabel(booking.dropOffLocation, returnDriverLanguage),
+        location: booking.returnCollection?.requested && booking.returnCollection.address
+          ? booking.returnCollection.address
+          : locationLabel(booking.dropOffLocation, returnDriverLanguage),
       },
     }, `return-customer:${stage}:${booking._id}:${dateKey(booking.to)}`) ? 1 : 0)
   }

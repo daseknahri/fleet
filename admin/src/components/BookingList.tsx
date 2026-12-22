@@ -37,6 +37,7 @@ import { strings as commonStrings } from '@/lang/common'
 import { strings as csStrings } from '@/lang/cars'
 import { strings } from '@/lang/booking-list'
 import { strings as trashStrings } from '@/lang/trash'
+import { strings as deliveryStrings } from '@/lang/delivery'
 import * as helper from '@/utils/helper'
 import * as langHelper from '@/utils/langHelper'
 import * as BookingService from '@/services/BookingService'
@@ -303,6 +304,16 @@ const BookingList = ({
             {row.onlineSignature?.signedAt && (
               <Tooltip title={`${strings.SIGNED_ONLINE}: ${formatAgencyDateTime(row.onlineSignature.signedAt)}`}>
                 <Chip size="small" color="success" label={strings.SIGNED_ONLINE} style={{ marginInlineStart: 6 }} />
+              </Tooltip>
+            )}
+            {row.delivery?.requested && (
+              <Tooltip title={`${deliveryStrings.DELIVER_TO} ${row.delivery.address || ''}${row.delivery.phone ? ` (${row.delivery.phone})` : ''}`}>
+                <Chip size="small" color="info" label={deliveryStrings.DELIVERY_SHORT} style={{ marginInlineStart: 6 }} />
+              </Tooltip>
+            )}
+            {row.returnCollection?.requested && (
+              <Tooltip title={`${deliveryStrings.COLLECT_FROM} ${row.returnCollection.address || ''}${row.returnCollection.phone ? ` (${row.returnCollection.phone})` : ''}`}>
+                <Chip size="small" color="info" variant="outlined" label={deliveryStrings.COLLECTION_SHORT} style={{ marginInlineStart: 6 }} />
               </Tooltip>
             )}
           </span>
@@ -722,6 +733,8 @@ const BookingList = ({
                       {(booking.dropOffLocation as bookcarsTypes.Location)._id !== (booking.pickupLocation as bookcarsTypes.Location)._id
                         && ` → ${(booking.dropOffLocation as bookcarsTypes.Location).name}`}
                     </span>
+                    {booking.delivery?.requested && <span>{`${deliveryStrings.DELIVER_TO} ${booking.delivery.address || ''}${booking.delivery.phone ? ` (${booking.delivery.phone})` : ''}${Number(booking.delivery.fee || 0) > 0 ? ` · ${bookcarsHelper.formatPrice(Number(booking.delivery.fee), commonStrings.CURRENCY, _language)}` : ''}`}</span>}
+                    {booking.returnCollection?.requested && <span>{`${deliveryStrings.COLLECT_FROM} ${booking.returnCollection.address || ''}${booking.returnCollection.phone ? ` (${booking.returnCollection.phone})` : ''}${Number(booking.returnCollection.fee || 0) > 0 ? ` · ${bookcarsHelper.formatPrice(Number(booking.returnCollection.fee), commonStrings.CURRENCY, _language)}` : ''}`}</span>}
                     {booking.overlapException && <span>{`${strings.OVERLAP_EXCEPTION}: ${booking.overlapException.reason}`}</span>}
                     {booking.onlineSignature?.signedAt && <span>{`${strings.SIGNED_ONLINE}: ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</span>}
                   </div>

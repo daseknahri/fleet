@@ -42,6 +42,7 @@ import Location from '../models/Location'
 import LocationValue from '../models/LocationValue'
 import AdditionalDriver from '../models/AdditionalDriver'
 import { contractTermsSha256 } from '../utils/contractTerms'
+import { flatFeesTotal } from '../utils/bookingDelivery'
 
 const idFrom = (value: unknown): string | undefined => {
   if (typeof value === 'string') {
@@ -73,7 +74,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition damage closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee disputeStatus disputeReason disputeAt channel eligibilityOverride insurance depositMethod additionalDriver _additionalDriver fullInsurance collisionDamageWaiver')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition damage closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee delivery returnCollection disputeStatus disputeReason disputeAt channel eligibilityOverride insurance depositMethod additionalDriver _additionalDriver fullInsurance collisionDamageWaiver')
   if (session) {
     query.session(session)
   }
@@ -182,8 +183,13 @@ const applyEarlyReturnAdjustment = (
   const exponent = currencyExponent(currency)
   const scheduledDays = helper.daysOrZero(booking.from, booking.to)
   const actualDays = Math.max(1, helper.daysOrZero(booking.from, occurredAt))
-  const basisDailyRate = basisTotal / scheduledDays
-  const adjustedRentalTotal = toMinorUnits(basisDailyRate * actualDays, currency) / (10 ** exponent)
+  // Flat fees (one-way + delivery + collection, 22 Dec 2026) are not
+  // rent: the car was delivered/collected once, so an early return
+  // re-prices only the rent part and re-adds the flat fees whole
+  // (same basis rule as a contract amendment).
+  const flatFees = flatFeesTotal(booking)
+  const basisDailyRate = Math.max(0, basisTotal - flatFees) / scheduledDays
+  const adjustedRentalTotal = (toMinorUnits(basisDailyRate * actualDays, currency) + toMinorUnits(flatFees, currency)) / (10 ** exponent)
   const now = new Date()
   const scheduledTo = new Date(booking.to)
   booking.earlyReturn = {
@@ -1265,6 +1271,12 @@ export const createSnapshot = async (req: Request, res: Response) => {
     const bytes = await renderContractSnapshotPdf({
       reference,
       rentalTotal: booking.financialSnapshot?.rentalTotal ?? booking.price,
+      delivery: booking.delivery?.requested
+        ? { address: booking.delivery.address, phone: booking.delivery.phone, fee: Number(booking.delivery.fee || 0) }
+        : undefined,
+      collection: booking.returnCollection?.requested
+        ? { address: booking.returnCollection.address, phone: booking.returnCollection.phone, fee: Number(booking.returnCollection.fee || 0) }
+        : undefined,
       currency: String(booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase(),
       inspections: (inspections as env.ContractInspection[]).map((x) => ({
         type: x.type,
@@ -1403,6 +1415,12 @@ export const printContract = async (req: Request, res: Response) => {
         from: booking.from, to: booking.to, pickupLocation, dropOffLocation,
         rentalTotal: booking.financialSnapshot?.rentalTotal ?? booking.price,
         currency: String(booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase(),
+        deliveryAddress: booking.delivery?.requested
+          ? `${booking.delivery.address || ''}${booking.delivery.phone ? ` (${booking.delivery.phone})` : ''} - ${Number(booking.delivery.fee || 0)} ${String(booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()}`
+          : undefined,
+        collectionAddress: booking.returnCollection?.requested
+          ? `${booking.returnCollection.address || ''}${booking.returnCollection.phone ? ` (${booking.returnCollection.phone})` : ''} - ${Number(booking.returnCollection.fee || 0)} ${String(booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()}`
+          : undefined,
         depositAmount: (ins.depositAmount as number) ?? booking.financialSnapshot?.depositAmount,
         depositMethod: (booking as unknown as { depositMethod?: string }).depositMethod,
         insuranceType: (ins.type as string) || car?.insuranceType,

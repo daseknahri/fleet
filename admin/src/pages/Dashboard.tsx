@@ -47,6 +47,7 @@ import { formatAmount as formatSharedAmount, uiLocale, AGENCY_TIME_ZONE, agencyD
 import { strings } from '@/lang/dashboard'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as helpStrings } from '@/lang/help-texts'
+import { strings as deliveryStrings } from '@/lang/delivery'
 import HelpIcon from '@/components/HelpIcon'
 
 import '@/assets/css/dashboard.css'
@@ -961,12 +962,18 @@ const Dashboard = () => {
 
   const bookingRow = (booking: Booking, dateField: 'from' | 'to', dateLabel: string, extra?: string, tone?: 'danger' | 'warning') => {
     const phone = typeof booking.driver === 'object' && booking.driver ? (booking.driver as { phone?: string }).phone : undefined
+    // Delivery/collection (22 Dec 2026): departure rows say where to
+    // take the car, return rows where to collect it from.
+    const leg = dateField === 'from' ? booking.delivery : booking.returnCollection
+    const legLabel = leg?.requested
+      ? `${dateField === 'from' ? deliveryStrings.DELIVER_TO : deliveryStrings.COLLECT_FROM} ${leg.address || ''}${leg.phone ? ` (${leg.phone})` : ''}`
+      : ''
     return (
     <button type="button" className="agency-dashboard__booking-row" key={`${dateField}-${booking._id}`} onClick={() => navigate(`/update-booking?b=${booking._id}`)}>
       <span className="agency-dashboard__booking-car"><DirectionsCarRoundedIcon /></span>
       <span className="agency-dashboard__booking-info">
         <strong>{getCarName(booking)}</strong>
-        <span>{getCustomerName(booking)}{phone ? <> · <span role="link" tabIndex={0} style={{ textDecoration: 'underline', minHeight: 44, display: 'inline-flex', alignItems: 'center' }} onClick={(event) => { event.stopPropagation(); globalThis.location.href = `tel:${phone.replace(/[^+\d]/g, '')}` }} onKeyDown={(event) => { if (event.key === 'Enter') { event.stopPropagation(); globalThis.location.href = `tel:${phone.replace(/[^+\d]/g, '')}` } }}>{phone}</span></> : null}</span>
+        <span>{getCustomerName(booking)}{legLabel ? <> · <strong>{legLabel}</strong></> : null}{phone ? <> · <span role="link" tabIndex={0} style={{ textDecoration: 'underline', minHeight: 44, display: 'inline-flex', alignItems: 'center' }} onClick={(event) => { event.stopPropagation(); globalThis.location.href = `tel:${phone.replace(/[^+\d]/g, '')}` }} onKeyDown={(event) => { if (event.key === 'Enter') { event.stopPropagation(); globalThis.location.href = `tel:${phone.replace(/[^+\d]/g, '')}` } }}>{phone}</span></> : null}</span>
       </span>
       <span className="agency-dashboard__booking-date">
         <span>{dateLabel}</span>
