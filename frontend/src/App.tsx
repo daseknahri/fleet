@@ -7,6 +7,7 @@ import { RecaptchaProvider } from '@/context/RecaptchaContext'
 import { PayPalProvider } from '@/context/PayPalContext'
 import { SettingProvider } from '@/context/SettingContext'
 import { init as initGA } from '@/utils/ga4'
+import { initHistats } from '@/utils/histats'
 import ScrollToTop from '@/components/ScrollToTop'
 import NProgressIndicator from '@/components/NProgressIndicator'
 import ErrorBoundary from '@/components/ErrorBoundary'
@@ -14,6 +15,10 @@ import ErrorBoundary from '@/components/ErrorBoundary'
 if (env.GOOGLE_ANALYTICS_ENABLED) {
   initGA()
 }
+
+// Histats audience measurement: public storefront only, gated to the
+// production hostname inside initHistats (admin is never tracked).
+initHistats()
 
 const Header = lazy(() => import('@/components/Header'))
 const SignIn = lazy(() => import('@/pages/SignIn'))

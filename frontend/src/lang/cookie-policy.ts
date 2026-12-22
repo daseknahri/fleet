@@ -42,7 +42,7 @@ Veuillez noter que la désactivation des cookies peut affecter votre expérience
 
 5. Cookies tiers
 
-Nous pouvons autoriser des prestataires de services tiers à placer des cookies sur notre site web pour analyser le trafic, fournir des services publicitaires ou activer des fonctionnalités supplémentaires. Ces cookies sont régis par les politiques de confidentialité des tiers.
+Nous pouvons autoriser des prestataires de services tiers à placer des cookies sur notre site web pour analyser le trafic, fournir des services publicitaires ou activer des fonctionnalités supplémentaires. Ces cookies sont régis par les politiques de confidentialité des tiers. Sur le site public, nous utilisons Histats pour la mesure d'audience (cookies de performance : visites, pages consultées, navigateur, site référent).
 
 6. Modifications de cette Politique en matière de cookies
 
@@ -92,7 +92,7 @@ Please note that disabling cookies may impact your experience on our website.
 
 5. Third-Party Cookies
 
-We may allow third-party service providers to place cookies on our website to analyze site traffic, provide advertising services, or enable additional features. These cookies are governed by the third parties' privacy policies.
+We may allow third-party service providers to place cookies on our website to analyze site traffic, provide advertising services, or enable additional features. These cookies are governed by the third parties' privacy policies. On the public website we use Histats for audience measurement (performance cookies: visits, pages viewed, browser, referring site).
 
 6. Changes to This Cookie Policy
 
@@ -142,7 +142,7 @@ If you have any questions about this Cookie Policy, please contact us at: ${env.
 
 5. ملفات تعريف ارتباط الطرف الثالث
 
-قد نسمح لمقدمي خدمات من أطراف ثالثة بوضع ملفات تعريف ارتباط على موقعنا الإلكتروني لتحليل حركة المرور أو تقديم خدمات إعلانية أو تفعيل ميزات إضافية. تخضع ملفات تعريف الارتباط هذه لسياسات الخصوصية الخاصة بالأطراف الثالثة.
+قد نسمح لمقدمي خدمات من أطراف ثالثة بوضع ملفات تعريف ارتباط على موقعنا الإلكتروني لتحليل حركة المرور أو تقديم خدمات إعلانية أو تفعيل ميزات إضافية. تخضع ملفات تعريف الارتباط هذه لسياسات الخصوصية الخاصة بالأطراف الثالثة. على الموقع العمومي نستعمل Histats لقياس الجمهور (كوكيز الأداء: الزيارات، الصفحات المزارة، المتصفح، الموقع المُحيل).
 
 6. تغييرات على سياسة ملفات تعريف الارتباط هذه
 
@@ -192,7 +192,7 @@ Tenga en cuenta que deshabilitar las cookies puede afectar su experiencia en nue
 
 5. Cookies de terceros
 
-Podemos permitir que proveedores de servicios externos coloquen cookies en nuestro sitio web para analizar el tráfico, ofrecer servicios publicitarios o habilitar funciones adicionales. Estas cookies están reguladas por las políticas de privacidad de terceros.
+Podemos permitir que proveedores de servicios externos coloquen cookies en nuestro sitio web para analizar el tráfico, ofrecer servicios publicitarios o habilitar funciones adicionales. Estas cookies están reguladas por las políticas de privacidad de terceros. En el sitio público utilizamos Histats para la medición de audiencia (cookies de rendimiento: visitas, páginas visitadas, navegador, sitio de referencia).
 
 6. Cambios en esta Política de Cookies
 
