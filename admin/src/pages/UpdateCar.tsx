@@ -28,6 +28,7 @@ import { strings as csStrings } from '@/lang/cars'
 import { strings } from '@/lang/create-car'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
+import { FinancingGuide, DepositFranchiseGuide } from '@/components/CarMoneyGuide'
 import { visuallyHidden } from '@mui/utils'
 import * as CarService from '@/services/CarService'
 import * as helper from '@/utils/helper'
@@ -272,21 +273,27 @@ const UpdateCar = () => {
       // server-side); when every field was cleared and the car had a
       // block, send null to clear the block; when the car never had one
       // and nothing was entered, omit the block entirely.
-      const hasFinancingInput = !!(data.financingType || data.financingPurchasePrice || data.financingLender || data.financingInstalmentAmount
-        || data.financingDownPayment || data.financingDurationMonths || data.financingFirstDueDate || data.financingNextDueDate
-        || data.financingRemainingAmount || data.financingAutoDebit)
+      // 22 Dec guide: Cash / no type = no loan tracking. Loan fields
+      // are sent as null (cleared server-side) even if stale values
+      // are still in the hidden form fields, so switching a loan car
+      // to Cash really stops dashboard/reminder tracking.
+      const isLoanFinancing = !!data.financingType && data.financingType !== bookcarsTypes.CarFinancingType.Cash
+      const hasFinancingInput = !!(data.financingType || data.financingPurchasePrice
+        || (isLoanFinancing && (data.financingLender || data.financingInstalmentAmount
+          || data.financingDownPayment || data.financingDurationMonths || data.financingFirstDueDate || data.financingNextDueDate
+          || data.financingRemainingAmount || data.financingAutoDebit)))
       const financingPayload: bookcarsTypes.CarFinancingPayload | null | undefined = hasFinancingInput
         ? {
           type: data.financingType || null,
           purchasePrice: data.financingPurchasePrice ? Number(data.financingPurchasePrice) : null,
-          lender: data.financingLender || null,
-          instalmentAmount: data.financingInstalmentAmount ? Number(data.financingInstalmentAmount) : null,
-          downPayment: data.financingDownPayment ? Number(data.financingDownPayment) : null,
-          durationMonths: data.financingDurationMonths ? Number(data.financingDurationMonths) : null,
-          firstDueDate: data.financingFirstDueDate || null,
-          nextDueDate: data.financingNextDueDate || null,
-          remainingAmount: data.financingRemainingAmount ? Number(data.financingRemainingAmount) : null,
-          autoDebit: data.financingAutoDebit ?? false,
+          lender: isLoanFinancing ? data.financingLender || null : null,
+          instalmentAmount: isLoanFinancing && data.financingInstalmentAmount ? Number(data.financingInstalmentAmount) : null,
+          downPayment: isLoanFinancing && data.financingDownPayment ? Number(data.financingDownPayment) : null,
+          durationMonths: isLoanFinancing && data.financingDurationMonths ? Number(data.financingDurationMonths) : null,
+          firstDueDate: isLoanFinancing ? data.financingFirstDueDate || null : null,
+          nextDueDate: isLoanFinancing ? data.financingNextDueDate || null : null,
+          remainingAmount: isLoanFinancing && data.financingRemainingAmount ? Number(data.financingRemainingAmount) : null,
+          autoDebit: isLoanFinancing ? data.financingAutoDebit ?? false : false,
         }
         : (car.financing ? null : undefined)
 
@@ -1026,6 +1033,10 @@ const UpdateCar = () => {
               <span>{strings.FINANCING_HEADING}</span><HelpIcon text={helpStrings.CAR_C14} />
             </div>
             <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.FINANCING_HELP}</p>
+            <FinancingGuide
+              type={financingType || undefined}
+              incomplete={showLoanFields && !(Number(financingInstalmentWatch) > 0 && Number(financingDurationWatch) >= 1 && !!financingFirstDueDate)}
+            />
 
             <FormControl fullWidth margin="dense">
               <InputLabel>{strings.FINANCING_TYPE}</InputLabel>
@@ -1279,6 +1290,7 @@ const UpdateCar = () => {
             {depositBelowFranchise && (
               <Alert severity="warning" sx={{ mt: 1 }}>{strings.DEPOSIT_BELOW_FRANCHISE_WARNING}</Alert>
             )}
+            <DepositFranchiseGuide />
 
 
             {/* Scorecard #17: garage block — informational only; it never

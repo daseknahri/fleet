@@ -96,6 +96,58 @@ export const damageLiability = (
   return Math.min(devisAmount, cap)
 }
 
+/**
+ * Damage charge plan (22 Dec 2026, deposit-vs-franchise guide).
+ * Before this, recording a devis only computed clientLiability and
+ * flipped a hold status: no ContractCharge existed, so at completion
+ * kept-from-deposit was 0 and the franchise was never actually taken
+ * from the deposit unless staff manually created + approved a damage
+ * charge. Now recordDamage creates ONE pending damage charge for the
+ * client share (second person approves, existing charge workflow);
+ * completion then keeps it from the held deposit, any amount above
+ * the deposit is collected as a charge payment, the rest is returned.
+ * Skipped when the share is 0 (zero franchise) or an unsettled damage
+ * charge already exists (staff already entered one - never double).
+ */
+export const AUTO_DAMAGE_CHARGE_REASON_PREFIX = 'Damage devis (auto)'
+
+export const depositFranchiseSplit = (depositHeld: number, clientLiability: number): {
+  keptFromDeposit: number
+  stillOwedByClient: number
+  depositReturned: number
+} => {
+  const held = Number.isFinite(depositHeld) && depositHeld > 0 ? depositHeld : 0
+  const liability = Number.isFinite(clientLiability) && clientLiability > 0 ? clientLiability : 0
+  const round2 = (n: number) => Math.round(n * 100) / 100
+  return {
+    keptFromDeposit: round2(Math.min(held, liability)),
+    stillOwedByClient: round2(Math.max(0, liability - held)),
+    depositReturned: round2(Math.max(0, held - liability)),
+  }
+}
+
+export const damageChargePlan = (clientLiability: number, hasUnsettledDamageCharge: boolean): {
+  create: boolean
+  amount: number
+} => {
+  const amount = Math.round((Number.isFinite(clientLiability) ? clientLiability : 0) * 100) / 100
+  return { create: amount >= 0.01 && !hasUnsettledDamageCharge, amount }
+}
+
+export const autoDamageChargeReason = (
+  devisAmount: number,
+  clientLiability: number,
+  excluded: boolean,
+  depositHeld: number,
+  mechanicName?: string,
+): string => {
+  const split = depositFranchiseSplit(depositHeld, clientLiability)
+  const mechanic = mechanicName ? `, mechanic ${mechanicName}` : ''
+  const basis = excluded ? 'excluded damage, full quote' : 'franchise cap'
+  return `${AUTO_DAMAGE_CHARGE_REASON_PREFIX}: quote ${devisAmount}, client share ${clientLiability} (${basis}${mechanic}); `
+    + `kept from deposit up to ${split.keptFromDeposit}, still owed by client ${split.stillOwedByClient}, deposit returned ${split.depositReturned} (before other charges)`
+}
+
 export interface OwnerControlPatch {
   insuranceType?: bookcarsTypes.CarInsuranceType
   franchiseAmount?: number

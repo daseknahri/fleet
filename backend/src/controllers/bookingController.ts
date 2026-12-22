@@ -48,7 +48,7 @@ import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
 import { defaultPaymentDueBy, flagWhatsAppClaimsRefundOwed, getPendingWireRefundAmount, getPurposeRemaining, getRentDebitsSince, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
 import { clampDeposit } from '../utils/depositDefaults'
-import { applyOwnerControlOverride, buildInsuranceSnapshot, damageLiability } from '../utils/ownerControls'
+import { applyOwnerControlOverride, autoDamageChargeReason, AUTO_DAMAGE_CHARGE_REASON_PREFIX, buildInsuranceSnapshot, damageChargePlan, damageLiability } from '../utils/ownerControls'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import CashSession from '../models/CashSession'
@@ -9046,18 +9046,78 @@ const recordDamageLocked = async (req: Request, res: Response) => {
     const excluded = body.excluded === true
     // RC-only snapshot = full devis; excluded = full devis; otherwise
     // min(devis, owner-set cap). See utils/ownerControls.
-    const clientLiability = damageLiability(devisAmount, excluded, booking.insurance as never)
+    const clientLiability = Number(damageLiability(devisAmount, excluded, booking.insurance as never).toFixed(2))
+    const mechanicName = typeof body.mechanicName === 'string' ? body.mechanicName.trim().slice(0, 200) : undefined
     booking.damage = {
       devisAmount,
-      mechanicName: typeof body.mechanicName === 'string' ? body.mechanicName.trim().slice(0, 200) : undefined,
+      mechanicName,
       excluded,
-      clientLiability: Number(clientLiability.toFixed(2)),
+      clientLiability,
       depositHoldStatus: 'held',
       recordedAt: new Date(),
       recordedBy: scope.sessionUser._id.toString(),
       note: typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : undefined,
     }
-    await booking.save()
+    // 22 Dec deposit-vs-franchise: the client share must exist as a
+    // charge or completion keeps 0 from the deposit (the franchise
+    // was never actually deducted). Create ONE pending damage charge
+    // (second person approves it, the normal charge workflow); at
+    // completion it is kept from the held deposit, the part above
+    // the deposit is collected from the client, the rest returned.
+    // Skipped for a 0 share or when an unsettled damage charge
+    // already exists (never double-charge the same damage).
+    const hasUnsettledDamageCharge = !!(await ContractCharge.exists({
+      booking: booking._id,
+      supplier: booking.supplier,
+      type: bookcarsTypes.ContractChargeType.Damage,
+      status: { $in: [bookcarsTypes.ApprovalDecision.Pending, bookcarsTypes.ApprovalDecision.Approved] },
+      $or: [{ settledAt: { $exists: false } }, { settledAt: null }],
+    }))
+    const plan = damageChargePlan(clientLiability, hasUnsettledDamageCharge)
+    let autoCharge: InstanceType<typeof ContractCharge> | undefined
+    if (plan.create) {
+      const currency = String(booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+      autoCharge = await ContractCharge.create({
+        supplier: booking.supplier,
+        booking: booking._id,
+        type: bookcarsTypes.ContractChargeType.Damage,
+        reason: autoDamageChargeReason(
+          devisAmount,
+          clientLiability,
+          excluded,
+          Number((booking.insurance as { depositAmount?: number } | undefined)?.depositAmount || 0),
+          mechanicName,
+        ).slice(0, 1000),
+        amount: plan.amount,
+        currency,
+        status: bookcarsTypes.ApprovalDecision.Pending,
+        requestedBy: scope.sessionUser._id,
+      })
+    }
+    try {
+      await booking.save()
+    } catch (saveErr) {
+      // No orphan pending charge for a devis that did not save.
+      if (autoCharge) {
+        await ContractCharge.deleteOne({ _id: autoCharge._id }).catch(() => undefined)
+      }
+      throw saveErr
+    }
+    if (autoCharge && approvalRequiredFor(autoCharge.amount, autoCharge.currency)) {
+      try {
+        await produceApprovalRequest({
+          supplier: booking.supplier,
+          subjectType: 'contract-charge',
+          subject: autoCharge._id.toString(),
+          amount: autoCharge.amount,
+          currency: autoCharge.currency,
+          requestedBy: scope.sessionUser._id,
+          reason: `Contract charge damage on booking ${booking._id}: ${autoCharge.reason}`,
+        })
+      } catch (producerErr) {
+        logger.error('[booking.recordDamage] approval producer failed', producerErr)
+      }
+    }
     res.json(booking)
   } catch (err) {
     logger.error(`[booking.recordDamage] ${i18n.t('ERROR')} ${req.params.id}`, err)
@@ -9091,6 +9151,38 @@ const settleDamageLocked = async (req: Request, res: Response) => {
       settledBy: scope.sessionUser._id.toString(),
     }
     await booking.save()
+    if (released) {
+      // Releasing the hold cancels the still-pending automatic damage
+      // charge, so completion can return the deposit. An already
+      // approved charge is a money decision and is NOT cancelled
+      // here - it must be settled/refunded separately.
+      const pendingAutoCharges = await ContractCharge.find({
+        booking: booking._id,
+        supplier: booking.supplier,
+        type: bookcarsTypes.ContractChargeType.Damage,
+        status: bookcarsTypes.ApprovalDecision.Pending,
+        reason: { $regex: `^${AUTO_DAMAGE_CHARGE_REASON_PREFIX.replace(/[()]/g, '\\$&')}` },
+      })
+      for (const charge of pendingAutoCharges) {
+        charge.status = bookcarsTypes.ApprovalDecision.Rejected
+        charge.decidedBy = scope.sessionUser._id
+        charge.decidedAt = new Date()
+        charge.decisionNote = 'Damage hold released'
+        await charge.save()
+        try {
+          await mirrorApprovalDecision({
+            supplier: booking.supplier,
+            subjectType: 'contract-charge',
+            subject: charge._id.toString(),
+            status: charge.status,
+            decidedBy: scope.sessionUser._id,
+            reason: charge.decisionNote,
+          })
+        } catch (mirrorErr) {
+          logger.error('[booking.settleDamage] approval mirror failed', mirrorErr)
+        }
+      }
+    }
     res.json(booking)
   } catch (err) {
     logger.error(`[booking.settleDamage] ${i18n.t('ERROR')} ${req.params.id}`, err)
