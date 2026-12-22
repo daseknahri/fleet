@@ -197,6 +197,10 @@ const UpdateCar = () => {
   const garageExpectedBack = useWatch({ control, name: 'garageExpectedBack' })
   const garageNameWatch = useWatch({ control, name: 'garageName' })
   const [showGarageFields, setShowGarageFields] = useState(false)
+  // Buyback fields hidden until needed (user 22 Dec 2026): Morocco
+  // daily work uses the fixed franchise amount only. Values stay in
+  // the form and still save; CDW insurance type auto-shows them.
+  const [showBuybackFields, setShowBuybackFields] = useState(false)
   const hasGarage = !!(garageNameWatch || garageSince || garageExpectedBack)
   const financingPurchasePriceWatch = useWatch({ control, name: 'financingPurchasePrice' })
   const financingDownPaymentWatch = useWatch({ control, name: 'financingDownPayment' })
@@ -1257,6 +1261,10 @@ const UpdateCar = () => {
                 slotProps={{ htmlInput: { type: 'number', min: 0, step: 'any' } }}
               />
             </FormControl>
+            {franchiseApplies && insuranceType !== bookcarsTypes.CarInsuranceType.Cdw && (
+              <Button size="small" aria-expanded={showBuybackFields} onClick={() => setShowBuybackFields(!showBuybackFields)}>{`${showBuybackFields ? '−' : '+'} ${strings.BUYBACK_OPTIONAL}`}</Button>
+            )}
+            {(showBuybackFields || insuranceType === bookcarsTypes.CarInsuranceType.Cdw || !!errors.franchiseReducedAmount || !!errors.franchiseBuybackDailyRate || franchiseReducedInvalid) && (<>
             <FormControl fullWidth margin="dense">
               <TextField
                 label={`${strings.FRANCHISE_REDUCED} (${commonStrings.CURRENCY})`}
@@ -1281,6 +1289,7 @@ const UpdateCar = () => {
                 slotProps={{ htmlInput: { type: 'number', min: 0, step: 'any' } }}
               />
             </FormControl>
+            </>)}
             {franchiseReducedInvalid && (
               <Alert severity="error" sx={{ mt: 1 }}>{helpStrings.FRANCHISE_REDUCED_INVALID}</Alert>
             )}
