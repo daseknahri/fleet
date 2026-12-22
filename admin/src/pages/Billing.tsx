@@ -7,12 +7,15 @@ import HelpIcon from '@/components/HelpIcon'
 import * as CommercialService from '@/services/CommercialService'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import * as helper from '@/utils/helper'
+import { isolateBidi, uiLocale } from '@/utils/format'
 
 import '@/assets/css/commercial.css'
 
-const fmtDate = (value?: string) => (value ? new Date(value).toLocaleDateString() : '—')
+// Bidi-isolated (Arabic digit groups reorder otherwise) and pinned
+// to the UI locale instead of the browser's.
+const fmtDate = (value?: string) => (value ? isolateBidi(new Date(value).toLocaleDateString(uiLocale())) : '—')
 const fmtMoney = (amount: number, currency: string) =>
-  `${amount.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ${currency}`
+  isolateBidi(`${amount.toLocaleString(uiLocale(), { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ${currency}`)
 
 const statusLabel = (status: string) => {
   const labels: Record<string, string> = {

@@ -24,8 +24,8 @@ import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as commonStrings } from '@/lang/common'
 import * as helper from '@/utils/helper'
-import * as langHelper from '@/utils/langHelper'
 import * as RentalPaymentService from '@/services/RentalPaymentService'
+import { formatAmount, formatDate, formatDateTime } from '@/utils/format'
 
 import '@/assets/css/dashboard.css'
 import '@/assets/css/whatsapp-payments.css'
@@ -54,7 +54,6 @@ const WhatsAppPayments = () => {
   const [receivedAmount, setReceivedAmount] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const language = langHelper.getLanguage() || env.DEFAULT_LANGUAGE
   const reasonValid = reason.trim().length >= 3 && reason.trim().length <= 1000
 
   const fetchData = useCallback(async (page: number, pageSize: number) => {
@@ -136,13 +135,13 @@ const WhatsAppPayments = () => {
       field: 'pickup',
       headerName: strings.PICKUP,
       flex: 1,
-      valueGetter: (_value, row) => (row.pickupAt ? new Date(row.pickupAt).toLocaleDateString(language) : ''),
+      valueGetter: (_value, row) => (row.pickupAt ? formatDate(row.pickupAt) : ''),
     },
     {
       field: 'declared',
       headerName: strings.DECLARED,
       flex: 1,
-      valueGetter: (_value, row) => (row.payment.createdAt ? new Date(row.payment.createdAt).toLocaleString(language) : ''),
+      valueGetter: (_value, row) => (row.payment.createdAt ? formatDateTime(row.payment.createdAt) : ''),
     },
     {
       field: 'amount',
@@ -151,7 +150,7 @@ const WhatsAppPayments = () => {
       minWidth: 120,
       align: 'right',
       headerAlign: 'right',
-      valueGetter: (_value, row) => `${Number(row.payment.amount).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${row.payment.currency || row.currency}`,
+      valueGetter: (_value, row) => formatAmount(Number(row.payment.amount), row.payment.currency || row.currency),
     },
     {
       field: 'outstanding',
@@ -160,7 +159,7 @@ const WhatsAppPayments = () => {
       minWidth: 130,
       align: 'right',
       headerAlign: 'right',
-      valueGetter: (_value, row) => `${Number(row.outstandingBalance).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${row.currency}`,
+      valueGetter: (_value, row) => formatAmount(Number(row.outstandingBalance), row.currency),
     },
     {
       field: 'review',
@@ -226,13 +225,13 @@ const WhatsAppPayments = () => {
                   </div>
                   <div className="whatsapp-card__meta">
                     <span>{row.carName || ''}</span>
-                    <span>{`${strings.PICKUP}: ${row.pickupAt ? new Date(row.pickupAt).toLocaleDateString(language) : '—'}`}</span>
-                    <span>{`${strings.DECLARED}: ${row.payment.createdAt ? new Date(row.payment.createdAt).toLocaleString(language) : '—'}`}</span>
+                    <span>{`${strings.PICKUP}: ${row.pickupAt ? formatDate(row.pickupAt) : '—'}`}</span>
+                    <span>{`${strings.DECLARED}: ${row.payment.createdAt ? formatDateTime(row.payment.createdAt) : '—'}`}</span>
                     {row.needsReview && <span className="whatsapp-card__review">{row.reviewReason || strings.REVIEW}</span>}
                   </div>
                   <div className="whatsapp-card__money">
-                    <span>{strings.AMOUNT}<strong>{`${Number(row.payment.amount).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${row.payment.currency || row.currency}`}</strong></span>
-                    <span>{strings.OUTSTANDING}<strong>{`${Number(row.outstandingBalance).toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${row.currency}`}</strong></span>
+                    <span>{strings.AMOUNT}<strong>{formatAmount(Number(row.payment.amount), row.payment.currency || row.currency)}</strong></span>
+                    <span>{strings.OUTSTANDING}<strong>{formatAmount(Number(row.outstandingBalance), row.currency)}</strong></span>
                   </div>
                   <div className="whatsapp-card__actions">
                     <Button variant="text" onClick={() => navigate(`/update-booking?b=${typeof row.payment.booking === 'string' ? row.payment.booking : row.payment.booking?._id}`)}>

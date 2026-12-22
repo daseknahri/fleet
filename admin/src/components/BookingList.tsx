@@ -44,7 +44,7 @@ import * as BookingService from '@/services/BookingService'
 import StatusList from './StatusList'
 import BookingStatus from './BookingStatus'
 
-import { formatDateTime as formatAgencyDateTime } from '@/utils/format'
+import { formatDateTime as formatAgencyDateTime, isolateBidi } from '@/utils/format'
 
 import '@/assets/css/booking-list.css'
 
@@ -266,7 +266,8 @@ const BookingList = ({
     if (date) {
       const d = new Date(date)
       // R15 — pickup/return TIME matters at the desk, not just the day.
-      return `${bookcarsHelper.formatDatePart(d.getDate())}-${bookcarsHelper.formatDatePart(d.getMonth() + 1)}-${d.getFullYear()} ${bookcarsHelper.formatDatePart(d.getHours())}:${bookcarsHelper.formatDatePart(d.getMinutes())}`
+      // Bidi isolate: "21-12-2026 20:46" digit groups reorder in RTL.
+      return isolateBidi(`${bookcarsHelper.formatDatePart(d.getDate())}-${bookcarsHelper.formatDatePart(d.getMonth() + 1)}-${d.getFullYear()} ${bookcarsHelper.formatDatePart(d.getHours())}:${bookcarsHelper.formatDatePart(d.getMinutes())}`)
     }
 
     throw new Error('Invalid date')

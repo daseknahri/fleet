@@ -43,7 +43,7 @@ import * as SupplierService from '@/services/SupplierService'
 import * as UserService from '@/services/UserService'
 import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
-import { formatAmount as formatSharedAmount, uiLocale, AGENCY_TIME_ZONE, agencyDayStartMs, agencyDayEndMs, agencyDateParts, agencyDateInputBoundsMs } from '@/utils/format'
+import { formatAmount as formatSharedAmount, uiLocale, AGENCY_TIME_ZONE, agencyDayStartMs, agencyDayEndMs, agencyDateParts, agencyDateInputBoundsMs, isolateBidi } from '@/utils/format'
 import { strings } from '@/lang/dashboard'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as helpStrings } from '@/lang/help-texts'
@@ -120,13 +120,13 @@ const startOfDay = (d: Date) => new Date(agencyDayStartMs(d))
 const endOfDay = (d: Date) => new Date(agencyDayEndMs(d))
 const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 24 * 60 * 60 * 1000)
 
-const formatDate = (value: Date | string) => new Intl.DateTimeFormat(uiLocale(), {
+const formatDate = (value: Date | string) => isolateBidi(new Intl.DateTimeFormat(uiLocale(), {
   timeZone: AGENCY_TIME_ZONE, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
-}).format(new Date(value))
+}).format(new Date(value)))
 
-const formatDay = (value: Date | string) => new Intl.DateTimeFormat(uiLocale(), {
+const formatDay = (value: Date | string) => isolateBidi(new Intl.DateTimeFormat(uiLocale(), {
   timeZone: AGENCY_TIME_ZONE, day: '2-digit', month: 'short', year: 'numeric',
-}).format(new Date(value))
+}).format(new Date(value)))
 
 // F-06 — a return-before-from booking (an early return moved `to` before
 // `from`) must not render an inverted range: show the earlier date first.

@@ -5,6 +5,8 @@ import Layout from '@/components/Layout'
 import Footer from '@/components/Footer'
 import * as CommercialService from '@/services/CommercialService'
 import env from '@/config/env.config'
+import * as bookcarsHelper from ':bookcars-helper'
+import * as langHelper from '@/utils/langHelper'
 
 import '@/assets/css/pricing.css'
 
@@ -58,10 +60,10 @@ setPricing(null)
         {pricing && (
           <section className="pricing-card">
             <div className="price">
-              <span className="amount">{pricing.monthlyAmount.toLocaleString()} {pricing.currency}</span>
+              <span className="amount">{bookcarsHelper.formatPrice(pricing.monthlyAmount, pricing.currency, langHelper.getLanguage())}</span>
               <span> {strings.PER_MONTH}</span>
             </div>
-            <div className="row"><span>{strings.SETUP}</span><strong>{pricing.setupAmount.toLocaleString()} {pricing.currency}</strong></div>
+            <div className="row"><span>{strings.SETUP}</span><strong>{bookcarsHelper.formatPrice(pricing.setupAmount, pricing.currency, langHelper.getLanguage())}</strong></div>
             <div className="row"><span>{strings.TRIAL}</span><strong>{pricing.trialDays} {strings.DAYS}</strong></div>
             <div className="row"><span>{strings.GRACE}</span><strong>{pricing.graceDays} {strings.DAYS}</strong></div>
             {!pricing.priceRuled && <p className="note">{strings.PRICE_PROPOSED}</p>}

@@ -347,7 +347,21 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
       if (queueRequestRef.current !== request) {
         return // superseded, closed or unmounted: ignore the late result
       }
-      setQueue(rows)
+      // Defence in depth (22 Dec 2026): the backend excludes handed-
+      // over/closed bookings, but never render one as "car not
+      // collected" even from a stale response — and when THIS booking
+      // is already handed over/closed it can never be a queue row.
+      setQueue(rows.filter((row) => {
+        const rowLifecycle = row.booking.lifecycle as bookcarsTypes.ContractLifecycle | undefined
+        const rowClosed = row.booking.status === bookcarsTypes.BookingStatus.Cancelled
+          || row.booking.status === bookcarsTypes.BookingStatus.Void
+        if (rowClosed
+          || (rowLifecycle !== bookcarsTypes.ContractLifecycle.Draft
+            && rowLifecycle !== bookcarsTypes.ContractLifecycle.Confirmed)) {
+          return false
+        }
+        return noShowEligible || String(row.booking._id) !== String(booking._id)
+      }))
       setQueueStatus('loaded')
     } catch (err) {
       if (queueRequestRef.current !== request) {
@@ -604,6 +618,9 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
       <div style={sectionSx}>
         <h4 style={{ margin: '0 0 4px' }}>{strings.NOSHOW_TITLE}</h4>
         <p style={{ margin: 0, fontSize: 13 }}>{strings.NOSHOW_HELP}</p>
+        {!noShowEligible && (
+          <p style={{ margin: '6px 0 0', fontWeight: 600 }}>{strings.NOSHOW_NOT_APPLICABLE}</p>
+        )}
         {noShow?.calledAt && (
           <p style={{ margin: '6px 0 0' }}>
             {strings.NOSHOW_RECORDED
@@ -646,7 +663,10 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
         {queueOpen && canViewQueue && (
           <div data-testid="noshow-queue">
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <p style={{ margin: '4px 0', fontWeight: 600 }}>{strings.NOSHOW_QUEUE_TITLE}</p>
+              {/* Neutral heading always; the assertive "pickups passed,
+                  car not collected" line renders ONLY above real rows,
+                  never over the empty state (22 Dec 2026 screenshot). */}
+              <p style={{ margin: '4px 0', fontWeight: 600 }}>{strings.NOSHOW_QUEUE_HEADING}</p>
               {queueStatus === 'loaded' && (
                 <Button size="small" sx={btnSx} onClick={() => void loadQueue()}>
                   {strings.NOSHOW_QUEUE_REFRESH}
@@ -668,6 +688,12 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
               </Alert>
             )}
             {queueStatus === 'loaded' && queue.length === 0 && <p style={{ margin: 0 }}>{strings.NOSHOW_QUEUE_EMPTY}</p>}
+            {queueStatus === 'loaded' && queue.length > 0 && (
+              <p style={{ margin: '2px 0', fontWeight: 600 }}>{strings.NOSHOW_QUEUE_TITLE}</p>
+            )}
+            {queueStatus === 'loaded' && queue.length > 0 && !noShowEligible && (
+              <p style={{ margin: '2px 0', fontSize: 13 }}>{strings.NOSHOW_QUEUE_OTHERS}</p>
+            )}
             {queueStatus === 'loaded' && queue.map((row) => (
               <div key={row.booking._id} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '6px 0', borderTop: '1px solid #f0f0f0' }}>
                 <span style={{ fontWeight: 600 }}>{phaseLabel(row.phase)}</span>

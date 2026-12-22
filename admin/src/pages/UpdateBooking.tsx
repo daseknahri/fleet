@@ -1816,10 +1816,10 @@ const UpdateBooking = () => {
                         <>
                           <div>{strings.AMEND_NEXT_RESERVATION
                             .replace('{reference}', amendNext.reference || '')
-                            .replace('{from}', new Date(amendNext.from).toLocaleString())
-                            .replace('{to}', new Date(amendNext.to).toLocaleString())}</div>
+                            .replace('{from}', formatAgencyDateTime(amendNext.from))
+                            .replace('{to}', formatAgencyDateTime(amendNext.to))}</div>
                           <Button size="small" variant="outlined" sx={{ mt: 1 }} onClick={() => setAmendTo(toLocalInput(amendNext.from))}>
-                            {strings.AMEND_EXTEND_UNTIL_MAX.replace('{date}', new Date(amendNext.from).toLocaleString())}
+                            {strings.AMEND_EXTEND_UNTIL_MAX.replace('{date}', formatAgencyDateTime(amendNext.from))}
                           </Button>
                         </>
                       ) : <div>{strings.AMEND_NO_NEXT}</div>}

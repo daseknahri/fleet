@@ -8968,6 +8968,55 @@ export const noShowQueueRoleAllowed = (role?: bookcarsTypes.AgencyRole | string)
 
 export type NoShowQueuePhase = 'call-now' | 'waiting' | 'cancel-now' | 'coming'
 
+// Queue eligibility (22 Dec 2026): a booking whose car is already
+// out must NEVER appear as "pickup passed, car not collected" —
+// even if its lifecycle/status fields are stale or inconsistent
+// (user screenshot: car handed over, next action Return, yet the
+// queue heading claimed the opposite). Lifecycle draft/confirmed is
+// necessary but not sufficient: a recorded handover/return
+// inspection, an early return, a closed breakdown or a recorded
+// deposit settlement each prove the pickup already happened, so any
+// one of them excludes the row regardless of the other fields.
+// Pure + exported so the matrix is unit-tested without a DB.
+export interface NoShowQueueCandidate {
+  status?: string
+  lifecycle?: string
+  deletedAt?: Date | string | null
+  earlyReturn?: { returnedAt?: Date | string | null } | null
+  breakdown?: { closedAt?: Date | string | null } | null
+  depositSettlement?: { recordedAt?: Date | string | null } | null
+  closeWithBalance?: { recordedAt?: Date | string | null } | null
+}
+
+export const noShowQueueEligible = (
+  booking: NoShowQueueCandidate,
+  hasHandoverOrReturnInspection = false,
+): boolean => {
+  if (hasHandoverOrReturnInspection) {
+    return false
+  }
+  if (booking.deletedAt) {
+    return false
+  }
+  if (booking.status === bookcarsTypes.BookingStatus.Void
+    || booking.status === bookcarsTypes.BookingStatus.Cancelled) {
+    return false
+  }
+  // Active = car out, returnReview/completed/cancelled = closed:
+  // only a not-yet-handed-over draft/confirmed booking can no-show.
+  if (booking.lifecycle !== bookcarsTypes.ContractLifecycle.Draft
+    && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Confirmed) {
+    return false
+  }
+  if (booking.earlyReturn?.returnedAt
+    || booking.breakdown?.closedAt
+    || booking.depositSettlement?.recordedAt
+    || booking.closeWithBalance?.recordedAt) {
+    return false
+  }
+  return true
+}
+
 export const noShowQueuePhase = (
   from: Date | string,
   workflow: { callOutcome?: string, calledAt?: Date | string } | undefined,
@@ -9003,6 +9052,15 @@ export const getNoShowQueue = async (req: Request, res: Response) => {
     const filter: mongoose.QueryFilter<env.Booking> = {
       status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
       lifecycle: { $in: [bookcarsTypes.ContractLifecycle.Draft, bookcarsTypes.ContractLifecycle.Confirmed] },
+      // Car-already-out proofs exclude the row at query level too
+      // (stale lifecycle must not resurrect a handed-over booking);
+      // noShowQueueEligible re-checks every row after the fetch.
+      $nor: [
+        { 'earlyReturn.returnedAt': { $exists: true, $ne: null } },
+        { 'breakdown.closedAt': { $exists: true, $ne: null } },
+        { 'depositSettlement.recordedAt': { $exists: true, $ne: null } },
+        { 'closeWithBalance.recordedAt': { $exists: true, $ne: null } },
+      ],
       // 14-day window: ancient never-collected drafts must not bury
       // today's pickups under the 200-row oldest-first limit.
       from: { $lt: new Date(), $gte: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000) },
@@ -9022,10 +9080,21 @@ export const getNoShowQueue = async (req: Request, res: Response) => {
     }
     // maxTimeMS: a slow query must fail as a visible 500 (admin shows
     // it with Retry) instead of hanging past the client timeout.
-    const rows = await Booking.find(filter)
+    const candidates = await Booking.find(filter)
       .populate<{ car: env.CarInfo }>('car', '_id name')
       .populate<{ driver: env.UserInfo }>('driver', '_id fullName phone')
       .sort({ from: 1 }).limit(200).maxTimeMS(10000).lean()
+    // A handover (or return) inspection is the ground truth that the
+    // car left, whatever lifecycle says: drop those bookings even
+    // when every booking field still looks pre-pickup.
+    const inspectedIds = candidates.length > 0
+      ? await ContractInspection.distinct('booking', {
+        booking: { $in: candidates.map((row) => row._id) },
+        type: { $in: [bookcarsTypes.InspectionType.Handover, bookcarsTypes.InspectionType.Return] },
+      }).maxTimeMS(10000)
+      : []
+    const inspected = new Set(inspectedIds.map((id) => String(id)))
+    const rows = candidates.filter((row) => noShowQueueEligible(row, inspected.has(String(row._id))))
     const now = Date.now()
     res.json(rows.map((row) => {
       const { cancelAfter, phase } = noShowQueuePhase(row.from, row.noShowWorkflow, now)

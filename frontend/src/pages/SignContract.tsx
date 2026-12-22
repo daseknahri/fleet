@@ -6,6 +6,7 @@ import * as SigningService from '@/services/SigningService'
 import { strings } from '@/lang/sign-contract'
 import { formatDateTimeCasablanca } from '@/utils/dateHelper'
 import * as langHelper from '@/utils/langHelper'
+import * as bookcarsHelper from ':bookcars-helper'
 
 import '@/assets/css/sign-contract.css'
 
@@ -187,7 +188,8 @@ const SignContract = () => {
     }
   }
 
-  const formatAmount = (n?: number) => (n === undefined ? '' : n.toLocaleString(language))
+  // Whole amount+currency as one bidi-isolated token in Arabic.
+  const formatAmount = (n?: number, currency?: string) => (n === undefined ? '' : bookcarsHelper.formatPrice(n, currency || '', language))
 
   return (
     <div className="sign-contract" dir={dir}>
@@ -262,19 +264,19 @@ const SignContract = () => {
               </div>
               <div>
                 <dt>{strings.RENTAL_TOTAL}</dt>
-                <dd>{`${formatAmount(summary.rentalTotal)} ${summary.currency}`}</dd>
+                <dd>{formatAmount(summary.rentalTotal, summary.currency)}</dd>
               </div>
               <div>
                 <dt>{strings.DEPOSIT}</dt>
-                <dd>{`${formatAmount(summary.depositAmount)} ${summary.currency}`}</dd>
+                <dd>{formatAmount(summary.depositAmount, summary.currency)}</dd>
               </div>
               <div>
                 <dt>{strings.PAID}</dt>
-                <dd>{`${formatAmount(summary.paidAmount)} ${summary.currency}`}</dd>
+                <dd>{formatAmount(summary.paidAmount, summary.currency)}</dd>
               </div>
               <div>
                 <dt>{strings.DUE_AT_PICKUP}</dt>
-                <dd>{`${formatAmount(summary.balanceDue)} ${summary.currency}`}</dd>
+                <dd>{formatAmount(summary.balanceDue, summary.currency)}</dd>
               </div>
               {summary.pickupLocation && (
                 <div>

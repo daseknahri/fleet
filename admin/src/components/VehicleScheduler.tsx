@@ -10,6 +10,7 @@ import {
   AGENCY_TIME_ZONE,
   agencyDateInputBoundsMs,
   agencyDateParts,
+  isolateBidi,
 } from '@/utils/format'
 
 // Calendar heavy fix 21 Dec 2026 — purpose-built calendar replacing the
@@ -284,8 +285,8 @@ setCars([])
       return {
         id: booking._id,
         kind: 'booking' as const,
-        title: `${client} · ${timeFmt.format(new Date(fromMs))}${plate ? ` · ${plate}` : ''}${booking.delivery?.requested ? ` · ${t.deliverTo}` : booking.returnCollection?.requested ? ` · ${t.collectFrom}` : ''}`,
-        tooltip: `${client} — ${car?.name || t.deletedCar}${plate ? ` (${plate})` : ''} · ${dateTimeFmt.format(new Date(fromMs))} → ${dateTimeFmt.format(new Date(toMs))} · ${helper.getBookingStatus(booking.status)}${legNote ? ` · ${legNote}` : ''}`,
+        title: `${client} · ${isolateBidi(timeFmt.format(new Date(fromMs)))}${plate ? ` · ${plate}` : ''}${booking.delivery?.requested ? ` · ${t.deliverTo}` : booking.returnCollection?.requested ? ` · ${t.collectFrom}` : ''}`,
+        tooltip: `${client} — ${car?.name || t.deletedCar}${plate ? ` (${plate})` : ''} · ${isolateBidi(dateTimeFmt.format(new Date(fromMs)))} → ${isolateBidi(dateTimeFmt.format(new Date(toMs)))} · ${helper.getBookingStatus(booking.status)}${legNote ? ` · ${legNote}` : ''}`,
         fromMs,
         toMs,
         carId: car?._id || booking.carId,
@@ -561,7 +562,7 @@ return fmt(selected, { weekday: 'long', day: 'numeric', month: 'long', year: 'nu
               <button type="button" className="cal-day-number" onClick={() => {
  setSelected(d); setView('day') 
 }}>
-                {headFmt.format(new Date(boundsOf(d).start + 12 * 3600 * 1000))}
+                {isolateBidi(headFmt.format(new Date(boundsOf(d).start + 12 * 3600 * 1000)))}
               </button>
               {plusBtn(d)}
             </div>
@@ -589,7 +590,7 @@ return <Typography sx={{ p: 2 }}>{t.empty}</Typography>
             onClick={() => openEvent(e)}
           >
             <span className="cal-day-time">
-              {`${timeFmt.format(new Date(e.fromMs))} → ${dateTimeFmt.format(new Date(e.toMs))}`}
+              {`${isolateBidi(timeFmt.format(new Date(e.fromMs)))} → ${isolateBidi(dateTimeFmt.format(new Date(e.toMs)))}`}
             </span>
             <span className="cal-day-title">{e.tooltip}</span>
           </button>

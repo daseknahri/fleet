@@ -1,20 +1,29 @@
 import * as bookcarsTypes from ':bookcars-types'
 import CurrencyConverter, { currencies } from ':currency-converter'
 
-/**
- * Format a number.
- *
- * @export
- * @param {number} x
- * @param {string} language ISO 639-1 language code
- * @returns {string}
- */
-export const formatNumber = (x: number, language: string): string => {
+// Arabic bidi fix (22 Dec 2026): the space thousand-separator is a
+// bidi-neutral character, so inside an RTL sentence the digit groups
+// of "2 700 MAD" reorder visually ("700 2") and a date's parts
+// scramble the same way. Wrap Arabic amounts/numbers in a left-to-
+// right isolate (U+2066..U+2069) so the whole token keeps its
+// logical order wherever it is embedded. Other languages are
+// byte-identical to before. UI strings only: no backend caller
+// formats money with this helper (PDF/email use their own path).
+export const isolateLtr = (text: string, language: string): string => (
+  language?.startsWith('ar') ? `\u2066${text}\u2069` : text
+)
+
+const formatNumberRaw = (x: number, language: string): string => {
   const parts: string[] = String(x % 1 !== 0 ? x.toFixed(2) : x).split('.')
   const separator = language === 'en' ? ',' : ' '
   parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, separator)
   return parts.join('.')
 }
+
+/** Format a number (bidi-isolated in Arabic, see above). */
+export const formatNumber = (x: number, language: string): string => (
+  isolateLtr(formatNumberRaw(x, language), language)
+)
 
 /**
  * Format a Date number to two digits.
@@ -292,13 +301,15 @@ export const currencyRTL = (currencySymbol: string) => {
  * @returns {boolean}
  */
 export const formatPrice = (price: number, currency: string, language: string) => {
-  const formatedPrice = formatNumber(price, language)
+  const formatedPrice = formatNumberRaw(price, language)
 
+  // Isolate number+currency as ONE token: isolating the number alone
+  // still lets "MAD" jump to the wrong side in Arabic.
   if (currencyRTL(currency)) {
-    return `${currency}${formatedPrice}`
+    return isolateLtr(`${currency}${formatedPrice}`, language)
   }
 
-  return `${formatedPrice} ${currency}`
+  return isolateLtr(`${formatedPrice} ${currency}`, language)
 }
 
 /**

@@ -31,18 +31,29 @@ export const formatAmount = (amount: number | undefined | null, currency?: strin
   `\u2066${new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0)} ${currency || env.CURRENCY}\u2069`
 )
 
+// Arabic bidi fix (22 Dec 2026): an ar-MA date ("21 دجنبر 2026،
+// 20:46") mixes RTL month text with digit groups; embedded in an
+// Arabic sentence its parts reorder. A first-strong isolate
+// (U+2068..U+2069) keeps the date one unit with its own internal
+// order. Amounts above already carry an LTR isolate; dates need
+// FSI, not LRI, because the month name is Arabic. FR/EN/ES strings
+// stay byte-identical.
+export const isolateBidi = (text: string) => (
+  UserService.getLanguage() === 'ar' ? `\u2068${text}\u2069` : text
+)
+
 export const formatDateTime = (value: Date | string | undefined | null) => (value
-  ? new Intl.DateTimeFormat(uiLocale(), {
+  ? isolateBidi(new Intl.DateTimeFormat(uiLocale(), {
     timeZone: AGENCY_TIME_ZONE,
     year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-  }).format(new Date(value))
+  }).format(new Date(value)))
   : '—')
 
 export const formatDate = (value: Date | string | undefined | null) => (value
-  ? new Intl.DateTimeFormat(uiLocale(), {
+  ? isolateBidi(new Intl.DateTimeFormat(uiLocale(), {
     timeZone: AGENCY_TIME_ZONE,
     year: 'numeric', month: 'short', day: 'numeric',
-  }).format(new Date(value))
+  }).format(new Date(value)))
   : '—')
 
 // Offset (ms) of the agency timezone at the given instant, derived
