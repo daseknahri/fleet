@@ -9,6 +9,8 @@ import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import env from '@/config/env.config'
 import { strings } from '@/lang/bookings'
+import { strings as commonStrings } from '@/lang/common'
+import { strings as filterStrings } from '@/lang/booking-filter'
 import { strings as helpStrings } from '@/lang/help-texts'
 import { strings as trashStrings } from '@/lang/trash'
 import { strings as cancelStrings } from '@/lang/cancel-requests'
@@ -87,7 +89,27 @@ const Bookings = () => {
   // restores their checkboxes/fields from the URL.
   const filterKey = searchParams.toString()
   const [loadingSuppliers, setLoadingSuppliers] = useState(true)
+  // Filter collapse 22 Dec 2026: collapsed by default on every
+  // viewport (was: rail always open on desktop, toggle mobile-only).
+  // Active filters show as a count badge + chips while collapsed,
+  // with clear-all next to the toggle.
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const activeChips: string[] = [
+    ...(statusParam ? [commonStrings.STATUS] : []),
+    ...(supplierParam ? [commonStrings.SUPPLIER] : []),
+    ...(filter?.keyword ? [`${commonStrings.SEARCH}: ${filter.keyword}`] : []),
+    ...(filter?.from ? [`${commonStrings.FROM}: ${searchParams.get('from')}`] : []),
+    ...(filter?.to ? [`${commonStrings.TO}: ${searchParams.get('to')}`] : []),
+    ...(filter?.pickupLocation ? [filterStrings.PICK_UP_LOCATION] : []),
+    ...(filter?.dropOffLocation ? [filterStrings.DROP_OFF_LOCATION] : []),
+    ...(filter?.channel ? [filterStrings.CHANNEL] : []),
+  ]
+  const activeCount = activeChips.length
+  const clearAllFilters = () => {
+    const next = new URLSearchParams(searchParams)
+    ;['status', 'suppliers', 'q', 'from', 'to', 'pickup', 'dropoff', 'channel'].forEach((key) => next.delete(key))
+    setSearchParams(next)
+  }
   const [rowCount, setRowCount] = useState<number | null>(null)
   const [offset, setOffset] = useState(0)
 
@@ -160,8 +182,26 @@ const Bookings = () => {
               <HelpIcon text={strings.HELP_BOOKINGS} />
             </div>
             <div className="bookings-head__actions">
-              <Button variant="outlined" startIcon={<TuneRoundedIcon />} className="bookings-filters-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((v) => !v)}>
+              {canManageBookings && (
+                <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/trash')}>
+                  {trashStrings.VIEW_TRASH}
+                </Button>
+              )}
+              {canManageBookings && (
+                <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/cancel-requests')}>
+                  {cancelStrings.TITLE}
+                </Button>
+              )}
+              {canManageBookings && (
+                <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/amend-requests')}>
+                  {amendStrings.TITLE}
+                </Button>
+              )}
+              <Button variant="outlined" startIcon={<TuneRoundedIcon />} className="bookings-filters-toggle" aria-expanded={filtersOpen} aria-controls="bookings-filters-panel" onClick={() => setFiltersOpen((v) => !v)}>
                 {strings.FILTERS}
+                {activeCount > 0 && (
+                  <span className="bookings-filters-count" aria-label={`${activeCount}`}>{activeCount}</span>
+                )}
               </Button>
               {canManageBookings && (
                 <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => navigate('/create-booking')}>
@@ -170,25 +210,20 @@ const Bookings = () => {
               )}
             </div>
           </div>
-          <div className={`bookings-body${filtersOpen ? ' bookings-body--filters-open' : ''}`}>
-          <div className="col-1">
+          {activeCount > 0 && (
+            <div className="bookings-active-filters">
+              {!filtersOpen && activeChips.map((chip) => (
+                <span key={chip} className="bookings-filter-chip">{chip}</span>
+              ))}
+              <Button variant="text" size="small" className="bookings-filters-clear" onClick={clearAllFilters}>
+                {strings.CLEAR_FILTERS}
+              </Button>
+            </div>
+          )}
+          <div className={`bookings-body${filtersOpen ? ' bookings-body-filters-open' : ''}`}>
+          <div className="col-1" id="bookings-filters-panel">
             {leftPanel && (
               <>
-                {canManageBookings && (
-                  <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/trash')}>
-                    {trashStrings.VIEW_TRASH}
-                  </Button>
-                )}
-                {canManageBookings && (
-                  <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/cancel-requests')}>
-                    {cancelStrings.TITLE}
-                  </Button>
-                )}
-                {canManageBookings && (
-                  <Button variant="text" size="small" className="bookings-queue-link" onClick={() => navigate('/amend-requests')}>
-                    {amendStrings.TITLE}
-                  </Button>
-                )}
                 {admin
                   && (
                     <SupplierFilter
@@ -197,6 +232,7 @@ const Bookings = () => {
                       initialSuppliers={supplierParam ? supplierParam.split(',').filter(Boolean) : undefined}
                       onChange={handleSupplierFilterChange}
                       className="cl-supplier-filter"
+                      collapse
                     />
                   )}
                 <StatusFilter
@@ -204,6 +240,7 @@ const Bookings = () => {
                   initialStatuses={selectedStatuses}
                   onChange={handleStatusFilterChange}
                   className="cl-status-filter"
+                  collapse
                 />
                 <BookingFilter
                   key={`filter-${filterKey}`}
@@ -211,7 +248,7 @@ const Bookings = () => {
                   onSubmit={handleBookingFilterSubmit}
                   language={(user && user.language) || env.DEFAULT_LANGUAGE}
                   className="cl-booking-filter"
-                  collapse={!env.isMobile}
+                  collapse
                 />
               </>
             )}
