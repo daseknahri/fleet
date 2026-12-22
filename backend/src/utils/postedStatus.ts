@@ -16,6 +16,13 @@ export const postedStatusOr = [
   { status: null },
 ]
 
+// In-memory twin of postedStatusOr for a loaded document: Posted, or a
+// legacy row with missing/null status. Link endpoints must use this, not
+// `status === Posted`, or a legacy row the journal lists as unlinked can
+// never be linked (409 on every tap, 22 Dec 2026).
+export const isPostedStatus = (status?: string | null): boolean => !status
+  || status === bookcarsTypes.RentalPaymentStatus.Posted
+
 export const postedMatch = (bookingId: mongoose.Types.ObjectId) => ({
   booking: bookingId,
   $or: postedStatusOr,

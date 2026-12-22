@@ -15,7 +15,7 @@ import User from '../models/User'
 import { getPendingWireRefundAmount, getRentDebitsSince, LedgerError, confirmRentalPayment, getCumulativeRefundTotal, getPurposeRemaining, isDuplicateKeyError, isReplayOf, linkLedgerBankPayment, linkLedgerCashPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
 import { getContractReceivable, getContractReceivables } from '../utils/contractReceivable'
 import { isWhatsAppClaimStale } from '../utils/whatsappClaim'
-import { postedStatusOr } from '../utils/postedStatus'
+import { isPostedStatus, postedStatusOr } from '../utils/postedStatus'
 import { casablancaDayStart, parseDateRange } from '../utils/casablancaDate'
 import { APPROVAL_CURRENCY, approvalRequiredFor, findLatestApproval, produceApprovalRequest, toMad } from '../utils/approvalProducer'
 import { DEFAULT_PAGE_SIZE, parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
@@ -1611,7 +1611,7 @@ export const linkCashSession = async (req: Request, res: Response) => {
       res.sendStatus(404)
       return
     }
-    if (payment.method !== bookcarsTypes.RentalPaymentMethod.Cash || payment.status !== bookcarsTypes.RentalPaymentStatus.Posted) {
+    if (payment.method !== bookcarsTypes.RentalPaymentMethod.Cash || !isPostedStatus(payment.status)) {
       res.status(409).send('Only a posted cash payment can be linked to a cash session')
       return
     }
@@ -1636,7 +1636,7 @@ export const linkCashSession = async (req: Request, res: Response) => {
       res.status(404).send('Open cash session not found')
       return
     }
-    if (session.currency !== payment.currency) {
+    if (payment.currency && session.currency !== payment.currency) {
       res.status(409).send('Cash session currency does not match the payment currency')
       return
     }
@@ -1686,7 +1686,7 @@ export const linkBankSession = async (req: Request, res: Response) => {
       res.sendStatus(404)
       return
     }
-    if (payment.method !== bookcarsTypes.RentalPaymentMethod.BankTransfer || payment.status !== bookcarsTypes.RentalPaymentStatus.Posted) {
+    if (payment.method !== bookcarsTypes.RentalPaymentMethod.BankTransfer || !isPostedStatus(payment.status)) {
       res.status(409).send('Only a posted bank-transfer payment can be linked to a bank session')
       return
     }
@@ -1708,7 +1708,7 @@ export const linkBankSession = async (req: Request, res: Response) => {
       res.status(404).send('Open bank session not found')
       return
     }
-    if (session.currency !== payment.currency) {
+    if (payment.currency && session.currency !== payment.currency) {
       res.status(409).send('Bank session currency does not match the payment currency')
       return
     }

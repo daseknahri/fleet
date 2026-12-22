@@ -1168,11 +1168,24 @@ const buildJournal = async (req: Request) => {
   // the two $or clauses (posted status, unlinked session) combine
   // under $and: a legacy null-status row is collected money and belongs
   // in this list.
+  // A payment that already has a drawer movement IS linked, even when
+  // its cashSession/bankSession stamp was never written (legacy rows):
+  // listing it as unlinked made every Link tap 409 "already linked".
+  // Exclude movement-backed payments from both lists, and scope each
+  // list to the viewed session's currency (a foreign-currency payment
+  // can never link into this session; listing it was a guaranteed 409
+  // and mixed currencies into the journal total).
+  const movementBackedIds = await CashMovement.distinct('rentalPayment', {
+    supplier: session.supplier,
+    rentalPayment: { $ne: null },
+  })
   const unlinkedFilter: Record<string, unknown> = {
     supplier: session.supplier,
     method: bookcarsTypes.RentalPaymentMethod.Cash,
+    _id: { $nin: movementBackedIds },
     $and: [
       { $or: postedStatusOr },
+      { $or: [{ currency: session.currency }, { currency: { $exists: false } }, { currency: null }] },
       { $or: [{ cashSession: { $exists: false } }, { cashSession: null }] },
     ],
   }
@@ -1210,8 +1223,10 @@ const buildJournal = async (req: Request) => {
   const unlinkedBankFilter: Record<string, unknown> = {
     supplier: session.supplier,
     method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
+    _id: { $nin: movementBackedIds },
     $and: [
       { $or: postedStatusOr },
+      { $or: [{ currency: session.currency }, { currency: { $exists: false } }, { currency: null }] },
       { $or: [{ bankSession: { $exists: false } }, { bankSession: null }] },
     ],
   }

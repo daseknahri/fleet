@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Card, CardContent, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography } from '@mui/material'
 import AccountBalanceWalletRoundedIcon from '@mui/icons-material/AccountBalanceWalletRounded'
 import SavingsRoundedIcon from '@mui/icons-material/SavingsRounded'
@@ -246,8 +246,12 @@ const CashJournal = () => {
   // is per-session: linking into a different session than the one being
   // viewed would be a surprise, so the button is disabled unless the
   // viewed session is open and of the matching account).
+  const linkingRef = useRef(false)
   const handleLinkUnlinked = async (paymentId: string, kind: 'cash' | 'bank') => {
-    if (!session?._id || linkingId) return
+    // Synchronous ref lock: linkingId state alone lets a same-tick
+    // double tap fire two POSTs (second one 409s).
+    if (!session?._id || linkingRef.current) return
+    linkingRef.current = true
     setLinkingId(paymentId)
     try {
       if (kind === 'cash') {
@@ -258,7 +262,12 @@ const CashJournal = () => {
       await onLoad(UserService.getCurrentUser() || undefined)
     } catch (error) {
       helper.error(error)
+      // Refresh after a refusal: the row may already be linked (stale
+      // list) or the session closed elsewhere. Without this the stale
+      // row stays tappable and every retry repeats the same 409.
+      await onLoad(UserService.getCurrentUser() || undefined)
     } finally {
+      linkingRef.current = false
       setLinkingId('')
     }
   }
