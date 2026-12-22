@@ -645,6 +645,23 @@ export interface DepositSettlement {
   keptPaymentIds?: string[]
 }
 
+/**
+ * Delivery-to-customer / collection-from-customer leg (22 Dec 2026):
+ * the agency brings the car to the client at the pickup time and/or
+ * collects it from the client at the return time. `fee` is folded
+ * into the rental total (like the one-way fee); absent on legacy
+ * bookings = not requested.
+ */
+export interface BookingDelivery {
+  requested: boolean
+  /** Home / hotel / airport address or place name (required when requested). */
+  address?: string
+  /** Contact phone for the driver doing the delivery/collection. */
+  phone?: string
+  /** Flat fee folded into price / rentalTotal (0 = free). */
+  fee?: number
+}
+
 export interface AgencyReturnSettings {
   _id?: string
   supplier: string | User
@@ -659,6 +676,10 @@ export interface AgencyReturnSettings {
   lateFeePerDay?: number
   /** R10-C11 — flat one-way fee charged at checkout when drop-off differs from pickup. */
   oneWayFee?: number
+  /** Delivery-to-customer default fee (22 Dec 2026): pre-fills the per-booking delivery fee; staff can edit it per booking, 0/unset = free. */
+  deliveryFee?: number
+  /** Collection-from-customer default fee (22 Dec 2026): pre-fills the per-booking collection fee; staff can edit it per booking, 0/unset = free. */
+  collectionFee?: number
   /** R10-C14 — no-show fee: an optional LOWER cap on the deposit top-up toward the first day (ruling 21 Dec 2026: total kept never exceeds the first day; unset = top-up only). */
   noShowFeeAmount?: number
   createdAt?: Date
@@ -675,6 +696,8 @@ export interface UpdateAgencyReturnSettingsPayload {
   lateFeePerHour?: number | null
   lateFeePerDay?: number | null
   oneWayFee?: number | null
+  deliveryFee?: number | null
+  collectionFee?: number | null
   noShowFeeAmount?: number | null
 }
 
@@ -877,6 +900,10 @@ export interface Booking {
   price?: number
   /** R10-C11 — flat one-way fee collected at checkout (0 when same-location). */
   oneWayFee?: number
+  /** Delivery to the customer at pickup time (22 Dec 2026). Staff-set only; storefront does not offer it yet. */
+  delivery?: BookingDelivery
+  /** Collection from the customer at return time (22 Dec 2026). */
+  returnCollection?: BookingDelivery
   sessionId?: string
   paymentIntentId?: string
   customerId?: string
@@ -1220,6 +1247,11 @@ export interface BookingAmendmentCorrection {
   /** R13-LIFE-09 — contract-driver change recorded by an amendment. */
   driverBefore?: string
   driverAfter?: string
+  /** Delivery/collection change recorded by a booking update (22 Dec 2026), human-readable leg summary. */
+  deliveryBefore?: string
+  deliveryAfter?: string
+  collectionBefore?: string
+  collectionAfter?: string
   optionsBefore?: CarOptions
   optionsAfter?: CarOptions
   // R6-35 — the deposit kept on a vehicle change despite a
@@ -1426,6 +1458,10 @@ export interface BookingFinancialSnapshot {
   fxAt?: Date
   /** R10-C11 — flat one-way fee folded into rentalTotal (0 when same-location). */
   oneWayFee?: number
+  /** Delivery fee folded into rentalTotal (22 Dec 2026; 0/absent when no delivery). */
+  deliveryFee?: number
+  /** Collection fee folded into rentalTotal (22 Dec 2026; 0/absent when no collection). */
+  collectionFee?: number
 }
 
 export interface CheckoutPayload {
@@ -1501,6 +1537,9 @@ export interface CalendarBooking {
   driverId: string
   pickupLocationId?: string
   dropOffLocationId?: string
+  /** Delivery/collection legs for the calendar chip + tooltip (22 Dec 2026). */
+  delivery?: BookingDelivery
+  returnCollection?: BookingDelivery
   supplier: { _id: string, fullName?: string } | null
   car: { _id: string, name?: string, licensePlate?: string } | null
   driver: { _id: string, fullName?: string } | null

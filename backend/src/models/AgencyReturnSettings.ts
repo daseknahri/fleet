@@ -18,6 +18,11 @@ const schema = new Schema<env.AgencyReturnSettings>({
   lateFeePerHour: { type: Number, min: 0 },
   lateFeePerDay: { type: Number, min: 0 },
   oneWayFee: { type: Number, min: 0 },
+  // Delivery/collection default fees (22 Dec 2026): pre-fill the
+  // per-booking fee when staff tick delivery/collection; the
+  // per-booking fee stays editable, absent/0 = free.
+  deliveryFee: { type: Number, min: 0 },
+  collectionFee: { type: Number, min: 0 },
   noShowFeeAmount: { type: Number, min: 0 },
 }, { timestamps: true, strict: true, collection: 'AgencyReturnSettings' })
 

@@ -123,8 +123,8 @@ describe('buildCalendarPipeline', () => {
     const pipeline = buildCalendarPipeline(baseArgs)
     const project = pipeline.find((stage) => '$project' in stage) as { $project: Record<string, unknown> }
     expect(Object.keys(project.$project).sort()).toEqual([
-      '_id', 'car', 'carId', 'channel', 'driver', 'driverId', 'dropOffLocationId',
-      'from', 'pickupLocationId', 'reference', 'status', 'supplier', 'supplierId', 'to',
+      '_id', 'car', 'carId', 'channel', 'delivery', 'driver', 'driverId', 'dropOffLocationId',
+      'from', 'pickupLocationId', 'reference', 'returnCollection', 'status', 'supplier', 'supplierId', 'to',
     ])
     expect(project.$project.carId).toBe('$car')
     expect(project.$project.car).toEqual({ $ifNull: ['$carDoc', null] })

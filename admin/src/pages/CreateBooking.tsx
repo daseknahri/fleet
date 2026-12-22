@@ -47,6 +47,8 @@ import DateTimePicker from '@/components/DateTimePicker'
 import DatePicker from '@/components/DatePicker'
 import { Option, Supplier } from '@/models/common'
 import { createSchema, CreateFormFields } from '@/models/BookingForm'
+import DeliveryFields, { emptyLeg, legError, legPayload } from '@/components/DeliveryFields'
+import type { DeliveryLegForm } from '@/components/DeliveryFields'
 
 import useDirtyFormWarning from '@/hooks/useDirtyFormWarning'
 import '@/assets/css/create-booking.css'
@@ -97,6 +99,8 @@ const CreateBooking = () => {
   const [reservedLoadFailed, setReservedLoadFailed] = useState(false)
   const [agentsLoadFailed, setAgentsLoadFailed] = useState(false)
   const [overlapWarning, setOverlapWarning] = useState(false)
+  const [deliveryLeg, setDeliveryLeg] = useState<DeliveryLegForm>(emptyLeg())
+  const [collectionLeg, setCollectionLeg] = useState<DeliveryLegForm>(emptyLeg())
   const [discountAmount, setDiscountAmount] = useState('')
   const [discountReason, setDiscountReason] = useState('')
 
@@ -264,6 +268,12 @@ const CreateBooking = () => {
     }
     setOverlapWarning(false)
 
+    const legProblem = legError(deliveryLeg) || legError(collectionLeg)
+    if (legProblem) {
+      helper.error(undefined, legProblem)
+      return
+    }
+
     const additionalDriverSet = helper.carOptionAvailable(carObj, 'additionalDriver') && data.additionalDriver
 
     const booking: bookcarsTypes.Booking = {
@@ -283,6 +293,8 @@ const CreateBooking = () => {
       collisionDamageWaiver: data.collisionDamageWaiver,
       fullInsurance: data.fullInsurance,
       additionalDriver: additionalDriverSet,
+      delivery: legPayload(deliveryLeg),
+      returnCollection: legPayload(collectionLeg),
     }
 
     // GA-PAR-07: attach the apporteur; mode/value are sent only when the
@@ -339,7 +351,12 @@ const CreateBooking = () => {
       const price = await bookcarsHelper.calculateTotalPrice(carObj, from!, to!, carObj.supplier.priceChangeRate || 0, options)
       // R18 — server reprices; a discount is explicit amount + reason.
       const discount = discountAmount.trim() === '' ? 0 : Number(discountAmount)
-      if (!Number.isFinite(discount) || discount < 0 || discount > price || (discount > 0 && discountReason.trim().length < 3)) {
+      // Delivery/collection fees fold into the server total, so the
+      // discount cap includes them (empty fee = agency default, which
+      // only the server knows — the cap then stays the rent part).
+      const legFees = (deliveryLeg.requested && deliveryLeg.fee.trim() !== '' ? Number(deliveryLeg.fee) : 0)
+        + (collectionLeg.requested && collectionLeg.fee.trim() !== '' ? Number(collectionLeg.fee) : 0)
+      if (!Number.isFinite(discount) || discount < 0 || discount > price + legFees || (discount > 0 && discountReason.trim().length < 3)) {
         helper.error(undefined, strings.DISCOUNT_REASON)
         return
       }
@@ -738,6 +755,15 @@ const CreateBooking = () => {
                 </FormControl>
               </>
             )}
+
+            <DeliveryFields
+              delivery={deliveryLeg}
+              collection={collectionLeg}
+              onChange={(delivery, collection) => {
+                setDeliveryLeg(delivery)
+                setCollectionLeg(collection)
+              }}
+            />
 
             <div className="info">
               <InfoIcon />

@@ -5,6 +5,7 @@ import { strings } from '@/lang/setting'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as commonStrings } from '@/lang/common'
+import { strings as deliveryStrings } from '@/lang/delivery'
 import * as AgencyReturnSettingsService from '@/services/AgencyReturnSettingsService'
 import * as helper from '@/utils/helper'
 
@@ -21,7 +22,7 @@ interface Props {
  * This form edits only the per-agency AgencyReturnSettings document.
  */
 const ReturnSettingsForm = ({ supplierId }: Props) => {
-  const [form, setForm] = useState({ includedKmPerDay: '', extraKmPrice: '', fuelPricePerLitre: '', washFee: '', defaultDeposit: '', lateFeePerHour: '', lateFeePerDay: '', oneWayFee: '', noShowFeeAmount: '' })
+  const [form, setForm] = useState({ includedKmPerDay: '', extraKmPrice: '', fuelPricePerLitre: '', washFee: '', defaultDeposit: '', lateFeePerHour: '', lateFeePerDay: '', oneWayFee: '', deliveryFee: '', collectionFee: '', noShowFeeAmount: '' })
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -38,6 +39,8 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
             lateFeePerHour: settings.lateFeePerHour?.toString() || '',
             lateFeePerDay: settings.lateFeePerDay?.toString() || '',
             oneWayFee: settings.oneWayFee?.toString() || '',
+            deliveryFee: settings.deliveryFee?.toString() || '',
+            collectionFee: settings.collectionFee?.toString() || '',
             noShowFeeAmount: settings.noShowFeeAmount?.toString() || '',
           })
         }
@@ -59,6 +62,8 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
         lateFeePerHour: num(form.lateFeePerHour),
         lateFeePerDay: num(form.lateFeePerDay),
         oneWayFee: num(form.oneWayFee),
+        deliveryFee: num(form.deliveryFee),
+        collectionFee: num(form.collectionFee),
         noShowFeeAmount: num(form.noShowFeeAmount),
       }
       const res = await AgencyReturnSettingsService.updateAgencyReturnSettings(payload, supplierId)
@@ -96,10 +101,12 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
         {field(strings.LATE_FEE_PER_HOUR, 'lateFeePerHour')}
         {field(strings.LATE_FEE_PER_DAY, 'lateFeePerDay')}
         {field(strings.ONE_WAY_FEE, 'oneWayFee')}
+        {field(deliveryStrings.DEFAULT_DELIVERY_FEE, 'deliveryFee')}
+        {field(deliveryStrings.DEFAULT_COLLECTION_FEE, 'collectionFee')}
         {field(strings.NO_SHOW_FEE_AMOUNT, 'noShowFeeAmount')}
       </div>
       <Button sx={{ mt: 1 }} variant="contained" size="small" disabled={busy} onClick={save}>{commonStrings.SAVE}</Button>
-      {form.includedKmPerDay === '' && form.extraKmPrice === '' && form.fuelPricePerLitre === '' && form.washFee === '' && form.defaultDeposit === '' && form.lateFeePerHour === '' && form.lateFeePerDay === '' && form.oneWayFee === '' && form.noShowFeeAmount === '' && (
+      {form.includedKmPerDay === '' && form.extraKmPrice === '' && form.fuelPricePerLitre === '' && form.washFee === '' && form.defaultDeposit === '' && form.lateFeePerHour === '' && form.lateFeePerDay === '' && form.oneWayFee === '' && form.deliveryFee === '' && form.collectionFee === '' && form.noShowFeeAmount === '' && (
         <Typography variant="body2" sx={{ mt: 1 }}>{strings.RETURN_RATES_NOT_SET}</Typography>
       )}
     </Paper>

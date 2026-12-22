@@ -18,7 +18,7 @@ export interface PrintContractInput {
   driver: { fullName?: string, phone?: string, email?: string, birthDate?: Date | string, cinNumber?: string, cinExpiry?: Date | string, passportNumber?: string, passportExpiry?: Date | string, licenseNumber?: string, licenseExpiry?: Date | string, address?: string, companyName?: string }
   additionalDriverName?: string
   car: { name?: string, make?: string, model?: string, year?: number, licensePlate?: string, fuelPolicy?: string, mileageAllowance?: number, odometerKm?: number, insuranceProvider?: string, insurancePolicyNumber?: string, insuranceExpiryDate?: Date | string, technicalInspectionExpiryDate?: Date | string }
-  rental: { from: Date | string, to: Date | string, pickupLocation?: string, dropOffLocation?: string, rentalTotal?: number, currency: string, depositAmount?: number, depositMethod?: string, insuranceType?: string, franchiseAmount?: number, franchiseReducedAmount?: number, buybackTaken?: string, liabilityCap?: number, rcOnlyFullLiability?: boolean }
+  rental: { from: Date | string, to: Date | string, pickupLocation?: string, dropOffLocation?: string, rentalTotal?: number, currency: string, deliveryAddress?: string, collectionAddress?: string, depositAmount?: number, depositMethod?: string, insuranceType?: string, franchiseAmount?: number, franchiseReducedAmount?: number, buybackTaken?: string, liabilityCap?: number, rcOnlyFullLiability?: boolean }
   handover?: { occurredAt?: Date | string, odometer?: number | null, fuelLevel?: number | null, condition?: string, damageNote?: string, checklist?: { spareWheelAndTools?: boolean, radio?: boolean, washed?: boolean } | null } | null
   signatureImage?: Buffer | Uint8Array | null
   signedAt?: Date | string | null
@@ -146,6 +146,12 @@ row('Conducteur additionnel', 'سائق إضافي', input.additionalDriverName)
   section('4. PÉRIODE ET CONDITIONS', 'المدة والشروط')
   two(['Départ', 'الانطلاق', fmtDate(input.rental.from)], ['Retour prévu', 'الإرجاع المقرر', fmtDate(input.rental.to)])
   two(['Lieu de depart', 'مكان الانطلاق', input.rental.pickupLocation], ['Lieu de retour', 'مكان الإرجاع', input.rental.dropOffLocation])
+  if (input.rental.deliveryAddress) {
+    row('Livraison au client (adresse + frais inclus)', 'التوصيل إلى الزبون (العنوان + الرسوم)', input.rental.deliveryAddress)
+  }
+  if (input.rental.collectionAddress) {
+    row('Reprise chez le client (adresse + frais inclus)', 'الاسترجاع من الزبون (العنوان + الرسوم)', input.rental.collectionAddress)
+  }
   two(['Prix total location', 'الثمن الإجمالي', money(input.rental.rentalTotal, input.rental.currency)],
     ['Caution / Dépôt', 'الضمانة', [money(input.rental.depositAmount, input.rental.currency), input.rental.depositMethod].filter(Boolean).join(' - ')])
   const insLabel: Record<string, string> = { rcOnly: 'Responsabilité civile (RC) uniquement', cdw: 'CDW (franchise réduite)', tousRisques: 'Tous risques', full: 'Tous risques', zeroFranchise: 'Sans franchise' }

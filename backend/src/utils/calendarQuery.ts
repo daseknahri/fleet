@@ -168,6 +168,8 @@ export const buildCalendarPipeline = (args: CalendarPipelineArgs): Record<string
         driverId: '$driver',
         pickupLocationId: '$pickupLocation',
         dropOffLocationId: '$dropOffLocation',
+        delivery: 1,
+        returnCollection: 1,
         supplier: { $ifNull: ['$supplierDoc', null] },
         car: { $ifNull: ['$carDoc', null] },
         driver: { $ifNull: ['$driverDoc', null] },

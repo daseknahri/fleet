@@ -182,6 +182,26 @@ const bookingSchema = new Schema<env.Booking>(
       type: Number,
       min: 0,
     },
+    // Delivery-to-customer / collection-from-customer (22 Dec 2026):
+    // the agency brings the car to the client at the pickup time
+    // and/or collects it at the return time. Each fee is folded into
+    // price / financialSnapshot.rentalTotal like the one-way fee, so
+    // receivable + invoice + unpaid labels already cover it. Absent
+    // on legacy bookings = not requested (no migration).
+    delivery: {
+      requested: { type: Boolean, default: false },
+      address: { type: String, trim: true, maxlength: 500 },
+      phone: { type: String, trim: true, maxlength: 40 },
+      fee: { type: Number, min: 0 },
+    },
+    // Named returnCollection, not collection: `collection` is
+    // Mongoose Document.collection and must never be shadowed.
+    returnCollection: {
+      requested: { type: Boolean, default: false },
+      address: { type: String, trim: true, maxlength: 500 },
+      phone: { type: String, trim: true, maxlength: 40 },
+      fee: { type: Number, min: 0 },
+    },
     cancelRequest: {
       type: Boolean,
       default: false,
@@ -513,6 +533,10 @@ const bookingSchema = new Schema<env.Booking>(
       // F4 / W1 #6 — the correction this amendment recorded, if any
       // (only the fields that actually changed are present).
       correction: {
+        deliveryBefore: { type: String, maxlength: 600 },
+        deliveryAfter: { type: String, maxlength: 600 },
+        collectionBefore: { type: String, maxlength: 600 },
+        collectionAfter: { type: String, maxlength: 600 },
         pickupLocationBefore: { type: String },
         pickupLocationAfter: { type: String },
         dropOffLocationBefore: { type: String },
@@ -582,6 +606,8 @@ const bookingSchema = new Schema<env.Booking>(
       },
       rentalTotal: Number,
       oneWayFee: Number,
+      deliveryFee: Number,
+      collectionFee: Number,
       depositAmount: Number,
       amountDueNow: Number,
       amountDueNowInPaymentCurrency: Number,

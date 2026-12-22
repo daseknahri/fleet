@@ -36,6 +36,8 @@ import { strings } from '@/lang/booking'
 import { strings as helpStrings } from '@/lang/help-texts'
 import { strings as paymentStrings } from '@/lang/payments'
 import HelpIcon from '@/components/HelpIcon'
+import DeliveryFields, { emptyLeg, legError, legFromBooking, legPayload } from '@/components/DeliveryFields'
+import type { DeliveryLegForm } from '@/components/DeliveryFields'
 import { strings as trashStrings } from '@/lang/trash'
 import { visuallyHidden } from '@mui/utils'
 import * as helper from '@/utils/helper'
@@ -218,6 +220,8 @@ const UpdateBooking = () => {
   const [fromError, setFromError] = useState(false)
   const [toError, setToError] = useState(false)
   const [price, setPrice] = useState<number>()
+  const [deliveryLeg, setDeliveryLeg] = useState<DeliveryLegForm>(emptyLeg())
+  const [collectionLeg, setCollectionLeg] = useState<DeliveryLegForm>(emptyLeg())
   // GA-PAR-07: apporteur picker + per-contract override (blank mode/value
   // means "keep the stored snapshot terms" — see the backend update rule).
   const [agents, setAgents] = useState<bookcarsTypes.Agent[]>([])
@@ -635,6 +639,12 @@ const UpdateBooking = () => {
         return
       }
 
+      const legProblem = legError(deliveryLeg) || legError(collectionLeg)
+      if (legProblem) {
+        helper.error(undefined, legProblem)
+        return
+      }
+
       const _booking: bookcarsTypes.Booking = {
         _id: booking._id,
         supplier: data.supplier?._id!,
@@ -651,6 +661,8 @@ const UpdateBooking = () => {
         collisionDamageWaiver: data.collisionDamageWaiver,
         fullInsurance: data.fullInsurance,
         additionalDriver: additionalDriverSet,
+        delivery: legPayload(deliveryLeg),
+        returnCollection: legPayload(collectionLeg),
         price,
         isDeposit: booking.isDeposit,
         isPayedInFull: booking.isPayedInFull,
@@ -707,6 +719,7 @@ const UpdateBooking = () => {
       const _status = await BookingService.update(payload)
 
       if (_status === 200) {
+        setBooking((b) => (b ? { ...b, delivery: legPayload(deliveryLeg), returnCollection: legPayload(collectionLeg) } : b))
         if (!additionalDriverSet) {
           setValue('additionalDriverFullName', '')
           setValue('additionalDriverEmail', '')
@@ -782,6 +795,8 @@ const UpdateBooking = () => {
                 })
                 .catch(() => { setCompletedOutstanding(null); setMoneyRow(null); setMoneyLoadFailed(true) })
               setPrice(_booking.price)
+              setDeliveryLeg(legFromBooking(_booking.delivery))
+              setCollectionLeg(legFromBooking(_booking.returnCollection))
               // GA-PAR-07: initialise the apporteur picker from the stored
               // snapshot and load the agency's active agents.
               setAgentId(_booking.agent?.agent
@@ -1394,6 +1409,22 @@ const UpdateBooking = () => {
                 </>
               )}
 
+              <DeliveryFields
+                delivery={deliveryLeg}
+                collection={collectionLeg}
+                onChange={(delivery, collection) => {
+                  setDeliveryLeg(delivery)
+                  setCollectionLeg(collection)
+                }}
+                deliveryLocked={booking?.lifecycle === bookcarsTypes.ContractLifecycle.Active
+                  || booking?.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview
+                  || booking?.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+                  || booking?.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled}
+                collectionLocked={booking?.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview
+                  || booking?.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+                  || booking?.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled}
+              />
+
               <div className="info">
                 <InfoIcon />
                 <span>{commonStrings.OPTIONAL}</span>
@@ -1766,8 +1797,11 @@ const UpdateBooking = () => {
                 const oldDays = bookcarsHelper.days(booking.from, booking.to)
                 const basisTotal = booking.financialSnapshot?.rentalTotal ?? booking.price ?? 0
                 const oneWayFee = Math.max(0, Number(booking.oneWayFee || booking.financialSnapshot?.oneWayFee || 0))
+                const legFees = Math.max(0, Number(booking.delivery?.requested ? booking.delivery.fee || 0 : 0))
+                  + Math.max(0, Number(booking.returnCollection?.requested ? booking.returnCollection.fee || 0 : 0))
+                const flatFees = oneWayFee + legFees
                 const newDays = amendFrom && amendTo ? bookcarsHelper.days(new Date(amendFrom), new Date(amendTo)) : 0
-                const newTotal = oldDays > 0 && newDays > 0 ? ((basisTotal - oneWayFee) / oldDays) * newDays + oneWayFee : basisTotal
+                const newTotal = oldDays > 0 && newDays > 0 ? ((basisTotal - flatFees) / oldDays) * newDays + flatFees : basisTotal
                 return (
                   <>
                     {/* Amend-409 fix: after handover the pickup is history and the
