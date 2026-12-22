@@ -264,8 +264,8 @@ const bookingSchema = new Schema<env.Booking>(
     }],
     // F4 / W1 #7 — server-stamped no-show record (mark-no-show).
     // R10-C14 — the forfeiture IS recorded: the cancellationRecord
-    // carries forfeitedAmount (deposit paid kept, capped by the
-    // configured noShowFeeAmount when one is set).
+    // carries forfeitedAmount (deposit top-up toward the first day
+    // only, ruling 21 Dec 2026; the rest of the deposit is refunded).
     noShowAt: {
       type: Date,
     },
@@ -294,13 +294,13 @@ const bookingSchema = new Schema<env.Booking>(
       // R10-C13 — the partial-refund amount + reason.
       partialRefundAmount: { type: Number, min: 0 },
       partialRefundReason: { type: String, maxlength: 1000 },
-      // R10-C14 — deposit forfeited on a no-show.
+      // R10-C14 — deposit top-up kept on a no-show (first-day cap).
       forfeitedAmount: { type: Number, min: 0 },
-      // R13-LIFE-02 — the deposit remainder owed back when a configured
-      // no-show fee is below the deposit paid (depositPaid −
-      // forfeitedAmount). 0 when the full deposit is forfeited. The
-      // pending-refunds list + chase read this figure (plus any wire
-      // rent still to send); it is cleared by mark-manual-refund-done.
+      // R13-LIFE-02 — legacy: the deposit remainder owed back on
+    // pre-21-Dec-2026 no-shows. New no-shows reverse the remainder
+    // and record 0. The pending-refunds list + chase read this
+    // figure (plus any wire refund still to send); it is cleared
+    // by mark-manual-refund-done.
       pendingRefundAmount: { type: Number, min: 0 },
       // R11-N01 — first day's rent kept per D2 (cancel inside 24h of
       // pickup). 0 when D2 does not apply.

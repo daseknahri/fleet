@@ -21,7 +21,7 @@ const strings = new LocalizedStrings({
     TAKE_PAYMENT: 'Take payment', CONFIRM_RESERVATION: 'Confirm', MARK_NO_SHOW: 'Mark no-show', OPEN_BOOKING: 'Open booking',
     MORE_ACTIONS: 'More actions',
     REFUNDS_TITLE: 'Pending refunds', RECORD_REFUND: 'Record refund', MARK_REFUND_DONE: 'Mark refund done', REFUND_DONE: 'Refund marked done', MARK_REFUND_DONE_CONFIRM: 'Mark this refund as done for {amount}? Only do this once the money has actually been returned.', REFUND_METHOD: 'Method', REFUND_REASON: 'Reason', REFUND_SINCE: 'Since', NO_REFUNDS: 'No pending refunds.', WIRE_PENDING: 'Wire refund — no bank movement yet',
-    CONFIRMED_OK: 'Reservation confirmed', NO_SHOW_DONE: 'Marked as no-show', NO_SHOW_CONFIRM: 'No-show: one day’s rent is kept and the deposit paid is forfeited. The car is freed and the booking is cancelled.',
+    CONFIRMED_OK: 'Reservation confirmed', NO_SHOW_DONE: 'Marked as no-show', NO_SHOW_CONFIRM: 'No-show: only the first day’s rent is kept in total; rent above the first day and the rest of the deposit paid are refunded. The car is freed and the booking is cancelled.', NO_SHOW_KEPT: 'Kept in total (first day max)', NO_SHOW_DEPOSIT_REFUND: 'Deposit refunded', NO_SHOW_TOTAL_REFUND: 'Total refunded',
     HOLD_REASON_HELD: 'Held for review', HOLD_REASON_REFUND_FAILED: 'Refund failed', HOLD_REASON_PROVIDER_ERROR: 'Provider unreachable',
   },
   fr: {
@@ -43,7 +43,7 @@ const strings = new LocalizedStrings({
     TAKE_PAYMENT: 'Encaisser', CONFIRM_RESERVATION: 'Confirmer', MARK_NO_SHOW: 'Marquer absent', OPEN_BOOKING: 'Ouvrir le contrat',
     MORE_ACTIONS: 'Plus d’actions',
     REFUNDS_TITLE: 'Remboursements en attente', RECORD_REFUND: 'Enregistrer le remboursement', MARK_REFUND_DONE: 'Marquer remboursé', REFUND_DONE: 'Remboursement marqué comme effectué', MARK_REFUND_DONE_CONFIRM: 'Marquer ce remboursement de {amount} comme effectué ? Uniquement une fois l’argent réellement rendu.', REFUND_METHOD: 'Mode', REFUND_REASON: 'Motif', REFUND_SINCE: 'Depuis', NO_REFUNDS: 'Aucun remboursement en attente.', WIRE_PENDING: 'Virement — aucun mouvement bancaire pour l’instant',
-    CONFIRMED_OK: 'Réservation confirmée', NO_SHOW_DONE: 'Marqué absent', NO_SHOW_CONFIRM: 'Absence : un jour de loyer est gardé et la caution payée est perdue. Le véhicule est libéré et la réservation est annulée.',
+    CONFIRMED_OK: 'Réservation confirmée', NO_SHOW_DONE: 'Marqué absent', NO_SHOW_CONFIRM: 'Absence : seul le premier jour de loyer est gardé au total ; le loyer au-delà du premier jour et le reste de la caution payée sont remboursés. Le véhicule est libéré et la réservation est annulée.', NO_SHOW_KEPT: 'Gardé au total (premier jour max)', NO_SHOW_DEPOSIT_REFUND: 'Caution remboursée', NO_SHOW_TOTAL_REFUND: 'Total remboursé',
     HOLD_REASON_HELD: 'En attente de vérification', HOLD_REASON_REFUND_FAILED: 'Remboursement échoué', HOLD_REASON_PROVIDER_ERROR: 'Prestataire injoignable',
   },
   es: {
@@ -65,7 +65,7 @@ const strings = new LocalizedStrings({
     TAKE_PAYMENT: 'Cobrar', CONFIRM_RESERVATION: 'Confirmar', MARK_NO_SHOW: 'Marcar no presentado', OPEN_BOOKING: 'Abrir contrato',
     MORE_ACTIONS: 'Más acciones',
     REFUNDS_TITLE: 'Reembolsos pendientes', RECORD_REFUND: 'Registrar reembolso', MARK_REFUND_DONE: 'Marcar reembolso hecho', REFUND_DONE: 'Reembolso marcado como hecho', MARK_REFUND_DONE_CONFIRM: '¿Marcar este reembolso de {amount} como hecho? Solo cuando el dinero ya se haya devuelto.', REFUND_METHOD: 'Método', REFUND_REASON: 'Motivo', REFUND_SINCE: 'Desde', NO_REFUNDS: 'No hay reembolsos pendientes.', WIRE_PENDING: 'Transferencia — sin movimiento bancario todavía',
-    CONFIRMED_OK: 'Reserva confirmada', NO_SHOW_DONE: 'Marcado como no presentado', NO_SHOW_CONFIRM: 'No presentación: se retiene un día de alquiler y se pierde la fianza pagada. El vehículo queda libre y la reserva se cancela.',
+    CONFIRMED_OK: 'Reserva confirmada', NO_SHOW_DONE: 'Marcado como no presentado', NO_SHOW_CONFIRM: 'No presentación: solo se retiene el primer día de alquiler en total; se reembolsan el alquiler por encima del primer día y el resto de la fianza pagada. El vehículo queda libre y la reserva se cancela.', NO_SHOW_KEPT: 'Retenido en total (primer día máx.)', NO_SHOW_DEPOSIT_REFUND: 'Fianza reembolsada', NO_SHOW_TOTAL_REFUND: 'Total reembolsado',
     HOLD_REASON_HELD: 'En espera de revisión', HOLD_REASON_REFUND_FAILED: 'Reembolso fallido', HOLD_REASON_PROVIDER_ERROR: 'Proveedor no disponible',
   },
   ar: {
@@ -87,7 +87,7 @@ const strings = new LocalizedStrings({
     TAKE_PAYMENT: 'تحصيل', CONFIRM_RESERVATION: 'تأكيد', MARK_NO_SHOW: 'تسجيل غائب', OPEN_BOOKING: 'فتح العقد',
     MORE_ACTIONS: 'إجراءات إضافية',
     REFUNDS_TITLE: 'المبالغ المستردة المعلقة', RECORD_REFUND: 'تسجيل المبلغ المسترد', MARK_REFUND_DONE: 'تأكيد إتمام الاسترداد', REFUND_DONE: 'تم تأكيد إتمام الاسترداد', MARK_REFUND_DONE_CONFIRM: 'تأكيد إتمام هذا الاسترداد بقيمة {amount}؟ فقط بعد إعادة المال فعليًا.', REFUND_METHOD: 'الطريقة', REFUND_REASON: 'السبب', REFUND_SINCE: 'منذ', NO_REFUNDS: 'لا توجد مبالغ مستردة معلقة.', WIRE_PENDING: 'تحويل بنكي — لا حركة بنكية بعد',
-    CONFIRMED_OK: 'تم تأكيد الحجز', NO_SHOW_DONE: 'تم تسجيله غائبًا', NO_SHOW_CONFIRM: 'عدم الحضور: يُحتفظ بيوم إيجار واحد ويضيع مبلغ الضمان المدفوع. ستتحرر المركبة ويُلغى الحجز.',
+    CONFIRMED_OK: 'تم تأكيد الحجز', NO_SHOW_DONE: 'تم تسجيله غائبًا', NO_SHOW_CONFIRM: 'عدم الحضور: يُحتفظ فقط بيوم الإيجار الأول في المجموع؛ ويُسترجع الإيجار الزائد عن اليوم الأول وباقي مبلغ الضمان المدفوع. ستتحرر المركبة ويُلغى الحجز.', NO_SHOW_KEPT: 'المحتفظ به في المجموع (اليوم الأول كحد أقصى)', NO_SHOW_DEPOSIT_REFUND: 'مبلغ الضمان المسترجع', NO_SHOW_TOTAL_REFUND: 'إجمالي المسترجع',
     HOLD_REASON_HELD: 'معلّق للمراجعة', HOLD_REASON_REFUND_FAILED: 'فشل ردّ المبلغ', HOLD_REASON_PROVIDER_ERROR: 'تعذّر الوصول إلى مزوّد الدفع',
   },
 })
