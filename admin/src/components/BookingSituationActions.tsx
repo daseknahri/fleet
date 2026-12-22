@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Alert,
   Button,
@@ -62,6 +62,12 @@ const btnSx = { minHeight: 44 }
 const BookingSituationActions = ({ booking, role, language, onChanged }: Props) => {
   const canAct = role === bookcarsTypes.AgencyRole.Owner || role === bookcarsTypes.AgencyRole.Manager
   const canSettle = canAct || role === bookcarsTypes.AgencyRole.Accountant
+  // The queue carries driver phone numbers; the server refuses
+  // Mechanic/ReadOnly with 403, so do not offer them a button whose
+  // only outcome is an error. Role null (platform admin / permissions
+  // not loaded) still tries: the server decides, and a refusal is now
+  // shown in the panel with a retry instead of hanging.
+  const canViewQueue = role !== bookcarsTypes.AgencyRole.Mechanic && role !== bookcarsTypes.AgencyRole.ReadOnly
 
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -98,9 +104,24 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
   const [ocError, setOcError] = useState('')
   const [ocWarnings, setOcWarnings] = useState<string[]>([])
 
-  // No-show queue state
+  // No-show queue state. Explicit status machine (22 Dec 2026): the
+  // old code used `queue === null` for BOTH "loading" and "fetch
+  // failed", so any error (403, timeout, offline) left "Please
+  // wait..." on screen forever. Loading must always resolve to
+  // rows, the empty state, or a visible error with retry.
   const [queueOpen, setQueueOpen] = useState(false)
-  const [queue, setQueue] = useState<QueueRow[] | null>(null)
+  const [queue, setQueue] = useState<QueueRow[]>([])
+  const [queueStatus, setQueueStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle')
+  const [queueError, setQueueError] = useState('')
+  const queueRequestRef = useRef(0)
+  const queueAbortRef = useRef<AbortController | null>(null)
+
+  // Abort an in-flight queue fetch on unmount; the request counter
+  // also makes any late response a no-op.
+  useEffect(() => () => {
+    queueRequestRef.current += 1
+    queueAbortRef.current?.abort()
+  }, [])
 
   const money = (amount: number) => bookcarsHelper.formatPrice(amount, commonStrings.CURRENCY, language)
 
@@ -305,6 +326,55 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
     : outcome === 'noAnswer' ? strings.NOSHOW_NOANSWER
       : outcome === 'coming' ? strings.NOSHOW_COMING : ''
 
+  const loadQueue = async () => {
+    if (!canViewQueue) {
+      return
+    }
+    const request = queueRequestRef.current + 1
+    queueRequestRef.current = request
+    queueAbortRef.current?.abort()
+    const controller = new AbortController()
+    queueAbortRef.current = controller
+    setQueueStatus('loading')
+    setQueueError('')
+    try {
+      const rows = await BookingService.getNoShowQueue(controller.signal)
+      if (queueRequestRef.current !== request) {
+        return // superseded, closed or unmounted: ignore the late result
+      }
+      setQueue(rows)
+      setQueueStatus('loaded')
+    } catch (err) {
+      if (queueRequestRef.current !== request) {
+        return
+      }
+      // Never fall back to the loading sentinel: show the reason
+      // (server 403/500 text verbatim, localized fallback otherwise)
+      // in the panel itself, next to a Retry button.
+      setQueue([])
+      setQueueError(helper.getErrorMessage(err, strings.NOSHOW_QUEUE_ERROR))
+      setQueueStatus('error')
+    } finally {
+      if (queueAbortRef.current === controller) {
+        queueAbortRef.current = null
+      }
+    }
+  }
+
+  const toggleQueue = () => {
+    if (queueOpen) {
+      queueRequestRef.current += 1
+      queueAbortRef.current?.abort()
+      queueAbortRef.current = null
+      setQueueOpen(false)
+      setQueueStatus('idle')
+      setQueueError('')
+      return
+    }
+    setQueueOpen(true)
+    void loadQueue()
+  }
+
   const noShowCall = (outcome: NoShowOutcome) => {
     if (!booking._id) {
       return
@@ -325,22 +395,14 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
           await BookingService.noShowCall(booking._id as string, outcome)
           return done
         })
+        // The recorded call changes this booking's queue phase (or
+        // removes it): refresh an open queue instead of showing the
+        // pre-call rows as current truth.
+        if (queueOpen) {
+          void loadQueue()
+        }
       },
     })
-  }
-
-  const toggleQueue = async () => {
-    if (queueOpen) {
-      setQueueOpen(false)
-      return
-    }
-    setQueueOpen(true)
-    try {
-      setQueue(await BookingService.getNoShowQueue())
-    } catch (err) {
-      setQueue(null)
-      setError(helper.getErrorMessage(err))
-    }
   }
 
   const phaseLabel = (phase: string) => phase === 'cancel-now' ? strings.NOSHOW_PHASE_CANCEL_NOW
@@ -558,16 +620,37 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
           </>
         )}
         <div style={buttonsSx}>
-          <Button variant="text" sx={btnSx} onClick={toggleQueue}>
+          <Button variant="text" sx={btnSx} disabled={!canViewQueue} onClick={toggleQueue}>
             {queueOpen ? strings.NOSHOW_QUEUE_HIDE : strings.NOSHOW_QUEUE_SHOW}
           </Button>
         </div>
-        {queueOpen && (
-          <div>
-            <p style={{ margin: '4px 0', fontWeight: 600 }}>{strings.NOSHOW_QUEUE_TITLE}</p>
-            {queue === null && <p style={{ margin: 0 }}>{commonStrings.PLEASE_WAIT}</p>}
-            {queue !== null && queue.length === 0 && <p style={{ margin: 0 }}>{strings.NOSHOW_QUEUE_EMPTY}</p>}
-            {queue?.map((row) => (
+        {!canViewQueue && <p style={reasonSx}>{strings.NOSHOW_QUEUE_STAFF_ONLY}</p>}
+        {queueOpen && canViewQueue && (
+          <div data-testid="noshow-queue">
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <p style={{ margin: '4px 0', fontWeight: 600 }}>{strings.NOSHOW_QUEUE_TITLE}</p>
+              {queueStatus === 'loaded' && (
+                <Button size="small" sx={btnSx} onClick={() => void loadQueue()}>
+                  {strings.NOSHOW_QUEUE_REFRESH}
+                </Button>
+              )}
+            </div>
+            {queueStatus === 'loading' && <p style={{ margin: 0 }} aria-live="polite">{commonStrings.PLEASE_WAIT}</p>}
+            {queueStatus === 'error' && (
+              <Alert
+                severity="error"
+                sx={{ mt: 1 }}
+                action={(
+                  <Button size="small" sx={btnSx} onClick={() => void loadQueue()}>
+                    {strings.NOSHOW_QUEUE_RETRY}
+                  </Button>
+                )}
+              >
+                {queueError || strings.NOSHOW_QUEUE_ERROR}
+              </Alert>
+            )}
+            {queueStatus === 'loaded' && queue.length === 0 && <p style={{ margin: 0 }}>{strings.NOSHOW_QUEUE_EMPTY}</p>}
+            {queueStatus === 'loaded' && queue.map((row) => (
               <div key={row.booking._id} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '6px 0', borderTop: '1px solid #f0f0f0' }}>
                 <span style={{ fontWeight: 600 }}>{phaseLabel(row.phase)}</span>
                 <span>{row.booking.reference || (row.booking._id || '').slice(-8).toUpperCase()}</span>

@@ -421,8 +421,30 @@ export const settleBreakdown = (id: string): Promise<bookcarsTypes.Booking> =>
 export const noShowCall = (id: string, outcome: 'wontShow' | 'noAnswer' | 'coming'): Promise<bookcarsTypes.Booking> =>
   axiosInstance.post(`/api/bookings/${id}/no-show-call`, { outcome }, { withCredentials: true }).then((res) => res.data)
 
-export const getNoShowQueue = (): Promise<Array<{ booking: bookcarsTypes.Booking, cancelAfter: string, phase: string }>> =>
-  axiosInstance.get(`/api/no-show-queue/${UserService.getLanguage()}`, { withCredentials: true }).then((res) => res.data)
+export interface NoShowQueueRow { booking: bookcarsTypes.Booking, cancelAfter: string, phase: string }
+
+// No-show queue (22 Dec 2026 hardening): a hung or malformed response
+// must settle as an error the caller can show with a retry, never as
+// an endless "Please wait...". 15s cap (below the 30s instance cap),
+// caller abort signal, and response-shape validation: a non-array
+// body (proxy/HTML error page with a 200, shape drift) throws, and
+// malformed rows are dropped instead of crashing the render.
+export const getNoShowQueue = (signal?: AbortSignal): Promise<NoShowQueueRow[]> =>
+  axiosInstance
+    .get(`/api/no-show-queue/${UserService.getLanguage()}`, { withCredentials: true, signal, timeout: 15000 })
+    .then((res) => {
+      if (!Array.isArray(res.data)) {
+        throw new Error('NOSHOW_QUEUE_BAD_RESPONSE')
+      }
+      return (res.data as unknown[]).filter((row): row is NoShowQueueRow => {
+        if (!row || typeof row !== 'object') {
+          return false
+        }
+        const r = row as { booking?: unknown, cancelAfter?: unknown, phase?: unknown }
+        return !!r.booking && typeof r.booking === 'object'
+          && typeof r.cancelAfter === 'string' && typeof r.phase === 'string'
+      })
+    })
 
 export const recordDamage = (id: string, data: { devisAmount: number, mechanicName?: string, excluded?: boolean, note?: string }): Promise<bookcarsTypes.Booking> =>
   axiosInstance.post(`/api/bookings/${id}/damage`, data, { withCredentials: true }).then((res) => res.data)

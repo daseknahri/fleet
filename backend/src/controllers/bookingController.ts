@@ -8948,6 +8948,36 @@ export const noShowCall = async (req: Request, res: Response) => {
   await withBookingLock(id, () => noShowCallLocked(req, res))
 }
 
+// No-show queue helpers (22 Dec 2026): pure so the phase/role rules
+// are unit-tested without a DB. The queue carries driver phone
+// numbers: mechanic/read-only roles hold ReadBookings but have no
+// pickup-call job, so they are refused here and not offered the
+// button in the admin UI.
+export const noShowQueueRoleAllowed = (role?: bookcarsTypes.AgencyRole | string): boolean =>
+  role !== bookcarsTypes.AgencyRole.Mechanic && role !== bookcarsTypes.AgencyRole.ReadOnly
+
+export type NoShowQueuePhase = 'call-now' | 'waiting' | 'cancel-now' | 'coming'
+
+export const noShowQueuePhase = (
+  from: Date | string,
+  workflow: { callOutcome?: string, calledAt?: Date | string } | undefined,
+  now: number,
+): { cancelAfter: Date, phase: NoShowQueuePhase } => {
+  const pickupAt = new Date(from).getTime()
+  const cancelAfter = new Date(pickupAt + 2 * 60 * 60 * 1000)
+  // 'coming' only holds inside the pickup+2h window and only when
+  // recorded at/after pickup: a client who said coming and still
+  // has not arrived by pickup+2h is cancel-now, not coming forever.
+  const comingValid = workflow?.callOutcome === 'coming'
+    && !!workflow?.calledAt
+    && new Date(workflow.calledAt).getTime() >= pickupAt
+    && now < cancelAfter.getTime()
+  const phase: NoShowQueuePhase = comingValid ? 'coming'
+    : now >= cancelAfter.getTime() ? 'cancel-now'
+      : workflow?.callOutcome === 'noAnswer' ? 'waiting' : 'call-now'
+  return { cancelAfter, phase }
+}
+
 /** Staff alert queue: pickups passed, car not collected, not cancelled. */
 export const getNoShowQueue = async (req: Request, res: Response) => {
   try {
@@ -8957,7 +8987,7 @@ export const getNoShowQueue = async (req: Request, res: Response) => {
     }
     // The queue carries driver phone numbers: mechanic/read-only roles
     // hold ReadBookings but have no pickup-call job.
-    if (req.agency?.role === bookcarsTypes.AgencyRole.Mechanic || req.agency?.role === bookcarsTypes.AgencyRole.ReadOnly) {
+    if (!noShowQueueRoleAllowed(req.agency?.role)) {
       res.status(403).send('Forbidden: The pickup call queue is for staff who handle reservations'); return
     }
     const filter: mongoose.QueryFilter<env.Booking> = {
@@ -8973,23 +9003,15 @@ export const getNoShowQueue = async (req: Request, res: Response) => {
       if (!supplierId) { res.status(403).send('Agency membership is required'); return }
       filter.supplier = new mongoose.Types.ObjectId(supplierId)
     }
+    // maxTimeMS: a slow query must fail as a visible 500 (admin shows
+    // it with Retry) instead of hanging past the client timeout.
     const rows = await Booking.find(filter)
       .populate<{ car: env.CarInfo }>('car', '_id name')
       .populate<{ driver: env.UserInfo }>('driver', '_id fullName phone')
-      .sort({ from: 1 }).limit(200).lean()
+      .sort({ from: 1 }).limit(200).maxTimeMS(10000).lean()
     const now = Date.now()
     res.json(rows.map((row) => {
-      const cancelAfter = new Date(new Date(row.from).getTime() + 2 * 60 * 60 * 1000)
-      // 'coming' only holds inside the pickup+2h window and only when
-      // recorded at/after pickup: a client who said coming and still
-      // has not arrived by pickup+2h is cancel-now, not coming forever.
-      const comingValid = row.noShowWorkflow?.callOutcome === 'coming'
-        && !!row.noShowWorkflow?.calledAt
-        && new Date(row.noShowWorkflow.calledAt).getTime() >= new Date(row.from).getTime()
-        && now < cancelAfter.getTime()
-      const phase = comingValid ? 'coming'
-        : now >= cancelAfter.getTime() ? 'cancel-now'
-          : row.noShowWorkflow?.callOutcome === 'noAnswer' ? 'waiting' : 'call-now'
+      const { cancelAfter, phase } = noShowQueuePhase(row.from, row.noShowWorkflow, now)
       const r = row as unknown as Record<string, unknown>
       delete r.signingNonce
       return { booking: row, cancelAfter, phase }
