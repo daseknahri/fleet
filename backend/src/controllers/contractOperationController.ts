@@ -29,7 +29,7 @@ import { LedgerError, getRecordedPurposeTotal, normalizeLedgerAmount, postRental
 import * as helper from '../utils/helper'
 import { eligibilityWarnings, handoverNeedsStaffConfirmation, inspectionTransition, uncoveredEligibilityWarnings, validateInspectionFields } from '../utils/contractLifecycle'
 import { findBlockingScheduleForHandover, findExpiredDocument } from '../utils/maintenanceSchedule'
-import { BookingConflictError, checkBookingAvailability, reservationStatusOr } from '../utils/bookingReservationHelper'
+import { BookingConflictError, checkBookingAvailability } from '../utils/bookingReservationHelper'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
 import { emailCustomer } from '../utils/autoReminders'
@@ -377,14 +377,19 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
       // only for Pending, and inspectionTransition let Deposit/Paid/
       // PaidInFull through with no balance check at all, so a
       // deposit-paid booking with rent unpaid still took the car.
-      // Now: handover requires the receivable settled (nothing
-      // outstanding) AND the refundable deposit collected, except for
-      // the Q14 rent-at-return exception — rent-only balance, deposit
-      // collected, and no future confirmed booking for the car (the
-      // car is not already reserved). The 409 names the balance or
-      // the missing deposit so the UI shows the reason instead of a
-      // bare refusal. Error precedence: an outstanding balance is
-      // reported first (PAYMENT_NOT_CONFIRMED); the deposit gap
+      // Ruling 21 Dec 2026 (track B, supersedes the Q14 no-next-booking
+      // condition): handover IS allowed with the rent still unpaid
+      // when the refundable deposit is collected and the balance is
+      // rent-only — a future booking for the car no longer blocks it.
+      // The rent stays owed and is labelled rent due / unpaid on the
+      // booking strip, detail, list and dashboard queues. Every other
+      // gate still applies (staff confirmation, eligibility, dispute,
+      // car status/location, maintenance, expired documents, overlap
+      // availability) and an approved-charge balance still blocks.
+      // The 409 names the balance or the missing deposit so the UI
+      // shows the reason instead of a bare refusal. Error precedence:
+      // an outstanding balance is reported first
+      // (PAYMENT_NOT_CONFIRMED); the deposit gap
       // (DEPOSIT_NOT_COLLECTED) is reported only once the rent is
       // settled. The deposit is recorded at the counter before
       // handover (postRentalPayment / confirmRentalPayment); a
@@ -426,44 +431,17 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
         if (receivable.outstandingBalance <= 0 && depositCollected) {
           paymentConfirmed = true
         } else if (receivable.outstandingBalance > 0) {
-          // Q14 exception: rent-only balance, deposit collected, car
-          // not already reserved (no future Confirmed booking).
+          // Ruling 21 Dec 2026: rent-only balance + deposit collected
+          // hands over with the rent due (labelled unpaid everywhere);
+          // a future booking for the car does not block it. An
+          // approved-charge balance, or a missing deposit, still
+          // refuses — the balance is the blocker named first (the
+          // Wave 1 precedence), so the deposit gap surfaces on the
+          // next attempt once the rent is paid.
           const rentOnly = toMinorUnits(receivable.approvedCharges, currency) - toMinorUnits(receivable.chargeCredits, currency) <= 0
-          let hasFutureConfirmedBooking = false
           if (rentOnly && depositCollected) {
-            // R7-17 — the Confirmed-only probe missed pay-later holds
-            // (Pending + expireAt > now, Draft lifecycle) and legacy
-            // Reserved rows. Use the shared reservation predicate with
-            // the terminal-lifecycle exclusion — the same $or legs
-            // checkBookingAvailability uses — so any reserving booking
-            // for the car blocks the exception.
-            // NOTE: no overlap window here, deliberately. The old probe
-            // blocked on ANY future commitment (to > now), and the Q14
-            // spec test's future booking (+5d→+7d) does NOT overlap the
-            // current rental (+1d→+3d) yet must still block: the car is
-            // committed to the next customer, so it cannot go out with
-            // rent unpaid. An overlap window would silently unblock
-            // exactly that case (proven by the Q14 test going 201).
-            const now = new Date()
-            hasFutureConfirmedBooking = !!(await Booking.exists({
-              _id: { $ne: booking!._id },
-              supplier: booking!.supplier,
-              car: booking!.car,
-              deletedAt: null,
-              to: { $gt: now },
-              $or: reservationStatusOr(now),
-              lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled] },
-            }).session(session))
-          }
-          if (rentOnly && depositCollected && !hasFutureConfirmedBooking) {
             paymentConfirmed = true
           } else {
-            // The balance is the blocker named first (the Wave 1
-            // precedence): a rent balance outstanding is reported as
-            // PAYMENT_NOT_CONFIRMED even when the deposit is also
-            // missing — the deposit gap surfaces on the next attempt
-            // once the rent is paid. The Q14 exception above is the
-            // only way an outstanding balance hands over.
             throw new Error(`PAYMENT_NOT_CONFIRMED: Payment must be confirmed before handover. Outstanding balance: ${receivable.outstandingBalance} ${currency}. Record the payment first.`)
           }
         } else if (!depositCollected) {

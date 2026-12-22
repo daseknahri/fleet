@@ -1087,6 +1087,16 @@ describe('W2 remainder — 2.2 balance-based handover + completion gates (M5/C2/
     expect(booking?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Draft)
   })
 
+  it('rent unpaid AND deposit uncollected cannot hand over (409 PAYMENT_NOT_CONFIRMED)', async () => {
+    const fixture = await makeFixture('g22-nothing-paid')
+    const api = ops(fixture)
+    const res = await api.handover()
+    expect(res.status).toBe(409)
+    expect(String(res.text)).toContain('PAYMENT_NOT_CONFIRMED')
+    const booking = await Booking.findById(fixture.booking._id).lean()
+    expect(booking?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Draft)
+  })
+
   it('a rent-paid booking with the deposit uncollected cannot hand over (409 DEPOSIT_NOT_COLLECTED)', async () => {
     const fixture = await makeFixture('g22-rent-only')
     await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 1000, bookcarsTypes.RentalPaymentMethod.Cash)
@@ -1128,11 +1138,11 @@ describe('W2 remainder — 2.2 balance-based handover + completion gates (M5/C2/
     expect(ok.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Active)
   })
 
-  it('Q14: rent outstanding with deposit collected and no future booking hands over; a future confirmed booking blocks it', async () => {
+  it('ruling 21 Dec: rent outstanding with deposit collected hands over even with a future confirmed booking', async () => {
     const fixture = await makeFixture('g22-q14')
     await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250, bookcarsTypes.RentalPaymentMethod.Cash)
     const api = ops(fixture)
-    // No future confirmed booking for the car: rent-at-return is allowed.
+    // Rent-at-return is allowed with the deposit collected.
     const allowed = await api.handover()
     expect(allowed.status).toBe(201)
     // A second booking, manager-confirmed for a later week on the same
@@ -1150,16 +1160,17 @@ describe('W2 remainder — 2.2 balance-based handover + completion gates (M5/C2/
       },
     } as any)
     fixtureBookingIds.push(futureBooking._id)
-    // Back to Draft: the same handover shape must now refuse (the car
-    // is reserved) — rebuild the state on the first booking.
+    // Back to Draft: ruling 21 Dec supersedes Q14 — a future booking
+    // for the car no longer blocks a rent-unpaid handover when the
+    // deposit is collected; the rent stays owed and labelled due.
     await Booking.findByIdAndUpdate(fixture.booking._id, { lifecycle: bookcarsTypes.ContractLifecycle.Draft })
     await ContractInspection.deleteMany({ booking: fixture.booking._id })
-    const blocked = await api.handover()
-    expect(blocked.status).toBe(409)
-    expect(String(blocked.text)).toContain('PAYMENT_NOT_CONFIRMED')
+    const stillAllowed = await api.handover()
+    expect(stillAllowed.status).toBe(201)
+    expect(stillAllowed.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Active)
   })
 
-  it('R7-17: a future Pending pay-later hold — and a legacy Reserved booking — block the rent-at-return handover', async () => {
+  it('ruling 21 Dec: a future Pending pay-later hold — and a legacy Reserved booking — do not block the rent-unpaid handover', async () => {
     const fixture = await makeFixture('g22-q14-r717')
     await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250, bookcarsTypes.RentalPaymentMethod.Cash)
     const api = ops(fixture)
@@ -1179,11 +1190,13 @@ describe('W2 remainder — 2.2 balance-based handover + completion gates (M5/C2/
       },
     } as any)
     fixtureBookingIds.push(futureHold._id)
-    const blocked = await api.handover()
-    expect(blocked.status).toBe(409)
-    expect(String(blocked.text)).toContain('PAYMENT_NOT_CONFIRMED')
-    // Same shape, legacy Reserved status: also blocks.
+    const allowed = await api.handover()
+    expect(allowed.status).toBe(201)
+    // Same shape, legacy Reserved status: also allowed. Rebuild the
+    // Draft state on the first booking for the second handover.
     await Booking.deleteOne({ _id: futureHold._id })
+    await Booking.findByIdAndUpdate(fixture.booking._id, { lifecycle: bookcarsTypes.ContractLifecycle.Draft })
+    await ContractInspection.deleteMany({ booking: fixture.booking._id })
     const reserved = await Booking.create({
       supplier: fixture.supplier._id, car: fixture.car._id, driver: fixture.driver._id,
       pickupLocation: fixture.location._id, dropOffLocation: fixture.location._id,
@@ -1197,9 +1210,8 @@ describe('W2 remainder — 2.2 balance-based handover + completion gates (M5/C2/
       },
     } as any)
     fixtureBookingIds.push(reserved._id)
-    const blockedAgain = await api.handover()
-    expect(blockedAgain.status).toBe(409)
-    expect(String(blockedAgain.text)).toContain('PAYMENT_NOT_CONFIRMED')
+    const allowedAgain = await api.handover()
+    expect(allowedAgain.status).toBe(201)
   })
 
   it('an overdue maintenance schedule blocks handover (409 MAINTENANCE_BLOCKS_HANDOVER)', async () => {

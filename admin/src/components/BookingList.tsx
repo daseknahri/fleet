@@ -369,12 +369,21 @@ const BookingList = ({
           // BookingStatus: completed wins, then the deposit-due
           // variant, then the plain status label.
           const depositDue = value === bookcarsTypes.BookingStatus.Paid && !row.depositSettlement && row.lifecycle !== bookcarsTypes.ContractLifecycle.Completed && Number(row.financialSnapshot?.depositAmount || 0) > Number(row.depositPaid || 0)
+          // Ruling 21 Dec 2026 — a car can go out with the rent unpaid
+          // (deposit collected): say so on the row, with the amount,
+          // instead of a green-looking deposit pill alone.
+          const rentDue = Number(row.rentOutstanding || 0) > 0.005
+            && row.lifecycle !== bookcarsTypes.ContractLifecycle.Completed
+            && row.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled
+            && value !== bookcarsTypes.BookingStatus.Cancelled
+            && value !== bookcarsTypes.BookingStatus.Void
           const completed = row.lifecycle === bookcarsTypes.ContractLifecycle.Completed
           const statusLabel = completed ? commonStrings.BOOKING_COMPLETED : depositDue ? commonStrings.BOOKING_STATUS_PAID_DEPOSIT_DUE : helper.getBookingStatus(value)
           const lifecycleLabel = getLifecycleLabel(row.lifecycle)
           return (
             <div className="booking-status-cell">
               <BookingStatus value={value!} showIcon completed={completed} depositDue={depositDue} />
+              {rentDue && <span className="rent-due-label">{commonStrings.BOOKING_RENT_DUE_UNPAID.replace('{amount}', bookcarsHelper.formatPrice(Number(row.rentOutstanding || 0), commonStrings.CURRENCY, _language))}</span>}
               {lifecycleLabel && lifecycleLabel !== statusLabel && <span className="lifecycle-label">{lifecycleLabel}</span>}
             </div>
           )

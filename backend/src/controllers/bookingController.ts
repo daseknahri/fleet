@@ -5190,32 +5190,48 @@ export const getBookings = async (req: Request, res: Response) => {
     // Wave 1.6 — attach the posted refundable-deposit total per booking
     // (one aggregate for the page) so the list can split "Paid" into
     // "Rent paid — deposit due" when the deposit is still outstanding.
-    // Display-only read-model field (see Booking.depositPaid); the
-    // ledger stays the source of truth.
+    // Ruling 21 Dec 2026 — the same aggregate also attaches
+    // rentOutstanding (rental total minus posted Rent/Charge payments,
+    // the dashboard bookingMoneyRemaining definition) so the list and
+    // dashboard queues can label "Rent due — unpaid {amount}" when a
+    // car went out with the rent unpaid. Display-only read-model
+    // fields (see Booking.depositPaid / rentOutstanding); the ledger
+    // stays the source of truth.
     if (bookings.length > 0) {
-      const depositRows = await RentalPayment.aggregate<{ _id: mongoose.Types.ObjectId, total: number }>([
+      const paymentRows = await RentalPayment.aggregate<{ _id: { booking: mongoose.Types.ObjectId, purpose: string }, total: number }>([
         {
           $match: {
             booking: { $in: bookings.map((booking) => booking._id).filter((id): id is mongoose.Types.ObjectId => !!id) },
             status: bookcarsTypes.RentalPaymentStatus.Posted,
-            purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
           },
         },
         {
           $group: {
-            _id: '$booking',
+            _id: { booking: '$booking', purpose: { $ifNull: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Rent] } },
             total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } },
           },
         },
       ])
-      const depositPaidByBooking = new Map(depositRows.map((row) => [row._id.toString(), Number(row.total || 0)]))
+      const depositPaidByBooking = new Map<string, number>()
+      const rentPaidByBooking = new Map<string, number>()
+      for (const row of paymentRows) {
+        const id = row._id.booking.toString()
+        if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit) {
+          depositPaidByBooking.set(id, Number(row.total || 0))
+        } else {
+          rentPaidByBooking.set(id, Number(((rentPaidByBooking.get(id) || 0) + Number(row.total || 0)).toFixed(2)))
+        }
+      }
       for (const booking of bookings) {
         // BookingInfo._id is optional in the type; list rows always carry
         // one (they come from the database), but the guard keeps tsc happy.
         if (!booking._id) {
           continue
         }
-        (booking as unknown as Record<string, unknown>).depositPaid = depositPaidByBooking.get(booking._id.toString()) || 0
+        const row = booking as unknown as Record<string, unknown>
+        row.depositPaid = depositPaidByBooking.get(booking._id.toString()) || 0
+        const rentalTotal = Number((booking as unknown as { financialSnapshot?: { rentalTotal?: number }, price?: number }).financialSnapshot?.rentalTotal || (booking as unknown as { price?: number }).price || 0)
+        row.rentOutstanding = Math.max(0, Number((rentalTotal - (rentPaidByBooking.get(booking._id.toString()) || 0)).toFixed(2)))
       }
     }
 
