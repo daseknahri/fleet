@@ -11,6 +11,7 @@ const strings = new LocalizedStrings({
     CIN_ALREADY_EXISTS: 'Ce numéro de CIN existe déjà pour cette agence — ouvrez le client existant ou vérifiez le numéro.',
     PASSPORT_ALREADY_EXISTS: 'Ce numéro de passeport existe déjà pour cette agence — ouvrez le client existant ou vérifiez le numéro.',
     OPEN_EXISTING_RECORD: 'Ouvrir la fiche existante',
+    PLATFORM_CLIENT: 'Client plateforme (sans agence)',
   },
   en: {
     CREATE_USER_HEADING: 'New user',
@@ -21,6 +22,7 @@ const strings = new LocalizedStrings({
     CIN_ALREADY_EXISTS: 'This CIN number already exists for this agency — open the existing client or check the number.',
     PASSPORT_ALREADY_EXISTS: 'This passport number already exists for this agency — open the existing client or check the number.',
     OPEN_EXISTING_RECORD: 'Open existing record',
+    PLATFORM_CLIENT: 'Platform client (no agency)',
   },
   ar: {
     CREATE_USER_HEADING: 'مستخدم جديد',
@@ -31,6 +33,7 @@ const strings = new LocalizedStrings({
     CIN_ALREADY_EXISTS: 'رقم البطاقة الوطنية هذا موجود مسبقا لدى هذه الوكالة — افتح العميل الموجود أو تحقق من الرقم.',
     PASSPORT_ALREADY_EXISTS: 'رقم جواز السفر هذا موجود مسبقا لدى هذه الوكالة — افتح العميل الموجود أو تحقق من الرقم.',
     OPEN_EXISTING_RECORD: 'فتح الملف الموجود',
+    PLATFORM_CLIENT: 'عميل المنصة (بدون وكالة)',
   },
   es: {
     CREATE_USER_HEADING: 'Nuevo usuario',
@@ -41,6 +44,7 @@ const strings = new LocalizedStrings({
     CIN_ALREADY_EXISTS: 'Este número de CIN ya existe para esta agencia: abre el cliente existente o comprueba el número.',
     PASSPORT_ALREADY_EXISTS: 'Este número de pasaporte ya existe para esta agencia: abre el cliente existente o comprueba el número.',
     OPEN_EXISTING_RECORD: 'Abrir la ficha existente',
+    PLATFORM_CLIENT: 'Cliente de plataforma (sin agencia)',
   },
 })
 

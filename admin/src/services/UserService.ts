@@ -24,6 +24,9 @@ export const create = (data: bookcarsTypes.CreateUserPayload): Promise<number> =
  * @param {bookcarsTypes.SignUpPayload} data
  * @returns {Promise<number>}
  */
+export const assignClientAgency = (clientId: string, supplierId: string): Promise<number> =>
+  axiosInstance.post('/api/assign-client-agency', { clientId, supplierId }, { withCredentials: true }).then((res) => res.status)
+
 export const signup = (data: bookcarsTypes.SignUpPayload): Promise<number> =>
   axiosInstance
     .post(

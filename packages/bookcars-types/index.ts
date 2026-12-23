@@ -3033,6 +3033,8 @@ export interface MaintenanceExpense {
 }
 
 export interface UpsertMaintenanceExpensePayload {
+  // Selector only: platform admin naming the agency for a general expense.
+  supplier?: string
   // GA-PAR-16: optional — omit/null for a general (car-less) expense.
   car?: string | null
   // F7 / W3 M-5: omit = leave unchanged on update / unlinked on
@@ -3533,7 +3535,7 @@ export type NotificationTemplateKey =
 
 export type NotificationDeliveryChannel = 'inApp' | 'email' | 'push'
 
-export type NotificationDeliveryStatus = 'queued' | 'sent' | 'failed'
+export type NotificationDeliveryStatus = 'queued' | 'sending' | 'sent' | 'failed'
 
 export interface NotificationDelivery {
   _id?: string
@@ -3554,6 +3556,7 @@ export interface NotificationDelivery {
   lastError?: string
   providerId?: string
   sentAt?: Date | string
+  claimedAt?: Date | string
   createdAt?: Date
   updatedAt?: Date
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import {
   Paper,
   FormControl,
@@ -49,7 +49,10 @@ const SignIn = () => {
     setError('root', { message: strings.ERROR_IN_SIGN_IN })
   }
 
+  const submittingRef = useRef(false)
   const onSubmit = async ({ email, password }: FormFields) => {
+    if (submittingRef.current) return
+    submittingRef.current = true
     try {
       const data: bookcarsTypes.SignInPayload = {
         email,
@@ -71,8 +74,16 @@ const SignIn = () => {
       } else {
         signinError()
       }
-    } catch {
-      signinError()
+    } catch (err) {
+      const e = err as { code?: string, response?: { status?: number, data?: { code?: string, message?: string } } }
+      const status = e.response?.status
+      const code = e.response?.data?.code || (typeof e.response?.data?.message === 'string' ? e.response.data.message.split(':')[0] : '')
+      if (code === 'MUST_CHANGE_PASSWORD') setError('root', { message: strings.ERROR_MUST_CHANGE })
+      else if (!e.response || e.code === 'OFFLINE_NO_NETWORK' || e.code === 'ECONNABORTED' || e.code === 'ETIMEDOUT') setError('root', { message: strings.ERROR_OFFLINE })
+      else if (status === 429 || status === 503 || (status !== undefined && status >= 500)) setError('root', { message: strings.ERROR_TRY_LATER })
+      else signinError()
+    } finally {
+      submittingRef.current = false
     }
   }
 

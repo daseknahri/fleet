@@ -13,6 +13,10 @@ import type { AgencyPermissionName } from '@/context/AgencyPermissionContext'
 import * as ImportService from '@/services/ImportService'
 import { strings } from '@/lang/imports'
 import * as helper from '@/utils/helper'
+import { strings as blStrings } from '@/lang/booking-list'
+import SupplierSelectList from '@/components/SupplierSelectList'
+import { useUserContext, UserContextType } from '@/context/UserContext'
+import { FormControl } from '@mui/material'
 
 import '@/assets/css/imports.css'
 
@@ -33,6 +37,10 @@ const ENTITIES: { key: ImportService.ImportEntityName, label: () => string, perm
 const Imports = () => {
   const agencyPermissions = useAgencyPermissions()
   const supplierScope = agencyPermissions?.supplier || undefined
+  const { user } = useUserContext() as UserContextType
+  const isAdmin = helper.admin(user)
+  const [pickedSupplier, setPickedSupplier] = useState<bookcarsTypes.Option | undefined>(undefined)
+  const effectiveSupplier = isAdmin ? pickedSupplier?._id : supplierScope
   const visible = ENTITIES.filter((e) => !agencyPermissions?.loaded || agencyPermissions.can(e.permission))
   const denied = !!agencyPermissions?.loaded && visible.length === 0
 
@@ -63,7 +71,7 @@ const Imports = () => {
     setActionError('')
     setNotice('')
     try {
-      const result = await ImportService.importFile(entity.key, file, dryRun, supplierScope)
+      const result = await ImportService.importFile(entity.key, file, dryRun, effectiveSupplier)
       setReport(result)
       setNotice(dryRun ? strings.DRY_DONE : strings.IMPORT_DONE)
     } catch (err) {
@@ -98,12 +106,17 @@ const Imports = () => {
 
         {entity && (
           <Paper className="imports-panel">
+            {isAdmin && (
+              <FormControl fullWidth margin="dense">
+                <SupplierSelectList label={blStrings.SUPPLIER} required variant="standard" onChange={(values) => { setPickedSupplier(values.length > 0 ? values[0] as bookcarsTypes.Option : undefined); reset() }} />
+              </FormControl>
+            )}
             <Box className="imports-actions">
               <Button
                 variant="outlined"
                 startIcon={<DownloadRoundedIcon />}
                 onClick={() => {
-                  ImportService.downloadTemplate(entity.key, supplierScope).catch((err) => setActionError(helper.getErrorMessage(err, strings.ACTION_ERROR)))
+                  ImportService.downloadTemplate(entity.key, effectiveSupplier).catch((err) => setActionError(helper.getErrorMessage(err, strings.ACTION_ERROR)))
                 }}
               >
                 {strings.TEMPLATE}
@@ -118,13 +131,13 @@ const Imports = () => {
                 />
               </Button>
               {file && <Chip label={file.name} />}
-              <Button variant="contained" disabled={busy || !file} onClick={() => run(true)}>
+              <Button variant="contained" disabled={busy || !file || (isAdmin && !pickedSupplier)} onClick={() => run(true)}>
                 {strings.DRY_RUN}
               </Button>
               <Button
                 variant="contained"
                 color="success"
-                disabled={busy || !file || !report || !report.dryRun || report.validRows === 0}
+                disabled={busy || !file || (isAdmin && !pickedSupplier) || !report || !report.dryRun || report.validRows === 0}
                 onClick={() => run(false)}
               >
                 {strings.IMPORT}

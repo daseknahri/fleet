@@ -109,6 +109,20 @@ const agencyLocationMatch = (req: Request): mongoose.QueryFilter<env.Location> =
   return { $or: [{ supplier: new mongoose.Types.ObjectId(agencyId) }, { supplier: null }, { supplier: { $exists: false } }] }
 }
 
+const duplicateLocationName = async (names: { language: string, name: string }[], supplier: string, excludeId?: string) => {
+  for (const name of names) {
+    if (!name?.name?.trim() || typeof name.language !== 'string') continue
+    const keyword = escapeStringRegexp(name.name.trim())
+    const rows = await Location.aggregate([
+      { $match: { ...(excludeId ? { _id: { $ne: new mongoose.Types.ObjectId(excludeId) } } : {}), $or: [{ supplier: new mongoose.Types.ObjectId(supplier) }, { supplier: null }, { supplier: { $exists: false } }] } },
+      { $lookup: { from: 'LocationValue', let: { values: '$values' }, pipeline: [{ $match: { $and: [{ $expr: { $in: ['$_id', '$$values'] } }, { $expr: { $eq: ['$language', name.language] } }, { $expr: { $regexMatch: { input: '$value', regex: new RegExp(`^${keyword}$`), options: 'i' } } }] } }], as: 'value' } },
+      { $unwind: '$value' },
+    ], { collation: { locale: env.DEFAULT_LANGUAGE, strength: 2 } })
+    if (rows.length > 0) return name
+  }
+  return null
+}
+
 /**
  * Validate a Location name with language code.
  *
@@ -231,6 +245,10 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
+    if (await duplicateLocationName(names, supplier)) {
+      res.status(409).send('LOCATION_IN_USE: A location with this name already exists for this agency')
+      return
+    }
     // R26 — a numeric image (path.basename throw) or a non-array
     // parkingSpots (.entries throw) used to 500.
     if (image !== undefined && image !== null && typeof image !== 'string') {
@@ -453,6 +471,10 @@ export const update = async (req: Request, res: Response) => {
         return
       }
 
+      if (location.supplier && await duplicateLocationName(names, location.supplier.toString(), location._id.toString())) {
+        res.status(409).send('LOCATION_IN_USE: A location with this name already exists for this agency')
+        return
+      }
       // H-043: same country-ownership check as create, before re-pointing
       // the location at a new country.
       if (!(await validateCountryForSupplier(country, location.supplier?.toString() || ''))) {

@@ -31,6 +31,7 @@ routes.route(routeNames.resendLink).post(authJwt.verifyToken, rateLimiter, userC
 routes.route(routeNames.update).post(authJwt.verifyToken, userController.update)
 routes.route(routeNames.updateEmailNotifications).post(authJwt.verifyToken, userController.updateEmailNotifications)
 routes.route(routeNames.updateLanguage).post(authJwt.verifyToken, userController.updateLanguage)
+routes.route(routeNames.assignClientAgency).post(authJwt.verifyToken, userController.assignClientAgency)
 routes.route(routeNames.getUser).get(authJwt.verifyToken, userController.getUser)
 routes.route(routeNames.createAvatar).post([authJwt.verifyToken, multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('image')], userController.createAvatar)
 routes.route(routeNames.updateAvatar).post([authJwt.verifyToken, multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('image')], userController.updateAvatar)

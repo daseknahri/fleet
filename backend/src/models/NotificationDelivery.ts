@@ -24,11 +24,13 @@ const schema = new Schema<env.NotificationDelivery>({
   recipient: { type: Schema.Types.ObjectId, required: true, ref: 'User', index: true },
   subject: { type: String, trim: true, maxlength: 500 },
   body: { type: String, required: true, maxlength: 5000 },
-  status: { type: String, required: true, enum: ['queued', 'sent', 'failed'] as bookcarsTypes.NotificationDeliveryStatus[], default: 'queued', index: true },
+  status: { type: String, required: true, enum: ['queued', 'sending', 'sent', 'failed'] as bookcarsTypes.NotificationDeliveryStatus[], default: 'queued', index: true },
   attempts: { type: Number, required: true, default: 0, min: 0 },
   lastError: { type: String, trim: true, maxlength: 1000 },
   providerId: { type: String, trim: true, maxlength: 200 },
   sentAt: { type: Date },
+  claimedAt: { type: Date },
+  claimToken: { type: String, trim: true, maxlength: 100 },
 }, { timestamps: true, strict: true, collection: 'NotificationDelivery' })
 
 schema.index(

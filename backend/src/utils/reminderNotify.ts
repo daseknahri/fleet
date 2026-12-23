@@ -14,6 +14,7 @@ import User from '../models/User'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { renderNotificationTemplate } from './notificationTemplates'
+import { randomUUID } from 'node:crypto'
 
 /**
  * GA-PAR-13 — reminder notification fan-out. This module MIRRORS the
@@ -157,8 +158,10 @@ export const claimNotificationDelivery = async (
       recipient: claim.recipient,
       subject: claim.subject,
       body: claim.body,
-      status: 'queued',
-      attempts: 0,
+      status: 'sending',
+      claimedAt: new Date(),
+      claimToken: randomUUID(),
+      attempts: 1,
     })
     return row
   } catch (err) {
@@ -170,23 +173,23 @@ export const claimNotificationDelivery = async (
   }
 }
 
-export const markDeliverySent = async (id: Types.ObjectId | string, providerId?: string): Promise<void> => {
+export const markDeliverySent = async (id: Types.ObjectId | string, providerId?: string, claimToken?: string): Promise<void> => {
   try {
     await NotificationDelivery.updateOne(
-      { _id: id },
-      { $inc: { attempts: 1 }, $set: { status: 'sent', sentAt: new Date(), ...(providerId ? { providerId } : {}), lastError: undefined } },
+      claimToken ? { _id: id, status: 'sending', claimToken } : { _id: id },
+      { ...(claimToken ? {} : { $inc: { attempts: 1 } }), $set: { status: 'sent', sentAt: new Date(), ...(providerId ? { providerId } : {}), lastError: undefined } },
     )
   } catch (err) {
     logger.error('[reminderNotify] markDeliverySent failed', err)
   }
 }
 
-export const markDeliveryFailed = async (id: Types.ObjectId | string, error: unknown): Promise<void> => {
+export const markDeliveryFailed = async (id: Types.ObjectId | string, error: unknown, claimToken?: string): Promise<void> => {
   try {
     const message = error instanceof Error ? error.message : String(error || 'Delivery failed')
     await NotificationDelivery.updateOne(
-      { _id: id },
-      { $inc: { attempts: 1 }, $set: { status: 'failed', lastError: message.slice(0, 1000) } },
+      claimToken ? { _id: id, status: 'sending', claimToken } : { _id: id },
+      { ...(claimToken ? {} : { $inc: { attempts: 1 } }), $set: { status: 'failed', lastError: message.slice(0, 1000) } },
     )
   } catch (err) {
     logger.error('[reminderNotify] markDeliveryFailed failed', err)
@@ -419,7 +422,7 @@ export const deliverNotification = async (
   try {
     const providerId = await send()
     if (row) {
-      await markDeliverySent(row._id, typeof providerId === 'string' ? providerId : undefined)
+      await markDeliverySent(row._id, typeof providerId === 'string' ? providerId : undefined, row.claimToken)
     } else {
       await recordNotificationDelivery(supplier, claim, 'sent')
     }
@@ -431,7 +434,7 @@ export const deliverNotification = async (
           logger.error('[reminderNotify] auto-retry claim release failed', deleteErr)
         })
       } else {
-        await markDeliveryFailed(row._id, err)
+        await markDeliveryFailed(row._id, err, row.claimToken)
       }
     } else if (!isAutoKind(claim.templateKey)) {
       await recordNotificationDelivery(supplier, claim, 'failed', err instanceof Error ? err.message : String(err || 'Delivery failed'))

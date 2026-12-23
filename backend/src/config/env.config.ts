@@ -1756,6 +1756,8 @@ export interface NotificationDelivery extends Document {
   lastError?: string
   providerId?: string
   sentAt?: Date
+  claimedAt?: Date
+  claimToken?: string
   createdAt?: Date
   updatedAt?: Date
 }

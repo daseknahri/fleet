@@ -42,6 +42,7 @@ const routes = {
   deleteClientDocument: '/api/delete-client-document/:id/:file',
   verifyClientDocument: '/api/verify-client-document/:id/:file',
   getClientBalance: '/api/users/:id/balance',
+  assignClientAgency: '/api/assign-client-agency',
   createLicense: '/api/create-license',
   updateLicense: '/api/update-license/:id',
   deleteLicense: '/api/delete-license/:id',

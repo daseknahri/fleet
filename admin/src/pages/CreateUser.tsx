@@ -36,6 +36,8 @@ import Avatar from '@/components/Avatar'
 import DatePicker from '@/components/DatePicker'
 import DriverLicense from '@/components/DriverLicense'
 import { schema, FormFields } from '@/models/UserForm'
+import { strings as blStrings } from '@/lang/booking-list'
+import SupplierSelectList from '@/components/SupplierSelectList'
 
 import '@/assets/css/create-user.css'
 
@@ -56,6 +58,8 @@ const CreateUser = () => {
   // (the email input is intentionally not react-hook-form registered).
   const [existingRecord, setExistingRecord] = useState<{ id: string, fullName?: string } | null>(null)
   const emailInputRef = useRef<HTMLInputElement>(null)
+  const [pickedSupplier, setPickedSupplier] = useState<bookcarsTypes.Option | undefined>(undefined)
+  const [platformClient, setPlatformClient] = useState(false)
 
   const {
     control,
@@ -172,7 +176,10 @@ const CreateUser = () => {
     setValue('consentScope', current.includes(scope) ? current.filter((s) => s !== scope) : [...current, scope])
   }
 
+  const submittingRef = useRef(false)
   const onSubmit = async (data: FormFields) => {
+    if (submittingRef.current) return
+    submittingRef.current = true
     try {
       if (!user) {
         helper.error()
@@ -186,7 +193,7 @@ const CreateUser = () => {
       }
 
       const language = UserService.getLanguage()
-      const supplier = admin ? undefined : user._id
+      const supplier = admin ? (type === bookcarsTypes.UserType.User && !platformClient ? pickedSupplier?._id : undefined) : user._id
 
       const payload: bookcarsTypes.CreateUserPayload = {
         // Phone-only walk-in client: no email is sent (never invented).
@@ -266,6 +273,8 @@ const CreateUser = () => {
       } else {
         helper.error(err)
       }
+    } finally {
+      submittingRef.current = false
     }
   }
 
@@ -730,8 +739,18 @@ const CreateUser = () => {
                 </>
               )}
 
+              {admin && driver && (
+                <>
+                  <FormControlLabel control={<Switch checked={platformClient} onChange={(e) => setPlatformClient(e.target.checked)} />} label={strings.PLATFORM_CLIENT} />
+                  {!platformClient && (
+                    <FormControl fullWidth margin="dense">
+                      <SupplierSelectList label={blStrings.SUPPLIER} required variant="standard" onChange={(values) => setPickedSupplier(values.length > 0 ? values[0] as bookcarsTypes.Option : undefined)} />
+                    </FormControl>
+                  )}
+                </>
+              )}
               <div className="buttons">
-                <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={isSubmitting}>
+                <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={isSubmitting || (admin && driver && !platformClient && !pickedSupplier)}>
                   {commonStrings.CREATE}
                 </Button>
                 <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleCancel}>

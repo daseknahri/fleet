@@ -247,10 +247,21 @@ const isSignable = (booking: env.Booking) => (
   // Wave 2.8 (C14) — an unpaid, unconfirmed hold cannot be signed: a
   // Draft booking in Pending/Reserved is a hold, not a contract. Paid
   // statuses (Deposit/Paid/PaidInFull) and Confirmed holds sign.
-  && !(booking.lifecycle === bookcarsTypes.ContractLifecycle.Draft
+  && !((booking.lifecycle === bookcarsTypes.ContractLifecycle.Draft || !booking.lifecycle)
     && (booking.status === bookcarsTypes.BookingStatus.Pending
       || booking.status === bookcarsTypes.BookingStatus.Reserved))
 )
+
+const signableFilter = () => ({
+  expireAt: null,
+  deletedAt: null,
+  status: { $nin: [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void] },
+  lifecycle: { $nin: [bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled] },
+  $nor: [{
+    lifecycle: { $in: [bookcarsTypes.ContractLifecycle.Draft, null] },
+    status: { $in: [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved] },
+  }],
+})
 
 /**
  * Agency-scope guard shared by the staff endpoints — mirrors
@@ -304,9 +315,16 @@ export const issueSigningLink = async (req: Request, res: Response) => {
     }
     // Wave D (auth P3-12) — issuing rotates the nonce: every prior
     // link dies, only the newest one can sign.
-    booking.signingNonce = newSigningNonce()
-    await booking.save()
-    const { token, expiresAt } = createSigningToken(booking._id.toString(), booking.signingNonce)
+    const nonce = newSigningNonce()
+    const issued = await Booking.updateOne(
+      { _id: booking._id, 'onlineSignature.signedAt': { $exists: false }, ...signableFilter() },
+      { $set: { signingNonce: nonce } },
+    )
+    if (issued.modifiedCount !== 1) {
+      res.status(409).send('SIGN_NOT_SIGNABLE: A cancelled, void, completed, unpaid or unconfirmed booking cannot be signed online.')
+      return
+    }
+    const { token, expiresAt } = createSigningToken(booking._id.toString(), nonce)
     const base = String(env.FRONTEND_HOST || '').replace(/\/+$/, '')
     const response: bookcarsTypes.SigningLinkResponse = {
       url: `${base}/sign/${token}`,
@@ -462,7 +480,7 @@ export const signBooking = async (req: Request, res: Response) => {
     // unsigned, so a revoked/consumed link can never sign twice, even
     // under a race. The fresh nonce replaces the consumed one.
     const result = await Booking.updateOne(
-      { _id: booking._id, signingNonce: nonce, 'onlineSignature.signedAt': { $exists: false } },
+      { _id: booking._id, signingNonce: nonce, 'onlineSignature.signedAt': { $exists: false }, ...signableFilter() },
       {
         $set: {
           onlineSignature: { file: storedFile, signedAt, contentHash },

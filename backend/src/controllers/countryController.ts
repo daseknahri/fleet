@@ -37,6 +37,20 @@ const agencyCountryMatch = (req: Request): mongoose.QueryFilter<env.Country> => 
 }
 
 
+const duplicateCountryName = async (names: { language: string, name: string }[], supplier: string, excludeId?: string) => {
+  for (const name of names) {
+    if (!name?.name?.trim() || typeof name.language !== 'string') continue
+    const keyword = escapeStringRegexp(name.name.trim())
+    const rows = await Country.aggregate([
+      { $match: { ...(excludeId ? { _id: { $ne: new mongoose.Types.ObjectId(excludeId) } } : {}), $or: [{ supplier: new mongoose.Types.ObjectId(supplier) }, { supplier: null }, { supplier: { $exists: false } }] } },
+      { $lookup: { from: 'LocationValue', let: { values: '$values' }, pipeline: [{ $match: { $and: [{ $expr: { $in: ['$_id', '$$values'] } }, { $expr: { $eq: ['$language', name.language] } }, { $expr: { $regexMatch: { input: '$value', regex: new RegExp(`^${keyword}$`), options: 'i' } } }] } }], as: 'value' } },
+      { $unwind: '$value' },
+    ], { collation: { locale: env.DEFAULT_LANGUAGE, strength: 2 } })
+    if (rows.length > 0) return name
+  }
+  return null
+}
+
 /**
  * Validate a Country name with language code.
  *
@@ -122,6 +136,10 @@ export const create = async (req: Request, res: Response) => {
       return
     }
 
+    if (await duplicateCountryName(names, supplier)) {
+      res.status(409).send('COUNTRY_IN_USE: A country with this name already exists for this agency')
+      return
+    }
     const values: string[] = []
     for (const name of names) {
       const countryValue = new LocationValue({
@@ -177,7 +195,10 @@ export const update = async (req: Request, res: Response) => {
 
 
       const names: bookcarsTypes.CountryName[] = req.body
-
+      if (Array.isArray(names) && country.supplier && await duplicateCountryName(names, country.supplier.toString(), country._id.toString())) {
+        res.status(409).send('COUNTRY_IN_USE: A country with this name already exists for this agency')
+        return
+      }
       for (const name of names) {
         const countryValue = country.values.filter((value) => value.language === name.language)[0]
         if (countryValue) {

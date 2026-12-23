@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Input,
@@ -64,7 +64,10 @@ const CreateCountry = () => {
     name: 'names',
   })
 
+  const submittingRef = useRef(false)
   const onSubmit = async (data: FormFields) => {
+    if (submittingRef.current) return
+    submittingRef.current = true
     try {
       if (user?.type === bookcarsTypes.RecordType.Admin && !data.supplier?._id) {
         setError('supplier', { type: 'manual', message: commonStrings.REQUIRED })
@@ -110,6 +113,8 @@ const CreateCountry = () => {
       }
     } catch (err) {
       helper.error(err)
+    } finally {
+      submittingRef.current = false
     }
   }
 

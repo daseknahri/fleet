@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Input,
@@ -36,6 +36,10 @@ import DatePicker from '@/components/DatePicker'
 import DriverLicense from '@/components/DriverLicense'
 import ClientDocuments from '@/components/ClientDocuments'
 import { schema, FormFields } from '@/models/UserForm'
+import { strings as blStrings } from '@/lang/booking-list'
+import { strings as cuStrings } from '@/lang/create-user'
+import SupplierSelectList from '@/components/SupplierSelectList'
+import { Alert } from '@mui/material'
 
 import '@/assets/css/update-user.css'
 
@@ -51,6 +55,9 @@ const UpdateUser = () => {
   const [loading, setLoading] = useState(false)
   const [avatar, setAvatar] = useState('')
   const [avatarError, setAvatarError] = useState(false)
+  const [existingRecord, setExistingRecord] = useState<{ id: string, fullName?: string } | null>(null)
+  const [assignSupplier, setAssignSupplier] = useState<bookcarsTypes.Option | undefined>(undefined)
+  const [assignBusy, setAssignBusy] = useState(false)
 
   const {
     control,
@@ -148,7 +155,18 @@ const UpdateUser = () => {
         helper.error()
       }
     } catch (err) {
-      helper.error(err)
+      const duplicate = helper.getDuplicateCreateError(err)
+      if (duplicate) {
+        const message = duplicate.field === 'email' ? cuStrings.EMAIL_ALREADY_EXISTS
+          : duplicate.field === 'passportNumber' ? cuStrings.PASSPORT_ALREADY_EXISTS : cuStrings.CIN_ALREADY_EXISTS
+        setError(duplicate.field as 'email' | 'cinNumber' | 'passportNumber', { type: 'server', message })
+        setExistingRecord(duplicate.existing ?? null)
+        setFocus(duplicate.field as 'email' | 'cinNumber' | 'passportNumber')
+      } else {
+        helper.error(err)
+      }
+    } finally {
+      submittingRef.current = false
     }
   }
 
@@ -253,7 +271,10 @@ const UpdateUser = () => {
     setValue('consentScope', current.includes(scope) ? current.filter((s) => s !== scope) : [...current, scope])
   }
 
+  const submittingRef = useRef(false)
   const onSubmit = async (data: FormFields) => {
+    if (submittingRef.current) return
+    submittingRef.current = true
     try {
       if (!user) {
         helper.error()
@@ -574,7 +595,8 @@ const UpdateUser = () => {
 
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{commonStrings.CIN_NUMBER}<HelpIcon text={helpStrings.USER_U10} /></InputLabel>
-                    <Input {...register('cinNumber')} type="text" autoComplete="off" />
+                    <Input {...register('cinNumber')} type="text" autoComplete="off" error={!!errors.cinNumber} />
+                    <FormHelperText error={!!errors.cinNumber}>{errors.cinNumber?.message || ''}</FormHelperText>
                   </FormControl>
 
                   <FormControl fullWidth margin="dense">
@@ -589,7 +611,8 @@ const UpdateUser = () => {
 
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{commonStrings.PASSPORT_NUMBER}<HelpIcon text={helpStrings.USER_U11} /></InputLabel>
-                    <Input {...register('passportNumber')} type="text" autoComplete="off" />
+                    <Input {...register('passportNumber')} type="text" autoComplete="off" error={!!errors.passportNumber} />
+                    <FormHelperText error={!!errors.passportNumber}>{errors.passportNumber?.message || ''}</FormHelperText>
                   </FormControl>
 
                   <FormControl fullWidth margin="dense">
@@ -810,6 +833,23 @@ const UpdateUser = () => {
                 </FormControl>
               )}
 
+              {existingRecord && (
+                <Alert severity="warning" action={<Button color="inherit" size="small" onClick={() => navigate(`/update-user?u=${existingRecord.id}`)}>{cuStrings.OPEN_EXISTING_RECORD}</Button>}>
+                  {existingRecord.fullName || cuStrings.EMAIL_ALREADY_EXISTS}
+                </Alert>
+              )}
+              {admin && driver && user && !user.supplier && (
+                <div>
+                  <FormControl fullWidth margin="dense">
+                    <SupplierSelectList label={blStrings.SUPPLIER} required variant="standard" onChange={(values) => setAssignSupplier(values.length > 0 ? values[0] as bookcarsTypes.Option : undefined)} />
+                  </FormControl>
+                  <Button variant="outlined" size="small" disabled={!assignSupplier || assignBusy} onClick={async () => {
+                    if (!assignSupplier?._id || !user._id) return
+                    setAssignBusy(true)
+                    try { await UserService.assignClientAgency(user._id, assignSupplier._id); setUser({ ...user, supplier: assignSupplier._id }); helper.info(commonStrings.UPDATED) } catch (err) { helper.error(err) } finally { setAssignBusy(false) }
+                  }}>{blStrings.SUPPLIER}</Button>
+                </div>
+              )}
               <div className="buttons">
                 {!(driver && !user.email) && (
                   <Button variant="contained" className="btn-primary btn-margin btn-margin-bottom" size="small" onClick={() => navigate(`/change-password?u=${user._id}`)}>

@@ -12,6 +12,7 @@ import * as mailHelper from '../utils/mailHelper'
 import { pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { createInAppNotification, markDeliveryFailed, markDeliverySent, sendPush } from '../utils/reminderNotify'
+import { randomUUID } from 'node:crypto'
 
 /**
  * F8 / W5 N3 — delivery log: every notification send (in-app, email,
@@ -40,7 +41,7 @@ export const list = async (req: Request, res: Response) => {
     const templateKey = typeof req.query.templateKey === 'string' ? req.query.templateKey : undefined
     // R27 — an unknown/non-string filter used to be silently dropped,
     // returning the unfiltered log as if it matched (silent-wrong).
-    if ((req.query.status !== undefined && (!status || !['queued', 'sent', 'failed'].includes(status)))
+    if ((req.query.status !== undefined && (!status || !['queued', 'sending', 'sent', 'failed'].includes(status)))
       || (req.query.channel !== undefined && (!channel || !['inApp', 'email', 'push'].includes(channel)))
       || (req.query.templateKey !== undefined && !templateKey)) {
       res.status(400).send('Invalid notification delivery filter')
@@ -89,18 +90,30 @@ export const retry = async (req: Request, res: Response) => {
       res.sendStatus(404)
       return
     }
-    const row = await NotificationDelivery.findOne({ _id: req.params.id, ...scope(req) })
+    const claimToken = randomUUID()
+    const leaseBefore = new Date(Date.now() - 5 * 60 * 1000)
+    const row = await NotificationDelivery.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        ...scope(req),
+        $or: [
+          { status: 'failed' },
+          { status: { $in: ['queued', 'sending'] }, $or: [{ claimedAt: { $lt: leaseBefore } }, { claimedAt: { $exists: false }, updatedAt: { $lt: leaseBefore } }] },
+        ],
+      },
+      { $set: { status: 'sending', claimedAt: new Date(), claimToken }, $inc: { attempts: 1 } },
+      { returnDocument: 'after' },
+    )
     if (!row) {
-      res.sendStatus(404)
-      return
-    }
-    if (row.status === 'sent') {
-      res.status(400).send('Delivery already sent')
+      const existing = await NotificationDelivery.findOne({ _id: req.params.id, ...scope(req) }).select('status').lean()
+      if (!existing) { res.sendStatus(404); return }
+      if (existing.status === 'sent') { res.status(400).send('Delivery already sent'); return }
+      res.status(409).send('DELIVERY_IN_PROGRESS: Delivery already in progress')
       return
     }
     const recipient = await User.findById(row.recipient)
     if (!recipient) {
-      await markDeliveryFailed(row._id, 'Recipient not found')
+      await markDeliveryFailed(row._id, 'Recipient not found', claimToken)
       res.status(400).send('Recipient not found')
       return
     }
@@ -116,21 +129,22 @@ export const retry = async (req: Request, res: Response) => {
           html: `<p>Hello ${recipient.fullName},<br><br>${row.body}<br><br>Regards<br></p>`,
         }
         const info = await mailHelper.sendMail(mailOptions)
-        await markDeliverySent(row._id, info?.messageId as string | undefined)
+        await markDeliverySent(row._id, info?.messageId as string | undefined, claimToken)
       } else if (row.channel === 'inApp') {
         await createInAppNotification(recipient._id, row.body, { subjectType: row.subjectType, subjectId: row.subjectId, ...(row.subjectType === 'booking' ? { booking: row.subjectId } : {}), ...(row.subjectType === 'car' ? { car: row.subjectId } : {}) })
-        await markDeliverySent(row._id)
+        await markDeliverySent(row._id, undefined, claimToken)
       } else if (row.channel === 'push') {
         if (!(await sendPush(recipient, row.body, undefined))) {
           throw new Error('Push not delivered')
         }
-        await markDeliverySent(row._id)
+        await markDeliverySent(row._id, undefined, claimToken)
       } else {
+        await markDeliveryFailed(row._id, 'Unknown channel', claimToken)
         res.status(400).send('Unknown channel')
         return
       }
     } catch (err) {
-      await markDeliveryFailed(row._id, err)
+      await markDeliveryFailed(row._id, err, claimToken)
       res.status(400).send('Delivery failed')
       return
     }

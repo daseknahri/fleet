@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   OutlinedInput,
   InputLabel,
@@ -66,7 +66,10 @@ const SignUp = () => {
     }
   }, [success])
 
+  const submittingRef = useRef(false)
   const onSubmit = async (data: FormFields) => {
+    if (submittingRef.current) return
+    submittingRef.current = true
     try {
       let recaptchaToken = ''
       if (reCaptchaLoaded) {
@@ -99,8 +102,13 @@ const SignUp = () => {
         setError('root', { message: strings.SIGN_UP_ERROR })
       }
     } catch (err) {
-      console.error(err)
-      setError('root', { message: strings.SIGN_UP_ERROR })
+      const e = err as { code?: string, response?: { status?: number } }
+      const status = e.response?.status
+      if (!e.response || e.code === 'OFFLINE_NO_NETWORK' || e.code === 'ECONNABORTED' || e.code === 'ETIMEDOUT') setError('root', { message: strings.SIGN_UP_OFFLINE })
+      else if (status === 429 || status === 503 || (status !== undefined && status >= 500)) setError('root', { message: strings.SIGN_UP_TRY_LATER })
+      else setError('root', { message: strings.SIGN_UP_ERROR })
+    } finally {
+      submittingRef.current = false
     }
   }
 

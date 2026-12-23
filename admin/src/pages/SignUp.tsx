@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import {
   Input,
   InputLabel,
@@ -35,7 +35,10 @@ const SignUp = () => {
     mode: 'onSubmit'
   })
 
+  const submittingRef = useRef(false)
   const onSubmit = async (data: FormFields) => {
+    if (submittingRef.current) return
+    submittingRef.current = true
     try {
       const payload: bookcarsTypes.SignUpPayload = {
         email: data.email,
@@ -58,12 +61,17 @@ const SignUp = () => {
           setUserLoaded(true)
           navigate(`/${window.location.search}`)
         } else {
-          setError('root', { message: strings.SIGN_UP_ERROR })
+          setError('root', { message: strings.SIGN_UP_CHECK_EMAIL })
         }
       }
     } catch (err) {
-      console.error(err)
-      setError('root', { message: strings.SIGN_UP_ERROR })
+      const e = err as { code?: string, response?: { status?: number } }
+      const status = e.response?.status
+      if (!e.response || e.code === 'OFFLINE_NO_NETWORK' || e.code === 'ECONNABORTED' || e.code === 'ETIMEDOUT') setError('root', { message: strings.SIGN_UP_OFFLINE })
+      else if (status === 429 || status === 503 || (status !== undefined && status >= 500)) setError('root', { message: strings.SIGN_UP_TRY_LATER })
+      else setError('root', { message: strings.SIGN_UP_ERROR })
+    } finally {
+      submittingRef.current = false
     }
   }
 

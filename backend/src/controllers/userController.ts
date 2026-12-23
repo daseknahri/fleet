@@ -539,6 +539,12 @@ export const create = async (req: Request, res: Response) => {
       }
       body.supplier = agencySupplierId(req)
     }
+    if (sessionUser.type === bookcarsTypes.UserType.Admin && targetType === bookcarsTypes.UserType.User && body.supplier) {
+      const agency = helper.isValidObjectId(body.supplier)
+        ? await User.exists({ _id: body.supplier, type: bookcarsTypes.UserType.Supplier, deletedAt: null })
+        : null
+      if (!agency) { res.status(400).send('INVALID_SUPPLIER: Agency not found'); return }
+    }
     body.type = targetType
     // end of security check
 
@@ -4614,6 +4620,63 @@ export const getUserTrashWarning = async (req: Request, res: Response) => {
     res.json(warning)
   } catch (err) {
     logger.error(`[user.getUserTrashWarning] ${i18n.t('ERROR')} ${id}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/**
+ * Backfill: platform admin assigns an UNLINKED client to an agency.
+ * Conditional update only — an already-linked client is never moved
+ * (409), trashed clients are not assignable, and the target agency's
+ * duplicate CIN/passport check runs first. No visibility widening:
+ * plain getUsers stays agency-strict.
+ */
+export const assignClientAgency = async (req: Request, res: Response) => {
+  try {
+    const sessionUser = await User.findById(req.user?._id).select('type').lean() as { type?: string } | null
+    if (sessionUser?.type !== bookcarsTypes.UserType.Admin) {
+      res.status(403).send('Forbidden')
+      return
+    }
+    const { clientId, supplierId } = req.body as { clientId?: string, supplierId?: string }
+    if (!clientId || !helper.isValidObjectId(clientId) || !supplierId || !helper.isValidObjectId(supplierId)) {
+      res.status(400).send('INVALID_SUPPLIER: Agency not found')
+      return
+    }
+    const agency = await User.exists({ _id: supplierId, type: bookcarsTypes.UserType.Supplier, deletedAt: null })
+    if (!agency) {
+      res.status(400).send('INVALID_SUPPLIER: Agency not found')
+      return
+    }
+    const client = await User.findOne({ _id: clientId, type: bookcarsTypes.UserType.User, deletedAt: null })
+      .select('_id supplier cinNumber passportNumber').lean() as {
+        _id: mongoose.Types.ObjectId, supplier?: mongoose.Types.ObjectId, cinNumber?: string, passportNumber?: string,
+      } | null
+    if (!client) {
+      res.status(404).send('Client not found')
+      return
+    }
+    if (client.supplier) {
+      res.status(409).send('CLIENT_ALREADY_LINKED: Client already belongs to an agency')
+      return
+    }
+    const duplicate = await findDuplicateClientIdentityRecord(supplierId, client.cinNumber, client.passportNumber, clientId)
+    if (duplicate) {
+      sendApiError(req, res, 400, 'DUPLICATE_CLIENT_IDENTITY', { field: duplicate.field, existing: duplicate.existing })
+      return
+    }
+    const result = await User.updateOne(
+      { _id: clientId, type: bookcarsTypes.UserType.User, deletedAt: null, $or: [{ supplier: null }, { supplier: { $exists: false } }] },
+      { $set: { supplier: new mongoose.Types.ObjectId(supplierId) } },
+    )
+    if (result.modifiedCount !== 1) {
+      res.status(409).send('CLIENT_ALREADY_LINKED: Client already belongs to an agency')
+      return
+    }
+    await logAdminCrossAgencyAccess(req, [supplierId], 'client:assign-agency')
+    res.json({ ok: true, clientId, supplierId })
+  } catch (err) {
+    logger.error('[user.assignClientAgency]', err)
     res.status(500).send(i18n.t('ERROR'))
   }
 }

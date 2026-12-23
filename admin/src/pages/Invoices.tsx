@@ -29,6 +29,8 @@ import * as helper from '@/utils/helper'
 import { strings } from '@/lang/invoices'
 import { invoiceWhatsAppUrl } from '@/utils/whatsapp'
 import { useUserContext, UserContextType } from '@/context/UserContext'
+import { strings as blStrings } from '@/lang/booking-list'
+import SupplierSelectList from '@/components/SupplierSelectList'
 
 import '@/assets/css/invoices.css'
 
@@ -211,6 +213,8 @@ const Invoices = () => {
   const [qDailyRate, setQDailyRate] = useState('')
   const [qSubtotal, setQSubtotal] = useState('')
   const [qTaxAmount, setQTaxAmount] = useState('')
+  const [qSupplier, setQSupplier] = useState<bookcarsTypes.Option | undefined>(undefined)
+  const isAdmin = helper.admin(currentUser)
 
   const userRef = React.useRef<bookcarsTypes.User | undefined>(undefined)
   // Synchronous lock for every runAction (create/issue/void/link/
@@ -444,6 +448,7 @@ const Invoices = () => {
     setQClientMode('free'); setQClientId(''); setQClientName(''); setQClientPhone(''); setQClientCin('')
     setQCarMode('free'); setQCarId(''); setQCarLabel('')
     setQBookingId(''); setQDays(''); setQDailyRate(''); setQSubtotal(''); setQTaxAmount('')
+    setQSupplier(undefined)
     setQuoteDialogOpen(true)
   }
 
@@ -471,6 +476,7 @@ const Invoices = () => {
   }
 
   const quotePayload = (): bookcarsTypes.CreateQuotePayload => ({
+    supplier: isAdmin && !quoteEditId ? qSupplier?._id : undefined,
     client: qClientMode === 'registered' && qClientId ? qClientId : undefined,
     clientSnapshot: qClientMode === 'free' ? { name: qClientName.trim() || undefined, phone: qClientPhone.trim() || undefined, cinNumber: qClientCin.trim() || undefined } : undefined,
     car: qCarMode === 'registered' && qCarId ? qCarId : undefined,
@@ -785,6 +791,11 @@ const Invoices = () => {
           <Dialog open={quoteDialogOpen} onClose={() => setQuoteDialogOpen(false)} fullWidth maxWidth="sm">
             <DialogTitle>{quoteEditId ? strings.Q_EDIT_TITLE : strings.Q_CREATE_TITLE}</DialogTitle>
             <DialogContent className="agency-invoices__form">
+              {isAdmin && !quoteEditId && (
+                <FormControl fullWidth margin="dense">
+                  <SupplierSelectList label={blStrings.SUPPLIER} required variant="standard" onChange={(values) => { setQSupplier(values.length > 0 ? values[0] as bookcarsTypes.Option : undefined); setQBookingId(''); setQCarId('') }} />
+                </FormControl>
+              )}
               <FormControl fullWidth size="small">
                 <InputLabel>{strings.CLIENT}</InputLabel>
                 <Select label={strings.CLIENT} value={qClientMode} onChange={(e) => setQClientMode(e.target.value as 'registered' | 'free')}>
@@ -844,7 +855,7 @@ const Invoices = () => {
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setQuoteDialogOpen(false)}>{strings.CANCEL}</Button>
-              <Button variant="contained" disabled={busy} onClick={handleQuoteSave}>{quoteEditId ? strings.Q_EDIT : strings.Q_CREATE}</Button>
+              <Button variant="contained" disabled={busy || (isAdmin && !quoteEditId && !qSupplier)} onClick={handleQuoteSave}>{quoteEditId ? strings.Q_EDIT : strings.Q_CREATE}</Button>
             </DialogActions>
           </Dialog>
         </div>

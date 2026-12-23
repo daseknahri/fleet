@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import {
   InputLabel,
   FormControl,
@@ -101,7 +101,10 @@ const CreateLocation = () => {
     setValue('image', _image as string)
   }
 
+  const submittingRef = useRef(false)
   const onSubmit = async (data: FormFields) => {
+    if (submittingRef.current) return
+    submittingRef.current = true
     try {
       if (user?.type === bookcarsTypes.RecordType.Admin && !data.supplier?._id) {
         setError('supplier', { type: 'manual', message: commonStrings.REQUIRED })
@@ -162,6 +165,8 @@ const CreateLocation = () => {
       }
     } catch (err) {
       helper.error(err)
+    } finally {
+      submittingRef.current = false
     }
   }
 

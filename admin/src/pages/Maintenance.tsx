@@ -806,6 +806,8 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
         receipt,
 
+        ...(isAdmin && !selected && !form.car && adminSupplier ? { supplier: adminSupplier } : {}),
+
       }
 
       if (selected?._id) {
@@ -1936,6 +1938,12 @@ return
 
           </TextField>
 
+          {isAdmin && !selected && !form.car && (
+            <TextField select fullWidth required label={strings.AGENCY} value={adminSupplier} onChange={(event) => { setAdminSupplier(event.target.value); setForm((current) => ({ ...current, category: '', workOrder: '' })) }}>
+              {suppliers.map((supplier) => <MenuItem value={supplier._id} key={supplier._id}>{supplier.fullName || supplier.email}</MenuItem>)}
+            </TextField>
+          )}
+
           <div className="agency-maintenance__form-grid">
 
             <TextField select fullWidth required label={strings.TYPE} value={form.type} onChange={setField('type')}>
@@ -1984,7 +1992,7 @@ return
 
           <Button onClick={() => setDialogOpen(false)} disabled={saving}>{strings.CANCEL}</Button>
 
-          <Button variant="contained" onClick={handleSave} disabled={saving}>{strings.SAVE}</Button>
+          <Button variant="contained" onClick={handleSave} disabled={saving || (isAdmin && !selected && !form.car && !adminSupplier)}>{strings.SAVE}</Button>
 
         </DialogActions>
 

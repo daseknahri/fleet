@@ -17,6 +17,9 @@ import * as helper from '@/utils/helper'
 import { strings } from '@/lang/reminders'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
+import { strings as blStrings } from '@/lang/booking-list'
+import SupplierSelectList from '@/components/SupplierSelectList'
+import { useUserContext, UserContextType } from '@/context/UserContext'
 
 import '@/assets/css/reminders.css'
 
@@ -75,6 +78,9 @@ const Reminders = () => {
   const denied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ReadReminders)
   const canManage = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageReminders)
   const supplierScope = agencyPermissions?.supplier || undefined
+  const { user } = useUserContext() as UserContextType
+  const isAdmin = helper.admin(user)
+  const [pickedSupplier, setPickedSupplier] = useState<bookcarsTypes.Option | undefined>(undefined)
 
   const [reminders, setReminders] = useState<Reminder[]>([])
   const [loading, setLoading] = useState(true)
@@ -85,6 +91,10 @@ const Reminders = () => {
 
   const [cars, setCars] = useState<bookcarsTypes.Car[]>([])
   const [clients, setClients] = useState<bookcarsTypes.User[]>([])
+  const loadLinkOptions = async (scope: string) => {
+    try { const r = await CarService.getCars('', { suppliers: [scope] }, 1, 200); setCars(r?.[0]?.resultData || []) } catch { setCars([]) }
+    if (canManage) { try { const r = await UserService.getUsers({ user: scope, types: [bookcarsTypes.UserType.User] }, '', 1, 200); setClients(r?.[0]?.resultData || []) } catch { setClients([]) } }
+  }
 
   // create / edit dialog
   const [formOpen, setFormOpen] = useState(false)
@@ -215,6 +225,7 @@ const Reminders = () => {
     setFKind(bookcarsTypes.ReminderRecurrenceKind.Once); setFInterval('')
     setFFirstDue(toLocalInput(new Date())); setFOffsets('0')
     setFInApp(true); setFEmail(false); setFPush(false); setFActive(true)
+    setPickedSupplier(undefined); setCars([]); setClients([])
     setFormOpen(true)
   }
 
@@ -236,7 +247,7 @@ const Reminders = () => {
   const handleSave = () => runAction(async () => {
     const offsets = parseOffsets()
     const payload: bookcarsTypes.CreateReminderPayload = {
-      supplier: supplierScope,
+      supplier: isAdmin && !editId ? pickedSupplier?._id : supplierScope,
       title: fTitle.trim(),
       note: fNote.trim() || undefined,
       category: fCategory,
@@ -404,6 +415,11 @@ const Reminders = () => {
         <Dialog open={formOpen} onClose={() => setFormOpen(false)} fullWidth maxWidth="sm">
           <DialogTitle>{editId ? strings.EDIT_TITLE : strings.CREATE_TITLE}</DialogTitle>
           <DialogContent className="agency-reminders__form">
+            {isAdmin && !editId && (
+              <FormControl fullWidth margin="dense">
+                <SupplierSelectList label={blStrings.SUPPLIER} required variant="standard" onChange={(values) => { const picked = values.length > 0 ? values[0] as bookcarsTypes.Option : undefined; setPickedSupplier(picked); setFCar(''); setFClient(''); if (picked?._id) void loadLinkOptions(picked._id) }} />
+              </FormControl>
+            )}
             <TextField autoFocus label={strings.TITLE_LABEL} value={fTitle} onChange={(e) => setFTitle(e.target.value)} fullWidth required />
             <TextField label={strings.NOTE} value={fNote} onChange={(e) => setFNote(e.target.value)} fullWidth />
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
@@ -468,7 +484,7 @@ const Reminders = () => {
           </DialogContent>
           <DialogActions>
             <Button onClick={() => setFormOpen(false)}>{strings.CANCEL}</Button>
-            <Button variant="contained" onClick={handleSave} disabled={busy || !fTitle.trim() || !fFirstDue}>{strings.SAVE}</Button>
+            <Button variant="contained" onClick={handleSave} disabled={busy || (isAdmin && !editId && !pickedSupplier) || !fTitle.trim() || !fFirstDue}>{strings.SAVE}</Button>
           </DialogActions>
         </Dialog>
 

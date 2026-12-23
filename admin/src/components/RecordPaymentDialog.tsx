@@ -38,6 +38,7 @@ const RecordPaymentDialog = ({ open, bookingId, bookingReference, initialAmount,
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const createKey = useRef('')
+  const savingRef = useRef(false)
 
   useEffect(() => {
     if (!open) {
@@ -81,13 +82,14 @@ const RecordPaymentDialog = ({ open, bookingId, bookingReference, initialAmount,
       setError(feedbackStrings.AMOUNT_INVALID.replace('{remaining}', remaining !== null ? formatAmount(remaining) : '—'))
       return
     }
-    if (saving) {
+    if (savingRef.current) {
       return
     }
+    savingRef.current = true
     setSaving(true)
     setError('')
     try {
-      await RentalPaymentService.create({
+      const payment = await RentalPaymentService.create({
         booking: bookingId,
         date: new Date(`${date}T12:00:00`),
         amount: value,
@@ -99,16 +101,23 @@ const RecordPaymentDialog = ({ open, bookingId, bookingReference, initialAmount,
         note: note.trim(),
       })
       onClose()
-      onRecorded(feedbackStrings.PAYMENT_RECORDED
-        .replace('{amount}', formatAmount(value))
-        .replace('{reference}', bookingReference))
+      onRecorded(payment.statusRefresh?.conflict
+        ? strings.REFRESH_CONFLICT.replace('{reason}', payment.statusRefresh.conflictReason || '')
+        : feedbackStrings.PAYMENT_RECORDED.replace('{amount}', formatAmount(value)).replace('{reference}', bookingReference))
     } catch (err) {
+      const conflict = (err as { response?: { data?: { statusRefresh?: { conflict?: boolean, conflictReason?: string } } } })?.response?.data?.statusRefresh
+      if (conflict?.conflict) {
+        onClose()
+        onRecorded(strings.REFRESH_CONFLICT.replace('{reason}', conflict.conflictReason || ''))
+        return
+      }
       const code = (err as { code?: string })?.code
       const data = (err as { response?: { data?: unknown } })?.response?.data
       setError(code === 'ECONNABORTED' || code === 'ETIMEDOUT'
         ? feedbackStrings.TIMEOUT_CHECK
         : typeof data === 'string' && data.trim() ? data.trim() : (data && typeof data === 'object' && typeof (data as { message?: unknown }).message === 'string' ? (data as { message: string }).message : strings.SAVE_ERROR))
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }

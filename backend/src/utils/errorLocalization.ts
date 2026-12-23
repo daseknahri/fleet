@@ -519,6 +519,22 @@ const CODED: Record<string, Triple> = {
   DEPOSIT_DISPOSITION_CONFLICT: ['Choisissez soit le règlement de la caution, soit son sort hors système — pas les deux.', 'اختر إما تسوية مبلغ الضمان أو مصيره خارج النظام — لا الاثنين.', 'Elija la liquidación de la fianza o su destino fuera del sistema, no ambos.'],
   OVERLAP_EXCEPTION_FORBIDDEN: ['Seul le propriétaire/gérant peut forcer un chevauchement de dates.', 'المالك/المسير فقط يمكنه فرض تعارض التواريخ.', 'Solo el propietario/gerente puede forzar un solape de fechas.'],
   OVERLAP_EXCEPTION_REASON: ['Motif de l’exception requis (3 à 1000 caractères).', 'سبب الاستثناء مطلوب (3 إلى 1000 حرف).', 'Motivo de la excepción requerido (3 a 1000 caracteres).'],
+  ELIGIBILITY_WARNING: ['Avertissement d’éligibilité : vérifiez l’âge/permis du client. Un responsable peut autoriser avec un motif.', 'تحذير الأهلية: تحقق من عمر الزبون/رخصته. يمكن لمسؤول أن يسمح مع ذكر السبب.', 'Aviso de elegibilidad: revise la edad/licencia del cliente. Un responsable puede autorizar con un motivo.'],
+  OWNER_CONTROL_INVALID: ['Réglage du propriétaire invalide : vérifiez les montants et le motif.', 'إعداد المالك غير صالح: تحقق من المبالغ والسبب.', 'Ajuste del propietario no válido: revise los importes y el motivo.'],
+  TEMP_BOOKING: ['Réservation temporaire : elle ne peut pas être traitée comme un contrat confirmé.', 'حجز مؤقت: لا يمكن معالجته كعقد مؤكد.', 'Reserva temporal: no se puede tratar como un contrato confirmado.'],
+  BREAKDOWN_REPLACEMENT_INVALID: ['Remplacement après panne invalide : vérifiez la voiture et les dates.', 'الاستبدال بعد العطل غير صالح: تحقق من السيارة والتواريخ.', 'Reemplazo tras avería no válido: revise el coche y las fechas.'],
+  AMENDMENT_CORRECTION: ['Correction de modification invalide : vérifiez les dates et le motif.', 'تصحيح التعديل غير صالح: تحقق من التواريخ والسبب.', 'Corrección de modificación no válida: revise las fechas y el motivo.'],
+  REFUND_FAILED: ['Le remboursement a échoué : vérifiez le paiement puis réessayez.', 'فشل إرجاع المال: تحقق من الدفع ثم حاول مجددا.', 'El reembolso falló: revise el pago e inténtelo de nuevo.'],
+  LOCATION_IN_USE: ['Un lieu avec ce nom existe déjà pour cette agence, ou ce lieu est encore utilisé.', 'مكان بهذا الاسم موجود مسبقا لهذه الوكالة، أو هذا المكان ما زال مستعملا.', 'Ya existe un lugar con este nombre para esta agencia, o este lugar aún se usa.'],
+  COUNTRY_IN_USE: ['Un pays avec ce nom existe déjà pour cette agence, ou ce pays a encore des lieux.', 'بلد بهذا الاسم موجود مسبقا لهذه الوكالة، أو هذا البلد ما زال له أماكن.', 'Ya existe un país con este nombre para esta agencia, o este país aún tiene lugares.'],
+  AGENT_IN_USE: ['Cet apporteur est encore utilisé et ne peut pas être supprimé.', 'هذا الوسيط ما زال مستعملا ولا يمكن حذفه.', 'Este agente aún se usa y no se puede eliminar.'],
+  LAST_ADMIN: ['C’est le dernier administrateur : il ne peut pas être retiré.', 'هذا آخر مسؤول: لا يمكن حذفه.', 'Es el último administrador: no se puede eliminar.'],
+  MUST_CHANGE_PASSWORD: ['Vous devez changer votre mot de passe avant de continuer.', 'يجب تغيير كلمة المرور قبل المتابعة.', 'Debes cambiar tu contraseña antes de continuar.'],
+  INVALID_SUPPLIER: ['Agence introuvable : choisissez une agence valide.', 'الوكالة غير موجودة: اختر وكالة صالحة.', 'Agencia no encontrada: elija una agencia válida.'],
+  CLIENT_ALREADY_LINKED: ['Ce client appartient déjà à une agence.', 'هذا الزبون ينتمي مسبقا إلى وكالة.', 'Este cliente ya pertenece a una agencia.'],
+  DELIVERY_IN_PROGRESS: ['Cet envoi est déjà en cours. Attendez avant de réessayer.', 'هذا الإرسال جارٍ بالفعل. انتظر قبل إعادة المحاولة.', 'Este envío ya está en curso. Espera antes de reintentar.'],
+  SIGN_NOT_SIGNABLE: ['Cette réservation ne peut pas être signée en ligne dans son état actuel.', 'هذا الحجز لا يمكن توقيعه عبر الإنترنت في حالته الحالية.', 'Esta reserva no se puede firmar en línea en su estado actual.'],
+  SIGN_ALREADY_SIGNED: ['Cette réservation est déjà signée en ligne.', 'هذا الحجز موقّع مسبقا عبر الإنترنت.', 'Esta reserva ya está firmada en línea.'],
 }
 
 export interface LocalizedError {

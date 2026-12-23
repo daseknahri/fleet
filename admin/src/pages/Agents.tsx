@@ -13,6 +13,9 @@ import * as AgentService from '@/services/AgentService'
 import * as UserService from '@/services/UserService'
 import * as helper from '@/utils/helper'
 import { strings } from '@/lang/agents'
+import { strings as blStrings } from '@/lang/booking-list'
+import SupplierSelectList from '@/components/SupplierSelectList'
+import { useUserContext, UserContextType } from '@/context/UserContext'
 
 import '@/assets/css/agents.css'
 import { formatAmount as formatSharedAmount, formatDateTime as formatAgencyDateTime } from '@/utils/format'
@@ -49,6 +52,9 @@ const Agents = () => {
   const agentsDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ReadAgents)
   const canManage = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageAgents)
   const supplierScope = agencyPermissions?.supplier || undefined
+  const { user } = useUserContext() as UserContextType
+  const isAdmin = helper.admin(user)
+  const [pickedSupplier, setPickedSupplier] = useState<bookcarsTypes.Option | undefined>(undefined)
 
   const [agents, setAgents] = useState<Agent[]>([])
   const [kpis, setKpis] = useState<bookcarsTypes.AgentKpis>()
@@ -140,6 +146,7 @@ const Agents = () => {
     setEditId(null)
     setFName(''); setFPhone(''); setFType(bookcarsTypes.AgentType.Other)
     setFMode(bookcarsTypes.CommissionMode.Percent); setFValue(''); setFActive(true); setFNotes('')
+    setPickedSupplier(undefined)
     setFormOpen(true)
   }
 
@@ -153,7 +160,7 @@ const Agents = () => {
 
   const handleSave = () => runAction(async () => {
     const payload: bookcarsTypes.CreateAgentPayload = {
-      supplier: supplierScope,
+      supplier: isAdmin && !editId ? pickedSupplier?._id : supplierScope,
       name: fName.trim(),
       phone: fPhone.trim() || undefined,
       type: fType,
@@ -372,6 +379,11 @@ const Agents = () => {
         <Dialog open={formOpen} onClose={() => setFormOpen(false)} fullWidth maxWidth="sm">
           <DialogTitle>{editId ? strings.EDIT_TITLE : strings.CREATE_TITLE}</DialogTitle>
           <DialogContent className="agency-agents__form">
+            {isAdmin && !editId && (
+              <FormControl fullWidth margin="dense">
+                <SupplierSelectList label={blStrings.SUPPLIER} required variant="standard" onChange={(values) => setPickedSupplier(values.length > 0 ? values[0] as bookcarsTypes.Option : undefined)} />
+              </FormControl>
+            )}
             <TextField autoFocus label={strings.NAME} value={fName} onChange={(e) => setFName(e.target.value)} required fullWidth />
             <TextField label={strings.PHONE} value={fPhone} onChange={(e) => setFPhone(e.target.value)} fullWidth />
             <FormControl fullWidth>
@@ -407,7 +419,7 @@ const Agents = () => {
             <Button
               variant="contained"
               onClick={handleSave}
-              disabled={busy || !fName.trim() || fValue === '' || !Number.isFinite(Number(fValue)) || Number(fValue) < 0}
+              disabled={busy || (isAdmin && !editId && !pickedSupplier) || !fName.trim() || fValue === '' || !Number.isFinite(Number(fValue)) || Number(fValue) < 0}
             >
               {strings.SAVE}
             </Button>
