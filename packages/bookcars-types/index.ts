@@ -2452,6 +2452,7 @@ export interface SettleAgentPayload {
   amount: number
   method: AgentSettlementMethod
   note?: string
+  idempotencyKey?: string
 }
 
 export interface SettleAgentResult {

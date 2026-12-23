@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react'
+import React, { useCallback, useMemo, useRef, useState } from 'react'
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControl, FormControlLabel, InputLabel, MenuItem, Select, Switch, TextField, Typography,
@@ -75,6 +75,12 @@ const Agents = () => {
   const [sAmount, setSAmount] = useState('')
   const [sMethod, setSMethod] = useState<bookcarsTypes.AgentSettlementMethod>(bookcarsTypes.AgentSettlementMethod.Cash)
   const [sNote, setSNote] = useState('')
+  // Close-gaps sweep 22 Dec 2026 (maintenance-409 class): the settle
+  // POST sent no idempotency key and the busy flag is state-only, so a
+  // same-tick double tap on a partial settle recorded it twice. Stable
+  // key per attempt (edited payload = fresh key) + synchronous lock.
+  const settleKeyRef = useRef<{ fingerprint: string, key: string }>({ fingerprint: '', key: '' })
+  const settleSavingRef = useRef(false)
 
   // delete + settlements history
   const [deleteTarget, setDeleteTarget] = useState<Agent | null>(null)
@@ -158,6 +164,7 @@ const Agents = () => {
   }, editId ? strings.UPDATED : strings.CREATED)
 
   const openSettle = (agent: Agent) => {
+    settleKeyRef.current = { fingerprint: '', key: '' }
     setSettleTarget(agent)
     setSAmount(String(agent.due || 0))
     setSMethod(bookcarsTypes.AgentSettlementMethod.Cash)
@@ -170,15 +177,28 @@ const Agents = () => {
   const settleInvalid = !Number.isFinite(settleAmount) || settleAmount <= 0 || settleExceeds
 
   const handleSettle = () => {
-    if (!settleTarget?._id) return
+    if (!settleTarget?._id || settleSavingRef.current) return
+    const payload = {
+      amount: settleAmount,
+      method: sMethod,
+      note: sNote.trim() || undefined,
+    }
+    const fingerprint = JSON.stringify({ agent: settleTarget._id, ...payload })
+    if (settleKeyRef.current.fingerprint !== fingerprint || !settleKeyRef.current.key) {
+      settleKeyRef.current = { fingerprint, key: globalThis.crypto.randomUUID() }
+    }
+    settleSavingRef.current = true
     runAction(async () => {
-      await AgentService.settle(settleTarget._id as string, {
-        amount: settleAmount,
-        method: sMethod,
-        note: sNote.trim() || undefined,
-      })
-      setSettleTarget(null)
-      await load()
+      try {
+        await AgentService.settle(settleTarget._id as string, {
+          ...payload,
+          idempotencyKey: settleKeyRef.current.key,
+        })
+        setSettleTarget(null)
+        await load()
+      } finally {
+        settleSavingRef.current = false
+      }
     }, strings.SETTLED_OK)
   }
 
