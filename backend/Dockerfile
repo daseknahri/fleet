@@ -15,7 +15,6 @@ WORKDIR /bookcars/backend
 COPY ./backend ./
 COPY ./backend/.env.docker .env
 COPY ./packages /bookcars/packages
-COPY ./admin/src/utils /bookcars/admin/src/utils
 # R13-INF-10: npm ci (exact lockfile reproduction) instead of npm install.
 # The lockfile was re-synced for this: easy-currencies 1.10.2 was
 # declared in package.json but missing from the lock, so npm ci
