@@ -19,7 +19,7 @@ export const fetchPrintContractUrl = async (bookingId: string, supplierId?: stri
   return URL.createObjectURL(res.data as Blob)
 }
 export const listSnapshots = (bookingId: string, supplierId?: string) => axiosInstance.get(withSupplier(`${base}/${bookingId}/snapshots`, supplierId), config()).then((res) => res.data as bookcarsTypes.ContractSnapshot[])
-export const complete = (bookingId: string, supplierId?: string, depositSettlement?: bookcarsTypes.DepositSettlement, closeWithBalanceReason?: string, depositDisposition?: { kind: string, reason: string }) => {
+export const complete = (bookingId: string, supplierId?: string, depositSettlement?: bookcarsTypes.DepositSettlement, closeWithBalanceReason?: string, depositDisposition?: { kind: string, reason: string }, overpaidDisposition?: { action: string, reason: string }) => {
   // GH-06 — the close-with-balance reason rides in the same POST body
   // the backend's complete() already reads (closeWithBalanceReason,
   // 1–1000 chars when a balance remains). Sent only when non-empty.
@@ -35,6 +35,9 @@ export const complete = (bookingId: string, supplierId?: string, depositSettleme
   }
   if (depositDisposition) {
     body.depositDisposition = depositDisposition
+  }
+  if (overpaidDisposition) {
+    body.overpaidDisposition = overpaidDisposition
   }
   return axiosInstance.post(withSupplier(`${base}/${bookingId}/complete`, supplierId), Object.keys(body).length > 0 ? body : null, config()).then((res) => res.data as { booking: bookcarsTypes.Booking; receivable: { approvedCharges: number; outstandingBalance: number; overdue: boolean } })
 }

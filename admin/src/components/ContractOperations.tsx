@@ -122,6 +122,7 @@ const localizedContractError = (err: unknown): string => {
     return `${strings.DEPOSIT_SETTLEMENT_ERROR} (${code})`
   }
   if (raw.includes('DEPOSIT_SETTLEMENT_')) return `${strings.DEPOSIT_SETTLEMENT_ERROR} (${raw.split(':')[0]})`
+  if (code.startsWith('OVERPAID_') || raw.includes('OVERPAID_')) return strings.OVERPAID_REQUIRED_ERROR
   return raw
 }
 
@@ -187,6 +188,9 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   // system or waived with a reason when completing without a
   // settlement. A disposition never rides with a settlement.
   const [depositDisposition, setDepositDisposition] = useState({ kind: '', reason: '' })
+  // Early return overpayment: backend blocks complete until refund/
+  // credit/keep + reason recorded; UI must offer it (was dead-end 409).
+  const [overpaidDisposition, setOverpaidDisposition] = useState({ action: '', reason: '' })
   const dispositionLabelId = useId()
 
   useEffect(() => {
@@ -541,7 +545,13 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
         throw new Error(strings.DEPOSIT_DISPOSITION_REASON_INVALID)
       }
       const disposition = dispositionKind ? { kind: dispositionKind, reason: depositDisposition.reason.trim() } : undefined
-      await ContractOperationService.complete(bookingId, supplierId, settlement, closeReason || undefined, disposition)
+      const overpaidAction = overpaidDisposition.action.trim()
+      if (overpaidAction && (overpaidDisposition.reason.trim().length < 3 || overpaidDisposition.reason.trim().length > 1000)) {
+        setError(strings.OVERPAID_REASON_INVALID)
+        throw new Error(strings.OVERPAID_REASON_INVALID)
+      }
+      const overpaid = overpaidAction ? { action: overpaidAction, reason: overpaidDisposition.reason.trim() } : undefined
+      await ContractOperationService.complete(bookingId, supplierId, settlement, closeReason || undefined, disposition, overpaid)
       setCloseWithBalanceReason('')
       onCompleted()
     } catch (err) {
@@ -893,6 +903,15 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', marginTop: 8 }}>
               <FormControl><InputLabel id={dispositionLabelId}>{strings.DEPOSIT_DISPOSITION}</InputLabel><Select label={strings.DEPOSIT_DISPOSITION} labelId={dispositionLabelId} value={depositDisposition.kind} onChange={(e) => setDepositDisposition({ ...depositDisposition, kind: e.target.value })}><MenuItem value="">{strings.DEPOSIT_DISPOSITION_NONE}</MenuItem><MenuItem value="returned-outside-system">{strings.DEPOSIT_DISPOSITION_RETURNED}</MenuItem><MenuItem value="waived">{strings.DEPOSIT_DISPOSITION_WAIVED}</MenuItem></Select></FormControl>
               <TextField label={strings.DEPOSIT_DISPOSITION_REASON} value={depositDisposition.reason} onChange={(e) => setDepositDisposition({ ...depositDisposition, reason: e.target.value })} helperText={strings.DEPOSIT_DISPOSITION_REASON_HINT} disabled={!depositDisposition.kind} />
+            </div>
+            <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', marginTop: 8 }}>
+              <TextField select label={strings.OVERPAID_DISPOSITION} value={overpaidDisposition.action} onChange={(e) => setOverpaidDisposition({ ...overpaidDisposition, action: e.target.value })}>
+                <MenuItem value="">{strings.OVERPAID_NONE}</MenuItem>
+                <MenuItem value="refund">{strings.OVERPAID_REFUND}</MenuItem>
+                <MenuItem value="credit">{strings.OVERPAID_CREDIT}</MenuItem>
+                <MenuItem value="keep">{strings.OVERPAID_KEEP}</MenuItem>
+              </TextField>
+              <TextField label={strings.OVERPAID_REASON} value={overpaidDisposition.reason} onChange={(e) => setOverpaidDisposition({ ...overpaidDisposition, reason: e.target.value })} helperText={strings.OVERPAID_REASON_HINT} disabled={!overpaidDisposition.action} />
             </div>
             <Divider sx={{ my: 1 }} />
             <div style={{ marginTop: 8 }}>
