@@ -43,6 +43,7 @@ import LocationValue from '../models/LocationValue'
 import AdditionalDriver from '../models/AdditionalDriver'
 import { contractTermsSha256 } from '../utils/contractTerms'
 import { flatFeesTotal } from '../utils/bookingDelivery'
+import { computeReservationMoney } from '../utils/reservationMoney'
 
 const idFrom = (value: unknown): string | undefined => {
   if (typeof value === 'string') {
@@ -1864,10 +1865,21 @@ const postDepositSettlement = async (
   // - chargeCash - rent overpay offset (existing Charge credits are
   // allocated below and count toward kept).
   const receivableForNetting = await getContractReceivable(booking)
-  const rentOverpayOffset = Math.max(0, receivableForNetting.postedPayments - receivableForNetting.rentalTotalInclVat)
-  const expectedKept = Math.max(0, approvedTotal - receivableForNetting.chargeCash - rentOverpayOffset)
+  // Reservation core 2026-12-23: kept is capped at the deposit held -
+  // the agency cannot keep more than it holds. Approved charges above
+  // the deposit are collect-more (recorded payment before complete,
+  // or a recorded receivable via closeWithBalance), never a kept
+  // amount above held that made kept+returned=held impossible.
+  const moneyModel = computeReservationMoney({
+    actualRent: receivableForNetting.rentalTotalInclVat,
+    approvedCharges: approvedTotal,
+    paidRent: receivableForNetting.postedPayments,
+    chargeCashPaid: receivableForNetting.chargeCash,
+    depositHeld: heldPosted,
+  })
+  const expectedKept = moneyModel.keptFromDeposit
   if (toMinor(keptAmount) !== toMinor(expectedKept)) {
-    throw new Error(`DEPOSIT_SETTLEMENT_KEPT_MISMATCH: The settlement kept amount (${keptAmount} ${currency}) does not match the approved unsettled charges still to keep from the deposit (${expectedKept} ${currency} = approved ${approvedTotal} - charge cash paid ${receivableForNetting.chargeCash} - rent overpayment offset ${rentOverpayOffset}). Decide or settle the charges first.`)
+    throw new Error(`DEPOSIT_SETTLEMENT_KEPT_MISMATCH: The settlement kept amount (${keptAmount} ${currency}) does not match the amount to keep from the deposit (${expectedKept} ${currency} = min(deposit held ${heldPosted}, approved ${approvedTotal} - charge cash paid ${receivableForNetting.chargeCash} - rent overpayment offset ${moneyModel.rentOverpayOffset})). The rest of the deposit is returned; anything still owed beyond the deposit (${moneyModel.collectMore} ${currency}) is collected from the client or recorded as a receivable.`)
   }
   // Wave D B23 — staff may already have settled part/all of these
   // charges with manual Charge credits (the payment-dialog path).
@@ -2002,19 +2014,30 @@ const postDepositSettlement = async (
   // New Charge credits to post = kept - already-kept; the rest of each
   // charge is covered by chargeCash / rent overpay (netted above).
   let keptToPostMinor = Math.max(0, toMinor(keptAmount) - Math.max(0, toMinor(existingChargeNet)))
+  // Total cover for approved charges = kept-from-deposit + charge
+  // cash + rent overpayment offset, allocated oldest-first. A charge
+  // only partly covered (damage above the deposit) is NOT stamped
+  // settled: the remainder stays a truthful receivable.
+  let coverRemainingMinor = toMinor(keptAmount)
+    + toMinor(receivableForNetting.chargeCash) + toMinor(moneyModel.rentOverpayOffset)
   for (const charge of unsettledCharges) {
     const chargeMinor = toMinor(Number(charge.amount || 0))
+    const fullyCovered = coverRemainingMinor >= chargeMinor
+    coverRemainingMinor = Math.max(0, coverRemainingMinor - chargeMinor)
     const coveredMinor = Math.min(chargeMinor, existingChargeRemainingMinor)
     existingChargeRemainingMinor -= coveredMinor
     const postMinor = Math.min(Math.max(0, chargeMinor - coveredMinor), keptToPostMinor)
     keptToPostMinor -= postMinor
     if (postMinor <= 0) {
-      // Already settled by a manual Charge credit: stamp only.
-      charge.settledAt = now
-      if (session) {
-        await charge.save({ session })
-      } else {
-        await charge.save()
+      // Already settled by a manual Charge credit: stamp only when
+      // the whole charge is covered, never on a partial keep.
+      if (fullyCovered) {
+        charge.settledAt = now
+        if (session) {
+          await charge.save({ session })
+        } else {
+          await charge.save()
+        }
       }
       continue
     }
@@ -2035,7 +2058,9 @@ const postDepositSettlement = async (
       session,
     })
     keptPaymentIds.push(credit._id.toString())
-    charge.settledAt = now
+    if (fullyCovered) {
+      charge.settledAt = now
+    }
     if (session) {
       await charge.save({ session })
     } else {

@@ -82,7 +82,9 @@ export class AdminBookingDetailPage {
     await this.ops.getByRole('button', { name: 'Approuver' }).first().click()
   }
 
-  /** Completes the contract: kept amount + method, then "Terminer le contrat". */
+  /** Completes the contract: deposit kept/returned are automatic
+   * (read-only, reservation core 2026-12-23); verify the auto kept
+   * amount, pick the return method, then "Terminer le contrat". */
   async complete(kept: string, method: string): Promise<void> {
     // Capture the complete response: a refused complete (e.g. no open
     // cash session) must fail fast with the server's reason, not hang
@@ -90,10 +92,13 @@ export class AdminBookingDetailPage {
     const responsePromise = this.page.waitForResponse(
       (res) => res.url().includes('/complete') && res.request().method() === 'POST',
     )
-    await this.ops.getByLabel('Conservé sur la caution').fill(kept)
-    // 'Méthode' matches TWO elements by label (a help-icon button whose
-    // aria-label mentions "méthode" + the textbox) — scope to the textbox.
-    await this.ops.getByRole('textbox', { name: 'Méthode' }).fill(method)
+    const keptField = this.ops.getByLabel(/Conservé sur la caution/)
+    if ((await keptField.inputValue()) !== kept) {
+      throw new Error(`auto kept-from-deposit ${await keptField.inputValue()} !== expected ${kept}`)
+    }
+    // 'Méthode' is a select (cash/wire) in the settlement section.
+    await this.ops.getByRole('combobox', { name: 'Méthode' }).click()
+    await this.page.getByRole('option', { name: method, exact: false }).first().click()
     await this.ops.getByRole('button', { name: 'Terminer le contrat' }).click()
     const response = await responsePromise
     if (response.status() >= 300) {

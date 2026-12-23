@@ -205,7 +205,7 @@ const UpdateBooking = () => {
   const [completedOutstanding, setCompletedOutstanding] = useState<{ amount: number, currency: string } | null>(null)
   // R15 — money figures for the state strip (paid / remaining /
   // deposit held), from the same receivables source as Payments.
-  const [moneyRow, setMoneyRow] = useState<{ outstanding: number, paidRent: number, depositHeld: number, depositDue: number, cashToCollect: number, contractTotal: number, currency: string } | null>(null)
+  const [moneyRow, setMoneyRow] = useState<{ outstanding: number, paidRent: number, depositHeld: number, depositDue: number, cashToCollect: number, contractTotal: number, currency: string, chargeCash: number, overpaidAmount: number } | null>(null)
   const [recordPaymentOpen, setRecordPaymentOpen] = useState(false)
   const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null)
   const [actionSuccess, setActionSuccess] = useState('')
@@ -789,7 +789,7 @@ const UpdateBooking = () => {
               RentalPaymentService.overdue()
                 .then((res) => {
                   const allRows = [...(res.rows || []), ...(((res as unknown as { paidInFullRows?: unknown[] }).paidInFullRows || []) as typeof res.rows)]
-                  const row = allRows.find((r) => (typeof r.booking === 'string' ? r.booking : r.booking._id) === id) as (typeof res.rows[number] & { paidRent?: number, depositHeld?: number, contractTotal?: number, cashToCollect?: number }) | undefined
+                  const row = allRows.find((r) => (typeof r.booking === 'string' ? r.booking : r.booking._id) === id) as (typeof res.rows[number] & { paidRent?: number, depositHeld?: number, contractTotal?: number, cashToCollect?: number, chargeCash?: number, overpaidAmount?: number }) | undefined
                   setCompletedOutstanding(row ? { amount: row.outstandingBalance, currency: row.currency } : { amount: 0, currency: commonStrings.CURRENCY })
                   setMoneyRow(row ? {
                     outstanding: row.outstandingBalance,
@@ -799,6 +799,8 @@ const UpdateBooking = () => {
                     cashToCollect: Number(row.cashToCollect ?? (row.outstandingBalance + Number(row.depositDue || 0))),
                     contractTotal: Number(row.contractTotal || _booking.financialSnapshot?.rentalTotal || _booking.price || 0),
                     currency: row.currency,
+                    chargeCash: Number(row.chargeCash || 0),
+                    overpaidAmount: Number(row.overpaidAmount || 0),
                   } : null)
                 })
                 .catch(() => { setCompletedOutstanding(null); setMoneyRow(null); setMoneyLoadFailed(true) })
