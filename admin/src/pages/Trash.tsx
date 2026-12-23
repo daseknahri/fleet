@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Button,
   Dialog,
@@ -96,6 +96,10 @@ const Trash = () => {
   const [reason, setReason] = useState('')
   const [reasonTouched, setReasonTouched] = useState(false)
   const [warning, setWarning] = useState<bookcarsTypes.TrashWarning | null>(null)
+  // Final-verify 23 Dec: synchronous restore/purge lock (double tap
+  // fired the purge twice; the dialog only closes on success).
+  const busyRef = useRef(false)
+  const [busy, setBusy] = useState(false)
 
   const language = langHelper.getLanguage() || env.DEFAULT_LANGUAGE
   const visibleTabs: TrashTab[] = [
@@ -127,6 +131,15 @@ const Trash = () => {
   }
 
   const fetchData = async () => {
+    // Empty supplier scope = the supplier fetch already failed (its
+    // toast showed) or there is no agency: fetching with [] only adds
+    // a second 400 toast. Show the empty list instead.
+    if (suppliers !== undefined && suppliers.length === 0 && tab !== 'clients') {
+      setRows([])
+      setRowCount(0)
+      setLoading(false)
+      return
+    }
     try {
       setLoading(true)
       const page = paginationModel.page + 1
@@ -191,6 +204,9 @@ const Trash = () => {
   }
 
   const handleConfirmRestore = async () => {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
     try {
       let status = 0
       if (tab === 'bookings') {
@@ -209,14 +225,20 @@ const Trash = () => {
       }
     } catch (err) {
       helper.error(err)
+    } finally {
+      busyRef.current = false
+      setBusy(false)
     }
   }
 
   const handleConfirmPurge = async () => {
+    if (busyRef.current) return
     if (!reasonValid) {
       setReasonTouched(true)
       return
     }
+    busyRef.current = true
+    setBusy(true)
     try {
       let status = 0
       if (tab === 'bookings') {
@@ -234,6 +256,9 @@ const Trash = () => {
       }
     } catch (err) {
       helper.error(err)
+    } finally {
+      busyRef.current = false
+      setBusy(false)
     }
   }
 
@@ -405,10 +430,10 @@ const Trash = () => {
           />
         </DialogContent>
         <DialogActions className="dialog-actions">
-          <Button onClick={() => setOpenRestoreDialog(false)} variant="contained" className="btn-secondary">
+          <Button onClick={() => setOpenRestoreDialog(false)} variant="contained" className="btn-secondary" disabled={busy}>
             {commonStrings.CANCEL}
           </Button>
-          <Button onClick={handleConfirmRestore} variant="contained" className="btn-primary">
+          <Button onClick={handleConfirmRestore} variant="contained" className="btn-primary" disabled={busy}>
             {strings.RESTORE}
           </Button>
         </DialogActions>
@@ -435,10 +460,10 @@ const Trash = () => {
           />
         </DialogContent>
         <DialogActions className="dialog-actions">
-          <Button onClick={() => setOpenPurgeDialog(false)} variant="contained" className="btn-secondary">
+          <Button onClick={() => setOpenPurgeDialog(false)} variant="contained" className="btn-secondary" disabled={busy}>
             {commonStrings.CANCEL}
           </Button>
-          <Button onClick={handleConfirmPurge} variant="contained" color="error" disabled={!reasonValid}>
+          <Button onClick={handleConfirmPurge} variant="contained" color="error" disabled={busy || !reasonValid}>
             {strings.PURGE}
           </Button>
         </DialogActions>

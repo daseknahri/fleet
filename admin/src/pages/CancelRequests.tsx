@@ -90,6 +90,15 @@ const CancelRequests = () => {
   }
 
   const fetchData = async () => {
+    // Empty supplier scope = the supplier fetch already failed (its
+    // toast showed) or there is no agency: fetching with [] only adds
+    // a second 400 toast. Show the empty list instead.
+    if (suppliers !== undefined && suppliers.length === 0) {
+      setRows([])
+      setRowCount(0)
+      setLoading(false)
+      return
+    }
     try {
       setLoading(true)
       setLoadError(false)

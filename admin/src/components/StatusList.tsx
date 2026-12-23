@@ -28,6 +28,14 @@ interface StatusListProps {
    */
   disableCancelled?: boolean
   cancelDisabledReason?: string
+  /**
+   * Final-verify 23 Dec: disable Pending when the selection cannot
+   * move to Pending (paid/deposit rows refuse leaving a payment
+   * status; cancelled rows need a reactivation reason this dialog
+   * never sends). The parent passes the reason shown under the select.
+   */
+  disablePending?: boolean
+  pendingDisabledReason?: string
   style?: CSSProperties
   onChange?: (value: bookcarsTypes.BookingStatus) => void
 }
@@ -41,6 +49,8 @@ const StatusList = ({
   disablePaymentStatuses,
   disableCancelled,
   cancelDisabledReason,
+  disablePending,
+  pendingDisabledReason,
   style,
   onChange
 }: StatusListProps) => {
@@ -99,7 +109,7 @@ const StatusList = ({
               </span>
             )}
           >
-            <MenuItem value={bookcarsTypes.BookingStatus.Pending} className="bs-s bs-s-pending">
+            <MenuItem value={bookcarsTypes.BookingStatus.Pending} className="bs-s bs-s-pending" disabled={disablePending}>
               {commonStrings.BOOKING_STATUS_PENDING}
             </MenuItem>
             <MenuItem value={bookcarsTypes.BookingStatus.Deposit} className="bs-s bs-s-deposit" disabled={disablePaymentStatuses}>
@@ -113,6 +123,7 @@ const StatusList = ({
             </MenuItem>
           </Select>
           {disableCancelled && cancelDisabledReason && <FormHelperText>{cancelDisabledReason}</FormHelperText>}
+          {disablePending && pendingDisabledReason && <FormHelperText>{pendingDisabledReason}</FormHelperText>}
           {required && showRequiredError && !value && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
         </>
       )}

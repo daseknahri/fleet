@@ -517,6 +517,10 @@ const Maintenance = () => {
   // Synchronous locks: state alone lets a same-tick double tap fire
   // two POSTs (the second then 409s / double-records).
   const paymentSavingRef = useRef(false)
+  // Final-verify 23 Dec: one synchronous lock for every delete dialog
+  // (state-only/no lock let a double tap fire the hard delete twice).
+  const deleteBusyRef = useRef(false)
+  const [deleteBusy, setDeleteBusy] = useState(false)
 
   const linkingRef = useRef(false)
 
@@ -1091,7 +1095,7 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
 
   const handleCategoryDelete = async () => {
-
+    if (deleteBusyRef.current) return
     if (!categoryDeleteTarget?._id) {
 
       return
@@ -1105,6 +1109,8 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
       return
     }
 
+    deleteBusyRef.current = true
+    setDeleteBusy(true)
     try {
 
       await MaintenanceCategoryService.remove(categoryDeleteTarget._id, deleteReason.trim())
@@ -1129,12 +1135,16 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
       setCategoryDeleteTarget(null)
 
+    } finally {
+      deleteBusyRef.current = false
+      setDeleteBusy(false)
     }
 
   }
 
 
   const handleScheduleDelete = async () => {
+    if (deleteBusyRef.current) return
     if (!scheduleDeleteTarget?._id) {
 return
 }
@@ -1146,6 +1156,8 @@ return
       return
     }
 
+    deleteBusyRef.current = true
+    setDeleteBusy(true)
     try {
       await MaintenanceScheduleService.remove(scheduleDeleteTarget._id, deleteReason.trim())
 
@@ -1158,6 +1170,9 @@ return
       setDeleteError(false)
     } catch (error) {
       helper.error(error)
+    } finally {
+      deleteBusyRef.current = false
+      setDeleteBusy(false)
     }
   }
 
@@ -1245,6 +1260,7 @@ return
 
 
   const handleDelete = async () => {
+    if (deleteBusyRef.current) return
     if (!deleteTarget?._id) {
 return
 }
@@ -1256,6 +1272,8 @@ return
       return
     }
 
+    deleteBusyRef.current = true
+    setDeleteBusy(true)
     try {
       await MaintenanceExpenseService.remove(deleteTarget._id, deleteReason.trim())
 
@@ -1268,6 +1286,9 @@ return
       setDeleteError(false)
     } catch (error) {
       helper.error(error)
+    } finally {
+      deleteBusyRef.current = false
+      setDeleteBusy(false)
     }
   }
 
@@ -1432,6 +1453,7 @@ return '—'
 
 
   const handleWorkOrderDelete = async () => {
+    if (deleteBusyRef.current) return
     if (!workOrderDeleteTarget?._id) {
 return
 }
@@ -1443,6 +1465,8 @@ return
       return
     }
 
+    deleteBusyRef.current = true
+    setDeleteBusy(true)
     try {
       await MaintenanceWorkOrderService.remove(workOrderDeleteTarget._id, deleteReason.trim())
 
@@ -1455,6 +1479,9 @@ return
       setDeleteError(false)
     } catch (error) {
       helper.error(error)
+    } finally {
+      deleteBusyRef.current = false
+      setDeleteBusy(false)
     }
   }
 
@@ -1800,7 +1827,7 @@ return
 
                 <Button size="small" aria-label={strings.EDIT} onClick={() => openEdit(expense)}><EditRoundedIcon /></Button>
 
-                <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setDeleteTarget(expense); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button>
+                <Button size="small" color="error" aria-label={strings.DELETE} disabled={(expense.paidAmount ?? 0) > 0} title={(expense.paidAmount ?? 0) > 0 ? strings.DELETE_BLOCKED_PAID : undefined} onClick={() => { setDeleteTarget(expense); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button>
 
               </span>}
 
@@ -1860,7 +1887,7 @@ return
 
           </div>
 
-          {workOrders.length === 0 ? <div className="agency-maintenance__empty">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => <div className="agency-maintenance__schedule-row" key={workOrder._id}><div><strong>{workOrder.title}</strong><span>{workOrderCarName(workOrder)}</span></div><span>{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</span><span className={`agency-maintenance__status agency-maintenance__status--${workOrder.status}`}>{workOrderStatusLabel(workOrder.status)}</span>{workOrder.stale && (<span className="agency-maintenance__status agency-maintenance__status--overdue">{strings.STALE}</span>)}<span>{strings.LINKED_EXPENSES}: {workOrder.expenseCount || 0} · {formatAmount(workOrder.expenseTotal || 0)}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setWorkOrderDeleteTarget(workOrder); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
+          {workOrders.length === 0 ? <div className="agency-maintenance__empty">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => <div className="agency-maintenance__schedule-row" key={workOrder._id}><div><strong>{workOrder.title}</strong><span>{workOrderCarName(workOrder)}</span></div><span>{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</span><span className={`agency-maintenance__status agency-maintenance__status--${workOrder.status}`}>{workOrderStatusLabel(workOrder.status)}</span>{workOrder.stale && (<span className="agency-maintenance__status agency-maintenance__status--overdue">{strings.STALE}</span>)}<span>{strings.LINKED_EXPENSES}: {workOrder.expenseCount || 0} · {formatAmount(workOrder.expenseTotal || 0)}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} onClick={() => { setWorkOrderDeleteTarget(workOrder); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
 
         </section>
 
@@ -2009,7 +2036,7 @@ return
 
           <Button onClick={() => setCategoryDeleteTarget(null)}>{strings.CANCEL}</Button>
 
-          <Button color="error" variant="contained" onClick={handleCategoryDelete}>{strings.DELETE}</Button>
+          <Button color="error" variant="contained" onClick={handleCategoryDelete} disabled={deleteBusy}>{strings.DELETE}</Button>
 
         </DialogActions>
 
@@ -2089,7 +2116,7 @@ return
 
           <Button onClick={() => setDeleteTarget(null)}>{strings.CANCEL}</Button>
 
-          <Button color="error" variant="contained" onClick={handleDelete}>{strings.DELETE}</Button>
+          <Button color="error" variant="contained" onClick={handleDelete} disabled={deleteBusy}>{strings.DELETE}</Button>
 
         </DialogActions>
 
@@ -2106,7 +2133,7 @@ return
 
           <Button onClick={() => setScheduleDeleteTarget(null)}>{strings.CANCEL}</Button>
 
-          <Button color="error" variant="contained" onClick={handleScheduleDelete}>{strings.DELETE}</Button>
+          <Button color="error" variant="contained" onClick={handleScheduleDelete} disabled={deleteBusy}>{strings.DELETE}</Button>
 
         </DialogActions>
 
@@ -2203,7 +2230,7 @@ return
 
           <Button onClick={() => setWorkOrderDeleteTarget(null)}>{strings.CANCEL}</Button>
 
-          <Button color="error" variant="contained" onClick={handleWorkOrderDelete}>{strings.DELETE}</Button>
+          <Button color="error" variant="contained" onClick={handleWorkOrderDelete} disabled={deleteBusy}>{strings.DELETE}</Button>
 
         </DialogActions>
 

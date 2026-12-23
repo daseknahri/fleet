@@ -102,7 +102,9 @@ const GlobalSearch = () => {
         const data: bookcarsTypes.GlobalSearchPayload = { keyword: trimmed }
         // Admins without a loaded agency list cannot search yet; agency
         // owners and staff always have their scope resolved server-side.
-        if (user && helper.admin(user) && !suppliers) {
+        if (user && helper.admin(user) && (!suppliers || suppliers.length === 0)) {
+          // Empty scope = supplier fetch failed (toast already shown);
+          // searching with [] only adds a second 400 toast.
           return
         }
         if (suppliers) {

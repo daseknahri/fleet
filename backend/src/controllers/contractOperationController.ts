@@ -884,12 +884,50 @@ export const createCharge = async (req: Request, res: Response) => {
       ? normalizeLedgerAmount(rawAmount, currency)
       : rawAmount
     const expectedCurrency = String(booking?.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+    // Final-verify 23 Dec: optional idempotency key (8-200 chars).
+    // Add Charge double-tap / settlement-confirm retry after a partial
+    // failure replays the original charge instead of duplicating it;
+    // the same key with different money is a 409, never a silent replay.
+    const idempotencyKey = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : ''
     if (!booking || !Object.values(bookcarsTypes.ContractChargeType).includes(type as bookcarsTypes.ContractChargeType)
-      || reason.length < 3 || reason.length > 1000 || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, currency) || currency !== expectedCurrency || !/^[A-Z]{3}$/.test(currency)) {
+      || reason.length < 3 || reason.length > 1000 || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, currency) || currency !== expectedCurrency || !/^[A-Z]{3}$/.test(currency)
+      || (idempotencyKey !== '' && (idempotencyKey.length < 8 || idempotencyKey.length > 200))) {
       res.status(400).send('Invalid contract charge'); return
     }
+    const sameChargePayload = (existing: InstanceType<typeof ContractCharge>): boolean => existing.booking.toString() === booking._id.toString()
+      && existing.supplier.toString() === booking.supplier.toString()
+      && existing.type === type
+      && Math.abs(Number(existing.amount) - amount) <= 0.005
+      && existing.currency === currency
+      && existing.reason === reason
+    if (idempotencyKey !== '') {
+      const existing = await ContractCharge.findOne({ idempotencyKey })
+      if (existing) {
+        if (!sameChargePayload(existing)) {
+          res.status(409).send('CHARGE_IDEMPOTENCY_MISMATCH: This idempotency key was already used with a different charge payload.'); return
+        }
+        res.status(200).json(existing); return
+      }
+    }
     const actor = req.user?._id && mongoose.isValidObjectId(req.user._id) ? new mongoose.Types.ObjectId(req.user._id) : undefined
-    const charge = await ContractCharge.create({ supplier: booking.supplier, booking: booking._id, inspection: req.body?.inspection, type: type as bookcarsTypes.ContractChargeType, reason, amount, currency, status: bookcarsTypes.ApprovalDecision.Pending, requestedBy: actor })
+    let charge: InstanceType<typeof ContractCharge>
+    try {
+      charge = await ContractCharge.create({ supplier: booking.supplier, booking: booking._id, inspection: req.body?.inspection, type: type as bookcarsTypes.ContractChargeType, reason, amount, currency, status: bookcarsTypes.ApprovalDecision.Pending, requestedBy: actor, ...(idempotencyKey !== '' ? { idempotencyKey } : {}) })
+    } catch (createErr) {
+      // Concurrent double-tap: the loser hits the unique index; that is
+      // a replay (or a payload mismatch), never a 500.
+      const dup = createErr as { code?: number, keyPattern?: Record<string, unknown> }
+      if (idempotencyKey !== '' && dup?.code === 11000 && (!dup.keyPattern || 'idempotencyKey' in dup.keyPattern)) {
+        const existing = await ContractCharge.findOne({ idempotencyKey })
+        if (existing) {
+          if (!sameChargePayload(existing)) {
+            res.status(409).send('CHARGE_IDEMPOTENCY_MISMATCH: This idempotency key was already used with a different charge payload.'); return
+          }
+          res.status(200).json(existing); return
+        }
+      }
+      throw createErr
+    }
     // Approvals producer (decisions 1.1/1.2, GA-P10-DECISIONS-01): a charge
     // at or above the threshold also opens a queue request in /approbations.
     // The charge's own decision workflow stays the domain record; decisions
