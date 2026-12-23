@@ -587,7 +587,18 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     setConfirmSuccess(successMessage)
     setConfirmRequest(request)
   }
-  const askInspection = (type: 'handover' | 'return') => ask({
+  const askInspection = (type: 'handover' | 'return') => {
+    // Pre-validate before opening confirm: empty readings/photo must
+    // say so in words, never open a dialog showing dashes then fail.
+    if (form.odometer.trim() === '' || form.fuelLevel.trim() === '') {
+      setError(type === 'handover' ? strings.HANDOVER_READINGS_REQUIRED : strings.RETURN_FUEL_REQUIRED)
+      return
+    }
+    if (photoFiles.length === 0 && !Object.values(slotPhotos).some(Boolean)) {
+      setError(strings.PHOTO_REQUIRED)
+      return
+    }
+    ask({
     title: type === 'handover' ? strings.HANDOVER : strings.RETURN,
     body: (type === 'handover' ? strings.CONFIRM_HANDOVER_BODY : strings.CONFIRM_RETURN_BODY)
       .replace('{odometer}', form.odometer || '—').replace('{fuel}', form.fuelLevel || '—'),
@@ -597,7 +608,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       // inspection() reports its own errors in the card; a failure
       // leaves `error` set — rethrow so the dialog stays honest.
     },
-  }, type === 'handover' ? strings.SUCCESS_HANDOVER : strings.SUCCESS_RETURN)
+    }, type === 'handover' ? strings.SUCCESS_HANDOVER : strings.SUCCESS_RETURN)
+  }
   const askDecide = (charge: bookcarsTypes.ContractCharge, decision: bookcarsTypes.ApprovalDecision) => ask({
     title: decision === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVE : strings.REJECT,
     body: `${isOwnCharge(charge) && decision === bookcarsTypes.ApprovalDecision.Approved ? `${strings.SELF_OWNER_CHARGE} ` : ''}${strings.CONFIRM_CHARGE_BODY}`

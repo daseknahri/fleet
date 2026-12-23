@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material'
 import { strings } from '@/lang/action-feedback'
+import { confirmErrorMessage } from '@/utils/confirmError'
 
 export interface ConfirmActionRequest {
   title: string
@@ -58,11 +59,7 @@ const ConfirmActionDialog = ({ request, onClose, onSuccess, successMessage }: Pr
         onSuccess(successMessage || strings.SUCCESS_GENERIC)
       }
     } catch (err) {
-      const code = (err as { code?: string })?.code
-      const data = (err as { response?: { data?: unknown } })?.response?.data
-      setError(code === 'ECONNABORTED' || code === 'ETIMEDOUT'
-        ? strings.TIMEOUT_CHECK
-        : typeof data === 'string' && data.trim() ? data.trim() : (data && typeof data === 'object' && typeof (data as { message?: unknown }).message === 'string' ? (data as { message: string }).message : strings.LOAD_FAILED_RETRY))
+      setError(confirmErrorMessage(err, strings.LOAD_FAILED_RETRY, strings.TIMEOUT_CHECK))
     } finally {
       busyRef.current = false
       setBusy(false)
