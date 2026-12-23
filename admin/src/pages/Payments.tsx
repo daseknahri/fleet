@@ -569,8 +569,13 @@ const Payments = () => {
     // F6 / W3 P-8 — a debit needs a recorded reason (>= 3 chars); the
     // cap is the recorded total for a debit, the remaining balance for
     // a credit. The server re-enforces both on save.
+    // Final-verify 23 Dec: cap === null means the purpose-remaining
+    // fetch has not answered (or failed) - saving then bypassed the
+    // client cap check entirely and only the server refused. Wait
+    // for the cap instead of offering a dead save.
     if (!form.booking || !form.date || !Number.isFinite(amount) || amount <= 0
-      || (cap !== null && amount > cap + 0.005)
+      || cap === null
+      || amount > cap + 0.005
       || (form.direction === bookcarsTypes.RentalPaymentDirection.Debit && form.reason.trim().length < 3)) {
       setFormError(true)
       return
@@ -1108,7 +1113,7 @@ const Payments = () => {
             <MenuItem value={bookcarsTypes.RentalPaymentPurpose.Deposit}>{purposeLabel(bookcarsTypes.RentalPaymentPurpose.Deposit)}</MenuItem>
             <MenuItem value={bookcarsTypes.RentalPaymentPurpose.ChargeCash}>{strings.CHARGE_CASH}</MenuItem>
           </TextField>
-          {selectedBooking && <Typography variant="body2" color="text.secondary">{form.direction === bookcarsTypes.RentalPaymentDirection.Debit ? strings.DEBIT_CAP : strings.REMAINING}: {cap === null ? '—' : formatAmount(cap)}{form.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? ` · ${strings.REFUNDABLE}` : ''}</Typography>}
+          {selectedBooking && <Typography variant="body2" color="text.secondary">{form.direction === bookcarsTypes.RentalPaymentDirection.Debit ? strings.DEBIT_CAP : strings.REMAINING}: {cap === null ? strings.CAP_LOADING : formatAmount(cap)}{form.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? ` · ${strings.REFUNDABLE}` : ''}</Typography>}
           <TextField select fullWidth required label={strings.DIRECTION} value={form.direction} disabled={!!editingPayment} onChange={setField('direction')}>
             <MenuItem value={bookcarsTypes.RentalPaymentDirection.Credit}>{strings.CREDIT}</MenuItem>
             <MenuItem value={bookcarsTypes.RentalPaymentDirection.Debit}>{strings.DEBIT}</MenuItem>
@@ -1128,7 +1133,7 @@ const Payments = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDialogOpen(false)} disabled={saving}>{strings.CANCEL}</Button>
-          <Button variant="contained" onClick={handleSave} disabled={saving || !dialogBookings.length}>{strings.SAVE}</Button>
+          <Button variant="contained" onClick={handleSave} disabled={saving || !dialogBookings.length || (!!form.booking && cap === null)}>{strings.SAVE}</Button>
         </DialogActions>
       </Dialog>
     </Layout>

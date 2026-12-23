@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import {
@@ -130,6 +130,7 @@ const BookingList = ({
   const [filter, setFilter] = useState<bookcarsTypes.Filter | undefined | null>(bookingFilter)
   const [car, setCar] = useState<string>(bookingCar || '')
   const [openUpdateDialog, setOpenUpdateDialog] = useState(false)
+  const bulkBusyRef = useRef(false)
   const [openDeleteDialog, setopenDeleteDialog] = useState(false)
   // GA-PAR-22: the delete dialog is now a trash dialog (reason required,
   // money-warning figures for a single booking).
@@ -563,8 +564,19 @@ const BookingList = ({
   // (CANCEL_VIA_WORKFLOW) and the cancel workflow is the way instead.
   const selectedHasPaymentStatus = rows.some((row) => row._id && selectedIds.includes(row._id)
     && [bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull].includes(row.status))
+  // Final-verify 23 Dec: bulk Pending was a dead option whenever the
+  // selection held a paid/deposit row (backend refuses leaving a
+  // payment status) or a cancelled row (reactivation needs a reason
+  // this dialog never sends). Disable it with the reason instead.
+  const selectedHasCancelled = rows.some((row) => row._id && selectedIds.includes(row._id)
+    && row.status === bookcarsTypes.BookingStatus.Cancelled)
+  const selectedPendingBlocked = selectedHasPaymentStatus || selectedHasCancelled
 
   const handleConfirmUpdate = async () => {
+    if (bulkBusyRef.current) {
+      return
+    }
+    bulkBusyRef.current = true
     try {
       if (!status) {
         helper.error()
@@ -591,6 +603,8 @@ const BookingList = ({
       // F3 / W1 #18 — surface the backend's reason (e.g. the
       // CANCEL_VIA_WORKFLOW redirect) instead of a generic error toast.
       helper.error(err, helper.getErrorMessage(err))
+    } finally {
+      bulkBusyRef.current = false
     }
   }
 
@@ -849,13 +863,13 @@ const BookingList = ({
       <Dialog disableEscapeKeyDown maxWidth="xs" open={openUpdateDialog}>
         <DialogTitle className="dialog-header">{strings.UPDATE_STATUS}</DialogTitle>
         <DialogContent className="bs-update-status">
-          <StatusList label={strings.NEW_STATUS} disablePaymentStatuses disableCancelled={selectedHasPaymentStatus} cancelDisabledReason={selectedHasPaymentStatus ? strings.CANCEL_DISABLED_PAID : undefined} onChange={handleStatusChange} />
+          <StatusList label={strings.NEW_STATUS} disablePaymentStatuses disableCancelled={selectedHasPaymentStatus} cancelDisabledReason={selectedHasPaymentStatus ? strings.CANCEL_DISABLED_PAID : undefined} disablePending={selectedPendingBlocked} pendingDisabledReason={selectedPendingBlocked ? strings.PENDING_DISABLED_BULK : undefined} onChange={handleStatusChange} />
         </DialogContent>
         <DialogActions className="dialog-actions">
           <Button onClick={handleCancelUpdate} variant="contained" className="btn-secondary">
             {commonStrings.CANCEL}
           </Button>
-          <Button onClick={handleConfirmUpdate} variant="contained" className="btn-primary">
+          <Button onClick={handleConfirmUpdate} variant="contained" className="btn-primary" disabled={!status}>
             {commonStrings.UPDATE}
           </Button>
         </DialogActions>

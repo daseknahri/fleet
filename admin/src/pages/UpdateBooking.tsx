@@ -331,6 +331,11 @@ const UpdateBooking = () => {
   // refuses 400 PURGE_REASON. A live booking still refuses 409
   // NOT_TRASHED; a trashed money-clean booking purges 200.
   const deleteReasonValid = deleteReason.trim().length >= 3 && deleteReason.trim().length <= 1000
+  // Final-verify 23 Dec: this Delete is a purge; on a live (not
+  // trashed) booking the backend always refuses 409 NOT_TRASHED.
+  // Say so in the dialog and disable the confirm instead of letting
+  // the operator type a reason into a dead action.
+  const bookingTrashed = !!(booking as { deletedAt?: Date | string | null } | undefined)?.deletedAt
 
   const handleDelete = () => {
     setDeleteReason('')
@@ -345,6 +350,9 @@ const UpdateBooking = () => {
   }
 
   const handleConfirmDelete = async () => {
+    if (!bookingTrashed) {
+      return
+    }
     if (!deleteReasonValid) {
       setDeleteReasonTouched(true)
       return
@@ -1896,7 +1904,7 @@ const UpdateBooking = () => {
           <Dialog disableEscapeKeyDown maxWidth="xs" open={openDeleteDialog}>
             <DialogTitle className="dialog-header">{commonStrings.CONFIRM_TITLE}</DialogTitle>
             <DialogContent className="dialog-content">
-              {trashStrings.PURGE_BOOKING}
+              {bookingTrashed ? trashStrings.PURGE_BOOKING : trashStrings.NOT_TRASHED_GUARD}
               <TextField
                 label={trashStrings.REASON_LABEL}
                 fullWidth
@@ -1913,7 +1921,7 @@ const UpdateBooking = () => {
               <Button onClick={handleCancelDelete} variant="contained" className="btn-secondary">
                 {commonStrings.CANCEL}
               </Button>
-              <Button onClick={handleConfirmDelete} variant="contained" color="error" disabled={!deleteReasonValid}>
+              <Button onClick={handleConfirmDelete} variant="contained" color="error" disabled={!bookingTrashed || !deleteReasonValid}>
                 {commonStrings.DELETE}
               </Button>
             </DialogActions>

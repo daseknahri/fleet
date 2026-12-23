@@ -158,6 +158,11 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   const [form, setForm] = useState({ odometer: '', fuelLevel: '', condition: '', damageNote: '' })
   const [chargeForm, setChargeForm] = useState({ type: bookcarsTypes.ContractChargeType.Damage as bookcarsTypes.ContractChargeType, amount: '', currency: 'MAD', reason: '' })
   const [busy, setBusy] = useState(false)
+  // Final-verify 23 Dec: synchronous lock (state-only busy let a
+  // same-tick double tap duplicate Add Charge / Snapshot / settlement).
+  const busyRef = useRef(false)
+  const chargeKeyRef = useRef('')
+  const settlementKeyRef = useRef('')
   const [photoFiles, setPhotoFiles] = useState<string[]>([])
   const [signatureFile, setSignatureFile] = useState('')
   const [showSignaturePad, setShowSignaturePad] = useState(false)
@@ -388,16 +393,23 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   }
 
   const createCharge = async () => {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError('')
     try {
-      await ContractOperationService.createCharge(bookingId, { ...chargeForm, amount: Number(chargeForm.amount) }, supplierId)
+      // Same key across retries of this form entry; rotated on success
+      // so the next, genuinely new charge is never swallowed as replay.
+      if (!chargeKeyRef.current) chargeKeyRef.current = `charge-${globalThis.crypto.randomUUID()}`
+      await ContractOperationService.createCharge(bookingId, { ...chargeForm, amount: Number(chargeForm.amount), idempotencyKey: chargeKeyRef.current }, supplierId)
+      chargeKeyRef.current = ''
       setSuccess(strings.SUCCESS_CHARGES_CREATED)
       setChargeForm({ ...chargeForm, amount: '', reason: '' })
       await reload()
     } catch (err) {
       setError(localizedContractError(err))
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -419,6 +431,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   // GA-PAR-14: withStamp requests the agency stamp in the generated PDF
   // (a stamp-less agency renders a valid PDF without a stamp).
   const makeSnapshot = async (withStamp = false) => {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -428,6 +442,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     } catch (err) {
       setError(localizedContractError(err))
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -450,6 +465,9 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     setError('')
     try {
       const result = await ContractOperationService.settlementPreview(bookingId, supplierId)
+      // One key per preview: a retry after a partial failure replays
+      // the lines already created instead of duplicating them.
+      settlementKeyRef.current = `settlement-${globalThis.crypto.randomUUID()}`
       setPreview(result)
       setPreviewLines(result.lines.map((line) => ({ kind: line.kind, amount: String(line.amount), include: true, inputs: line.inputs })))
     } catch (err) {
@@ -460,23 +478,29 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   }
 
   const confirmSettlement = async () => {
-    if (!preview) return
+    if (!preview || busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError('')
     try {
+      if (!settlementKeyRef.current) settlementKeyRef.current = `settlement-${globalThis.crypto.randomUUID()}`
       for (const line of previewLines.filter((l) => l.include)) {
         // Persisting a proposed line = the existing createCharge flow;
         // dropped lines are simply never created. No netting against
-        // the deposit happens here or anywhere else.
-        await ContractOperationService.createCharge(bookingId, { type: line.kind, amount: Number(line.amount), currency: preview.currency, reason: previewLineLabel(line) }, supplierId)
+        // the deposit happens here or anywhere else. The per-line key
+        // makes a partial-failure retry replay, not duplicate.
+        await ContractOperationService.createCharge(bookingId, { type: line.kind, amount: Number(line.amount), currency: preview.currency, reason: previewLineLabel(line), idempotencyKey: `${settlementKeyRef.current}:${line.kind}` }, supplierId)
       }
+      settlementKeyRef.current = ''
       setPreview(undefined)
       setPreviewLines([])
       await reload()
     } catch (err) {
       setError(localizedContractError(err))
+      await reload().catch(() => undefined)
       throw err
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -531,6 +555,16 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   const handoverInsp = inspections.filter((x) => x.type === bookcarsTypes.InspectionType.Handover).slice(-1)[0]
   const returnInsp = inspections.filter((x) => x.type === bookcarsTypes.InspectionType.Return).slice(-1)[0]
   const hasPendingCharge = charges.some((x) => x.status === bookcarsTypes.ApprovalDecision.Pending)
+  // Final-verify 23 Dec: Snapshot/Complete were offered in states the
+  // backend always refuses (snapshot needs handover + return + no
+  // pending charge; complete needs charge decisions + a snapshot).
+  // Disable with the reason instead of a dead button -> 409 toast.
+  const snapshotReady = !!handoverInsp && !!returnInsp && !hasPendingCharge
+  const completeBlockedReason = currentLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview && hasPendingCharge
+    ? strings.COMPLETE_BLOCKED_PENDING
+    : currentLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview && snapshots.length === 0
+      ? strings.COMPLETE_BLOCKED_SNAPSHOT
+      : ''
 
   // GA-PAR-23: wa.me deep link for the contract send. Null when the client
   // has no usable stored phone (the button then renders disabled with the
@@ -856,16 +890,18 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
               {currentLifecycle === bookcarsTypes.ContractLifecycle.Completed ? (
                 <Typography variant="body2">{strings.COMPLETED_NOTE}</Typography>
               ) : (
-                <Button variant="contained" disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview} onClick={askComplete}>{strings.COMPLETE}</Button>
+                <Button variant="contained" disabled={busy || loading || currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview || !!completeBlockedReason} onClick={askComplete}>{strings.COMPLETE}</Button>
               )}
               <HelpIcon text={`${strings.HELP_COMPLETE} ${helpStrings.BK_H28}`} />
               {currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed && <Typography variant="caption" color="text.secondary">{strings.COMPLETE_DISABLED_REASON}</Typography>}
+              {!!completeBlockedReason && <Typography variant="caption" color="text.secondary">{completeBlockedReason}</Typography>}
               {error && <Alert severity="error" style={{ flexBasis: '100%' }}>{error}</Alert>}
               <Button variant="contained" disabled={busy} onClick={() => openBlob(() => ContractOperationService.fetchPrintContractUrl(bookingId, supplierId))}>{strings.PRINT_CONTRACT}</Button>
               <HelpIcon text={strings.HELP_PRINT_CONTRACT} />
-              <Button variant="outlined" disabled={busy} onClick={() => makeSnapshot(false)}>{strings.SNAPSHOT}</Button>
+              <Button variant="outlined" disabled={busy || !snapshotReady} onClick={() => makeSnapshot(false)}>{strings.SNAPSHOT}</Button>
               <HelpIcon text={strings.HELP_SNAPSHOT} />
-              <Button variant="outlined" disabled={busy} onClick={() => makeSnapshot(true)}>{strings.SNAPSHOT_WITH_STAMP}</Button>
+              <Button variant="outlined" disabled={busy || !snapshotReady} onClick={() => makeSnapshot(true)}>{strings.SNAPSHOT_WITH_STAMP}</Button>
+              {!snapshotReady && <Typography variant="caption" color="text.secondary">{strings.SNAPSHOT_DISABLED_REASON}</Typography>}
               {snapshot && <Button disabled={busy} onClick={downloadSnapshot}>{strings.DOWNLOAD}</Button>}
               {snapshots.length > 0 && (
                 <div style={{ flexBasis: '100%' }}>

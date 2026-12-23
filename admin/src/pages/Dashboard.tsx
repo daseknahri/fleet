@@ -494,6 +494,14 @@ const Dashboard = () => {
         ? bookcarsHelper.flattenSuppliers(await SupplierService.getAllSuppliers())
         : [agencySupplierRef.current || u._id || '']
       supplierIdsRef.current = supplierIds
+      if (helper.admin(u) && supplierIds.length === 0) {
+        // Supplier fetch returned no agency: bookings/cars/queue calls
+        // with [] only add second error toasts. Show empty blocks.
+        setBookingsBlock({ status: 'ready', data: [], partial: false })
+        setCarsBlock({ status: 'ready', data: [], partial: false })
+        setQueue({ status: 'ready', approvals: null, cancels: null, amends: null, refunds: null, whatsapp: null })
+        return
+      }
       void loadBookings(supplierIds)
       void loadCars(supplierIds)
       void loadQueue(supplierIds)

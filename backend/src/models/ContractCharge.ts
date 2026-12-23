@@ -12,6 +12,8 @@ const schema = new Schema<env.ContractCharge>({
   status: { type: String, required: true, enum: Object.values(bookcarsTypes.ApprovalDecision), default: bookcarsTypes.ApprovalDecision.Pending, index: true },
   requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   decidedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+  // Final-verify 23 Dec: Add Charge / settlement-confirm idempotency.
+  idempotencyKey: { type: String, maxlength: 200, trim: true },
   decidedAt: Date,
   decisionNote: { type: String, maxlength: 1000, trim: true },
   // Wave 2.4 — when the deposit settlement paid this charge.
@@ -29,4 +31,5 @@ const schema = new Schema<env.ContractCharge>({
   },
 }, { timestamps: true, strict: true, collection: 'ContractCharge' })
 schema.index({ supplier: 1, booking: 1, status: 1 })
+schema.index({ idempotencyKey: 1 }, { unique: true, sparse: true })
 export default model<env.ContractCharge>('ContractCharge', schema)

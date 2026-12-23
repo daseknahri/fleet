@@ -1796,6 +1796,7 @@ export interface ContractCharge extends Document {
   decidedBy?: Types.ObjectId
   decidedAt?: Date
   decisionNote?: string
+  idempotencyKey?: string
   // Wave 2.4 — when the deposit settlement paid this charge.
   settledAt?: Date
   /** F4 / W1 #7 — dispute flag (open while resolvedAt is absent). */
