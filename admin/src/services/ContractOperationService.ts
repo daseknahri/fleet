@@ -45,7 +45,7 @@ export const settlementPreview = (bookingId: string, supplierId?: string) => axi
 
 const filePath = (bookingId: string, filename: string, supplierId?: string) => withSupplier(`${base}/${bookingId}/files/${encodeURIComponent(filename)}`, supplierId)
 
-export const uploadFile = (bookingId: string, file: File, kind: 'photo' | 'signature' = 'photo', supplierId?: string, inspectionType?: 'handover' | 'return') => {
+export const uploadFile = (bookingId: string, file: File, kind: 'photo' | 'signature' | 'video' = 'photo', supplierId?: string, inspectionType?: 'handover' | 'return') => {
   const data = new FormData()
   data.append('file', file)
   data.append('kind', kind)
@@ -76,3 +76,12 @@ export const fetchSnapshotUrl = async (bookingId: string, filename: string, supp
   const res = await axiosInstance.get(withSupplier(`${base}/${bookingId}/snapshots/${encodeURIComponent(filename)}`, supplierId), { ...config(), responseType: 'blob' })
   return URL.createObjectURL(res.data as Blob)
 }
+
+export const issueInspectionUploadLink = (bookingId: string, type: 'handover' | 'return', supplierId?: string) =>
+  axiosInstance.post(withSupplier(`${base}/${bookingId}/inspection-upload-link`, supplierId), { type }, config()).then((res) => res.data as bookcarsTypes.InspectionUploadLinkResponse)
+
+export const revokeInspectionUploadLink = (bookingId: string, supplierId?: string) =>
+  axiosInstance.post(withSupplier(`${base}/${bookingId}/inspection-upload-link/revoke`, supplierId), null, config()).then((res) => res.data)
+
+export const listPendingInspectionMedia = (bookingId: string, supplierId?: string) =>
+  axiosInstance.get(`${base}/${bookingId}/inspection-media`, config(supplierId)).then((res) => res.data as { type: string, kind: 'photo' | 'video', slot?: bookcarsTypes.InspectionPhotoSlot, file: string }[])

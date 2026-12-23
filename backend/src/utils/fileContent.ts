@@ -8,7 +8,7 @@
  * by the file extension the endpoint already advertises.
  */
 
-export type DetectedFileType = 'jpeg' | 'png' | 'gif' | 'webp' | 'bmp' | 'tiff' | 'pdf'
+export type DetectedFileType = 'jpeg' | 'png' | 'gif' | 'webp' | 'bmp' | 'tiff' | 'pdf' | 'mp4' | 'mov' | 'webm'
 
 const hasPrefix = (buffer: Buffer, bytes: number[], offset = 0): boolean => (
   buffer.length >= offset + bytes.length && bytes.every((byte, index) => buffer[offset + index] === byte)
@@ -58,6 +58,15 @@ export const detectFileType = (buffer: Buffer): DetectedFileType | null => {
   if (detectPdf(buffer)) {
     return 'pdf'
   }
+  // ISO-BMFF video (mp4/mov): 'ftyp' box at offset 4, brand decides.
+  if (hasAscii(buffer, 'ftyp', 4)) {
+    const brand = buffer.toString('ascii', 8, 12)
+    return brand.startsWith('qt') ? 'mov' : 'mp4'
+  }
+  // WebM/Matroska EBML header.
+  if (hasPrefix(buffer, [0x1a, 0x45, 0xdf, 0xa3])) {
+    return 'webm'
+  }
   return null
 }
 
@@ -71,6 +80,10 @@ const EXTENSION_TYPES: Record<string, DetectedFileType> = {
   '.tiff': 'tiff',
   '.tif': 'tiff',
   '.pdf': 'pdf',
+  '.mp4': 'mp4',
+  '.m4v': 'mp4',
+  '.mov': 'mov',
+  '.webm': 'webm',
 }
 
 /**

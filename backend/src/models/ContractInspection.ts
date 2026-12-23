@@ -22,6 +22,7 @@ const schema = new Schema<env.ContractInspection>({
     slot: { type: String, enum: Object.values(bookcarsTypes.InspectionPhotoSlot) },
     file: { type: String, maxlength: 200 },
   }],
+  videoFiles: [{ type: String, maxlength: 200 }],
   signatureFile: { type: String, maxlength: 200 },
   acknowledgedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   actor: { type: Schema.Types.ObjectId, ref: 'User' },

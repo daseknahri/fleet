@@ -9,6 +9,7 @@ import Booking from '../models/Booking'
 import CashMovement from '../models/CashMovement'
 import CashSession from '../models/CashSession'
 import ContractInspection from '../models/ContractInspection'
+import InspectionMediaUpload from '../models/InspectionMediaUpload'
 import ContractCharge from '../models/ContractCharge'
 import ContractSnapshot from '../models/ContractSnapshot'
 import Invoice from '../models/Invoice'
@@ -112,7 +113,10 @@ const safeContractFilename = (filename: string) => filename === path.basename(fi
 // API. Legacy unprefixed files (uploaded before this binding) stay
 // referenceable, but a signature file already referenced by an
 // existing inspection can never be referenced again.
-const contractFileKind = (filename: string): 'photo' | 'signature-handover' | 'signature-return' | 'legacy' => {
+const contractFileKind = (filename: string): 'photo' | 'video' | 'signature-handover' | 'signature-return' | 'legacy' => {
+  if (filename.startsWith('video-')) {
+    return 'video'
+  }
   if (filename.startsWith('signature-handover-')) {
     return 'signature-handover'
   }
@@ -501,7 +505,17 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
           await checkBookingAvailability(booking!, [booking!._id], { bookingConflictsOnly: true }, session)
         }
       }
-      const validated = validateInspectionFields(req.body as bookcarsTypes.CreateContractInspectionPayload, type)
+      // Guided QR: phone uploads staged for this leg merge automatically.
+      const pendingMedia = await InspectionMediaUpload.find({ booking: booking!._id, supplier: booking!.supplier, type, attachedInspection: { $exists: false } }).sort({ createdAt: 1 }).session(session)
+      const body = { ...(req.body as Record<string, unknown>) }
+      if (pendingMedia.length) {
+        const pendingPhotos = pendingMedia.filter((m) => m.kind === 'photo' && m.slot).map((m) => ({ slot: m.slot, file: m.file }))
+        const existingPhotos = Array.isArray(body.photos) ? body.photos as { slot: string }[] : []
+        body.photos = [...existingPhotos, ...pendingPhotos.filter((pp) => !existingPhotos.some((ep) => ep.slot === pp.slot))]
+        body.photoFiles = [...new Set([...(Array.isArray(body.photoFiles) ? body.photoFiles as string[] : []), ...pendingMedia.filter((m) => m.kind === 'photo').map((m) => m.file)])]
+        body.videoFiles = [...new Set([...(Array.isArray(body.videoFiles) ? body.videoFiles as string[] : []), ...pendingMedia.filter((m) => m.kind === 'video').map((m) => m.file)])]
+      }
+      const validated = validateInspectionFields(body as bookcarsTypes.CreateContractInspectionPayload, type)
       if (!validated.ok) {
         throw new Error(validated.reason === 'PHOTO_REQUIRED' ? 'PHOTO_REQUIRED' : 'INVALID_INSPECTION')
       }
@@ -561,7 +575,7 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
       // completion logic that reads the legacy flat list is unchanged.
       const slottedFiles = (payload.photos || []).map((photo) => photo.file)
       const mergedPhotoFiles = [...new Set([...(payload.photoFiles || []), ...slottedFiles])]
-      const referencedFiles = [...mergedPhotoFiles, ...(payload.signatureFile ? [payload.signatureFile] : [])]
+      const referencedFiles = [...mergedPhotoFiles, ...(payload.videoFiles || []), ...(payload.signatureFile ? [payload.signatureFile] : [])]
       for (const filename of referencedFiles) {
         if (!safeContractFilename(filename) || !(await helper.pathExists(contractFile(String(booking!._id), filename)))) {
           throw new Error('MISSING_CONTRACT_FILE')
@@ -570,7 +584,7 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
       // R16 P2-8 — kind/type binding + signature reuse refusal.
       for (const filename of mergedPhotoFiles) {
         const kind = contractFileKind(filename)
-        if (kind === 'signature-handover' || kind === 'signature-return') {
+        if (kind === 'signature-handover' || kind === 'signature-return' || kind === 'video') {
           throw new Error('CONTRACT_FILE_KIND_MISMATCH')
         }
       }
@@ -594,6 +608,9 @@ throw new Error('INVALID_CONTRACT_TRANSITION')
 }
       const actor = req.user?._id && mongoose.isValidObjectId(req.user._id) ? new mongoose.Types.ObjectId(req.user._id) : undefined
       const [inspection] = await ContractInspection.create([{ supplier: booking!.supplier, booking: booking!._id, car: booking!.car, type, ...payload, photoFiles: mergedPhotoFiles, actor, acknowledgedBy: actor }], { session })
+      if (pendingMedia.length) {
+        await InspectionMediaUpload.updateMany({ _id: { $in: pendingMedia.map((m) => m._id) } }, { $set: { attachedInspection: inspection._id } }, { session })
+      }
       booking!.lifecycle = nextLifecycle
       // Next pass - an early return re-prices the rent from the original
       // snapshot basis and frees the car from the return day (see
@@ -768,15 +785,19 @@ export const uploadFile = async (req: Request, res: Response) => {
  res.status(409).send(trashedMessage('booking')); return 
 }
     const ext = path.extname(file.originalname).toLowerCase()
-    if (!['.jpg', '.jpeg', '.png', '.webp', '.pdf'].includes(ext) || file.size <= 0 || file.size > 5 * 1024 * 1024 || !contentMatchesExtension(file.buffer, ext)) {
- res.status(400).send('Invalid contract file'); return 
+    const requestedKind = req.body?.kind
+    const isVideo = requestedKind === 'video'
+    const maxBytes = isVideo ? 50 * 1024 * 1024 : 5 * 1024 * 1024
+    const allowedExt = isVideo ? ['.mp4', '.m4v', '.mov', '.webm'] : ['.jpg', '.jpeg', '.png', '.webp', '.pdf']
+    if (!allowedExt.includes(ext) || file.size <= 0 || file.size > maxBytes || !contentMatchesExtension(file.buffer, ext)) {
+ res.status(400).send(isVideo ? 'Invalid video file (MP4/MOV/WebM, max 50 MB)' : 'Invalid contract file'); return 
 }
     // R16 P2-8 — bind kind (+ inspection type for signatures) into
     // the stored filename; the client echo alone proved nothing.
     // R16 P3-9 — a signature must be embeddable in the contract PDF
     // (png/jpg): a WebP/PDF signature was stored but silently absent
     // from the snapshot, so refuse it at upload with a clear error.
-    const kind = req.body?.kind === 'signature' ? 'signature' : 'photo'
+    const kind = req.body?.kind === 'signature' ? 'signature' : isVideo ? 'video' : 'photo'
     const inspectionType = req.body?.inspectionType
     if (kind === 'signature') {
       if (inspectionType !== bookcarsTypes.InspectionType.Handover && inspectionType !== bookcarsTypes.InspectionType.Return) {
@@ -786,7 +807,7 @@ export const uploadFile = async (req: Request, res: Response) => {
  res.status(400).send('A signature must be a PNG or JPEG image so it can be embedded in the contract PDF'); return
 }
     }
-    const prefix = kind === 'signature' ? `signature-${inspectionType}-` : 'photo-'
+    const prefix = kind === 'signature' ? `signature-${inspectionType}-` : kind === 'video' ? 'video-' : 'photo-'
     const filename = `${prefix}${crypto.randomUUID()}${ext}`
     await fs.writeFile(contractFile(String(booking._id), filename), file.buffer, { flag: 'wx' })
     res.status(201).json({ filename, kind, ...(kind === 'signature' ? { inspectionType } : {}) })
@@ -807,7 +828,7 @@ export const getFile = async (req: Request, res: Response) => {
  res.sendStatus(404); return 
 }
     const ext = path.extname(filename).toLowerCase()
-    res.type(ext === '.pdf' ? 'application/pdf' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg').set('Cache-Control', 'private, no-store').sendFile(target)
+    res.type(ext === '.pdf' ? 'application/pdf' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.mp4' || ext === '.m4v' ? 'video/mp4' : ext === '.mov' ? 'video/quicktime' : ext === '.webm' ? 'video/webm' : 'image/jpeg').set('Cache-Control', 'private, no-store').sendFile(target)
   } catch (err) {
  logger.error('[contractOperations.getFile]', err); if (!res.headersSent) {
 res.status(400).send('Unable to download contract file')
@@ -827,7 +848,7 @@ export const deleteFile = async (req: Request, res: Response) => {
     if (booking.deletedAt) {
  res.status(409).send(trashedMessage('booking')); return 
 }
-    if (await ContractInspection.exists({ booking: booking._id, $or: [{ photoFiles: filename }, { 'photos.file': filename }, { signatureFile: filename }] })) {
+    if (await ContractInspection.exists({ booking: booking._id, $or: [{ photoFiles: filename }, { 'photos.file': filename }, { videoFiles: filename }, { signatureFile: filename }] })) {
  res.status(409).send('Contract file is referenced by an inspection'); return 
 }
     const target = contractFile(String(booking._id), filename)

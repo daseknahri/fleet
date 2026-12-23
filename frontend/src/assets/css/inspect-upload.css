@@ -1,0 +1,4 @@
+.inspect-upload { max-width: 560px; margin: 0 auto; padding: 16px; }
+.inspect-card { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.inspect-step { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid rgba(0,0,0,.12); }
+.inspect-step button { min-height: 48px; font-size: 1rem; }

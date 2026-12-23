@@ -1293,6 +1293,7 @@ export interface ContractInspection extends Document {
   photoFiles?: string[]
   checklist?: bookcarsTypes.InspectionChecklist
   photos?: bookcarsTypes.InspectionPhoto[]
+  videoFiles?: string[]
   signatureFile?: string
   acknowledgedBy?: Types.ObjectId
   actor?: Types.ObjectId
@@ -1643,6 +1644,8 @@ export interface Booking extends Document {
    * in the Mongoose schema — never serialized into any API response).
    */
   signingNonce?: string
+  /** Guided QR inspection upload nonce (server-only, select:false). */
+  inspectionUploadNonce?: string
   /** GA-PAR-22: trash / restore (see Booking.ts). */
   deletedAt?: Date | null
   deletedBy?: Types.ObjectId

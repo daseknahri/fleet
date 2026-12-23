@@ -46,6 +46,7 @@ const Suppliers = lazy(() => import('@/pages/Suppliers'))
 const Faq = lazy(() => import('@/pages/Faq'))
 const CookiePolicy = lazy(() => import('@/pages/CookiePolicy'))
 const SignContract = lazy(() => import('@/pages/SignContract'))
+const InspectUpload = lazy(() => import('@/pages/InspectUpload'))
 const Pricing = lazy(() => import('@/pages/Pricing'))
 const SaasTerms = lazy(() => import('@/pages/SaasTerms'))
 
@@ -85,6 +86,7 @@ const router = createBrowserRouter([
   // layout — no header/footer, no outbound links, no external
   // resources — so the capability token in its URL cannot leak.
   { path: '/sign/:token', element: <Suspense fallback={<NProgressIndicator />}><SignContract /></Suspense> },
+  { path: '/inspect/:token', element: <Suspense fallback={<NProgressIndicator />}><InspectUpload /></Suspense> },
   {
     path: '/',
     element: <AppLayout />,

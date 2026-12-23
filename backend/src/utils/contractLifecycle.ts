@@ -133,7 +133,7 @@ const PHOTO_SLOTS: string[] = Object.values(bookcarsTypes.InspectionPhotoSlot)
 /** F-08 — discriminated inspection validation: the caller can tell a
  * missing photo apart from any other invalid field. */
 export type InspectionValidationResult =
-  | { ok: true, value: { occurredAt: Date, odometer?: number, fuelLevel?: number, condition?: string, damageNote?: string, photoFiles: string[], checklist?: bookcarsTypes.InspectionChecklist, photos?: bookcarsTypes.InspectionPhoto[], signatureFile?: string } }
+  | { ok: true, value: { occurredAt: Date, odometer?: number, fuelLevel?: number, condition?: string, damageNote?: string, photoFiles: string[], checklist?: bookcarsTypes.InspectionChecklist, photos?: bookcarsTypes.InspectionPhoto[], videoFiles?: string[], signatureFile?: string } }
   | { ok: false, reason: 'INVALID' | 'PHOTO_REQUIRED' }
 
 export const validateInspectionFields = (input: {
@@ -145,6 +145,7 @@ export const validateInspectionFields = (input: {
   photoFiles?: unknown
   checklist?: unknown
   photos?: unknown
+  videoFiles?: unknown
   signatureFile?: unknown
 }, type?: bookcarsTypes.InspectionType): InspectionValidationResult => {
   // GA-PAR-06: structured checklist (booleans only, known keys only) and
@@ -188,12 +189,14 @@ export const validateInspectionFields = (input: {
   const damageNote = String(input.damageNote || '').trim()
   const photoFiles = Array.isArray(input.photoFiles) ? input.photoFiles.map((file) => String(file).trim()) : []
   const safePhoto = photoFiles.every((file) => file.length <= 200 && /^[A-Za-z0-9._-]+$/.test(file))
+  const videoFiles = Array.isArray(input.videoFiles) ? input.videoFiles.map((file) => String(file).trim()) : []
+  const safeVideo = videoFiles.every((file) => file.length <= 200 && /^[A-Za-z0-9._-]+$/.test(file))
   const signatureFile = input.signatureFile === undefined || input.signatureFile === null ? undefined : String(input.signatureFile).trim()
   const safeSignature = signatureFile === undefined || (signatureFile.length <= 200 && /^[A-Za-z0-9._-]+$/.test(signatureFile))
   if (Number.isNaN(occurredAt.getTime())
     || (odometer !== undefined && (!Number.isFinite(odometer) || odometer < 0))
     || (fuelLevel !== undefined && (!Number.isFinite(fuelLevel) || fuelLevel < 0 || fuelLevel > 100))
-    || condition.length > 4000 || damageNote.length > 4000 || !safePhoto || !safeSignature) {
+    || condition.length > 4000 || damageNote.length > 4000 || !safePhoto || !safeVideo || !safeSignature) {
 return { ok: false, reason: 'INVALID' }
 }
   // GA5: a handover is the departure record - it is meaningless
@@ -214,7 +217,7 @@ return { ok: false, reason: 'INVALID' }
     && photoFiles.length === 0 && (photos || []).length === 0) {
     return { ok: false, reason: 'PHOTO_REQUIRED' }
   }
-  return { ok: true, value: { occurredAt, odometer, fuelLevel, condition: condition || undefined, damageNote: damageNote || undefined, photoFiles, checklist, photos, signatureFile } }
+  return { ok: true, value: { occurredAt, odometer, fuelLevel, condition: condition || undefined, damageNote: damageNote || undefined, photoFiles, checklist, photos, videoFiles: videoFiles.length ? videoFiles : undefined, signatureFile } }
 }
 
 
