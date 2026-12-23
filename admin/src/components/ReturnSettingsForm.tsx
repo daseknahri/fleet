@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Button, Paper, TextField, Typography } from '@mui/material'
+import { Button, FormControl, InputLabel, MenuItem, Paper, Select, TextField, Typography } from '@mui/material'
 import * as bookcarsTypes from ':bookcars-types'
 import { strings } from '@/lang/setting'
 import { strings as helpStrings } from '@/lang/help-texts'
@@ -24,6 +24,10 @@ interface Props {
 const ReturnSettingsForm = ({ supplierId }: Props) => {
   const [form, setForm] = useState({ includedKmPerDay: '', extraKmPrice: '', fuelPricePerLitre: '', washFee: '', defaultDeposit: '', lateFeePerHour: '', lateFeePerDay: '', oneWayFee: '', deliveryFee: '', collectionFee: '', noShowFeeAmount: '' })
   const [busy, setBusy] = useState(false)
+  // Inspection proof mode agency default (23 Dec 2026); '' = legacy
+  // default (photo required, video optional).
+  const [proofMode, setProofMode] = useState('')
+  const [proofNoneReason, setProofNoneReason] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -43,6 +47,8 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
             collectionFee: settings.collectionFee?.toString() || '',
             noShowFeeAmount: settings.noShowFeeAmount?.toString() || '',
           })
+          setProofMode(settings.inspectionProofMode || '')
+          setProofNoneReason(settings.inspectionProofNoneReason || '')
         }
       })
       .catch(() => { /* empty settings are a valid state */ })
@@ -50,6 +56,10 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
   }, [supplierId])
 
   const save = async () => {
+    if (proofMode === bookcarsTypes.InspectionProofMode.None && proofNoneReason.trim().length < 3) {
+      helper.error(strings.PROOF_NONE_REASON_REQUIRED)
+      return
+    }
     setBusy(true)
     try {
       const num = (value: string) => (value.trim() === '' ? null : Number(value))
@@ -65,6 +75,8 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
         deliveryFee: num(form.deliveryFee),
         collectionFee: num(form.collectionFee),
         noShowFeeAmount: num(form.noShowFeeAmount),
+        inspectionProofMode: (proofMode || null) as bookcarsTypes.InspectionProofMode | null,
+        inspectionProofNoneReason: proofMode === bookcarsTypes.InspectionProofMode.None ? proofNoneReason.trim() : null,
       }
       const res = await AgencyReturnSettingsService.updateAgencyReturnSettings(payload, supplierId)
       if (res.status === 200) {
@@ -104,6 +116,32 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
         {field(deliveryStrings.DEFAULT_DELIVERY_FEE, 'deliveryFee')}
         {field(deliveryStrings.DEFAULT_COLLECTION_FEE, 'collectionFee')}
         {field(strings.NO_SHOW_FEE_AMOUNT, 'noShowFeeAmount')}
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 12 }}>
+        <FormControl size="small" sx={{ minWidth: 280 }}>
+          <InputLabel id="proof-mode-agency-label">{strings.PROOF_MODE_AGENCY}</InputLabel>
+          <Select
+            labelId="proof-mode-agency-label"
+            label={strings.PROOF_MODE_AGENCY}
+            value={proofMode}
+            onChange={(e) => setProofMode(e.target.value)}
+          >
+            <MenuItem value="">{strings.PROOF_AGENCY_DEFAULT_OPTION}</MenuItem>
+            <MenuItem value={bookcarsTypes.InspectionProofMode.PhotosAndVideo}>{strings.PROOF_PHOTOS_VIDEO}</MenuItem>
+            <MenuItem value={bookcarsTypes.InspectionProofMode.VideoOnly}>{strings.PROOF_VIDEO_ONLY}</MenuItem>
+            <MenuItem value={bookcarsTypes.InspectionProofMode.PhotosOnly}>{strings.PROOF_PHOTOS_ONLY}</MenuItem>
+            <MenuItem value={bookcarsTypes.InspectionProofMode.None}>{strings.PROOF_NONE}</MenuItem>
+          </Select>
+        </FormControl>
+        {proofMode === bookcarsTypes.InspectionProofMode.None && (
+          <TextField
+            size="small"
+            label={strings.PROOF_NONE_REASON}
+            value={proofNoneReason}
+            onChange={(e) => setProofNoneReason(e.target.value)}
+            sx={{ minWidth: 280 }}
+          />
+        )}
       </div>
       <Button sx={{ mt: 1 }} variant="contained" size="small" disabled={busy} onClick={save}>{commonStrings.SAVE}</Button>
       {form.includedKmPerDay === '' && form.extraKmPrice === '' && form.fuelPricePerLitre === '' && form.washFee === '' && form.defaultDeposit === '' && form.lateFeePerHour === '' && form.lateFeePerDay === '' && form.oneWayFee === '' && form.deliveryFee === '' && form.collectionFee === '' && form.noShowFeeAmount === '' && (

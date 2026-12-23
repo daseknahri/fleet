@@ -163,6 +163,41 @@ export enum InspectionType {
   Return = 'return',
 }
 
+/**
+ * Inspection proof mode (23 Dec 2026): what visual proof each
+ * handover/return inspection must carry. Set per agency (default for
+ * new contracts) and overridable per contract. `none` requires a
+ * recorded reason. Unset everywhere keeps the legacy rule (at least
+ * one photo per leg, video optional) so in-flight contracts never
+ * brick; the guided QR still offers photos + video.
+ */
+export enum InspectionProofMode {
+  PhotosAndVideo = 'photosAndVideo',
+  VideoOnly = 'videoOnly',
+  PhotosOnly = 'photosOnly',
+  None = 'none',
+}
+
+export interface BookingInspectionProof {
+  mode: InspectionProofMode
+  /** Required when mode is `none` (why no visual proof is taken). */
+  noneReason?: string
+  setBy?: string | User
+  setAt?: Date
+}
+
+/** Effective proof mode for one contract, resolved contract -> agency -> default. */
+export interface InspectionProofState {
+  mode: InspectionProofMode
+  source: 'contract' | 'agency' | 'default'
+  /** True when a human explicitly set the mode (contract or agency);
+   * false for the legacy default, which enforces photo-only. */
+  explicit: boolean
+  noneReason?: string
+  contractMode?: InspectionProofMode
+  agencyMode?: InspectionProofMode
+}
+
 // User ruling 18 Dec 2026: where a reservation came from. Staff fill
 // whatsapp/phone/walkIn when they create it (most reservations are
 // WhatsApp or walk-in); website is stamped automatically by checkout
@@ -684,6 +719,10 @@ export interface AgencyReturnSettings {
   collectionFee?: number
   /** R10-C14 — no-show fee: an optional LOWER cap on the deposit top-up toward the first day (ruling 21 Dec 2026: total kept never exceeds the first day; unset = top-up only). */
   noShowFeeAmount?: number
+  /** Inspection proof mode default for this agency's contracts (23 Dec 2026). */
+  inspectionProofMode?: InspectionProofMode
+  /** Required when inspectionProofMode is `none`. */
+  inspectionProofNoneReason?: string
   createdAt?: Date
   updatedAt?: Date
 }
@@ -701,6 +740,8 @@ export interface UpdateAgencyReturnSettingsPayload {
   deliveryFee?: number | null
   collectionFee?: number | null
   noShowFeeAmount?: number | null
+  inspectionProofMode?: InspectionProofMode | null
+  inspectionProofNoneReason?: string | null
 }
 
 export interface SettlementPreviewLine {
@@ -797,6 +838,8 @@ export interface Booking {
   status: BookingStatus
   channel?: BookingChannel
   depositMethod?: DepositMethod
+  /** Per-contract inspection proof override; absent = agency default. */
+  inspectionProof?: BookingInspectionProof
   breakdown?: BookingBreakdown
   /** User ruling 18 Dec 2026: staff call the client at pickup time.
    * wontShow = cancel now; noAnswer = wait until pickup + 2 hours,
@@ -1208,6 +1251,7 @@ export interface InspectionUploadLinkResponse {
   qrPngDataUrl: string
   expiresAt: Date
   type: InspectionType
+  proofMode: InspectionProofMode
 }
 
 export interface InspectionUploadSummary {
@@ -1219,6 +1263,8 @@ export interface InspectionUploadSummary {
   videoCount: number
   maxPhotoBytes: number
   maxVideoBytes: number
+  /** Guided steps adapt to this mode (video-only, photos-only, none). */
+  proofMode: InspectionProofMode
 }
 
 export interface SigningLinkResponse {

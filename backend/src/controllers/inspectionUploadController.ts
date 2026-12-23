@@ -9,6 +9,8 @@ import Booking from '../models/Booking'
 import Car from '../models/Car'
 import ContractInspection from '../models/ContractInspection'
 import InspectionMediaUpload from '../models/InspectionMediaUpload'
+import AgencyReturnSettings from '../models/AgencyReturnSettings'
+import { resolveInspectionProof } from '../utils/inspectionProof'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
@@ -55,7 +57,7 @@ const staffBooking = async (req: Request, res: Response) => {
   }
   const booking = await (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
-    : Booking.findOne({ _id: bookingId })).select('_id supplier status lifecycle deletedAt')
+    : Booking.findOne({ _id: bookingId })).select('_id supplier status lifecycle deletedAt inspectionProof')
   if (!booking || booking.deletedAt
     || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
     || booking.status === bookcarsTypes.BookingStatus.Void
@@ -73,6 +75,11 @@ const legType = (value: unknown): InspectionUploadType | null => (
   value === 'handover' || value === 'return' ? value : null
 )
 
+const proofStateFor = async (booking: { supplier: mongoose.Types.ObjectId | string, inspectionProof?: { mode?: unknown, noneReason?: unknown } }) => {
+  const agency = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).lean()
+  return resolveInspectionProof({ contract: booking.inspectionProof, agency })
+}
+
 export const issueInspectionUploadLink = async (req: Request, res: Response) => {
   try {
     const type = legType(req.body?.type)
@@ -82,6 +89,13 @@ export const issueInspectionUploadLink = async (req: Request, res: Response) => 
     }
     const booking = await staffBooking(req, res)
     if (!booking) return
+    // Inspection proof mode none: no QR proof is taken on this
+    // contract - issuing a link would contradict the recorded reason.
+    const proofState = await proofStateFor(booking)
+    if (proofState.explicit && proofState.mode === bookcarsTypes.InspectionProofMode.None) {
+      res.status(409).send('Inspection proof mode is none for this contract; no QR proof link is issued')
+      return
+    }
     const nonce = newInspectionUploadNonce()
     await Booking.updateOne({ _id: booking._id }, { $set: { inspectionUploadNonce: nonce } })
     const { token, expiresAt } = createInspectionUploadToken(String(booking._id), type, nonce)
@@ -93,6 +107,7 @@ export const issueInspectionUploadLink = async (req: Request, res: Response) => 
       qrPngDataUrl,
       expiresAt,
       type: type as bookcarsTypes.InspectionType,
+      proofMode: proofState.mode,
     }
     res.json(response)
   } catch (err) {
@@ -155,6 +170,7 @@ export const getInspectionUploadSummary = async (req: Request, res: Response) =>
     const ctx = await publicBooking(req, res)
     if (!ctx) return
     const car = await Car.findById(ctx.booking.car).select('name').lean()
+    const proofState = await proofStateFor(ctx.booking)
     const { slotsDone, videoCount } = await progress(ctx.booking._id, ctx.type)
     const summary: bookcarsTypes.InspectionUploadSummary = {
       reference: ctx.booking.reference,
@@ -165,6 +181,7 @@ export const getInspectionUploadSummary = async (req: Request, res: Response) =>
       videoCount,
       maxPhotoBytes: MAX_PHOTO_BYTES,
       maxVideoBytes: MAX_VIDEO_BYTES,
+      proofMode: proofState.mode,
     }
     res.json(summary)
   } catch (err) {
@@ -177,6 +194,11 @@ export const uploadInspectionMedia = async (req: Request, res: Response) => {
   try {
     const ctx = await publicBooking(req, res)
     if (!ctx) return
+    const proofState = await proofStateFor(ctx.booking)
+    if (proofState.explicit && proofState.mode === bookcarsTypes.InspectionProofMode.None) {
+      res.status(400).json({ message: 'PROOF_NOT_REQUIRED' })
+      return
+    }
     const file = req.file
     const kind = req.body?.kind === 'video' ? 'video' : req.body?.kind === 'photo' ? 'photo' : null
     const slot = typeof req.body?.slot === 'string' && SLOTS.includes(req.body.slot as bookcarsTypes.InspectionPhotoSlot)

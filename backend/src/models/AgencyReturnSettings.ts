@@ -1,4 +1,5 @@
 import { Schema, model } from 'mongoose'
+import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
 
 /**
@@ -24,6 +25,11 @@ const schema = new Schema<env.AgencyReturnSettings>({
   deliveryFee: { type: Number, min: 0 },
   collectionFee: { type: Number, min: 0 },
   noShowFeeAmount: { type: Number, min: 0 },
+  // Inspection proof mode agency default (23 Dec 2026); per-contract
+  // override lives on Booking.inspectionProof. `none` needs a reason
+  // (enforced in the controller, which sees the merged document).
+  inspectionProofMode: { type: String, enum: Object.values(bookcarsTypes.InspectionProofMode) },
+  inspectionProofNoneReason: { type: String, maxlength: 1000, trim: true },
 }, { timestamps: true, strict: true, collection: 'AgencyReturnSettings' })
 
 export default model<env.AgencyReturnSettings>('AgencyReturnSettings', schema)

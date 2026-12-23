@@ -197,6 +197,13 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
   const [videoFiles, setVideoFiles] = useState<string[]>([])
   const videoInput = useRef<HTMLInputElement>(null)
   const [qrLink, setQrLink] = useState<bookcarsTypes.InspectionUploadLinkResponse>()
+  // Inspection proof mode (23 Dec 2026): effective state from the
+  // backend (contract -> agency -> legacy default) + this contract's
+  // override choice ('' = agency default).
+  const [proofState, setProofState] = useState<bookcarsTypes.InspectionProofState>()
+  const [proofChoice, setProofChoice] = useState('')
+  const [proofReason, setProofReason] = useState('')
+  const proofLabelId = useId()
   const [phoneMedia, setPhoneMedia] = useState<{ type: string, kind: string, slot?: bookcarsTypes.InspectionPhotoSlot, file: string }[]>([])
   const pendingSlot = useRef<bookcarsTypes.InspectionPhotoSlot | null>(null)
   const slotInput = useRef<HTMLInputElement>(null)
@@ -224,11 +231,17 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
     setLoading(true)
     setError('')
     try {
-      const [i, c, s] = await Promise.all([
+      const [i, c, s, proof] = await Promise.all([
         ContractOperationService.list(bookingId, supplierId),
         ContractOperationService.listCharges(bookingId, supplierId),
         ContractOperationService.listSnapshots(bookingId, supplierId),
+        ContractOperationService.getInspectionProof(bookingId, supplierId).catch(() => undefined),
       ])
+      if (proof) {
+        setProofState(proof)
+        setProofChoice(proof.contractMode || '')
+        setProofReason(proof.source === 'contract' ? (proof.noneReason || '') : '')
+      }
       setInspections(i)
       setCharges(c)
       setSnapshots(s)
@@ -395,6 +408,54 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
     }
   }
 
+  // Inspection proof mode derivation: explicit mode is enforced
+  // exactly; the legacy default keeps photo-required/video-optional.
+  const proofMode = proofState?.mode || bookcarsTypes.InspectionProofMode.PhotosAndVideo
+  const proofExplicit = !!proofState?.explicit
+  const proofNone = proofExplicit && proofMode === bookcarsTypes.InspectionProofMode.None
+  const proofNeedsPhotos = !proofExplicit
+    || proofMode === bookcarsTypes.InspectionProofMode.PhotosAndVideo
+    || proofMode === bookcarsTypes.InspectionProofMode.PhotosOnly
+  const proofNeedsVideo = proofExplicit
+    && (proofMode === bookcarsTypes.InspectionProofMode.PhotosAndVideo
+      || proofMode === bookcarsTypes.InspectionProofMode.VideoOnly)
+  const proofModeLabel = (mode: bookcarsTypes.InspectionProofMode) => ({
+    [bookcarsTypes.InspectionProofMode.PhotosAndVideo]: strings.PROOF_PHOTOS_VIDEO,
+    [bookcarsTypes.InspectionProofMode.VideoOnly]: strings.PROOF_VIDEO_ONLY,
+    [bookcarsTypes.InspectionProofMode.PhotosOnly]: strings.PROOF_PHOTOS_ONLY,
+    [bookcarsTypes.InspectionProofMode.None]: strings.PROOF_NONE,
+  }[mode])
+  const proofError = (): string => {
+    if (proofNone && !proofState?.noneReason) return strings.PROOF_NONE_REASON_REQUIRED
+    if (proofNeedsPhotos && photoFiles.length === 0 && !Object.values(slotPhotos).some(Boolean)) return strings.PHOTO_REQUIRED
+    if (proofNeedsVideo && videoFiles.length === 0) return strings.VIDEO_REQUIRED
+    return ''
+  }
+  const saveProof = async () => {
+    if (proofChoice === bookcarsTypes.InspectionProofMode.None && proofReason.trim().length < 3) {
+      setError(strings.PROOF_NONE_REASON_REQUIRED)
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const state = await ContractOperationService.updateInspectionProof(
+        bookingId,
+        (proofChoice || null) as bookcarsTypes.InspectionProofMode | null,
+        proofChoice === bookcarsTypes.InspectionProofMode.None ? proofReason.trim() : undefined,
+        supplierId,
+      )
+      setProofState(state)
+      setProofChoice(state.contractMode || '')
+      setSuccess(strings.PROOF_SAVED)
+      if (state.explicit && state.mode === bookcarsTypes.InspectionProofMode.None) setQrLink(undefined)
+    } catch (err) {
+      setError(localizedContractError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const inspection = async (type: 'handover' | 'return') => {
     // GA5: a handover with no readings is not proof of the car's state -
     // odometer + fuel are required before the car leaves (the backend
@@ -403,13 +464,13 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
       setError(strings.HANDOVER_READINGS_REQUIRED)
       throw new Error(strings.HANDOVER_READINGS_REQUIRED)
     }
-    // Next pass - item 4: a photo is required for each inspection, and
-    // the return leg also needs its odometer reading (the backend
-    // enforces the same rules; this keeps the manager from hitting a
-    // bare error).
-    if (photoFiles.length === 0 && !Object.values(slotPhotos).some(Boolean)) {
-      setError(strings.PHOTO_REQUIRED)
-      throw new Error(strings.PHOTO_REQUIRED)
+    // Inspection proof mode: photos/video/none per the effective mode
+    // (backend enforces the same; this keeps the manager from hitting
+    // a bare error). The return leg also needs its odometer reading.
+    const missingProof = proofError()
+    if (missingProof) {
+      setError(missingProof)
+      throw new Error(missingProof)
     }
     if (type === 'return' && (form.odometer.trim() === '' || form.fuelLevel.trim() === '')) {
       setError(strings.RETURN_FUEL_REQUIRED)
@@ -692,8 +753,9 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
       setError(type === 'handover' ? strings.HANDOVER_READINGS_REQUIRED : strings.RETURN_FUEL_REQUIRED)
       return
     }
-    if (photoFiles.length === 0 && !Object.values(slotPhotos).some(Boolean)) {
-      setError(strings.PHOTO_REQUIRED)
+    const missingProof = proofError()
+    if (missingProof) {
+      setError(missingProof)
       return
     }
     ask({
@@ -849,10 +911,45 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
                 </span>
               ))}
             </div>
-            <Typography variant="subtitle2" component="h4">{`${strings.PHOTO_SLOTS} — ${PHOTO_SLOTS.filter((slot) => slot !== bookcarsTypes.InspectionPhotoSlot.Extra && slotPhotos[slot]).length}/6 ${strings.GUIDED_PROGRESS}${videoFiles.length ? ` · ${strings.VIDEO_PROOF} ✓` : ''}`}</Typography>
+            <Typography variant="subtitle2" component="h4">{strings.PROOF_MODE}</Typography>
+            <Typography variant="caption" color="text.secondary" display="block">{strings.PROOF_MODE_HELP}</Typography>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+              <FormControl size="small" sx={{ minWidth: 220 }}>
+                <InputLabel id={proofLabelId}>{strings.PROOF_MODE}</InputLabel>
+                <Select
+                  labelId={proofLabelId}
+                  label={strings.PROOF_MODE}
+                  value={proofChoice}
+                  onChange={(e) => setProofChoice(e.target.value)}
+                >
+                  <MenuItem value="">{strings.PROOF_AGENCY_DEFAULT}</MenuItem>
+                  <MenuItem value={bookcarsTypes.InspectionProofMode.PhotosAndVideo}>{strings.PROOF_PHOTOS_VIDEO}</MenuItem>
+                  <MenuItem value={bookcarsTypes.InspectionProofMode.VideoOnly}>{strings.PROOF_VIDEO_ONLY}</MenuItem>
+                  <MenuItem value={bookcarsTypes.InspectionProofMode.PhotosOnly}>{strings.PROOF_PHOTOS_ONLY}</MenuItem>
+                  <MenuItem value={bookcarsTypes.InspectionProofMode.None}>{strings.PROOF_NONE}</MenuItem>
+                </Select>
+              </FormControl>
+              {proofChoice === bookcarsTypes.InspectionProofMode.None && (
+                <TextField
+                  size="small"
+                  label={strings.PROOF_NONE_REASON}
+                  value={proofReason}
+                  onChange={(e) => setProofReason(e.target.value)}
+                  sx={{ minWidth: 260 }}
+                />
+              )}
+              <Button size="small" variant="outlined" disabled={busy} onClick={() => void saveProof()}>{strings.PROOF_SAVE}</Button>
+              <Typography variant="caption" color="text.secondary">
+                {`${strings.PROOF_EFFECTIVE}: ${proofModeLabel(proofMode)} (${proofState?.source === 'contract' ? strings.PROOF_SOURCE_CONTRACT : proofState?.source === 'agency' ? strings.PROOF_SOURCE_AGENCY : strings.PROOF_SOURCE_DEFAULT})${proofNone && proofState?.noneReason ? ` — ${proofState.noneReason}` : ''}`}
+              </Typography>
+            </div>
+            {proofNone && <Alert severity="info" sx={{ mt: 1 }}>{strings.PROOF_NONE_NOTE}</Alert>}
+            {!proofNone && (
+              <Typography variant="subtitle2" component="h4">{`${strings.PHOTO_SLOTS} — ${PHOTO_SLOTS.filter((slot) => slot !== bookcarsTypes.InspectionPhotoSlot.Extra && slotPhotos[slot]).length}/6 ${strings.GUIDED_PROGRESS}${videoFiles.length ? ` · ${strings.VIDEO_PROOF} ✓` : ''}`}</Typography>
+            )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-              <Button size="small" variant="contained" disabled={busy} onClick={() => void issueQr('handover')}>{strings.QR_HANDOVER}</Button>
-              <Button size="small" variant="contained" disabled={busy} onClick={() => void issueQr('return')}>{strings.QR_RETURN}</Button>
+              {!proofNone && <Button size="small" variant="contained" disabled={busy} onClick={() => void issueQr('handover')}>{strings.QR_HANDOVER}</Button>}
+              {!proofNone && <Button size="small" variant="contained" disabled={busy} onClick={() => void issueQr('return')}>{strings.QR_RETURN}</Button>}
               {qrLink && (
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 340 }}>
                   <img src={qrLink.qrPngDataUrl} alt={strings.QR_PHONE} width={220} height={220} />
@@ -863,6 +960,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
               )}
             </div>
             <input ref={slotInput} hidden type="file" accept="image/*" capture="environment" onChange={onPickSlot} />
+            {proofNeedsPhotos && (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {PHOTO_SLOTS.map((slot) => (
                 <span key={slot}>
@@ -871,12 +969,13 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
                 </span>
               ))}
             </div>
+            )}
             <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <input ref={photoInput} hidden type="file" accept="image/*,.pdf" onChange={(e) => onPick(e, 'photo')} />
               <input ref={signatureInput} hidden type="file" accept="image/*,.pdf" onChange={(e) => onPick(e, 'signature')} />
-              <Button disabled={busy} variant="outlined" onClick={() => photoInput.current?.click()}>{strings.UPLOAD_PHOTO}</Button>
+              {proofNeedsPhotos && <Button disabled={busy} variant="outlined" onClick={() => photoInput.current?.click()}>{strings.UPLOAD_PHOTO}</Button>}
               <input ref={videoInput} hidden type="file" accept="video/*" capture="environment" onChange={(e) => void onPick(e, 'video')} />
-              <Button disabled={busy} variant="outlined" onClick={() => videoInput.current?.click()}>{strings.UPLOAD_VIDEO}</Button>
+              {(!proofExplicit || proofNeedsVideo) && <Button disabled={busy} variant="outlined" onClick={() => videoInput.current?.click()}>{strings.UPLOAD_VIDEO}</Button>}
               <Button disabled={busy} variant="outlined" onClick={() => signatureInput.current?.click()}>{strings.UPLOAD_SIGNATURE}</Button>
               <Button disabled={busy} variant="outlined" aria-expanded={showSignaturePad} onClick={() => setShowSignaturePad((current) => !current)}>{strings.DRAW_SIGNATURE}</Button>
             </div>

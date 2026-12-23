@@ -635,6 +635,15 @@ const bookingSchema = new Schema<env.Booking>(
       type: String,
       select: false,
     },
+    // Inspection proof mode per-contract override (23 Dec 2026):
+    // absent = agency default (AgencyReturnSettings), absent there =
+    // legacy default. `none` requires noneReason (controller-enforced).
+    inspectionProof: {
+      mode: { type: String, enum: Object.values(bookcarsTypes.InspectionProofMode) },
+      noneReason: { type: String, maxlength: 1000, trim: true },
+      setBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      setAt: { type: Date },
+    },
 
     // GA-PAR-22: trash / restore (scorecard #47). Trashed is a
     // timestamp, not a status: absent/`null` = live, set = trashed.

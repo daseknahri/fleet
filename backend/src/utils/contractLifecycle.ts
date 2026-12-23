@@ -1,4 +1,5 @@
 import * as bookcarsTypes from ':bookcars-types'
+import { validateInspectionProof } from './inspectionProof'
 
 /**
  * F3 / W1 #11 — handover has a payment-confirmation gate. A `Draft`
@@ -134,7 +135,7 @@ const PHOTO_SLOTS: string[] = Object.values(bookcarsTypes.InspectionPhotoSlot)
  * missing photo apart from any other invalid field. */
 export type InspectionValidationResult =
   | { ok: true, value: { occurredAt: Date, odometer?: number, fuelLevel?: number, condition?: string, damageNote?: string, photoFiles: string[], checklist?: bookcarsTypes.InspectionChecklist, photos?: bookcarsTypes.InspectionPhoto[], videoFiles?: string[], signatureFile?: string } }
-  | { ok: false, reason: 'INVALID' | 'PHOTO_REQUIRED' }
+  | { ok: false, reason: 'INVALID' | 'PHOTO_REQUIRED' | 'VIDEO_REQUIRED' | 'NONE_REASON_REQUIRED' }
 
 export const validateInspectionFields = (input: {
   occurredAt?: Date | string
@@ -147,7 +148,7 @@ export const validateInspectionFields = (input: {
   photos?: unknown
   videoFiles?: unknown
   signatureFile?: unknown
-}, type?: bookcarsTypes.InspectionType): InspectionValidationResult => {
+}, type?: bookcarsTypes.InspectionType, proof?: bookcarsTypes.InspectionProofState): InspectionValidationResult => {
   // GA-PAR-06: structured checklist (booleans only, known keys only) and
   // guided photo slots (slot enum + the existing filename safety rules).
   // Both are optional: legacy payloads without them remain valid.
@@ -207,15 +208,29 @@ return { ok: false, reason: 'INVALID' }
   }
   // Next pass - the return leg is the arrival record: the odometer is
   // required there too (it keeps the maintenance chain true and is the
-  // basis of the extra-km settlement), and BOTH legs are proof: at least
-  // one photo each (a slotted photo counts - the controller merges slots
-  // into photoFiles, so the count here is the union of both lists).
+  // basis of the extra-km settlement).
   if (type === bookcarsTypes.InspectionType.Return && odometer === undefined) {
     return { ok: false, reason: 'INVALID' }
   }
-  if ((type === bookcarsTypes.InspectionType.Handover || type === bookcarsTypes.InspectionType.Return)
-    && photoFiles.length === 0 && (photos || []).length === 0) {
-    return { ok: false, reason: 'PHOTO_REQUIRED' }
+  // Inspection proof mode (23 Dec 2026): both legs are proof, shaped by
+  // the effective mode - photos+video, video only (no images), photos
+  // only, or none with a recorded reason. No explicit mode anywhere
+  // keeps the legacy rule (at least one photo; a slotted photo counts,
+  // the controller merges slots into photoFiles). Callers that do not
+  // pass a proof state get that same legacy rule.
+  if (type === bookcarsTypes.InspectionType.Handover || type === bookcarsTypes.InspectionType.Return) {
+    const state = proof || {
+      mode: bookcarsTypes.InspectionProofMode.PhotosAndVideo,
+      source: 'default' as const,
+      explicit: false,
+    }
+    const proofResult = validateInspectionProof(state, {
+      photoCount: photoFiles.length + (photos || []).length,
+      videoCount: videoFiles.length,
+    })
+    if (!proofResult.ok) {
+      return { ok: false, reason: proofResult.reason }
+    }
   }
   return { ok: true, value: { occurredAt, odometer, fuelLevel, condition: condition || undefined, damageNote: damageNote || undefined, photoFiles, checklist, photos, videoFiles: videoFiles.length ? videoFiles : undefined, signatureFile } }
 }

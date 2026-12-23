@@ -45,6 +45,7 @@ import AdditionalDriver from '../models/AdditionalDriver'
 import { contractTermsSha256 } from '../utils/contractTerms'
 import { flatFeesTotal } from '../utils/bookingDelivery'
 import { computeReservationMoney } from '../utils/reservationMoney'
+import { completeProofCheck, isInspectionProofMode, resolveInspectionProof, validNoneReason } from '../utils/inspectionProof'
 
 const idFrom = (value: unknown): string | undefined => {
   if (typeof value === 'string') {
@@ -76,7 +77,7 @@ const bookingScope = async (req: Request, session?: mongoose.ClientSession) => {
   const query = (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
     : Booking.findOne({ _id: bookingId })
-  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition damage closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee delivery returnCollection disputeStatus disputeReason disputeAt channel eligibilityOverride insurance depositMethod additionalDriver _additionalDriver fullInsurance collisionDamageWaiver')
+  ).select('_id reference supplier car driver status lifecycle from to expireAt price financialSnapshot depositSettlement depositDisposition damage closeWithBalance overpaidDisposition lateFeeAcknowledgement unchargedExtrasAcknowledgement amendmentHistory onlineSignature deletedAt earlyReturn pickupLocation dropOffLocation oneWayFee delivery returnCollection disputeStatus disputeReason disputeAt channel eligibilityOverride insurance depositMethod inspectionProof additionalDriver _additionalDriver fullInsurance collisionDamageWaiver')
   if (session) {
     query.session(session)
   }
@@ -515,9 +516,13 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
         body.photoFiles = [...new Set([...(Array.isArray(body.photoFiles) ? body.photoFiles as string[] : []), ...pendingMedia.filter((m) => m.kind === 'photo').map((m) => m.file)])]
         body.videoFiles = [...new Set([...(Array.isArray(body.videoFiles) ? body.videoFiles as string[] : []), ...pendingMedia.filter((m) => m.kind === 'video').map((m) => m.file)])]
       }
-      const validated = validateInspectionFields(body as bookcarsTypes.CreateContractInspectionPayload, type)
+      // Inspection proof mode (23 Dec 2026): contract override ->
+      // agency default -> legacy default, enforced on this leg.
+      const agencySettings = await AgencyReturnSettings.findOne({ supplier: booking!.supplier }).session(session).lean()
+      const proofState = resolveInspectionProof({ contract: booking!.inspectionProof, agency: agencySettings })
+      const validated = validateInspectionFields(body as bookcarsTypes.CreateContractInspectionPayload, type, proofState)
       if (!validated.ok) {
-        throw new Error(validated.reason === 'PHOTO_REQUIRED' ? 'PHOTO_REQUIRED' : 'INVALID_INSPECTION')
+        throw new Error(validated.reason === 'INVALID' ? 'INVALID_INSPECTION' : validated.reason)
       }
       const payload = validated.value
       // GA-PAR-06: a return odometer below the handover odometer is a
@@ -698,6 +703,12 @@ throw new Error('CONTRACT_OPERATION_FAILED')
 }
     if (code === 'PHOTO_REQUIRED') {
  res.status(400).send(`A photo is required for the ${type === bookcarsTypes.InspectionType.Handover ? 'handover' : 'return'} inspection`); return 
+}
+    if (code === 'VIDEO_REQUIRED') {
+ res.status(400).send(`A video is required for the ${type === bookcarsTypes.InspectionType.Handover ? 'handover' : 'return'} inspection (inspection proof mode)`); return
+}
+    if (code === 'NONE_REASON_REQUIRED') {
+ res.status(400).send('Inspection proof mode is none but no reason is recorded; set the reason on the contract or agency settings first'); return
 }
     if (code === 'INVALID_INSPECTION') {
  res.status(400).send('Invalid inspection'); return 
@@ -2199,6 +2210,23 @@ export const complete = async (req: Request, res: Response) => {
       && returnInsp?.checklist?.washed === undefined) {
  res.status(409).send('The return inspection is missing the wash answer required to price the wash fee'); return 
 }
+    // Inspection proof mode (23 Dec 2026): completion respects the
+    // effective mode on BOTH legs - photos+video, video only, photos
+    // only, or none with its reason on record. The legacy default
+    // (nothing ever set) keeps the photo-per-leg rule the inspections
+    // were recorded under.
+    const proofState = resolveInspectionProof({ contract: booking!.inspectionProof, agency: returnSettings })
+    const allInspections = await ContractInspection.find({ booking: booking!._id, supplier: booking!.supplier }).lean()
+    const proofCheck = completeProofCheck(proofState, allInspections)
+    if (!proofCheck.ok) {
+      const leg = proofCheck.leg === bookcarsTypes.InspectionType.Handover ? 'handover' : 'return'
+      const what = proofCheck.reason === 'VIDEO_REQUIRED'
+        ? `a video for the ${leg} inspection`
+        : proofCheck.reason === 'NONE_REASON_REQUIRED'
+          ? 'a recorded reason for inspection proof mode none'
+          : `a photo for the ${leg} inspection`
+      res.status(409).send(`Inspection proof incomplete: ${what} is required before completion (proof mode ${proofState.mode})`); return
+    }
     // GA-PAR-06 deposit settlement (coordinator decision 5 / N4): an
     // optional, explicit operator-confirmed record on the Booking only.
     // It creates NO RentalPayment, adds no ledger purpose, and does not
@@ -2716,3 +2744,65 @@ export const complete = async (req: Request, res: Response) => {
 export const handover = (req: Request, res: Response) => createInspection(req, res, bookcarsTypes.InspectionType.Handover)
 export const returnInspection = (req: Request, res: Response) => createInspection(req, res, bookcarsTypes.InspectionType.Return)
 
+
+/**
+ * Inspection proof mode per contract (23 Dec 2026). GET returns the
+ * effective state (contract override -> agency default -> legacy
+ * default). PUT sets or clears (mode: null) the contract override;
+ * `none` requires a reason. Completed/trashed contracts are frozen.
+ */
+export const getInspectionProof = async (req: Request, res: Response) => {
+  try {
+    const booking = await bookingScope(req)
+    if (!booking) {
+      res.sendStatus(404); return
+    }
+    const agency = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).lean()
+    res.json(resolveInspectionProof({ contract: booking.inspectionProof, agency }))
+  } catch (err) {
+    logger.error('[contractOperations.getInspectionProof]', err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+export const updateInspectionProof = async (req: Request, res: Response) => {
+  try {
+    const booking = await bookingScope(req)
+    if (!isLiveBooking(booking) || booking.deletedAt
+      || (booking.lifecycle || bookcarsTypes.ContractLifecycle.Draft) === bookcarsTypes.ContractLifecycle.Completed) {
+      res.sendStatus(404); return
+    }
+    const mode = (req.body as Record<string, unknown> | undefined)?.mode
+    if (mode === null || mode === '') {
+      await Booking.updateOne({ _id: booking._id, supplier: booking.supplier }, { $unset: { inspectionProof: '' } })
+    } else if (isInspectionProofMode(mode)) {
+      const noneReason = mode === bookcarsTypes.InspectionProofMode.None
+        ? validNoneReason((req.body as Record<string, unknown>).noneReason)
+        : undefined
+      if (mode === bookcarsTypes.InspectionProofMode.None && !noneReason) {
+        res.status(400).send('A reason is required when inspection proof mode is none'); return
+      }
+      await Booking.updateOne(
+        { _id: booking._id, supplier: booking.supplier },
+        {
+          $set: {
+            inspectionProof: {
+              mode,
+              ...(noneReason ? { noneReason } : {}),
+              setBy: req.user?._id,
+              setAt: new Date(),
+            },
+          },
+        },
+      )
+    } else {
+      res.status(400).send('Invalid inspection proof mode'); return
+    }
+    const fresh = await Booking.findOne({ _id: booking._id, supplier: booking.supplier }).select('inspectionProof supplier').lean()
+    const agency = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).lean()
+    res.json(resolveInspectionProof({ contract: fresh?.inspectionProof, agency }))
+  } catch (err) {
+    logger.error('[contractOperations.updateInspectionProof]', err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}

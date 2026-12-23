@@ -24,5 +24,7 @@ router.post(routes.snapshot, authJwt.verifyToken, agencyAuth.requireAgencyPermis
 router.get(routes.listSnapshots, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), controller.listSnapshots)
 router.get(routes.snapshotFile, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), controller.getSnapshotFile)
 router.get(routes.printContract, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), controller.printContract)
+router.get(routes.inspectionProof, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), controller.getInspectionProof)
+router.put(routes.inspectionProof, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), controller.updateInspectionProof)
 export default router
 

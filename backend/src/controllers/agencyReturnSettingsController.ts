@@ -6,6 +6,7 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
+import { isInspectionProofMode, validNoneReason } from '../utils/inspectionProof'
 
 /**
  * GA-PAR-06: per-agency return & settlement rates.
@@ -64,6 +65,42 @@ export const updateAgencyReturnSettings = async (req: Request, res: Response) =>
         return
       }
       update[field] = num
+    }
+    // Inspection proof mode agency default (23 Dec 2026): enum or
+    // null to clear back to the legacy default; `none` is refused
+    // without a real reason on the merged document.
+    if (Object.prototype.hasOwnProperty.call(body, 'inspectionProofMode') && body.inspectionProofMode !== undefined) {
+      if (body.inspectionProofMode === null || body.inspectionProofMode === '') {
+        unset.inspectionProofMode = ''
+      } else if (isInspectionProofMode(body.inspectionProofMode)) {
+        update.inspectionProofMode = body.inspectionProofMode
+      } else {
+        res.status(400).send('Invalid inspectionProofMode')
+        return
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'inspectionProofNoneReason') && body.inspectionProofNoneReason !== undefined) {
+      if (body.inspectionProofNoneReason === null || body.inspectionProofNoneReason === '') {
+        unset.inspectionProofNoneReason = ''
+      } else {
+        const reason = validNoneReason(body.inspectionProofNoneReason)
+        if (!reason) {
+          res.status(400).send('Invalid inspectionProofNoneReason')
+          return
+        }
+        update.inspectionProofNoneReason = reason
+      }
+    }
+    const existing = await AgencyReturnSettings.findOne({ supplier }).lean()
+    const mergedMode = 'inspectionProofMode' in unset
+      ? undefined
+      : (update.inspectionProofMode as string | undefined) || existing?.inspectionProofMode
+    const mergedReason = 'inspectionProofNoneReason' in unset
+      ? undefined
+      : (update.inspectionProofNoneReason as string | undefined) || existing?.inspectionProofNoneReason
+    if (mergedMode === bookcarsTypes.InspectionProofMode.None && !validNoneReason(mergedReason)) {
+      res.status(400).send('A reason is required when inspection proof mode is none')
+      return
     }
     const doc = await AgencyReturnSettings.findOneAndUpdate(
       { supplier },

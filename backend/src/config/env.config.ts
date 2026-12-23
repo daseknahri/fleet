@@ -1322,6 +1322,8 @@ export interface AgencyReturnSettings extends Document {
   deliveryFee?: number
   collectionFee?: number
   noShowFeeAmount?: number
+  inspectionProofMode?: bookcarsTypes.InspectionProofMode
+  inspectionProofNoneReason?: string
 }
 
 /**
@@ -1345,6 +1347,12 @@ export interface Booking extends Document {
   status: bookcarsTypes.BookingStatus
   channel?: bookcarsTypes.BookingChannel
   depositMethod?: bookcarsTypes.DepositMethod
+  inspectionProof?: {
+    mode?: bookcarsTypes.InspectionProofMode
+    noneReason?: string
+    setBy?: Types.ObjectId
+    setAt?: Date
+  }
   breakdown?: {
     closedAt?: Date
     closedBy?: Types.ObjectId

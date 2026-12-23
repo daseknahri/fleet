@@ -20,6 +20,10 @@ const strings = new LocalizedStrings({
     FAILED: 'Envoi échoué. Vérifiez la connexion et réessayez.',
     TOO_BIG: 'Fichier trop grand (max 50 Mo vidéo). Filmez plus court.',
     LOADING: 'Chargement…',
+    INTRO_VIDEO_ONLY: 'Filmez une vidéo tour du véhicule. Aucune photo demandée. Elle est envoyée automatiquement au contrat.',
+    INTRO_PHOTOS_ONLY: 'Suivez les étapes : une photo par angle. Aucune vidéo demandée. Tout est envoyé automatiquement au contrat.',
+    PROOF_NONE_TITLE: 'Aucune preuve demandée',
+    PROOF_NONE_TEXT: 'L’agence ne demande ni photo ni vidéo pour ce contrat. Vous pouvez fermer cette page.',
   },
   ar: {
     TITLE_HANDOVER: 'صور خروج السيارة',
@@ -39,6 +43,10 @@ const strings = new LocalizedStrings({
     FAILED: 'فشل الإرسال. تحقق من الاتصال وحاول مجدداً.',
     TOO_BIG: 'الملف كبير جداً (الحد 50 ميغا). صوّر أقصر.',
     LOADING: 'جارٍ التحميل…',
+    INTRO_VIDEO_ONLY: 'صوّر فيديو حول السيارة. لا صور مطلوبة. يُرسل تلقائياً إلى العقد.',
+    INTRO_PHOTOS_ONLY: 'اتبع الخطوات: صورة لكل جهة. لا فيديو مطلوب. كل شيء يُرسل تلقائياً إلى العقد.',
+    PROOF_NONE_TITLE: 'لا دليل مطلوب',
+    PROOF_NONE_TEXT: 'الوكالة لا تطلب صورة ولا فيديو لهذا العقد. يمكنك إغلاق هذه الصفحة.',
   },
   en: {
     TITLE_HANDOVER: 'Vehicle handover photos',
@@ -58,6 +66,10 @@ const strings = new LocalizedStrings({
     FAILED: 'Upload failed. Check connection and retry.',
     TOO_BIG: 'File too large (max 50 MB video). Film shorter.',
     LOADING: 'Loading…',
+    INTRO_VIDEO_ONLY: 'Film one walk-around video. No photos needed. It is sent to the contract automatically.',
+    INTRO_PHOTOS_ONLY: 'Follow the steps: one photo per angle. No video needed. Everything is sent to the contract automatically.',
+    PROOF_NONE_TITLE: 'No proof needed',
+    PROOF_NONE_TEXT: 'The agency asks for no photo or video on this contract. You can close this page.',
   },
   es: {
     TITLE_HANDOVER: 'Fotos de entrega del vehículo',
@@ -77,6 +89,10 @@ const strings = new LocalizedStrings({
     FAILED: 'Envío fallido. Compruebe la conexión y reintente.',
     TOO_BIG: 'Archivo demasiado grande (máx 50 MB). Filme más corto.',
     LOADING: 'Cargando…',
+    INTRO_VIDEO_ONLY: 'Filme un vídeo alrededor del coche. Sin fotos. Se envía automáticamente al contrato.',
+    INTRO_PHOTOS_ONLY: 'Siga los pasos: una foto por ángulo. Sin vídeo. Todo se envía automáticamente al contrato.',
+    PROOF_NONE_TITLE: 'Sin prueba necesaria',
+    PROOF_NONE_TEXT: 'La agencia no pide foto ni vídeo en este contrato. Puede cerrar esta página.',
   },
 })
 

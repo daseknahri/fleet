@@ -101,9 +101,18 @@ const InspectUpload = () => {
     )
   }
 
+  // Inspection proof mode (23 Dec 2026): guided steps adapt -
+  // video only asks no photos, photos only asks no video, none asks
+  // nothing. Absent mode (older link) keeps photos + video.
+  const proofMode = summary.proofMode || bookcarsTypes.InspectionProofMode.PhotosAndVideo
+  const showPhotos = proofMode !== bookcarsTypes.InspectionProofMode.VideoOnly
+    && proofMode !== bookcarsTypes.InspectionProofMode.None
+  const showVideo = proofMode !== bookcarsTypes.InspectionProofMode.PhotosOnly
+    && proofMode !== bookcarsTypes.InspectionProofMode.None
   const required = SLOTS.filter(({ slot }) => slot !== bookcarsTypes.InspectionPhotoSlot.Extra)
   const doneCount = required.filter(({ slot }) => slotsDone.includes(slot)).length
-  const allDone = doneCount === required.length && videoCount > 0
+  const allDone = (!showPhotos || doneCount === required.length) && (!showVideo || videoCount > 0)
+    && (showPhotos || showVideo)
 
   return (
     <div dir={dir} className="inspect-upload">
@@ -112,9 +121,20 @@ const InspectUpload = () => {
           {summary.type === bookcarsTypes.InspectionType.Return ? strings.TITLE_RETURN : strings.TITLE_HANDOVER}
         </Typography>
         <Typography variant="subtitle1">{summary.carName}{summary.reference ? ` · ${strings.REFERENCE} ${summary.reference}` : ''}</Typography>
-        <Typography>{strings.INTRO}</Typography>
-        <Typography variant="subtitle2">{doneCount}/{required.length} {strings.PROGRESS}</Typography>
-        <LinearProgress variant="determinate" value={(doneCount / required.length) * 100} />
+        <Typography>{proofMode === bookcarsTypes.InspectionProofMode.VideoOnly
+          ? strings.INTRO_VIDEO_ONLY
+          : proofMode === bookcarsTypes.InspectionProofMode.PhotosOnly
+            ? strings.INTRO_PHOTOS_ONLY
+            : strings.INTRO}</Typography>
+        {showPhotos && (
+          <>
+            <Typography variant="subtitle2">{doneCount}/{required.length} {strings.PROGRESS}</Typography>
+            <LinearProgress variant="determinate" value={(doneCount / required.length) * 100} />
+          </>
+        )}
+        {proofMode === bookcarsTypes.InspectionProofMode.None && (
+          <Alert severity="info">{`${strings.PROOF_NONE_TITLE} — ${strings.PROOF_NONE_TEXT}`}</Alert>
+        )}
         {error && <Alert severity="error">{error}</Alert>}
         {allDone && <Alert severity="success">{strings.ALL_DONE}</Alert>}
 
@@ -130,7 +150,7 @@ const InspectUpload = () => {
             e.target.value = ''
           }}
         />
-        {SLOTS.map(({ slot, label }, index) => {
+        {showPhotos && SLOTS.map(({ slot, label }, index) => {
           const done = slotsDone.includes(slot)
           return (
             <div key={slot} className="inspect-step">
@@ -146,8 +166,9 @@ const InspectUpload = () => {
           )
         })}
 
+        {showVideo && (
         <div className="inspect-step">
-          <Typography>{SLOTS.length + 1}. {strings.VIDEO}{videoCount > 0 ? ` — ${strings.VIDEO_DONE}` : ''}</Typography>
+          <Typography>{showPhotos ? SLOTS.length + 1 : 1}. {strings.VIDEO}{videoCount > 0 ? ` — ${strings.VIDEO_DONE}` : ''}</Typography>
           <Typography variant="body2">{strings.VIDEO_TIP}</Typography>
           <input
             ref={videoInput}
@@ -166,6 +187,7 @@ const InspectUpload = () => {
           </Button>
           {busy === 'video' && <LinearProgress variant="determinate" value={progress} />}
         </div>
+        )}
       </Paper>
     </div>
   )

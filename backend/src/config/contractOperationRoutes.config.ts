@@ -18,5 +18,6 @@ const routes = {
   listSnapshots: '/api/contract-operations/:bookingId/snapshots',
   snapshotFile: '/api/contract-operations/:bookingId/snapshots/:filename',
   printContract: '/api/contract-operations/:bookingId/print-contract',
+  inspectionProof: '/api/contract-operations/:bookingId/inspection-proof',
 }
 export default routes

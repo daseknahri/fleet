@@ -21,6 +21,7 @@ const strings = new LocalizedStrings({
     DEFAULT_DEPOSIT: 'Caution par défaut',
     RETURN_SETTINGS_SAVED: 'Tarifs de retour enregistrés.',
     RETURN_RATES_NOT_SET: 'Les tarifs de retour ne sont pas encore définis — l’aperçu de règlement ne peut pas chiffrer les kilomètres supplémentaires, le carburant ou le lavage. Définissez-les ci-dessous.',
+    PROOF_MODE_AGENCY: 'Preuve d’inspection par défaut (agence)', PROOF_AGENCY_DEFAULT_OPTION: 'Par défaut (photo obligatoire, vidéo facultative)', PROOF_PHOTOS_VIDEO: 'Photos + vidéo', PROOF_VIDEO_ONLY: 'Vidéo seulement (sans images)', PROOF_PHOTOS_ONLY: 'Photos seulement', PROOF_NONE: 'Aucune (motif obligatoire)', PROOF_NONE_REASON: 'Motif sans preuve', PROOF_NONE_REASON_REQUIRED: 'Un motif est obligatoire quand la preuve d’inspection est aucune.',
   },
   en: {
     SETTINGS: 'Rental Settings',
@@ -41,6 +42,7 @@ const strings = new LocalizedStrings({
     DEFAULT_DEPOSIT: 'Default deposit',
     RETURN_SETTINGS_SAVED: 'Return rates saved.',
     RETURN_RATES_NOT_SET: 'Return rates are not set yet — the settlement preview cannot price extra kilometres, fuel or washing. Set them below.',
+    PROOF_MODE_AGENCY: 'Inspection proof default (agency)', PROOF_AGENCY_DEFAULT_OPTION: 'Default (photo required, video optional)', PROOF_PHOTOS_VIDEO: 'Photos + video', PROOF_VIDEO_ONLY: 'Video only (no images)', PROOF_PHOTOS_ONLY: 'Photos only', PROOF_NONE: 'None (reason required)', PROOF_NONE_REASON: 'Reason for no proof', PROOF_NONE_REASON_REQUIRED: 'A reason is required when inspection proof is none.',
   },
   ar: {
     SETTINGS: 'إعدادات التأجير',
@@ -61,6 +63,7 @@ const strings = new LocalizedStrings({
     DEFAULT_DEPOSIT: 'الضمان الافتراضي',
     RETURN_SETTINGS_SAVED: 'تم حفظ أسعار الإرجاع.',
     RETURN_RATES_NOT_SET: 'لم يتم تعيين أسعار الإرجاع بعد — لا يمكن لمعاينة التسوية تسعير الكيلومترات الإضافية أو الوقود أو الغسيل. عيّنها أدناه.',
+    PROOF_MODE_AGENCY: 'دليل المعاينة الافتراضي (الوكالة)', PROOF_AGENCY_DEFAULT_OPTION: 'افتراضي (صورة مطلوبة، فيديو اختياري)', PROOF_PHOTOS_VIDEO: 'صور + فيديو', PROOF_VIDEO_ONLY: 'فيديو فقط (بدون صور)', PROOF_PHOTOS_ONLY: 'صور فقط', PROOF_NONE: 'لا شيء (السبب مطلوب)', PROOF_NONE_REASON: 'سبب عدم أخذ الدليل', PROOF_NONE_REASON_REQUIRED: 'السبب مطلوب عندما يكون دليل المعاينة لا شيء.',
   },
   es: {
     SETTINGS: 'Configuración del alquiler',
@@ -81,6 +84,7 @@ const strings = new LocalizedStrings({
     DEFAULT_DEPOSIT: 'Depósito predeterminado',
     RETURN_SETTINGS_SAVED: 'Tarifas de devolución guardadas.',
     RETURN_RATES_NOT_SET: 'Las tarifas de devolución aún no están definidas — la vista previa de liquidación no puede tarifar los kilómetros extra, el combustible ni el lavado. Defínalas abajo.',
+    PROOF_MODE_AGENCY: 'Prueba de inspección predeterminada (agencia)', PROOF_AGENCY_DEFAULT_OPTION: 'Predeterminado (foto obligatoria, vídeo opcional)', PROOF_PHOTOS_VIDEO: 'Fotos + vídeo', PROOF_VIDEO_ONLY: 'Solo vídeo (sin imágenes)', PROOF_PHOTOS_ONLY: 'Solo fotos', PROOF_NONE: 'Ninguna (motivo obligatorio)', PROOF_NONE_REASON: 'Motivo sin prueba', PROOF_NONE_REASON_REQUIRED: 'Se requiere un motivo cuando la prueba de inspección es ninguna.',
   },
 })
 
