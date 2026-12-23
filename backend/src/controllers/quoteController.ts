@@ -255,11 +255,27 @@ export const getOne = async (req: Request, res: Response) => {
 export const create = async (req: Request, res: Response) => {
   try {
     const user = req.user
-    const supplierId = user?.type === bookcarsTypes.UserType.Admin ? req.body?.supplier : agencySupplierId(req)
+    const body = (req.body || {}) as Record<string, unknown>
+    let supplierId = user?.type === bookcarsTypes.UserType.Admin ? req.body?.supplier : agencySupplierId(req)
+    // Form-error sweep 23 Dec: admin quote-create sends no supplier.
+    // A linked booking/car names its agency — derive it. A free
+    // quote (no booking/car) still needs an explicit agency selector.
+    if (user?.type === bookcarsTypes.UserType.Admin && !mongoose.isValidObjectId(supplierId)) {
+      if (mongoose.isValidObjectId(body.booking)) {
+        const owner = await Booking.findById(body.booking as string).select('supplier').lean()
+        supplierId = owner?.supplier?.toString()
+      }
+      if (!mongoose.isValidObjectId(supplierId) && mongoose.isValidObjectId(body.car)) {
+        const owner = await Car.findById(body.car as string).select('supplier').lean()
+        supplierId = (owner as { supplier?: unknown } | null)?.supplier?.toString()
+      }
+      if (mongoose.isValidObjectId(supplierId)) {
+        await logAdminResourceAccess(req, supplierId, 'quote:create')
+      }
+    }
     if (!user || !mongoose.isValidObjectId(supplierId)) {
       res.status(400).send('Invalid quote'); return
     }
-    const body = (req.body || {}) as Record<string, unknown>
     if (invalidQuoteText(body)) {
       res.status(400).send('Invalid quote')
       return

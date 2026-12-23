@@ -784,7 +784,7 @@ const QuickCreate = () => {
       // Eligibility 409 reveals the Owner/Manager override offer;
       // other refusals surface the server text via helper.error.
       const httpStatus = (err as { response?: { status?: number } })?.response?.status
-      if (httpStatus === 409 && helper.getErrorMessage(err, '').includes('ELIGIBILITY_WARNING')
+      if (httpStatus === 409 && helper.getErrorCode(err) === 'ELIGIBILITY_WARNING'
         && canEligibilityOverride && !bookingEligibilityConflict) {
         setBookingEligibilityConflict(true)
       }
@@ -800,7 +800,6 @@ const QuickCreate = () => {
   const [expenseDate, setExpenseDate] = useState(new Date().toISOString().slice(0, 10))
   const [expenseType, setExpenseType] = useState<bookcarsTypes.MaintenanceExpenseType>(bookcarsTypes.MaintenanceExpenseType.Maintenance)
   const [expenseAmount, setExpenseAmount] = useState('')
-  const [expensePaidAmount, setExpensePaidAmount] = useState('')
   const [expenseMileage, setExpenseMileage] = useState('')
   const [expenseVendor, setExpenseVendor] = useState('')
   const [expenseNote, setExpenseNote] = useState('')
@@ -813,7 +812,6 @@ const QuickCreate = () => {
     setExpenseDate(new Date().toISOString().slice(0, 10))
     setExpenseType(bookcarsTypes.MaintenanceExpenseType.Maintenance)
     setExpenseAmount('')
-    setExpensePaidAmount('')
     setExpenseMileage('')
     setExpenseVendor('')
     setExpenseNote('')
@@ -854,9 +852,10 @@ const QuickCreate = () => {
     // The Maintenance dialog's own checks, verbatim.
     const amount = Number(expenseAmount)
     const mileage = expenseMileage.trim() ? Number(expenseMileage) : undefined
-    const paidAmount = expensePaidAmount.trim() ? Number(expensePaidAmount) : null
+    // No paidAmount field: the server rejects a declared paid amount
+    // on create (payments go through the payment endpoint) — offering
+    // the field was a guaranteed 400 (form-error sweep 23 Dec).
     if (!expenseDate || !Number.isFinite(amount) || amount <= 0
-      || (paidAmount !== null && (!Number.isFinite(paidAmount) || paidAmount < 0 || paidAmount > amount))
       || (mileage !== undefined && (!Number.isFinite(mileage) || mileage < 0))) {
       setExpenseFormError(true)
       return
@@ -874,7 +873,6 @@ const QuickCreate = () => {
         date: new Date(`${expenseDate}T12:00:00`),
         type: expenseType,
         amount,
-        paidAmount,
         mileage,
         vendor: expenseVendor.trim(),
         note: expenseNote.trim(),
@@ -1424,7 +1422,6 @@ const QuickCreate = () => {
           </TextField>
           <TextField fullWidth required type="date" label={maintenanceStrings.DATE} value={expenseDate} onChange={(e) => setExpenseDate(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField fullWidth required type="number" label={maintenanceStrings.AMOUNT} value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} inputProps={{ min: 0.01, step: 0.01 }} />
-          <TextField fullWidth type="number" label={maintenanceStrings.PAID_AMOUNT} value={expensePaidAmount} onChange={(e) => setExpensePaidAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} />
           <TextField fullWidth type="number" label={maintenanceStrings.MILEAGE} value={expenseMileage} onChange={(e) => setExpenseMileage(e.target.value)} inputProps={{ min: 0, step: 1 }} />
           <TextField fullWidth label={maintenanceStrings.VENDOR} value={expenseVendor} onChange={(e) => setExpenseVendor(e.target.value)} inputProps={{ maxLength: 160 }} />
           <input aria-label={maintenanceStrings.RECEIPT} type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => setExpenseReceiptFile(event.target.files?.[0] || null)} />

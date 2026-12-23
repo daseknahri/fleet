@@ -5151,13 +5151,18 @@ export const getBookings = async (req: Request, res: Response) => {
     }
     // end of security check
 
+    // Empty-lists fix (23 Dec 2026): a platform admin sending no
+    // supplier selector (empty scope list) reads every agency's
+    // contracts, never an empty $in. Staff/owner were forced to
+    // their own agency above.
+    const adminAggregate = sessionUser.type === bookcarsTypes.UserType.Admin && suppliers.length === 0
     const $match: mongoose.QueryFilter<any> = {
       // GA-PAR-22: live rows only — trashed bookings never leak into
       // the live list (the trash view has its own endpoint).
       // GAP-C1/M1 — `expireAt` no longer means "temporary": a pay-later
       // (Pending) hold carries it and must stay in the live list. Only
       // a Void placeholder is excluded (see notTemporaryBookingFilter).
-      $and: [{ 'supplier._id': { $in: suppliers } }, { status: { $in: statuses } }, notTemporaryBookingFilter(), { deletedAt: null }],
+      $and: [...(adminAggregate ? [] : [{ 'supplier._id': { $in: suppliers } }]), { status: { $in: statuses } }, notTemporaryBookingFilter(), { deletedAt: null }],
     }
 
     if (sessionUser.type === bookcarsTypes.UserType.User) {

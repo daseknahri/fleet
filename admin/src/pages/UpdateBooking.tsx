@@ -448,7 +448,7 @@ const UpdateBooking = () => {
         AMENDMENT_PAST_FROM: strings.AMEND_ERR_PAST_FROM,
         ELIGIBILITY_WARNING: strings.AMEND_ERR_ELIGIBILITY,
       }
-      const code = rawMessage.split(':')[0].trim()
+      const code = helper.getErrorCode(err) || rawMessage.split(':')[0].trim()
       setAmendConflict(plainByCode[code] || rawMessage)
       if (data?.conflict && data.maxFreeTo) {
         setAmendNext({ from: data.maxFreeTo, to: data.conflict.from || data.maxFreeTo, status: booking.status, reference: data.conflict.reference })

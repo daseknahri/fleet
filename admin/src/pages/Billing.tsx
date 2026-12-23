@@ -78,8 +78,8 @@ const Billing = () => {
       await action()
       helper.info(strings.ACTION_DONE)
       await load()
-    } catch {
-      helper.error(strings.ACTION_ERROR)
+    } catch (err) {
+      helper.error(err, strings.ACTION_ERROR)
     } finally {
       setBusy(false)
     }
@@ -199,7 +199,7 @@ const Billing = () => {
                     e.preventDefault()
                     const value = Number(amount)
                     if (!Number.isFinite(value) || value <= 0) {
-                      helper.error(strings.ACTION_ERROR)
+                      helper.error(undefined, strings.ACTION_ERROR)
                       return
                     }
                     void run(async () => {

@@ -51,7 +51,7 @@ routes.route(routeNames.deleteCarDocument).delete(authJwt.verifyToken, pinAgency
 // 400 in the targeted gate).
 routes.route(routeNames.getCarReservedPeriods).get(authJwt.verifyTokenOptional, carController.getCarReservedPeriods)
 routes.route(routeNames.getCar).get(authJwt.verifyTokenOptional, carController.getCar)
-routes.route(routeNames.getCars).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet), carController.getCars)
+routes.route(routeNames.getCars).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet, { allowPlatformAdminAll: true }), carController.getCars)
 routes.route(routeNames.getBookingCars).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadFleet), carController.getBookingCars)
 routes.route(routeNames.getFrontendCars).post(carController.getFrontendCars)
 // UX-02 / UX-04 — public, no auth (aggregate counts only, like the

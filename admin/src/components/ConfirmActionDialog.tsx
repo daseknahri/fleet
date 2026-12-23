@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material'
 import { strings } from '@/lang/action-feedback'
 
@@ -26,12 +26,16 @@ interface Props {
 const ConfirmActionDialog = ({ request, onClose, onSuccess, successMessage }: Props) => {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
+  // Synchronous lock: state-only busy lets a same-tick double tap
+  // confirm twice (form-error sweep 23 Dec, central amplifier).
+  const busyRef = useRef(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
     setReason('')
     setError('')
     setBusy(false)
+    busyRef.current = false
   }, [request])
 
   if (!request) {
@@ -41,9 +45,10 @@ const ConfirmActionDialog = ({ request, onClose, onSuccess, successMessage }: Pr
   const reasonInvalid = !!request.requireReason && reason.trim().length < 3
 
   const confirm = async () => {
-    if (busy || reasonInvalid) {
+    if (busyRef.current || reasonInvalid) {
       return
     }
+    busyRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -59,6 +64,7 @@ const ConfirmActionDialog = ({ request, onClose, onSuccess, successMessage }: Pr
         ? strings.TIMEOUT_CHECK
         : typeof data === 'string' && data.trim() ? data.trim() : (data && typeof data === 'object' && typeof (data as { message?: unknown }).message === 'string' ? (data as { message: string }).message : strings.LOAD_FAILED_RETRY))
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }

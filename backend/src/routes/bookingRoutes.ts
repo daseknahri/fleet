@@ -47,12 +47,14 @@ routes.route(routeNames.submitRating).post(checkoutRateLimiter, bookingControlle
 routes.route(routeNames.getRating).get(checkoutRateLimiter, bookingController.getRating)
 // P0 return alerts MUST precede getBookings: /api/bookings/:page/:size/:language
 // would otherwise swallow /api/bookings/:id/return-alert/ack.
-routes.route(routeNames.returnAlerts).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.listReturnAlerts)
+// Form-error sweep 23 Dec: popup sends no selector; platform admin
+// aggregates all agencies, agency staff stay own-agency (controller).
+routes.route(routeNames.returnAlerts).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings, { allowPlatformAdminAll: true }), returnAlertController.listReturnAlerts)
 routes.route(routeNames.ackReturnAlert).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.ackReturnAlert)
 routes.route(routeNames.snoozeReturnAlert).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.snoozeReturnAlert)
 routes.route(routeNames.contactLogReturnAlert).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.contactLogReturnAlert)
 routes.route(routeNames.contactLogBooking).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.contactLogBooking)
-routes.route(routeNames.getBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), bookingController.getBookings)
+routes.route(routeNames.getBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings, { allowPlatformAdminAll: true }), bookingController.getBookings)
 routes.route(routeNames.getCalendarBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), calendarController.getCalendarBookings)
 routes.route(routeNames.hasBookings).get(authJwt.verifyToken, bookingController.hasBookings)
 routes.route(routeNames.cancelBooking).post(authJwt.verifyTokenOptional, checkoutRateLimiter, bookingController.cancelBooking)

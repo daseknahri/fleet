@@ -12,6 +12,7 @@ import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissi
 import type { AgencyPermissionName } from '@/context/AgencyPermissionContext'
 import * as ImportService from '@/services/ImportService'
 import { strings } from '@/lang/imports'
+import * as helper from '@/utils/helper'
 
 import '@/assets/css/imports.css'
 
@@ -65,8 +66,8 @@ const Imports = () => {
       const result = await ImportService.importFile(entity.key, file, dryRun, supplierScope)
       setReport(result)
       setNotice(dryRun ? strings.DRY_DONE : strings.IMPORT_DONE)
-    } catch {
-      setActionError(strings.ACTION_ERROR)
+    } catch (err) {
+      setActionError(helper.getErrorMessage(err, strings.ACTION_ERROR))
     } finally {
       setBusy(false)
     }
@@ -102,7 +103,7 @@ const Imports = () => {
                 variant="outlined"
                 startIcon={<DownloadRoundedIcon />}
                 onClick={() => {
-                  ImportService.downloadTemplate(entity.key, supplierScope).catch(() => setActionError(strings.ACTION_ERROR))
+                  ImportService.downloadTemplate(entity.key, supplierScope).catch((err) => setActionError(helper.getErrorMessage(err, strings.ACTION_ERROR)))
                 }}
               >
                 {strings.TEMPLATE}

@@ -2663,10 +2663,11 @@ export const getCars = async (req: Request, res: Response) => {
     const keyword = escapeStringRegexp(String(req.query.s || ''))
     const options = 'i'
 
+    const adminAggregate = req.user?.type === bookcarsTypes.UserType.Admin && suppliers.length === 0
     const $match: mongoose.QueryFilter<bookcarsTypes.Car> = {
       $and: [
         { $or: [{ name: { $regex: keyword, $options: options } }, { licensePlate: { $regex: keyword, $options: options } }] },
-        { supplier: { $in: suppliers } },
+        ...(adminAggregate ? [] : [{ supplier: { $in: suppliers } }]),
         // GA-PAR-22: live cars only — trashed cars never leak into the
         // live list (the trash view has its own endpoint).
         { deletedAt: null },

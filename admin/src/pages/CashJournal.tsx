@@ -247,6 +247,9 @@ const CashJournal = () => {
   // viewed would be a surprise, so the button is disabled unless the
   // viewed session is open and of the matching account).
   const linkingRef = useRef(false)
+  const savingRef = useRef(false)
+  const movementDateRef = useRef<Date>(new Date())
+  const transferDateRef = useRef<string>(new Date().toISOString())
   const handleLinkUnlinked = async (paymentId: string, kind: 'cash' | 'bank') => {
     // Synchronous ref lock: linkingId state alone lets a same-tick
     // double tap fire two POSTs (second one 409s).
@@ -299,15 +302,19 @@ const CashJournal = () => {
     setTransferReference('')
     setTransferNote('')
     setTransferIdempotencyKey(`cash-transfer-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    transferDateRef.current = new Date().toISOString()
     setTransferDialog(true)
   }
 
   const saveTransfer = async () => {
-    if (saving) return
+    if (savingRef.current) {
+      return
+    }
     if (!transferFrom || !transferTo || !(Number(transferAmount) > 0)) {
       setDialogError(strings.TRANSFER_ERROR)
       return
     }
+    savingRef.current = true
     setSaving(true)
     setDialogError('')
     try {
@@ -318,7 +325,7 @@ const CashJournal = () => {
         fromSession: transferFrom,
         toSession: transferTo,
         amount: Number(transferAmount),
-        date: new Date().toISOString(),
+        date: transferDateRef.current,
         idempotencyKey: transferIdempotencyKey,
         reference: transferReference || undefined,
         note: transferNote || undefined,
@@ -328,13 +335,17 @@ const CashJournal = () => {
       await onLoad(UserService.getCurrentUser() || undefined)
     } catch (error) {
       setDialogError(helper.getErrorMessage(error, strings.SESSION_ERROR))
+      await onLoad(UserService.getCurrentUser() || undefined).catch(() => undefined)
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
 
   const saveMovement = async () => {
-    if (saving) return
+    if (savingRef.current) {
+      return
+    }
     if (!session?._id || !canMutate) {
       setDialogError(strings.AGENCY_REQUIRED)
       return
@@ -343,11 +354,12 @@ const CashJournal = () => {
       setDialogError(strings.AMOUNT_INVALID)
       return
     }
+    savingRef.current = true
     setSaving(true)
     setDialogError('')
     try {
       await CashService.createMovement(session._id, {
-        date: new Date(),
+        date: movementDateRef.current,
         direction: movementDirection,
         amount: Number(movementAmount),
         source: bookcarsTypes.CashMovementSource.Manual,
@@ -364,13 +376,18 @@ const CashJournal = () => {
       await onLoad(UserService.getCurrentUser() || undefined)
     } catch (error) {
       setDialogError(helper.getErrorMessage(error, strings.SESSION_ERROR))
+      await onLoad(UserService.getCurrentUser() || undefined).catch(() => undefined)
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
 
   const saveSession = async () => {
-    if (saving) return
+    if (savingRef.current) {
+      return
+    }
+    savingRef.current = true
     setSaving(true)
     setDialogError('')
     try {
@@ -426,7 +443,9 @@ const CashJournal = () => {
       await onLoad(UserService.getCurrentUser() || undefined)
     } catch (error) {
       setDialogError(helper.getErrorMessage(error, strings.SESSION_ERROR))
+      await onLoad(UserService.getCurrentUser() || undefined).catch(() => undefined)
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -560,7 +579,7 @@ const CashJournal = () => {
             {otherCurrent ? <span>{`${accountName(otherAccount)} · ${strings.SESSION_OPEN}`}</span> : null}
             <span>{session ? `${accountName(session.account)} · ${session.status === bookcarsTypes.CashSessionStatus.Open ? strings.SESSION_OPEN : strings.SESSION_CLOSED} · ${session.currency}` : strings.NO_SESSION}</span>
             {session && <span className="agency-cash__session-balances">{strings.OPENING_BALANCE}: {formatAmount(session.openingBalance)} · {strings.EXPECTED}: {session.expectedClosingBalance === undefined ? '—' : formatAmount(session.expectedClosingBalance)} · {strings.COUNTED_BALANCE}: {session.countedClosingBalance === undefined ? '—' : formatAmount(session.countedClosingBalance)} · {strings.DISCREPANCY}: {session.discrepancy === undefined ? '—' : formatAmount(session.discrepancy)}</span>}
-            {session?.status === bookcarsTypes.CashSessionStatus.Open ? <span className="agency-cash__session-actions"><Button disabled={!canAddMovement} variant="outlined" onClick={() => { setMovementIdempotencyKey(`manual-${Date.now()}-${Math.random().toString(36).slice(2)}`); setDialogError(''); setSessionDialog('movement') }}>{strings.ADD_MOVEMENT}</Button><Button disabled={!canMutateCash} variant="outlined" onClick={openTransfer}>{strings.TRANSFER}</Button><Button disabled={!canOpenCloseCash} variant="contained" onClick={openCloseDialog}>{strings.CLOSE_SESSION}</Button></span> : <span className="agency-cash__session-actions"><Button disabled={!canMutateCash} variant="outlined" onClick={downloadZReport}>{strings.Z_REPORT}</Button><Button disabled={!canOpenCloseCash} variant="contained" onClick={openSessionDialog}>{strings.OPEN_SESSION}</Button></span>}
+            {session?.status === bookcarsTypes.CashSessionStatus.Open ? <span className="agency-cash__session-actions"><Button disabled={!canAddMovement} variant="outlined" onClick={() => { setMovementIdempotencyKey(`manual-${Date.now()}-${Math.random().toString(36).slice(2)}`); movementDateRef.current = new Date(); setDialogError(''); setSessionDialog('movement') }}>{strings.ADD_MOVEMENT}</Button><Button disabled={!canMutateCash} variant="outlined" onClick={openTransfer}>{strings.TRANSFER}</Button><Button disabled={!canOpenCloseCash} variant="contained" onClick={openCloseDialog}>{strings.CLOSE_SESSION}</Button></span> : <span className="agency-cash__session-actions"><Button disabled={!canMutateCash} variant="outlined" onClick={downloadZReport}>{strings.Z_REPORT}</Button><Button disabled={!canOpenCloseCash} variant="contained" onClick={openSessionDialog}>{strings.OPEN_SESSION}</Button></span>}
           </div>
         </div>
         {loadError && <Alert severity="error" className="agency-cash__alert" action={<Button color="inherit" size="small" onClick={() => void onLoad(UserService.getCurrentUser() || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}

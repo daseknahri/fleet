@@ -389,14 +389,14 @@ const CreateBooking = () => {
       // every other refusal surfaces the server's own text in the
       // toast via helper.error, so the operator sees the real cause.
       const httpStatus = (err as { response?: { status?: number } })?.response?.status
-      const serverText = helper.getErrorMessage(err, '')
-      if (httpStatus === 409 && serverText.includes('ELIGIBILITY_WARNING')
+      const errorCode = helper.getErrorCode(err)
+      if (httpStatus === 409 && errorCode === 'ELIGIBILITY_WARNING'
         && canOverlapException && !eligibilityConflict) {
         setEligibilityConflict(true)
         helper.error(err)
         return
       }
-      if (httpStatus === 409 && !serverText.includes('ELIGIBILITY_WARNING')
+      if (httpStatus === 409 && errorCode !== 'ELIGIBILITY_WARNING'
         && canOverlapException && !overlapConflict) {
         setOverlapConflict(true)
         helper.error(err)

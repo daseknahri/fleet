@@ -111,8 +111,8 @@ const GoLive = () => {
                       try {
                         await CommercialService.sendSmtpTest()
                         helper.info(strings.TEST_MAIL_SENT)
-                      } catch {
-                        helper.error(strings.TEST_MAIL_FAILED)
+                      } catch (err) {
+                        helper.error(err, strings.TEST_MAIL_FAILED)
                       } finally {
                         setBusy(false)
                       }

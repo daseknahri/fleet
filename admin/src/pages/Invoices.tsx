@@ -213,6 +213,10 @@ const Invoices = () => {
   const [qTaxAmount, setQTaxAmount] = useState('')
 
   const userRef = React.useRef<bookcarsTypes.User | undefined>(undefined)
+  // Synchronous lock for every runAction (create/issue/void/link/
+  // unlink/quotes): state-only busy lets a same-tick double tap
+  // fire twice (form-error sweep 23 Dec).
+  const busyRef = React.useRef(false)
   const load = useCallback(async (user?: bookcarsTypes.User) => {
     if (!user) {
       setLoading(false)
@@ -329,6 +333,10 @@ const Invoices = () => {
   }
 
   const runAction = async (action: () => Promise<void>, success: string) => {
+    if (busyRef.current) {
+      return
+    }
+    busyRef.current = true
     setBusy(true)
     setActionError('')
     setNotice('')
@@ -338,7 +346,11 @@ const Invoices = () => {
     } catch (err) {
       const message = helper.getErrorMessage(err, strings.ACTION_ERROR)
       setActionError(message.includes('rental payments') || message.includes('Only rent') ? strings.DEPOSIT_NOT_ALLOWED : message)
+      // Refusal = stale list (already issued/linked/voided elsewhere):
+      // reload so the dead action disappears instead of repeating.
+      await load(currentUser || undefined).catch(() => undefined)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -757,7 +769,7 @@ const Invoices = () => {
                         </>
                       )}
                       {canManage && quote.status === bookcarsTypes.QuoteStatus.Accepted && (
-                        <Button size="small" variant="contained" disabled={busy} onClick={() => handleQuoteConvert(quote)}>{strings.Q_CONVERT}</Button>
+                        <Button size="small" variant="contained" disabled={busy || !quote.booking} onClick={() => handleQuoteConvert(quote)}>{strings.Q_CONVERT}</Button>
                       )}
                       {quote.status === bookcarsTypes.QuoteStatus.Converted && (
                         <Button size="small" variant="outlined" disabled={busy} onClick={() => setTab('invoices')}>{strings.Q_OPEN_INVOICE}</Button>

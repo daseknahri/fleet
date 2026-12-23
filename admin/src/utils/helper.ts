@@ -41,16 +41,43 @@ export const getErrorMessage = (err: unknown, fallback = commonStrings.GENERIC_E
   }
   const response = (err as { response?: { data?: unknown } }).response
   const data = response?.data
+  // Backend refusals often carry a machine code prefix
+  // ("ELIGIBILITY_WARNING: ..."); never show it raw to the operator.
+  const stripCode = (text: string) => text.trim().replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, '')
   if (typeof data === 'string' && data.trim()) {
-    return data.trim()
+    return stripCode(data)
   }
   if (data && typeof data === 'object' && 'message' in data) {
     const message = (data as { message?: unknown }).message
     if (typeof message === 'string' && message.trim()) {
-      return message.trim()
+      return stripCode(message)
     }
   }
   return fallback
+}
+
+/**
+ * Form-error sweep 23 Dec 2026: the machine code of a refusal,
+ * wherever the backend put it. fr/ar/es responses are localized to
+ * { message, code } — matching the code inside the message text
+ * (the old pattern) silently breaks in those languages, e.g. the
+ * eligibility override was unreachable outside English.
+ */
+export const getErrorCode = (err: unknown): string => {
+  if (!err || typeof err !== 'object') {
+    return ''
+  }
+  const data = (err as { response?: { data?: unknown } }).response?.data
+  if (data && typeof data === 'object' && typeof (data as { code?: unknown }).code === 'string') {
+    return ((data as { code: string }).code || '').trim()
+  }
+  const text = typeof data === 'string'
+    ? data
+    : data && typeof data === 'object' && typeof (data as { message?: unknown }).message === 'string'
+      ? (data as { message: string }).message
+      : ''
+  const match = text.trim().match(/^([A-Z][A-Z0-9_]{2,}):/)
+  return match ? match[1] : ''
 }
 
 /**
@@ -104,6 +131,13 @@ export const getDuplicateCreateError = (err: unknown): DuplicateCreateError | nu
 }
 
 export const error = (err?: unknown, message?: string) => {
+  // Callers that pass a plain string mean "show this" — without this
+  // guard getErrorMessage(string) fell back to the generic toast and
+  // swallowed both the caller's text and any server refusal.
+  if (typeof err === 'string' && err.trim()) {
+    toast.error(err.trim().length > 400 ? `${err.trim().slice(0, 400)}…` : err.trim())
+    return
+  }
   if (err && console?.log) {
     console.log(err)
   }

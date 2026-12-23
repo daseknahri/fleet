@@ -39,7 +39,14 @@ const perEntity = (handler: (req: express.Request, res: express.Response) => Pro
       res.status(404).send({ message: 'Unknown import entity' })
       return
     }
-    const middleware = agencyAuth.requireAgencyPermission(permission)
+    // Form-error sweep 23 Dec: the template workbook needs no agency
+    // (buildTemplateWorkbook(entity) only) — flag it platform-wide so
+    // the admin download stops 400ing. The import itself writes into
+    // an agency and keeps the selector requirement.
+    const middleware = agencyAuth.requireAgencyPermission(
+      permission,
+      withUpload ? undefined : { allowPlatformAdminAll: true },
+    )
     if (withUpload) {
       upload(req, res, (uploadErr) => {
         if (uploadErr) {

@@ -161,11 +161,26 @@ export const list = async (req: Request, res: Response) => {
 export const create = async (req: Request, res: Response) => {
   try {
     const user = req.user
-    const supplierId = user?.type === bookcarsTypes.UserType.Admin ? req.body?.supplier : agencySupplierId(req)
     const bookingId = req.body?.booking
-    if (!user || !mongoose.isValidObjectId(supplierId) || !mongoose.isValidObjectId(bookingId)) {
+    if (!user || !mongoose.isValidObjectId(bookingId)) {
  res.status(400).send('Invalid invoice'); return
 }
+    // Form-error sweep 23 Dec: the admin UI sends only the booking;
+    // demanding body.supplier made admin invoice-create always 400.
+    // The booking's own agency scopes it (explicit selector, when
+    // sent, must still match — the findOne below enforces it).
+    let supplierId = user.type === bookcarsTypes.UserType.Admin ? req.body?.supplier : agencySupplierId(req)
+    if (!mongoose.isValidObjectId(supplierId)) {
+      if (user.type !== bookcarsTypes.UserType.Admin) {
+ res.status(400).send('Invalid invoice'); return
+}
+      const owner = await Booking.findById(bookingId).select('supplier').lean()
+      supplierId = owner?.supplier?.toString()
+      if (!mongoose.isValidObjectId(supplierId)) {
+ res.status(404).send('Contract not found'); return
+}
+      await logAdminResourceAccess(req, supplierId, 'invoice:create')
+    }
     const booking = await Booking.findOne({ _id: bookingId, supplier: supplierId }).select('_id supplier price financialSnapshot status deletedAt')
     if (!booking || [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled].includes(booking.status)) {
  res.status(404).send('Contract not found'); return

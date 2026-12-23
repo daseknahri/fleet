@@ -670,7 +670,6 @@ export const getSuppliers = async (req: Request, res: Response) => {
         {
           $match: {
             type: bookcarsTypes.UserType.Supplier,
-            avatar: { $ne: null },
             fullName: { $regex: keyword, $options: options },
           },
         },
@@ -738,9 +737,23 @@ export const getSuppliers = async (req: Request, res: Response) => {
  */
 export const getAllSuppliers = async (req: Request, res: Response) => {
   try {
+    const agencySession = !!req.user && [
+      bookcarsTypes.UserType.Admin,
+      bookcarsTypes.UserType.Supplier,
+      bookcarsTypes.UserType.Staff,
+    ].includes(req.user.type)
+    // Empty-lists fix (23 Dec 2026): an agency without an avatar was
+    // filtered out here, so the admin panel's supplier scope came
+    // back empty and contracts/cars (and every sibling list fed by
+    // getAllSuppliers) rendered empty. Agency sessions must see
+    // every agency; the avatar rule stays public-storefront only.
     let data = await User.aggregate(
       [
-        { $match: { type: bookcarsTypes.UserType.Supplier, avatar: { $ne: null } } },
+        {
+          $match: agencySession
+            ? { type: bookcarsTypes.UserType.Supplier }
+            : { type: bookcarsTypes.UserType.Supplier, avatar: { $ne: null } },
+        },
         { $sort: { fullName: 1, _id: 1 } },
       ],
       { collation: { locale: env.DEFAULT_LANGUAGE, strength: 2 } },
@@ -751,11 +764,6 @@ export const getAllSuppliers = async (req: Request, res: Response) => {
     // keep the full list; anonymous and customer callers no longer
     // see a non-listed supplier — in particular the seed/test
     // supplier "GA Qualification Agency" that was publicly exposed.
-    const agencySession = !!req.user && [
-      bookcarsTypes.UserType.Admin,
-      bookcarsTypes.UserType.Supplier,
-      bookcarsTypes.UserType.Staff,
-    ].includes(req.user.type)
     if (!agencySession) {
       data = data.filter((supplier) => isSupplierPubliclyListed(supplier))
     }

@@ -114,7 +114,13 @@ const inspectionTypeLabel = (type: bookcarsTypes.InspectionType) => (
 // actionable sentences (never show DEPOSIT_SETTLEMENT_* raw).
 const localizedContractError = (err: unknown): string => {
   const raw = helper.getErrorMessage(err, strings.ERROR)
-  if (raw.includes('DEPOSIT_SETTLEMENT_HELD_MISMATCH')) return strings.DEPOSIT_HELD_MISMATCH
+  const code = helper.getErrorCode(err)
+  if (code === 'DEPOSIT_SETTLEMENT_HELD_MISMATCH' || raw.includes('DEPOSIT_SETTLEMENT_HELD_MISMATCH')) {
+    return strings.DEPOSIT_HELD_MISMATCH
+  }
+  if (code.startsWith('DEPOSIT_SETTLEMENT_')) {
+    return `${strings.DEPOSIT_SETTLEMENT_ERROR} (${code})`
+  }
   if (raw.includes('DEPOSIT_SETTLEMENT_')) return `${strings.DEPOSIT_SETTLEMENT_ERROR} (${raw.split(':')[0]})`
   return raw
 }

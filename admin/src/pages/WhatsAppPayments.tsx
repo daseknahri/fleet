@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Button,
@@ -53,6 +53,9 @@ const WhatsAppPayments = () => {
   const [reason, setReason] = useState('')
   const [receivedAmount, setReceivedAmount] = useState('')
   const [busy, setBusy] = useState(false)
+  // Synchronous lock: state-only busy lets a same-tick double tap
+  // fire confirm/reject twice (form-error sweep 23 Dec).
+  const busyRef = useRef(false)
 
   const reasonValid = reason.trim().length >= 3 && reason.trim().length <= 1000
 
@@ -87,14 +90,19 @@ const WhatsAppPayments = () => {
   }
 
   const handleConfirm = async () => {
-    if (!pendingRow?.payment._id || (decision === 'reject' && !reasonValid)) {
+    if (busyRef.current || !pendingRow?.payment._id || (decision === 'reject' && !reasonValid)) {
       return
     }
+    busyRef.current = true
     setBusy(true)
     try {
       if (decision === 'confirm') {
         const corrected = receivedAmount.trim() ? Number(receivedAmount) : undefined
-        await RentalPaymentService.confirm(pendingRow.payment._id, corrected !== undefined && Number.isFinite(corrected) && corrected > 0 ? corrected : undefined)
+        if (corrected !== undefined && (!Number.isFinite(corrected) || corrected <= 0)) {
+          helper.error(undefined, strings.RECEIVED_AMOUNT)
+          return
+        }
+        await RentalPaymentService.confirm(pendingRow.payment._id, corrected)
         helper.info(strings.CONFIRMED)
       } else {
         await RentalPaymentService.rejectWhatsApp(pendingRow.payment._id, reason.trim())
@@ -104,7 +112,12 @@ const WhatsAppPayments = () => {
       setPendingRow(null)
     } catch (err) {
       helper.error(err, helper.getErrorMessage(err))
+      // Refusal means the row is stale (already decided elsewhere):
+      // reload so the dead action disappears instead of repeating.
+      await fetchData(paginationModel.page, paginationModel.pageSize)
+      setPendingRow(null)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -264,7 +277,11 @@ const WhatsAppPayments = () => {
             </div>
             </>
           )}
-          <Dialog maxWidth="sm" fullWidth open={!!pendingRow} onClose={() => setPendingRow(null)}>
+          <Dialog maxWidth="sm" fullWidth open={!!pendingRow} onClose={() => {
+            if (!busy) {
+              setPendingRow(null)
+            }
+          }}>
             <DialogTitle className="dialog-header">
               {decision === 'confirm' ? strings.CONFIRM_TITLE : strings.REJECT_TITLE}
             </DialogTitle>
@@ -300,7 +317,7 @@ const WhatsAppPayments = () => {
               )}
             </DialogContent>
             <DialogActions className="dialog-actions">
-              <Button onClick={() => setPendingRow(null)} variant="contained" className="btn-secondary">
+              <Button onClick={() => setPendingRow(null)} variant="contained" className="btn-secondary" disabled={busy}>
                 {commonStrings.CANCEL}
               </Button>
               <Button

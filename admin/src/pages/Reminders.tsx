@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControl, FormControlLabel, InputLabel, MenuItem, Select, Switch, TextField, Typography,
@@ -186,7 +186,12 @@ const Reminders = () => {
 
   const onLoad = useCallback(() => { load() }, [load])
 
+  const busyRef = useRef(false)
   const runAction = async (action: () => Promise<void>, success: string) => {
+    if (busyRef.current) {
+      return
+    }
+    busyRef.current = true
     setBusy(true)
     setActionError('')
     setNotice('')
@@ -195,7 +200,10 @@ const Reminders = () => {
       if (success) setNotice(success)
     } catch (err) {
       setActionError(helper.getErrorMessage(err, strings.ACTION_ERROR))
+      // Refusal = stale list; reload so the dead row disappears.
+      await load().catch(() => undefined)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }

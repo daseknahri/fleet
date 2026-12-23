@@ -3,7 +3,7 @@ import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
 import Booking from '../models/Booking'
 import ReturnAlert from '../models/ReturnAlert'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { casablancaDayBounds } from '../utils/casablancaDate'
 import { getContractReceivables } from '../utils/contractReceivable'
 import * as logger from '../utils/logger'
@@ -51,35 +51,38 @@ export const ensureReturnAlert = async (
   { upsert: true, new: true },
 )
 
-const syncReturnAlerts = async (supplierId: string, now = new Date()) => {
+// supplierId null = platform-admin aggregate across every agency
+// (form-error sweep 23 Dec: popup sends no selector, admin got 400).
+const syncReturnAlerts = async (supplierId: string | null, now = new Date()) => {
   const [, tomorrowStart] = casablancaDayBounds(now)
   const [, dayAfterStart] = casablancaDayBounds(tomorrowStart)
   const bookings = await Booking.find({
-    supplier: supplierId,
+    ...(supplierId ? { supplier: supplierId } : {}),
     lifecycle: bookcarsTypes.ContractLifecycle.Active,
     status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
     deletedAt: null,
     to: { $lt: dayAfterStart },
-  }).select('_id to').lean()
+  }).select('_id to supplier').lean()
   for (const booking of bookings) {
     const stage = returnAlertStageFor(new Date(booking.to), now)
-    if (stage) {
-      await ensureReturnAlert(supplierId, booking, stage)
+    const ownerId = supplierId || booking.supplier?.toString()
+    if (stage && ownerId) {
+      await ensureReturnAlert(ownerId, booking, stage)
       // A car first seen late today also gets its returnDay stage row
       // (both stages fire; acking late does not hide returnDay history).
       if (stage === 'late') {
         const [todayStart] = casablancaDayBounds(now)
         if (new Date(booking.to).getTime() >= todayStart.getTime()) {
-          await ensureReturnAlert(supplierId, booking, 'returnDay')
+          await ensureReturnAlert(ownerId, booking, 'returnDay')
         }
       }
     }
   }
 }
 
-const alertDto = async (supplierId: string, now = new Date()) => {
+const alertDto = async (supplierId: string | null, now = new Date()) => {
   const alerts = await ReturnAlert.find({
-    supplier: supplierId,
+    ...(supplierId ? { supplier: supplierId } : {}),
     $or: [
       { status: 'open' },
       { status: 'snoozed', snoozeUntil: { $lte: now } },
@@ -112,6 +115,7 @@ return []
       const receivable = receivables.get(String(alert.booking))
       return {
         _id: String(alert._id),
+        supplier: alert.supplier ? String(alert.supplier) : undefined,
         bookingId: String(alert.booking),
         reference: booking.reference || String(alert.booking).slice(-8).toUpperCase(),
         stage: alert.stage,
@@ -132,8 +136,12 @@ return []
 
 export const listReturnAlerts = async (req: Request, res: Response) => {
   try {
+    // Agency staff/owner: own agency only. Platform admin with no
+    // selector (route allowPlatformAdminAll): aggregate every agency.
+    // Admin WITH a selector keeps the single-agency view.
     const supplierId = agencySupplierId(req)
-    if (!supplierId) {
+      || (req.user?.type === bookcarsTypes.UserType.Admin ? null : undefined)
+    if (supplierId === undefined) {
       res.status(403).send('Agency membership is required')
       return
     }
@@ -166,8 +174,18 @@ const loadAgencyBooking = async (req: Request, res: Response) => {
     res.status(404).send('Booking not found')
     return null
   }
+  const bookingSupplierId = booking.supplier?.toString()
   const supplierId = agencySupplierId(req)
-  if (!supplierId || supplierId !== booking.supplier?.toString()) {
+  if (req.user?.type === bookcarsTypes.UserType.Admin) {
+    // Aggregate view: the booking's own agency scopes the action.
+    if (!bookingSupplierId || (supplierId && supplierId !== bookingSupplierId)) {
+      res.status(403).send('Forbidden: another agency')
+      return null
+    }
+    await logAdminResourceAccess(req, bookingSupplierId, 'return-alert')
+    return { booking, supplierId: bookingSupplierId }
+  }
+  if (!supplierId || supplierId !== bookingSupplierId) {
     res.status(403).send('Forbidden: another agency')
     return null
   }
