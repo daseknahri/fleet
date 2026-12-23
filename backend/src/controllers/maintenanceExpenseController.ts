@@ -22,6 +22,7 @@ import { contentMatchesExtension } from '../utils/fileContent'
 import * as helper from '../utils/helper'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
+import { expenseAlreadyPaid, isExpenseOverpay } from '../utils/expensePaymentCap'
 
 const getScope = (req: Request): Record<string, unknown> => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
@@ -593,27 +594,33 @@ export const recordPayment = async (req: Request, res: Response) => {
       res.status(400).send('Invalid expense payment')
       return
     }
+    // R18 — idempotency replay must match the original payload; the
+    // same key with different money is a conflict, not a replay.
+    const samePayloadAs = (existing: InstanceType<typeof MaintenanceExpensePayment>): boolean => existing.expense.toString() === expense._id.toString()
+      && Math.abs(Number(existing.amount) - amount) <= 0.005
+      && existing.method === method
+      && new Date(existing.date).getTime() === date.getTime()
+      && String(existing.reference || '') === reference
+      && String(existing.note || '') === note
+    const sendIdempotencyMismatch = (): void => {
+      res.status(409).send('EXPENSE_PAYMENT_IDEMPOTENCY_MISMATCH: This idempotency key was already used with a different expense payment payload.')
+    }
+    const sendReplay = async (existing: InstanceType<typeof MaintenanceExpensePayment>): Promise<void> => {
+      const replayExpense = await MaintenanceExpense.findById(expense._id)
+        .populate('car', 'name licensePlate')
+        .populate('supplier', 'fullName')
+        .populate('workOrder', 'title status')
+        .populate('category', 'name color')
+      res.status(200).json({ payment: existing, expense: replayExpense ? withPaymentState(replayExpense) : null })
+    }
     if (idempotencyKey !== '') {
       const existing = await MaintenanceExpensePayment.findOne({ idempotencyKey })
       if (existing) {
-        // R18 — idempotency replay must match the original payload; the
-        // same key with different money is a conflict, not a replay.
-        const samePayload = existing.expense.toString() === expense._id.toString()
-          && Math.abs(Number(existing.amount) - amount) <= 0.005
-          && existing.method === method
-          && new Date(existing.date).getTime() === date.getTime()
-          && String(existing.reference || '') === reference
-          && String(existing.note || '') === note
-        if (!samePayload) {
-          res.status(409).send('EXPENSE_PAYMENT_IDEMPOTENCY_MISMATCH: This idempotency key was already used with a different expense payment payload.')
+        if (!samePayloadAs(existing)) {
+          sendIdempotencyMismatch()
           return
         }
-        const replayExpense = await MaintenanceExpense.findById(expense._id)
-          .populate('car', 'name licensePlate')
-          .populate('supplier', 'fullName')
-          .populate('workOrder', 'title status')
-          .populate('category', 'name color')
-        res.status(200).json({ payment: existing, expense: replayExpense ? withPaymentState(replayExpense) : null })
+        await sendReplay(existing)
         return
       }
     }
@@ -624,8 +631,8 @@ export const recordPayment = async (req: Request, res: Response) => {
       { $match: { expense: expense._id } },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ])
-    const alreadyPaid = Math.max(recorded[0]?.total || 0, expense.paidAmount || 0)
-    if (alreadyPaid + amount > expense.amount + 0.000001) {
+    const alreadyPaid = expenseAlreadyPaid(recorded[0]?.total || 0, expense.paidAmount)
+    if (isExpenseOverpay(expense.amount, alreadyPaid, amount)) {
       res.status(409).send(`EXPENSE_OVERPAY: This payment would exceed the expense amount (${expense.amount} ${env.BASE_CURRENCY.toUpperCase()}; ${alreadyPaid} already paid).`)
       return
     }
@@ -638,7 +645,7 @@ export const recordPayment = async (req: Request, res: Response) => {
     if (method === bookcarsTypes.RentalPaymentMethod.Cash) {
       const session = await CashSession.findOne({ supplier: expense.supplier, account: bookcarsTypes.CashAccountType.Cash, status: bookcarsTypes.CashSessionStatus.Open }).select('_id').lean()
       if (!session) {
-        res.status(409).send('No cash session is open. Open a cash session first, then record the payment.')
+        res.status(409).send('EXPENSE_NO_CASH_SESSION: No cash session is open. Open a cash session first, then record the payment.')
         return
       }
     }
@@ -654,7 +661,25 @@ export const recordPayment = async (req: Request, res: Response) => {
       actor: req.user?._id,
       ...(idempotencyKey !== '' ? { idempotencyKey } : {}),
     })
-    await payment.save()
+    try {
+      await payment.save()
+    } catch (err) {
+      // 22 Dec 2026 — concurrent double-tap: both requests passed the
+      // replay lookup, the loser's save hits the idempotencyKey unique
+      // index. That is a replay (or a payload mismatch), never a 500.
+      if (idempotencyKey !== '' && isDuplicateKeyError(err)) {
+        const existing = await MaintenanceExpensePayment.findOne({ idempotencyKey })
+        if (existing) {
+          if (!samePayloadAs(existing)) {
+            sendIdempotencyMismatch()
+            return
+          }
+          await sendReplay(existing)
+          return
+        }
+      }
+      throw err
+    }
     // R18 — an actor without ManageCash (Mechanic) records the claim;
     // the cash/bank movement stays pending until ManageCash confirms
     // it in the cash journal. paidAmount still counts the recorded

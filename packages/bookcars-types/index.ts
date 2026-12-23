@@ -3094,6 +3094,9 @@ export interface CreateMaintenanceExpensePaymentPayload {
   method: RentalPaymentMethod
   reference?: string
   note?: string
+  // Wave 2.10 — stable per attempt: a double-tap / retry replays the
+  // original payment instead of recording (or 409ing) a second one.
+  idempotencyKey?: string
 }
 
 /**

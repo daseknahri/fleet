@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react'
+import React, { useCallback, useMemo, useRef, useState } from 'react'
 
 import {
 
@@ -337,6 +337,15 @@ const paymentStatusLabel = (status: bookcarsTypes.MaintenanceExpensePaymentStatu
   }
 }
 
+// 22 Dec 2026 (maintenance payments 409) — what can still be recorded
+// against this expense. Mirrors the backend cap
+// (utils/expensePaymentCap): payments never exceed the expense amount,
+// so a fully-paid expense has nothing left to record and must not
+// offer a Record-payment action that can only 409.
+const paymentRemainingOf = (expense: bookcarsTypes.MaintenanceExpense): number => Math.max(0, Math.round((expense.amount - (expense.paidAmount ?? 0)) * 100) / 100)
+
+const expenseSupplierId = (expense: bookcarsTypes.MaintenanceExpense): string => (typeof expense.supplier === 'string' ? expense.supplier : expense.supplier?._id || '')
+
 
 const carName = (expense: bookcarsTypes.MaintenanceExpense) => {
   if (!expense.car || typeof expense.car === 'string') {
@@ -497,6 +506,23 @@ const Maintenance = () => {
   const [paymentError, setPaymentError] = useState(false)
 
   const [paymentErrorMessage, setPaymentErrorMessage] = useState('')
+
+  // 22 Dec 2026 — a cash payment is refused (409) when no cash session
+  // is open, and Cash is the dialog default: check BEFORE offering
+  // Save, so the operator opens a session or picks another method
+  // instead of tapping into a refusal. 'unknown' never blocks (the
+  // check itself may be denied for some roles; the server still rules).
+  const [paymentCashSession, setPaymentCashSession] = useState<'unknown' | 'open' | 'none'>('unknown')
+
+  // Synchronous locks: state alone lets a same-tick double tap fire
+  // two POSTs (the second then 409s / double-records).
+  const paymentSavingRef = useRef(false)
+
+  const linkingRef = useRef(false)
+
+  // Stable idempotency key per payment attempt: same payload replays,
+  // an edited payload gets a fresh key (never a mismatch 409).
+  const paymentKeyRef = useRef<{ fingerprint: string, key: string }>({ fingerprint: '', key: '' })
 
   // GH-24 — expense payments posted unlinked, and the open session each
   // row could link into (keyed supplier:account). The Link button posts
@@ -1446,14 +1472,34 @@ return
   }
 
 
+  const checkPaymentCashSession = useCallback(async (expense: bookcarsTypes.MaintenanceExpense) => {
+    setPaymentCashSession('unknown')
+    try {
+      const session = await CashService.current(bookcarsTypes.CashAccountType.Cash, expenseSupplierId(expense) || undefined)
+      setPaymentCashSession(session?._id ? 'open' : 'none')
+    } catch {
+      setPaymentCashSession('unknown')
+    }
+  }, [])
+
   const openPayment = (expense: bookcarsTypes.MaintenanceExpense) => {
+    const remaining = paymentRemainingOf(expense)
+    if (remaining <= 0) {
+      return
+    }
     setPaymentTarget(expense)
 
-    setPaymentForm(emptyPaymentForm())
+    // Prefill the remaining amount: typing the full expense amount on
+    // a partially-paid expense was an overpay 409 waiting to happen.
+    setPaymentForm({ ...emptyPaymentForm(), amount: String(remaining) })
 
     setPaymentError(false)
 
     setPaymentErrorMessage('')
+
+    paymentKeyRef.current = { fingerprint: '', key: '' }
+
+    void checkPaymentCashSession(expense)
   }
 
 
@@ -1474,6 +1520,10 @@ return
       setLinkError(strings.NO_SESSION_OPEN)
       return
     }
+    if (linkingRef.current) {
+      return
+    }
+    linkingRef.current = true
     setLinkingId(payment._id)
     setLinkError('')
     setLinkSuccess(false)
@@ -1488,41 +1538,67 @@ return
     } catch (error) {
       setLinkError(strings.EXPENSE_PAYMENT_LINK_ERROR)
       helper.error(error)
+      // Refresh after a refusal so a stale row cannot be tapped again.
+      await loadUnlinkedPayments()
     } finally {
+      linkingRef.current = false
       setLinkingId('')
     }
   }
 
   const handlePaymentSave = async () => {
-    if (!paymentTarget?._id) {
-return
-}
-
-    const amount = Number(paymentForm.amount)
-
-    if (!paymentForm.date || !Number.isFinite(amount) || amount <= 0) {
-      setPaymentError(true)
-
+    if (!paymentTarget?._id || paymentSavingRef.current) {
       return
     }
 
-    setPaymentSaving(true)
+    const amount = Number(paymentForm.amount)
+    const remaining = paymentRemainingOf(paymentTarget)
 
+    if (remaining <= 0) {
+      setPaymentError(true)
+      setPaymentErrorMessage(strings.PAYMENT_ALREADY_PAID)
+      return
+    }
+
+    if (!paymentForm.date || !Number.isFinite(amount) || amount <= 0) {
+      setPaymentError(true)
+      setPaymentErrorMessage('')
+      return
+    }
+
+    if (amount > remaining + 0.005) {
+      setPaymentError(true)
+      setPaymentErrorMessage(strings.PAYMENT_OVER_REMAINING.replace('{remaining}', formatAmount(remaining)))
+      return
+    }
+
+    if (paymentForm.method === bookcarsTypes.RentalPaymentMethod.Cash && paymentCashSession === 'none') {
+      setPaymentError(true)
+      setPaymentErrorMessage(strings.PAYMENT_NO_CASH_SESSION)
+      return
+    }
+
+    const payload = {
+      date: new Date(`${paymentForm.date}T12:00:00`),
+      amount,
+      method: paymentForm.method,
+      reference: paymentForm.reference.trim() || undefined,
+      note: paymentForm.note.trim() || undefined,
+    }
+    const fingerprint = JSON.stringify({ expense: paymentTarget._id, ...payload })
+    if (paymentKeyRef.current.fingerprint !== fingerprint || !paymentKeyRef.current.key) {
+      paymentKeyRef.current = { fingerprint, key: globalThis.crypto.randomUUID() }
+    }
+
+    paymentSavingRef.current = true
+    setPaymentSaving(true)
     setPaymentError(false)
+    setPaymentErrorMessage('')
 
     try {
       const { expense } = await MaintenanceExpenseService.recordPayment(paymentTarget._id, {
-
-        date: new Date(`${paymentForm.date}T12:00:00`),
-
-        amount,
-
-        method: paymentForm.method,
-
-        reference: paymentForm.reference.trim() || undefined,
-
-        note: paymentForm.note.trim() || undefined,
-
+        ...payload,
+        idempotencyKey: paymentKeyRef.current.key,
       })
 
       setExpenses((rows) => rows.map((row) => row._id === paymentTarget._id ? expense : row))
@@ -1530,13 +1606,48 @@ return
       setPaymentTarget(null)
     } catch (error) {
       const detail = apiErrorMessage(error)
+      const code = (error as { response?: { data?: { code?: unknown } } })?.response?.data?.code
+      const refusal = typeof code === 'string' ? code : detail
 
       helper.error(error, detail || undefined)
 
-      setPaymentError(true)
+      // Refresh after a refusal: the row on screen may be stale
+      // (already paid / partially paid elsewhere, session closed), and
+      // a stale dialog must not invite the same tap again.
+      let freshRemaining = remaining
+      try {
+        const rows = await MaintenanceExpenseService.list()
+        setExpenses(rows || [])
+        const fresh = (rows || []).find((row) => row._id === paymentTarget._id)
+        if (fresh) {
+          setPaymentTarget(fresh)
+          freshRemaining = paymentRemainingOf(fresh)
+          if (freshRemaining > 0 && Number(paymentForm.amount) > freshRemaining) {
+            setPaymentForm((current) => ({ ...current, amount: String(freshRemaining) }))
+          }
+          void checkPaymentCashSession(fresh)
+        }
+      } catch {
+        // Keep the refusal message; the list reload is best-effort.
+      }
 
-      setPaymentErrorMessage(detail)
+      setPaymentError(true)
+      if (refusal.includes('EXPENSE_OVERPAY')) {
+        setPaymentErrorMessage(freshRemaining <= 0
+          ? strings.PAYMENT_ALREADY_PAID
+          : strings.PAYMENT_OVER_REMAINING.replace('{remaining}', formatAmount(freshRemaining)))
+      } else if (refusal.includes('EXPENSE_NO_CASH_SESSION') || detail.includes('No cash session is open')) {
+        setPaymentCashSession('none')
+        setPaymentErrorMessage(strings.PAYMENT_NO_CASH_SESSION)
+      } else if (refusal.includes('EXPENSE_PAYMENT_IDEMPOTENCY_MISMATCH')) {
+        paymentKeyRef.current = { fingerprint: '', key: '' }
+        setPaymentErrorMessage(strings.PAYMENT_SAVE_ERROR)
+      } else {
+        // Strip a raw CODE: prefix; never show the operator a code.
+        setPaymentErrorMessage(detail.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, ''))
+      }
     } finally {
+      paymentSavingRef.current = false
       setPaymentSaving(false)
     }
   }
@@ -1683,7 +1794,7 @@ return
 
               {canManageExpenses && <span className="agency-maintenance__actions">
 
-                <Button size="small" aria-label={strings.RECORD_PAYMENT} onClick={() => openPayment(expense)}>{strings.RECORD_PAYMENT}</Button>
+                <Button size="small" aria-label={strings.RECORD_PAYMENT} disabled={paymentRemainingOf(expense) <= 0} title={paymentRemainingOf(expense) <= 0 ? strings.PAYMENT_ALREADY_PAID : undefined} onClick={() => openPayment(expense)}>{strings.RECORD_PAYMENT}</Button>
 
                 <Button size="small" aria-label={strings.HISTORY} onClick={() => openHistory(expense)}>{strings.HISTORY}</Button>
 
@@ -2107,13 +2218,30 @@ return
 
           {paymentError && <Alert severity="error">{paymentErrorMessage || strings.PAYMENT_SAVE_ERROR}</Alert>}
 
+          {paymentTarget && <Typography variant="body2">{strings.PAYMENT_REMAINING.replace('{amount}', formatAmount(paymentRemainingOf(paymentTarget)))}</Typography>}
+
+          {paymentForm.method === bookcarsTypes.RentalPaymentMethod.Cash && paymentCashSession === 'none' && <Alert severity="warning">{strings.PAYMENT_NO_CASH_SESSION}</Alert>}
+
           <div className="agency-maintenance__form-grid">
 
             <TextField fullWidth required type="date" label={strings.DATE} value={paymentForm.date} onChange={(event) => setPaymentForm((current) => ({ ...current, date: event.target.value }))} InputLabelProps={{ shrink: true }} />
 
-            <TextField fullWidth required type="number" label={strings.AMOUNT} value={paymentForm.amount} onChange={(event) => setPaymentForm((current) => ({ ...current, amount: event.target.value }))} inputProps={{ min: 0.01, step: 0.01, max: MAX_MONEY_AMOUNT }} />
+            <TextField fullWidth required type="number" label={strings.AMOUNT} value={paymentForm.amount} onChange={(event) => setPaymentForm((current) => ({ ...current, amount: event.target.value }))} inputProps={{ min: 0.01, step: 0.01, max: paymentTarget ? paymentRemainingOf(paymentTarget) : MAX_MONEY_AMOUNT }} />
 
-            <TextField select fullWidth required label={strings.PAYMENT_METHOD} value={paymentForm.method} onChange={(event) => setPaymentForm((current) => ({ ...current, method: event.target.value as bookcarsTypes.RentalPaymentMethod }))}>
+            <TextField
+              select
+              fullWidth
+              required
+              label={strings.PAYMENT_METHOD}
+              value={paymentForm.method}
+              onChange={(event) => {
+                const method = event.target.value as bookcarsTypes.RentalPaymentMethod
+                setPaymentForm((current) => ({ ...current, method }))
+                if (method === bookcarsTypes.RentalPaymentMethod.Cash && paymentTarget) {
+                  void checkPaymentCashSession(paymentTarget)
+                }
+              }}
+            >
 
               <MenuItem value={bookcarsTypes.RentalPaymentMethod.Cash}>{strings.CASH}</MenuItem>
 
@@ -2133,7 +2261,7 @@ return
 
         </DialogContent>
 
-        <DialogActions><Button onClick={() => setPaymentTarget(null)} disabled={paymentSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handlePaymentSave} disabled={paymentSaving}>{strings.SAVE}</Button></DialogActions>
+        <DialogActions><Button onClick={() => setPaymentTarget(null)} disabled={paymentSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handlePaymentSave} disabled={paymentSaving || !paymentTarget || paymentRemainingOf(paymentTarget) <= 0 || (paymentForm.method === bookcarsTypes.RentalPaymentMethod.Cash && paymentCashSession === 'none')}>{strings.SAVE}</Button></DialogActions>
 
       </Dialog>
 
