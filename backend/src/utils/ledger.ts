@@ -169,7 +169,7 @@ const snapshotAmounts = (booking: { financialSnapshot?: { rentalTotal?: number, 
   // F1 — Mongoose hydrates a missing snapshot as `{}` (truthy), so the
   // guard is numeric, never a truthiness check on `financialSnapshot`.
   // Do not "simplify" this to `!!booking.financialSnapshot`.
-  const hasFinancialSnapshot = snapshotRentalTotal > 0 || snapshotDepositAmount > 0
+  const hasFinancialSnapshot = typeof booking.financialSnapshot?.rentalTotal === 'number' || typeof booking.financialSnapshot?.depositAmount === 'number'
   return { snapshotRentalTotal, snapshotDepositAmount, hasFinancialSnapshot }
 }
 

@@ -51,7 +51,7 @@ export const buildInsuranceSnapshot = (
   opts: { collisionDamageWaiver?: boolean, fullInsurance?: boolean },
 ): bookcarsTypes.BookingInsurance => {
   const type = vehicle.insuranceType || bookcarsTypes.CarInsuranceType.TousRisques
-  const franchiseAmount = clampMoney(vehicle.franchiseAmount, DEFAULT_FRANCHISE_MAD)
+  const franchiseAmount = type === bookcarsTypes.CarInsuranceType.ZeroFranchise ? 0 : clampMoney(vehicle.franchiseAmount, DEFAULT_FRANCHISE_MAD)
   const franchiseReducedAmount = Math.min(
     clampMoney(vehicle.franchiseReducedAmount, DEFAULT_FRANCHISE_REDUCED_MAD),
     franchiseAmount,
@@ -221,7 +221,13 @@ export const applyOwnerControlOverride = (
   if (insurance.franchiseReducedAmount !== undefined
     && insurance.franchiseAmount !== undefined
     && insurance.franchiseReducedAmount > insurance.franchiseAmount) {
-    throw new Error('OWNER_CONTROL_INVALID: The reduced franchise cannot be higher than the franchise.')
+    if (patch.franchiseAmount !== undefined && patch.franchiseReducedAmount === undefined) {
+      // Lowering franchise (incl. to 0) clamps the reduced franchise.
+      record('franchiseReducedAmount', insurance.franchiseReducedAmount, insurance.franchiseAmount)
+      insurance.franchiseReducedAmount = insurance.franchiseAmount
+    } else {
+      throw new Error('OWNER_CONTROL_INVALID: The reduced franchise cannot be higher than the franchise.')
+    }
   }
   if (patch.insuranceType !== undefined) {
     if (!Object.values(bookcarsTypes.CarInsuranceType).includes(patch.insuranceType)) {
@@ -269,6 +275,22 @@ export const applyOwnerControlOverride = (
       insurance.liabilityCap = patch.liabilityCap
       insurance.rcOnlyFullLiability = false
     }
+  }
+  if (patch.liabilityCap === undefined && patch.buybackTaken === undefined
+    && (patch.franchiseAmount !== undefined || patch.franchiseReducedAmount !== undefined || patch.insuranceType !== undefined)
+    && insurance.type !== bookcarsTypes.CarInsuranceType.RcOnly) {
+    const cap = insurance.type === bookcarsTypes.CarInsuranceType.ZeroFranchise || insurance.buybackTaken === 'zero'
+      ? 0
+      : insurance.buybackTaken === 'reduced'
+        ? (insurance.franchiseReducedAmount ?? DEFAULT_FRANCHISE_REDUCED_MAD)
+        : (insurance.franchiseAmount ?? DEFAULT_FRANCHISE_MAD)
+    if (insurance.type === bookcarsTypes.CarInsuranceType.ZeroFranchise && insurance.franchiseAmount !== 0) {
+      record('franchiseAmount', insurance.franchiseAmount, 0)
+      insurance.franchiseAmount = 0
+    }
+    record('liabilityCap', insurance.liabilityCap, cap)
+    insurance.liabilityCap = cap
+    insurance.rcOnlyFullLiability = false
   }
   if (patch.depositMethod !== undefined) {
     if (!Object.values(bookcarsTypes.DepositMethod).includes(patch.depositMethod)) {

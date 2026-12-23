@@ -21,6 +21,7 @@ interface Props {
   supplierId?: string
   lifecycle?: bookcarsTypes.ContractLifecycle
   depositAmount?: number
+  money?: { paidRent: number, contractTotal: number, outstanding: number, depositHeld: number, currency: string } | null
   /** GA-PAR-11: amendment history rows from the booking (read-only). */
   amendmentHistory?: bookcarsTypes.BookingAmendment[]
   /** Next pass - item 2: the early-return stamp, when the car came back
@@ -126,7 +127,7 @@ const localizedContractError = (err: unknown): string => {
   return raw
 }
 
-const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, amendmentHistory, earlyReturn, whatsApp, onCompleted, onLifecycleChange }: Props) => {
+const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, money, amendmentHistory, earlyReturn, whatsApp, onCompleted, onLifecycleChange }: Props) => {
   const { user } = useUserContext() as UserContextType
   const agencyPermissions = useAgencyPermissions()
   // 2026-12-23 owner ruling: Owner/Manager charges auto-approve at
@@ -157,7 +158,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
   // survive a page reload (re-downloading no longer needs a re-create).
   const [snapshots, setSnapshots] = useState<bookcarsTypes.ContractSnapshot[]>([])
   const [currentLifecycle, setCurrentLifecycle] = useState(lifecycle)
-  const [form, setForm] = useState({ odometer: '', fuelLevel: '', condition: '', damageNote: '' })
+  const [form, setForm] = useState({ odometer: '', fuelLevel: '', condition: '', damageNote: '', occurredAt: '' })
   const [chargeForm, setChargeForm] = useState({ type: bookcarsTypes.ContractChargeType.Damage as bookcarsTypes.ContractChargeType, amount: '', currency: 'MAD', reason: '' })
   const [busy, setBusy] = useState(false)
   // Final-verify 23 Dec: synchronous lock (state-only busy let a
@@ -367,7 +368,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     setError('')
     try {
       const payload: bookcarsTypes.CreateContractInspectionPayload = {
-        occurredAt: new Date().toISOString(),
+        occurredAt: form.occurredAt ? new Date(form.occurredAt).toISOString() : new Date().toISOString(),
         photoFiles,
         checklist,
         photos: PHOTO_SLOTS.filter((slot) => slotPhotos[slot]).map((slot) => ({ slot, file: slotPhotos[slot]! })),
@@ -382,7 +383,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
       if (result.booking.lifecycle) {
         onLifecycleChange?.(result.booking.lifecycle)
       }
-      setForm({ odometer: '', fuelLevel: '', condition: '', damageNote: '' })
+      setForm({ odometer: '', fuelLevel: '', condition: '', damageNote: '', occurredAt: '' })
       setPhotoFiles([])
       setSlotPhotos({})
       setChecklist({})
@@ -523,7 +524,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     setBusy(true)
     setError('')
     try {
-      const hasDeposit = deposit.held !== '' || deposit.kept !== ''
+      const hasDeposit = (deposit.held !== '' || deposit.kept !== '') && !(Number(deposit.held || 0) === 0 && Number(deposit.kept || 0) === 0)
       const settlement: bookcarsTypes.DepositSettlement | undefined = hasDeposit ? {
         heldAmount: Number(deposit.held),
         keptAmount: Number(deposit.kept || 0),
@@ -612,7 +613,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
     ask({
     title: type === 'handover' ? strings.HANDOVER : strings.RETURN,
     body: (type === 'handover' ? strings.CONFIRM_HANDOVER_BODY : strings.CONFIRM_RETURN_BODY)
-      .replace('{odometer}', form.odometer || '—').replace('{fuel}', form.fuelLevel || '—'),
+      .replace('{odometer}', form.odometer || '—').replace('{fuel}', form.fuelLevel || '—') + (form.occurredAt ? ` | ${formatDateTime(new Date(form.occurredAt).toISOString())}` : ''),
     confirmLabel: type === 'handover' ? strings.HANDOVER : strings.RETURN,
     onConfirm: async () => {
       await inspection(type)
@@ -716,6 +717,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
               <TextField label={strings.ODOMETER} type="number" required value={form.odometer} onChange={(e) => setForm({ ...form, odometer: e.target.value })} inputProps={{ min: 0 }} helperText={helpStrings.CAR_C28_ODO} />
               <TextField label={strings.FUEL} type="number" required value={form.fuelLevel} onChange={(e) => setForm({ ...form, fuelLevel: e.target.value })} inputProps={{ min: 0, max: 100 }} error={form.fuelLevel !== '' && (Number(form.fuelLevel) < 0 || Number(form.fuelLevel) > 100)} helperText={helpStrings.BK_H23} />
+              <TextField label={strings.OCCURRED_AT} type="datetime-local" value={form.occurredAt} onChange={(e) => setForm({ ...form, occurredAt: e.target.value })} InputLabelProps={{ shrink: true }} helperText={strings.OCCURRED_AT_HELP} />
               <TextField label={strings.CONDITION} value={form.condition} onChange={(e) => setForm({ ...form, condition: e.target.value })} />
               <TextField label={strings.DAMAGE} value={form.damageNote} onChange={(e) => setForm({ ...form, damageNote: e.target.value })} />
             </div>
@@ -889,8 +891,27 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, a
               </>
             )}
             <Divider sx={{ my: 1 }} />
+            <Typography variant="subtitle1" component="h3">{strings.MONEY_SUMMARY}</Typography>
+            {(() => {
+              const approvedTotal = charges.filter((x) => x.status === bookcarsTypes.ApprovalDecision.Approved).reduce((s, x) => s + Number(x.amount || 0), 0)
+              const rejectedTotal = charges.filter((x) => x.status === bookcarsTypes.ApprovalDecision.Rejected).reduce((s, x) => s + Number(x.amount || 0), 0)
+              const actualTotal = earlyReturn ? earlyReturn.adjustedRentalTotal : (money?.contractTotal ?? 0)
+              const paid = money?.paidRent ?? 0
+              const due = actualTotal + approvedTotal
+              const overpaid = Math.max(0, paid - due)
+              const cur = money?.currency || 'MAD'
+              return (
+                <>
+                  <Typography variant="body2">{`${strings.MONEY_ACTUAL_TOTAL}: ${actualTotal} ${cur}${earlyReturn ? ` (${earlyReturn.actualDays}/${earlyReturn.scheduledDays} ${strings.MONEY_DAYS})` : ''} | ${strings.MONEY_APPROVED_CHARGES}: ${approvedTotal} ${cur} | ${strings.MONEY_REJECTED_EXCLUDED}: ${rejectedTotal} ${cur}`}</Typography>
+                  <Typography variant="body2">{`${strings.MONEY_PAID}: ${paid} ${cur} | ${strings.MONEY_DUE}: ${due} ${cur} | ${overpaid > 0 ? `${strings.MONEY_OVERPAID}: ${overpaid} ${cur} — ${strings.MONEY_CHOOSE_DISPOSITION}` : `${strings.MONEY_REMAINING}: ${Math.max(0, due - paid)} ${cur}`}`}</Typography>
+                  <Typography variant="body2">{Number(depositAmount || 0) <= 0 ? strings.MONEY_ZERO_DEPOSIT : `${strings.DEPOSIT_HELD}: ${depositAmount} ${cur}`}</Typography>
+                  {hasPendingCharge && <Alert severity="warning" sx={{ mt: 1 }}>{strings.MONEY_PENDING_DECIDE}</Alert>}
+                </>
+              )
+            })()}
+            <Divider sx={{ my: 1 }} />
             <Typography variant="subtitle1" component="h3">{strings.DEPOSIT_SETTLEMENT}<HelpIcon text={`${strings.HELP_DEPOSIT} ${helpStrings.BK_H27}`} /></Typography>
-            {(depositAmount === undefined || depositAmount === null || Number(depositAmount) <= 0) && <Alert severity="warning" sx={{ mt: 1 }}>{strings.DEPOSIT_NONE_COLLECTED}</Alert>}
+            {(depositAmount === undefined || depositAmount === null || Number(depositAmount) <= 0) && <Alert severity="info" sx={{ mt: 1 }}>{strings.MONEY_ZERO_DEPOSIT}</Alert>}
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', marginTop: 8 }}>
               <TextField label={strings.DEPOSIT_HELD} type="number" value={deposit.held} onChange={(e) => setDeposit({ ...deposit, held: e.target.value })} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />
               <TextField label={strings.DEPOSIT_KEPT} type="number" value={deposit.kept} onChange={(e) => setDeposit({ ...deposit, kept: e.target.value })} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />

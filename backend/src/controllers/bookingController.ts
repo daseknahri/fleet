@@ -9203,8 +9203,12 @@ const recordDamageLocked = async (req: Request, res: Response) => {
         ).slice(0, 1000),
         amount: plan.amount,
         currency,
-        status: bookcarsTypes.ApprovalDecision.Pending,
+        // Recorder is Owner/Manager only: auto-approved like manual
+        // owner/manager charges, recorded who/when.
+        status: bookcarsTypes.ApprovalDecision.Approved,
         requestedBy: scope.sessionUser._id,
+        decidedBy: scope.sessionUser._id,
+        decidedAt: new Date(),
       })
     }
     try {
@@ -9216,21 +9220,7 @@ const recordDamageLocked = async (req: Request, res: Response) => {
       }
       throw saveErr
     }
-    if (autoCharge && approvalRequiredFor(autoCharge.amount, autoCharge.currency)) {
-      try {
-        await produceApprovalRequest({
-          supplier: booking.supplier,
-          subjectType: 'contract-charge',
-          subject: autoCharge._id.toString(),
-          amount: autoCharge.amount,
-          currency: autoCharge.currency,
-          requestedBy: scope.sessionUser._id,
-          reason: `Contract charge damage on booking ${booking._id}: ${autoCharge.reason}`,
-        })
-      } catch (producerErr) {
-        logger.error('[booking.recordDamage] approval producer failed', producerErr)
-      }
-    }
+    // Auto-approved above: no approval-queue request.
     res.json(booking)
   } catch (err) {
     logger.error(`[booking.recordDamage] ${i18n.t('ERROR')} ${req.params.id}`, err)

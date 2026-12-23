@@ -2,6 +2,7 @@ import { PDFDocument, PDFImage, PDFFont, PDFPage, StandardFonts, rgb } from 'pdf
 import fontkit from '@pdf-lib/fontkit'
 import { amiriRegularFontBytes } from './arabicFontBase64'
 import { shapeArabicLine, wrapArabicParagraph, wrapLatinParagraph } from './arabicText'
+import { casablancaWallParts } from './casablancaWall'
 
 /**
  * Printable rental contract (checkpoint copy) — FR + AR, A4.
@@ -20,6 +21,7 @@ export interface PrintContractInput {
   car: { name?: string, make?: string, model?: string, year?: number, licensePlate?: string, fuelPolicy?: string, mileageAllowance?: number, odometerKm?: number, insuranceProvider?: string, insurancePolicyNumber?: string, insuranceExpiryDate?: Date | string, technicalInspectionExpiryDate?: Date | string }
   rental: { from: Date | string, to: Date | string, pickupLocation?: string, dropOffLocation?: string, rentalTotal?: number, currency: string, deliveryAddress?: string, collectionAddress?: string, depositAmount?: number, depositMethod?: string, insuranceType?: string, franchiseAmount?: number, franchiseReducedAmount?: number, buybackTaken?: string, liabilityCap?: number, rcOnlyFullLiability?: boolean }
   handover?: { occurredAt?: Date | string, odometer?: number | null, fuelLevel?: number | null, condition?: string, damageNote?: string, checklist?: { spareWheelAndTools?: boolean, radio?: boolean, washed?: boolean } | null } | null
+  returnInspection?: { occurredAt?: Date | string, odometer?: number | null, fuelLevel?: number | null, condition?: string, damageNote?: string, checklist?: { spareWheelAndTools?: boolean, radio?: boolean, washed?: boolean } | null } | null
   signatureImage?: Buffer | Uint8Array | null
   signedAt?: Date | string | null
   stampImage?: Buffer | Uint8Array | null
@@ -40,7 +42,8 @@ return ''
 return ''
 }
   const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`
+  const w = casablancaWallParts(d)
+  return `${p(w.day)}/${p(w.month)}/${w.year} ${p(w.hour)}:${p(w.minute)}`
 }
 const fmtDay = (v?: Date | string | null): string => fmtDate(v).slice(0, 10)
 const money = (v?: number | null, cur = ''): string => (v === undefined || v === null || Number.isNaN(Number(v)) ? '' : `${Number(v).toLocaleString('fr-FR')} ${cur}`.trim())
@@ -144,7 +147,8 @@ row('Conducteur additionnel', 'سائق إضافي', input.additionalDriverName)
   row('Visite technique exp.', 'انتهاء الفحص التقني', fmtDay(input.car.technicalInspectionExpiryDate))
 
   section('4. PÉRIODE ET CONDITIONS', 'المدة والشروط')
-  two(['Départ', 'الانطلاق', fmtDate(input.rental.from)], ['Retour prévu', 'الإرجاع المقرر', fmtDate(input.rental.to)])
+  two(['Départ prévu', 'الانطلاق المقرر', fmtDate(input.rental.from)], ['Retour prévu', 'الإرجاع المقرر', fmtDate(input.rental.to)])
+  two(['Sortie réelle', 'الخروج الفعلي', input.handover?.occurredAt ? fmtDate(input.handover.occurredAt) : ''], ['Retour réel', 'الإرجاع الفعلي', input.returnInspection?.occurredAt ? fmtDate(input.returnInspection.occurredAt) : ''])
   two(['Lieu de depart', 'مكان الانطلاق', input.rental.pickupLocation], ['Lieu de retour', 'مكان الإرجاع', input.rental.dropOffLocation])
   if (input.rental.deliveryAddress) {
     row('Livraison au client (adresse + frais inclus)', 'التوصيل إلى الزبون (العنوان + الرسوم)', input.rental.deliveryAddress)
@@ -171,7 +175,7 @@ row('Plafond responsabilite', 'سقف مسؤولية الزبون', money(input.
     section('5. ÉTAT DES LIEUX AU DÉPART', 'حالة السيارة عند الانطلاق')
     const ck = input.handover.checklist || {}
     const yn = (v?: boolean) => (v === true ? 'Oui' : v === false ? 'Non' : 'Non note')
-    row('Remise le', 'سُلّمت بتاريخ', fmtDate(input.handover.occurredAt))
+    row('Sortie réelle le', 'الخروج الفعلي', fmtDate(input.handover.occurredAt))
     row('Checklist départ', 'قائمة الانطلاق', `${yn(ck.spareWheelAndTools)} - ${yn(ck.radio)} - ${yn(ck.washed)}`)
     if (input.handover.condition) {
 row('État général', 'الحالة العامة', input.handover.condition)
@@ -179,6 +183,19 @@ row('État général', 'الحالة العامة', input.handover.condition)
     if (input.handover.damageNote) {
 row('Dommages notés', 'أضرار مسجلة', input.handover.damageNote)
 }
+  }
+
+  if (input.returnInspection) {
+    section('5B. ÉTAT DES LIEUX AU RETOUR', 'حالة السيارة عند الإرجاع')
+    row('Retour réel le', 'الإرجاع الفعلي', fmtDate(input.returnInspection.occurredAt))
+    two(['Compteur retour (km)', 'العداد عند الإرجاع', input.returnInspection.odometer != null ? String(input.returnInspection.odometer) : ''],
+      ['Carburant retour', 'الوقود عند الإرجاع', input.returnInspection.fuelLevel != null ? `${input.returnInspection.fuelLevel}%` : ''])
+    if (input.returnInspection.condition) {
+      row('État général retour', 'الحالة العامة عند الإرجاع', input.returnInspection.condition)
+    }
+    if (input.returnInspection.damageNote) {
+      row('Dommages retour', 'أضرار عند الإرجاع', input.returnInspection.damageNote)
+    }
   }
 
   section('6. DÉCLARATION ET SIGNATURES', 'التصريح والتوقيعات')

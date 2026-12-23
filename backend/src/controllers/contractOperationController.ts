@@ -149,6 +149,7 @@ const contractFileKind = (filename: string): 'photo' | 'signature-handover' | 's
 const earlyReturnWouldReprice = (
   booking: env.Booking,
   occurredAt: Date,
+  actualFrom?: Date | null,
 ): boolean => {
   const scheduledTo = new Date(booking.to)
   // R9-39 (a') — a return before `from` (early handover + immediate
@@ -164,7 +165,7 @@ const earlyReturnWouldReprice = (
   const hasRealSnapshot = !!snapshot && typeof snapshot.rentalTotal === 'number'
   const basisTotal = hasRealSnapshot ? Number(snapshot.rentalTotal) : Number(booking.price || 0)
   const scheduledDays = helper.daysOrZero(booking.from, booking.to)
-  const actualDays = Math.max(1, helper.daysOrZero(booking.from, occurredAt))
+  const actualDays = Math.max(1, helper.daysOrZero(actualFrom || booking.from, occurredAt))
   return scheduledDays >= 1 && actualDays >= 1 && actualDays < scheduledDays && Number.isFinite(basisTotal) && basisTotal >= 0
 }
 
@@ -172,8 +173,9 @@ const applyEarlyReturnAdjustment = (
   booking: env.Booking,
   occurredAt: Date,
   actor?: mongoose.Types.ObjectId,
+  actualFrom?: Date | null,
 ): boolean => {
-  if (!earlyReturnWouldReprice(booking, occurredAt)) {
+  if (!earlyReturnWouldReprice(booking, occurredAt, actualFrom)) {
     return false
   }
   const snapshot = booking.financialSnapshot
@@ -182,7 +184,7 @@ const applyEarlyReturnAdjustment = (
   const currency = String((hasRealSnapshot ? snapshot.baseCurrency : undefined) || env.BASE_CURRENCY).toUpperCase()
   const exponent = currencyExponent(currency)
   const scheduledDays = helper.daysOrZero(booking.from, booking.to)
-  const actualDays = Math.max(1, helper.daysOrZero(booking.from, occurredAt))
+  const actualDays = Math.max(1, helper.daysOrZero(actualFrom || booking.from, occurredAt))
   // Flat fees (one-way + delivery + collection, 22 Dec 2026) are not
   // rent: the car was delivered/collected once, so an early return
   // re-prices only the rent part and re-adds the flat fees whole
@@ -547,7 +549,7 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
         // AMENDMENT_ISSUED_INVOICE guard) before the inspection is
         // created — void + reissue is the remedy. A return that
         // would NOT re-price (on-time / late) is unaffected.
-        if (earlyReturnWouldReprice(booking!, payload.occurredAt)) {
+        if (earlyReturnWouldReprice(booking!, payload.occurredAt, handover ? new Date(handover.occurredAt) : null)) {
           const activeInvoice = await findActiveInvoice(booking!._id, booking!.supplier, session)
           if (activeInvoice && activeInvoice.status === bookcarsTypes.InvoiceStatus.Issued) {
             throw new Error(`EARLY_RETURN_ISSUED_INVOICE: Return re-price refused because invoice ${activeInvoice.number} is already issued. Void the invoice to re-price.`)
@@ -597,7 +599,8 @@ throw new Error('INVALID_CONTRACT_TRANSITION')
       // applyEarlyReturnAdjustment). On-time/late returns do nothing.
       let earlyReturnRepriced = false
       if (type === bookcarsTypes.InspectionType.Return) {
-        earlyReturnRepriced = applyEarlyReturnAdjustment(booking!, payload.occurredAt, actor)
+        const handoverInsp = await ContractInspection.findOne({ booking: booking!._id, supplier: booking!.supplier, type: bookcarsTypes.InspectionType.Handover }).sort({ occurredAt: -1, createdAt: -1 }).session(session)
+        earlyReturnRepriced = applyEarlyReturnAdjustment(booking!, payload.occurredAt, actor, handoverInsp ? new Date(handoverInsp.occurredAt) : null)
       }
       await booking!.save({ session })
       // R9-03 — the re-price moves the Draft invoice too (same call
@@ -1354,6 +1357,12 @@ export const createSnapshot = async (req: Request, res: Response) => {
         ? { address: booking.returnCollection.address, phone: booking.returnCollection.phone, fee: Number(booking.returnCollection.fee || 0) }
         : undefined,
       currency: String(booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase(),
+      period: {
+        plannedFrom: booking.from,
+        plannedTo: booking.earlyReturn?.scheduledTo || booking.to,
+        actualFrom: [...inspections].reverse().find((x) => x.type === bookcarsTypes.InspectionType.Handover)?.occurredAt,
+        actualTo: [...inspections].reverse().find((x) => x.type === bookcarsTypes.InspectionType.Return)?.occurredAt,
+      },
       inspections: (inspections as env.ContractInspection[]).map((x) => ({
         type: x.type,
         occurredAt: x.occurredAt,
@@ -1429,7 +1438,7 @@ export const printContract = async (req: Request, res: Response) => {
       User.findById(booking.supplier).select('fullName companyName phone whatsappNumber email fiscalAddress city ice registreCommerce identifiantFiscal patente stampFile contractTermsFr contractTermsAr').lean(),
       User.findById(booking.driver).select('fullName phone whatsappNumber email birthDate cinNumber cinExpiry passportNumber passportExpiry licenseNumber licenseExpiry location companyName').lean(),
       Car.findById(booking.car).select('name make model year licensePlate odometerKm fuelPolicy mileage insuranceProvider insurancePolicyNumber insuranceExpiryDate technicalInspectionExpiryDate insuranceType franchiseAmount franchiseReducedAmount').lean(),
-      ContractInspection.find({ booking: booking._id, supplier: booking.supplier, type: bookcarsTypes.InspectionType.Handover }).sort({ occurredAt: 1 }).lean(),
+      ContractInspection.find({ booking: booking._id, supplier: booking.supplier }).sort({ occurredAt: 1 }).lean(),
     ])
     const locationName = async (id?: unknown): Promise<string | undefined> => {
       if (!id) return undefined
@@ -1446,7 +1455,10 @@ export const printContract = async (req: Request, res: Response) => {
     if (addId) {
       try { additionalDriverName = (await AdditionalDriver.findById(addId as string).select('fullName').lean())?.fullName } catch { additionalDriverName = undefined }
     }
-    const handover = inspections.length ? inspections[inspections.length - 1] : null
+    const handoverList = inspections.filter((x) => x.type === bookcarsTypes.InspectionType.Handover)
+    const returnList = inspections.filter((x) => x.type === bookcarsTypes.InspectionType.Return)
+    const handover = handoverList.length ? handoverList[handoverList.length - 1] : null
+    const returnInsp = returnList.length ? returnList[returnList.length - 1] : null
     const reference = booking.reference || String(booking._id)
     const qrPayload = contractSnapshotQrPayload(reference, String(booking.supplier))
     let qrPng: Buffer | null = null
@@ -1488,7 +1500,7 @@ export const printContract = async (req: Request, res: Response) => {
         technicalInspectionExpiryDate: car?.technicalInspectionExpiryDate,
       },
       rental: {
-        from: booking.from, to: booking.to, pickupLocation, dropOffLocation,
+        from: booking.from, to: booking.earlyReturn?.scheduledTo || booking.to, pickupLocation, dropOffLocation,
         rentalTotal: booking.financialSnapshot?.rentalTotal ?? booking.price,
         currency: String(booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase(),
         deliveryAddress: booking.delivery?.requested
@@ -1509,6 +1521,10 @@ export const printContract = async (req: Request, res: Response) => {
       handover: handover ? {
         occurredAt: handover.occurredAt, odometer: handover.odometer, fuelLevel: handover.fuelLevel,
         condition: handover.condition, damageNote: handover.damageNote, checklist: handover.checklist,
+      } : null,
+      returnInspection: returnInsp ? {
+        occurredAt: returnInsp.occurredAt, odometer: returnInsp.odometer, fuelLevel: returnInsp.fuelLevel,
+        condition: returnInsp.condition, damageNote: returnInsp.damageNote, checklist: returnInsp.checklist,
       } : null,
       signatureImage,
       signedAt: booking.onlineSignature?.signedAt || handover?.occurredAt || null,
@@ -2087,7 +2103,8 @@ export const complete = async (req: Request, res: Response) => {
     // Wave 2.8 (C5) — a snapshot is stale vs charge decisions too: a
     // charge created or decided after the snapshot was generated is not
     // in the PDF. Completion demands a fresh snapshot.
-    const chargesForFreshness = await ContractCharge.find({ booking: booking!._id, supplier: booking!.supplier }).select('createdAt decidedAt').lean() as unknown as Array<{ createdAt?: Date, decidedAt?: Date }>
+    // Rejected charges are excluded from money and PDF: they never block completion or force a snapshot regen.
+    const chargesForFreshness = await ContractCharge.find({ booking: booking!._id, supplier: booking!.supplier, status: bookcarsTypes.ApprovalDecision.Approved }).select('createdAt decidedAt').lean() as unknown as Array<{ createdAt?: Date, decidedAt?: Date }>
     let latestChargeAt: Date | null = null
     for (const charge of chargesForFreshness) {
       for (const at of [charge.createdAt, charge.decidedAt]) {
@@ -2238,7 +2255,8 @@ export const complete = async (req: Request, res: Response) => {
     // covers the posted deposit total (a supplied amount must equal
     // it, the same kept+returned=held arithmetic the settlement
     // enforces — a waived deposit keeps the whole posted total).
-    if (depositCollected && !settlementInput && !dispositionInput) {
+    const zeroDeposit = toMinorUnits(receivableBefore.refundableDeposit, currency) === 0 && toMinorUnits(receivableBefore.depositPayments, currency) === 0
+    if (!zeroDeposit && depositCollected && !settlementInput && !dispositionInput) {
       res.status(409).send(`DEPOSIT_SETTLEMENT_REQUIRED: The deposit was collected (${receivableBefore.depositPayments} ${currency}) and no deposit settlement was supplied. Settle the deposit, or record an explicit disposition (depositDisposition: returned-outside-system or waived, with a reason of 3 to 1000 characters).`)
       return
     }

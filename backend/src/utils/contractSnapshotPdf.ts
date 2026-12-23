@@ -4,6 +4,7 @@ import QRCode from 'qrcode'
 import fontkit from '@pdf-lib/fontkit'
 import { amiriRegularFontBytes } from './arabicFontBase64'
 import { shapeArabicLine, wrapArabicParagraph, wrapLatinParagraph } from './arabicText'
+import { casablancaWallParts } from './casablancaWall'
 
 /**
  * GA-PAR-14 — contract snapshot PDF renderer (generate-on-demand).
@@ -95,6 +96,7 @@ export interface ContractSnapshotPdfInput {
   /** Collection from the customer (22 Dec 2026), when requested. */
   collection?: { address?: string, phone?: string, fee: number } | null
   currency: string
+  period?: { plannedFrom?: Date | string, plannedTo?: Date | string, actualFrom?: Date | string, actualTo?: Date | string } | null
   inspections: ContractSnapshotPdfInspection[]
   charges: ContractSnapshotPdfCharge[]
   onlineSignature?: { signedAt: Date | string, contentHash?: string } | null
@@ -135,6 +137,15 @@ const sanitize = (value: unknown): string => String(value ?? '')
   .replace(/“/g, '"')
   .replace(/”/g, '"')
   .replace(/[^\x20-\x7E\xA0-\xFF]/g, '')
+
+const fmtCasa = (v?: Date | string | null): string => {
+  if (!v) return '-'
+  const d = new Date(v)
+  if (Number.isNaN(d.getTime())) return '-'
+  const p = (n: number) => String(n).padStart(2, '0')
+  const w = casablancaWallParts(d)
+  return `${p(w.day)}/${p(w.month)}/${w.year} ${p(w.hour)}:${p(w.minute)} (Casablanca)`
+}
 
 const CHECKLIST_ROWS: { key: keyof ContractSnapshotPdfChecklist, label: string }[] = [
   { key: 'spareWheelAndTools', label: 'Spare wheel & tools' },
@@ -226,6 +237,12 @@ export const renderContractSnapshotPdf = async (input: ContractSnapshotPdfInput)
     `Contract: ${input.reference}`,
     `Generated: ${new Date(input.generatedAt).toISOString()}`,
     `Rental total: ${input.rentalTotal ?? '-'} ${input.currency}`,
+    ...(input.period ? [
+      `Depart prevu / Planned pickup: ${fmtCasa(input.period.plannedFrom)}`,
+      `Retour prevu / Planned return: ${fmtCasa(input.period.plannedTo)}`,
+      `Sortie reelle / Actual pickup: ${fmtCasa(input.period.actualFrom)}`,
+      `Retour reel / Actual return: ${fmtCasa(input.period.actualTo)}`,
+    ] : []),
     ...(input.delivery
       ? [`Delivery to customer: ${input.delivery.address || '-'}${input.delivery.phone ? ` (${input.delivery.phone})` : ''} - fee ${input.delivery.fee} ${input.currency} (included in rental total)`]
       : []),
@@ -234,7 +251,7 @@ export const renderContractSnapshotPdf = async (input: ContractSnapshotPdfInput)
       : []),
     '',
     'Inspections:',
-    ...input.inspections.map((x) => `${x.type} | ${new Date(x.occurredAt).toISOString()} | odometer ${x.odometer ?? '-'} | fuel ${x.fuelLevel ?? '-'} | ${x.condition || ''} | damage ${x.damageNote || '-'}`),
+    ...input.inspections.map((x) => `${x.type} | ${fmtCasa(x.occurredAt)} | odometer ${x.odometer ?? '-'} | fuel ${x.fuelLevel ?? '-'} | ${x.condition || ''} | damage ${x.damageNote || '-'}`),
   ]
   lines.push(...etatGridLines(input.inspections))
   lines.push(

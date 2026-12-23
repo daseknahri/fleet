@@ -133,7 +133,7 @@ export const getContractReceivable = async (
   // loading it here, only on the snapshot-less path.
   const snapshotRentalTotal = Number(booking.financialSnapshot?.rentalTotal || 0)
   const snapshotDepositAmount = Number(booking.financialSnapshot?.depositAmount || 0)
-  const hasFinancialSnapshot = snapshotRentalTotal > 0 || snapshotDepositAmount > 0
+  const hasFinancialSnapshot = typeof booking.financialSnapshot?.rentalTotal === 'number' || typeof booking.financialSnapshot?.depositAmount === 'number'
   // A quoted snapshot deposit is the contract figure and is
   // respected as-is (the clamp governs quote creation and the
   // ledger collection cap, not a deposit already quoted).
@@ -634,7 +634,7 @@ export const getContractReceivables = async (
     const exponent = currencyExponent(currency)
     const rentalTotal = Number(booking.financialSnapshot?.rentalTotal || booking.price || 0)
     const snapshotDepositAmount = Number(booking.financialSnapshot?.depositAmount || 0)
-    const hasFinancialSnapshot = Number(booking.financialSnapshot?.rentalTotal || 0) > 0 || snapshotDepositAmount > 0
+    const hasFinancialSnapshot = typeof booking.financialSnapshot?.rentalTotal === 'number' || typeof booking.financialSnapshot?.depositAmount === 'number'
     const refundableDeposit = hasFinancialSnapshot
       ? snapshotDepositAmount
       : (depositByCar.get(carIdByBooking.get(key) || '') || 0)
