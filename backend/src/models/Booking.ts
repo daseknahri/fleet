@@ -630,6 +630,11 @@ const bookingSchema = new Schema<env.Booking>(
       type: String,
       select: false,
     },
+    // Guided QR inspection upload: revocation anchor, same discipline.
+    inspectionUploadNonce: {
+      type: String,
+      select: false,
+    },
 
     // GA-PAR-22: trash / restore (scorecard #47). Trashed is a
     // timestamp, not a status: absent/`null` = live, set = trashed.

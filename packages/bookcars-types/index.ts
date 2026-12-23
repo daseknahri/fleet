@@ -611,6 +611,7 @@ export interface ContractInspection {
   photoFiles?: string[]
   checklist?: InspectionChecklist
   photos?: InspectionPhoto[]
+  videoFiles?: string[]
   signatureFile?: string
   acknowledgedBy?: string | User
   actor?: string | User
@@ -628,6 +629,7 @@ export interface CreateContractInspectionPayload {
   photoFiles?: string[]
   checklist?: InspectionChecklist
   photos?: InspectionPhoto[]
+  videoFiles?: string[]
   signatureFile?: string
 }
 
@@ -1201,6 +1203,24 @@ export interface OnlineSignature {
 }
 
 /** GA-PAR-12 — response of the staff issue-link endpoint. */
+export interface InspectionUploadLinkResponse {
+  url: string
+  qrPngDataUrl: string
+  expiresAt: Date
+  type: InspectionType
+}
+
+export interface InspectionUploadSummary {
+  reference?: string
+  carName: string
+  type: InspectionType
+  expiresAt: Date
+  slotsDone: InspectionPhotoSlot[]
+  videoCount: number
+  maxPhotoBytes: number
+  maxVideoBytes: number
+}
+
 export interface SigningLinkResponse {
   url: string
   expiresAt: Date

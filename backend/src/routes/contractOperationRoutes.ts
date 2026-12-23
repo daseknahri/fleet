@@ -5,7 +5,7 @@ import agencyAuth from '../middlewares/agencyAuth'
 import multer from 'multer'
 import * as controller from '../controllers/contractOperationController'
 const router = express.Router()
-router.post(routes.uploadFile, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }).single('file'), controller.uploadFile)
+router.post(routes.uploadFile, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } }).single('file'), controller.uploadFile)
 router.delete(routes.deleteFile, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), controller.deleteFile)
 router.get(routes.getFile, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), controller.getFile)
 router.get(routes.list, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), controller.list)

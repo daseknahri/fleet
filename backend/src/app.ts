@@ -42,6 +42,7 @@ import agencyReturnSettingsRoutes from './routes/agencyReturnSettingsRoutes'
 import approvalRoutes from './routes/approvalRoutes'
 import contractOperationRoutes from './routes/contractOperationRoutes'
 import signingRoutes from './routes/signingRoutes'
+import inspectionUploadRoutes from './routes/inspectionUploadRoutes'
 import reportRoutes from './routes/reportRoutes'
 import importRoutes from './routes/importRoutes'
 import globalSearchRoutes from './routes/globalSearchRoutes'
@@ -118,6 +119,7 @@ app.use('/', supplierRoutes)
 // POST /api/bookings/:page/:size/:language pattern would otherwise
 // swallow /api/bookings/:id/signing-link/revoke (3 segments).
 app.use('/', signingRoutes)
+app.use('/', inspectionUploadRoutes)
 app.use('/', bookingRoutes)
 app.use('/', locationRoutes)
 app.use('/', notificationRoutes)

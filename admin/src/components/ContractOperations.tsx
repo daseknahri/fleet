@@ -176,6 +176,10 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
   const signatureThumbsRef = useRef<Record<string, string>>({})
   const [checklist, setChecklist] = useState<bookcarsTypes.InspectionChecklist>({})
   const [slotPhotos, setSlotPhotos] = useState<Partial<Record<bookcarsTypes.InspectionPhotoSlot, string>>>({})
+  const [videoFiles, setVideoFiles] = useState<string[]>([])
+  const videoInput = useRef<HTMLInputElement>(null)
+  const [qrLink, setQrLink] = useState<bookcarsTypes.InspectionUploadLinkResponse>()
+  const [phoneMedia, setPhoneMedia] = useState<{ type: string, kind: string, slot?: bookcarsTypes.InspectionPhotoSlot, file: string }[]>([])
   const pendingSlot = useRef<bookcarsTypes.InspectionPhotoSlot | null>(null)
   const slotInput = useRef<HTMLInputElement>(null)
   const [preview, setPreview] = useState<bookcarsTypes.SettlementPreview>()
@@ -296,7 +300,39 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
 
   const openPhoto = (filename: string) => openBlob(() => ContractOperationService.fetchFileUrl(bookingId, filename, supplierId))
 
-  const upload = async (file: File, kind: 'photo' | 'signature'): Promise<boolean> => {
+  useEffect(() => {
+    if (!qrLink) return undefined
+    let cancelled = false
+    const poll = async () => {
+      try {
+        const media = await ContractOperationService.listPendingInspectionMedia(bookingId, supplierId)
+        if (cancelled) return
+        setPhoneMedia(media)
+        setSlotPhotos((current) => {
+          const next = { ...current }
+          for (const item of media) {
+            if (item.kind === 'photo' && item.slot && !next[item.slot]) next[item.slot] = item.file
+          }
+          return next
+        })
+        setVideoFiles((current) => [...new Set([...current, ...media.filter((item) => item.kind === 'video').map((item) => item.file)])])
+      } catch { /* keep polling quietly */ }
+    }
+    void poll()
+    const timer = setInterval(poll, 5000)
+    return () => { cancelled = true; clearInterval(timer) }
+  }, [qrLink, bookingId, supplierId])
+
+  const issueQr = async (type: 'handover' | 'return') => {
+    setError('')
+    try {
+      setQrLink(await ContractOperationService.issueInspectionUploadLink(bookingId, type, supplierId))
+    } catch (err) {
+      setError(localizedContractError(err))
+    }
+  }
+
+  const upload = async (file: File, kind: 'photo' | 'signature' | 'video'): Promise<boolean> => {
     setBusy(true)
     setError('')
     try {
@@ -312,6 +348,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
           ContractOperationService.deleteFile(bookingId, signatureFile, supplierId).catch(() => undefined)
         }
         setSignatureFile(uploaded.filename)
+      } else if (kind === 'video') {
+        setVideoFiles((current) => [...new Set([...current, uploaded.filename])])
       } else if (pendingSlot.current) {
         const slot = pendingSlot.current
         pendingSlot.current = null
@@ -336,7 +374,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
     }
   }
 
-  const onPick = async (event: React.ChangeEvent<HTMLInputElement>, kind: 'photo' | 'signature') => {
+  const onPick = async (event: React.ChangeEvent<HTMLInputElement>, kind: 'photo' | 'signature' | 'video') => {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (file) {
@@ -372,6 +410,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
         photoFiles,
         checklist,
         photos: PHOTO_SLOTS.filter((slot) => slotPhotos[slot]).map((slot) => ({ slot, file: slotPhotos[slot]! })),
+        videoFiles: videoFiles.length ? videoFiles : undefined,
         signatureFile: signatureFile || undefined,
         odometer: form.odometer ? Number(form.odometer) : undefined,
         fuelLevel: form.fuelLevel ? Number(form.fuelLevel) : undefined,
@@ -386,6 +425,9 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
       setForm({ odometer: '', fuelLevel: '', condition: '', damageNote: '', occurredAt: '' })
       setPhotoFiles([])
       setSlotPhotos({})
+      setVideoFiles([])
+      setQrLink(undefined)
+      setPhoneMedia([])
       setChecklist({})
       setSignatureFile('')
       setShowSignaturePad(false)
@@ -735,8 +777,20 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
                 </span>
               ))}
             </div>
-            <Typography variant="subtitle2" component="h4">{strings.PHOTO_SLOTS}</Typography>
-            <input ref={slotInput} hidden type="file" accept="image/*,.pdf" onChange={onPickSlot} />
+            <Typography variant="subtitle2" component="h4">{`${strings.PHOTO_SLOTS} — ${PHOTO_SLOTS.filter((slot) => slot !== bookcarsTypes.InspectionPhotoSlot.Extra && slotPhotos[slot]).length}/6 ${strings.GUIDED_PROGRESS}${videoFiles.length ? ` · ${strings.VIDEO_PROOF} ✓` : ''}`}</Typography>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+              <Button size="small" variant="contained" disabled={busy} onClick={() => void issueQr('handover')}>{strings.QR_HANDOVER}</Button>
+              <Button size="small" variant="contained" disabled={busy} onClick={() => void issueQr('return')}>{strings.QR_RETURN}</Button>
+              {qrLink && (
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 340 }}>
+                  <img src={qrLink.qrPngDataUrl} alt={strings.QR_PHONE} width={220} height={220} />
+                  <Typography variant="caption">{strings.QR_HELP}</Typography>
+                  <Typography variant="caption">{`${strings.PHONE_RECEIVED}: ${phoneMedia.length}`}</Typography>
+                  <Button size="small" onClick={() => { void ContractOperationService.revokeInspectionUploadLink(bookingId, supplierId).catch(() => undefined); setQrLink(undefined) }}>{strings.QR_REVOKE}</Button>
+                </span>
+              )}
+            </div>
+            <input ref={slotInput} hidden type="file" accept="image/*" capture="environment" onChange={onPickSlot} />
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {PHOTO_SLOTS.map((slot) => (
                 <span key={slot}>
@@ -749,6 +803,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
               <input ref={photoInput} hidden type="file" accept="image/*,.pdf" onChange={(e) => onPick(e, 'photo')} />
               <input ref={signatureInput} hidden type="file" accept="image/*,.pdf" onChange={(e) => onPick(e, 'signature')} />
               <Button disabled={busy} variant="outlined" onClick={() => photoInput.current?.click()}>{strings.UPLOAD_PHOTO}</Button>
+              <input ref={videoInput} hidden type="file" accept="video/*" capture="environment" onChange={(e) => void onPick(e, 'video')} />
+              <Button disabled={busy} variant="outlined" onClick={() => videoInput.current?.click()}>{strings.UPLOAD_VIDEO}</Button>
               <Button disabled={busy} variant="outlined" onClick={() => signatureInput.current?.click()}>{strings.UPLOAD_SIGNATURE}</Button>
               <Button disabled={busy} variant="outlined" aria-expanded={showSignaturePad} onClick={() => setShowSignaturePad((current) => !current)}>{strings.DRAW_SIGNATURE}</Button>
             </div>

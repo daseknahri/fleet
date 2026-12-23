@@ -1,0 +1,174 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import { Alert, Button, LinearProgress, Paper, Typography } from '@mui/material'
+import * as bookcarsTypes from ':bookcars-types'
+import * as InspectionUploadService from '@/services/InspectionUploadService'
+import { strings } from '@/lang/inspect-upload'
+import * as langHelper from '@/utils/langHelper'
+
+import '@/assets/css/inspect-upload.css'
+
+/**
+ * Guided QR inspection upload (/inspect/:token) — phone page, no login.
+ * Standalone outside the app layout like /sign/:token so the capability
+ * token cannot leak. Guided slots sortie/retour + walk-around video;
+ * each file uploads immediately and auto-attaches to the contract.
+ */
+
+const SLOTS: { slot: bookcarsTypes.InspectionPhotoSlot, label: () => string }[] = [
+  { slot: bookcarsTypes.InspectionPhotoSlot.Front, label: () => strings.FRONT },
+  { slot: bookcarsTypes.InspectionPhotoSlot.Rear, label: () => strings.REAR },
+  { slot: bookcarsTypes.InspectionPhotoSlot.Right, label: () => strings.RIGHT },
+  { slot: bookcarsTypes.InspectionPhotoSlot.Left, label: () => strings.LEFT },
+  { slot: bookcarsTypes.InspectionPhotoSlot.Dashboard, label: () => strings.DASHBOARD },
+  { slot: bookcarsTypes.InspectionPhotoSlot.Interior, label: () => strings.INTERIOR },
+  { slot: bookcarsTypes.InspectionPhotoSlot.Extra, label: () => strings.EXTRA },
+]
+
+/** Downscale phone photos (max 1920px, JPEG) so uploads stay fast. */
+const shrinkPhoto = async (file: File): Promise<File> => {
+  if (file.size <= 2 * 1024 * 1024) return file
+  try {
+    const bitmap = await createImageBitmap(file)
+    const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(bitmap.width * scale)
+    canvas.height = Math.round(bitmap.height * scale)
+    canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82))
+    return blob ? new File([blob], 'photo.jpg', { type: 'image/jpeg' }) : file
+  } catch {
+    return file
+  }
+}
+
+const InspectUpload = () => {
+  const { token } = useParams<{ token: string }>()
+  const [state, setState] = useState<'loading' | 'ready' | 'invalid'>('loading')
+  const [summary, setSummary] = useState<bookcarsTypes.InspectionUploadSummary>()
+  const [slotsDone, setSlotsDone] = useState<bookcarsTypes.InspectionPhotoSlot[]>([])
+  const [videoCount, setVideoCount] = useState(0)
+  const [busy, setBusy] = useState<string>('')
+  const [progress, setProgress] = useState(0)
+  const [error, setError] = useState('')
+  const pendingSlot = useRef<bookcarsTypes.InspectionPhotoSlot | null>(null)
+  const photoInput = useRef<HTMLInputElement>(null)
+  const videoInput = useRef<HTMLInputElement>(null)
+  const dir = langHelper.getLanguage() === 'ar' ? 'rtl' : 'ltr'
+
+  useEffect(() => {
+    if (!token) { setState('invalid'); return }
+    InspectionUploadService.getSummary(token)
+      .then((data) => {
+        setSummary(data)
+        setSlotsDone(data.slotsDone || [])
+        setVideoCount(data.videoCount || 0)
+        setState('ready')
+      })
+      .catch(() => setState('invalid'))
+  }, [token])
+
+  const send = async (file: File, kind: 'photo' | 'video', slot?: bookcarsTypes.InspectionPhotoSlot) => {
+    if (!token) return
+    setError('')
+    setBusy(kind === 'video' ? 'video' : String(slot))
+    setProgress(0)
+    try {
+      const prepared = kind === 'photo' ? await shrinkPhoto(file) : file
+      if (prepared.size > (kind === 'video' ? 50 : 5) * 1024 * 1024) {
+        setError(strings.TOO_BIG)
+        return
+      }
+      const result = await InspectionUploadService.uploadMedia(token, prepared, kind, slot, setProgress)
+      setSlotsDone(result.slotsDone || [])
+      setVideoCount(result.videoCount || 0)
+    } catch {
+      setError(strings.FAILED)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  if (state === 'loading') return <div dir={dir} className="inspect-upload"><Typography>{strings.LOADING}</Typography></div>
+  if (state === 'invalid' || !summary) {
+    return (
+      <div dir={dir} className="inspect-upload">
+        <Paper className="inspect-card">
+          <Typography variant="h5">{strings.INVALID_TITLE}</Typography>
+          <Typography>{strings.INVALID_TEXT}</Typography>
+        </Paper>
+      </div>
+    )
+  }
+
+  const required = SLOTS.filter(({ slot }) => slot !== bookcarsTypes.InspectionPhotoSlot.Extra)
+  const doneCount = required.filter(({ slot }) => slotsDone.includes(slot)).length
+  const allDone = doneCount === required.length && videoCount > 0
+
+  return (
+    <div dir={dir} className="inspect-upload">
+      <Paper className="inspect-card">
+        <Typography variant="h5">
+          {summary.type === bookcarsTypes.InspectionType.Return ? strings.TITLE_RETURN : strings.TITLE_HANDOVER}
+        </Typography>
+        <Typography variant="subtitle1">{summary.carName}{summary.reference ? ` · ${strings.REFERENCE} ${summary.reference}` : ''}</Typography>
+        <Typography>{strings.INTRO}</Typography>
+        <Typography variant="subtitle2">{doneCount}/{required.length} {strings.PROGRESS}</Typography>
+        <LinearProgress variant="determinate" value={(doneCount / required.length) * 100} />
+        {error && <Alert severity="error">{error}</Alert>}
+        {allDone && <Alert severity="success">{strings.ALL_DONE}</Alert>}
+
+        <input
+          ref={photoInput}
+          hidden
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file && pendingSlot.current) void send(file, 'photo', pendingSlot.current)
+            e.target.value = ''
+          }}
+        />
+        {SLOTS.map(({ slot, label }, index) => {
+          const done = slotsDone.includes(slot)
+          return (
+            <div key={slot} className="inspect-step">
+              <Typography>{index + 1}. {label()}{done ? ` — ${strings.DONE}` : ''}</Typography>
+              <Button
+                variant={done ? 'outlined' : 'contained'}
+                disabled={busy !== ''}
+                onClick={() => { pendingSlot.current = slot; photoInput.current?.click() }}
+              >
+                {busy === slot ? `${strings.UPLOADING} ${progress}%` : done ? strings.RETAKE : strings.TAKE}
+              </Button>
+            </div>
+          )
+        })}
+
+        <div className="inspect-step">
+          <Typography>{SLOTS.length + 1}. {strings.VIDEO}{videoCount > 0 ? ` — ${strings.VIDEO_DONE}` : ''}</Typography>
+          <Typography variant="body2">{strings.VIDEO_TIP}</Typography>
+          <input
+            ref={videoInput}
+            hidden
+            type="file"
+            accept="video/*"
+            capture="environment"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) void send(file, 'video')
+              e.target.value = ''
+            }}
+          />
+          <Button variant={videoCount > 0 ? 'outlined' : 'contained'} disabled={busy !== ''} onClick={() => videoInput.current?.click()}>
+            {busy === 'video' ? `${strings.UPLOADING} ${progress}%` : strings.FILM}
+          </Button>
+          {busy === 'video' && <LinearProgress variant="determinate" value={progress} />}
+        </div>
+      </Paper>
+    </div>
+  )
+}
+
+export default InspectUpload

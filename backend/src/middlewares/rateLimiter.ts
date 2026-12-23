@@ -126,6 +126,12 @@ export const checkoutRateLimiter = createRateLimiter('checkout', undefined, unde
 export const signGetRateLimiter = createRateLimiter('sign-get', 30, 30000)
 export const signPostRateLimiter = createRateLimiter('sign-post', 10, 90000)
 
+// Guided QR inspection upload: phone page, capability token only.
+// GET burst 30/30s; uploads burst 20 then 1 per 15s (7 slots + video
+// + retakes fit, abuse cannot fill the contracts store).
+export const inspectGetRateLimiter = createRateLimiter('inspect-get', 30, 30000)
+export const inspectPostRateLimiter = createRateLimiter('inspect-post', 20, 15000)
+
 // R13-SEC-09 — the unauthenticated country-code lookup gets its own
 // bucket (burst 30, then 1 token per 30 s per IP), so a trivial loop
 // cannot burn the paid ipinfo quota. The per-IP cache in ipinfoHelper
