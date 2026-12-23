@@ -111,6 +111,8 @@
     "skipLibCheck": true                                 /* Skip type checking all .d.ts files. */
   },
   "exclude": [
+    "__tests__/returnConfirmError20261223.test.ts",
+    "__tests__/setupHelp20261223.test.ts",
     "dist",
     "node_modules"
   ],
