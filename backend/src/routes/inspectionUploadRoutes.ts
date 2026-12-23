@@ -1,5 +1,6 @@
 import express from 'express'
 import multer from 'multer'
+import os from 'node:os'
 import routeNames from '../config/inspectionUploadRoutes.config'
 import authJwt from '../middlewares/authJwt'
 import agencyAuth from '../middlewares/agencyAuth'
@@ -8,15 +9,15 @@ import * as controller from '../controllers/inspectionUploadController'
 
 const routes = express.Router()
 
-routes.route(routeNames.issue).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), controller.issueInspectionUploadLink)
-routes.route(routeNames.pending).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), controller.listPendingInspectionMedia)
-routes.route(routeNames.revoke).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), controller.revokeInspectionUploadLink)
+routes.route(routeNames.issue).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordInspections), controller.issueInspectionUploadLink)
+routes.route(routeNames.pending).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordInspections), controller.listPendingInspectionMedia)
+routes.route(routeNames.revoke).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordInspections), controller.revokeInspectionUploadLink)
 
 // Public phone side: capability token only, own rate buckets, video cap.
 routes.route(routeNames.summary).get(inspectGetRateLimiter, controller.getInspectionUploadSummary)
 routes.route(routeNames.upload).post(
   inspectPostRateLimiter,
-  multer({ storage: multer.memoryStorage(), limits: { fileSize: controller.MAX_VIDEO_BYTES } }).single('file'),
+  multer({ storage: multer.diskStorage({ destination: os.tmpdir() }), limits: { fileSize: controller.MAX_VIDEO_BYTES } }).single('file'),
   controller.uploadInspectionMedia,
 )
 

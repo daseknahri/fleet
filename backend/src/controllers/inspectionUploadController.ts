@@ -55,8 +55,9 @@ const staffBooking = async (req: Request, res: Response) => {
   }
   const booking = await (supplier && mongoose.isValidObjectId(supplier)
     ? Booking.findOne({ _id: bookingId, supplier })
-    : Booking.findOne({ _id: bookingId })).select('_id supplier status deletedAt')
+    : Booking.findOne({ _id: bookingId })).select('_id supplier status lifecycle deletedAt')
   if (!booking || booking.deletedAt
+    || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
     || booking.status === bookcarsTypes.BookingStatus.Void
     || booking.status === bookcarsTypes.BookingStatus.Cancelled) {
     res.sendStatus(404)
@@ -124,6 +125,7 @@ const publicBooking = async (req: Request, res: Response): Promise<PublicContext
   const booking = await Booking.findById(parsed.bookingId).select('+inspectionUploadNonce')
   if (!booking || !booking.inspectionUploadNonce || booking.inspectionUploadNonce !== parsed.nonce
     || booking.deletedAt
+    || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
     || booking.status === bookcarsTypes.BookingStatus.Void
     || booking.status === bookcarsTypes.BookingStatus.Cancelled) {
     res.status(400).json({ message: GENERIC_INVALID })
@@ -183,16 +185,27 @@ export const uploadInspectionMedia = async (req: Request, res: Response) => {
       res.status(400).json({ message: 'INVALID_UPLOAD' })
       return
     }
+    const pendingCount = await InspectionMediaUpload.countDocuments({ booking: ctx.booking._id, type: ctx.type as bookcarsTypes.InspectionType, attachedInspection: { $exists: false } })
+    if (pendingCount >= 12) {
+      res.status(400).json({ message: 'UPLOAD_LIMIT' })
+      return
+    }
     const ext = path.extname(file.originalname).toLowerCase()
     const allowed = kind === 'video' ? ['.mp4', '.m4v', '.mov', '.webm'] : ['.jpg', '.jpeg', '.png', '.webp']
     const maxBytes = kind === 'video' ? MAX_VIDEO_BYTES : MAX_PHOTO_BYTES
-    if (!allowed.includes(ext) || file.size <= 0 || file.size > maxBytes || !contentMatchesExtension(file.buffer, ext)) {
+    const head = Buffer.alloc(1024)
+    const handle = await fs.open(file.path, 'r')
+    const { bytesRead } = await handle.read(head, 0, 1024, 0)
+    await handle.close()
+    if (!allowed.includes(ext) || file.size <= 0 || file.size > maxBytes || !contentMatchesExtension(head.subarray(0, bytesRead), ext)) {
+      await fs.unlink(file.path).catch(() => undefined)
       res.status(400).json({ message: kind === 'video' ? 'INVALID_VIDEO' : 'INVALID_PHOTO' })
       return
     }
     const filename = `${kind}-${crypto.randomUUID()}${ext}`
     const target = path.resolve(env.CDN_CONTRACTS, `inspection_${ctx.booking._id}_${filename}`)
-    await fs.writeFile(target, file.buffer, { flag: 'wx' })
+    await fs.copyFile(file.path, target, fs.constants.COPYFILE_EXCL)
+    await fs.unlink(file.path).catch(() => undefined)
     // Attach immediately when the inspection already exists.
     const inspection = await ContractInspection.findOne({ booking: ctx.booking._id, supplier: ctx.booking.supplier, type: ctx.type as bookcarsTypes.InspectionType }).sort({ createdAt: -1 }) as env.ContractInspection | null
     if (inspection) {
