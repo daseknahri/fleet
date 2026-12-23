@@ -105,6 +105,23 @@ export const selfDecisionAllowed = (role: unknown, decision: unknown, userType?:
 /** Audit stamp prefixed to the decision note on owner self-approval. */
 export const OWNER_SELF_APPROVAL_STAMP = '[Owner self-approval]'
 
+/**
+ * 2026-12-23 owner ruling (damage fee 100 MAD 'jant' rejected):
+ * "I add damage but I can't approve it, since I add it, I am the
+ * owner it should be auto approve." Contract charges created by
+ * the agency Owner or Manager are auto-approved at creation,
+ * recorded with decidedBy/decidedAt + stamp below. Counter (and
+ * other staff) charges stay Pending for Owner/Manager approval.
+ * Platform admin reaches charges with agency role Owner (audited
+ * cross-agency access), so the operator-as-owner is covered.
+ */
+export const chargeAutoApprovalAllowed = (role: unknown) => (
+  role === 'owner' || role === 'manager'
+)
+
+export const CHARGE_AUTO_APPROVAL_STAMP = '[Auto-approved: owner/manager creator]'
+export const CHARGE_RECOVERY_STAMP = '[Recovered after rejection]'
+
 export const stampSelfApprovalNote = (note: string | undefined, selfApproved: boolean) => {
   if (!selfApproved) {
     return note || undefined

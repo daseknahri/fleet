@@ -147,13 +147,18 @@ export const mirrorApprovalDecision = async (input: {
   status: bookcarsTypes.ApprovalDecision
   decidedBy?: mongoose.Types.ObjectId | string
   reason?: string
+  // 2026-12-23: a rejected charge recovered to Approved mirrors onto
+  // its rejected queue record too, so queue and charge never diverge.
+  recoverRejected?: boolean
 }) => {
   const approval = await Approval.findOne({
     supplier: input.supplier,
     subjectType: input.subjectType,
     subject: input.subject,
-    status: bookcarsTypes.ApprovalDecision.Pending,
-  })
+    status: input.recoverRejected
+      ? { $in: [bookcarsTypes.ApprovalDecision.Pending, bookcarsTypes.ApprovalDecision.Rejected] }
+      : bookcarsTypes.ApprovalDecision.Pending,
+  }).sort({ createdAt: -1 })
   if (!approval) {
     return null
   }

@@ -44,10 +44,11 @@ describe('owner self-approval policy 2026-12-22', () => {
     const queue = read('../src/controllers/approvalController.ts')
     const cash = read('../src/controllers/cashController.ts')
     const booking = read('../src/controllers/bookingController.ts')
-    for (const src of [charge, queue, cash]) {
+    for (const src of [queue, cash]) {
       expect(src).toContain('selfDecisionAllowed')
     }
     expect(charge).toContain('stampSelfApprovalNote')
+    expect(charge).toContain('chargeAutoApprovalAllowed')
     expect(queue).toContain('stampSelfApprovalNote')
     expect(booking).toContain('ownerSelfDiscount')
     const approvalsUi = read('../../admin/src/pages/Approbations.tsx')
