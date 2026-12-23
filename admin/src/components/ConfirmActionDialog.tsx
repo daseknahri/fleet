@@ -82,7 +82,7 @@ const ConfirmActionDialog = ({ request, onClose, onSuccess, successMessage }: Pr
         {error && <Alert severity="error">{error}</Alert>}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={busy}>{strings.CANCEL}</Button>
+        <Button autoFocus={!request.requireReason} onClick={onClose} disabled={busy}>{strings.CANCEL}</Button>
         <Button
           variant="contained"
           color={request.danger ? 'error' : 'primary'}

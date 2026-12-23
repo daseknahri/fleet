@@ -396,7 +396,7 @@ const Reminders = () => {
         <Dialog open={formOpen} onClose={() => setFormOpen(false)} fullWidth maxWidth="sm">
           <DialogTitle>{editId ? strings.EDIT_TITLE : strings.CREATE_TITLE}</DialogTitle>
           <DialogContent className="agency-reminders__form">
-            <TextField label={strings.TITLE_LABEL} value={fTitle} onChange={(e) => setFTitle(e.target.value)} fullWidth required />
+            <TextField autoFocus label={strings.TITLE_LABEL} value={fTitle} onChange={(e) => setFTitle(e.target.value)} fullWidth required />
             <TextField label={strings.NOTE} value={fNote} onChange={(e) => setFNote(e.target.value)} fullWidth />
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
               {CATEGORIES.map((category) => (
@@ -468,7 +468,7 @@ const Reminders = () => {
           <DialogTitle>{strings.DELETE}</DialogTitle>
           <DialogContent>{strings.DELETE_CONFIRM}</DialogContent>
           <DialogActions>
-            <Button onClick={() => setDeleteTarget(null)}>{strings.CANCEL}</Button>
+            <Button autoFocus onClick={() => setDeleteTarget(null)}>{strings.CANCEL}</Button>
             <Button variant="contained" color="error" onClick={handleDelete} disabled={busy}>{strings.DELETE}</Button>
           </DialogActions>
         </Dialog>
@@ -487,7 +487,7 @@ const Reminders = () => {
             ))}
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => setHistoryFor(null)}>{strings.CANCEL}</Button>
+            <Button autoFocus onClick={() => setHistoryFor(null)}>{strings.CANCEL}</Button>
           </DialogActions>
         </Dialog>
       </div>

@@ -344,7 +344,7 @@ const Agents = () => {
         <Dialog open={formOpen} onClose={() => setFormOpen(false)} fullWidth maxWidth="sm">
           <DialogTitle>{editId ? strings.EDIT_TITLE : strings.CREATE_TITLE}</DialogTitle>
           <DialogContent className="agency-agents__form">
-            <TextField label={strings.NAME} value={fName} onChange={(e) => setFName(e.target.value)} required fullWidth />
+            <TextField autoFocus label={strings.NAME} value={fName} onChange={(e) => setFName(e.target.value)} required fullWidth />
             <TextField label={strings.PHONE} value={fPhone} onChange={(e) => setFPhone(e.target.value)} fullWidth />
             <FormControl fullWidth>
               <InputLabel>{strings.TYPE}</InputLabel>
@@ -393,7 +393,7 @@ const Agents = () => {
               {settleTarget?.name} — {strings.DUE}: <strong>{formatAmount(settleDue)}</strong>
             </Typography>
             <TextField
-              label={strings.SETTLE_AMOUNT}
+              autoFocus label={strings.SETTLE_AMOUNT}
               type="number"
               value={sAmount}
               onChange={(e) => setSAmount(e.target.value)}
@@ -423,7 +423,7 @@ const Agents = () => {
           <DialogTitle>{strings.DELETE}</DialogTitle>
           <DialogContent><Typography>{strings.DELETE_CONFIRM}</Typography></DialogContent>
           <DialogActions>
-            <Button onClick={() => setDeleteTarget(null)} disabled={busy}>{strings.CANCEL}</Button>
+            <Button autoFocus onClick={() => setDeleteTarget(null)} disabled={busy}>{strings.CANCEL}</Button>
             <Button color="error" variant="contained" onClick={handleDelete} disabled={busy}>{strings.DELETE}</Button>
           </DialogActions>
         </Dialog>
