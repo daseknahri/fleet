@@ -4,6 +4,7 @@ import Layout from '@/components/Layout'
 import { strings } from '@/lang/commercial'
 import { strings as sectionStrings } from '@/lang/section-help'
 import SectionGuide from '@/components/SectionGuide'
+import { strings as setupStrings } from '@/lang/setup'
 
 import '@/assets/css/commercial.css'
 
@@ -54,6 +55,7 @@ const Help = () => {
       <div className="commercial-page">
         <h1>{strings.HELP_TITLE}</h1>
         <p className="subtitle">{strings.HELP_SUBTITLE}</p>
+        <p className="subtitle"><Link to="/setup">{setupStrings.OPEN_SETUP}</Link></p>
         <section className="commercial-card">
           {items.map((item) => (
             <div className="commercial-help-item" key={item.id}>

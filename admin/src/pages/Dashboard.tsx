@@ -49,6 +49,7 @@ import { strings as commonStrings } from '@/lang/common'
 import { strings as helpStrings } from '@/lang/help-texts'
 import { strings as deliveryStrings } from '@/lang/delivery'
 import HelpIcon from '@/components/HelpIcon'
+import SetupBanner from '@/components/SetupBanner'
 
 import '@/assets/css/dashboard.css'
 
@@ -1449,6 +1450,9 @@ const Dashboard = () => {
             )}
           </Stack>
         </Box>
+
+        {/* First-run setup banner: x/9 until auto-detected complete. */}
+        <SetupBanner />
 
         {/* R15 — action queue FIRST: counts with deep links, payment
             deadlines, then departures/returns. KPIs below. */}

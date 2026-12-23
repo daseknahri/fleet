@@ -1,0 +1,135 @@
+/* First-run setup (/setup + dashboard banner), 23 Dec 2026.
+   Mobile-first 390px, 44px tap targets, logical properties so the
+   Arabic RTL layout mirrors without extra rules. */
+.setup-page {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 16px;
+  box-sizing: border-box;
+  width: 100%;
+}
+.setup-page h1 { font-size: 24px; margin: 8px 0; overflow-wrap: anywhere; }
+.setup-subtitle { margin: 0 0 16px; overflow-wrap: anywhere; }
+.setup-progress {
+  border: 1px solid rgb(0 0 0 / 14%);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+  display: grid;
+  gap: 8px;
+  box-sizing: border-box;
+}
+.setup-progress.is-complete { background: #e6f4ea; color: #114d24; }
+.setup-progress-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 10%);
+  overflow: hidden;
+}
+.setup-progress-bar > span {
+  display: block;
+  height: 100%;
+  background: #0b6b4f;
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .setup-progress-bar > span { transition: none; }
+}
+.setup-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.setup-step {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  border: 1px solid rgb(0 0 0 / 14%);
+  border-radius: 12px;
+  padding: 16px;
+  box-sizing: border-box;
+}
+.setup-step.is-next { border-color: #0b6b4f; border-width: 2px; }
+.setup-step.is-done { opacity: 0.85; }
+.setup-step-mark {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  background: rgb(0 0 0 / 8%);
+}
+.setup-step.is-done .setup-step-mark { background: #e6f4ea; color: #114d24; }
+.setup-step.is-unknown .setup-step-mark { background: #fff4e0; color: #5d3b00; }
+.setup-step-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.setup-step-body > strong { margin-inline-end: 8px; }
+.setup-step-body p { margin: 8px 0 0; }
+.setup-badge {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  background: #fde8e8;
+  color: #6b1111;
+  vertical-align: middle;
+}
+.setup-badge.is-done { background: #e6f4ea; color: #114d24; }
+.setup-badge.is-unknown { background: #fff4e0; color: #5d3b00; }
+.setup-example { color: rgb(0 0 0 / 72%); }
+.setup-missing { font-weight: 600; }
+.setup-step-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  margin-top: 4px;
+  font-weight: 600;
+}
+.setup-note { margin-top: 16px; color: rgb(0 0 0 / 72%); overflow-wrap: anywhere; }
+
+/* Dashboard banner: one compact row, wraps on 390px. */
+.setup-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  border: 1px solid #0b6b4f;
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin: 0 0 16px;
+  box-sizing: border-box;
+  width: 100%;
+}
+.setup-banner-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.setup-banner-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: #0b6b4f;
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+.setup-banner-link:focus-visible,
+.setup-step-link:focus-visible {
+  outline: 3px solid #0b6b4f;
+  outline-offset: 2px;
+}
+@media only screen and (width <= 480px) {
+  .setup-page { padding: 12px; }
+  .setup-step { padding: 12px; }
+  .setup-banner-link { flex: 1 1 100%; }
+}

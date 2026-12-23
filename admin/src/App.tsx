@@ -65,6 +65,7 @@ const AdminAccessLog = lazy(() => import('@/pages/AdminAccessLog'))
 const Billing = lazy(() => import('@/pages/Billing'))
 const GoLive = lazy(() => import('@/pages/GoLive'))
 const Help = lazy(() => import('@/pages/Help'))
+const Setup = lazy(() => import('@/pages/Setup'))
 
 const AppLayout = () => {
   const location = useLocation()
@@ -128,6 +129,7 @@ const router = createBrowserRouter([
       { path: 'billing', element: <Billing /> },
       { path: 'go-live', element: <GoLive /> },
       { path: 'help', element: <Help /> },
+      { path: 'setup', element: <Setup /> },
       { path: 'sign-in', element: <SignIn /> },
       { path: 'activate', element: <Activate /> },
       { path: 'forgot-password', element: <ForgotPassword /> },

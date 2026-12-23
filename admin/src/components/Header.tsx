@@ -58,6 +58,7 @@ import {
   Clear as ClearIcon,
   ExpandLess as ExpandLessIcon,
   ExpandMore as ExpandMoreIcon,
+  Checklist as SetupIcon,
 } from '@mui/icons-material'
 import { useNavigate, useLocation } from 'react-router-dom'
 import * as bookcarsTypes from ':bookcars-types'
@@ -430,6 +431,7 @@ const Header = ({
         { path: '/bank-details', label: strings.BANK_DETAILS, icon: <BankDetailsIcon />, visible: !!bankDetails?.showBankDetailsPage },
         { path: '/billing', label: strings.BILLING, icon: <PricingIcon />, visible: showCommercial },
         { path: '/pricing', label: strings.PRICING, icon: <PricingIcon />, visible: true },
+        { path: '/setup', label: strings.SETUP, icon: <SetupIcon />, visible: showCommercial },
         { path: '/go-live', label: strings.GO_LIVE, icon: <ApprovalsIcon />, visible: showCommercial },
         { path: '/trash', label: strings.TRASH, icon: <TrashIcon />, visible: showTrash },
         { path: '/admin-access-log', label: strings.ADMIN_ACCESS_LOG, icon: <AuditLogIcon />, visible: showAuditLog },
