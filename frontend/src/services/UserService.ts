@@ -118,12 +118,12 @@ export const socialSignin = (data: bookcarsTypes.SignInPayload): Promise<{ statu
  */
 export const signout = async (redirect = true, redirectSignin = false) => {
   const deleteAllCookies = () => {
-    const cookies = document.cookie.split('')
+    const cookies = document.cookie.split(';')
 
     for (const cookie of cookies) {
       const eqPos = cookie.indexOf('=')
-      const name = eqPos > -1 ? cookie.substring(0, eqPos) : cookie
-      document.cookie = `${name}=expires=Thu, 01 Jan 1970 00:00:00 GMT`
+      const name = (eqPos > -1 ? cookie.substring(0, eqPos) : cookie).trim()
+      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`
     }
   }
 
@@ -131,12 +131,19 @@ export const signout = async (redirect = true, redirectSignin = false) => {
   localStorage.removeItem('bc-fe-user')
   deleteAllCookies()
 
-  await axiosInstance
-    .post(
-      '/api/sign-out',
-      null,
-      { withCredentials: true }
-    )
+  // Best-effort server revocation: local session is already cleared
+  // above, so a network/405 failure must never surface as an uncaught
+  // error or block the redirect (2026-12-23 sign-out 405).
+  try {
+    await axiosInstance
+      .post(
+        '/api/sign-out',
+        null,
+        { withCredentials: true }
+      )
+  } catch {
+    // already signed out locally
+  }
 
   if (redirect) {
     window.location.href = '/'

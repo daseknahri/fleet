@@ -24,6 +24,25 @@ const LANGUAGES = [
   },
 ]
 
+
+// Sign-out 405 fix (2026-12-23): prod bundle baked VITE_BC_API_HOST=""
+// (empty Coolify build arg), so every /api call went relative to the
+// static admin/frontend origin and nginx answered POST with 405.
+// Resolve a sane API host when the build arg is empty/undefined:
+// admin.<domain> / <domain> -> https://api.<domain>, localhost -> :4002.
+const resolveApiHost = (): string => {
+  const raw = String(import.meta.env.VITE_BC_API_HOST || '').trim()
+  if (raw && raw !== 'undefined' && raw !== 'null') {
+    return raw.replace(/\/$/, '')
+  }
+  const host = window.location.hostname
+  if (host === 'localhost' || host === '127.0.0.1') {
+    return 'http://localhost:4002'
+  }
+  const domain = host.startsWith('admin.') ? host.slice('admin.'.length) : host
+  return `https://api.${domain}`
+}
+
 const env = {
   // Wave D (B13) — live getter: rotation/resize updates layout reads
   // instead of freezing the boot-time width.
@@ -35,7 +54,7 @@ const env = {
   WEBSITE_NAME: String(import.meta.env.VITE_BC_WEBSITE_NAME || 'Gestion Auto'),
 
   APP_TYPE: bookcarsTypes.AppType.Admin,
-  API_HOST: String(import.meta.env.VITE_BC_API_HOST),
+  API_HOST: resolveApiHost(),
   LANGUAGES: LANGUAGES.map((l) => l.code),
   _LANGUAGES: LANGUAGES,
   DEFAULT_LANGUAGE: String(import.meta.env.VITE_BC_DEFAULT_LANGUAGE || 'fr'),
