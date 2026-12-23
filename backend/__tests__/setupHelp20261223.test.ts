@@ -91,7 +91,7 @@ describe('first-run setup help (23 Dec 2026)', () => {
     const snapshot = completeSnapshot()
     snapshot.cars = [
       { ...snapshot.cars[0], documents: [], insurancePolicyNumber: '' },
-      { name: 'Bare', available: false },
+      { name: 'Bare', available: false } as never,
     ]
     let progress = computeSetupProgress(snapshot)
     let cars = progress.steps.find((s) => s.id === 'cars')
