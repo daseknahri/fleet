@@ -35,9 +35,7 @@ const ReturnAlertsPopup = () => {
 
   const key = alerts.map((a) => `${a._id}:${a.stage}`).join(',')
   const open = alerts.length > 0 && key !== dismissedKey
-  if (!open) {
-return null
-}
+  // Always render Dialog, toggle open: mounting already-open makes MUI aria-hide #root while focused page button retains focus.
 
   const stageLabel = (stage: string) => stage === 'late' ? strings.LATE : stage === 'returnDay' ? strings.RETURN_DAY : strings.TOMORROW
   const outcome = () => {
@@ -95,7 +93,7 @@ void act(() => BookingService.ackReturnAlert(alert.bookingId, value))
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={() => setDismissedKey(key)}>OK</Button>
+        <Button autoFocus onClick={() => setDismissedKey(key)}>OK</Button>
       </DialogActions>
     </Dialog>
   )
