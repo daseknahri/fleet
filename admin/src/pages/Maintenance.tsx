@@ -2,6 +2,12 @@ import React, { useCallback, useMemo, useRef, useState } from 'react'
 
 import {
 
+  Accordion,
+
+  AccordionDetails,
+
+  AccordionSummary,
+
   Alert,
 
   Button,
@@ -39,6 +45,8 @@ import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded'
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 
 import EditRoundedIcon from '@mui/icons-material/EditRounded'
+
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded'
 
 import * as bookcarsTypes from ':bookcars-types'
 
@@ -103,6 +111,52 @@ const apiErrorMessage = (error: unknown): string => {
   return ''
 }
 
+
+
+// In-app maintenance guide (24 Dec 2026): the full how-it-works,
+// reachable from this tab. Expandable sections, frontend-only.
+// Numbers are wrapped dir="ltr" so Arabic text keeps 300 / 10000
+// reading left-to-right inside right-to-left sentences.
+const guideLine = (line: string, key: number) => (
+  <p key={key}>
+    {line.split(/(\d[\d.,:–-]*\d|\d)/g).map((part, index) => (
+      /^\d/.test(part)
+        ? <bdi key={index} dir="ltr">{part}</bdi>
+        : <React.Fragment key={index}>{part}</React.Fragment>
+    ))}
+  </p>
+)
+
+const MaintenanceGuide = () => {
+  const sections: Array<[string, string]> = [
+    [strings.GUIDE_PARTS_TITLE, strings.GUIDE_PARTS_BODY],
+    [strings.GUIDE_RHYTHM_TITLE, strings.GUIDE_RHYTHM_BODY],
+    [strings.GUIDE_EXAMPLE_TITLE, strings.GUIDE_EXAMPLE_BODY],
+    [strings.GUIDE_DEPOSIT_TITLE, strings.GUIDE_DEPOSIT_BODY],
+    [strings.GUIDE_SEPARATE_TITLE, strings.GUIDE_SEPARATE_BODY],
+    [strings.GUIDE_MONEY_TITLE, strings.GUIDE_MONEY_BODY],
+    [strings.GUIDE_ROLES_TITLE, strings.GUIDE_ROLES_BODY],
+  ]
+
+  return (
+    <section className="agency-maintenance__panel agency-maintenance__guide" aria-label={strings.GUIDE_TITLE}>
+      <div className="agency-maintenance__section-heading">
+        <Typography component="h2">{strings.GUIDE_TITLE}</Typography>
+      </div>
+      <p className="agency-maintenance__guide-intro">{strings.GUIDE_INTRO}</p>
+      {sections.map(([title, body]) => (
+        <Accordion key={title} disableGutters elevation={0} className="agency-maintenance__guide-section">
+          <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />} className="agency-maintenance__guide-summary">
+            <Typography component="h3">{title}</Typography>
+          </AccordionSummary>
+          <AccordionDetails className="agency-maintenance__guide-body">
+            {body.split('\n').map((line, index) => guideLine(line, index))}
+          </AccordionDetails>
+        </Accordion>
+      ))}
+    </section>
+  )
+}
 
 interface ExpenseForm {
 
@@ -1922,6 +1976,9 @@ return
 
 
         {loadError && <Alert severity="error" className="agency-maintenance__alert" action={<Button color="inherit" size="small" onClick={() => void onLoad(UserService.getCurrentUser() || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
+
+
+        <MaintenanceGuide />
 
 
         {canReadExpenses && (<>
