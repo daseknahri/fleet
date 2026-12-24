@@ -117,3 +117,20 @@
   .agency-maintenance__summary-icon { display: none; }
 }
 @media (max-width: 520px) { .agency-maintenance__summary { grid-template-columns: 1fr 1fr; } }
+
+/* In-app maintenance guide (24 Dec 2026) */
+.agency-maintenance__guide { margin-bottom: 20px; overflow: hidden; }
+.agency-maintenance__guide-intro { margin: 0; padding: 14px 16px 6px; color: var(--ga-ink-2, #586563); font-size: .92rem; line-height: 1.55; overflow-wrap: anywhere; }
+.agency-maintenance__guide-section { border-top: 1px solid #eff2f1; background: transparent; }
+.agency-maintenance__guide-section::before { display: none; }
+.agency-maintenance__guide-summary.MuiAccordionSummary-root { min-height: 44px; padding: 0 16px; }
+.agency-maintenance__guide-summary .MuiAccordionSummary-content { margin: 10px 0; min-width: 0; }
+.agency-maintenance__guide-summary h3 { margin: 0; color: #1d2a2b; font-size: .95rem; font-weight: 700; overflow-wrap: anywhere; }
+.agency-maintenance__guide-body { padding: 0 16px 14px; color: var(--ga-ink-2, #586563); font-size: .92rem; line-height: 1.6; overflow-wrap: anywhere; }
+.agency-maintenance__guide-body p { margin: 0 0 8px; }
+.agency-maintenance__guide-body p:last-child { margin-bottom: 0; }
+.agency-maintenance__guide-body bdi { unicode-bidi: isolate; }
+@media (max-width: 600px) {
+  .agency-maintenance__guide-intro, .agency-maintenance__guide-body { padding-inline: 14px; }
+  .agency-maintenance__guide-summary.MuiAccordionSummary-root { padding-inline: 14px; }
+}

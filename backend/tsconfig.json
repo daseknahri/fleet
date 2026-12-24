@@ -115,6 +115,7 @@
     "__tests__/setupHelp20261223.test.ts",
     "__tests__/setupUi20261224.test.ts",
     "__tests__/batchEyeResSetup20261224.test.ts",
+    "__tests__/batchEye20261224.test.ts",
     "dist",
     "node_modules"
   ],

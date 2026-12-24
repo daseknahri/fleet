@@ -58,8 +58,10 @@ const methodLabel = (method: bookcarsTypes.RentalPaymentMethod) => {
 const CashJournal = () => {
   const agencyPermissions = useAgencyPermissions()
   const cashDenied = !!agencyPermissions?.loaded && !agencyPermissions.can(AgencyPermission.ReadCash)
-  const canManageCash = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageCash)
-  const canRecordCash = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.RecordCash)
+  // Eye batch 24 Dec: cash mutation gates fail CLOSED while
+  // permissions load - never offer transfer/open/close on a guess.
+  const canManageCash = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageCash)
+  const canRecordCash = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.RecordCash)
   const [user, setUser] = useState<bookcarsTypes.User | null>(null)
   const [agencies, setAgencies] = useState<bookcarsTypes.User[]>([])
   const [agencyId, setAgencyId] = useState('')

@@ -1,6 +1,12 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
+
+  Accordion,
+
+  AccordionDetails,
+
+  AccordionSummary,
 
   Alert,
 
@@ -40,6 +46,8 @@ import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 
 import EditRoundedIcon from '@mui/icons-material/EditRounded'
 
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded'
+
 import * as bookcarsTypes from ':bookcars-types'
 
 import * as bookcarsHelper from ':bookcars-helper'
@@ -76,6 +84,7 @@ import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 
 import { strings } from '@/lang/maintenance'
+import { completionFeedbackForService, completionFeedbackForWorkOrder, CompletionFeedback } from '@/utils/maintenanceCompletion'
 
 
 import '@/assets/css/maintenance.css'
@@ -103,6 +112,52 @@ const apiErrorMessage = (error: unknown): string => {
   return ''
 }
 
+
+
+// In-app maintenance guide (24 Dec 2026): the full how-it-works,
+// reachable from this tab. Expandable sections, frontend-only.
+// Numbers are wrapped dir="ltr" so Arabic text keeps 300 / 10000
+// reading left-to-right inside right-to-left sentences.
+const guideLine = (line: string, key: number) => (
+  <p key={key}>
+    {line.split(/(\d[\d.,:–-]*\d|\d)/g).map((part, index) => (
+      /^\d/.test(part)
+        ? <bdi key={index} dir="ltr">{part}</bdi>
+        : <React.Fragment key={index}>{part}</React.Fragment>
+    ))}
+  </p>
+)
+
+const MaintenanceGuide = () => {
+  const sections: Array<[string, string]> = [
+    [strings.GUIDE_PARTS_TITLE, strings.GUIDE_PARTS_BODY],
+    [strings.GUIDE_RHYTHM_TITLE, strings.GUIDE_RHYTHM_BODY],
+    [strings.GUIDE_EXAMPLE_TITLE, strings.GUIDE_EXAMPLE_BODY],
+    [strings.GUIDE_DEPOSIT_TITLE, strings.GUIDE_DEPOSIT_BODY],
+    [strings.GUIDE_SEPARATE_TITLE, strings.GUIDE_SEPARATE_BODY],
+    [strings.GUIDE_MONEY_TITLE, strings.GUIDE_MONEY_BODY],
+    [strings.GUIDE_ROLES_TITLE, strings.GUIDE_ROLES_BODY],
+  ]
+
+  return (
+    <section className="agency-maintenance__panel agency-maintenance__guide" aria-label={strings.GUIDE_TITLE}>
+      <div className="agency-maintenance__section-heading">
+        <Typography component="h2">{strings.GUIDE_TITLE}</Typography>
+      </div>
+      <p className="agency-maintenance__guide-intro">{strings.GUIDE_INTRO}</p>
+      {sections.map(([title, body]) => (
+        <Accordion key={title} disableGutters elevation={0} className="agency-maintenance__guide-section">
+          <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />} className="agency-maintenance__guide-summary">
+            <Typography component="h3">{title}</Typography>
+          </AccordionSummary>
+          <AccordionDetails className="agency-maintenance__guide-body">
+            {body.split('\n').map((line, index) => guideLine(line, index))}
+          </AccordionDetails>
+        </Accordion>
+      ))}
+    </section>
+  )
+}
 
 interface ExpenseForm {
 
@@ -400,14 +455,20 @@ const derivedScheduleStatus = (status: bookcarsTypes.MaintenanceScheduleStatus, 
 const Maintenance = () => {
   const agencyPermissions = useAgencyPermissions()
 
-  const canManageExpenses = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageExpenses)
+  // Eye batch 24 Dec: mutation gates fail CLOSED while permissions
+  // load (backend enforces anyway; never offer a dead/403 action).
+  const canManageExpenses = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageExpenses)
+  // Reversing an expense payment moves cash/bank money: the server
+  // only allows Owner/Manager/Accountant (= ManageCash) - mirror it
+  // instead of showing Reverse to every ManageExpenses role.
+  const canReversePayment = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageCash)
 
   // 24 Dec 2026 (Track B) — deleting a schedule instantly unblocks
   // its car, so the server only allows Owner/Manager; mirror that
   // here so Mechanic/Accountant never tap into a 403.
-  const canDeleteSchedule = !agencyPermissions || !agencyPermissions.loaded
-    || agencyPermissions.role === bookcarsTypes.AgencyRole.Owner
-    || agencyPermissions.role === bookcarsTypes.AgencyRole.Manager
+  const canDeleteSchedule = !!agencyPermissions?.loaded
+    && (agencyPermissions.role === bookcarsTypes.AgencyRole.Owner
+      || agencyPermissions.role === bookcarsTypes.AgencyRole.Manager)
 
   // QA 12 Dec — schedules are fleet-operational: ReadFleet roles
   // (counter) see the schedules section only; expense sections and
@@ -491,6 +552,36 @@ const Maintenance = () => {
   const [completeError, setCompleteError] = useState(false)
 
   const [completeErrorMessage, setCompleteErrorMessage] = useState('')
+
+  // Eye batch 24 Dec: completion outcome in words (next due /
+  // ambiguous / nothing closed), never a silent dialog close.
+  const [completionFeedback, setCompletionFeedback] = useState<{ severity: 'success' | 'warning' | 'info', message: string } | null>(null)
+
+  const showCompletionFeedback = (feedback: CompletionFeedback) => {
+    if (feedback.kind === 'ambiguous') {
+      setCompletionFeedback({ severity: 'warning', message: strings.COMPLETE_AMBIGUOUS })
+      return
+    }
+    if (feedback.kind === 'noScheduleClosed') {
+      setCompletionFeedback({ severity: 'info', message: strings.COMPLETE_NO_SCHEDULE })
+      return
+    }
+    if (feedback.kind === 'nextDue' && feedback.nextSchedule) {
+      const next = feedback.nextSchedule
+      const dueParts: string[] = []
+      if (next.nextDueDate) dueParts.push(formatDate(new Date(next.nextDueDate)))
+      const dueKm = next.effectiveNextDueMileage ?? next.nextDueMileage
+      if (dueKm !== undefined && dueKm !== null) dueParts.push(`${new Intl.NumberFormat(uiLocale()).format(dueKm)} km`)
+      setCompletionFeedback({
+        severity: 'success',
+        message: dueParts.length
+          ? strings.COMPLETE_NEXT_DUE.replace('{due}', dueParts.join(' · '))
+          : strings.COMPLETE_NO_NEXT,
+      })
+      return
+    }
+    setCompletionFeedback({ severity: 'success', message: strings.COMPLETE_NO_NEXT })
+  }
 
   // F7 / W3 M-5 — work orders (admin UI; the API existed, the page did not).
   const [workOrders, setWorkOrders] = useState<bookcarsTypes.MaintenanceWorkOrder[]>([])
@@ -617,6 +708,14 @@ const Maintenance = () => {
       helper.error(error)
     }
   }, [])
+
+  const unlinkedLoadedRef = useRef(false)
+  useEffect(() => {
+    if (canManageExpenses && !unlinkedLoadedRef.current) {
+      unlinkedLoadedRef.current = true
+      void loadUnlinkedPayments()
+    }
+  }, [canManageExpenses, loadUnlinkedPayments])
 
   const onLoad = useCallback(async (user?: bookcarsTypes.User) => {
     if (!user) {
@@ -1320,6 +1419,8 @@ return
         setWorkOrders((rows) => rows.map((row) => (row._id === completeForm.workOrderId ? { ...row, status: bookcarsTypes.WorkOrderStatus.Completed, completedAt: result.schedule.lastServiceDate } : row)))
       }
 
+      showCompletionFeedback(completionFeedbackForService(result.nextSchedule))
+
       const completedWorkOrderId = completeForm.workOrderId
       const completedCar = typeof completeTarget.car === 'string' ? completeTarget.car : completeTarget.car?._id || ''
       const completedType = completeTarget.type
@@ -1543,9 +1644,14 @@ return '—'
       // Schedules too: completing the job closes its schedule and
       // rolls the next alarm forward server-side.
       setWorkOrders(await MaintenanceWorkOrderService.list())
-      setSchedules(await MaintenanceScheduleService.list())
+      const refreshedSchedules = await MaintenanceScheduleService.list()
+      setSchedules(refreshedSchedules)
 
       setWorkOrderDialogOpen(false)
+
+      if (!wasCompleted && payload.status === bookcarsTypes.WorkOrderStatus.Completed) {
+        showCompletionFeedback(completionFeedbackForWorkOrder(saved, refreshedSchedules))
+      }
 
       if (!wasCompleted && payload.status === bookcarsTypes.WorkOrderStatus.Completed && saved._id) {
         openExpenseForWorkOrder({
@@ -1922,6 +2028,11 @@ return
 
 
         {loadError && <Alert severity="error" className="agency-maintenance__alert" action={<Button color="inherit" size="small" onClick={() => void onLoad(UserService.getCurrentUser() || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
+
+        {completionFeedback && <Alert severity={completionFeedback.severity} className="agency-maintenance__alert" aria-live="polite" onClose={() => setCompletionFeedback(null)}>{completionFeedback.message}</Alert>}
+
+
+        <MaintenanceGuide />
 
 
         {canReadExpenses && (<>
@@ -2500,7 +2611,7 @@ return
               <span>{formatDate(payment.date)} · {paymentMethodLabel(payment.method)}{payment.reference ? ` · ${payment.reference}` : ''}</span>
               <span><strong>{formatAmount(payment.amount)}</strong>{payment.reversedAt ? ` · ${strings.REVERSED}` : ''}</span>
               {!payment.reversedAt && canManageExpenses && (
-                <Button size="small" color="error" disabled={reverseBusy} onClick={() => {
+                <Button size="small" color="error" disabled={reverseBusy || !canReversePayment} title={!canReversePayment ? strings.REVERSE_OWNER_ONLY : undefined} onClick={() => {
                   setReverseTarget(payment)
                   setReverseReason('')
                   setReverseError('')
