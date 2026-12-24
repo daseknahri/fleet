@@ -510,7 +510,12 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
       const pendingMedia = await InspectionMediaUpload.find({ booking: booking!._id, supplier: booking!.supplier, type, attachedInspection: { $exists: false } }).sort({ createdAt: 1 }).session(session)
       const body = { ...(req.body as Record<string, unknown>) }
       if (pendingMedia.length) {
-        const pendingPhotos = pendingMedia.filter((m) => m.kind === 'photo' && m.slot).map((m) => ({ slot: m.slot, file: m.file }))
+        // Latest retake per slot wins (pendingMedia is oldest-first).
+        const pendingBySlot = new Map<string, { slot: typeof pendingMedia[number]['slot'], file: string }>()
+        for (const m of pendingMedia) {
+          if (m.kind === 'photo' && m.slot) pendingBySlot.set(m.slot, { slot: m.slot, file: m.file })
+        }
+        const pendingPhotos = [...pendingBySlot.values()]
         const existingPhotos = Array.isArray(body.photos) ? body.photos as { slot: string }[] : []
         body.photos = [...existingPhotos, ...pendingPhotos.filter((pp) => !existingPhotos.some((ep) => ep.slot === pp.slot))]
         body.photoFiles = [...new Set([...(Array.isArray(body.photoFiles) ? body.photoFiles as string[] : []), ...pendingMedia.filter((m) => m.kind === 'photo').map((m) => m.file)])]

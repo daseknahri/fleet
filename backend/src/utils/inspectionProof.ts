@@ -136,6 +136,14 @@ export const completeProofCheck = (
       videoCount: (row.videoFiles || []).length,
     }).ok)
     if (!satisfied) {
+      // No inspection row yet: the mode alone decides. `none` with a
+      // recorded reason needs no row (and must not demand a photo);
+      // every other mode fails with its real missing-proof reason.
+      if (!rows.length) {
+        const empty = validateInspectionProof(state, { photoCount: 0, videoCount: 0 })
+        if (empty.ok) continue
+        return { ok: false, leg, reason: empty.reason }
+      }
       const first = rows[0]
       const result = validateInspectionProof(state, {
         photoCount: first ? (first.photoFiles || []).length + (first.photos || []).length : 0,
