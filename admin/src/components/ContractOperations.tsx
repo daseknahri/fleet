@@ -15,6 +15,7 @@ import SignaturePad from '@/components/SignaturePad'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate, formatAmount, MAX_MONEY_AMOUNT } from '@/utils/format'
+import { distinctReceivedCount, isQrExpired, mergePhoneMedia, qrLegSwitchNeedsWarning } from '@/utils/qrPhoneMedia'
 
 interface Props {
   bookingId: string
@@ -205,6 +206,13 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
   const [proofReason, setProofReason] = useState('')
   const proofLabelId = useId()
   const [phoneMedia, setPhoneMedia] = useState<{ type: string, kind: string, slot?: bookcarsTypes.InspectionPhotoSlot, file: string }[]>([])
+  // Eye batch 24 Dec: the 5s phone poll must never undo the operator -
+  // manual slot uploads win over phone shots, removed videos stay removed.
+  const manualSlotsRef = useRef<Set<string>>(new Set())
+  const removedVideoFilesRef = useRef<Set<string>>(new Set())
+  const [qrCopyState, setQrCopyState] = useState<'' | 'copied' | 'failed'>('')
+  const [qrNow, setQrNow] = useState(() => Date.now())
+  const qrExpired = !!qrLink && isQrExpired(qrLink.expiresAt, qrNow)
   const pendingSlot = useRef<bookcarsTypes.InspectionPhotoSlot | null>(null)
   const slotInput = useRef<HTMLInputElement>(null)
   const [preview, setPreview] = useState<bookcarsTypes.SettlementPreview>()
@@ -328,6 +336,13 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
 
   useEffect(() => {
     if (!qrLink) return undefined
+    setQrNow(Date.now())
+    const tick = setInterval(() => setQrNow(Date.now()), 30000)
+    return () => clearInterval(tick)
+  }, [qrLink])
+
+  useEffect(() => {
+    if (!qrLink || qrExpired) return undefined
     let cancelled = false
     const poll = async () => {
       try {
@@ -337,25 +352,33 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
         // retour form (or inflate its received count), and vice versa.
         const media = allMedia.filter((item) => item.type === qrLink.type)
         setPhoneMedia(media)
-        setSlotPhotos((current) => {
-          const next = { ...current }
-          // Oldest-first list: a phone retake replaces the earlier shot.
-          for (const item of media) {
-            if (item.kind === 'photo' && item.slot) next[item.slot] = item.file
-          }
-          return next
-        })
-        setVideoFiles((current) => [...new Set([...current, ...media.filter((item) => item.kind === 'video').map((item) => item.file)])])
+        // Merge, never overwrite: manual slots and removed videos
+        // survive every poll (utils/qrPhoneMedia).
+        setSlotPhotos((current) => mergePhoneMedia({
+          slotPhotos: current as Record<string, string | undefined>,
+          manualSlots: manualSlotsRef.current,
+          videoFiles: [],
+          removedVideoFiles: removedVideoFilesRef.current,
+          media,
+        }).slotPhotos as Partial<Record<bookcarsTypes.InspectionPhotoSlot, string>>)
+        setVideoFiles((current) => mergePhoneMedia({
+          slotPhotos: {},
+          manualSlots: manualSlotsRef.current,
+          videoFiles: current,
+          removedVideoFiles: removedVideoFilesRef.current,
+          media,
+        }).videoFiles)
       } catch { /* keep polling quietly */ }
     }
     void poll()
     const timer = setInterval(poll, 5000)
     return () => { cancelled = true; clearInterval(timer) }
-  }, [qrLink, bookingId, supplierId])
+  }, [qrLink, qrExpired, bookingId, supplierId])
 
   const issueQr = async (type: 'handover' | 'return') => {
     setError('')
     try {
+      setQrCopyState('')
       setQrLink(await ContractOperationService.issueInspectionUploadLink(bookingId, type, supplierId))
     } catch (err) {
       setError(localizedContractError(err))
@@ -379,10 +402,12 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
         }
         setSignatureFile(uploaded.filename)
       } else if (kind === 'video') {
+        removedVideoFilesRef.current.delete(uploaded.filename)
         setVideoFiles((current) => [...new Set([...current, uploaded.filename])])
       } else if (pendingSlot.current) {
         const slot = pendingSlot.current
         pendingSlot.current = null
+        manualSlotsRef.current.add(slot)
         setSlotPhotos((current) => ({ ...current, [slot]: uploaded.filename }))
       } else {
         setPhotoFiles((current) => [...current, uploaded.filename])
@@ -504,6 +529,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
       setPhotoFiles([])
       setSlotPhotos({})
       setVideoFiles([])
+      manualSlotsRef.current.clear()
+      removedVideoFilesRef.current.clear()
       setQrLink(undefined)
       setPhoneMedia([])
       setChecklist({})
@@ -750,6 +777,32 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
     setConfirmSuccess(successMessage)
     setConfirmRequest(request)
   }
+  // Eye batch 24 Dec: issuing the other leg's QR kills the link
+  // already in the client's hand (nonce rotation) - warn first.
+  const requestQr = (type: 'handover' | 'return') => {
+    if (qrLink && qrLegSwitchNeedsWarning(qrLink.type, type)) {
+      const current = inspectionTypeLabel(qrLink.type)
+      const next = inspectionTypeLabel(type as bookcarsTypes.InspectionType)
+      ask({
+        title: strings.QR_LEG_SWITCH_TITLE,
+        body: strings.QR_LEG_SWITCH_WARNING.replaceAll('{current}', current).replaceAll('{next}', next),
+        confirmLabel: strings.QR_LEG_SWITCH_CONFIRM.replaceAll('{current}', current).replaceAll('{next}', next),
+        danger: true,
+        onConfirm: async () => { await issueQr(type) },
+      }, strings.QR_ISSUED)
+      return
+    }
+    void issueQr(type)
+  }
+  const copyQrLink = async () => {
+    if (!qrLink?.url || qrExpired) return
+    try {
+      await navigator.clipboard.writeText(qrLink.url)
+      setQrCopyState('copied')
+    } catch {
+      setQrCopyState('failed')
+    }
+  }
   const askInspection = (type: 'handover' | 'return') => {
     // Pre-validate before opening confirm: empty readings/photo must
     // say so in words, never open a dialog showing dashes then fail.
@@ -960,21 +1013,25 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
               <Typography variant="subtitle2" component="h4">{`${strings.PHOTO_SLOTS} — ${PHOTO_SLOTS.filter((slot) => slot !== bookcarsTypes.InspectionPhotoSlot.Extra && slotPhotos[slot]).length}/6 ${strings.GUIDED_PROGRESS}${videoFiles.length ? ` · ${strings.VIDEO_PROOF} ✓` : ''}`}</Typography>
             )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-              {!proofNone && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => void issueQr('handover')}>{strings.QR_HANDOVER}</Button>}
-              {!proofNone && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => void issueQr('return')}>{strings.QR_RETURN}</Button>}
+              {!proofNone && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('handover')}>{strings.QR_HANDOVER}</Button>}
+              {!proofNone && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('return')}>{strings.QR_RETURN}</Button>}
               {qrLink && (
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 340, minWidth: 0 }}>
                   <Typography variant="subtitle2">{qrLink.type === bookcarsTypes.InspectionType.Return ? strings.QR_RETURN : strings.QR_HANDOVER}</Typography>
-                  <img src={qrLink.qrPngDataUrl} alt={strings.QR_PHONE} width={220} height={220} style={{ maxWidth: '100%', height: 'auto' }} />
+                  <img src={qrLink.qrPngDataUrl} alt={strings.QR_PHONE} width={220} height={220} style={{ maxWidth: '100%', height: 'auto', opacity: qrExpired ? 0.35 : 1, filter: qrExpired ? 'grayscale(1)' : undefined }} />
+                  {qrExpired && <Alert severity="warning">{strings.QR_EXPIRED}</Alert>}
                   <Typography variant="caption">{strings.QR_HELP}</Typography>
                   <Typography variant="caption">{`${strings.QR_EXPIRES_AT}: ${formatDateTime(qrLink.expiresAt)}`}</Typography>
-                  <Typography variant="caption" aria-live="polite">{`${strings.PHONE_RECEIVED}: ${phoneMedia.length}`}</Typography>
+                  <Typography variant="caption" aria-live="polite">{`${strings.PHONE_RECEIVED}: ${distinctReceivedCount(phoneMedia)}`}</Typography>
+                  {qrCopyState === 'copied' && <Typography variant="caption" aria-live="polite">{strings.QR_LINK_COPIED}</Typography>}
+                  {qrCopyState === 'failed' && <Typography variant="caption" color="error" aria-live="polite">{strings.QR_COPY_FAILED}</Typography>}
                   <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button size="small" sx={{ minHeight: 44 }} disabled={busy || qrExpired} onClick={() => void copyQrLink()}>{strings.QR_COPY_LINK}</Button>
                     <Button size="small" sx={{ minHeight: 44 }} disabled={busy} onClick={() => void issueQr(qrLink.type === bookcarsTypes.InspectionType.Return ? 'return' : 'handover')}>{strings.QR_REISSUE}</Button>
                     <Button
                       size="small"
                       sx={{ minHeight: 44 }}
-                      disabled={busy}
+                      disabled={busy || qrExpired}
                       onClick={async () => {
                         // Awaited: never hide the QR while the link may
                         // still be live on the server.
@@ -1024,6 +1081,27 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
                   }
                 }}
               />
+            )}
+            {videoFiles.length > 0 && (
+              <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <Typography variant="caption">{strings.VIDEO_FILES}</Typography>
+                {videoFiles.map((file) => (
+                  <span key={file}>
+                    <Button size="small" disabled={busy} onClick={() => openPhoto(file)}>{`${strings.VIDEO_PROOF}: ${file}`}</Button>
+                    <Button
+                      size="small"
+                      disabled={busy}
+                      onClick={() => {
+                        removedVideoFilesRef.current.add(file)
+                        ContractOperationService.deleteFile(bookingId, file, supplierId).catch(() => undefined)
+                        setVideoFiles((current) => current.filter((f) => f !== file))
+                      }}
+                    >
+                      {commonStrings.DELETE}
+                    </Button>
+                  </span>
+                ))}
+              </div>
             )}
             <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <Typography variant="caption">{strings.ATTACHMENTS}</Typography>

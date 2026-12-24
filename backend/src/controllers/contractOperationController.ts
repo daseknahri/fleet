@@ -887,6 +887,10 @@ export const deleteFile = async (req: Request, res: Response) => {
     if (await helper.pathExists(target)) {
 await fs.unlink(target)
 }
+    // Eye batch 24 Dec: a removed staged phone upload must stay
+    // removed - drop its pending row too, or saving the inspection
+    // would re-merge it (and reference the deleted file).
+    await InspectionMediaUpload.deleteMany({ booking: booking._id, file: filename, attachedInspection: { $exists: false } })
     res.sendStatus(200)
   } catch (err) {
  logger.error('[contractOperations.deleteFile]', err); res.status(400).send('Unable to delete contract file') 

@@ -5,6 +5,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as InspectionUploadService from '@/services/InspectionUploadService'
 import { strings } from '@/lang/inspect-upload'
 import * as langHelper from '@/utils/langHelper'
+import { classifyInspectError } from '@/utils/inspectUploadError'
 
 import '@/assets/css/inspect-upload.css'
 
@@ -44,7 +45,8 @@ const shrinkPhoto = async (file: File): Promise<File> => {
 
 const InspectUpload = () => {
   const { token } = useParams<{ token: string }>()
-  const [state, setState] = useState<'loading' | 'ready' | 'invalid'>('loading')
+  const [state, setState] = useState<'loading' | 'ready' | 'invalid' | 'offline'>('loading')
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [summary, setSummary] = useState<bookcarsTypes.InspectionUploadSummary>()
   const [slotsDone, setSlotsDone] = useState<bookcarsTypes.InspectionPhotoSlot[]>([])
   const [videoCount, setVideoCount] = useState(0)
@@ -61,6 +63,7 @@ const InspectUpload = () => {
 
   useEffect(() => {
     if (!token) { setState('invalid'); return }
+    setState('loading')
     InspectionUploadService.getSummary(token)
       .then((data) => {
         setSummary(data)
@@ -68,8 +71,13 @@ const InspectUpload = () => {
         setVideoCount(data.videoCount || 0)
         setState('ready')
       })
-      .catch(() => setState('invalid'))
-  }, [token])
+      .catch((err) => {
+        // Offline is not an invalid link: keep the client on a retry
+        // screen instead of sending them back for a new QR that will
+        // fail the same way without signal.
+        setState(classifyInspectError(err).kind === 'offline' ? 'offline' : 'invalid')
+      })
+  }, [token, loadAttempt])
 
   const send = async (file: File, kind: 'photo' | 'video', slot?: bookcarsTypes.InspectionPhotoSlot) => {
     if (!token) return
@@ -78,23 +86,59 @@ const InspectUpload = () => {
     setProgress(0)
     try {
       const prepared = kind === 'photo' ? await shrinkPhoto(file) : file
-      if (prepared.size > (kind === 'video' ? 50 : 5) * 1024 * 1024) {
-        setError(strings.TOO_BIG)
+      const maxBytes = kind === 'video'
+        ? (summary?.maxVideoBytes || 50 * 1024 * 1024)
+        : (summary?.maxPhotoBytes || 5 * 1024 * 1024)
+      if (prepared.size > maxBytes) {
+        // Photo and video limits differ 10x: name the right one.
+        setError(kind === 'video' ? strings.VIDEO_TOO_BIG : strings.PHOTO_TOO_BIG)
         return
       }
       const result = await InspectionUploadService.uploadMedia(token, prepared, kind, slot, setProgress)
       setSlotsDone(result.slotsDone || [])
       setVideoCount(result.videoCount || 0)
       setFailed(undefined)
-    } catch {
-      setFailed({ file, kind, slot })
-      setError(strings.FAILED)
+    } catch (err) {
+      const info = classifyInspectError(err)
+      if (info.kind === 'invalidLink') {
+        // Expired / replaced / revoked mid-upload: retrying the same
+        // file can never succeed - say so, keep received uploads.
+        setFailed(undefined)
+        setError(strings.LINK_EXPIRED)
+      } else if (info.kind === 'invalidPhoto') {
+        setFailed(undefined)
+        setError(strings.INVALID_PHOTO)
+      } else if (info.kind === 'invalidVideo') {
+        setFailed(undefined)
+        setError(strings.INVALID_VIDEO)
+      } else if (info.kind === 'uploadLimit') {
+        setFailed(undefined)
+        setError(strings.UPLOAD_LIMIT)
+      } else if (info.kind === 'proofNotRequired') {
+        setFailed(undefined)
+        setError(strings.PROOF_NOT_REQUIRED)
+      } else {
+        // Offline / transient: keep the file for one-tap retry.
+        setFailed({ file, kind, slot })
+        setError(info.kind === 'offline' ? strings.UPLOAD_OFFLINE : strings.FAILED)
+      }
     } finally {
       setBusy('')
     }
   }
 
   if (state === 'loading') return <div dir={dir} className="inspect-upload"><Typography>{strings.LOADING}</Typography></div>
+  if (state === 'offline') {
+    return (
+      <div dir={dir} className="inspect-upload">
+        <Paper className="inspect-card">
+          <Typography variant="h5">{strings.OFFLINE_TITLE}</Typography>
+          <Typography>{strings.OFFLINE_TEXT}</Typography>
+          <Button variant="contained" sx={{ minHeight: 44, mt: 2 }} onClick={() => setLoadAttempt((n) => n + 1)}>{strings.OFFLINE_RETRY}</Button>
+        </Paper>
+      </div>
+    )
+  }
   if (state === 'invalid' || !summary) {
     return (
       <div dir={dir} className="inspect-upload">
@@ -135,7 +179,7 @@ const InspectUpload = () => {
         )}
         {summary.expiresAt && (showPhotos || showVideo) && (
           <Typography variant="body2" color="text.secondary">
-            {`${strings.EXPIRES_AT}: ${new Date(summary.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${strings.RECEIVED}: ${slotsDone.length + videoCount}`}
+            {`${strings.EXPIRES_AT}: ${new Date(summary.expiresAt).toLocaleString(langHelper.getLanguage(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${strings.RECEIVED}: ${slotsDone.length + videoCount}`}
           </Typography>
         )}
         {showPhotos && (
