@@ -15,6 +15,11 @@ const schema = new Schema<env.MaintenanceWorkOrder>({
   vendor: { type: String, trim: true, maxlength: 160 },
   note: { type: String, trim: true, maxlength: 1000 },
   expense: { type: Schema.Types.ObjectId, ref: 'MaintenanceExpense' },
+  // 24 Dec 2026 - the schedule this job services (optional explicit
+  // link) and the schedule its completion closed (server-set
+  // idempotency marker, never accepted from the client).
+  schedule: { type: Schema.Types.ObjectId, ref: 'MaintenanceSchedule', index: true },
+  completedSchedule: { type: Schema.Types.ObjectId, ref: 'MaintenanceSchedule' },
 }, { timestamps: true, strict: true, collection: 'MaintenanceWorkOrder' })
 
 schema.index({ supplier: 1, car: 1, scheduledStart: 1, scheduledEnd: 1 })

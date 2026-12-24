@@ -2100,6 +2100,10 @@ export interface MaintenanceWorkOrder extends Document {
   vendor?: string
   note?: string
   expense?: Types.ObjectId
+  // 24 Dec 2026 - planned schedule link + the schedule this job
+  // closed on completion (idempotency marker).
+  schedule?: Types.ObjectId | null
+  completedSchedule?: Types.ObjectId | null
 }
 
 /** Agency payment recorded against a rental booking. */

@@ -7,7 +7,7 @@ import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import MaintenanceScheduleAudit from '../models/MaintenanceScheduleAudit'
 import MaintenanceCategory from '../models/MaintenanceCategory'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
-import { resolveScheduleDue } from '../utils/maintenanceSchedule'
+import { completeScheduleAndRollForward, CompletableSchedule, resolveScheduleDue, rollForwardSchedule, updateCarOdometerKm } from '../utils/maintenanceSchedule'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
@@ -103,6 +103,8 @@ const present = (row: env.MaintenanceSchedule) => {
   const due = resolveScheduleDue(item as unknown as Parameters<typeof resolveScheduleDue>[0])
   item.status = due.status
   ;(item as unknown as Record<string, unknown>).dueByMileage = due.dueByMileage
+  ;(item as unknown as Record<string, unknown>).dueSoonByMileage = due.dueSoonByMileage
+  ;(item as unknown as Record<string, unknown>).kmUntilDue = due.kmUntilDue
   ;(item as unknown as Record<string, unknown>).effectiveNextDueMileage = due.effectiveNextDueMileage
   return item
 }
@@ -153,18 +155,32 @@ export const create = async (req: Request, res: Response) => {
     // GH-20 - one active schedule per car + type + category: a second
     // live plan for the same service would double-notify and double-block.
     // Completed schedules are finished plans and do not count.
-    const duplicate = await MaintenanceSchedule.findOne({
-      supplier: car.supplier,
-      car: car._id,
-      type: payload.type,
-      ...(payload.category ? { category: new mongoose.Types.ObjectId(payload.category) } : { category: { $in: [null, undefined] as unknown as mongoose.Types.ObjectId[] } }),
-      status: { $ne: bookcarsTypes.MaintenanceScheduleStatus.Completed },
-    }).select('_id').lean()
+    // 24 Dec 2026 - the duplicate guard protects live plans: a
+    // schedule created already Completed is history, and its
+    // roll-forward below reuses the live plan instead of doubling it.
+    const duplicate = payload.status === bookcarsTypes.MaintenanceScheduleStatus.Completed
+      ? null
+      : await MaintenanceSchedule.findOne({
+        supplier: car.supplier,
+        car: car._id,
+        type: payload.type,
+        ...(payload.category ? { category: new mongoose.Types.ObjectId(payload.category) } : { category: { $in: [null, undefined] as unknown as mongoose.Types.ObjectId[] } }),
+        status: { $ne: bookcarsTypes.MaintenanceScheduleStatus.Completed },
+      }).select('_id').lean()
     if (duplicate) {
       res.status(409).send('An active schedule already exists for this vehicle with the same type and category')
       return
     }
     const row = await MaintenanceSchedule.create({ ...payload, supplier: car.supplier })
+    if (row.status === bookcarsTypes.MaintenanceScheduleStatus.Completed) {
+      // Manual completion at creation rolls the next alarm forward,
+      // same idempotent path as every other completion door.
+      const serviceDate = row.lastServiceDate || new Date()
+      await rollForwardSchedule(row as unknown as CompletableSchedule, serviceDate, row.lastServiceMileage)
+      if (row.lastServiceMileage !== undefined && row.lastServiceMileage !== null) {
+        await updateCarOdometerKm(row.car, row.lastServiceMileage)
+      }
+    }
     await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color' }])
     res.status(201).json(present(row))
   } catch (err) {
@@ -201,20 +217,51 @@ export const update = async (req: Request, res: Response) => {
     const nextCar = car._id
     const nextType = payload.type
     const nextCategory = payload.category !== undefined ? payload.category : (row.category ? row.category.toString() : null)
-    const duplicate = await MaintenanceSchedule.findOne({
-      _id: { $ne: row._id },
-      supplier: row.supplier,
-      car: nextCar,
-      type: nextType,
-      ...(nextCategory ? { category: new mongoose.Types.ObjectId(nextCategory) } : { category: { $in: [null, undefined] as unknown as mongoose.Types.ObjectId[] } }),
-      status: { $ne: bookcarsTypes.MaintenanceScheduleStatus.Completed },
-    }).select('_id').lean()
+    // 24 Dec 2026 - a save that lands on Completed cannot double a
+    // live plan (the successor alarm is supposed to be live), so
+    // the guard only runs when the result stays active. Without
+    // this, re-saving a completed schedule after its roll-forward
+    // 409ed against its own successor.
+    const duplicate = payload.status === bookcarsTypes.MaintenanceScheduleStatus.Completed
+      ? null
+      : await MaintenanceSchedule.findOne({
+        _id: { $ne: row._id },
+        supplier: row.supplier,
+        car: nextCar,
+        type: nextType,
+        ...(nextCategory ? { category: new mongoose.Types.ObjectId(nextCategory) } : { category: { $in: [null, undefined] as unknown as mongoose.Types.ObjectId[] } }),
+        status: { $ne: bookcarsTypes.MaintenanceScheduleStatus.Completed },
+      }).select('_id').lean()
     if (duplicate) {
       res.status(409).send('An active schedule already exists for this vehicle with the same type and category')
       return
     }
+    const wasCompleted = row.status === bookcarsTypes.MaintenanceScheduleStatus.Completed
+    // The edit form does not send last-service fields; keep the
+    // recorded ones instead of wiping them on every save.
+    const previousLastServiceDate = row.lastServiceDate
+    const previousLastServiceMileage = row.lastServiceMileage
     Object.assign(row, payload, { car: car._id })
+    if (payload.lastServiceDate === undefined && previousLastServiceDate) {
+      row.lastServiceDate = previousLastServiceDate
+    }
+    if (payload.lastServiceMileage === undefined && previousLastServiceMileage !== undefined) {
+      row.lastServiceMileage = previousLastServiceMileage
+    }
     await row.save()
+    if (!wasCompleted && row.status === bookcarsTypes.MaintenanceScheduleStatus.Completed) {
+      // Ticking Completed in the edit form closes the loop exactly
+      // like Complete service: next alarm from the interval, car
+      // odometer advanced (monotonic). Transition-only, so a
+      // re-save never rolls a second next schedule.
+      const serviceDate = payload.lastServiceDate ? new Date(payload.lastServiceDate) : new Date()
+      row.lastServiceDate = serviceDate
+      await row.save()
+      await rollForwardSchedule(row as unknown as CompletableSchedule, serviceDate, row.lastServiceMileage)
+      if (row.lastServiceMileage !== undefined && row.lastServiceMileage !== null) {
+        await updateCarOdometerKm(row.car, row.lastServiceMileage)
+      }
+    }
     await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color' }])
     res.json(present(row))
   } catch (err) {
@@ -292,56 +339,52 @@ export const completeService = async (req: Request, res: Response) => {
         if (!workOrder) {
           return { error: 404, message: 'Work order not found' }
         }
-        if (workOrder.status === bookcarsTypes.WorkOrderStatus.Completed) {
-          return { error: 409, message: 'Work order already completed' }
-        }
         if (workOrder.status === bookcarsTypes.WorkOrderStatus.Cancelled) {
           return { error: 409, message: 'Work order is cancelled' }
         }
-        workOrder.status = bookcarsTypes.WorkOrderStatus.Completed
-        workOrder.completedAt = serviceDate
-        if (odometerKm !== undefined) {
-          workOrder.odometer = odometerKm
+        // 24 Dec 2026 - a job completed through the work-order door
+        // (or before that door closed the loop) must not block
+        // closing its schedule here: only a job that already closed
+        // a DIFFERENT schedule is a conflict. An already-completed
+        // job keeps its own completedAt / odometer facts.
+        if (workOrder.completedSchedule
+          && workOrder.completedSchedule.toString() !== row._id.toString()) {
+          return { error: 409, message: 'Work order already completed another schedule' }
+        }
+        if (workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed) {
+          workOrder.status = bookcarsTypes.WorkOrderStatus.Completed
+          workOrder.completedAt = serviceDate
+          if (odometerKm !== undefined) {
+            workOrder.odometer = odometerKm
+          }
         }
         if (note) {
           workOrder.note = workOrder.note ? `${workOrder.note}\n${note}` : note
         }
+        workOrder.completedSchedule = row._id
+        if (!workOrder.schedule) {
+          workOrder.schedule = row._id
+        }
         await workOrder.save(sessionOpt)
       }
 
-      row.lastServiceDate = serviceDate
-      if (odometerKm !== undefined) {
-        row.lastServiceMileage = odometerKm
-      }
-      row.status = bookcarsTypes.MaintenanceScheduleStatus.Completed
-      await row.save(sessionOpt)
+      // Shared loop closure (24 Dec 2026): completes the schedule,
+      // rolls the next alarm forward (category copied, duplicate
+      // next reused instead of doubled) and advances the car
+      // odometer monotonically - a lower service reading no longer
+      // rewinds the car.
+      const { nextSchedule } = await completeScheduleAndRollForward({
+        schedule: row as unknown as CompletableSchedule,
+        serviceDate,
+        odometerKm,
+        dbSession: session,
+      })
 
-      let next: env.MaintenanceSchedule | null = null
-      if (row.intervalDays || row.intervalKm) {
-        const nextDueDate = row.intervalDays ? new Date(serviceDate.getTime() + row.intervalDays * 86400000) : undefined
-        const nextDueMileage = row.intervalKm && row.lastServiceMileage !== undefined ? row.lastServiceMileage + row.intervalKm : undefined
-        next = new MaintenanceSchedule({
-          supplier: row.supplier,
-          car: row.car,
-          type: row.type,
-          title: row.title,
-          intervalDays: row.intervalDays,
-          intervalKm: row.intervalKm,
-          lastServiceDate: serviceDate,
-          lastServiceMileage: odometerKm,
-          nextDueDate,
-          nextDueMileage,
-          status: dueStatus(nextDueDate),
-          note: row.note,
-        })
-        await next.save(sessionOpt)
+      return {
+        error: null,
+        schedule: row,
+        nextSchedule: nextSchedule as unknown as env.MaintenanceSchedule | null,
       }
-
-      if (odometerKm !== undefined) {
-        await Car.updateOne({ _id: row.car }, { $set: { odometerKm } }, sessionOpt)
-      }
-
-      return { error: null, schedule: row, nextSchedule: next }
     })
 
     if (result.error) {
