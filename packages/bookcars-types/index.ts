@@ -3153,6 +3153,13 @@ export interface MaintenanceExpensePayment {
   // replay returns the existing payment instead of recording twice.
   idempotencyKey?: string
   actor?: string | User
+  // 24 Dec 2026 (Track B) — set when the payment was reversed: the
+  // record stays for the trail, a compensating journal movement
+  // netted the original Out, and it no longer counts as paid.
+  reversedAt?: Date | string | null
+  reversedBy?: string | User
+  reversalReason?: string
+  reversalMovement?: string | null
   createdAt?: Date
   updatedAt?: Date
 }

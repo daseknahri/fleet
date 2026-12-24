@@ -14,7 +14,7 @@ import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import CashMovement from '../models/CashMovement'
 import CashSession from '../models/CashSession'
-import { linkExpensePaymentToBank, linkExpensePaymentToCash, recomputeExpensePaid } from '../utils/expensePayment'
+import { linkExpensePaymentToBank, linkExpensePaymentToCash, recomputeExpensePaid, reverseExpensePaymentMovement } from '../utils/expensePayment'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
@@ -22,7 +22,7 @@ import { contentMatchesExtension } from '../utils/fileContent'
 import * as helper from '../utils/helper'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
-import { expenseAlreadyPaid, isExpenseOverpay } from '../utils/expensePaymentCap'
+import { expenseAlreadyPaid, isBankLikeExpenseMethod, isExpenseAmountBelowPaid, isExpenseOverpay } from '../utils/expensePaymentCap'
 
 const getScope = (req: Request): Record<string, unknown> => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
@@ -442,6 +442,32 @@ export const update = async (req: Request, res: Response) => {
       }
     }
 
+    // 24 Dec 2026 (Track B) — money integrity on edit. The amount can
+    // never drop below what was already paid (recorded payments, or
+    // the legacy declared paidAmount when higher): that would leave
+    // drawer/bank money with no bill behind it. Reverse a wrong
+    // payment first, then lower the amount. And while payments exist,
+    // changing a money field (amount, vehicle, type, date) requires a
+    // recorded reason, so the audit row always says why.
+    const recordedAgg = await MaintenanceExpensePayment.aggregate<{ total: number, count: number }>([
+      { $match: { expense: expense._id, reversedAt: { $in: [null, undefined] } } },
+      { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } },
+    ])
+    const alreadyPaidTotal = expenseAlreadyPaid(recordedAgg[0]?.total || 0, expense.paidAmount)
+    if (isExpenseAmountBelowPaid(payload.amount, alreadyPaidTotal)) {
+      res.status(409).send(`EXPENSE_AMOUNT_BELOW_PAID: The amount cannot be less than what was already paid (${alreadyPaidTotal} ${env.BASE_CURRENCY.toUpperCase()}). Reverse a payment first, then lower the amount.`)
+      return
+    }
+    const hasLivePayments = (recordedAgg[0]?.count || 0) > 0 || (expense.paidAmount || 0) > 0
+    const moneyFieldChanged = Math.abs(payload.amount - expense.amount) > 0.005
+      || (car ? car._id.toString() : null) !== (expense.car ? expense.car.toString() : null)
+      || payload.type !== expense.type
+      || payload.date.toISOString().slice(0, 10) !== new Date(expense.date).toISOString().slice(0, 10)
+    if (hasLivePayments && moneyFieldChanged && reason.length < 3) {
+      res.status(400).send('EXPENSE_EDIT_REASON_REQUIRED: This expense has payments. Give a reason (at least 3 characters) to change its amount, vehicle, type or date.')
+      return
+    }
+
     // F7 / W3 M-7 — snapshot the before-values for the audit trail.
     const before = {
       car: expense.car ? expense.car.toString() : null,
@@ -537,17 +563,24 @@ export const remove = async (req: Request, res: Response) => {
       return
     }
 
-    const expense = await MaintenanceExpense.findOne({ _id: req.params.id, ...getScope(req) }).select('receipt supplier')
+    const expense = await MaintenanceExpense.findOne({ _id: req.params.id, ...getScope(req) }).select('receipt supplier paidAmount')
     if (!expense) {
  res.sendStatus(404); return 
 }
     // Wave 2.10 (P1-6) — an expense with payments cannot be hard-deleted:
     // the payments (and their cash/bank movements) would be orphaned
-    // with no expense to explain them. Reverse the payments first, or
-    // keep the expense as the ledger's anchor.
-    const paymentCount = await MaintenanceExpensePayment.countDocuments({ expense: expense._id })
-    if (paymentCount > 0) {
-      res.status(409).send('This expense has payments and cannot be deleted. Reverse the payments first.')
+    // with no expense to explain them. 24 Dec 2026 (Track B): the
+    // block also covers a legacy declared paidAmount with no payment
+    // records, and any journal movement tied to this expense's
+    // payments; the refusal is coded so every language gets a plain
+    // sentence. A wrong payment is corrected by reversing it (the
+    // expense stays as the ledger's anchor), never by deleting.
+    const paymentIds = await MaintenanceExpensePayment.find({ expense: expense._id }).select('_id').lean()
+    const movementCount = paymentIds.length > 0
+      ? await CashMovement.countDocuments({ expensePayment: { $in: paymentIds.map((row) => row._id) } })
+      : 0
+    if (paymentIds.length > 0 || (expense.paidAmount || 0) > 0 || movementCount > 0) {
+      res.status(409).send('EXPENSE_HAS_PAYMENTS: This expense has payments and cannot be deleted. Reverse a wrong payment instead of deleting the expense.')
       return
     }
     await recordAudit(expense.supplier, expense._id, bookcarsTypes.MaintenanceExpenseAuditAction.Deleted, req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined, reason)
@@ -606,6 +639,21 @@ export const recordPayment = async (req: Request, res: Response) => {
       res.status(409).send('EXPENSE_PAYMENT_IDEMPOTENCY_MISMATCH: This idempotency key was already used with a different expense payment payload.')
     }
     const sendReplay = async (existing: InstanceType<typeof MaintenanceExpensePayment>): Promise<void> => {
+      // 24 Dec 2026 (Track B) — a retry after a crash between the
+      // payment save and the journal link must finish the trace, not
+      // just replay: re-run the link (idempotent in the util) and the
+      // paidAmount recompute before answering.
+      if (!existing.reversedAt) {
+        const replayMovementStatus = (req.user?.type === bookcarsTypes.UserType.Admin
+          || req.user?.type === bookcarsTypes.UserType.Supplier
+          || hasAgencyPermission(req.agency, AgencyPermission.ManageCash)) ? 'confirmed' : 'pending'
+        if (isBankLikeExpenseMethod(existing.method)) {
+          await linkExpensePaymentToBank(existing, undefined, undefined, replayMovementStatus)
+        } else {
+          await linkExpensePaymentToCash(existing, undefined, undefined, replayMovementStatus)
+        }
+        await recomputeExpensePaid(expense._id)
+      }
       const replayExpense = await MaintenanceExpense.findById(expense._id)
         .populate('car', 'name licensePlate')
         .populate('supplier', 'fullName')
@@ -628,7 +676,7 @@ export const recordPayment = async (req: Request, res: Response) => {
     // amount. The cap is the sum of the payment records, falling back
     // to the legacy declared paidAmount when no records exist.
     const recorded = await MaintenanceExpensePayment.aggregate<{ total: number }>([
-      { $match: { expense: expense._id } },
+      { $match: { expense: expense._id, reversedAt: { $in: [null, undefined] } } },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ])
     const alreadyPaid = expenseAlreadyPaid(recorded[0]?.total || 0, expense.paidAmount)
@@ -643,7 +691,11 @@ export const recordPayment = async (req: Request, res: Response) => {
     // linkExpenseBankSession, GH-24) — the F7 "records a bank payment unlinked"
     // behaviour, kept deliberately; a wire 409 here would break it.
     if (method === bookcarsTypes.RentalPaymentMethod.Cash) {
-      const session = await CashSession.findOne({ supplier: expense.supplier, account: bookcarsTypes.CashAccountType.Cash, status: bookcarsTypes.CashSessionStatus.Open }).select('_id').lean()
+      // 24 Dec 2026 (Track B) — the open session must also be in the
+      // payment currency: a mismatched session used to pass this
+      // check, then the link silently failed and the cash payment
+      // recorded unlinked despite a session being open.
+      const session = await CashSession.findOne({ supplier: expense.supplier, account: bookcarsTypes.CashAccountType.Cash, status: bookcarsTypes.CashSessionStatus.Open, currency: env.BASE_CURRENCY.toUpperCase() }).select('_id').lean()
       if (!session) {
         res.status(409).send('EXPENSE_NO_CASH_SESSION: No cash session is open. Open a cash session first, then record the payment.')
         return
@@ -688,7 +740,10 @@ export const recordPayment = async (req: Request, res: Response) => {
     const movementStatus = (req.user?.type === bookcarsTypes.UserType.Admin
       || req.user?.type === bookcarsTypes.UserType.Supplier
       || hasAgencyPermission(req.agency, AgencyPermission.ManageCash)) ? 'confirmed' : 'pending'
-    if (method === bookcarsTypes.RentalPaymentMethod.BankTransfer) {
+    // 24 Dec 2026 (Track B) — wire, card and other settle through the
+    // bank journal; only cash leaves the drawer. Card/other used to
+    // post nowhere.
+    if (isBankLikeExpenseMethod(method)) {
       await linkExpensePaymentToBank(payment, undefined, undefined, movementStatus)
     } else {
       await linkExpensePaymentToCash(payment, undefined, undefined, movementStatus)
@@ -740,11 +795,15 @@ export const linkExpenseBankSession = async (req: Request, res: Response) => {
       res.sendStatus(404)
       return
     }
-    if (payment.method !== bookcarsTypes.RentalPaymentMethod.BankTransfer) {
+    if (!isBankLikeExpenseMethod(payment.method)) {
       res.status(409).send('Only a bank-transfer expense payment can be linked to a bank session')
       return
     }
-    const existing = await CashMovement.findOne({ expensePayment: payment._id }).select('_id session')
+    if (payment.reversedAt) {
+      res.status(409).send('EXPENSE_PAYMENT_REVERSED: This payment was reversed and cannot be linked to a session.')
+      return
+    }
+    const existing = await CashMovement.findOne({ expensePayment: payment._id, direction: bookcarsTypes.CashMovementDirection.Out }).select('_id session')
     if (existing) {
       // R8-17 — mirror the R7-03 fix: a concurrent double-link whose
       // loser lands after the winner's insert is the SAME link when
@@ -752,7 +811,7 @@ export const linkExpenseBankSession = async (req: Request, res: Response) => {
       // 409. The 409 stays for a movement linked to a DIFFERENT
       // session.
       if (existing.session?.toString() === sessionId) {
-        const movement = await CashMovement.findOne({ expensePayment: payment._id })
+        const movement = await CashMovement.findOne({ expensePayment: payment._id, direction: bookcarsTypes.CashMovementDirection.Out })
         res.json({ payment, movement })
         return
       }
@@ -781,7 +840,7 @@ export const linkExpenseBankSession = async (req: Request, res: Response) => {
     // `payment` is scoped inside the try, so re-fetch it here.
     if (isDuplicateKeyError(err)) {
       const racedPayment = await MaintenanceExpensePayment.findOne({ _id: req.params.paymentId, ...getScope(req) })
-      const movement = racedPayment ? await CashMovement.findOne({ expensePayment: racedPayment._id }) : null
+      const movement = racedPayment ? await CashMovement.findOne({ expensePayment: racedPayment._id, direction: bookcarsTypes.CashMovementDirection.Out }) : null
       if (movement) {
         logger.info('[maintenanceExpense.linkExpenseBankSession] duplicate link raced; returning existing movement')
         res.json({ payment: racedPayment, movement })
@@ -810,12 +869,16 @@ export const linkExpenseCashSession = async (req: Request, res: Response) => {
       res.status(409).send('Only a cash expense payment can be linked to a cash session')
       return
     }
-    const existing = await CashMovement.findOne({ expensePayment: payment._id }).select('_id session')
+    if (payment.reversedAt) {
+      res.status(409).send('EXPENSE_PAYMENT_REVERSED: This payment was reversed and cannot be linked to a session.')
+      return
+    }
+    const existing = await CashMovement.findOne({ expensePayment: payment._id, direction: bookcarsTypes.CashMovementDirection.Out }).select('_id session')
     if (existing) {
       // R8-17 — mirror the R7-03 fix (same-session double-link
       // returns the existing movement, 200; see the bank handler).
       if (existing.session?.toString() === sessionId) {
-        const movement = await CashMovement.findOne({ expensePayment: payment._id })
+        const movement = await CashMovement.findOne({ expensePayment: payment._id, direction: bookcarsTypes.CashMovementDirection.Out })
         res.json({ payment, movement })
         return
       }
@@ -844,7 +907,7 @@ export const linkExpenseCashSession = async (req: Request, res: Response) => {
     // `payment` is scoped inside the try, so re-fetch it here.
     if (isDuplicateKeyError(err)) {
       const racedPayment = await MaintenanceExpensePayment.findOne({ _id: req.params.paymentId, ...getScope(req) })
-      const movement = racedPayment ? await CashMovement.findOne({ expensePayment: racedPayment._id }) : null
+      const movement = racedPayment ? await CashMovement.findOne({ expensePayment: racedPayment._id, direction: bookcarsTypes.CashMovementDirection.Out }) : null
       if (movement) {
         logger.info('[maintenanceExpense.linkExpenseCashSession] duplicate link raced; returning existing movement')
         res.json({ payment: racedPayment, movement })
@@ -856,17 +919,107 @@ export const linkExpenseCashSession = async (req: Request, res: Response) => {
   }
 }
 
+/**
+ * 24 Dec 2026 (Track B) — reverse one expense payment: the correction
+ * path the paid-expense delete block always pointed at but which did
+ * not exist. Append-only: the payment record stays, marked reversed
+ * with who/why; a compensating In nets the original Out in the
+ * cash/bank journal (utils/expensePayment
+ * reverseExpensePaymentMovement); paidAmount is recomputed without
+ * it; an audit row records the reason. Idempotent: reversing an
+ * already-reversed payment replays 200 with no second movement.
+ * ManageCash holders only (Owner/Manager/Accountant; platform admin
+ * and the supplier-owner pass) — reversing confirmed money is a
+ * cash-authority act, not a recording act.
+ */
+export const reversePayment = async (req: Request, res: Response) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id) || !mongoose.isValidObjectId(req.params.paymentId)) {
+      res.status(400).send('Invalid maintenance expense')
+      return
+    }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
+    if (reason.length < 3 || reason.length > 1000) {
+      res.status(400).send('EXPENSE_REVERSAL_REASON_REQUIRED: Give a reason (at least 3 characters) to reverse this payment.')
+      return
+    }
+    const canReverse = req.user?.type === bookcarsTypes.UserType.Admin
+      || req.user?.type === bookcarsTypes.UserType.Supplier
+      || hasAgencyPermission(req.agency, AgencyPermission.ManageCash)
+    if (!canReverse) {
+      res.status(403).send('EXPENSE_REVERSAL_FORBIDDEN: Only the owner, manager or accountant can reverse an expense payment.')
+      return
+    }
+    const expense = await MaintenanceExpense.findOne({ _id: req.params.id, ...getScope(req) })
+    if (!expense) {
+      res.sendStatus(404)
+      return
+    }
+    const payment = await MaintenanceExpensePayment.findOne({ _id: req.params.paymentId, expense: expense._id, ...getScope(req) })
+    if (!payment) {
+      res.sendStatus(404)
+      return
+    }
+    const sendState = async (movement: env.CashMovement | null): Promise<void> => {
+      const updated = await MaintenanceExpense.findById(expense._id)
+        .populate('car', 'name licensePlate')
+        .populate('supplier', 'fullName')
+        .populate('workOrder', 'title status')
+        .populate('category', 'name color')
+      res.status(200).json({ payment, expense: updated ? withPaymentState(updated) : null, movement })
+    }
+    if (payment.reversedAt) {
+      const movement = payment.reversalMovement
+        ? await CashMovement.findById(payment.reversalMovement)
+        : null
+      await sendState(movement)
+      return
+    }
+    const movement = await reverseExpensePaymentMovement(payment, req.user?._id)
+    if (movement === 'no-session') {
+      res.status(409).send('EXPENSE_REVERSAL_NO_SESSION: No session is open to receive the reversed money. Open a session first, then reverse the payment.')
+      return
+    }
+    payment.reversedAt = new Date()
+    payment.reversedBy = req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined
+    payment.reversalReason = reason
+    payment.reversalMovement = movement ? movement._id : undefined
+    await payment.save()
+    await recomputeExpensePaid(expense._id)
+    await recordAudit(expense.supplier, expense._id, bookcarsTypes.MaintenanceExpenseAuditAction.Updated, req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined, reason, [
+      { field: 'paymentReversed', before: payment.amount, after: 0 },
+    ])
+    await sendState(movement)
+  } catch (err) {
+    logger.error(`[maintenanceExpense.reversePayment] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
 // GH-24 — expense payments with no drawer movement, for the repair path.
 // Cash rows can only be legacy: recordPayment 409s a cash payment with no
 // open Cash session, so a live unlinked cash expense payment means it
 // predates that guard.
 export const listUnlinkedPayments = async (req: Request, res: Response) => {
   try {
+    // 24 Dec 2026 (Track B) — card/other settle through the bank too,
+    // so they belong in this repair list when unlinked; reversed
+    // payments never belong here; and a payment whose Out movement
+    // exists but whose stamp was lost (legacy/race) must not show as
+    // a false unlinked row whose Link tap can only 409 — the same
+    // movement-backed exclusion the Cash Journal got on 22 Dec.
+    const movementBackedIds = await CashMovement.distinct('expensePayment', {
+      ...getScope(req),
+      expensePayment: { $exists: true, $ne: null },
+      direction: bookcarsTypes.CashMovementDirection.Out,
+    })
     const filter: Record<string, unknown> = {
       ...getScope(req),
+      _id: { $nin: movementBackedIds },
+      reversedAt: { $in: [null, undefined] },
       $or: [
-        { method: bookcarsTypes.RentalPaymentMethod.BankTransfer, bankMovement: { $exists: false } },
-        { method: bookcarsTypes.RentalPaymentMethod.BankTransfer, bankMovement: null },
+        { method: { $ne: bookcarsTypes.RentalPaymentMethod.Cash }, bankMovement: { $exists: false } },
+        { method: { $ne: bookcarsTypes.RentalPaymentMethod.Cash }, bankMovement: null },
         { method: bookcarsTypes.RentalPaymentMethod.Cash, cashMovement: { $exists: false } },
         { method: bookcarsTypes.RentalPaymentMethod.Cash, cashMovement: null },
       ],

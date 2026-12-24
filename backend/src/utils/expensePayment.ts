@@ -6,6 +6,7 @@ import CashSession from '../models/CashSession'
 import MaintenanceExpense from '../models/MaintenanceExpense'
 import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
 import { normalizeLedgerAmount } from './ledger'
+import { isBankLikeExpenseMethod } from './expensePaymentCap'
 import * as logger from './logger'
 
 /**
@@ -34,7 +35,7 @@ export const recomputeExpensePaid = async (
   dbSession?: mongoose.ClientSession,
 ): Promise<number> => {
   const agg = MaintenanceExpensePayment.aggregate([
-    { $match: { expense: new mongoose.Types.ObjectId(expenseId) } },
+    { $match: { expense: new mongoose.Types.ObjectId(expenseId), reversedAt: { $in: [null, undefined] } } },
     { $group: { _id: null, total: { $sum: '$amount' } } },
   ])
   if (dbSession) {
@@ -66,10 +67,14 @@ export const linkExpensePaymentToBank = async (
   // Mechanic): the drawer does not move until ManageCash confirms.
   movementStatus: 'confirmed' | 'pending' = 'confirmed',
 ): Promise<env.CashMovement | null> => {
-  if (payment.method !== bookcarsTypes.RentalPaymentMethod.BankTransfer) {
+  // 24 Dec 2026 (Track B) — wire, card and other all settle through
+  // the bank account: each leaves a bank-session Out trace (or waits
+  // unlinked for the repair list). Before this, card/other expense
+  // payments posted nowhere at all.
+  if (!isBankLikeExpenseMethod(payment.method) || payment.reversedAt) {
     return null
   }
-  const existingQuery = CashMovement.findOne({ expensePayment: payment._id })
+  const existingQuery = CashMovement.findOne({ expensePayment: payment._id, direction: bookcarsTypes.CashMovementDirection.Out })
   if (dbSession) {
     existingQuery.session(dbSession)
   }
@@ -133,10 +138,10 @@ export const linkExpensePaymentToCash = async (
   targetSessionId?: mongoose.Types.ObjectId | string,
   movementStatus: 'confirmed' | 'pending' = 'confirmed',
 ): Promise<env.CashMovement | null> => {
-  if (payment.method !== bookcarsTypes.RentalPaymentMethod.Cash) {
+  if (payment.method !== bookcarsTypes.RentalPaymentMethod.Cash || payment.reversedAt) {
     return null
   }
-  const existingQuery = CashMovement.findOne({ expensePayment: payment._id })
+  const existingQuery = CashMovement.findOne({ expensePayment: payment._id, direction: bookcarsTypes.CashMovementDirection.Out })
   if (dbSession) {
     existingQuery.session(dbSession)
   }
@@ -191,5 +196,84 @@ export const linkExpensePaymentToCash = async (
   await movement.save(dbSession ? { session: dbSession } : undefined)
   payment.cashMovement = movement._id
   await payment.save(dbSession ? { session: dbSession } : undefined)
+  return movement
+}
+
+/**
+ * 24 Dec 2026 (Track B) — compensating movement for an expense
+ * payment reversal. The original Out is never deleted (append-only
+ * journal): an In of the same amount lands in the original session
+ * when it is still open, otherwise in the currently open session of
+ * the same account, so the drawer/bank balance nets back to truth.
+ * Idempotent on `expense-reversal-<paymentId>`: a retry returns the
+ * movement already landed, never a second In. Returns:
+ * - the movement (created or existing),
+ * - null when the payment never had a movement (unlinked wire/card/
+ *   other — nothing entered a journal, nothing to net),
+ * - 'no-session' when a movement exists but no session of that
+ *   account is open to receive the compensating In; the caller
+ *   refuses the reversal plainly and nothing changes.
+ */
+export const reverseExpensePaymentMovement = async (
+  payment: env.MaintenanceExpensePayment,
+  actorId?: mongoose.Types.ObjectId | string,
+): Promise<env.CashMovement | null | 'no-session'> => {
+  const existingReversal = await CashMovement.findOne({ idempotencyKey: `expense-reversal-${payment._id.toString()}` })
+  if (existingReversal) {
+    return existingReversal
+  }
+  const original = await CashMovement.findOne({ expensePayment: payment._id, direction: bookcarsTypes.CashMovementDirection.Out })
+  if (!original) {
+    return null
+  }
+  let session = await CashSession.findOne({
+    _id: original.session,
+    supplier: payment.supplier,
+    status: bookcarsTypes.CashSessionStatus.Open,
+  })
+  if (!session) {
+    session = await CashSession.findOne({
+      supplier: payment.supplier,
+      account: original.account,
+      currency: original.currency,
+      status: bookcarsTypes.CashSessionStatus.Open,
+    }).sort({ openedAt: -1 })
+  }
+  if (!session) {
+    return 'no-session'
+  }
+  const movement = new CashMovement({
+    supplier: payment.supplier,
+    session: session._id,
+    account: session.account,
+    currency: session.currency,
+    date: new Date(),
+    direction: bookcarsTypes.CashMovementDirection.In,
+    amount: payment.amount,
+    source: bookcarsTypes.CashMovementSource.ExpensePayment,
+    // A pending original never moved the drawer, so its reversal is
+    // pending too: confirming both nets to zero, confirming neither
+    // leaves the drawer untouched.
+    status: original.status || 'confirmed',
+    idempotencyKey: `expense-reversal-${payment._id.toString()}`,
+    expensePayment: payment._id,
+    reference: payment.reference,
+    note: payment.note,
+    actor: actorId,
+  })
+  try {
+    await movement.save()
+  } catch (err) {
+    // Concurrent double-reversal: the loser's save hits the unique
+    // idempotencyKey index after the winner landed — return the
+    // winner, never a second In.
+    if (typeof err === 'object' && err !== null && (err as { code?: number }).code === 11000) {
+      const winner = await CashMovement.findOne({ idempotencyKey: `expense-reversal-${payment._id.toString()}` })
+      if (winner) {
+        return winner
+      }
+    }
+    throw err
+  }
   return movement
 }

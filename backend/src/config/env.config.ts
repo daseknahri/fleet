@@ -2054,6 +2054,11 @@ export interface MaintenanceExpensePayment extends Document {
   // Wave 2.10 — client-supplied idempotency key (8-200 chars).
   idempotencyKey?: string
   actor?: Types.ObjectId
+  // 24 Dec 2026 (Track B) — reversal marker + compensating movement.
+  reversedAt?: Date
+  reversedBy?: Types.ObjectId
+  reversalReason?: string
+  reversalMovement?: Types.ObjectId
 }
 
 /** F7 / W3 M-7 — append-only audit trail for maintenance expenses. */
