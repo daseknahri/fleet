@@ -13,9 +13,11 @@
  *  2 money      real WhatsApp (>=9 digits) + RIB/IBAN (>=10 chars)
  *  3 locations  >=1 non-TEST location
  *  4 cars       >=1 available car: plate, daily price, deposit,
- *               insurance type/policy/expiry, franchise (unless the
- *               type carries none), technical + vignette expiry,
- *               >=1 scanned paper
+ *               photos, insurance type/policy/expiry (not expired),
+ *               franchise (unless the type carries none), technical
+ *               + vignette expiry (not expired), >=1 scanned paper;
+ *               "available" is reported last — flip it only once the
+ *               price/photos/papers are real
  *  5 clients    >=1 client with CIN-or-passport + licence number
  *  6 logins     active Owner AND active Manager (the signed-in
  *               owner/manager counts for their own side)
@@ -36,11 +38,15 @@ export interface SetupStep {
   status: SetupStepStatus
   /** FIELD_* lang-key suffixes still missing (empty when done/unknown). */
   missing: string[]
+  /** Best (most complete) car id, so the step can deep-link to its edit screen. */
+  carId?: string | null
 }
 
 export interface SetupProgress {
   steps: SetupStep[]
   doneCount: number
+  /** Steps that could not be read (permission/error) — never done, never "missing". */
+  unknownCount: number
   total: number
   complete: boolean
   nextStepId: SetupStepId | null
@@ -63,7 +69,12 @@ export interface SetupSupplierSnapshot {
 }
 
 export interface SetupCarSnapshot {
+  _id?: string | null
   name?: string | null
+  /** Cover photo filename. */
+  image?: string | null
+  /** Gallery photo filenames. */
+  images?: (string | null | undefined)[] | null
   licensePlate?: string | null
   dailyPrice?: number | null
   deposit?: number | null
@@ -85,6 +96,11 @@ export interface SetupClientSnapshot {
 
 export interface SetupSnapshot {
   supplier?: SetupSupplierSnapshot | null
+  /**
+   * Bank-details IBAN/RIB: string = read ('' = read, empty),
+   * null/undefined = not read (permission or error) — unknown,
+   * never reported as missing.
+   */
   bankIban?: string | null
   /** null/undefined = unreadable; otherwise location names. */
   locationNames?: (string | null | undefined)[] | null
@@ -109,6 +125,28 @@ const hasDate = (v: unknown): boolean => {
   const t = new Date(v as string).getTime()
   return Number.isFinite(t)
 }
+/** Expiry dates must still be valid today — an expired paper is not ready. */
+const hasFutureDate = (v: unknown): boolean => {
+  if (!hasDate(v)) return false
+  const d = new Date(v as string)
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return d.getTime() >= today.getTime()
+}
+/** Obvious placeholder digit strings (0600000000, 111111111, 123456789). */
+const isPlaceholderDigits = (d: string): boolean => (
+  /^(\d)\1+$/.test(d) || /(\d)\1{6,}$/.test(d) || '0123456789'.includes(d) || '9876543210'.includes(d)
+)
+const realPhone = (v: unknown): boolean => {
+  const d = digits(v)
+  return d.length >= 9 && !isPlaceholderDigits(d) && !isTestValue(v)
+}
+/** Moroccan RIB is 24 digits; an IBAN carries a 2-letter country + 2 check digits. */
+const realRib = (v: unknown): boolean => {
+  const compact = text(v).replace(/[^a-z0-9]/gi, '')
+  if (/^\d+$/.test(compact)) return compact.length >= 24 && !isPlaceholderDigits(compact)
+  return /^[a-z]{2}\d{2}[a-z0-9]{11,}$/i.test(compact)
+}
 
 const objects = <T, >(rows: T[] | null | undefined): T[] => (
   Array.isArray(rows) ? rows.filter((r) => r && typeof r === 'object') : []
@@ -124,9 +162,9 @@ const profileStep = (s: SetupSnapshot): SetupStep => {
   const checks: [string, boolean][] = [
     ['LEGAL_NAME', realText(sup.fullName)],
     ['ADDRESS', realText(sup.fiscalAddress) || realText(sup.location)],
-    ['PHONE', digits(sup.phone).length >= 9],
+    ['PHONE', realPhone(sup.phone)],
     ['EMAIL', realText(sup.email) && text(sup.email).includes('@') && !/\.local$/i.test(text(sup.email))],
-    ['ICE', realText(sup.ice)],
+    ['ICE', digits(sup.ice).length === 15],
     ['RC', realText(sup.registreCommerce)],
     ['IF', realText(sup.identifiantFiscal)],
     ['PATENTE', realText(sup.patente)],
@@ -138,15 +176,24 @@ const profileStep = (s: SetupSnapshot): SetupStep => {
 
 const whatsappRibStep = (s: SetupSnapshot): SetupStep => {
   const supplier = s.supplier && typeof s.supplier === 'object' ? s.supplier : null
-  if (!supplier && s.bankIban == null) return step('whatsapp-rib', 'unknown')
-  const whatsappOk = digits(supplier?.whatsappNumber).length >= 9 && !isTestValue(supplier?.whatsappNumber)
-  const ribOk = digits(supplier?.rib).length >= 10
-    || text(s.bankIban).replace(/[^a-z0-9]/gi, '').length >= 10
+  // Each half is ok / known-missing / unknown (unreadable). Unknown is
+  // never reported as missing: a manager who cannot read bank details
+  // must not be told the RIB is missing when it may already exist.
+  const whatsapp: 'ok' | 'missing' | 'unknown' = !supplier
+    ? 'unknown'
+    : realPhone(supplier.whatsappNumber) ? 'ok' : 'missing'
+  const bankRead = typeof s.bankIban === 'string'
+  const ribOk = realRib(supplier?.rib) || (bankRead && realRib(s.bankIban))
+  const rib: 'ok' | 'missing' | 'unknown' = ribOk
+    ? 'ok'
+    : supplier && bankRead ? 'missing' : 'unknown'
+  if (whatsapp === 'ok' && rib === 'ok') { return step('whatsapp-rib', 'done') }
   const missing = [
-    ...(whatsappOk ? [] : ['WHATSAPP']),
-    ...(ribOk ? [] : ['RIB']),
+    ...(whatsapp === 'missing' ? ['WHATSAPP'] : []),
+    ...(rib === 'missing' ? ['RIB'] : []),
   ]
-  return step('whatsapp-rib', missing.length === 0 ? 'done' : 'todo', missing)
+  if (missing.length > 0) { return step('whatsapp-rib', 'todo', missing) }
+  return step('whatsapp-rib', 'unknown')
 }
 
 const locationsStep = (s: SetupSnapshot): SetupStep => {
@@ -158,30 +205,41 @@ const locationsStep = (s: SetupSnapshot): SetupStep => {
 const carMissing = (car: SetupCarSnapshot): string[] => {
   const type = text(car.insuranceType)
   const franchiseNeeded = !/rc|zero|none|sans/i.test(type)
+  const hasPhoto = text(car.image).length > 0
+    || (Array.isArray(car.images) && car.images.some((i) => text(i).length > 0))
   const checks: [string, boolean][] = [
-    ['CAR', car.available === true && !isTestValue(car.name)],
     ['PLATE', realText(car.licensePlate)],
     ['PRICE', positive(car.dailyPrice)],
     ['DEPOSIT', positive(car.deposit)],
+    ['CAR_PHOTOS', hasPhoto],
     ['INSURANCE_TYPE', type.length > 0],
     ['INSURANCE_POLICY', realText(car.insurancePolicyNumber)],
-    ['INSURANCE_EXPIRY', hasDate(car.insuranceExpiryDate)],
+    ['INSURANCE_EXPIRY', hasFutureDate(car.insuranceExpiryDate)],
     ['FRANCHISE', !franchiseNeeded || positive(car.franchiseAmount)],
-    ['TECHNICAL', hasDate(car.technicalInspectionExpiryDate)],
-    ['VIGNETTE', hasDate(car.vignetteExpiryDate)],
+    ['TECHNICAL', hasFutureDate(car.technicalInspectionExpiryDate)],
+    ['VIGNETTE', hasFutureDate(car.vignetteExpiryDate)],
     ['CAR_SCAN', Array.isArray(car.documents) && car.documents.length > 0],
+    // Available last: a car must not go live before price/photos/papers.
+    ['CAR', car.available === true && !isTestValue(car.name)],
   ]
   return checks.filter(([, ok]) => !ok).map(([k]) => k)
 }
 
 const carsStep = (s: SetupSnapshot): SetupStep => {
-  if (!Array.isArray(s.cars)) return step('cars', 'unknown')
+  if (!Array.isArray(s.cars)) { return step('cars', 'unknown') }
   const cars = objects(s.cars)
-  if (cars.length === 0) return step('cars', 'todo', ['CAR'])
+  if (cars.length === 0) { return step('cars', 'todo', ['CAR']) }
   // Report the gaps of the most complete car: that is the shortest
   // path to done, not a pile of every car's gaps.
-  const best = cars.map(carMissing).sort((a, b) => a.length - b.length)[0]
-  return best.length === 0 ? step('cars', 'done') : step('cars', 'todo', best)
+  const ranked = cars
+    .map((car) => ({ car, missing: carMissing(car) }))
+    .sort((a, b) => a.missing.length - b.missing.length)
+  const best = ranked[0]
+  const result = best.missing.length === 0
+    ? step('cars', 'done')
+    : step('cars', 'todo', best.missing)
+  result.carId = text(best.car._id) || null
+  return result
 }
 
 const clientsStep = (s: SetupSnapshot): SetupStep => {
@@ -196,17 +254,22 @@ const clientsStep = (s: SetupSnapshot): SetupStep => {
 }
 
 const loginsStep = (s: SetupSnapshot): SetupStep => {
-  if (!Array.isArray(s.memberships) && !s.currentRole) return step('logins', 'unknown')
+  const membershipsRead = Array.isArray(s.memberships)
   const active = objects(s.memberships).filter(
     (m) => !m.status || /active/i.test(text(m.status)),
   )
   const has = (role: string) => active.some((m) => text(m.role).toLowerCase() === role)
     || text(s.currentRole).toLowerCase() === role
+  if (has('owner') && has('manager')) { return step('logins', 'done') }
+  // Memberships unreadable (e.g. accountant, who cannot list the team):
+  // the signed-in role proves only its own side — the rest is unknown,
+  // never reported as a missing account.
+  if (!membershipsRead) { return step('logins', 'unknown') }
   const missing = [
     ...(has('owner') ? [] : ['OWNER']),
     ...(has('manager') ? [] : ['MANAGER']),
   ]
-  return step('logins', missing.length === 0 ? 'done' : 'todo', missing)
+  return step('logins', 'todo', missing)
 }
 
 const cashStep = (s: SetupSnapshot): SetupStep => {
@@ -249,10 +312,12 @@ export const computeSetupProgress = (snapshot: SetupSnapshot | null | undefined)
     steps = ids.map((id) => step(id, 'unknown'))
   }
   const doneCount = steps.filter((x) => x.status === 'done').length
+  const unknownCount = steps.filter((x) => x.status === 'unknown').length
   const next = steps.find((x) => x.status !== 'done')
   return {
     steps,
     doneCount,
+    unknownCount,
     total: steps.length,
     complete: doneCount === steps.length,
     nextStepId: next ? next.id : null,
