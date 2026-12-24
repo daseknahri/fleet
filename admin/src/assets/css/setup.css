@@ -133,3 +133,78 @@
   .setup-step { padding: 12px; }
   .setup-banner-link { flex: 1 1 100%; }
 }
+
+/* 24 Dec 2026 — next action obvious, unknown/loading/permission
+   states, 16px text, 44px targets on every control. */
+.setup-page { font-size: 16px; line-height: 1.5; }
+.setup-banner { font-size: 16px; line-height: 1.45; }
+.setup-step-body h2 {
+  display: inline;
+  font-size: 17px;
+  margin: 0;
+  margin-inline-end: 8px;
+  overflow-wrap: anywhere;
+}
+.setup-next-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: #0b6b4f;
+  color: #fff;
+  font-weight: 700;
+  font-size: 16px;
+  text-decoration: none;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+.setup-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 2px solid #0b6b4f;
+  background: transparent;
+  color: #0b6b4f;
+  font-weight: 700;
+  font-size: 16px;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.setup-retry:disabled { opacity: 0.6; cursor: wait; }
+.setup-step-link { font-size: 16px; }
+.setup-step-link.is-next {
+  padding: 0 16px;
+  border-radius: 8px;
+  background: #0b6b4f;
+  color: #fff;
+  text-decoration: none;
+}
+.setup-unknown-hint {
+  background: #fff4e0;
+  color: #5d3b00;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.setup-skeleton { display: grid; gap: 8px; }
+.setup-skeleton > span {
+  display: block;
+  height: 16px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 10%);
+}
+.setup-skeleton > span:nth-child(2) { width: 72%; }
+.setup-skeleton > span:nth-child(3) { width: 48%; }
+.setup-next-link:focus-visible,
+.setup-retry:focus-visible {
+  outline: 3px solid #0b6b4f;
+  outline-offset: 2px;
+}
+@media only screen and (width <= 480px) {
+  .setup-next-link, .setup-retry { flex: 1 1 100%; width: 100%; }
+}

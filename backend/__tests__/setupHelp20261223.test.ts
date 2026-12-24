@@ -35,6 +35,7 @@ const completeSnapshot = () => ({
     franchiseAmount: 5000,
     technicalInspectionExpiryDate: '2027-01-01',
     vignetteExpiryDate: '2027-01-31',
+    image: 'logan.jpg',
     documents: [{ file: 'carte-grise.pdf' }],
   }],
   clients: [{ cinNumber: 'K123456', passportNumber: null, licenseNumber: '12/345678' }],

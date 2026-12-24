@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import * as bookcarsTypes from ':bookcars-types'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
@@ -48,18 +48,32 @@ const orNull = async <T, >(load: () => Promise<T>): Promise<T | null> => {
 export interface SetupProgressState {
   progress: SetupProgress
   loading: boolean
+  /** A retry re-read is in flight; previous progress stays on screen. */
+  reloading: boolean
   /** Owner/Manager/Admin (and Accountant, who can read go-live). */
   eligible: boolean
+  /**
+   * Dashboard banner audience: the people who can actually finish the
+   * steps. Accountants can open /setup but get no banner — several
+   * steps are unreadable for them, so it could never clear.
+   */
+  bannerEligible: boolean
   supplierId: string | null
+  /** Re-read every source (the /setup retry button for unknown steps). */
+  reload: () => void
 }
 
 export const useSetupProgress = (): SetupProgressState => {
   const { user } = useUserContext() as UserContextType
   const agencyPermissions = useAgencyPermissions()
-  const [state, setState] = useState<SetupProgressState>({
+  const [reloadCount, setReloadCount] = useState(0)
+  const reload = useCallback(() => setReloadCount((n) => n + 1), [])
+  const [state, setState] = useState<Omit<SetupProgressState, 'reload'>>({
     progress: computeSetupProgress(null),
     loading: true,
+    reloading: false,
     eligible: false,
+    bannerEligible: false,
     supplierId: null,
   })
 
@@ -74,7 +88,7 @@ export const useSetupProgress = (): SetupProgressState => {
   useEffect(() => {
     let cancelled = false
     if (!userId || !userType) {
-      setState({ progress: computeSetupProgress(null), loading: false, eligible: false, supplierId: null })
+      setState({ progress: computeSetupProgress(null), loading: false, reloading: false, eligible: false, bannerEligible: false, supplierId: null })
       return undefined
     }
     const isAdmin = userType === bookcarsTypes.UserType.Admin
@@ -83,12 +97,15 @@ export const useSetupProgress = (): SetupProgressState => {
       || role === bookcarsTypes.AgencyRole.Owner
       || role === bookcarsTypes.AgencyRole.Manager
       || role === bookcarsTypes.AgencyRole.Accountant
+    const bannerEligible = isAdmin || isSupplier
+      || role === bookcarsTypes.AgencyRole.Owner
+      || role === bookcarsTypes.AgencyRole.Manager
     if (!eligible) {
       // Staff without a setup role: guide text only, no requests.
       // Wait for permissions first so an owner/manager is not
       // briefly treated as ineligible.
       if (!permLoaded && !isAdmin && !isSupplier) return undefined
-      setState({ progress: computeSetupProgress(null), loading: false, eligible: false, supplierId: null })
+      setState({ progress: computeSetupProgress(null), loading: false, reloading: false, eligible: false, bannerEligible: false, supplierId: null })
       return undefined
     }
     if (!permLoaded && !isAdmin && !isSupplier) return undefined
@@ -98,6 +115,7 @@ export const useSetupProgress = (): SetupProgressState => {
     )
 
     const load = async () => {
+      setState((prev) => (prev.loading ? prev : { ...prev, reloading: true }))
       // Agency id: membership supplier, else the supplier account
       // itself, else (platform admin) the first agency — setup is
       // per agency and the admin view names that first one.
@@ -128,7 +146,9 @@ export const useSetupProgress = (): SetupProgressState => {
         add(orNull(() => BankDetailsService.getBankDetails(
           isAdmin && supplierId ? supplierId : undefined,
         )).then((bank) => {
-          snapshot.bankIban = bank?.iban || null
+          // '' = read and empty (known missing); leave undefined on
+          // error so the step reads unknown, never falsely missing.
+          if (bank) { snapshot.bankIban = bank.iban || '' }
         }))
       }
       if (can(AgencyPermission.ReadLocations)) {
@@ -189,7 +209,9 @@ export const useSetupProgress = (): SetupProgressState => {
       setState({
         progress: computeSetupProgress(snapshot),
         loading: false,
+        reloading: false,
         eligible: true,
+        bannerEligible,
         supplierId,
       })
     }
@@ -198,9 +220,9 @@ export const useSetupProgress = (): SetupProgressState => {
     return () => { cancelled = true }
     // permKey stands in for the permission list content.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, userType, role, permSupplier, permLoaded, permKey])
+  }, [userId, userType, role, permSupplier, permLoaded, permKey, reloadCount])
 
-  return state
+  return { ...state, reload }
 }
 
 export default useSetupProgress
