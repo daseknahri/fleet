@@ -159,6 +159,9 @@ const BookingList = ({
 
       if (suppliers && statuses) {
         setLoading(true)
+        // A new fetch clears the previous failure: a stale loadError
+        // must not turn a later genuinely-empty list into an error.
+        setLoadError(false)
         const payload: bookcarsTypes.GetBookingsPayload = {
           suppliers,
           statuses,
@@ -199,6 +202,7 @@ const BookingList = ({
           }
         }
       } else {
+        setLoadError(false)
         setRows([])
         setRowCount(0)
         if (onLoad) {
@@ -309,12 +313,12 @@ const BookingList = ({
               </Tooltip>
             )}
             {row.delivery?.requested && (
-              <Tooltip title={`${deliveryStrings.DELIVER_TO} ${row.delivery.address || ''}${row.delivery.phone ? ` (${row.delivery.phone})` : ''}`}>
+              <Tooltip title={`${deliveryStrings.DELIVER_TO} ${row.delivery.address || ''}${row.delivery.phone ? ` (${isolateBidi(String(row.delivery.phone))})` : ''}`}>
                 <Chip size="small" color="info" label={deliveryStrings.DELIVERY_SHORT} style={{ marginInlineStart: 6 }} />
               </Tooltip>
             )}
             {row.returnCollection?.requested && (
-              <Tooltip title={`${deliveryStrings.COLLECT_FROM} ${row.returnCollection.address || ''}${row.returnCollection.phone ? ` (${row.returnCollection.phone})` : ''}`}>
+              <Tooltip title={`${deliveryStrings.COLLECT_FROM} ${row.returnCollection.address || ''}${row.returnCollection.phone ? ` (${isolateBidi(String(row.returnCollection.phone))})` : ''}`}>
                 <Chip size="small" color="info" variant="outlined" label={deliveryStrings.COLLECTION_SHORT} style={{ marginInlineStart: 6 }} />
               </Tooltip>
             )}
@@ -327,7 +331,7 @@ const BookingList = ({
         headerName: strings.DRIVER,
         flex: 1.1,
         minWidth: 138,
-        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => (<span><Link href={`/user?u=${(row.driver as bookcarsTypes.User)._id}`}>{value}</Link>{(row.driver as bookcarsTypes.User).phone ? <> · <a href={`tel:${String((row.driver as bookcarsTypes.User).phone).replace(/[^+\d]/g, '')}`}>{(row.driver as bookcarsTypes.User).phone}</a></> : null}</span>),
+        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => (<span><Link href={`/user?u=${(row.driver as bookcarsTypes.User)._id}`}>{value}</Link>{(row.driver as bookcarsTypes.User).phone ? <> · <a href={`tel:${String((row.driver as bookcarsTypes.User).phone).replace(/[^+\d]/g, '')}`}>{isolateBidi(String((row.driver as bookcarsTypes.User).phone))}</a></> : null}</span>),
         valueGetter: (value: bookcarsTypes.User) => value?.fullName,
       },
       {
@@ -712,6 +716,9 @@ const BookingList = ({
             {!loading && loadError && rows.length === 0 && (
               <div className="empty-list"><Typography color="error">{strings.LOAD_ERROR_RETRY || 'Bookings could not be loaded.'}</Typography><Button variant="outlined" onClick={() => window.location.reload()}>{strings.RETRY}</Button></div>
             )}
+            {!loading && loadError && rows.length > 0 && (
+              <div className="empty-list" role="alert"><Typography color="error">{strings.LOAD_ERROR_STALE}</Typography><Button variant="outlined" onClick={() => window.location.reload()}>{strings.RETRY}</Button></div>
+            )}
             {!loading && !loadError && rows.length === 0 && (
               <Card variant="outlined" className="empty-list">
                 <CardContent>
@@ -750,13 +757,13 @@ const BookingList = ({
                     </span>
                     <span>
                       <Link href={`user/?u=${(booking.driver as bookcarsTypes.User)._id}`}>{(booking.driver as bookcarsTypes.User).fullName}</Link>
-                      {(booking.driver as bookcarsTypes.User).phone ? <> · <a href={`tel:${String((booking.driver as bookcarsTypes.User).phone).replace(/[^+\d]/g, '')}`} style={{ minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>{(booking.driver as bookcarsTypes.User).phone}</a></> : null}
+                      {(booking.driver as bookcarsTypes.User).phone ? <> · <a href={`tel:${String((booking.driver as bookcarsTypes.User).phone).replace(/[^+\d]/g, '')}`} style={{ minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>{isolateBidi(String((booking.driver as bookcarsTypes.User).phone))}</a></> : null}
                       {` · ${(booking.pickupLocation as bookcarsTypes.Location).name}`}
                       {(booking.dropOffLocation as bookcarsTypes.Location)._id !== (booking.pickupLocation as bookcarsTypes.Location)._id
                         && ` → ${(booking.dropOffLocation as bookcarsTypes.Location).name}`}
                     </span>
-                    {booking.delivery?.requested && <span>{`${deliveryStrings.DELIVER_TO} ${booking.delivery.address || ''}${booking.delivery.phone ? ` (${booking.delivery.phone})` : ''}${Number(booking.delivery.fee || 0) > 0 ? ` · ${bookcarsHelper.formatPrice(Number(booking.delivery.fee), commonStrings.CURRENCY, _language)}` : ''}`}</span>}
-                    {booking.returnCollection?.requested && <span>{`${deliveryStrings.COLLECT_FROM} ${booking.returnCollection.address || ''}${booking.returnCollection.phone ? ` (${booking.returnCollection.phone})` : ''}${Number(booking.returnCollection.fee || 0) > 0 ? ` · ${bookcarsHelper.formatPrice(Number(booking.returnCollection.fee), commonStrings.CURRENCY, _language)}` : ''}`}</span>}
+                    {booking.delivery?.requested && <span>{`${deliveryStrings.DELIVER_TO} ${booking.delivery.address || ''}${booking.delivery.phone ? ` (${isolateBidi(String(booking.delivery.phone))})` : ''}${Number(booking.delivery.fee || 0) > 0 ? ` · ${bookcarsHelper.formatPrice(Number(booking.delivery.fee), commonStrings.CURRENCY, _language)}` : ''}`}</span>}
+                    {booking.returnCollection?.requested && <span>{`${deliveryStrings.COLLECT_FROM} ${booking.returnCollection.address || ''}${booking.returnCollection.phone ? ` (${isolateBidi(String(booking.returnCollection.phone))})` : ''}${Number(booking.returnCollection.fee || 0) > 0 ? ` · ${bookcarsHelper.formatPrice(Number(booking.returnCollection.fee), commonStrings.CURRENCY, _language)}` : ''}`}</span>}
                     {booking.overlapException && <span>{`${strings.OVERLAP_EXCEPTION}: ${booking.overlapException.reason}`}</span>}
                     {booking.onlineSignature?.signedAt && <span>{`${strings.SIGNED_ONLINE}: ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</span>}
                   </div>
@@ -839,6 +846,9 @@ const BookingList = ({
           <>
           {!loading && loadError && rows.length === 0 && (
             <div className="empty-list" role="alert"><Typography color="error">{strings.LOAD_ERROR_RETRY}</Typography><Button variant="outlined" onClick={() => window.location.reload()}>{strings.RETRY}</Button></div>
+          )}
+          {!loading && loadError && rows.length > 0 && (
+            <div className="empty-list" role="alert"><Typography color="error">{strings.LOAD_ERROR_STALE}</Typography><Button variant="outlined" onClick={() => window.location.reload()}>{strings.RETRY}</Button></div>
           )}
           <DataGrid
             checkboxSelection={checkboxSelection}

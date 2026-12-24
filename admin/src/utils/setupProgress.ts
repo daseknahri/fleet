@@ -8,9 +8,10 @@
  * a setup hint must not crash the dashboard.
  *
  * Done rules (one real, complete example is enough per step):
- *  1 profile    legal name/address/phone/real email/ICE/RC/IF/
+ *  1 profile    legal name/address/Moroccan phone/real email
+ *               (dot in domain)/ICE (15 digits only)/RC/IF/
  *               patente/stamp all present, no TEST/.local values
- *  2 money      real WhatsApp (>=9 digits) + RIB/IBAN (>=10 chars)
+ *  2 money      real Moroccan WhatsApp + RIB (exactly 24 digits)
  *  3 locations  >=1 non-TEST location
  *  4 cars       >=1 available car: plate, daily price, deposit,
  *               photos, insurance type/policy/expiry (not expired),
@@ -116,7 +117,6 @@ export interface SetupSnapshot {
 }
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
-const digits = (v: unknown): string => text(v).replace(/\D/g, '')
 const isTestValue = (v: unknown): boolean => /\btest\b|demo|example|exemple/i.test(text(v))
 const realText = (v: unknown): boolean => text(v).length > 0 && !isTestValue(v)
 const positive = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v > 0
@@ -137,15 +137,71 @@ const hasFutureDate = (v: unknown): boolean => {
 const isPlaceholderDigits = (d: string): boolean => (
   /^(\d)\1+$/.test(d) || /(\d)\1{6,}$/.test(d) || '0123456789'.includes(d) || '9876543210'.includes(d)
 )
-const realPhone = (v: unknown): boolean => {
-  const d = digits(v)
-  return d.length >= 9 && !isPlaceholderDigits(d) && !isTestValue(v)
+/** Longest ascending/descending consecutive run (0612345678 -> 9). */
+const longestSequentialRun = (d: string): number => {
+  let best = d.length > 0 ? 1 : 0
+  let run = best
+  let dir = 0
+  for (let i = 1; i < d.length; i += 1) {
+    const step = Number(d[i]) - Number(d[i - 1])
+    if ((step === 1 || step === -1) && step === dir) {
+      run += 1
+    } else if (step === 1 || step === -1) {
+      run = 2
+      dir = step
+    } else {
+      run = 1
+      dir = 0
+    }
+    if (run > best) best = run
+  }
+  return best
 }
-/** Moroccan RIB is 24 digits; an IBAN carries a 2-letter country + 2 check digits. */
+const isPlaceholderPhone = (subscriber: string): boolean => (
+  isPlaceholderDigits(subscriber)
+  // Sequential filler (0612345678, 0601234567, 0654321098): a run of
+  // 7+ consecutive digits is a typed example, not a counter number.
+  // Shorter runs stay allowed — real numbers contain 123456 by chance.
+  || longestSequentialRun(subscriber) >= 7
+  // Repeated pair/triple filler (0606060606, 0610610610).
+  || /^(\d{2})\1{3,}/.test(subscriber)
+  || /^(\d{3})\1{2,}/.test(subscriber)
+)
+/**
+ * Moroccan number only: 05/06/07 + 8 digits, or +212/00212 + the
+ * 9-digit subscriber (5/6/7...). A foreign or placeholder number
+ * must never tick the profile/WhatsApp steps — customers write to
+ * the Moroccan counter number, and the guidance says so.
+ */
+const realPhone = (v: unknown): boolean => {
+  if (isTestValue(v)) return false
+  const compact = text(v).replace(/[\s.()-]/g, '')
+  const match = /^(?:\+212|00212|0)([5-7]\d{8})$/.exec(compact)
+  return !!match && !isPlaceholderPhone(match[1])
+}
+/**
+ * Moroccan RIB is exactly 24 digits (spaces/dashes as separators
+ * only). 25+ digits, letters, or an IBAN-shaped string never tick:
+ * the guidance asks for the 24-digit RIB copied from the statement.
+ */
 const realRib = (v: unknown): boolean => {
-  const compact = text(v).replace(/[^a-z0-9]/gi, '')
-  if (/^\d+$/.test(compact)) return compact.length >= 24 && !isPlaceholderDigits(compact)
-  return /^[a-z]{2}\d{2}[a-z0-9]{11,}$/i.test(compact)
+  const compact = text(v).replace(/[\s-]/g, '')
+  return /^\d{24}$/.test(compact) && !isPlaceholderDigits(compact)
+}
+/** ICE is exactly 15 digits and nothing else (separators aside). */
+const realIce = (v: unknown): boolean => {
+  const compact = text(v).replace(/[\s-]/g, '')
+  return /^\d{15}$/.test(compact) && !isPlaceholderDigits(compact)
+}
+/**
+ * Real email: one @, a dot in the domain with a 2+ letter TLD, no
+ * leading/trailing/consecutive dots, never a .local/test address.
+ * "a@b" or "a@.ma" must not tick the profile step.
+ */
+const realEmail = (v: unknown): boolean => {
+  const email = text(v)
+  if (!realText(email) || /\.local$/i.test(email) || email.includes('..')) return false
+  return /^[A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(email)
 }
 
 const objects = <T, >(rows: T[] | null | undefined): T[] => (
@@ -163,8 +219,8 @@ const profileStep = (s: SetupSnapshot): SetupStep => {
     ['LEGAL_NAME', realText(sup.fullName)],
     ['ADDRESS', realText(sup.fiscalAddress) || realText(sup.location)],
     ['PHONE', realPhone(sup.phone)],
-    ['EMAIL', realText(sup.email) && text(sup.email).includes('@') && !/\.local$/i.test(text(sup.email))],
-    ['ICE', digits(sup.ice).length === 15],
+    ['EMAIL', realEmail(sup.email)],
+    ['ICE', realIce(sup.ice)],
     ['RC', realText(sup.registreCommerce)],
     ['IF', realText(sup.identifiantFiscal)],
     ['PATENTE', realText(sup.patente)],
@@ -313,7 +369,10 @@ export const computeSetupProgress = (snapshot: SetupSnapshot | null | undefined)
   }
   const doneCount = steps.filter((x) => x.status === 'done').length
   const unknownCount = steps.filter((x) => x.status === 'unknown').length
-  const next = steps.find((x) => x.status !== 'done')
+  // Next step = first known-todo step. An unknown step may already
+  // be done (unreadable != missing), so it must never hijack the
+  // next-action CTA; unknowns are handled by the retry button.
+  const next = steps.find((x) => x.status === 'todo')
   return {
     steps,
     doneCount,

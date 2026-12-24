@@ -32,7 +32,7 @@ const strings = new LocalizedStrings({
 
     OPEN_BOOKING: 'Ouvrir',
 
-    LOAD_ERROR_RETRY: 'Les réservations n’ont pas pu être chargées.',
+    LOAD_ERROR_RETRY: 'Les réservations n’ont pas pu être chargées.', LOAD_ERROR_STALE: 'La liste n’a pas pu être actualisée — les réservations affichées peuvent être périmées.',
 
     RETRY: 'Réessayer',
   },
@@ -66,7 +66,7 @@ const strings = new LocalizedStrings({
 
     OPEN_BOOKING: 'فتح',
 
-    LOAD_ERROR_RETRY: 'تعذر تحميل الحجوزات.',
+    LOAD_ERROR_RETRY: 'تعذر تحميل الحجوزات.', LOAD_ERROR_STALE: 'تعذر تحديث القائمة — قد تكون الحجوزات المعروضة قديمة.',
 
     RETRY: 'إعادة المحاولة',
   },
@@ -100,7 +100,7 @@ const strings = new LocalizedStrings({
 
     OPEN_BOOKING: 'Open',
 
-    LOAD_ERROR_RETRY: 'Bookings could not be loaded.',
+    LOAD_ERROR_RETRY: 'Bookings could not be loaded.', LOAD_ERROR_STALE: 'The list could not be refreshed — the bookings shown may be out of date.',
 
     RETRY: 'Retry',
   },
@@ -134,7 +134,7 @@ const strings = new LocalizedStrings({
 
     OPEN_BOOKING: 'Abrir',
 
-    LOAD_ERROR_RETRY: 'No se pudieron cargar las reservas.',
+    LOAD_ERROR_RETRY: 'No se pudieron cargar las reservas.', LOAD_ERROR_STALE: 'No se pudo actualizar la lista: las reservas mostradas pueden estar desactualizadas.',
 
     RETRY: 'Reintentar',
   },
