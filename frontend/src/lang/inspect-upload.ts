@@ -24,6 +24,7 @@ const strings = new LocalizedStrings({
     INTRO_PHOTOS_ONLY: 'Suivez les étapes : une photo par angle. Aucune vidéo demandée. Tout est envoyé automatiquement au contrat.',
     PROOF_NONE_TITLE: 'Aucune preuve demandée',
     PROOF_NONE_TEXT: 'L’agence ne demande ni photo ni vidéo pour ce contrat. Vous pouvez fermer cette page.',
+    RETRY: 'Réessayer l’envoi', EXPIRES_AT: 'Lien valable jusqu’à', RECEIVED: 'Reçu par l’agence',
   },
   ar: {
     TITLE_HANDOVER: 'صور خروج السيارة',
@@ -47,6 +48,7 @@ const strings = new LocalizedStrings({
     INTRO_PHOTOS_ONLY: 'اتبع الخطوات: صورة لكل جهة. لا فيديو مطلوب. كل شيء يُرسل تلقائياً إلى العقد.',
     PROOF_NONE_TITLE: 'لا دليل مطلوب',
     PROOF_NONE_TEXT: 'الوكالة لا تطلب صورة ولا فيديو لهذا العقد. يمكنك إغلاق هذه الصفحة.',
+    RETRY: 'إعادة الإرسال', EXPIRES_AT: 'الرابط صالح حتى', RECEIVED: 'استلمته الوكالة',
   },
   en: {
     TITLE_HANDOVER: 'Vehicle handover photos',
@@ -70,6 +72,7 @@ const strings = new LocalizedStrings({
     INTRO_PHOTOS_ONLY: 'Follow the steps: one photo per angle. No video needed. Everything is sent to the contract automatically.',
     PROOF_NONE_TITLE: 'No proof needed',
     PROOF_NONE_TEXT: 'The agency asks for no photo or video on this contract. You can close this page.',
+    RETRY: 'Retry upload', EXPIRES_AT: 'Link valid until', RECEIVED: 'Received by agency',
   },
   es: {
     TITLE_HANDOVER: 'Fotos de entrega del vehículo',
@@ -93,6 +96,7 @@ const strings = new LocalizedStrings({
     INTRO_PHOTOS_ONLY: 'Siga los pasos: una foto por ángulo. Sin vídeo. Todo se envía automáticamente al contrato.',
     PROOF_NONE_TITLE: 'Sin prueba necesaria',
     PROOF_NONE_TEXT: 'La agencia no pide foto ni vídeo en este contrato. Puede cerrar esta página.',
+    RETRY: 'Reintentar envío', EXPIRES_AT: 'Enlace válido hasta', RECEIVED: 'Recibido por la agencia',
   },
 })
 

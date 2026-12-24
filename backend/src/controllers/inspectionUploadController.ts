@@ -207,8 +207,14 @@ export const uploadInspectionMedia = async (req: Request, res: Response) => {
       res.status(400).json({ message: 'INVALID_UPLOAD' })
       return
     }
-    const pendingCount = await InspectionMediaUpload.countDocuments({ booking: ctx.booking._id, type: ctx.type as bookcarsTypes.InspectionType, attachedInspection: { $exists: false } })
-    if (pendingCount >= 12) {
+    // Cap distinct proof, not attempts: retaking a guided slot is
+    // normal (blurry photo) and must never brick the link. Distinct
+    // photo slots (max 7) + staged videos count toward the cap.
+    const pendingMedia = await InspectionMediaUpload.find({ booking: ctx.booking._id, type: ctx.type as bookcarsTypes.InspectionType, attachedInspection: { $exists: false } }).select('kind slot').lean()
+    const distinctProof = new Set(pendingMedia.filter((m) => m.kind === 'photo').map((m) => m.slot)).size
+      + pendingMedia.filter((m) => m.kind === 'video').length
+    const addsDistinct = kind === 'video' || !pendingMedia.some((m) => m.kind === 'photo' && m.slot === slot)
+    if (addsDistinct && distinctProof >= 12) {
       res.status(400).json({ message: 'UPLOAD_LIMIT' })
       return
     }

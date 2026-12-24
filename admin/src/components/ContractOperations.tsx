@@ -331,13 +331,17 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
     let cancelled = false
     const poll = async () => {
       try {
-        const media = await ContractOperationService.listPendingInspectionMedia(bookingId, supplierId)
+        const allMedia = await ContractOperationService.listPendingInspectionMedia(bookingId, supplierId)
         if (cancelled) return
+        // Only this QR's leg: pending sortie media must never fill the
+        // retour form (or inflate its received count), and vice versa.
+        const media = allMedia.filter((item) => item.type === qrLink.type)
         setPhoneMedia(media)
         setSlotPhotos((current) => {
           const next = { ...current }
+          // Oldest-first list: a phone retake replaces the earlier shot.
           for (const item of media) {
-            if (item.kind === 'photo' && item.slot && !next[item.slot]) next[item.slot] = item.file
+            if (item.kind === 'photo' && item.slot) next[item.slot] = item.file
           }
           return next
         })
@@ -956,14 +960,36 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
               <Typography variant="subtitle2" component="h4">{`${strings.PHOTO_SLOTS} — ${PHOTO_SLOTS.filter((slot) => slot !== bookcarsTypes.InspectionPhotoSlot.Extra && slotPhotos[slot]).length}/6 ${strings.GUIDED_PROGRESS}${videoFiles.length ? ` · ${strings.VIDEO_PROOF} ✓` : ''}`}</Typography>
             )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-              {!proofNone && <Button size="small" variant="contained" disabled={busy} onClick={() => void issueQr('handover')}>{strings.QR_HANDOVER}</Button>}
-              {!proofNone && <Button size="small" variant="contained" disabled={busy} onClick={() => void issueQr('return')}>{strings.QR_RETURN}</Button>}
+              {!proofNone && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => void issueQr('handover')}>{strings.QR_HANDOVER}</Button>}
+              {!proofNone && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => void issueQr('return')}>{strings.QR_RETURN}</Button>}
               {qrLink && (
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 340 }}>
-                  <img src={qrLink.qrPngDataUrl} alt={strings.QR_PHONE} width={220} height={220} />
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 340, minWidth: 0 }}>
+                  <Typography variant="subtitle2">{qrLink.type === bookcarsTypes.InspectionType.Return ? strings.QR_RETURN : strings.QR_HANDOVER}</Typography>
+                  <img src={qrLink.qrPngDataUrl} alt={strings.QR_PHONE} width={220} height={220} style={{ maxWidth: '100%', height: 'auto' }} />
                   <Typography variant="caption">{strings.QR_HELP}</Typography>
-                  <Typography variant="caption">{`${strings.PHONE_RECEIVED}: ${phoneMedia.length}`}</Typography>
-                  <Button size="small" onClick={() => { void ContractOperationService.revokeInspectionUploadLink(bookingId, supplierId).catch(() => undefined); setQrLink(undefined) }}>{strings.QR_REVOKE}</Button>
+                  <Typography variant="caption">{`${strings.QR_EXPIRES_AT}: ${formatDateTime(qrLink.expiresAt)}`}</Typography>
+                  <Typography variant="caption" aria-live="polite">{`${strings.PHONE_RECEIVED}: ${phoneMedia.length}`}</Typography>
+                  <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button size="small" sx={{ minHeight: 44 }} disabled={busy} onClick={() => void issueQr(qrLink.type === bookcarsTypes.InspectionType.Return ? 'return' : 'handover')}>{strings.QR_REISSUE}</Button>
+                    <Button
+                      size="small"
+                      sx={{ minHeight: 44 }}
+                      disabled={busy}
+                      onClick={async () => {
+                        // Awaited: never hide the QR while the link may
+                        // still be live on the server.
+                        try {
+                          await ContractOperationService.revokeInspectionUploadLink(bookingId, supplierId)
+                          setQrLink(undefined)
+                          setPhoneMedia([])
+                        } catch (err) {
+                          setError(localizedContractError(err))
+                        }
+                      }}
+                    >
+                      {strings.QR_REVOKE}
+                    </Button>
+                  </span>
                 </span>
               )}
             </div>

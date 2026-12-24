@@ -51,6 +51,9 @@ const InspectUpload = () => {
   const [busy, setBusy] = useState<string>('')
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState('')
+  // A failed upload keeps its file: retry sends the same photo/video
+  // instead of forcing a retake on a flaky connection.
+  const [failed, setFailed] = useState<{ file: File, kind: 'photo' | 'video', slot?: bookcarsTypes.InspectionPhotoSlot }>()
   const pendingSlot = useRef<bookcarsTypes.InspectionPhotoSlot | null>(null)
   const photoInput = useRef<HTMLInputElement>(null)
   const videoInput = useRef<HTMLInputElement>(null)
@@ -82,7 +85,9 @@ const InspectUpload = () => {
       const result = await InspectionUploadService.uploadMedia(token, prepared, kind, slot, setProgress)
       setSlotsDone(result.slotsDone || [])
       setVideoCount(result.videoCount || 0)
+      setFailed(undefined)
     } catch {
+      setFailed({ file, kind, slot })
       setError(strings.FAILED)
     } finally {
       setBusy('')
@@ -121,11 +126,18 @@ const InspectUpload = () => {
           {summary.type === bookcarsTypes.InspectionType.Return ? strings.TITLE_RETURN : strings.TITLE_HANDOVER}
         </Typography>
         <Typography variant="subtitle1">{summary.carName}{summary.reference ? ` · ${strings.REFERENCE} ${summary.reference}` : ''}</Typography>
-        <Typography>{proofMode === bookcarsTypes.InspectionProofMode.VideoOnly
-          ? strings.INTRO_VIDEO_ONLY
-          : proofMode === bookcarsTypes.InspectionProofMode.PhotosOnly
-            ? strings.INTRO_PHOTOS_ONLY
-            : strings.INTRO}</Typography>
+        {proofMode !== bookcarsTypes.InspectionProofMode.None && (
+          <Typography>{proofMode === bookcarsTypes.InspectionProofMode.VideoOnly
+            ? strings.INTRO_VIDEO_ONLY
+            : proofMode === bookcarsTypes.InspectionProofMode.PhotosOnly
+              ? strings.INTRO_PHOTOS_ONLY
+              : strings.INTRO}</Typography>
+        )}
+        {summary.expiresAt && (showPhotos || showVideo) && (
+          <Typography variant="body2" color="text.secondary">
+            {`${strings.EXPIRES_AT}: ${new Date(summary.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${strings.RECEIVED}: ${slotsDone.length + videoCount}`}
+          </Typography>
+        )}
         {showPhotos && (
           <>
             <Typography variant="subtitle2">{doneCount}/{required.length} {strings.PROGRESS}</Typography>
@@ -135,7 +147,18 @@ const InspectUpload = () => {
         {proofMode === bookcarsTypes.InspectionProofMode.None && (
           <Alert severity="info">{`${strings.PROOF_NONE_TITLE} — ${strings.PROOF_NONE_TEXT}`}</Alert>
         )}
-        {error && <Alert severity="error">{error}</Alert>}
+        {error && (
+          <Alert
+            severity="error"
+            action={failed ? (
+              <Button color="inherit" size="small" sx={{ minHeight: 44 }} disabled={busy !== ''} onClick={() => void send(failed.file, failed.kind, failed.slot)}>
+                {strings.RETRY}
+              </Button>
+            ) : undefined}
+          >
+            {error}
+          </Alert>
+        )}
         {allDone && <Alert severity="success">{strings.ALL_DONE}</Alert>}
 
         <input
@@ -162,6 +185,7 @@ const InspectUpload = () => {
               >
                 {busy === slot ? `${strings.UPLOADING} ${progress}%` : done ? strings.RETAKE : strings.TAKE}
               </Button>
+              {busy === slot && <LinearProgress variant="determinate" value={progress} aria-label={strings.UPLOADING} />}
             </div>
           )
         })}
