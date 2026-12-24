@@ -14,7 +14,7 @@ import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmA
 import SignaturePad from '@/components/SignaturePad'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
-import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate, MAX_MONEY_AMOUNT } from '@/utils/format'
+import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate, formatAmount, MAX_MONEY_AMOUNT } from '@/utils/format'
 
 interface Props {
   bookingId: string
@@ -716,8 +716,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
   const blockers: string[] = currentLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview ? [
     ...(hasPendingCharge ? [strings.BLOCKER_PENDING] : []),
     ...(snapshots.length === 0 ? [strings.BLOCKER_SNAPSHOT] : []),
-    ...(money && model.collectMore > 0 && !closeWithBalanceReason.trim() ? [`${strings.BLOCKER_COLLECT} (${model.collectMore} ${cur})`] : []),
-    ...(money && model.overpaid > 0 && !overpaidDisposition.action ? [`${strings.BLOCKER_OVERPAID} (${model.overpaid} ${cur})`] : []),
+    ...(money && model.collectMore > 0 && !closeWithBalanceReason.trim() ? [`${strings.BLOCKER_COLLECT} (${formatAmount(model.collectMore, cur)})`] : []),
+    ...(money && model.overpaid > 0 && !overpaidDisposition.action ? [`${strings.BLOCKER_OVERPAID} (${formatAmount(model.overpaid, cur)})`] : []),
   ] : []
   const nextAction = currentLifecycle === bookcarsTypes.ContractLifecycle.Completed ? strings.STEP_DONE
     : currentLifecycle === bookcarsTypes.ContractLifecycle.Active ? strings.STEP_RETURN_NEXT
@@ -774,7 +774,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
     title: decision === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVE : strings.REJECT,
     body: `${isOwnCharge(charge) && decision === bookcarsTypes.ApprovalDecision.Approved ? `${strings.SELF_OWNER_CHARGE} ` : ''}${strings.CONFIRM_CHARGE_BODY}`
       .replace('{decision}', decision === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVE : strings.REJECT)
-      .replace('{amount}', String(charge.amount)).replace('{currency}', charge.currency)
+      .replace('{amount}', formatAmount(charge.amount, charge.currency)).replace(' {currency}', '')
       .replace('{reason}', charge.reason || '—'),
     confirmLabel: decision === bookcarsTypes.ApprovalDecision.Approved ? strings.APPROVE : strings.REJECT,
     danger: decision === bookcarsTypes.ApprovalDecision.Rejected,
@@ -787,8 +787,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
       title: strings.CONFIRM_SETTLEMENT,
       body: strings.CONFIRM_CREATE_CHARGES_BODY
         .replace('{count}', String(selected.length))
-        .replace('{amount}', String(selected.reduce((sum, l) => sum + Number(l.amount || 0), 0)))
-        .replace('{currency}', preview?.currency || 'MAD'),
+        .replace('{amount}', formatAmount(selected.reduce((sum, l) => sum + Number(l.amount || 0), 0), preview?.currency || 'MAD')).replace(' {currency}', ''),
       confirmLabel: strings.CONFIRM_SETTLEMENT,
       onConfirm: async () => { await confirmSettlement() },
     }, strings.SUCCESS_CHARGES_CREATED)
@@ -805,10 +804,10 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
     ask({
       title: strings.COMPLETE,
       body: strings.CONFIRM_COMPLETE_BODY
-        .replace('{held}', String(heldAuto)).replace('{kept}', String(model.keptAuto))
-        .replace('{returned}', String(model.returnedAuto))
-        + (model.collectMore > 0 ? ` ${strings.MONEY_COLLECT_MORE}: ${model.collectMore} ${cur}.` : '')
-        + (model.overpaid > 0 ? ` ${strings.MONEY_OVERPAID}: ${model.overpaid} ${cur}.` : ''),
+        .replace('{held}', formatAmount(heldAuto, cur)).replace('{kept}', formatAmount(model.keptAuto, cur))
+        .replace('{returned}', formatAmount(model.returnedAuto, cur))
+        + (model.collectMore > 0 ? ` ${strings.MONEY_COLLECT_MORE}: ${formatAmount(model.collectMore, cur)}.` : '')
+        + (model.overpaid > 0 ? ` ${strings.MONEY_OVERPAID}: ${formatAmount(model.overpaid, cur)}.` : ''),
       confirmLabel: strings.COMPLETE,
       onConfirm: async () => { await complete() },
     }, strings.SUCCESS_COMPLETE)
@@ -820,15 +819,24 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
         <Typography variant="h6" component="h2">{strings.TITLE}</Typography>
         {error && <Alert severity="error">{error}</Alert>}
         {success && <Alert severity="success" onClose={() => setSuccess('')}>{success}</Alert>}
-        <Box data-testid="reservation-money-bar" sx={{ position: 'sticky', top: 8, zIndex: 5, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 2, boxShadow: 2, p: 1.5, my: 1 }}>
+        {/* Not sticky: the page header + booking-next-bar already stick,
+            and a top:8 bar slid underneath them while eating phone
+            height. The sticky next action lives in that page bar. */}
+        <Box data-testid="reservation-money-bar" sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 2, boxShadow: 2, p: 1.5, my: 1, '& .MuiChip-root': { height: 'auto', maxWidth: '100%' }, '& .MuiChip-label': { whiteSpace: 'normal', overflowWrap: 'anywhere', paddingTop: '6px', paddingBottom: '6px', fontVariantNumeric: 'tabular-nums' } }}>
           <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700 }}>{`${strings.NEXT_ACTION}: ${nextAction}`}</Typography>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 1 }}>
-            <Chip label={`${strings.MONEY_DUE}: ${model.totalDue} ${cur}`} />
-            <Chip label={`${strings.MONEY_PAID}: ${money?.paidRent ?? 0} ${cur}`} />
-            {model.collectMore > 0 && <Chip color="error" label={`${strings.MONEY_COLLECT_MORE}: ${model.collectMore} ${cur}`} />}
-            {model.overpaid > 0 && <Chip color="warning" label={`${strings.MONEY_OVERPAID}: ${model.overpaid} ${cur}`} />}
-            <Chip label={heldAuto > 0 ? `${strings.DEPOSIT_HELD}: ${heldAuto} ${cur} · ${strings.DEPOSIT_KEPT}: ${model.keptAuto} · ${strings.DEPOSIT_RETURNED}: ${model.returnedAuto}` : strings.MONEY_ZERO_DEPOSIT} />
-            {hasPendingCharge && <Chip color="warning" label={`${strings.PENDING}: ${pendingTotal} ${cur}`} />}
+            <Chip label={`${strings.MONEY_DUE}: ${formatAmount(model.totalDue, cur)}`} />
+            <Chip label={`${strings.MONEY_PAID}: ${formatAmount(money?.paidRent ?? 0, cur)}`} />
+            {model.collectMore > 0 && <Chip color="error" label={`${strings.MONEY_COLLECT_MORE}: ${formatAmount(model.collectMore, cur)}`} />}
+            {model.overpaid > 0 && <Chip color="warning" label={`${strings.MONEY_OVERPAID}: ${formatAmount(model.overpaid, cur)}`} />}
+            {heldAuto > 0 ? (
+              <>
+                <Chip label={`${strings.DEPOSIT_HELD}: ${formatAmount(heldAuto, cur)}`} />
+                <Chip label={`${strings.DEPOSIT_KEPT}: ${formatAmount(model.keptAuto, cur)}`} />
+                <Chip label={`${strings.DEPOSIT_RETURNED}: ${formatAmount(model.returnedAuto, cur)}`} />
+              </>
+            ) : <Chip label={strings.MONEY_ZERO_DEPOSIT} />}
+            {hasPendingCharge && <Chip color="warning" label={`${strings.PENDING}: ${formatAmount(pendingTotal, cur)}`} />}
           </Box>
           {blockers.length > 0 && (
             <Alert severity="warning" sx={{ mt: 1 }}>
@@ -1039,7 +1047,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
               <>
                 <Typography variant="subtitle1" component="h3">{strings.EARLY_RETURN}</Typography>
                 <Typography variant="body2">
-                  {strings.EARLY_RETURN_DETAIL.replace('{actualDays}', String(earlyReturn.actualDays)).replace('{scheduledDays}', String(earlyReturn.scheduledDays)).replace('{amount}', String(earlyReturn.adjustedRentalTotal))}
+                  {strings.EARLY_RETURN_DETAIL.replace('{actualDays}', String(earlyReturn.actualDays)).replace('{scheduledDays}', String(earlyReturn.scheduledDays)).replace('{amount}', formatAmount(earlyReturn.adjustedRentalTotal, cur))}
                 </Typography>
               </>
             )}
@@ -1049,20 +1057,20 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
                 <Typography variant="subtitle1" component="h3">{strings.AMENDMENT_HISTORY}</Typography>
                 {amendmentHistory.map((row, index) => (
                   <Typography key={`${row.at}-${index}`} variant="body2">
-                    {`${formatDateTime(row.at)} | ${strings.AMENDMENT_REASON}: ${row.reason} | ${strings.AMENDMENT_FROM}: ${formatDateTime(row.fromBefore)} -> ${formatDateTime(row.fromAfter)} | ${strings.AMENDMENT_TO}: ${formatDateTime(row.toBefore)} -> ${formatDateTime(row.toAfter)} | ${strings.AMENDMENT_TOTAL}: ${row.rentalTotalBefore} -> ${row.rentalTotalAfter} (${row.priceDelta >= 0 ? '+' : ''}${row.priceDelta})`}
+                    {`${formatDateTime(row.at)} | ${strings.AMENDMENT_REASON}: ${row.reason} | ${strings.AMENDMENT_FROM}: ${formatDateTime(row.fromBefore)} -> ${formatDateTime(row.fromAfter)} | ${strings.AMENDMENT_TO}: ${formatDateTime(row.toBefore)} -> ${formatDateTime(row.toAfter)} | ${strings.AMENDMENT_TOTAL}: ${formatAmount(row.rentalTotalBefore, cur)} -> ${formatAmount(row.rentalTotalAfter, cur)} (${row.priceDelta >= 0 ? '+' : ''}${formatAmount(row.priceDelta, cur)})`}
                   </Typography>
                 ))}
               </>
             )}
             </details>)}
             <details open={hasPendingCharge || currentLifecycle === bookcarsTypes.ContractLifecycle.Active || currentLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
-              <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{`${strings.CHARGES}${hasPendingCharge ? ` — ${strings.PENDING}: ${pendingTotal} ${cur}` : ''}`}</summary>
+              <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{`${strings.CHARGES}${hasPendingCharge ? ` — ${strings.PENDING}: ${formatAmount(pendingTotal, cur)}` : ''}`}</summary>
             <Typography variant="subtitle1" component="h3">{strings.CHARGES}<HelpIcon text={`${strings.HELP_CHARGES} ${helpStrings.BK_H25} ${helpStrings.HELP_CHARGE_KEPT_VS_CASH}`} /></Typography>
             {!charges.length && <Typography color="text.secondary">{strings.EMPTY}</Typography>}
             {charges.map((x) => (
               <div key={x._id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <Typography variant="body2">
-                  {`${chargeTypeLabel(x.type)} | ${x.amount} ${x.currency} | ${x.reason} | ${chargeStatusLabel(x.status)}`}
+                  {`${chargeTypeLabel(x.type)} | ${formatAmount(x.amount, x.currency)} | ${x.reason} | ${chargeStatusLabel(x.status)}`}
                   {chargePersonName(x.requestedBy) ? ` | ${chargePersonName(x.requestedBy)}` : ''}
                   {x.status === bookcarsTypes.ApprovalDecision.Approved && x.requestedBy && x.decidedBy && chargeCreatorId(x) === (typeof x.decidedBy === 'string' ? x.decidedBy : x.decidedBy._id)
                     ? ` | ${strings.SELF_APPROVED_LABEL}` : ''}
@@ -1106,7 +1114,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
                   <Alert severity="warning" sx={{ mt: 1 }}>{strings.RETURN_RATES_NOT_CONFIGURED} <Button component="a" href={supplierId ? `/update-supplier?c=${supplierId}` : '/update-supplier'} size="small">{strings.SETTINGS_LINK}</Button></Alert>
                 )}
                 {preview.oneWayFee && (
-                  <Typography variant="body2">{`${strings.CHARGE_ONE_WAY_FEE}: ${preview.oneWayFee.amount} ${preview.currency}${preview.oneWayFee.alreadyCharged ? ` — ${strings.ALREADY_CHARGED}` : ''}`}</Typography>
+                  <Typography variant="body2">{`${strings.CHARGE_ONE_WAY_FEE}: ${formatAmount(preview.oneWayFee.amount, preview.currency)}${preview.oneWayFee.alreadyCharged ? ` — ${strings.ALREADY_CHARGED}` : ''}`}</Typography>
                 )}
                 {previewLines.map((line, index) => (
                   <div key={line.kind} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1126,9 +1134,9 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
             <details open={currentLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{strings.SECTION_SETTLEMENT}</summary>
             <Typography variant="subtitle1" component="h3">{strings.MONEY_SUMMARY}</Typography>
-            <Typography variant="body2">{`${strings.MONEY_ACTUAL_TOTAL}: ${actualRent} ${cur}${earlyReturn ? ` (${earlyReturn.actualDays}/${earlyReturn.scheduledDays} ${strings.MONEY_DAYS})` : ''} + ${strings.MONEY_APPROVED_CHARGES}: ${approvedTotal} ${cur} = ${strings.MONEY_DUE}: ${model.totalDue} ${cur}`}</Typography>
-            <Typography variant="body2">{`${strings.MONEY_PAID}: ${money?.paidRent ?? 0} ${cur}${(money?.chargeCash ?? 0) > 0 ? ` + ${money?.chargeCash} ${cur}` : ''} | ${model.collectMore > 0 ? `${strings.MONEY_COLLECT_MORE}: ${model.collectMore} ${cur}` : model.overpaid > 0 ? `${strings.MONEY_OVERPAID}: ${model.overpaid} ${cur} — ${strings.MONEY_CHOOSE_DISPOSITION}` : `${strings.MONEY_REMAINING}: 0 ${cur}`}`}</Typography>
-            <Typography variant="body2" color="text.secondary">{`${strings.MONEY_REJECTED_EXCLUDED}: ${rejectedTotal} ${cur}`}</Typography>
+            <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>{`${strings.MONEY_ACTUAL_TOTAL}: ${formatAmount(actualRent, cur)}${earlyReturn ? ` (${earlyReturn.actualDays}/${earlyReturn.scheduledDays} ${strings.MONEY_DAYS})` : ''} + ${strings.MONEY_APPROVED_CHARGES}: ${formatAmount(approvedTotal, cur)} = ${strings.MONEY_DUE}: ${formatAmount(model.totalDue, cur)}`}</Typography>
+            <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>{`${strings.MONEY_PAID}: ${formatAmount(money?.paidRent ?? 0, cur)}${(money?.chargeCash ?? 0) > 0 ? ` + ${formatAmount(money?.chargeCash ?? 0, cur)}` : ''} | ${model.collectMore > 0 ? `${strings.MONEY_COLLECT_MORE}: ${formatAmount(model.collectMore, cur)}` : model.overpaid > 0 ? `${strings.MONEY_OVERPAID}: ${formatAmount(model.overpaid, cur)} — ${strings.MONEY_CHOOSE_DISPOSITION}` : `${strings.MONEY_REMAINING}: ${formatAmount(0, cur)}`}`}</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{`${strings.MONEY_REJECTED_EXCLUDED}: ${formatAmount(rejectedTotal, cur)}`}</Typography>
             {hasPendingCharge && <Alert severity="warning" sx={{ mt: 1 }}>{strings.MONEY_PENDING_DECIDE}</Alert>}
             <Divider sx={{ my: 1 }} />
             <Typography variant="subtitle1" component="h3">{strings.DEPOSIT_SETTLEMENT}<HelpIcon text={`${strings.HELP_DEPOSIT} ${helpStrings.BK_H27}`} /></Typography>
@@ -1162,7 +1170,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
             </div>
             )}
             <Divider sx={{ my: 1 }} />
-            {model.collectMore > 0 && <Alert severity="error" sx={{ mt: 1 }}>{`${strings.MONEY_COLLECT_MORE}: ${model.collectMore} ${cur}. ${strings.COLLECT_MORE_HELP}`}</Alert>}
+            {model.collectMore > 0 && <Alert severity="error" sx={{ mt: 1 }}>{`${strings.MONEY_COLLECT_MORE}: ${formatAmount(model.collectMore, cur)}. ${strings.COLLECT_MORE_HELP}`}</Alert>}
             <div style={{ marginTop: 8 }}>
               <TextField fullWidth required={model.collectMore > 0} label={strings.CLOSE_BALANCE_REASON} value={closeWithBalanceReason} onChange={(e) => setCloseWithBalanceReason(e.target.value)} helperText={model.collectMore > 0 ? strings.COLLECT_MORE_HELP : strings.CLOSE_BALANCE_REASON_HINT} />
             </div>
