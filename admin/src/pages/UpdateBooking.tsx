@@ -499,11 +499,14 @@ const UpdateBooking = () => {
       return
     }
     const total = moneyRow?.contractTotal ?? Number(booking.financialSnapshot?.rentalTotal || booking.price || 0)
-    const paid = moneyRow?.paidRent ?? Math.max(0, total - (moneyRow?.outstanding ?? total))
+    // Money unknown is not paid-zero: show a dash, never a false 0.
+    const paidText = moneyRow
+      ? bookcarsHelper.formatPrice(moneyRow.paidRent, moneyRow.currency, language)
+      : '—'
     setConfirmRequest({
       title: strings.CONFIRM_RESERVATION,
       body: `${strings.CONFIRM_CONTEXT
-        .replace('{paid}', bookcarsHelper.formatPrice(paid, commonStrings.CURRENCY, language))
+        .replace('{paid}', paidText)
         .replace('{total}', bookcarsHelper.formatPrice(total, commonStrings.CURRENCY, language))} ${helpStrings.BK_H17}`, 
       confirmLabel: strings.CONFIRM_RESERVATION,
       onConfirm: async () => {
