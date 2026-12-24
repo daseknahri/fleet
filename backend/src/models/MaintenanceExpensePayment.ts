@@ -26,6 +26,15 @@ const schema = new Schema<env.MaintenanceExpensePayment>(
     bankMovement: { type: Schema.Types.ObjectId, ref: 'CashMovement', index: true },
     // Wave 2.10 — client-supplied idempotency key (8-200 chars).
     idempotencyKey: { type: String, maxlength: 200, trim: true },
+    // 24 Dec 2026 (Track B) — payment reversal: the record stays
+    // (append-only), marked reversed with who/why, and
+    // reversalMovement is the compensating In that netted the
+    // original Out in the cash/bank journal. Reversed payments no
+    // longer count toward paidAmount or the overpay cap.
+    reversedAt: { type: Date },
+    reversedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    reversalReason: { type: String, trim: true, maxlength: 1000 },
+    reversalMovement: { type: Schema.Types.ObjectId, ref: 'CashMovement', index: true },
     actor: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true, strict: true, collection: 'MaintenanceExpensePayment' },

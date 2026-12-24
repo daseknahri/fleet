@@ -402,6 +402,13 @@ const Maintenance = () => {
 
   const canManageExpenses = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ManageExpenses)
 
+  // 24 Dec 2026 (Track B) — deleting a schedule instantly unblocks
+  // its car, so the server only allows Owner/Manager; mirror that
+  // here so Mechanic/Accountant never tap into a 403.
+  const canDeleteSchedule = !agencyPermissions || !agencyPermissions.loaded
+    || agencyPermissions.role === bookcarsTypes.AgencyRole.Owner
+    || agencyPermissions.role === bookcarsTypes.AgencyRole.Manager
+
   // QA 12 Dec — schedules are fleet-operational: ReadFleet roles
   // (counter) see the schedules section only; expense sections and
   // their requests stay behind ReadExpenses.
@@ -520,6 +527,22 @@ const Maintenance = () => {
   // instead of tapping into a refusal. 'unknown' never blocks (the
   // check itself may be denied for some roles; the server still rules).
   const [paymentCashSession, setPaymentCashSession] = useState<'unknown' | 'open' | 'none'>('unknown')
+
+  // 24 Dec 2026 (Track B) — wire/card/other settle through the bank
+  // journal. With no bank session open the payment still records
+  // (deliberate: it waits in the unlinked repair list), but the
+  // operator is told before saving, never surprised after.
+  const [paymentBankSession, setPaymentBankSession] = useState<'unknown' | 'open' | 'none'>('unknown')
+
+  // 24 Dec 2026 (Track B) — payments list per expense + reversal.
+  const [paymentsTarget, setPaymentsTarget] = useState<bookcarsTypes.MaintenanceExpense | null>(null)
+  const [paymentRows, setPaymentRows] = useState<bookcarsTypes.MaintenanceExpensePayment[]>([])
+  const [paymentsLoading, setPaymentsLoading] = useState(false)
+  const [reverseTarget, setReverseTarget] = useState<bookcarsTypes.MaintenanceExpensePayment | null>(null)
+  const [reverseReason, setReverseReason] = useState('')
+  const [reverseBusy, setReverseBusy] = useState(false)
+  const reverseBusyRef = useRef(false)
+  const [reverseError, setReverseError] = useState('')
 
   // Synchronous locks: state alone lets a same-tick double tap fire
   // two POSTs (the second then 409s / double-records).
@@ -776,6 +799,28 @@ const Maintenance = () => {
       setFormError(true)
 
       return
+    }
+
+    // 24 Dec 2026 (Track B) — mirror the server money guards so the
+    // operator gets a plain sentence here, not a refusal after Save:
+    // amount never below already-paid, and a reason is required to
+    // change money fields while payments exist.
+    if (selected?._id && (selected.paidAmount ?? 0) > 0) {
+      if (amount + 0.005 < (selected.paidAmount ?? 0)) {
+        setFormError(true)
+        setFormErrorMessage(strings.AMOUNT_BELOW_PAID)
+        return
+      }
+      const selectedCarId = typeof selected.car === 'string' ? selected.car : selected.car?._id || ''
+      const moneyFieldChanged = Math.abs(amount - selected.amount) > 0.005
+        || (form.car || '') !== selectedCarId
+        || form.type !== selected.type
+        || form.date !== new Date(selected.date).toISOString().slice(0, 10)
+      if (moneyFieldChanged && form.reason.trim().length < 3) {
+        setFormError(true)
+        setFormErrorMessage(strings.EDIT_REASON_REQUIRED_PAID)
+        return
+      }
     }
 
 
@@ -1574,11 +1619,18 @@ return
 
   const checkPaymentCashSession = useCallback(async (expense: bookcarsTypes.MaintenanceExpense) => {
     setPaymentCashSession('unknown')
+    setPaymentBankSession('unknown')
     try {
       const session = await CashService.current(bookcarsTypes.CashAccountType.Cash, expenseSupplierId(expense) || undefined)
       setPaymentCashSession(session?._id ? 'open' : 'none')
     } catch {
       setPaymentCashSession('unknown')
+    }
+    try {
+      const bankSession = await CashService.current(bookcarsTypes.CashAccountType.Bank, expenseSupplierId(expense) || undefined)
+      setPaymentBankSession(bankSession?._id ? 'open' : 'none')
+    } catch {
+      setPaymentBankSession('unknown')
     }
   }, [])
 
@@ -1613,7 +1665,7 @@ return
       return
     }
     const supplierId = typeof payment.supplier === 'string' ? payment.supplier : payment.supplier?._id || ''
-    const isBank = payment.method === bookcarsTypes.RentalPaymentMethod.BankTransfer
+    const isBank = payment.method !== bookcarsTypes.RentalPaymentMethod.Cash
     const account = isBank ? bookcarsTypes.CashAccountType.Bank : bookcarsTypes.CashAccountType.Cash
     const session = openSessions[`${supplierId}:${account}`]
     if (!session?._id) {
@@ -1752,6 +1804,54 @@ return
     }
   }
 
+
+  // 24 Dec 2026 (Track B) — payments of one expense, with reversal:
+  // the correction path for a wrong payment (the expense itself can
+  // never be deleted once payments exist).
+  const openPayments = async (expense: bookcarsTypes.MaintenanceExpense) => {
+    setPaymentsTarget(expense)
+    setPaymentRows([])
+    setReverseTarget(null)
+    setReverseReason('')
+    setReverseError('')
+    setPaymentsLoading(true)
+    try {
+      setPaymentRows(await MaintenanceExpenseService.listPayments(expense._id || ''))
+    } catch (error) {
+      helper.error(error)
+    } finally {
+      setPaymentsLoading(false)
+    }
+  }
+
+  const handleReversePayment = async () => {
+    if (reverseBusyRef.current || !paymentsTarget?._id || !reverseTarget?._id) {
+      return
+    }
+    if (reverseReason.trim().length < 3) {
+      setReverseError(strings.DELETE_REASON_REQUIRED)
+      return
+    }
+    reverseBusyRef.current = true
+    setReverseBusy(true)
+    setReverseError('')
+    try {
+      const { expense } = await MaintenanceExpenseService.reversePayment(paymentsTarget._id, reverseTarget._id, reverseReason.trim())
+      setExpenses((rows) => rows.map((row) => row._id === paymentsTarget._id ? expense : row))
+      setPaymentsTarget(expense)
+      setPaymentRows(await MaintenanceExpenseService.listPayments(paymentsTarget._id))
+      setReverseTarget(null)
+      setReverseReason('')
+      await loadUnlinkedPayments()
+    } catch (error) {
+      const detail = apiErrorMessage(error)
+      helper.error(error, detail || undefined)
+      setReverseError(detail.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, '') || strings.REVERSE_ERROR)
+    } finally {
+      reverseBusyRef.current = false
+      setReverseBusy(false)
+    }
+  }
 
   const openHistory = async (expense: bookcarsTypes.MaintenanceExpense) => {
     setHistoryTarget(expense)
@@ -1896,6 +1996,8 @@ return
 
                 <Button size="small" aria-label={strings.RECORD_PAYMENT} disabled={paymentRemainingOf(expense) <= 0} title={paymentRemainingOf(expense) <= 0 ? strings.PAYMENT_ALREADY_PAID : undefined} onClick={() => openPayment(expense)}>{strings.RECORD_PAYMENT}</Button>
 
+                <Button size="small" aria-label={strings.EXPENSE_PAYMENTS} onClick={() => openPayments(expense)}>{strings.EXPENSE_PAYMENTS}</Button>
+
                 <Button size="small" aria-label={strings.HISTORY} onClick={() => openHistory(expense)}>{strings.HISTORY}</Button>
 
                 <Button size="small" aria-label={strings.EDIT} onClick={() => openEdit(expense)}><EditRoundedIcon /></Button>
@@ -1918,7 +2020,7 @@ return
           {linkSuccess && <Alert severity="success" className="agency-maintenance__alert">{strings.EXPENSE_PAYMENT_LINKED}</Alert>}
           {unlinkedPayments.length === 0 ? <div className="agency-maintenance__empty">{strings.UNLINKED_PAYMENTS_NONE}</div> : unlinkedPayments.map((payment) => {
             const supplierId = typeof payment.supplier === 'string' ? payment.supplier : payment.supplier?._id || ''
-            const isBank = payment.method === bookcarsTypes.RentalPaymentMethod.BankTransfer
+            const isBank = payment.method !== bookcarsTypes.RentalPaymentMethod.Cash
             const account = isBank ? bookcarsTypes.CashAccountType.Bank : bookcarsTypes.CashAccountType.Cash
             const session = openSessions[`${supplierId}:${account}`]
             const noSession = sessionsLoaded && !session
@@ -1926,7 +2028,7 @@ return
             return (
               <div className="agency-maintenance__schedule-row" key={payment._id}>
                 <div><strong>{formatAmount(payment.amount)}</strong><span>{formatDate(payment.date)}{vendor ? ` — ${vendor}` : ''}</span></div>
-                <span>{isBank ? strings.BANK_TRANSFER : strings.CASH}</span>
+                <span>{paymentMethodLabel(payment.method)}</span>
                 <span>{noSession ? strings.NO_SESSION_OPEN : ''}</span>
                 {canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" disabled={!sessionsLoaded || !session || linkingId === payment._id} onClick={() => handleLinkPayment(payment)}>{strings.LINK_SESSION}</Button></span>}
               </div>
@@ -1945,7 +2047,7 @@ return
 
           </div>
 
-          {schedules.length === 0 ? <div className="agency-maintenance__empty">{strings.NO_SCHEDULES}</div> : schedules.map((schedule) => <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : schedule.car.name || '—'}</span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${schedule.kmUntilDue} km` : ''}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button>{schedule.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed && (<Button size="small" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button>)}<Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
+          {schedules.length === 0 ? <div className="agency-maintenance__empty">{strings.NO_SCHEDULES}</div> : schedules.map((schedule) => <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : schedule.car.name || '—'}</span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${schedule.kmUntilDue} km` : ''}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button>{schedule.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed && (<Button size="small" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button>)}<Button size="small" color="error" aria-label={strings.DELETE} disabled={!canDeleteSchedule} title={!canDeleteSchedule ? strings.SCHEDULE_DELETE_OWNER_ONLY : undefined} onClick={() => { setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
 
         </section>
 
@@ -2339,6 +2441,8 @@ return
 
           {paymentForm.method === bookcarsTypes.RentalPaymentMethod.Cash && paymentCashSession === 'none' && <Alert severity="warning">{strings.PAYMENT_NO_CASH_SESSION}</Alert>}
 
+          {paymentForm.method !== bookcarsTypes.RentalPaymentMethod.Cash && paymentBankSession === 'none' && <Alert severity="warning">{strings.PAYMENT_NO_BANK_SESSION}</Alert>}
+
           <div className="agency-maintenance__form-grid">
 
             <TextField fullWidth required type="date" label={strings.DATE} value={paymentForm.date} onChange={(event) => setPaymentForm((current) => ({ ...current, date: event.target.value }))} InputLabelProps={{ shrink: true }} />
@@ -2354,7 +2458,7 @@ return
               onChange={(event) => {
                 const method = event.target.value as bookcarsTypes.RentalPaymentMethod
                 setPaymentForm((current) => ({ ...current, method }))
-                if (method === bookcarsTypes.RentalPaymentMethod.Cash && paymentTarget) {
+                if (paymentTarget) {
                   void checkPaymentCashSession(paymentTarget)
                 }
               }}
@@ -2379,6 +2483,42 @@ return
         </DialogContent>
 
         <DialogActions><Button onClick={() => setPaymentTarget(null)} disabled={paymentSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handlePaymentSave} disabled={paymentSaving || !paymentTarget || paymentRemainingOf(paymentTarget) <= 0 || (paymentForm.method === bookcarsTypes.RentalPaymentMethod.Cash && paymentCashSession === 'none')}>{strings.SAVE}</Button></DialogActions>
+
+      </Dialog>
+
+
+      <Dialog open={!!paymentsTarget} onClose={() => !reverseBusy && setPaymentsTarget(null)} fullWidth maxWidth="sm">
+
+        <DialogTitle>{strings.EXPENSE_PAYMENTS}</DialogTitle>
+
+        <DialogContent className="agency-maintenance__form">
+
+          {reverseError && <Alert severity="error">{reverseError}</Alert>}
+
+          {paymentsLoading ? <div className="agency-maintenance__empty">…</div> : paymentRows.length === 0 ? <div className="agency-maintenance__empty">{strings.NO_PAYMENTS}</div> : paymentRows.map((payment) => (
+            <div key={payment._id} className="agency-maintenance__report-row">
+              <span>{formatDate(payment.date)} · {paymentMethodLabel(payment.method)}{payment.reference ? ` · ${payment.reference}` : ''}</span>
+              <span><strong>{formatAmount(payment.amount)}</strong>{payment.reversedAt ? ` · ${strings.REVERSED}` : ''}</span>
+              {!payment.reversedAt && canManageExpenses && (
+                <Button size="small" color="error" disabled={reverseBusy} onClick={() => {
+                  setReverseTarget(payment)
+                  setReverseReason('')
+                  setReverseError('')
+                }}>{strings.REVERSE_PAYMENT}</Button>
+              )}
+            </div>
+          ))}
+
+          {reverseTarget && (
+            <>
+              <TextField fullWidth required label={strings.REVERSE_REASON} value={reverseReason} onChange={(event) => setReverseReason(event.target.value)} inputProps={{ maxLength: 1000 }} sx={{ mt: 2 }} />
+              <Button color="error" variant="contained" onClick={handleReversePayment} disabled={reverseBusy} sx={{ mt: 2 }}>{strings.REVERSE_PAYMENT} {formatAmount(reverseTarget.amount)}</Button>
+            </>
+          )}
+
+        </DialogContent>
+
+        <DialogActions><Button onClick={() => setPaymentsTarget(null)} disabled={reverseBusy}>{strings.CANCEL}</Button></DialogActions>
 
       </Dialog>
 

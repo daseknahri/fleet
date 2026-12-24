@@ -66,3 +66,11 @@ export const listAudit = (id: string): Promise<bookcarsTypes.MaintenanceExpenseA
   axiosInstance
     .get(`/api/maintenance-expenses/${encodeURIComponent(id)}/audit`, { withCredentials: true })
     .then((res) => res.data)
+
+// 24 Dec 2026 (Track B) — reverse one expense payment: compensating
+// journal movement + audit on the server; the expense comes back with
+// its recomputed paidAmount.
+export const reversePayment = (expenseId: string, paymentId: string, reason: string): Promise<{ payment: bookcarsTypes.MaintenanceExpensePayment, expense: bookcarsTypes.MaintenanceExpense, movement: bookcarsTypes.CashMovement | null }> =>
+  axiosInstance
+    .post(`/api/maintenance-expenses/${encodeURIComponent(expenseId)}/payments/${encodeURIComponent(paymentId)}/reverse`, { reason }, { withCredentials: true })
+    .then((res) => res.data)
