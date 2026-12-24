@@ -299,6 +299,22 @@
   min-height: 44px;
 }
 
+/* Reservation UI 24 Dec 2026 — the collapsible section heads
+   (Inspections / Charges / Settlement / Documents) are the primary
+   phone navigation on the reservation detail; a bare <summary>
+   rendered ~20px tall, under the 44px bar every button here meets. */
+.contract-operations details > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.contract-operations details > summary:focus-visible {
+  outline: 2px solid #005fcc;
+  outline-offset: 2px;
+}
+
 /* R15 (A2) — MUI dialogs portal to body level, outside the scopes
    above: money-dialog Save/Cancel sat at ~36px. One global rule. */
 .MuiDialog-root .MuiButton-root {

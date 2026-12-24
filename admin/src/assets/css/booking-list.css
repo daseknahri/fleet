@@ -34,7 +34,7 @@ div.bs-list a.cell-supplier img {
 }
 
 div.bs-list a.cell-supplier .cell-supplier-name {
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 div.bs-update-status {
@@ -324,10 +324,17 @@ div.bs-list .empty-list {
 .booking-card__meta a {
   color: var(--ga-primary-dark);
   font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.booking-card__meta > span {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .booking-card__foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -340,13 +347,17 @@ div.bs-list .empty-list {
   color: var(--ga-ink);
   font-size: 1.15rem;
   font-weight: 800;
-  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .booking-card__actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  margin-inline-start: auto;
 }
 
 .booking-card .extras {
@@ -357,6 +368,7 @@ div.bs-list .empty-list {
 div.bs-list span.bp {
   font-weight: 750;
   color: var(--ga-ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .booking-grid .MuiDataGrid-cell[data-field='price'] {
@@ -395,7 +407,7 @@ div.bs-list span.bp {
 }
 
 .booking-grid .MuiDataGrid-cell[data-field='reference'] { white-space: nowrap; font-weight: 650; }
-.booking-card__status { flex: 0 0 auto; }
+.booking-card__status { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 
 .booking-card__car a,
 .booking-card__meta a {

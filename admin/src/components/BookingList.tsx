@@ -44,7 +44,7 @@ import * as BookingService from '@/services/BookingService'
 import StatusList from './StatusList'
 import BookingStatus from './BookingStatus'
 
-import { formatDateTime as formatAgencyDateTime, isolateBidi } from '@/utils/format'
+import { formatDateTime as formatAgencyDateTime, formatAmount, isolateBidi } from '@/utils/format'
 
 import '@/assets/css/booking-list.css'
 
@@ -702,6 +702,13 @@ const BookingList = ({
       {loggedUser
         && (env.isMobile ? (
           <>
+            {loading && rows.length === 0 && (
+              <Card variant="outlined" className="empty-list" role="status">
+                <CardContent>
+                  <Typography color="textSecondary">{commonStrings.LOADING}</Typography>
+                </CardContent>
+              </Card>
+            )}
             {!loading && loadError && rows.length === 0 && (
               <div className="empty-list"><Typography color="error">{strings.LOAD_ERROR_RETRY || 'Bookings could not be loaded.'}</Typography><Button variant="outlined" onClick={() => window.location.reload()}>{strings.RETRY}</Button></div>
             )}
@@ -829,6 +836,10 @@ const BookingList = ({
             })}
           </>
         ) : (
+          <>
+          {!loading && loadError && rows.length === 0 && (
+            <div className="empty-list" role="alert"><Typography color="error">{strings.LOAD_ERROR_RETRY}</Typography><Button variant="outlined" onClick={() => window.location.reload()}>{strings.RETRY}</Button></div>
+          )}
           <DataGrid
             checkboxSelection={checkboxSelection}
             getRowId={(row: bookcarsTypes.Booking): GridRowId => row._id as GridRowId}
@@ -859,6 +870,7 @@ const BookingList = ({
             columnVisibilityModel={columnVisibilityModel}
             onColumnVisibilityModelChange={setColumnVisibilityModel}
           />
+          </>
         ))}
       <Dialog disableEscapeKeyDown maxWidth="xs" open={openUpdateDialog}>
         <DialogTitle className="dialog-header">{strings.UPDATE_STATUS}</DialogTitle>
@@ -880,7 +892,7 @@ const BookingList = ({
         <DialogContent className="dialog-content">
           {selectedIds.length === 0 ? trashStrings.TRASH_BOOKING : trashStrings.TRASH_BOOKINGS}
           {trashWarning && (trashWarning.paymentsCount || 0) > 0 && (
-            <Typography>{`${trashStrings.WARNING_PAYMENTS}: ${trashWarning.paymentsCount} — ${trashWarning.paymentsCollected} MAD. ${trashStrings.MONEY_NOTE}`}</Typography>
+            <Typography>{`${trashStrings.WARNING_PAYMENTS}: ${trashWarning.paymentsCount} — ${formatAmount(trashWarning.paymentsCollected, 'MAD')}. ${trashStrings.MONEY_NOTE}`}</Typography>
           )}
           {trashWarning && (trashWarning.invoicesCount || 0) > 0 && (
             <Typography>{`${trashStrings.WARNING_INVOICES}: ${trashWarning.invoicesCount} (${trashWarning.invoicesIssuedCount} ${trashStrings.WARNING_ISSUED})`}</Typography>
