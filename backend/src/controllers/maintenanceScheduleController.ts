@@ -413,7 +413,18 @@ export const remove = async (req: Request, res: Response) => {
       res.status(400).send('A reason is required to delete a maintenance schedule')
       return
     }
-    const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier')
+    // 24 Dec 2026 (Track B) — deleting a schedule instantly unblocks
+    // its car for booking, so it is an Owner/Manager act, not a
+    // ManageExpenses act: Mechanic/Accountant (who hold
+    // ManageExpenses) can no longer delete the overdue alarm away.
+    // Platform admin and the supplier-owner carry the Owner role in
+    // req.agency (agencyAuthorization), so they pass.
+    const role = req.agency?.role
+    if (role !== bookcarsTypes.AgencyRole.Owner && role !== bookcarsTypes.AgencyRole.Manager) {
+      res.status(403).send('SCHEDULE_DELETE_FORBIDDEN: Only the owner or manager can delete a maintenance schedule.')
+      return
+    }
+    const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier car title type status nextDueDate nextDueMileage')
     if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:remove')
     if (!row) {
  res.sendStatus(404); return 
@@ -424,6 +435,16 @@ export const remove = async (req: Request, res: Response) => {
       action: bookcarsTypes.MaintenanceExpenseAuditAction.Deleted,
       actor: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
       reason,
+      // Snapshot what was deleted, so the trail alone can rebuild
+      // the alarm that was removed (car, service, due state).
+      changes: [
+        { field: 'title', before: row.title, after: null },
+        { field: 'car', before: row.car ? row.car.toString() : null, after: null },
+        { field: 'type', before: row.type, after: null },
+        { field: 'status', before: row.status, after: null },
+        { field: 'nextDueDate', before: row.nextDueDate ? new Date(row.nextDueDate).toISOString() : null, after: null },
+        { field: 'nextDueMileage', before: row.nextDueMileage ?? null, after: null },
+      ],
     })
     await MaintenanceSchedule.deleteOne({ _id: row._id })
     res.sendStatus(200)

@@ -19,6 +19,7 @@ routes.delete(routeNames.delete, authJwt.verifyToken, agencyAuth.requireAgencyPe
 routes.post(routeNames.recordPayment, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), maintenanceExpenseController.recordPayment)
 routes.post(routeNames.linkBankSession, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), maintenanceExpenseController.linkExpenseBankSession)
 routes.post(routeNames.linkCashSession, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), maintenanceExpenseController.linkExpenseCashSession)
+routes.post(routeNames.reversePayment, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), maintenanceExpenseController.reversePayment)
 routes.get(routeNames.listPayments, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadExpenses), maintenanceExpenseController.listPayments)
 routes.get(routeNames.listAudit, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadExpenses), maintenanceExpenseController.listAudit)
 
