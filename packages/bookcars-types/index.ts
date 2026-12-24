@@ -3026,6 +3026,21 @@ export interface MaintenanceWorkOrder {
   vendor?: string
   note?: string
   expense?: string
+  // 24 Dec 2026 - the schedule this job is planned against, if any.
+  // Completing the job completes that schedule and rolls the next
+  // interval forward. Without a link, the single active schedule of
+  // the same car + type is closed instead.
+  schedule?: string | MaintenanceSchedule | null
+  // The schedule this job already closed (set by the server on
+  // completion) - the idempotency marker that stops a re-completed
+  // job from closing the next alarm.
+  completedSchedule?: string | MaintenanceSchedule | null
+  // Server-computed on the completing save only: which schedule was
+  // closed, which next alarm was created, and whether several
+  // same-type schedules made the match ambiguous (nothing closed).
+  completedScheduleId?: string
+  nextScheduleId?: string
+  scheduleMatchAmbiguous?: boolean
   // F7 / W3 M-5 — server-computed from linked expenses (list only):
   // the total amount and count of expenses linked to this work order.
   expenseTotal?: number
@@ -3050,6 +3065,9 @@ export interface UpsertMaintenanceWorkOrderPayload {
   vendor?: string
   note?: string
   expense?: string
+  // 24 Dec 2026 - optional explicit link to the schedule this job
+  // services; omit = leave unchanged on update, null = unlink.
+  schedule?: string | null
 }
 
 /** Next pass - an agency-created maintenance category. */
@@ -3212,6 +3230,10 @@ export interface MaintenanceSchedule {
   // schedule is overdue by mileage, and the effective next-due mileage
   // (stored nextDueMileage, else lastServiceMileage + intervalKm).
   dueByMileage?: boolean
+  // 24 Dec 2026 - km early warning (live-computed): inside the
+  // due-soon window but not yet at the due km, and the km left.
+  dueSoonByMileage?: boolean
+  kmUntilDue?: number | null
   effectiveNextDueMileage?: number | null
   note?: string
   createdAt?: Date

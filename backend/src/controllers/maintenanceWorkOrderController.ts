@@ -5,6 +5,8 @@ import Car from '../models/Car'
 import MaintenanceExpense from '../models/MaintenanceExpense'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import MaintenanceWorkOrderAudit from '../models/MaintenanceWorkOrderAudit'
+import MaintenanceSchedule from '../models/MaintenanceSchedule'
+import { completeScheduleForWorkOrder, updateCarOdometerKm, WorkOrderScheduleCompletion } from '../utils/maintenanceSchedule'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
@@ -29,17 +31,76 @@ const normalize = (input: bookcarsTypes.UpsertMaintenanceWorkOrderPayload) => {
   const vendor = String(input.vendor || '').trim()
   const note = String(input.note || '').trim()
   const odometer = input.odometer === undefined || input.odometer === null ? undefined : Number(input.odometer)
+  // 24 Dec 2026 - optional explicit schedule link: undefined = not
+  // supplied (leave unchanged on update), null/'' = unlink.
+  const schedule = input.schedule === undefined
+    ? undefined
+    : input.schedule === null || input.schedule === ''
+      ? null
+      : String(input.schedule).trim()
   const status = input.status || bookcarsTypes.WorkOrderStatus.Scheduled
   if (!mongoose.isValidObjectId(input.car) || !title || title.length > 200
     || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start >= end
     || !Object.values(bookcarsTypes.MaintenanceExpenseType).includes(input.type)
     || !Object.values(bookcarsTypes.WorkOrderStatus).includes(status)
     || (odometer !== undefined && (!Number.isFinite(odometer) || odometer < 0))
+    || (schedule !== undefined && schedule !== null && !mongoose.isValidObjectId(schedule))
     || vendor.length > 160 || note.length > 1000) {
 return null
 }
-  return { car: input.car, title, type: input.type, status, scheduledStart: start, scheduledEnd: end, odometer, vendor, note }
+  return { car: input.car, title, type: input.type, status, scheduledStart: start, scheduledEnd: end, odometer, vendor, note, schedule }
 }
+
+// 24 Dec 2026 - the linked schedule must belong to the same agency
+// and car as the job; anything else is a plain 400, never a silent
+// cross-car closure.
+const scheduleLinkValid = async (scheduleId: string | null | undefined, supplier: mongoose.Types.ObjectId, car: mongoose.Types.ObjectId) => {
+  if (!scheduleId) {
+    return true
+  }
+  const schedule = await MaintenanceSchedule.findOne({ _id: scheduleId, supplier, car }).select('_id').lean()
+  return !!schedule
+}
+
+/**
+ * 24 Dec 2026 - completing a job closes the maintenance loop: the
+ * linked schedule (or the single active same car + type schedule)
+ * is completed and the next interval rolls forward, and the job's
+ * odometer reading advances the car (monotonic). Runs only on the
+ * transition into Completed (or a job created already completed);
+ * the job's completedSchedule marker makes re-saves no-ops.
+ */
+const closeLoopOnCompletion = async (row: InstanceType<typeof MaintenanceWorkOrder>): Promise<WorkOrderScheduleCompletion> => {
+  const serviceDate = row.completedAt || new Date()
+  const car = await Car.findById(row.car).select('odometerKm').lean()
+  const odometerKm = row.odometer !== undefined && row.odometer !== null
+    ? row.odometer
+    : (typeof car?.odometerKm === 'number' ? car.odometerKm : undefined)
+  const completion = await completeScheduleForWorkOrder({
+    supplier: row.supplier,
+    car: row.car,
+    type: row.type,
+    scheduleId: row.schedule ? row.schedule.toString() : null,
+    alreadyCompletedScheduleId: row.completedSchedule ? row.completedSchedule.toString() : null,
+    serviceDate,
+    odometerKm,
+  })
+  if (completion.completedScheduleId && !row.completedSchedule) {
+    row.completedSchedule = new mongoose.Types.ObjectId(completion.completedScheduleId)
+    await row.save()
+  }
+  if (row.odometer !== undefined && row.odometer !== null) {
+    await updateCarOdometerKm(row.car, row.odometer)
+  }
+  return completion
+}
+
+const presentWithCompletion = (row: InstanceType<typeof MaintenanceWorkOrder>, completion?: WorkOrderScheduleCompletion) => ({
+  ...row.toObject(),
+  ...(completion?.completedScheduleId ? { completedScheduleId: completion.completedScheduleId } : {}),
+  ...(completion?.nextScheduleId ? { nextScheduleId: completion.nextScheduleId } : {}),
+  ...(completion?.ambiguous ? { scheduleMatchAmbiguous: true } : {}),
+})
 
 const carInScope = async (carId: string, supplierId?: string, admin = false) => admin
   ? Car.findById(carId).select('_id supplier')
@@ -99,9 +160,15 @@ export const create = async (req: Request, res: Response) => {
     if (!car) {
  res.status(404).send('Vehicle not found'); return 
 }
-    const row = await MaintenanceWorkOrder.create({ ...payload, supplier: car.supplier, completedAt: payload.status === bookcarsTypes.WorkOrderStatus.Completed ? new Date() : undefined })
+    if (!(await scheduleLinkValid(payload.schedule, car.supplier, car._id))) {
+ res.status(400).send('Schedule must belong to the work order vehicle'); return
+}
+    const row = await MaintenanceWorkOrder.create({ ...payload, schedule: payload.schedule || undefined, supplier: car.supplier, completedAt: payload.status === bookcarsTypes.WorkOrderStatus.Completed ? new Date() : undefined })
+    const completion = payload.status === bookcarsTypes.WorkOrderStatus.Completed
+      ? await closeLoopOnCompletion(row)
+      : undefined
     await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }])
-    res.status(201).json(row)
+    res.status(201).json(presentWithCompletion(row, completion))
   } catch (err) {
  logger.error(`[workOrder.create] ${i18n.t('ERROR')}`, err); res.status(500).send(i18n.t('ERROR')) 
 }
@@ -122,9 +189,23 @@ export const update = async (req: Request, res: Response) => {
     if (!car || car.supplier.toString() !== row.supplier.toString()) {
  res.status(400).send('Vehicle must belong to the work order agency'); return 
 }
+    if (!(await scheduleLinkValid(payload.schedule, row.supplier, car._id))) {
+ res.status(400).send('Schedule must belong to the work order vehicle'); return
+}
+    const wasCompleted = row.status === bookcarsTypes.WorkOrderStatus.Completed
     row.car = car._id; row.title = payload.title; row.type = payload.type; row.status = payload.status; row.scheduledStart = payload.scheduledStart; row.scheduledEnd = payload.scheduledEnd; row.odometer = payload.odometer; row.vendor = payload.vendor; row.note = payload.note
+    if (payload.schedule !== undefined) {
+      row.schedule = payload.schedule ? new mongoose.Types.ObjectId(payload.schedule) : null
+    }
     row.completedAt = payload.status === bookcarsTypes.WorkOrderStatus.Completed ? (row.completedAt || new Date()) : undefined
-    await row.save(); await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }]); res.json(row)
+    await row.save()
+    // Only the transition into Completed closes the loop; re-saving
+    // an already-completed job must not close the next alarm.
+    const completion = !wasCompleted && payload.status === bookcarsTypes.WorkOrderStatus.Completed
+      ? await closeLoopOnCompletion(row)
+      : undefined
+    await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }])
+    res.json(presentWithCompletion(row, completion))
   } catch (err) {
  logger.error(`[workOrder.update] ${i18n.t('ERROR')}`, err); res.status(500).send(i18n.t('ERROR')) 
 }

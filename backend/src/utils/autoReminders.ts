@@ -935,10 +935,13 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     // so Due and Overdue are distinct events and a mileage crossing
     // fires its own notice. Mileage notices carry the km reading as
     // the template's date value ("expires on 50,000 km").
-    const triggerKey = due.dueByMileage
+    // 24 Dec 2026 - the km due-soon warning is a mileage trigger
+    // too: its notice names the due km, not an empty date.
+    const mileageTrigger = due.dueByMileage || due.dueSoonByMileage
+    const triggerKey = mileageTrigger
       ? `mileage:${due.effectiveNextDueMileage}`
       : `date:${schedule.nextDueDate ? dateKey(schedule.nextDueDate) : 'none'}`
-    const triggerLabel = due.dueByMileage
+    const triggerLabel = mileageTrigger
       ? `${due.effectiveNextDueMileage} km`
       : schedule.nextDueDate ? dateKey(schedule.nextDueDate) : ''
     counts.expiries += await fanoutEvent(supplierId, recipients, owner, {

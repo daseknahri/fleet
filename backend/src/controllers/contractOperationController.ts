@@ -483,7 +483,23 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
             && (req.body as { confirmDifferentLocation?: unknown } | undefined)?.confirmDifferentLocation !== true) {
             throw new Error('CAR_LOCATION_MISMATCH: This car was last recorded at a different location and cannot be picked up here until it is repositioned. Confirm the different location to hand over anyway.')
           }
-          const blocking = await findBlockingScheduleForHandover(booking!.supplier, booking!.car, new Date(booking!.from), new Date(booking!.to), session)
+          // 24 Dec 2026 - the re-check sees the handover odometer
+          // reading itself (not yet saved onto the car): a car that
+          // crosses its due km on the way out is blocked now, not
+          // discovered at return. The reading is still validated
+          // with the rest of the inspection below; a malformed one
+          // simply does not raise the effective odometer.
+          const handoverOdometer = (req.body as { odometer?: unknown } | undefined)?.odometer
+          const blocking = await findBlockingScheduleForHandover(
+            booking!.supplier,
+            booking!.car,
+            new Date(booking!.from),
+            new Date(booking!.to),
+            session,
+            typeof handoverOdometer === 'number' && Number.isFinite(handoverOdometer) && handoverOdometer >= 0
+              ? handoverOdometer
+              : null,
+          )
           if (blocking) {
             throw new Error(`MAINTENANCE_BLOCKS_HANDOVER: Maintenance "${blocking.title}" blocks handover (${blocking.trigger}). Complete the service first.`)
           }

@@ -136,6 +136,11 @@ interface WorkOrderForm {
 
   car: string
 
+  // 24 Dec 2026 - optional explicit link to the schedule this job
+  // services ('' = match the single active same car + type schedule
+  // on completion).
+  schedule: string
+
   title: string
 
   type: bookcarsTypes.MaintenanceExpenseType
@@ -224,6 +229,8 @@ const emptyScheduleForm = (car = ''): ScheduleForm => ({
 const emptyWorkOrderForm = (car = ''): WorkOrderForm => ({
 
   car,
+
+  schedule: '',
 
   title: '',
 
@@ -976,14 +983,14 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
     try {
       if (selectedSchedule?._id) {
-        const updated = await MaintenanceScheduleService.update(selectedSchedule._id, payload)
-
-        setSchedules((rows) => rows.map((row) => row._id === selectedSchedule._id ? updated : row))
+        await MaintenanceScheduleService.update(selectedSchedule._id, payload)
       } else {
-        const created = await MaintenanceScheduleService.create(payload)
-
-        setSchedules((rows) => [...rows, created].sort((a, b) => (a.nextDueDate ? new Date(a.nextDueDate).getTime() : Infinity) - (b.nextDueDate ? new Date(b.nextDueDate).getTime() : Infinity)))
+        await MaintenanceScheduleService.create(payload)
       }
+
+      // Re-list: ticking Completed rolls the next schedule forward
+      // server-side, and the new alarm must show without a reload.
+      setSchedules(await MaintenanceScheduleService.list())
 
       setScheduleDialogOpen(false)
     } catch (error) {
@@ -1178,6 +1185,39 @@ return
     }
   }
 
+  // 24 Dec 2026 - completing a job must not silently lose its cost:
+  // when no expense is linked yet, open the expense form prefilled
+  // from the job (amount left blank - only the garage bill knows it;
+  // cancelling records nothing).
+  const openExpenseForWorkOrder = (input: {
+    workOrderId: string
+    car: string
+    type: bookcarsTypes.MaintenanceExpenseType
+    vendor?: string
+    mileage?: number
+  }) => {
+    const alreadyLinked = expenses.some((expense) => {
+      const linkedId = !expense.workOrder ? '' : typeof expense.workOrder === 'string' ? expense.workOrder : expense.workOrder._id || ''
+      return linkedId === input.workOrderId
+    })
+    if (alreadyLinked) {
+      return
+    }
+    setSelected(null)
+    setReceiptFile(null)
+    setForm({
+      ...emptyForm(),
+      car: input.car,
+      workOrder: input.workOrderId,
+      type: input.type,
+      vendor: input.vendor || '',
+      mileage: input.mileage === undefined ? '' : String(input.mileage),
+    })
+    setFormError(false)
+    setFormErrorMessage('')
+    setDialogOpen(true)
+  }
+
   // GAP-MAINT-P0-2 — "Complete service": close the work order, record
   // the service date/odometer, complete the schedule and roll the next
   // interval forward, in one server call.
@@ -1235,7 +1275,22 @@ return
         setWorkOrders((rows) => rows.map((row) => (row._id === completeForm.workOrderId ? { ...row, status: bookcarsTypes.WorkOrderStatus.Completed, completedAt: result.schedule.lastServiceDate } : row)))
       }
 
+      const completedWorkOrderId = completeForm.workOrderId
+      const completedCar = typeof completeTarget.car === 'string' ? completeTarget.car : completeTarget.car?._id || ''
+      const completedType = completeTarget.type
+
       setCompleteTarget(null)
+
+      if (completedWorkOrderId) {
+        const workOrder = workOrders.find((row) => row._id === completedWorkOrderId)
+        openExpenseForWorkOrder({
+          workOrderId: completedWorkOrderId,
+          car: completedCar,
+          type: completedType,
+          vendor: workOrder?.vendor,
+          mileage: odometerKm,
+        })
+      }
     } catch (error) {
       const detail = apiErrorMessage(error)
 
@@ -1337,6 +1392,8 @@ return '—'
 
       car: typeof workOrder.car === 'string' ? workOrder.car : workOrder.car?._id || '',
 
+      schedule: !workOrder.schedule ? '' : typeof workOrder.schedule === 'string' ? workOrder.schedule : workOrder.schedule._id || '',
+
       title: workOrder.title,
 
       type: workOrder.type,
@@ -1426,20 +1483,34 @@ return '—'
 
       note: workOrderForm.note.trim(),
 
+      schedule: workOrderForm.schedule || null,
+
     }
 
     try {
-      if (selectedWorkOrder?._id) {
-        await MaintenanceWorkOrderService.update(selectedWorkOrder._id, payload)
-      } else {
-        await MaintenanceWorkOrderService.create(payload)
-      }
+      const wasCompleted = selectedWorkOrder?.status === bookcarsTypes.WorkOrderStatus.Completed
+      const saved = selectedWorkOrder?._id
+        ? await MaintenanceWorkOrderService.update(selectedWorkOrder._id, payload)
+        : await MaintenanceWorkOrderService.create(payload)
 
       // Re-list: the totals (expenseTotal / expenseCount) are computed
       // server-side on list, so the row is refreshed from the server.
+      // Schedules too: completing the job closes its schedule and
+      // rolls the next alarm forward server-side.
       setWorkOrders(await MaintenanceWorkOrderService.list())
+      setSchedules(await MaintenanceScheduleService.list())
 
       setWorkOrderDialogOpen(false)
+
+      if (!wasCompleted && payload.status === bookcarsTypes.WorkOrderStatus.Completed && saved._id) {
+        openExpenseForWorkOrder({
+          workOrderId: saved._id,
+          car: payload.car,
+          type: payload.type,
+          vendor: payload.vendor,
+          mileage: payload.odometer,
+        })
+      }
     } catch (error) {
       const detail = apiErrorMessage(error)
 
@@ -1874,7 +1945,7 @@ return
 
           </div>
 
-          {schedules.length === 0 ? <div className="agency-maintenance__empty">{strings.NO_SCHEDULES}</div> : schedules.map((schedule) => <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : schedule.car.name || '—'}</span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button>{schedule.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed && (<Button size="small" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button>)}<Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
+          {schedules.length === 0 ? <div className="agency-maintenance__empty">{strings.NO_SCHEDULES}</div> : schedules.map((schedule) => <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : schedule.car.name || '—'}</span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${schedule.kmUntilDue} km` : ''}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button>{schedule.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed && (<Button size="small" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button>)}<Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
 
         </section>
 
@@ -2192,6 +2263,17 @@ return
           </TextField>
 
           <TextField fullWidth required label={strings.WORK_ORDER_TITLE} value={workOrderForm.title} onChange={(event) => setWorkOrderForm((current) => ({ ...current, title: event.target.value }))} inputProps={{ maxLength: 200 }} />
+
+          <TextField select fullWidth label={strings.LINKED_SCHEDULE} value={workOrderForm.schedule} onChange={(event) => setWorkOrderForm((current) => ({ ...current, schedule: event.target.value }))}>
+
+            <MenuItem value="">{strings.NO_LINKED_SCHEDULE}</MenuItem>
+
+            {schedules
+              .filter((schedule) => schedule.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed
+                && (typeof schedule.car === 'string' ? schedule.car : schedule.car?._id || '') === workOrderForm.car)
+              .map((schedule) => <MenuItem value={schedule._id} key={schedule._id}>{schedule.title}</MenuItem>)}
+
+          </TextField>
 
           <div className="agency-maintenance__form-grid">
 
