@@ -18,6 +18,7 @@ import { getContractReceivable, getSupplierVatRatePercent, syncBookingPaidInFull
 import { postedMatch, postedStatusOr } from './postedStatus'
 import { vatAmountMinor } from './fiscal'
 import * as logger from './logger'
+import { defaultPaymentDueBy } from './paymentDue'
 
 export class LedgerError extends Error {
   constructor(public code: 'BOOKING_NOT_FOUND' | 'INVALID_CURRENCY' | 'DUPLICATE_IDEMPOTENCY_KEY' | 'OVERPAYMENT' | 'INVALID_REVERSAL' | 'INVALID_PURPOSE' | 'INVALID_CONFIRMATION' | 'REFUND_FAILED' | 'TRASHED', message: string) {
@@ -1231,7 +1232,8 @@ export type BookingPaymentStatusRefresh = {
 
 /**
  * R13-LIFE-08 — the default payment deadline (user decision 7 Dec 2026):
- * 7 days before pickup, immediate (now) when pickup is within 7 days.
+ * 7 days before pickup; within 7 days, due at pickup (never before
+ * it - opfix26 B, see utils/paymentDue.ts).
  * Shared by confirmReservation (staff confirm), finalizePaidCheckoutBooking
  * (provider-paid checkout) and refreshBookingPaymentStatus (ledger
  * refresh): every Draft -> Confirmed transition stamps it when none is
@@ -1242,7 +1244,7 @@ export type BookingPaymentStatusRefresh = {
  * REVERSIBLE DEFAULT — change PAYMENT_DUE_DAYS_BEFORE_PICKUP below (and
  * the matching comment on the Booking model) to change the default.
  */
-export const PAYMENT_DUE_DAYS_BEFORE_PICKUP = 7
+export { PAYMENT_DUE_DAYS_BEFORE_PICKUP, defaultPaymentDueBy } from './paymentDue'
 /**
  * NEW-P2-03 — Rent-purpose debits posted on/after a date: the money
  * already sent back for an overpaid completion. The pending-refunds
@@ -1266,12 +1268,6 @@ export const getRentDebitsSince = async (bookingId: mongoose.Types.ObjectId | st
     { $group: { _id: null, total: { $sum: '$amount' } } },
   ])
   return Number(rows[0]?.total || 0)
-}
-
-export const defaultPaymentDueBy = (from: Date | string, now = new Date()): Date => {
-  const pickupAt = new Date(from).getTime()
-  const defaultDueAt = pickupAt - PAYMENT_DUE_DAYS_BEFORE_PICKUP * 24 * 60 * 60 * 1000
-  return new Date(Math.max(now.getTime(), defaultDueAt))
 }
 
 export const refreshBookingPaymentStatus = async (bookingId: mongoose.Types.ObjectId | string): Promise<BookingPaymentStatusRefresh> => {

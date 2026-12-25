@@ -75,7 +75,7 @@ import { Option } from '@/models/common'
 import { schema, FormFields } from '@/models/BookingForm'
 
 import { formatDateTime as formatAgencyDateTime, formatPlannedDateTime } from '@/utils/format'
-import { isAgencyMidnight } from '@/utils/bookingTruth'
+import { isAgencyMidnight, plannedTimesUnconfirmed } from '@/utils/bookingTruth'
 
 import '@/assets/css/booking.css'
 
@@ -993,7 +993,7 @@ const UpdateBooking = () => {
             <span className="booking-summary__item">
               {`${booking.actualFrom ? formatAgencyDateTime(booking.actualFrom) : formatPlannedDateTime(booking.from, blStrings.TIME_TO_CONFIRM)} → ${booking.actualTo ? formatAgencyDateTime(booking.actualTo) : formatPlannedDateTime(booking.to, blStrings.TIME_TO_CONFIRM)}`}
               {bookcarsHelper.days(booking.from, booking.to) > 0 && (
-                <span>{` · ${helper.getDays(bookcarsHelper.days(booking.from, booking.to))}`}</span>
+                <span>{` · ${helper.getDays(bookcarsHelper.days(booking.from, booking.to))}${plannedTimesUnconfirmed(booking.from, booking.to) ? ` ${blStrings.DAY_COUNT_PROVISIONAL}` : ''}`}</span>
               )}
             </span>
             {(booking.actualFrom || booking.actualTo) && (
@@ -1355,6 +1355,7 @@ const UpdateBooking = () => {
                   }}
                   language={UserService.getLanguage()}
                 />
+                {isAgencyMidnight(from) && <p className="form-help" role="note">{blStrings.PICKUP_TIME_HINT}</p>}
               </FormControl>
 
               <FormControl fullWidth margin="dense">
