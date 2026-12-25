@@ -50,7 +50,7 @@ import { strings as helpStrings } from '@/lang/help-texts'
 import { strings as deliveryStrings } from '@/lang/delivery'
 import HelpIcon from '@/components/HelpIcon'
 import SetupBanner from '@/components/SetupBanner'
-import { awaitingConfirmation } from '@/utils/todayQueue'
+import { awaitingConfirmation, buildTodayQueue, closingChecklist } from '@/utils/todayQueue'
 
 import '@/assets/css/dashboard.css'
 
@@ -850,6 +850,24 @@ const Dashboard = () => {
   // and today's closed totals (counted balance at close). The
   // sessions list itself is already unpaged (legacy full array), so
   // no server change was needed for the closed side.
+  // Fullproc-D 2026-12-25 - Today queue + evening closing, derived
+  // only from blocks already loaded (no new endpoint, no invented
+  // figures): awaiting list, tomorrow preview, closing checklist.
+  // Unlinked payments are not loaded on the dashboard, so that item
+  // stays unknown (null) and points at the cash journal.
+  const awaitingList = useMemo(
+    () => (bookingsBlock.status === 'ready' ? awaitingConfirmation(liveBookings) : []),
+    [bookingsBlock.status, liveBookings],
+  )
+  const tomorrowQueue = useMemo(() => buildTodayQueue(liveBookings), [liveBookings])
+  const closingItems = useMemo(() => closingChecklist({
+    cashSessionOpen: cashBlock.status === 'ready' ? openCashSessions.length > 0 : null,
+    unlinkedCount: null,
+    receivablesToday: paymentDeadlines.length,
+    tomorrowPickups: tomorrowQueue.tomorrowPickups.length,
+    depositsHeldCount: liveBookings.filter((b) => !isCompleted(b) && (postedByPurpose.deposit.get(b._id || '') || 0) > 0.005).length,
+  }), [cashBlock.status, openCashSessions, paymentDeadlines, tomorrowQueue, liveBookings, postedByPurpose])
+
   const closedCashSessions = useMemo(() => cashBlock.sessions
     .filter((s) => s.status === bookcarsTypes.CashSessionStatus.Closed)
     .sort((a, b) => new Date(b.closedAt || b.openedAt).getTime() - new Date(a.closedAt || a.openedAt).getTime()), [cashBlock.sessions])
@@ -1481,14 +1499,14 @@ const Dashboard = () => {
               {/* Full-SAAS 2026-12-24 (Track D): awaiting-confirmation
                   queue — staff must confirm every website reservation,
                   paid or not; it must not depend on memory. */}
-              {bookingsBlock.status === 'ready' && awaitingConfirmation(bookingsBlock.data).length > 0 && (
-                <Button variant="contained" color="warning" onClick={() => navigate(`/update-booking?b=${awaitingConfirmation(bookingsBlock.data)[0]._id}`)}>{`${strings.AWAITING_CONFIRMATION}: ${awaitingConfirmation(bookingsBlock.data).length}${bookingsBlock.partial ? '+' : ''}`}</Button>
+              {awaitingList.length > 0 && (
+                <Button variant="contained" color="warning" onClick={() => navigate(`/update-booking?b=${awaitingList[0]._id}`)}>{`${strings.AWAITING_CONFIRMATION}: ${awaitingList.length}${bookingsBlock.partial ? '+' : ''}`}</Button>
               )}
               {(queue.status === 'loading' || (queue.whatsapp ?? 0) > 0) && (
                 <Button className={queue.whatsapp ? undefined : 'agency-dashboard__queue-zero'} variant={queue.whatsapp ? 'contained' : 'outlined'} color={queue.whatsapp ? 'warning' : 'inherit'} onClick={() => navigate('/whatsapp-payments')}>{`${strings.PENDING_WHATSAPP}: ${queue.status === 'loading' ? '…' : queue.whatsapp ?? '—'}`}</Button>
               )}
             </Stack>
-            {queue.status === 'ready' && !queue.approvals && !queue.cancels && !queue.amends && !queue.refunds && !queue.whatsapp && (
+            {queue.status === 'ready' && !queue.approvals && !queue.cancels && !queue.amends && !queue.refunds && !queue.whatsapp && awaitingList.length === 0 && (
               <Typography color="text.secondary">{helpStrings.NO_DECISIONS_TODAY}</Typography>
             )}
             <Typography component="h3" className="agency-dashboard__panel-title" sx={{ mt: 2 }}>{`${strings.PAYMENT_DEADLINES} (${bookingsBlock.status === 'ready' ? paymentDeadlines.length : '…'})`}</Typography>
@@ -1504,6 +1522,35 @@ const Dashboard = () => {
                   </>
                 )
             ))}
+            {awaitingList.length > 0 && (
+              <>
+                <Typography component="h3" className="agency-dashboard__panel-title" sx={{ mt: 2 }}>{`${strings.AWAITING_CONFIRMATION} (${awaitingList.length}${bookingsBlock.partial ? '+' : ''})`}</Typography>
+                <div className="agency-dashboard__booking-list">
+                  {awaitingList.slice(0, 10).map((booking) => bookingRow(booking, 'from', strings.DEPARTURE, strings.AWAITING_CONFIRMATION, 'warning'))}
+                </div>
+              </>
+            )}
+            {bookingsBlock.status === 'ready' && (
+              <Typography color="text.secondary" sx={{ mt: 2 }}>
+                {strings.TOMORROW_PREVIEW.replace('{pickups}', String(tomorrowQueue.tomorrowPickups.length)).replace('{returns}', String(tomorrowQueue.tomorrowReturns.length))}
+              </Typography>
+            )}
+            <Typography component="h3" className="agency-dashboard__panel-title" sx={{ mt: 2 }}>{strings.CLOSING_TITLE}</Typography>
+            <Stack spacing={0.5}>
+              {closingItems.map((item) => {
+                const label = item.key === 'countDrawer' ? strings.CLOSING_COUNT_DRAWER
+                  : item.key === 'linkUnlinked' ? strings.CLOSING_LINK_UNLINKED
+                    : item.key === 'receivables' ? strings.CLOSING_RECEIVABLES.replace('{count}', String(item.count ?? 0))
+                      : item.key === 'depositsHeld' ? strings.CLOSING_DEPOSITS_HELD.replace('{count}', String(item.count ?? 0))
+                        : strings.CLOSING_TOMORROW.replace('{count}', String(item.count ?? 0))
+                const target = item.key === 'receivables' ? '/payments' : item.key === 'tomorrow' ? '/bookings' : '/caisse'
+                return (
+                  <Button key={item.key} variant="text" sx={{ justifyContent: 'flex-start', minHeight: 44, textAlign: 'start' }} onClick={() => navigate(target)}>
+                    {(item.done === null ? '[?] ' : item.done ? '[x] ' : '[ ] ') + label + (item.done === null ? ' - ' + strings.CLOSING_UNKNOWN : '')}
+                  </Button>
+                )
+              })}
+            </Stack>
           </CardContent>
         </Card>
 

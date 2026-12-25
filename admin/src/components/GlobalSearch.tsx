@@ -58,6 +58,9 @@ const GlobalSearch = () => {
   const [activeIndex, setActiveIndex] = useState(-1)
   const [suppliers, setSuppliers] = useState<string[] | undefined>(undefined)
   const inputRef = useRef<HTMLInputElement>(null)
+  // Fullproc-D: sequence guard - a slow earlier response must never
+  // overwrite a newer query's results (or toast its error).
+  const requestSeqRef = useRef(0)
 
   useEffect(() => {
     const language = langHelper.getLanguage()
@@ -91,12 +94,14 @@ const GlobalSearch = () => {
   useEffect(() => {
     const trimmed = query.trim()
     if (trimmed.length < MIN_QUERY_LENGTH) {
+      requestSeqRef.current += 1
       setResults(emptyResult)
       setOpen(false)
       setActiveIndex(-1)
       return undefined
     }
 
+    const seq = ++requestSeqRef.current
     const handle = setTimeout(async () => {
       try {
         const data: bookcarsTypes.GlobalSearchPayload = { keyword: trimmed }
@@ -111,10 +116,16 @@ const GlobalSearch = () => {
           data.suppliers = suppliers
         }
         const res = await GlobalSearchService.search(data)
+        if (seq !== requestSeqRef.current) {
+          return
+        }
         setResults(res)
         setOpen(true)
         setActiveIndex(-1)
       } catch (err) {
+        if (seq !== requestSeqRef.current) {
+          return
+        }
         helper.error(err)
         setResults(emptyResult)
         setOpen(false)
@@ -206,6 +217,7 @@ const GlobalSearch = () => {
                 <InputAdornment position="end">
                   <IconButton
                     size="small"
+                    sx={{ minWidth: 44, minHeight: 44 }}
                     aria-label={commonStrings.CLEAR}
                     onClick={() => {
                       setQuery('')

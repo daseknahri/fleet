@@ -18,6 +18,16 @@ axiosInstance.interceptors.request.use((config) => {
   } catch {
     // Language is best-effort; the backend falls back to English.
   }
+  // Fullproc-D: mutations require network (admin parity). Offline
+  // non-GET requests are rejected before sending - a checkout or QR
+  // upload must fail honestly, never queue silently or spin.
+  const method = (config.method ?? 'get').toLowerCase()
+  if (method !== 'get' && method !== 'head' && method !== 'options' && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('ga:offline-mutation-blocked'))
+    }
+    return Promise.reject(Object.assign(new Error('OFFLINE_NO_NETWORK'), { code: 'OFFLINE_NO_NETWORK' }))
+  }
   return config
 })
 

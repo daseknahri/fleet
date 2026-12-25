@@ -11,8 +11,8 @@ routes.route(routeNames.signup).post(rateLimiter, userController.signup)
 // adminSignup route is replaced by src/setup/setup.ts and src/setup/reset.ts
 // routes.route(routeNames.adminSignup).post(userController.adminSignup)
 routes.route(routeNames.create).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageClients, { allowPlatformAdminAll: true }), userController.create)
-routes.route(routeNames.checkToken).get(userController.checkToken)
-routes.route(routeNames.deleteTokens).delete(userController.deleteTokens)
+routes.route(routeNames.checkToken).get(rateLimiter, userController.checkToken)
+routes.route(routeNames.deleteTokens).delete(rateLimiter, userController.deleteTokens)
 routes.route(routeNames.resend).post(rateLimiter, userController.resend)
 // R13-SEC-10 — activate joins the auth bucket like resend/signin:
 // consistency, not a guessing risk (tokens are ~126-bit), but an
@@ -24,9 +24,9 @@ routes.route(routeNames.signout).post(userController.signout)
 routes.route(routeNames.getPushToken).get(authJwt.verifyToken, userController.getPushToken)
 routes.route(routeNames.createPushToken).post(authJwt.verifyToken, userController.createPushToken)
 routes.route(routeNames.deletePushToken).post(authJwt.verifyToken, userController.deletePushToken)
-routes.route(routeNames.validateEmail).post(userController.validateEmail)
+routes.route(routeNames.validateEmail).post(rateLimiter, userController.validateEmail)
 routes.route(routeNames.validateAccessToken).post(authJwt.verifyToken, userController.validateAccessToken)
-routes.route(routeNames.confirmEmail).get(userController.confirmEmail)
+routes.route(routeNames.confirmEmail).get(rateLimiter, userController.confirmEmail)
 routes.route(routeNames.resendLink).post(authJwt.verifyToken, rateLimiter, userController.resendLink)
 routes.route(routeNames.update).post(authJwt.verifyToken, userController.update)
 routes.route(routeNames.updateEmailNotifications).post(authJwt.verifyToken, userController.updateEmailNotifications)
@@ -74,6 +74,6 @@ routes.route(routeNames.getClientBalance).get(authJwt.verifyToken, userControlle
 routes.route(routeNames.createLicense).post([licenseRateLimiter, multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], userController.createLicense)
 routes.route(routeNames.updateLicense).post([authJwt.verifyToken, multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } }).single('file')], userController.updateLicense)
 routes.route(routeNames.deleteLicense).post(authJwt.verifyToken, userController.deleteLicense)
-routes.route(routeNames.deleteTempLicense).post(userController.deleteTempLicense)
+routes.route(routeNames.deleteTempLicense).post(licenseRateLimiter, userController.deleteTempLicense)
 
 export default routes
