@@ -284,11 +284,18 @@ export const issue = async (req: Request, res: Response) => {
     // Tax: explicit override preserved; a snapshotted rate recomputes
     // on the new subtotal; VAT-off stays 0 (HT/TTC ruling untouched).
     if (!invoice.sourceQuote && invoiceBooking) {
-      const approved = await ContractCharge.find({
+      const approvedAll = await ContractCharge.find({
         booking: invoice.booking,
         status: bookcarsTypes.ApprovalDecision.Approved,
-        currency: invoice.currency,
-      }).select('_id type reason amount').lean()
+      }).select('_id type reason amount currency').lean()
+      // Autopilot 2026-12-25: approved charges in another currency were
+      // silently dropped from the issued invoice. Refuse plainly so the
+      // operator settles/converts them first; paper must equal screen.
+      if (approvedAll.some((c) => (c.currency || invoice.currency).toUpperCase() !== invoice.currency.toUpperCase())) {
+        res.status(409).send('INVOICE_CHARGE_CURRENCY: Approved charges exist in another currency and cannot be silently left off this invoice. Settle or convert them first.')
+        return
+      }
+      const approved = approvedAll
       const truth = buildInvoiceLines({
         rentalTotal: Number(invoiceBooking.financialSnapshot?.rentalTotal || invoiceBooking.price || 0),
         approvedCharges: approved.map((c) => ({ id: c._id.toString(), type: c.type, reason: c.reason, amount: c.amount })),

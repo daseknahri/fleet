@@ -1482,7 +1482,7 @@ const Dashboard = () => {
                   queue — staff must confirm every website reservation,
                   paid or not; it must not depend on memory. */}
               {bookingsBlock.status === 'ready' && awaitingConfirmation(bookingsBlock.data).length > 0 && (
-                <Button variant="contained" color="warning" onClick={() => navigate(`/update-booking?b=${awaitingConfirmation(bookingsBlock.data)[0]._id}`)}>{`${strings.AWAITING_CONFIRMATION}: ${awaitingConfirmation(bookingsBlock.data).length}`}</Button>
+                <Button variant="contained" color="warning" onClick={() => navigate(`/update-booking?b=${awaitingConfirmation(bookingsBlock.data)[0]._id}`)}>{`${strings.AWAITING_CONFIRMATION}: ${awaitingConfirmation(bookingsBlock.data).length}${bookingsBlock.partial ? '+' : ''}`}</Button>
               )}
               {(queue.status === 'loading' || (queue.whatsapp ?? 0) > 0) && (
                 <Button className={queue.whatsapp ? undefined : 'agency-dashboard__queue-zero'} variant={queue.whatsapp ? 'contained' : 'outlined'} color={queue.whatsapp ? 'warning' : 'inherit'} onClick={() => navigate('/whatsapp-payments')}>{`${strings.PENDING_WHATSAPP}: ${queue.status === 'loading' ? '…' : queue.whatsapp ?? '—'}`}</Button>

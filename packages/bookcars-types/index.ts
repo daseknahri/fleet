@@ -719,6 +719,8 @@ export interface AgencyReturnSettings {
   collectionFee?: number
   /** R10-C14 — no-show fee: an optional LOWER cap on the deposit top-up toward the first day (ruling 21 Dec 2026: total kept never exceeds the first day; unset = top-up only). */
   noShowFeeAmount?: number
+  /** Turnaround buffer minutes between return and next pickup, same car (24 Dec 2026). Absent = no buffer (legacy back-to-back); recommended 60. */
+  turnaroundMinutes?: number
   /** Inspection proof mode default for this agency's contracts (23 Dec 2026). */
   inspectionProofMode?: InspectionProofMode
   /** Required when inspectionProofMode is `none`. */
@@ -740,6 +742,7 @@ export interface UpdateAgencyReturnSettingsPayload {
   deliveryFee?: number | null
   collectionFee?: number | null
   noShowFeeAmount?: number | null
+  turnaroundMinutes?: number | null
   inspectionProofMode?: InspectionProofMode | null
   inspectionProofNoneReason?: string | null
 }

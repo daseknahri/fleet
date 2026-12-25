@@ -22,7 +22,7 @@ interface Props {
  * This form edits only the per-agency AgencyReturnSettings document.
  */
 const ReturnSettingsForm = ({ supplierId }: Props) => {
-  const [form, setForm] = useState({ includedKmPerDay: '', extraKmPrice: '', fuelPricePerLitre: '', washFee: '', defaultDeposit: '', lateFeePerHour: '', lateFeePerDay: '', oneWayFee: '', deliveryFee: '', collectionFee: '', noShowFeeAmount: '' })
+  const [form, setForm] = useState({ includedKmPerDay: '', extraKmPrice: '', fuelPricePerLitre: '', washFee: '', defaultDeposit: '', lateFeePerHour: '', lateFeePerDay: '', oneWayFee: '', deliveryFee: '', collectionFee: '', noShowFeeAmount: '', turnaroundMinutes: '' })
   const [busy, setBusy] = useState(false)
   // Inspection proof mode agency default (23 Dec 2026); '' = legacy
   // default (photo required, video optional).
@@ -46,6 +46,7 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
             deliveryFee: settings.deliveryFee?.toString() || '',
             collectionFee: settings.collectionFee?.toString() || '',
             noShowFeeAmount: settings.noShowFeeAmount?.toString() || '',
+            turnaroundMinutes: settings.turnaroundMinutes?.toString() || '',
           })
           setProofMode(settings.inspectionProofMode || '')
           setProofNoneReason(settings.inspectionProofNoneReason || '')
@@ -75,6 +76,7 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
         deliveryFee: num(form.deliveryFee),
         collectionFee: num(form.collectionFee),
         noShowFeeAmount: num(form.noShowFeeAmount),
+        turnaroundMinutes: num(form.turnaroundMinutes),
         inspectionProofMode: (proofMode || null) as bookcarsTypes.InspectionProofMode | null,
         inspectionProofNoneReason: proofMode === bookcarsTypes.InspectionProofMode.None ? proofNoneReason.trim() : null,
       }
@@ -116,6 +118,7 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
         {field(deliveryStrings.DEFAULT_DELIVERY_FEE, 'deliveryFee')}
         {field(deliveryStrings.DEFAULT_COLLECTION_FEE, 'collectionFee')}
         {field(strings.NO_SHOW_FEE_AMOUNT, 'noShowFeeAmount')}
+        {field(strings.TURNAROUND_MINUTES, 'turnaroundMinutes')}
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 12 }}>
         <FormControl size="small" sx={{ minWidth: 280 }}>
@@ -144,7 +147,7 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
         )}
       </div>
       <Button sx={{ mt: 1 }} variant="contained" size="small" disabled={busy} onClick={save}>{commonStrings.SAVE}</Button>
-      {form.includedKmPerDay === '' && form.extraKmPrice === '' && form.fuelPricePerLitre === '' && form.washFee === '' && form.defaultDeposit === '' && form.lateFeePerHour === '' && form.lateFeePerDay === '' && form.oneWayFee === '' && form.deliveryFee === '' && form.collectionFee === '' && form.noShowFeeAmount === '' && (
+      {form.includedKmPerDay === '' && form.extraKmPrice === '' && form.fuelPricePerLitre === '' && form.washFee === '' && form.defaultDeposit === '' && form.lateFeePerHour === '' && form.lateFeePerDay === '' && form.oneWayFee === '' && form.deliveryFee === '' && form.collectionFee === '' && form.noShowFeeAmount === '' && form.turnaroundMinutes === '' && (
         <Typography variant="body2" sx={{ mt: 1 }}>{strings.RETURN_RATES_NOT_SET}</Typography>
       )}
     </Paper>

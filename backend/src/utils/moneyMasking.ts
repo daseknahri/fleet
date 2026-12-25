@@ -34,6 +34,23 @@ export const maskMoneyForRole = <T extends Record<string, unknown>>(row: T, role
     }
     copy.financialSnapshot = snap
   }
+  // Autopilot 2026-12-25: nested money survived the first mask
+  // (deposit settlement, overpaid disposition, breakdown carry,
+  // insurance franchise, delivery/collection fees, list read-models).
+  for (const nest of ['depositSettlement', 'overpaidDisposition', 'breakdown', 'insurance', 'delivery', 'returnCollection']) {
+    const value = copy[nest]
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const inner = { ...(value as Record<string, unknown>) }
+      for (const field of ['keptAmount', 'returnedAmount', 'heldAmount', 'amount', 'carryOverDeposit',
+        'carryOverRentCredit', 'franchiseAmount', 'franchiseReducedAmount', 'franchiseBuybackDailyRate', 'fee']) {
+        delete inner[field]
+      }
+      copy[nest] = inner
+    }
+  }
+  for (const field of ['depositPaid', 'rentOutstanding', 'depositDue', 'originalPrice']) {
+    if (field in copy) delete copy[field]
+  }
   copy.moneyMasked = true
   return copy as T
 }

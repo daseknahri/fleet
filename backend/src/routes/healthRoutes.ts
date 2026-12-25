@@ -117,7 +117,8 @@ routes.get('/health', async (_req, res) => {
     backup: (() => {
       const raw = (process.env.BC_BACKUP_LAST_AT || '').trim()
       const at = raw ? new Date(raw) : null
-      if (!at || Number.isNaN(at.getTime())) return { lastAt: null, ageHours: null, state: 'unknown' }
+      // A future stamp is a broken clock/job, never a fresh backup.
+      if (!at || Number.isNaN(at.getTime()) || at.getTime() > Date.now() + 3600000) return { lastAt: null, ageHours: null, state: 'unknown' }
       const ageHours = Math.round(((Date.now() - at.getTime()) / 3600000) * 10) / 10
       return { lastAt: at.toISOString(), ageHours, state: ageHours <= 36 ? 'ok' : 'stale' }
     })(),

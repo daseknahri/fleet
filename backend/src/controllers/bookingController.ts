@@ -477,7 +477,7 @@ export const create = async (req: Request, res: Response) => {
     const discountDayStart = new Date(); discountDayStart.setUTCHours(0, 0, 0, 0)
     const priorDiscountsToday = discountAmount > 0
       ? await Booking.aggregate([
-        { $match: { supplier: new mongoose.Types.ObjectId(supplierId), createdAt: { $gte: discountDayStart }, deletedAt: null } },
+        { $match: { supplier: new mongoose.Types.ObjectId(supplierId), createdAt: { $gte: discountDayStart }, deletedAt: null, status: { $nin: [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void] } } },
         { $project: { discount: { $max: [0, { $subtract: [{ $ifNull: ['$originalPrice', '$price'] }, '$price'] }] } } },
         { $group: { _id: null, total: { $sum: '$discount' } } },
       ]).then((rows) => Number(rows[0]?.total || 0)).catch(() => 0)
@@ -5451,6 +5451,13 @@ export const getBookings = async (req: Request, res: Response) => {
       }
     }
 
+    // Autopilot 2026-12-25: Mechanic masking covered the detail read
+    // only; the list carried price/depositPaid/rentOutstanding.
+    if (req.agency?.role === bookcarsTypes.AgencyRole.Mechanic) {
+      data[0].resultData = bookings.map((booking) => maskMoneyForRole(
+        booking as unknown as Record<string, unknown>, bookcarsTypes.AgencyRole.Mechanic,
+      ))
+    }
     res.json(data)
   } catch (err) {
     logger.error(`[booking.getBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
@@ -8907,21 +8914,32 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
         const carry = Math.min(heldDeposit, replacementDeposit)
         const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
         if (carry > 0) {
-          await postRentalPayment({
-            bookingId: booking._id, supplierId: booking.supplier, date: new Date(), amount: carry, currency,
-            method: bookcarsTypes.RentalPaymentMethod.Other, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
-            direction: bookcarsTypes.RentalPaymentDirection.Debit,
-            idempotencyKey: `breakdown-carry-out-${booking._id.toString()}-${replacement._id.toString()}`,
-            actorId: scope.sessionUser._id, note: 'Breakdown: deposit carried to replacement contract (no cash movement)',
-          })
-          await postRentalPayment({
-            bookingId: replacement._id, supplierId: booking.supplier, date: new Date(), amount: carry, currency,
-            method: bookcarsTypes.RentalPaymentMethod.Other, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
-            direction: bookcarsTypes.RentalPaymentDirection.Credit,
-            idempotencyKey: `breakdown-carry-in-${booking._id.toString()}-${replacement._id.toString()}`,
-            actorId: scope.sessionUser._id, note: 'Breakdown: deposit carried from original contract (no second deposit)',
-          })
-          replacement.depositMethod = booking.depositMethod
+          // Autopilot 2026-12-25: the two legs are idempotency-keyed, so
+          // one retry of the pair is safe and closes the partial-carry
+          // window (debit posted, credit failed) in most transient cases.
+          const postCarryPair = async () => {
+            await postRentalPayment({
+              bookingId: booking._id, supplierId: booking.supplier, date: new Date(), amount: carry, currency,
+              method: bookcarsTypes.RentalPaymentMethod.Other, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+              direction: bookcarsTypes.RentalPaymentDirection.Debit,
+              idempotencyKey: `breakdown-carry-out-${booking._id.toString()}-${replacement._id.toString()}`,
+              actorId: scope.sessionUser._id, note: 'Breakdown: deposit carried to replacement contract (no cash movement)',
+            })
+            await postRentalPayment({
+              bookingId: replacement._id, supplierId: booking.supplier, date: new Date(), amount: carry, currency,
+              method: bookcarsTypes.RentalPaymentMethod.Other, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+              direction: bookcarsTypes.RentalPaymentDirection.Credit,
+              idempotencyKey: `breakdown-carry-in-${booking._id.toString()}-${replacement._id.toString()}`,
+              actorId: scope.sessionUser._id, note: 'Breakdown: deposit carried from original contract (no second deposit)',
+            })
+          }
+          try { await postCarryPair() } catch { await postCarryPair() }
+          // Stamp the method only when the carry covers the whole
+          // replacement deposit; a partial carry still owes a shortfall
+          // whose method is not known yet.
+          if (carry >= replacementDeposit) {
+            replacement.depositMethod = booking.depositMethod
+          }
         }
         const paidRent = Math.max(0, signed(bookcarsTypes.RentalPaymentPurpose.Rent))
         const rentalTotal = Number(booking.financialSnapshot?.rentalTotal || booking.price || 0)
@@ -8952,8 +8970,16 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
       } catch (carryErr) {
         // Carry failure must not strand the client: replacement stands,
         // held money stays on the original, error is loud in logs and
-        // the settle flow remains available.
+        // the settle flow remains available. Autopilot 2026-12-25: also
+        // flag it on both contracts so the operator sees it on screen,
+        // not only in server logs.
         logger.error('[booking.breakdownBooking] deposit carry-over failed', carryErr)
+        try {
+          booking.breakdown = { ...booking.breakdown, carryError: true, settlementStatus: 'held' }
+          replacement.breakdown = { ...replacement.breakdown, carryError: true, settlementStatus: 'held' }
+          await booking.save()
+          await replacement.save()
+        } catch { /* flagging is best-effort; logs already carry it */ }
       }
     }
     res.json({ booking, replacement: replacement || null })

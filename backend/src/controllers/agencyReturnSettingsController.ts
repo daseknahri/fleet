@@ -60,7 +60,7 @@ export const updateAgencyReturnSettings = async (req: Request, res: Response) =>
         continue
       }
       const num = typeof value === 'number' ? value : Number.NaN
-      if (!Number.isFinite(num) || num < 0 || (field !== 'includedKmPerDay' && exceedsMoneyCeiling(num))) {
+      if (!Number.isFinite(num) || num < 0 || (field === 'turnaroundMinutes' && (num > 1440 || !Number.isInteger(num))) || (field !== 'includedKmPerDay' && field !== 'turnaroundMinutes' && exceedsMoneyCeiling(num))) {
         res.status(400).send(`Invalid ${field}`)
         return
       }

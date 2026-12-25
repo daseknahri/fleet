@@ -55,6 +55,7 @@ import NoMatch from './NoMatch'
 import Error from './Error'
 import CarList from '@/components/CarList'
 import ContractOperations from '@/components/ContractOperations'
+import ClientCreditPanel from '@/components/ClientCreditPanel'
 import BookingSituationActions from '@/components/BookingSituationActions'
 import CompactSection from '@/components/CompactSection'
 import { strings as deliveryStrings } from '@/lang/delivery'
@@ -1837,6 +1838,14 @@ const UpdateBooking = () => {
               agencyName: typeof booking.supplier !== 'string' ? booking.supplier?.fullName || '' : '',
             }} onCompleted={() => setBooking({ ...booking, lifecycle: bookcarsTypes.ContractLifecycle.Completed })}
             onLifecycleChange={(l) => setBooking((b) => (b ? { ...b, lifecycle: l } : b))} />
+            {agencyPermissions?.can(AgencyPermission.RecordPayments) && (
+              <ClientCreditPanel
+                bookingId={booking._id!}
+                clientId={typeof booking.driver === 'string' ? booking.driver : booking.driver?._id}
+                supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id}
+                onApplied={() => onLoad(user)}
+              />
+            )}
           </div>
           )}
           <BookingSituationActions

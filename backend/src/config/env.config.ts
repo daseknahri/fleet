@@ -1366,6 +1366,7 @@ export interface Booking extends Document {
     carryOverDeposit?: number
     carryOverRentCredit?: number
     carryOverMethod?: string
+    carryError?: boolean
   }
   insurance?: bookcarsTypes.BookingInsurance
   ownerControlAudit?: bookcarsTypes.OwnerControlAuditEntry[]

@@ -81,6 +81,7 @@ const bookingSchema = new Schema<env.Booking>(
       carryOverDeposit: { type: Number, min: 0 },
       carryOverRentCredit: { type: Number, min: 0 },
       carryOverMethod: { type: String, maxlength: 32 },
+      carryError: { type: Boolean },
     },
     insurance: {
       type: { type: String, enum: Object.values(bookcarsTypes.CarInsuranceType) },
