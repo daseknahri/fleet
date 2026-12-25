@@ -4616,6 +4616,8 @@ export const getUserTrashWarning = async (req: Request, res: Response) => {
       bookingsCount: bookings.length,
       paymentsCount: payments.length,
       paymentsCollected: Number(collected.toFixed(2)),
+      // Trash 409 fix: any booking blocks client purge.
+      purgeBlockers: bookings.length > 0 ? ['BOOKING'] : [],
     }
     res.json(warning)
   } catch (err) {

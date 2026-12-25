@@ -75,7 +75,7 @@ describe('final verify (23 Dec 2026)', () => {
     const ui = read('admin/src/pages/Trash.tsx')
     expect(ui).toContain('const busyRef = useRef(false)')
     expect(ui.match(/if \(busyRef\.current\) return/g)).toHaveLength(2)
-    expect(ui).toContain('disabled={busy || !reasonValid}')
+    expect(ui).toContain('disabled={busy || !reasonValid || purgeBlocked}')
   })
 
   test('update-booking delete on a live booking explains the trash-first guard', () => {

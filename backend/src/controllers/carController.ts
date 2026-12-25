@@ -1837,7 +1837,7 @@ export const deleteCar = async (req: Request, res: Response) => {
       // Preserve contract and payment history. Vehicles with booking history are retired, not deleted.
       const bookingCount = await Booking.countDocuments({ car: car._id })
       if (bookingCount > 0) {
-        res.status(409).send('Conflict: This car has booking history and cannot be deleted. Mark it unavailable instead.')
+        res.status(409).send('PURGE_BLOCKED_CAR_HISTORY: This car has booking history and cannot be deleted. Mark it unavailable instead.')
         return
       }
       // Wave D (auth P3-7) — maintenance/reminder/rating/quote rows
@@ -3867,7 +3867,7 @@ export const getCarTrashWarning = async (req: Request, res: Response) => {
       await logAdminResourceAccess(req, targetCar?.supplier?.toString(), 'car:get-trash-warning')
     }
 
-    const car = await Car.findById(id).select('_id supplier deletedAt').lean()
+    const car = await Car.findById(id).select('_id supplier deletedAt name').lean()
     if (!car) {
       res.sendStatus(204)
       return
@@ -3883,14 +3883,25 @@ export const getCarTrashWarning = async (req: Request, res: Response) => {
     }
 
 
-    const [liveBookingsCount, trashedBookingsCount] = await Promise.all([
+    const [liveBookingsCount, trashedBookingsCount, maintExpense, maintSchedule, maintWorkOrder, reminder, rating, quote] = await Promise.all([
       Booking.countDocuments({ car: car._id, deletedAt: null }),
       Booking.countDocuments({ car: car._id, deletedAt: { $ne: null } }),
+      // Trash 409 fix: same any-history guards deleteCar enforces.
+      MaintenanceExpense.findOne({ car: car._id }).select('_id').lean(),
+      MaintenanceSchedule.findOne({ car: car._id }).select('_id').lean(),
+      MaintenanceWorkOrder.findOne({ car: car._id }).select('_id').lean(),
+      Reminder.findOne({ car: car._id }).select('_id').lean(),
+      Rating.findOne({ car: car._id }).select('_id').lean(),
+      Quote.findOne({ car: car._id }).select('_id').lean(),
     ])
     const warning: bookcarsTypes.TrashWarning = {
       liveBookingsCount,
       trashedBookingsCount,
       bookingsCount: liveBookingsCount + trashedBookingsCount,
+      purgeBlockers: [
+        ...(isTestName(car.name) ? ['SEED_PROTECTED'] : []),
+        ...((liveBookingsCount + trashedBookingsCount > 0 || maintExpense || maintSchedule || maintWorkOrder || reminder || rating || quote) ? ['CAR_HISTORY'] : []),
+      ],
     }
     res.json(warning)
   } catch (err) {

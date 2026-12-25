@@ -823,6 +823,17 @@ export interface TrashWarning {
   /** Cars: bookings referencing the car (live / trashed split). */
   liveBookingsCount?: number
   trashedBookingsCount?: number
+  /**
+   * Trash 409 fix (24 Dec 2026): exact purge blockers, same guards
+   * the purge routes enforce (any linked record, not only the
+   * posted/non-void/pending figures above). Non-empty = purge will
+   * refuse 409, so the dialog disables it and explains instead of
+   * letting the operator confirm into a console error. Codes:
+   * RENTAL_PAYMENT, INVOICE, CONTRACT_CHARGE, QUOTE,
+   * CONTRACT_SNAPSHOT, CONTRACT_INSPECTION, AGENT_SETTLEMENT
+   * (booking); BOOKING (client); CAR_HISTORY, SEED_PROTECTED (car).
+   */
+  purgeBlockers?: string[]
 }
 
 export interface Booking {

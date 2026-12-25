@@ -8358,9 +8358,18 @@ export const restoreBookings = async (req: Request, res: Response) => {
         res.status(409).send(`NOT_TRASHED: Booking ${booking._id.toString()} is not trashed.`)
         return
       }
-      // R6-20 — a trashed booking whose pickup date has passed cannot
-      // be restored to its pre-trash (live) state: the rental has
-      // already started. Refused unconditionally, before any mutation.
+      // Trash 409 fix (24 Dec 2026): a cancelled/completed booking
+      // reserves nothing, so restore is an exact reversal - past
+      // pickup / car / client / overlap legs below only guard
+      // bookings that would go live holding the car. (R6-20 still
+      // blocks past-pickup Pending/Void/reserving restores.)
+      if (booking.status === bookcarsTypes.BookingStatus.Cancelled
+        || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+        || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled) {
+        continue
+      }
+      // R6-20 - a reserving trashed booking whose pickup date has
+      // passed cannot be restored live: the rental already started.
       if (hasPastPickup(booking.from)) {
         res.status(409).send(`RESTORE_PAST_PICKUP: Booking ${booking._id.toString()} cannot be restored: its pickup date is in the past. Create a new booking instead.`)
         return
@@ -8615,10 +8624,21 @@ export const getBookingTrashWarning = async (req: Request, res: Response) => {
       return
     }
 
-    const [payments, invoices, charges] = await Promise.all([
+    const [payments, invoices, charges, anyPayment, anyInvoice, anyCharge, quote, snapshot, inspection, settlement] = await Promise.all([
       RentalPayment.find({ booking: booking._id, status: bookcarsTypes.RentalPaymentStatus.Posted }).select('amount direction').lean(),
       Invoice.find({ booking: booking._id, status: { $ne: bookcarsTypes.InvoiceStatus.Voided } }).select('status').lean(),
       ContractCharge.find({ booking: booking._id, status: bookcarsTypes.ApprovalDecision.Pending }).select('_id').lean(),
+      // Trash 409 fix: purge blocks on ANY linked record (incl.
+      // reversed payments, void invoices, decided charges, quotes,
+      // snapshots, inspections, settlements) - surface exactly
+      // those blockers so the dialog never confirms into a 409.
+      RentalPayment.findOne({ booking: booking._id }).select('_id').lean(),
+      Invoice.findOne({ booking: booking._id }).select('_id').lean(),
+      ContractCharge.findOne({ booking: booking._id }).select('_id').lean(),
+      Quote.findOne({ booking: booking._id }).select('_id').lean(),
+      ContractSnapshot.findOne({ booking: booking._id }).select('_id').lean(),
+      ContractInspection.findOne({ booking: booking._id }).select('_id').lean(),
+      AgentSettlement.findOne({ bookingRefs: booking._id }).select('_id').lean(),
     ])
     const collected = payments.reduce((sum, p) => sum + (p.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -Number(p.amount || 0) : Number(p.amount || 0)), 0)
     const warning: bookcarsTypes.TrashWarning = {
@@ -8627,6 +8647,15 @@ export const getBookingTrashWarning = async (req: Request, res: Response) => {
       invoicesCount: invoices.length,
       invoicesIssuedCount: invoices.filter((i) => i.status === bookcarsTypes.InvoiceStatus.Issued).length,
       pendingChargesCount: charges.length,
+      purgeBlockers: [
+        ...(anyPayment ? ['RENTAL_PAYMENT'] : []),
+        ...(anyInvoice ? ['INVOICE'] : []),
+        ...(anyCharge ? ['CONTRACT_CHARGE'] : []),
+        ...(quote ? ['QUOTE'] : []),
+        ...(snapshot ? ['CONTRACT_SNAPSHOT'] : []),
+        ...(inspection ? ['CONTRACT_INSPECTION'] : []),
+        ...(settlement ? ['AGENT_SETTLEMENT'] : []),
+      ],
     }
     res.json(warning)
   } catch (err) {

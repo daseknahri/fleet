@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
+  Alert,
   Button,
   Dialog,
   useMediaQuery,
@@ -96,6 +97,10 @@ const Trash = () => {
   const [reason, setReason] = useState('')
   const [reasonTouched, setReasonTouched] = useState(false)
   const [warning, setWarning] = useState<bookcarsTypes.TrashWarning | null>(null)
+  const [warningUnavailable, setWarningUnavailable] = useState(false)
+  // Trash 409 fix (24 Dec 2026): refusal shown inline in the dialog
+  // (localized, plain), never only a toast + console AxiosError.
+  const [dialogError, setDialogError] = useState('')
   // Final-verify 23 Dec: synchronous restore/purge lock (double tap
   // fired the purge twice; the dialog only closes on success).
   const busyRef = useRef(false)
@@ -108,6 +113,57 @@ const Trash = () => {
     ...(canManageFleet ? ['cars' as TrashTab] : []),
   ]
   const reasonValid = reason.trim().length >= 3 && reason.trim().length <= 1000
+  // Exact purge blockers from the warning endpoint (same guards as
+  // the purge routes). Non-empty = confirm would 409, so disable it.
+  const purgeBlocked = pendingIds.length === 1 && !!warning?.purgeBlockers?.length
+  // Restore of a past-pickup booking always 409s
+  // (RESTORE_PAST_PICKUP) - knowable from the row, disable upfront.
+  const restorePastPickup = tab === 'bookings' && rows.some((row) => {
+    if (!pendingIds.includes(row._id as string)) return false
+    const booking = row as bookcarsTypes.Booking
+    if (!booking.from) return false
+    // Mirror backend: cancelled/completed restores as exact
+    // reversal; every other past-pickup restore 409s (R6-20,
+    // Casablanca day boundary).
+    if (booking.status === bookcarsTypes.BookingStatus.Cancelled
+      || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+      || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled) return false
+    const day = (value: Date | string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Casablanca' }).format(new Date(value))
+    return day(booking.from) < day(new Date())
+  })
+
+  const trashErrorMessage = (err: unknown): string => {
+    const code = helper.getErrorCode(err)
+    if (code === 'NOT_TRASHED' || code === 'TRASHED') return strings.ERR_NOT_TRASHED
+    if (code.endsWith('_NOT_FOUND')) return strings.ERR_NOT_FOUND
+    if (code === 'SEED_PROTECTED') return strings.ERR_SEED_PROTECTED
+    if (code.startsWith('PURGE_BLOCKED')) {
+      return tab === 'clients' ? strings.ERR_PURGE_BLOCKED_CLIENT : tab === 'cars' ? strings.ERR_PURGE_BLOCKED_CAR : strings.ERR_PURGE_BLOCKED_BOOKING
+    }
+    const byCode: Record<string, string> = {
+      RESTORE_PAST_PICKUP: strings.ERR_RESTORE_PAST_PICKUP,
+      CAR_TRASHED: strings.ERR_CAR_TRASHED,
+      CLIENT_TRASHED: strings.ERR_CLIENT_TRASHED,
+      CLIENT_BLOCKED: strings.ERR_CLIENT_BLOCKED,
+      CAR_NOT_BOOKABLE: strings.ERR_CAR_NOT_BOOKABLE,
+      EXPIRED_DOCUMENT_BLOCKS_RESTORE: strings.ERR_EXPIRED_DOCUMENT,
+      OVERLAP: strings.ERR_OVERLAP,
+      OVERDUE_MAINTENANCE: strings.ERR_OVERDUE_MAINTENANCE,
+      RESTORE_EMAIL_CONFLICT: strings.ERR_RESTORE_EMAIL_CONFLICT,
+      PLATE_IN_USE: strings.ERR_PLATE_IN_USE,
+      LOCATION_MISSING: strings.ERR_LOCATION_MISSING,
+      SUPPLIER_MISSING: strings.ERR_SUPPLIER_MISSING,
+    }
+    if (byCode[code]) return byCode[code]
+    return helper.getErrorMessage(err, strings.ERR_GENERIC)
+  }
+
+  const handleDialogError = (err: unknown) => {
+    const code = helper.getErrorCode(err)
+    setDialogError(trashErrorMessage(err))
+    // Stale row: refresh behind the open dialog so it disappears.
+    if (code === 'NOT_TRASHED' || code.endsWith('_NOT_FOUND')) reload()
+  }
 
   useEffect(() => {
     // Keep the active tab on a visible one once permissions resolve.
@@ -178,6 +234,8 @@ const Trash = () => {
     setReason('')
     setReasonTouched(false)
     setWarning(null)
+    setWarningUnavailable(false)
+    setDialogError('')
     setOpenRestoreDialog(true)
   }
 
@@ -186,6 +244,8 @@ const Trash = () => {
     setReason('')
     setReasonTouched(false)
     setWarning(null)
+    setWarningUnavailable(false)
+    setDialogError('')
     setOpenPurgeDialog(true)
     // Single-row purge shows the live §5.7 figures behind the warning.
     if (ids.length === 1) {
@@ -197,8 +257,8 @@ const Trash = () => {
         } else {
           setWarning(await CarService.getCarTrashWarning(ids[0]))
         }
-      } catch (err) {
-        helper.error(err)
+      } catch {
+        setWarningUnavailable(true)
       }
     }
   }
@@ -221,10 +281,10 @@ const Trash = () => {
         setOpenRestoreDialog(false)
         reload()
       } else {
-        helper.error()
+        setDialogError(strings.ERR_GENERIC)
       }
     } catch (err) {
-      helper.error(err)
+      handleDialogError(err)
     } finally {
       busyRef.current = false
       setBusy(false)
@@ -252,10 +312,10 @@ const Trash = () => {
         setOpenPurgeDialog(false)
         reload()
       } else {
-        helper.error()
+        setDialogError(strings.ERR_GENERIC)
       }
     } catch (err) {
-      helper.error(err)
+      handleDialogError(err)
     } finally {
       busyRef.current = false
       setBusy(false)
@@ -419,21 +479,24 @@ const Trash = () => {
         <DialogTitle className="dialog-header">{commonStrings.CONFIRM_TITLE}</DialogTitle>
         <DialogContent className="dialog-content">
           {confirmText('restore')}
+          {restorePastPickup && <Alert severity="warning">{strings.ERR_RESTORE_PAST_PICKUP}</Alert>}
+          {dialogError && <Alert severity="error">{dialogError}</Alert>}
           <TextField
             label={strings.REASON}
             fullWidth
             multiline
             rows={2}
             value={reason}
-            onChange={(e) => setReason(e.target.value)}
+            onChange={(e) => { setReason(e.target.value); setDialogError('') }}
             margin="normal"
+            inputProps={{ maxLength: 1000 }}
           />
         </DialogContent>
         <DialogActions className="dialog-actions">
           <Button onClick={() => setOpenRestoreDialog(false)} variant="contained" className="btn-secondary" disabled={busy}>
             {commonStrings.CANCEL}
           </Button>
-          <Button onClick={handleConfirmRestore} variant="contained" className="btn-primary" disabled={busy}>
+          <Button onClick={handleConfirmRestore} variant="contained" className="btn-primary" disabled={busy || restorePastPickup}>
             {strings.RESTORE}
           </Button>
         </DialogActions>
@@ -446,14 +509,17 @@ const Trash = () => {
           {warningLines()?.map((line) => (
             <Typography key={line}>{line}</Typography>
           ))}
-          <Typography>{strings.PURGE_WARNING}</Typography>
+          {purgeBlocked && <Alert severity="warning">{strings.PURGE_BLOCKED_NOTE}</Alert>}
+          {warningUnavailable && <Alert severity="warning">{strings.WARNING_UNAVAILABLE}</Alert>}
+          {dialogError && <Alert severity="error">{dialogError}</Alert>}
+          {!purgeBlocked && <Typography>{strings.PURGE_WARNING}</Typography>}
           <TextField
             label={strings.REASON_LABEL}
             fullWidth
             multiline
             rows={2}
             value={reason}
-            onChange={(e) => { setReason(e.target.value); setReasonTouched(true) }}
+            onChange={(e) => { setReason(e.target.value); setReasonTouched(true); setDialogError('') }}
             error={reasonTouched && !reasonValid}
             helperText={reasonTouched && !reasonValid ? strings.REASON_REQUIRED : ''}
             margin="normal"
@@ -463,7 +529,7 @@ const Trash = () => {
           <Button onClick={() => setOpenPurgeDialog(false)} variant="contained" className="btn-secondary" disabled={busy}>
             {commonStrings.CANCEL}
           </Button>
-          <Button onClick={handleConfirmPurge} variant="contained" color="error" disabled={busy || !reasonValid}>
+          <Button onClick={handleConfirmPurge} variant="contained" color="error" disabled={busy || !reasonValid || purgeBlocked}>
             {strings.PURGE}
           </Button>
         </DialogActions>
