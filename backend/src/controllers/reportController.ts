@@ -21,6 +21,7 @@ import { parseDateRange } from '../utils/casablancaDate'
 import { renderCarPdf } from '../utils/carPdf'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { computeFleetAnalytics, deltaPct, FleetCarInput } from '../utils/fleetAnalytics'
+import { cappedRentedCarDays, reportCarLabel } from '../utils/moneyTruth'
 import * as logger from '../utils/logger'
 
 /*
@@ -125,10 +126,11 @@ import * as logger from '../utils/logger'
  *   per-booking remaining (each clamped at 0 per booking, as above) —
  *   it can therefore differ from contractAmount − collected when a
  *   booking is overpaid.
- *   (R8-24: the rate's numerator is the LIVE universe only — a
- *   trashed booking's posted rent stays in `collected` (§2.5) but
- *   never in the rate, so trashing a fully-paid booking cannot push
- *   the rate above 100%.)
+ *   (R8-24, superseded OpFix25 A 25 Dec 2026: a trashed booking's
+ *   posted rent no longer stays in headline `collected` at all — it
+ *   is carried separately as `trashedCollected` for reconciliation,
+ *   so collected, contractAmount and the rate share ONE live
+ *   universe and the rate is never silently capped.)
  *   (R7-08: the collections figures carry the supplier's VAT on the
  *   rent leg — contractAmount = rentalTotal + APPROVED charges + VAT,
  *   remaining = the same minus posted rent and charge credits, exactly
@@ -239,7 +241,12 @@ import * as logger from '../utils/logger'
 
 // R18 (2026-12-13.1): postedNetTotal = net posted rent only, base
 // currency, non-Void/non-Cancelled bookings; deposits held separate.
-export const METRIC_DICTIONARY_VERSION = '2026-12-13.1'
+// OpFix25 A (2026-12-25.1): trashed bookings/cars leave every
+// headline money total and fleet denominator; trashed rent is the
+// separate trashedCollected reconciliation figure, the collection
+// rate is never capped, and utilization uses the fleet-occupancy
+// definition (capped rented car-days / live-fleet car-days).
+export const METRIC_DICTIONARY_VERSION = '2026-12-25.1'
 
 const round = (n: number) => Number(n.toFixed(2))
 const date = (value: unknown, fallback: Date) => {
@@ -307,19 +314,24 @@ const build = async (req: Request) => {
   // contracts sit outside the day). A payment belongs to its
   // contract, not to the day it was posted (the builder's
   // v2026-11-11.1 definition, now shared by the summary).
-  const bookings = await Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: null }).select('_id from to price financialSnapshot lifecycle channel').lean()
+  const bookings = await Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: null }).select('_id car from to price financialSnapshot lifecycle channel').lean()
   const bookingIds = bookings.map((b) => b._id)
-  // R10-NEW-04 — the summary's payment universe mirrors computePeriod:
-  // a trashed intersecting booking's posted payments still count as
-  // collected (money actually received), so Reports and the dashboard
-  // agree. Contracts / receivable stay live-only.
+  // OpFix25 A — trashed bookings leave EVERY headline figure
+  // (collected, deposits, refunds, invoice totals, utilization);
+  // their posted rent/deposits are summed separately as
+  // trashedCollected / trashedDepositsCollected so the money stays
+  // reconcilable and restoring the booking brings it back.
   const trashedBookingIds = (await Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: { $ne: null } }).select('_id').lean()).map((b) => b._id)
-  const paymentBookingIds = [...bookingIds, ...trashedBookingIds]
-  const [payments, expenses, fleet, invoices, agentSettled, creditRefunded] = await Promise.all([
+  // Invoice totals: an invoice belongs to its booking, trashed or
+  // not, whatever the rental window — exclude by booking, not date.
+  const trashedInvoiceBookingIds = (await Booking.find({ supplier, deletedAt: { $ne: null } }).select('_id').lean()).map((b) => b._id)
+  const paymentAggregate = (ids: mongoose.Types.ObjectId[]) => RentalPayment.aggregate([{ $match: { supplier, booking: { $in: ids }, status: types.RentalPaymentStatus.Posted, currency: env.BASE_CURRENCY.toUpperCase(), source: { $ne: types.RentalPaymentSource.Adjustment } } }, { $group: { _id: '$purpose', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } }, refunded: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, '$amount', 0] } } } }])
+  const [payments, trashedPayments, expenses, liveCars, invoices, agentSettled, creditRefunded] = await Promise.all([
     // Full-proc B: summary figures are base-currency. Foreign legs
     // never sum 1:1 into MAD, and Adjustment legs (client-credit
     // apply) are money already counted on the source contract.
-    RentalPayment.aggregate([{ $match: { supplier, booking: { $in: paymentBookingIds }, status: types.RentalPaymentStatus.Posted, currency: env.BASE_CURRENCY.toUpperCase(), source: { $ne: types.RentalPaymentSource.Adjustment } } }, { $group: { _id: '$purpose', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } }, refunded: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, '$amount', 0] } } } }]),
+    paymentAggregate(bookingIds),
+    trashedBookingIds.length > 0 ? paymentAggregate(trashedBookingIds) : Promise.resolve([]),
     // F7 / W3 R-7 — the expense aggregate also sums paidAmount
     // (null or absent = untracked, counted as 0 paid) and counts the
     // untracked rows separately, so an unpaid bill is never silently
@@ -327,9 +339,11 @@ const build = async (req: Request) => {
     // match a missing field in aggregation (SERVER-20166); $ifNull
     // normalises absent to null first.
     MaintenanceExpense.aggregate([{ $match: { supplier, date: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$amount' }, paidTotal: { $sum: { $ifNull: ['$paidAmount', 0] } }, untrackedCount: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$paidAmount', null] }, null] }, 1, 0] } }, untrackedAmount: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$paidAmount', null] }, null] }, '$amount', 0] } }, count: { $sum: 1 } } }]),
-    // GA-PAR-22: the fleet figure behind the old summary counts live cars only.
-    Car.countDocuments({ supplier, deletedAt: null }),
-    Invoice.aggregate([{ $match: { supplier, status: { $ne: types.InvoiceStatus.Voided }, currency: env.BASE_CURRENCY.toUpperCase(), createdAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$total' }, paid: { $sum: '$paidAmount' }, count: { $sum: 1 } } }]),
+    // GA-PAR-22 / OpFix25 A: the fleet denominator counts live cars
+    // only (trashed/deleted cars excluded), and the same live set
+    // bounds the utilization numerator below.
+    Car.find({ supplier, deletedAt: null }).select('_id').lean(),
+    Invoice.aggregate([{ $match: { supplier, booking: { $nin: trashedInvoiceBookingIds }, status: { $ne: types.InvoiceStatus.Voided }, currency: env.BASE_CURRENCY.toUpperCase(), createdAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$total' }, paid: { $sum: '$paidAmount' }, count: { $sum: 1 } } }]),
     // Full-proc B: agent settlements + client-credit refunds are
     // paid money out with no expense row; margin must carry them.
     AgentSettlement.aggregate([{ $match: { supplier, confirmedAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
@@ -337,6 +351,9 @@ const build = async (req: Request) => {
   ])
   const rent = Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Rent)?.total || 0)
   const deposit = Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Deposit)?.total || 0)
+  const trashedCollected = round(Number(trashedPayments.find((x) => x._id === types.RentalPaymentPurpose.Rent)?.total || 0))
+  const trashedDepositsCollected = round(Number(trashedPayments.find((x) => x._id === types.RentalPaymentPurpose.Deposit)?.total || 0))
+  const fleet = liveCars.length
   // R10-NEW-04 — posted Debit rent, positive: the refund figure behind
   // a collected total, shown next to Revenue collected.
   const rentRefunded = round(Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Rent)?.refunded || 0))
@@ -357,13 +374,27 @@ const build = async (req: Request) => {
   const receivable = round(receivables.reduce((s, r) => s + r.outstandingBalance, 0))
   const periodReceivable = Math.max(0, rentalTotal - rent)
   const days = Math.max(1, Math.ceil((to.getTime() - from.getTime()) / 86400000))
-  const bookedDays = bookings.reduce((s, b) => s + Math.max(0, Math.ceil((Math.min(to.getTime(), new Date(b.to).getTime()) - Math.max(from.getTime(), new Date(b.from).getTime())) / 86400000)), 0)
-  const capacity = Math.max(1, fleet * days)
+  // OpFix25 A gap 6 — utilization uses the fleet-occupancy
+  // definition verbatim (utils/moneyTruth.cappedRentedCarDays):
+  // rented car-days on LIVE cars only, capped per car at the period
+  // length, over live-fleet car-days. A booking on a trashed car no
+  // longer inflates the numerator against a live-only denominator
+  // (live: utilization 10% vs occupancy 2% on the same page).
+  const utilization = cappedRentedCarDays(
+    bookings.map((b) => ({
+      carId: b.car.toString(),
+      intersectDays: Math.max(0, Math.ceil((Math.min(to.getTime(), new Date(b.to).getTime()) - Math.max(from.getTime(), new Date(b.from).getTime())) / 86400000)),
+    })),
+    liveCars.map((car) => car._id.toString()),
+    days,
+  )
+  const bookedDays = utilization.rentedCarDays
+  const capacity = utilization.availableCarDays
   // F7 / W3 R-7 — net/margin on ONE basis, the ledger's cash basis:
   // estimatedMargin = collected rent − paidExpenses. The accrual
   // figure (rent − full expenses) survives as accruedMargin.
   const channelCount = (c: string) => bookings.filter((b) => (b as { channel?: string }).channel === c).length
-  const metrics = { contracts: bookings.length, channelWhatsapp: channelCount(types.BookingChannel.WhatsApp), channelPhone: channelCount(types.BookingChannel.Phone), channelWalkIn: channelCount(types.BookingChannel.WalkIn), channelWebsite: channelCount(types.BookingChannel.Website), channelUnknown: bookings.filter((b) => !(b as { channel?: string }).channel).length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, agentSettlements, creditRefunds, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: round(bookedDays / capacity * 100), invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense) }
+  const metrics = { contracts: bookings.length, channelWhatsapp: channelCount(types.BookingChannel.WhatsApp), channelPhone: channelCount(types.BookingChannel.Phone), channelWalkIn: channelCount(types.BookingChannel.WalkIn), channelWebsite: channelCount(types.BookingChannel.Website), channelUnknown: bookings.filter((b) => !(b as { channel?: string }).channel).length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, agentSettlements, creditRefunds, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: utilization.utilizationPct, trashedCollected, trashedDepositsCollected, invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense) }
   return { metricDictionaryVersion: METRIC_DICTIONARY_VERSION, currency: env.BASE_CURRENCY.toUpperCase(), timezone: env.TIMEZONE, from, to, metrics }
 }
 
@@ -433,7 +464,7 @@ interface PeriodData {
   bookings: BookingFigure[]
   expenses: ExpenseFigure[]
   periodDays: number
-  totals: { contractAmount: number, collected: number, remaining: number, expenses: number, paidExpenses: number, net: number, netAccrued: number, untrackedExpenses: number, untrackedExpenseAmount: number, bookingsCount: number, rentRefunded: number }
+  totals: { contractAmount: number, collected: number, trashedCollected: number, remaining: number, expenses: number, paidExpenses: number, net: number, netAccrued: number, untrackedExpenses: number, untrackedExpenseAmount: number, bookingsCount: number, rentRefunded: number }
 }
 
 const localDateParts = (d: Date) => {
@@ -511,20 +542,18 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
     // and summary include them (B-02). Only the dashboard passes
     // excludeLiveHolds=true.
     ...(excludeLiveHolds ? { expireAt: null } : notTemporaryBookingFilter()),
-    // GA-PAR-22: trashed bookings leave contractAmount / contracts /
-    // occupancy (§2.5); their posted payments still count as
-    // collected, so `remaining` can understate — accepted semantics.
+    // GA-PAR-22 + OpFix25 A: trashed bookings leave contractAmount /
+    // contracts / occupancy AND headline collected; their posted
+    // rent is the separate trashedCollected reconciliation figure.
     deletedAt: null,
     ...(carObjectId ? { car: carObjectId } : {}),
   }).select('_id car from to price financialSnapshot reference').lean()
 
   const bookingIds = bookings.map((b) => b._id)
-  // GA-PAR-22 (§2.5): `collected` is payment-driven and KEEPS the
-  // trashed booking's posted payments, while `contractAmount` /
-  // contracts / occupancy come from live bookings only. The payment
-  // match therefore covers live + trashed bookings in the window;
-  // the charge match stays live-only (approved charges on a trashed
-  // booking leave `contractAmount` with the booking).
+  // OpFix25 A: headline `collected` is live bookings only, the same
+  // universe as contractAmount / contracts / occupancy. Trashed
+  // bookings in the window are matched separately, only to report
+  // trashedCollected — never folded into collected/net/remaining.
   const trashedBookingIds = (await Booking.find({
     supplier,
     from: { $lt: to },
@@ -533,11 +562,14 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
     deletedAt: { $ne: null },
     ...(carObjectId ? { car: carObjectId } : {}),
   }).select('_id').lean()).map((b) => b._id)
-  const paymentBookingIds = [...bookingIds, ...trashedBookingIds]
-  const [paymentRows, chargeRows, expenseRows, refundRows] = await Promise.all([
-    paymentBookingIds.length > 0 ? RentalPayment.aggregate([
-      { $match: { booking: { $in: paymentBookingIds }, status: types.RentalPaymentStatus.Posted, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
+  const [paymentRows, trashedPaymentRows, chargeRows, expenseRows, refundRows] = await Promise.all([
+    bookingIds.length > 0 ? RentalPayment.aggregate([
+      { $match: { booking: { $in: bookingIds }, status: types.RentalPaymentStatus.Posted, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
       { $group: { _id: { booking: '$booking', purpose: { $ifNull: ['$purpose', types.RentalPaymentPurpose.Rent] } }, total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
+    ]) : [],
+    trashedBookingIds.length > 0 ? RentalPayment.aggregate([
+      { $match: { booking: { $in: trashedBookingIds }, status: types.RentalPaymentStatus.Posted, purpose: { $in: [types.RentalPaymentPurpose.Rent, null] }, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
+      { $group: { _id: null, total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
     ]) : [],
     bookingIds.length > 0 ? ContractCharge.aggregate([
       { $match: { booking: { $in: bookingIds }, status: types.ApprovalDecision.Approved } },
@@ -548,11 +580,11 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
       date: { $gte: from, $lte: to },
       ...(carObjectId ? { car: carObjectId } : {}),
     }).select('_id car date amount paidAmount').lean(),
-    // R10-NEW-04 — posted Debit rent for the same payment universe
-    // (live + trashed intersecting bookings), positive, so the UI
-    // can explain a collected figure reduced by refunds.
-    paymentBookingIds.length > 0 ? RentalPayment.aggregate([
-      { $match: { booking: { $in: paymentBookingIds }, status: types.RentalPaymentStatus.Posted, direction: types.RentalPaymentDirection.Debit, purpose: types.RentalPaymentPurpose.Rent, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
+    // R10-NEW-04 — posted Debit rent for the live payment universe,
+    // positive, so the UI can explain a collected figure reduced by
+    // refunds. (OpFix25 A: trashed refunds leave with trashed rent.)
+    bookingIds.length > 0 ? RentalPayment.aggregate([
+      { $match: { booking: { $in: bookingIds }, status: types.RentalPaymentStatus.Posted, direction: types.RentalPaymentDirection.Debit, purpose: types.RentalPaymentPurpose.Rent, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ]) : [],
   ])
@@ -620,13 +652,11 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
     // F7 / W3 R-7 — the paid leg of the cash-basis net.
     paidAmount: e.paidAmount === undefined || e.paidAmount === null ? null : round(Number(e.paidAmount)),
   }))
-  // GA-PAR-22 (§2.5): the trashed bookings' posted rent stays in
-  // `collected` (money actually received). `remaining` is the live-only
-  // per-booking sum and therefore understates by up to the trashed
-  // bookings' collected amount — accepted semantics, surfaced by the
-  // trash confirm dialog (§5.7).
-  const trashedCollected = round(trashedBookingIds.reduce((s, id) => s + (rentByBooking.get(id.toString()) || 0), 0))
-  const collectedTotal = round(figures.reduce((s, b) => s + b.collected, 0) + trashedCollected)
+  // OpFix25 A: trashed rent is reconciliation only. collected,
+  // remaining and net now share the live universe, so collected can
+  // no longer exceed contractAmount because of trashed bookings.
+  const trashedCollected = round(Number((trashedPaymentRows as Array<{ total: number }>)[0]?.total || 0))
+  const collectedTotal = round(figures.reduce((s, b) => s + b.collected, 0))
   const rentRefunded = round(Number((refundRows as Array<{ total: number }>)[0]?.total || 0))
   const expenseTotal = round(expenses.reduce((s, e) => s + e.amount, 0))
   const paidExpenseTotal = round(expenses.reduce((s, e) => s + (e.paidAmount ?? 0), 0))
@@ -634,6 +664,7 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
   const totals = {
     contractAmount: round(figures.reduce((s, b) => s + b.contractAmount, 0)),
     collected: collectedTotal,
+    trashedCollected,
     rentRefunded,
     remaining: round(figures.reduce((s, b) => s + b.remaining, 0)),
     expenses: expenseTotal,
@@ -653,6 +684,10 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
 interface BuilderRow {
   key: string
   carId?: string
+  // OpFix25 A: human label for a car row, trashed/deleted included —
+  // the UI must never fall back to the raw car id.
+  carName?: string
+  carTrashed?: boolean
   contractAmount: number
   collected: number
   remaining: number
@@ -730,7 +765,7 @@ const buildRows = (data: PeriodData, from: Date, to: Date, groupBy: GroupBy, car
       // F7 / W3 R-7 — net is cash-basis; netAccrued keeps the old figure.
       net: round(rest.collected - rest.paidExpenses),
       netAccrued: round(rest.collected - rest.expenses),
-      ...((groupBy === 'car' || carScoped) ? { occupancyPct: round((days / bucketDays) * 100) } : {}),
+      ...((groupBy === 'car' || carScoped) ? { occupancyPct: round((Math.min(days, bucketDays) / bucketDays) * 100) } : {}),
     }
   })
 }
@@ -771,6 +806,21 @@ const runBuilder = async (req: Request) => {
   }
   const data = await computePeriod(supplier, from, to, carId, scope)
   const rows = buildRows(data, from, to, groupBy, !!carId)
+  // OpFix25 A gap 1: a row for a trashed/deleted car carries its
+  // name (marked trashed) or "Deleted car" — never the raw id the
+  // operator saw (6b2708...). Lookup includes trashed cars.
+  const rowCarIds = [...new Set(rows.map((row) => row.carId).filter(Boolean))] as string[]
+  if (rowCarIds.length > 0) {
+    const rowCars = await Car.find({ _id: { $in: rowCarIds }, supplier }).select('_id name licensePlate deletedAt').lean()
+    const carById = new Map(rowCars.map((car) => [car._id.toString(), car]))
+    for (const row of rows) {
+      if (row.carId) {
+        const car = carById.get(row.carId)
+        row.carName = reportCarLabel(car)
+        row.carTrashed = !!car?.deletedAt || !car
+      }
+    }
+  }
   const totals: Record<string, number> = { ...data.totals }
   if (carId) {
     const days = data.bookings.reduce((s, b) => s + b.intersectDays, 0)
@@ -783,7 +833,7 @@ const runBuilder = async (req: Request) => {
     const prevFrom = new Date(from.getTime() - length)
     const prev = await computePeriod(supplier, prevFrom, prevTo, carId, scope)
     // F7 / W3 R-7 — the comparison covers the new cash-basis figures too.
-    const metrics = ['contractAmount', 'collected', 'rentRefunded', 'remaining', 'expenses', 'paidExpenses', 'net', 'netAccrued', 'bookingsCount'] as const
+    const metrics = ['contractAmount', 'collected', 'trashedCollected', 'rentRefunded', 'remaining', 'expenses', 'paidExpenses', 'net', 'netAccrued', 'bookingsCount'] as const
     const deltas: Record<string, { current: number, previous: number, delta: number, deltaPct: number | null }> = {}
     for (const metric of metrics) {
       const current = Number(totals[metric] || 0)
@@ -840,6 +890,7 @@ export const builderCsv = async (req: Request, res: Response) => {
     const rows: Array<Record<string, unknown>> = result.rows.map((row) => ({
       key: row.key,
       carId: row.carId || '',
+      carName: row.carName || '',
       contractAmount: row.contractAmount,
       collected: row.collected,
       rentRefunded: '',
@@ -860,6 +911,7 @@ export const builderCsv = async (req: Request, res: Response) => {
     rows.push({
       key: 'TOTAL',
       carId: result.carId || '',
+      carName: '',
       contractAmount: result.totals.contractAmount,
       collected: result.totals.collected,
       rentRefunded: result.totals.rentRefunded,
@@ -1098,6 +1150,7 @@ export const dashboardSummary = async (req: Request, res: Response) => {
         totals: {
           contractAmount: round(parts.reduce((s, p) => s + p.totals.contractAmount, 0)),
           collected: round(parts.reduce((s, p) => s + p.totals.collected, 0)),
+          trashedCollected: round(parts.reduce((s, p) => s + p.totals.trashedCollected, 0)),
           remaining: round(parts.reduce((s, p) => s + p.totals.remaining, 0)),
           expenses: round(parts.reduce((s, p) => s + p.totals.expenses, 0)),
           paidExpenses: round(parts.reduce((s, p) => s + p.totals.paidExpenses, 0)),
@@ -1124,6 +1177,7 @@ export const dashboardSummary = async (req: Request, res: Response) => {
       scope,
       contractAmount: data.totals.contractAmount,
       collected: data.totals.collected,
+      trashedCollected: data.totals.trashedCollected,
       rentRefunded: data.totals.rentRefunded,
       remaining: data.totals.remaining,
       contracts: data.totals.bookingsCount,
@@ -1423,10 +1477,18 @@ const fleetAnalyticsFor = async (supplier: mongoose.Types.ObjectId, from: Date, 
       paidExpenses: 0,
     })
   }
+  // OpFix25 A: live bookings/expenses on a trashed/deleted car stay
+  // in period totals but leave fleet rows AND the fleet denominator;
+  // they are reported as excludedTrashedCar so rows-vs-totals
+  // reconciles instead of silently differing.
+  const excludedTrashedCar = { bookingsCount: 0, contractAmount: 0, collected: 0, expenses: 0 }
   for (const booking of data.bookings) {
     const row = byCar.get(booking.carId)
     if (!row) {
-      continue // booking on a since-trashed car: period totals keep it, fleet rows do not
+      excludedTrashedCar.bookingsCount += 1
+      excludedTrashedCar.contractAmount = round(excludedTrashedCar.contractAmount + booking.contractAmount)
+      excludedTrashedCar.collected = round(excludedTrashedCar.collected + booking.collected)
+      continue
     }
     row.bookingsCount += 1
     row.rentedDaysRaw += booking.intersectDays
@@ -1440,12 +1502,13 @@ const fleetAnalyticsFor = async (supplier: mongoose.Types.ObjectId, from: Date, 
     }
     const row = byCar.get(expense.carId)
     if (!row) {
+      excludedTrashedCar.expenses = round(excludedTrashedCar.expenses + expense.amount)
       continue
     }
     row.expenses += expense.amount
     row.paidExpenses += expense.paidAmount ?? 0
   }
-  return { analytics: computeFleetAnalytics([...byCar.values()], data.periodDays), periodTotals: data.totals }
+  return { analytics: computeFleetAnalytics([...byCar.values()], data.periodDays), periodTotals: data.totals, excludedTrashedCar }
 }
 
 export const fleetAnalytics = async (req: Request, res: Response) => {
@@ -1456,7 +1519,7 @@ export const fleetAnalytics = async (req: Request, res: Response) => {
       return
     }
     const { from, to } = resolveRange(req.query)
-    const { analytics, periodTotals } = await fleetAnalyticsFor(supplier, from, to)
+    const { analytics, periodTotals, excludedTrashedCar } = await fleetAnalyticsFor(supplier, from, to)
     res.json({
       metricDictionaryVersion: METRIC_DICTIONARY_VERSION,
       currency: env.BASE_CURRENCY.toUpperCase(),
@@ -1465,6 +1528,7 @@ export const fleetAnalytics = async (req: Request, res: Response) => {
       to,
       ...analytics,
       periodTotals,
+      excludedTrashedCar,
     })
   } catch (err) {
     logger.error('[reports.fleetAnalytics]', err)
@@ -1509,6 +1573,7 @@ export const monthlyValue = async (req: Request, res: Response) => {
       bookings: result.periodTotals.bookingsCount,
       contractAmount: result.periodTotals.contractAmount,
       collected: result.periodTotals.collected,
+      trashedCollected: result.periodTotals.trashedCollected,
       remaining: result.periodTotals.remaining,
       expenses: result.periodTotals.expenses,
       paidExpenses: result.periodTotals.paidExpenses,

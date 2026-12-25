@@ -23,6 +23,7 @@ import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { resolveVatRatePercent, vatAmountMinor } from '../utils/fiscal'
 import { METRIC_DICTIONARY_VERSION } from './reportController'
+import { collectionRatePct } from '../utils/moneyTruth'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
@@ -1982,16 +1983,15 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       // attribution still excludes unexpired placeholders per R2-B18
       // (reportController computePeriod) — the two universes differ
       // by design; see the dictionary note in reportController.
-      // GA-PAR-22: trashed bookings leave contractAmount (§2.5);
-      // their posted payments still count as collected, so `remaining`
-      // can understate — accepted semantics.
+      // GA-PAR-22 + OpFix25 A: trashed bookings leave contractAmount
+      // AND headline collected; their posted rent is reported
+      // separately as trashedCollected (reconciliation only).
       deletedAt: null,
     }).select('_id supplier price financialSnapshot').lean()
     const bookingIds = bookings.map((b) => b._id)
-    // GA-PAR-22 (§2.5): `collected` is payment-driven and KEEPS the
-    // trashed booking's posted payments; `contractAmount` comes from
-    // live bookings only. The payment match therefore covers live +
-    // trashed bookings; the charge match stays live-only.
+    // OpFix25 A: the payment match still reads trashed bookings so
+    // trashedCollected can be reported, but headline collected /
+    // remaining / rate / postedNet are live-only — one universe.
     const trashedBookingIds = (await Booking.find({
       ...getScope(req),
       status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
@@ -2069,33 +2069,28 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       // the kept deposit is paid, not remaining).
       remaining += Math.max(0, amountMinor - toMinorUnits(paid, currency) - toMinorUnits(chargeCredits, currency)) / (10 ** exponent)
     }
-    // GA-PAR-22 (§2.5): the trashed bookings' posted rent stays in
-    // `collected`. `remaining` is the live-only per-booking sum and
-    // therefore understates by up to that amount — accepted semantics.
-    // R8-24 — the RATE is live-only: it is computed from the collected
-    // figure before the trashed rent is added in. Trashing a fully-paid
-    // booking used to keep its rent in the numerator while dropping its
-    // contract amount from the denominator, so the rate could read
-    // above 100% (the R7-08 symptom through the other input). The
-    // dictionary note in reportController records the choice.
-    const liveCollected = collected
-    collected += trashedBookingIds.reduce((s, id) => s + (rentByBooking.get(id.toString()) || 0), 0)
+    // OpFix25 A (supersedes GA-PAR-22 §2.5 / R8-24): trashed rent
+    // leaves headline collected entirely. Live, collected read
+    // 5,700 against contractAmount 3,300 while the live-only rate
+    // read 100% — indistinguishable from a silent cap. Now
+    // collected, contractAmount and the rate share the live
+    // universe; trashedCollected reconciles the excluded money and
+    // an overpaid live book honestly rates above 100% (never capped).
+    const trashedCollected = round2(trashedBookingIds.reduce((sum, id) => sum + (rentByBooking.get(id.toString()) || 0), 0))
     contractAmount = round2(contractAmount)
     collected = round2(collected)
     remaining = round2(remaining)
-    // R18 — postedNetTotal honest semantics (dictionary 2026-12-13.1):
-    // net posted RENT only (purpose rent or legacy null), base
-    // currency only, on bookings that are not Void/Cancelled
-    // (trashed included, matching `collected`), all-time, debits
-    // negative. Deposits held are reported separately as
-    // depositsHeldTotal (net posted deposit, same universe) and are
-    // never folded into the rent total. Foreign-currency rows are
-    // excluded rather than summed as if they were MAD.
+    // R18 — postedNetTotal honest semantics (dictionary 2026-12-13.1,
+    // OpFix25 A universe): net posted RENT only (purpose rent or
+    // legacy null), base currency only, on LIVE bookings that are
+    // not Void/Cancelled, all-time, debits negative. Trashed rent is
+    // trashedCollected above, never in this total. Deposits held are
+    // reported separately as depositsHeldTotal (same live universe).
     const baseCurrency = env.BASE_CURRENCY.toUpperCase()
-    const netRows = paymentBookingIds.length > 0 ? await RentalPayment.aggregate([
+    const netRows = bookingIds.length > 0 ? await RentalPayment.aggregate([
       {
         $match: {
-          booking: { $in: paymentBookingIds },
+          booking: { $in: bookingIds },
           currency: baseCurrency,
           $or: postedStatusOr,
         },
@@ -2114,8 +2109,11 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       currency: env.BASE_CURRENCY.toUpperCase(),
       contractAmount,
       collected,
+      trashedCollected,
       remaining,
-      collectionRatePct: contractAmount === 0 ? null : round2((liveCollected / contractAmount) * 100),
+      // Never capped: collected and contractAmount are the same live
+      // universe, so a rate above 100% means real overpayment.
+      collectionRatePct: collectionRatePct(collected, contractAmount),
       bookingsCount: bookings.length,
       postedNetTotal,
       depositsHeldTotal,

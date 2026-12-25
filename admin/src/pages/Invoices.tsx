@@ -109,6 +109,18 @@ const paymentLabel = (paymentStatus?: string) => (
 const paymentColor = (paymentStatus?: string) => (
   paymentStatus === 'paid' ? 'success' : paymentStatus === 'partial' ? 'warning' : 'default'
 ) as 'success' | 'warning' | 'default'
+// OpFix25 A gap 2 — the chip reads the derived received truth, not
+// the stored linked-only paymentStatus: money received on the
+// booking but not yet linked to this invoice is labelled as such,
+// never "Unpaid".
+const derivedPaymentStatusOf = (invoice: Invoice): string => (
+  invoice.derivedPaymentStatus || invoice.paymentStatus || 'unpaid'
+)
+const paymentChipLabel = (invoice: Invoice): string => (
+  invoice.receivedNotLinked && !(invoice.linkedReceivedAmount || invoice.paidAmount)
+    ? strings.RECEIVED_NOT_LINKED
+    : paymentLabel(derivedPaymentStatusOf(invoice))
+)
 
 type Quote = bookcarsTypes.Quote
 
@@ -293,7 +305,7 @@ const Invoices = () => {
     const needle = keyword.trim().toLowerCase()
     return invoices.filter((invoice) => {
       if (statusFilter && invoice.status !== statusFilter) return false
-      if (paymentFilter && (invoice.paymentStatus || 'unpaid') !== paymentFilter) return false
+      if (paymentFilter && derivedPaymentStatusOf(invoice) !== paymentFilter) return false
       if (!needle) return true
       return [invoice.number || '', clientName(invoice), carLabel(invoice), contractLabel(invoice)]
         .some((value) => value.toLowerCase().includes(needle))
@@ -612,9 +624,9 @@ const Invoices = () => {
                     <span data-label={strings.CLIENT}>{clientName(invoice)}</span>
                     <span data-label={strings.CAR}>{carLabel(invoice)}</span>
                     <span data-label={strings.STATUS}><Chip size="small" color={statusColor(invoice.status)} label={statusLabel(invoice.status)} /></span>
-                    <span data-label={strings.PAYMENT_STATUS}><Chip size="small" color={paymentColor(invoice.paymentStatus)} label={paymentLabel(invoice.paymentStatus)} /></span>
+                    <span data-label={strings.PAYMENT_STATUS}><Chip size="small" color={paymentColor(derivedPaymentStatusOf(invoice))} label={paymentChipLabel(invoice)} /></span>
                     <span data-label={strings.TOTAL}>{formatAmount(invoice.total, invoice.currency)}<br /><small>{`${strings.SUBTOTAL} ${formatAmount(displaySubtotal, invoice.currency)} · ${strings.TAX} ${formatAmount(invoice.taxAmount, invoice.currency)}`}</small></span>
-                    <span data-label={strings.PAID}>{formatAmount(invoice.paidAmount, invoice.currency)}{invoice.heldRentAmount !== undefined && invoice.heldRentAmount > 0 && invoice.status !== bookcarsTypes.InvoiceStatus.Voided && <><br /><small><span title={heldRentTitle(invoice)}>{`${strings.RENT_HELD}: ${formatAmount(invoice.heldRentAmount, invoice.currency)}`}</span></small></>}{invoice.status === bookcarsTypes.InvoiceStatus.Voided && invoice.voidedPaidAmount !== undefined && invoice.voidedPaidAmount > 0 && <><br /><small>{`${strings.VOIDED_PAID}: ${formatAmount(invoice.voidedPaidAmount, invoice.currency)}`}</small></>}</span>
+                    <span data-label={strings.PAID}>{formatAmount(invoice.totalReceivedOnBooking ?? invoice.paidAmount, invoice.currency)}{invoice.receivedNotLinked && invoice.status !== bookcarsTypes.InvoiceStatus.Voided && <><br /><small><span title={heldRentTitle(invoice)}>{`${strings.LINKED_RECEIVED.replace('{amount}', formatAmount(invoice.linkedReceivedAmount ?? invoice.paidAmount, invoice.currency))} · ${strings.UNLINKED_RECEIVED.replace('{amount}', formatAmount(invoice.unlinkedReceivedAmount ?? invoice.heldRentAmount, invoice.currency))}`}</span></small></>}{invoice.status === bookcarsTypes.InvoiceStatus.Voided && invoice.voidedPaidAmount !== undefined && invoice.voidedPaidAmount > 0 && <><br /><small>{`${strings.VOIDED_PAID}: ${formatAmount(invoice.voidedPaidAmount, invoice.currency)}`}</small></>}</span>
                     <span data-label={strings.APPROVAL}>
                       {approvalState ? <Chip size="small" color={approvalState === bookcarsTypes.ApprovalDecision.Approved ? 'success' : approvalState === bookcarsTypes.ApprovalDecision.Rejected ? 'error' : 'warning'} label={approvalLabel(approvalState)} /> : '—'}
                       {blocked && <><br /><small>{strings.APPROVAL_BLOCKED}</small></>}

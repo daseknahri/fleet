@@ -315,9 +315,12 @@ const Reports = () => {
   const money = (n: number) => formatSharedAmount(n, report?.currency || env.CURRENCY)
   const bMoney = (n: number) => formatSharedAmount(n, builderResult?.currency || env.CURRENCY)
   const cards = [['revenueCollected', strings.REVENUE], ['depositsCollected', strings.DEPOSITS], ['receivable', strings.RECEIVABLE], ['expenses', strings.EXPENSES], ['estimatedMargin', strings.MARGIN]]
-  const carName = (id?: string) => {
-    const car = cars.find((c) => c._id === id)
-    return car ? (car.licensePlate ? `${car.name} · ${car.licensePlate}` : car.name) : (id || '')
+  // OpFix25 A: server row label first (trashed/deleted cars named);
+  // local live-car lookup next; never the raw id.
+  const carName = (row: bookcarsTypes.ReportBuilderRow) => {
+    if (row.carName) return row.carName
+    const car = cars.find((c) => c._id === (row.carId || row.key))
+    return car ? (car.licensePlate ? `${car.name} · ${car.licensePlate}` : car.name) : strings.DELETED_CAR
   }
   const groupOptions: Array<{ v: bookcarsTypes.ReportGroupBy, label: string }> = [
     { v: bookcarsTypes.ReportGroupBy.Day, label: strings.GROUP_DAY },
@@ -361,11 +364,11 @@ const Reports = () => {
           <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
             {cards.map(([key, label]) => (
               <Box sx={{ flex: '1 1 160px', minWidth: 150 }} key={key}>
-                <Card><CardContent><Typography color="text.secondary">{label}</Typography><Typography variant="h5" component="h2">{money(value(key))}</Typography>{key === 'revenueCollected' && value('rentRefunded') > 0 && (<Typography color="text.secondary">{strings.REFUNDED_INCL.replace('{amount}', money(value('rentRefunded')))}</Typography>)}</CardContent></Card>
+                <Card><CardContent><Typography color="text.secondary">{label}</Typography><Typography variant="h5" component="h2">{money(value(key))}</Typography>{key === 'revenueCollected' && value('rentRefunded') > 0 && (<Typography color="text.secondary">{strings.REFUNDED_INCL.replace('{amount}', money(value('rentRefunded')))}</Typography>)}{key === 'revenueCollected' && value('trashedCollected') !== 0 && (<Typography color="text.secondary">{strings.TRASHED_EXCLUDED.replace('{amount}', money(value('trashedCollected')))}</Typography>)}</CardContent></Card>
               </Box>
             ))}
             <Box sx={{ flex: '1 1 160px', minWidth: 150 }}>
-              <Card><CardContent><Typography color="text.secondary">{strings.UTILIZATION}</Typography><Typography variant="h5" component="h2">{value('utilizationPercent').toFixed(2)}%</Typography></CardContent></Card>
+              <Card><CardContent><Typography color="text.secondary">{strings.UTILIZATION}</Typography><Typography variant="h5" component="h2">{value('utilizationPercent').toFixed(2)}%</Typography><Typography color="text.secondary">{value('bookedVehicleDays')}/{value('fleetCapacityDays')} {strings.RENTED_DAYS} · {strings.UTILIZATION_DEFN}</Typography></CardContent></Card>
             </Box>
             <Box sx={{ width: '100%' }}>
               <Typography>{strings.CONTRACTS}: {value('contracts')} · {strings.INVOICES}: {value('invoiceCount')} · {strings.PAID_EXPENSES}: {money(value('paidExpenses'))} · {strings.NET_ACCRUED}: {money(value('accruedMargin'))} · {report.timezone} · v{report.metricDictionaryVersion}</Typography>
@@ -454,7 +457,7 @@ const Reports = () => {
                 {builderResult.rows.map((row) => (
                   <React.Fragment key={row.key}>
                     <TableRow hover onClick={() => toggleDrill(row)} sx={{ cursor: 'pointer' }}>
-                      <TableCell>{builderResult.groupBy === bookcarsTypes.ReportGroupBy.Car ? carName(row.key) : row.key}{builderResult.groupBy === bookcarsTypes.ReportGroupBy.Car && (
+                      <TableCell>{builderResult.groupBy === bookcarsTypes.ReportGroupBy.Car ? carName(row) : row.key}{builderResult.groupBy === bookcarsTypes.ReportGroupBy.Car && (
                         <Button size="small" sx={{ ms: 1 }} onClick={(e) => { e.stopPropagation(); void downloadCarPdf(row) }}>{strings.CAR_PDF}</Button>
                       )}</TableCell>
                       <TableCell align="right">{bMoney(row.contractAmount)}</TableCell>
@@ -502,7 +505,7 @@ const Reports = () => {
           )}
           {builderResult && (
             <Typography sx={{ mt: 1 }}>
-              {strings.PAID_EXPENSES}: {bMoney(builderResult.totals.paidExpenses)} · {strings.NET_ACCRUED}: {bMoney(builderResult.totals.netAccrued)}
+              {strings.PAID_EXPENSES}: {bMoney(builderResult.totals.paidExpenses)} · {strings.NET_ACCRUED}: {bMoney(builderResult.totals.netAccrued)}{builderResult.totals.trashedCollected ? ` · ${strings.TRASHED_EXCLUDED.replace('{amount}', bMoney(builderResult.totals.trashedCollected))}` : ''}
             </Typography>
           )}
 
@@ -513,7 +516,7 @@ const Reports = () => {
               <Typography>{strings.FLEET_SUBTITLE}</Typography>
               <Typography sx={{ mt: 1 }}>
                 {strings.FLEET_OCCUPANCY}: <strong>{fleet.fleetOccupancyPct !== null ? `${fleet.fleetOccupancyPct.toFixed(2)}%` : '—'}</strong>
-                {' '}({fleet.rentedCarDays}/{fleet.availableCarDays} {strings.RENTED_DAYS}) · {strings.IDLE_CARS}: {fleet.idleCars}/{fleet.fleetSize}
+                {' '}({fleet.rentedCarDays}/{fleet.availableCarDays} {strings.RENTED_DAYS}) · {strings.IDLE_CARS}: {fleet.idleCars}/{fleet.fleetSize}{fleet.excludedTrashedCar && fleet.excludedTrashedCar.collected ? ` · ${strings.EXCLUDED_TRASHED_CAR.replace('{amount}', bMoney(fleet.excludedTrashedCar.collected))}` : ''}
               </Typography>
               <TableContainer sx={{ overflowX: 'auto', mt: 1 }}>
                 <Table size="small">
@@ -531,7 +534,7 @@ const Reports = () => {
                   <TableBody>
                     {fleet.rows.map((row) => (
                       <TableRow key={row.carId} hover>
-                        <TableCell>{row.carName || row.carId.slice(-8)}</TableCell>
+                        <TableCell>{row.carName || strings.DELETED_CAR}</TableCell>
                         <TableCell align="right">{row.bookingsCount}</TableCell>
                         <TableCell align="right">{row.rentedDays}/{fleet.periodDays}</TableCell>
                         <TableCell align="right">{`${row.occupancyPct.toFixed(2)}%`}</TableCell>

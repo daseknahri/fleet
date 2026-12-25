@@ -19,6 +19,7 @@ import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceC
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import ContractCharge from '../models/ContractCharge'
 import { buildInvoiceLines } from '../utils/invoiceLines'
+import { invoiceReceivedTruth } from '../utils/moneyTruth'
 
 // R15 (P2-3) — an admin agency selector is honoured: with a
 // selector the scope is that agency only; without one (platform
@@ -129,6 +130,31 @@ const heldRentDetailsFor = async (invoice: env.Invoice): Promise<bookcarsTypes.H
 
 const populate = [{ path: 'booking', populate: [{ path: 'driver', select: 'fullName email phone' }, { path: 'car', select: 'name licensePlate' }] }, { path: 'supplier', select: 'fullName ice registreCommerce identifiantFiscal patente rib fiscalAddress city' }]
 
+// OpFix25 A gap 2 — every invoice row carries its received truth:
+// linked money (stored paidAmount), unlinked posted rent on the
+// booking, their total, and the payment state derived from that
+// total. A paid booking's draft invoice can no longer read
+// Draft / Unpaid / Received 0.
+const withReceivedTruth = async (item: env.Invoice) => {
+  const heldRentAmount = await heldRentFor(item)
+  const truth = invoiceReceivedTruth({
+    total: item.total,
+    paidAmount: item.paidAmount,
+    heldRentAmount,
+    status: item.status,
+  })
+  return {
+    ...(item as unknown as { toJSON: () => Record<string, unknown> }).toJSON(),
+    heldRentAmount,
+    heldRentPayments: await heldRentDetailsFor(item),
+    linkedReceivedAmount: truth.linkedReceivedAmount,
+    unlinkedReceivedAmount: truth.unlinkedReceivedAmount,
+    totalReceivedOnBooking: truth.totalReceivedOnBooking,
+    derivedPaymentStatus: truth.derivedPaymentStatus,
+    receivedNotLinked: truth.receivedNotLinked,
+  }
+}
+
 export const list = async (req: Request, res: Response) => {
   try {
     // F6 / W3 X-1 — server-side pagination + status filter. No
@@ -139,6 +165,17 @@ export const list = async (req: Request, res: Response) => {
       return
     }
     const filter: Record<string, unknown> = { ...scope(req) }
+    // OpFix25 A gap 1: invoices of trashed bookings leave the list
+    // (and its count/pagination) with their booking; restoring the
+    // booking brings the invoice back. Orphan invoices (booking
+    // hard-deleted) stay visible — they need fiscal close-out.
+    const trashedBookingIds = (await Booking.find({
+      ...(filter.supplier ? { supplier: filter.supplier as string } : {}),
+      deletedAt: { $ne: null },
+    }).select('_id').lean()).map((b) => b._id)
+    if (trashedBookingIds.length > 0) {
+      filter.booking = { $nin: trashedBookingIds }
+    }
     if (typeof req.query.status === 'string' && req.query.status) {
       if (!Object.values(bookcarsTypes.InvoiceStatus).includes(req.query.status as bookcarsTypes.InvoiceStatus)) {
         res.status(400).send('Invalid invoice status filter')
@@ -148,12 +185,12 @@ export const list = async (req: Request, res: Response) => {
     }
     if (!parsed.pagination) {
       const found = await Invoice.find(filter).sort({ createdAt: -1 }).populate(populate)
-      res.json(await Promise.all(found.map(async (item) => ({ ...item.toJSON(), heldRentAmount: await heldRentFor(item), heldRentPayments: await heldRentDetailsFor(item) }))))
+      res.json(await Promise.all(found.map((item) => withReceivedTruth(item as unknown as env.Invoice))))
       return
     }
     const total = await Invoice.countDocuments(filter)
     const invoices = await Invoice.find(filter).sort({ createdAt: -1 }).skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size).populate(populate)
-    const rows = await Promise.all(invoices.map(async (item) => ({ ...item.toJSON(), heldRentAmount: await heldRentFor(item), heldRentPayments: await heldRentDetailsFor(item) })))
+    const rows = await Promise.all(invoices.map((item) => withReceivedTruth(item as unknown as env.Invoice)))
     res.json(pagedResponse(rows, total, parsed.pagination))
 } catch (err) {
  logger.error('[invoice.list]', err); res.status(500).send(i18n.t('ERROR')) 
@@ -218,7 +255,7 @@ export const create = async (req: Request, res: Response) => {
       throw creationErr
     }
     await invoice.populate(populate)
-    res.status(201).json({ ...invoice.toJSON(), heldRentAmount: await heldRentFor(invoice), heldRentPayments: await heldRentDetailsFor(invoice) })
+    res.status(201).json(await withReceivedTruth(invoice as unknown as env.Invoice))
   } catch (err) {
  logger.error('[invoice.create]', err); res.status(500).send(i18n.t('ERROR'))
 }

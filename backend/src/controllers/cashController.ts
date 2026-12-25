@@ -6,6 +6,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import CashSession from '../models/CashSession'
 import CashMovement from '../models/CashMovement'
 import RentalPayment from '../models/RentalPayment'
+import Booking from '../models/Booking'
 import User from '../models/User'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
@@ -1185,8 +1186,17 @@ const buildJournal = async (req: Request) => {
     supplier: session.supplier,
     rentalPayment: { $ne: null },
   })
+  // OpFix25 A gap 1/3: unlinked cash/bank lists and totals exclude
+  // payments of trashed bookings (live: 3,000 unlinked chased the
+  // operator for bookings already in Trash). Restoring the booking
+  // brings its payments back into the reconciliation list.
+  const trashedBookingIds = (await Booking.find({
+    supplier: session.supplier,
+    deletedAt: { $ne: null },
+  }).select('_id').lean()).map((b) => b._id)
   const unlinkedFilter: Record<string, unknown> = {
     supplier: session.supplier,
+    booking: { $nin: trashedBookingIds },
     method: bookcarsTypes.RentalPaymentMethod.Cash,
     _id: { $nin: movementBackedIds },
     $and: [
@@ -1228,6 +1238,7 @@ const buildJournal = async (req: Request) => {
   // R8-05 — shared posted predicate, combined under $and as above.
   const unlinkedBankFilter: Record<string, unknown> = {
     supplier: session.supplier,
+    booking: { $nin: trashedBookingIds },
     method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
     _id: { $nin: movementBackedIds },
     $and: [

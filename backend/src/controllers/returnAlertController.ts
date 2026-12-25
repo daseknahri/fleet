@@ -6,6 +6,7 @@ import ReturnAlert from '../models/ReturnAlert'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { casablancaDayBounds } from '../utils/casablancaDate'
 import { getContractReceivables } from '../utils/contractReceivable'
+import { isReturnAlertVisible } from '../utils/moneyTruth'
 import * as logger from '../utils/logger'
 
 /**
@@ -93,7 +94,7 @@ return []
 }
   const bookingIds = [...new Set(alerts.map((a) => String(a.booking)))]
   const bookings = await Booking.find({ _id: { $in: bookingIds } })
-    .select('_id reference from to lifecycle status price financialSnapshot supplier car driver')
+    .select('_id reference from to lifecycle status deletedAt price financialSnapshot supplier car driver')
     .populate('car', 'name licensePlate')
     .populate('driver', 'fullName phone email')
     .lean()
@@ -102,10 +103,12 @@ return []
   return alerts
     .filter((alert) => {
       const booking = bookingById.get(String(alert.booking))
-      // Only Active contracts alert; a returned/completed car closes
-      // its alerts silently (rows stay for audit).
-      return booking && booking.lifecycle === bookcarsTypes.ContractLifecycle.Active
-        && new Date(booking.to).getTime() === new Date(alert.returnAt).getTime()
+      // Only live Active contracts alert; a returned/completed car
+      // closes its alerts silently (rows stay for audit). OpFix25 A:
+      // a booking trashed AFTER its alert row was created also stops
+      // alerting — sync already excluded trashed, the DTO did not.
+      return isReturnAlertVisible(booking)
+        && new Date((booking as { to: Date }).to).getTime() === new Date(alert.returnAt).getTime()
     })
     .map((alert) => {
       const booking = bookingById.get(String(alert.booking)) as unknown as {
