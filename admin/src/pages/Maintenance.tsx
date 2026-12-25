@@ -2263,7 +2263,7 @@ return
           )}
         </section>
 
-        {canReadReports && <RecurringObligations cars={cars} canManage={canManageExpenses} />}
+        {canReadReports && <RecurringObligations cars={cars} suppliers={isAdmin ? suppliers : undefined} canManage={canManageExpenses} />}
 
 
         {canReadExpenses && (<>

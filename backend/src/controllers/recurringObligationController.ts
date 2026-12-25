@@ -191,6 +191,7 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
         key: def.key,
         kind: def.kind,
         title: def.title,
+        supplier: def.supplier,
         car: def.carId ? { _id: def.carId, name: def.carName || '', licensePlate: def.licensePlate } : null,
         vendor: def.vendor,
         frequency: def.frequency,
@@ -246,6 +247,7 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
         key: `${paper.keyPrefix}:${car._id.toString()}`,
         kind: paper.kind,
         title: car.name,
+        supplier: car.supplier.toString(),
         car: { _id: car._id.toString(), name: car.name, licensePlate: car.licensePlate },
         vendor: paper.kind === bookcarsTypes.RecurringObligationKind.Insurance ? car.insuranceProvider : undefined,
         frequency: bookcarsTypes.RecurringFrequency.Annual,
@@ -503,6 +505,12 @@ export const recordPayment = async (req: Request, res: Response) => {
     }
     const defs = await buildDefs(req)
     const def = defs.find((d) => d.key === key)
+    // The selector that let a platform admin through the agency gate
+    // must be the obligation's own agency, never another one.
+    if (def && typeof body?.supplier === 'string' && body.supplier && body.supplier !== def.supplier) {
+      res.status(400).send('RECURRING_WRONG_AGENCY: This payment belongs to another agency. Reload the list.')
+      return
+    }
     if (!def) {
       res.status(404).send('RECURRING_NOT_FOUND: This obligation no longer exists. Reload the list.')
       return

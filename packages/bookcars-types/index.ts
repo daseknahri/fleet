@@ -3256,6 +3256,9 @@ export interface RecurringObligation {
 }
 
 export interface UpsertRecurringObligationPayload {
+  // Agency selector: a platform admin names the agency (the due list
+  // is platform-wide for admin); agency users work in their own.
+  supplier?: string
   car?: string | null
   kind: RecurringObligationKind
   title: string
@@ -3274,6 +3277,9 @@ export interface RecurringDueItem {
   key: string
   kind: RecurringObligationKind
   title: string
+  // Owning agency: the pay call must name it, or a platform admin
+  // (whose due list spans every agency) is refused 'Agency is required'.
+  supplier: string
   car?: { _id: string, name: string, licensePlate?: string } | null
   vendor?: string
   frequency: RecurringFrequency
@@ -3292,6 +3298,7 @@ export interface RecurringDueItem {
 }
 
 export interface RecordRecurringPaymentPayload {
+  supplier?: string
   key: string
   period: string
   dueDate: Date | string

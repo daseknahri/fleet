@@ -37,6 +37,9 @@ import * as helper from '@/utils/helper'
 
 interface Props {
   cars: bookcarsTypes.Car[]
+  // Platform admin only: agencies an agency-level monthly payment
+  // (no car) can belong to. Empty for agency users.
+  suppliers?: bookcarsTypes.User[]
   canManage: boolean
   // 25 Dec 2026 (simplify) - compact = due list + Record payment
   // only (Cash Journal: car papers / monthly payments where the
@@ -83,6 +86,7 @@ const statusLabel = (status: bookcarsTypes.RecurringDueItem['status']): string =
 
 interface ObligationForm {
   id?: string
+  supplier: string
   // '' = not chosen yet: no hurried Insurance + Monthly + today
   // default creating a wrong due (track B).
   kind: bookcarsTypes.RecurringObligationKind | ''
@@ -94,6 +98,7 @@ interface ObligationForm {
   vendor: string
 }
 const emptyForm = (): ObligationForm => ({
+  supplier: '',
   kind: '',
   car: '',
   title: '',
@@ -108,7 +113,7 @@ const CAR_KINDS = [
   bookcarsTypes.RecurringObligationKind.Visite,
 ]
 
-const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod }: Props) => {
+const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, defaultMethod }: Props) => {
   const [month, setMonth] = useState(currentMonth())
   const [items, setItems] = useState<bookcarsTypes.RecurringDueItem[]>([])
   const [obligations, setObligations] = useState<bookcarsTypes.RecurringObligation[]>([])
@@ -179,6 +184,10 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
     setSaving(true)
     try {
       await RecurringObligationService.recordPayment({
+        // Name the owning agency: a platform admin's due list spans
+        // every agency, and the agency gate refuses a pay call that
+        // names none ('Agency is required', 25 Dec vignette 400).
+        supplier: payTarget.supplier,
         key: payTarget.key,
         period: payTarget.period,
         dueDate: payTarget.dueDate,
@@ -220,6 +229,7 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
     titleTouchedRef.current = true
     setForm({
       id: obligation._id,
+      supplier: typeof obligation.supplier === 'string' ? obligation.supplier : obligation.supplier?._id || '',
       kind: obligation.kind,
       car: typeof obligation.car === 'string' ? obligation.car : obligation.car?._id || '',
       title: obligation.title,
@@ -244,7 +254,9 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
       return
     }
     const car = cars.find((row) => row._id === form.car)
+    const carSupplier = typeof car?.supplier === 'string' ? car.supplier : car?.supplier?._id
     const payload: bookcarsTypes.UpsertRecurringObligationPayload = {
+      supplier: carSupplier || form.supplier || (suppliers?.length === 1 ? suppliers[0]._id : undefined),
       kind: form.kind,
       car: form.car || null,
       title: form.title.trim() || `${kindLabel(form.kind)}${car ? ` ${car.name}` : ''}`,
@@ -344,6 +356,7 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
               <Button
                 variant="outlined"
                 onClick={() => openNew({
+                  supplier: item.supplier,
                   kind: item.kind,
                   car: item.car?._id || '',
                   title: `${kindLabel(item.kind)} ${item.title}`,
@@ -487,6 +500,14 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
               <MenuItem key={car._id} value={car._id}>{car.name}{car.licensePlate ? ` (${car.licensePlate})` : ''}</MenuItem>
             ))}
           </TextField>
+          {!!suppliers?.length && !form.car && (
+            <TextField select required label={strings.FIELD_AGENCY} value={form.supplier || (suppliers.length === 1 ? suppliers[0]._id : '')} onChange={(e) => setForm({ ...form, supplier: e.target.value })}>
+              <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>
+              {suppliers.map((supplier) => (
+                <MenuItem key={supplier._id} value={supplier._id}>{supplier.fullName || supplier.email}</MenuItem>
+              ))}
+            </TextField>
+          )}
           <TextField required label={strings.FIELD_AMOUNT} type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} slotProps={{ htmlInput: { min: 0, step: '0.01', inputMode: 'decimal', dir: 'ltr' } }} />
           <TextField select required label={strings.FIELD_FREQUENCY} value={form.frequency} onChange={(e) => setForm({ ...form, frequency: e.target.value as bookcarsTypes.RecurringFrequency })}>
             <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>

@@ -234,4 +234,63 @@ describe('recurring obligations + cash flow', () => {
     expect(expenses[0].paidAmount).toBe(700)
     expect(expenses[0].type).toBe('vignette')
   })
+
+  // 25 Dec 2026 screenshot: platform admin pays Vignette 2000 cash and
+  // got 400 'Agency is required' - the admin due list is platform-wide
+  // but the pay payload named no agency. Due items now carry supplier
+  // and the pay call sends it; a wrong selector is refused.
+  it('platform admin pays vignette naming the agency from the due item', async () => {
+    const admin = await User.create({
+      email: `recurring-admin-${suffix}@test.bookcars.ma`, fullName: 'Recurring Admin',
+      language: 'en', type: bookcarsTypes.UserType.Admin,
+      active: true, verified: true, blacklisted: false, payLater: true,
+    } as any)
+    cleanup.users.push(admin._id)
+    const adminToken = await authHelper.encryptJWT({ id: admin._id.toString() })
+    const obligation = await RecurringObligation.create({
+      supplier: supplier._id, car: hintCar._id,
+      kind: bookcarsTypes.RecurringObligationKind.Vignette,
+      title: 'Vignette hint car', amount: 2000,
+      frequency: bookcarsTypes.RecurringFrequency.Annual,
+      firstDueDate: dueDay, active: true,
+    })
+    const due = await request(app)
+      .get(`/api/recurring-obligations/due?month=${monthKey}`)
+      .set(env.X_ACCESS_TOKEN, adminToken)
+    expect(due.status).toBe(200)
+    const item = (due.body.items as bookcarsTypes.RecurringDueItem[])
+      .find((i) => i.key === `obl:${obligation._id.toString()}`)
+    expect(item).toBeDefined()
+    expect(item!.supplier).toBe(supplier._id.toString())
+
+    const payload = {
+      key: item!.key, period: item!.period,
+      dueDate: new Date(item!.dueDate).toISOString(), amount: 2000,
+      method: bookcarsTypes.RentalPaymentMethod.Cash,
+      date: new Date().toISOString(),
+    }
+    const noAgency = await request(app)
+      .post('/api/recurring-obligations/record-payment')
+      .set(env.X_ACCESS_TOKEN, adminToken).send(payload)
+    expect(noAgency.status).toBe(400)
+    expect(String(noAgency.body?.message || noAgency.text)).toContain('Agency is required')
+
+    const wrongAgency = await request(app)
+      .post('/api/recurring-obligations/record-payment')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ ...payload, supplier: admin._id.toString() })
+    expect(wrongAgency.status).toBe(404)
+    expect(String(wrongAgency.text)).toContain('RECURRING_NOT_FOUND')
+
+    const paid = await request(app)
+      .post('/api/recurring-obligations/record-payment')
+      .set(env.X_ACCESS_TOKEN, adminToken)
+      .send({ ...payload, supplier: item!.supplier })
+    expect(paid.status).toBe(201)
+    expect(paid.body.expense.type).toBe('vignette')
+    expect(paid.body.payment.cashMovement).toBeTruthy()
+    expect(await MaintenanceExpense.countDocuments({
+      supplier: supplier._id, recurringKey: item!.key,
+    })).toBe(1)
+  })
 })
