@@ -48,6 +48,7 @@ import CarSelectList from './CarSelectList'
 import StatusList from './StatusList'
 import DatePicker from './DatePicker'
 import DateTimePicker from './DateTimePicker'
+import { defaultBookingWindow, plusOneDaySameTime } from '@/utils/bookingTimes'
 import CarTypeList from './CarTypeList'
 import GearboxList from './GearboxList'
 import SeatsList from './SeatsList'
@@ -582,8 +583,10 @@ const QuickCreate = () => {
   const [bookingPickup, setBookingPickup] = useState<Option | undefined>(undefined)
   const [bookingDropOff, setBookingDropOff] = useState<Option | undefined>(undefined)
   const [bookingCar, setBookingCar] = useState<bookcarsTypes.Car | undefined>(undefined)
-  const [bookingFrom, setBookingFrom] = useState<Date | undefined>(undefined)
-  const [bookingTo, setBookingTo] = useState<Date | undefined>(undefined)
+  // 25 Dec 2026 — same defaults as the full form: pickup now
+  // (rounded), return same time tomorrow, never a bare 00:00.
+  const [bookingFrom, setBookingFrom] = useState<Date | undefined>(() => defaultBookingWindow().from)
+  const [bookingTo, setBookingTo] = useState<Date | undefined>(() => defaultBookingWindow().to)
   const [bookingFromError, setBookingFromError] = useState(false)
   const [bookingToError, setBookingToError] = useState(false)
   // Only Pending is creatable (backend 400s Cancelled/Deposit/Paid).
@@ -602,8 +605,9 @@ const QuickCreate = () => {
     setBookingPickup(undefined)
     setBookingDropOff(undefined)
     setBookingCar(undefined)
-    setBookingFrom(undefined)
-    setBookingTo(undefined)
+    const window = defaultBookingWindow()
+    setBookingFrom(window.from)
+    setBookingTo(window.to)
     setBookingFromError(false)
     setBookingToError(false)
     setBookingStatus(bookcarsTypes.BookingStatus.Pending)
@@ -1324,8 +1328,8 @@ const QuickCreate = () => {
               shouldDisableDate={bookingShouldDisableDate}
               onChange={(date) => {
                 setBookingFrom(date || undefined)
-                if (date && bookingTo && date > bookingTo) {
-                  setBookingTo(undefined)
+                if (date && (!bookingTo || date >= bookingTo)) {
+                  setBookingTo(plusOneDaySameTime(date))
                 }
               }}
               onError={(err: DateTimeValidationError) => {

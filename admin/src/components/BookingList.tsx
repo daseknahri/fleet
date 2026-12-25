@@ -278,6 +278,22 @@ const BookingList = ({
     throw new Error('Invalid date')
   }
 
+  // 25 Dec 2026 — once the car is out/back, the cell shows the real
+  // sortie/retour time (inspection occurredAt) as the main value and
+  // the planned time labelled underneath, so a planned 00:00 is never
+  // read as the moment the client took the car.
+  const renderTimeCell = (planned: string | undefined, actual: Date | string | undefined, actualLabel: string, plannedLabel: string) => {
+    if (!actual) {
+      return planned || ''
+    }
+    return (
+      <span style={{ display: 'inline-flex', flexDirection: 'column', lineHeight: 1.35 }}>
+        <span>{`${actualLabel}: ${getDate(String(actual))}`}</span>
+        <small style={{ opacity: 0.75 }}>{`${plannedLabel}: ${planned}`}</small>
+      </span>
+    )
+  }
+
   // R9-63 - plain-language lifecycle under the status chip / banner.
   const getLifecycleLabel = (lifecycle?: bookcarsTypes.ContractLifecycle) => {
     switch (lifecycle) {
@@ -340,6 +356,7 @@ const BookingList = ({
         flex: 1,
         minWidth: 138,
         valueGetter: (value: string) => getDate(value),
+        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => renderTimeCell(value, row.actualFrom, strings.ACTUAL_PICKUP, strings.PLANNED_PICKUP),
       },
       {
         field: 'to',
@@ -356,9 +373,10 @@ const BookingList = ({
           // "28-11-2026" back into `new Date`, which is Invalid Date
           // ("0NaN-0NaN-NaN") — or, when the day is <= 12, silently
           // parsed as MM-DD-YYYY and swapped day/month. Render value.
+          const cell = renderTimeCell(value, row.actualTo, strings.ACTUAL_RETURN, strings.PLANNED_RETURN)
           return inverted ? (
-            <span title={strings.INVERTED_DATES}><WarningIcon fontSize="small" color="warning" /> {value}</span>
-          ) : value
+            <span title={strings.INVERTED_DATES}><WarningIcon fontSize="small" color="warning" /> {cell}</span>
+          ) : cell
         },
       },
       {
@@ -729,6 +747,8 @@ const BookingList = ({
             {rows.map((booking, index) => {
               const from = new Date(booking.from)
               const to = new Date(booking.to)
+              const actualFrom = booking.actualFrom ? new Date(booking.actualFrom) : undefined
+              const actualTo = booking.actualTo ? new Date(booking.actualTo) : undefined
               const days = bookcarsHelper.days(from, to)
               // R11-N17 — same dedup as the desktop cell above: the
               // lifecycle label renders only when it says something
@@ -752,9 +772,16 @@ const BookingList = ({
                   <div className="booking-card__meta">
                     <span>
                       <strong>{helper.getDaysShort(bookcarsHelper.days(from, to), _language)}</strong>
-                      {` · ${bookcarsHelper.capitalize(format(from, _format, { locale: _locale }))} → ${bookcarsHelper.capitalize(format(to, _format, { locale: _locale }))}`}
+                      {` · ${bookcarsHelper.capitalize(format(actualFrom || from, _format, { locale: _locale }))} → ${bookcarsHelper.capitalize(format(actualTo || to, _format, { locale: _locale }))}`}
                       {from > to && (<> <small className="booking-date-warning">{strings.INVERTED_DATES}</small></>)}
                     </span>
+                    {(actualFrom || actualTo) && (
+                      <span>
+                        {actualFrom && `${strings.ACTUAL_PICKUP}: ${formatAgencyDateTime(actualFrom)} · ${strings.PLANNED_PICKUP}: ${formatAgencyDateTime(from)}`}
+                        {actualFrom && actualTo && ' · '}
+                        {actualTo && `${strings.ACTUAL_RETURN}: ${formatAgencyDateTime(actualTo)} · ${strings.PLANNED_RETURN}: ${formatAgencyDateTime(to)}`}
+                      </span>
+                    )}
                     <span>
                       <Link href={`user/?u=${(booking.driver as bookcarsTypes.User)._id}`}>{(booking.driver as bookcarsTypes.User).fullName}</Link>
                       {(booking.driver as bookcarsTypes.User).phone ? <> · <a href={`tel:${String((booking.driver as bookcarsTypes.User).phone).replace(/[^+\d]/g, '')}`} style={{ minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>{isolateBidi(String((booking.driver as bookcarsTypes.User).phone))}</a></> : null}
