@@ -44,7 +44,8 @@ import * as BookingService from '@/services/BookingService'
 import StatusList from './StatusList'
 import BookingStatus from './BookingStatus'
 
-import { formatDateTime as formatAgencyDateTime, formatAmount, isolateBidi } from '@/utils/format'
+import { formatDateTime as formatAgencyDateTime, formatPlannedDateTime, formatAmount, isolateBidi } from '@/utils/format'
+import { isAgencyMidnight } from '@/utils/bookingTruth'
 
 import '@/assets/css/booking-list.css'
 
@@ -282,9 +283,12 @@ const BookingList = ({
   // sortie/retour time (inspection occurredAt) as the main value and
   // the planned time labelled underneath, so a planned 00:00 is never
   // read as the moment the client took the car.
-  const renderTimeCell = (planned: string | undefined, actual: Date | string | undefined, actualLabel: string, plannedLabel: string) => {
+  const renderTimeCell = (plannedRaw: Date | string | undefined, actual: Date | string | undefined, actualLabel: string, plannedLabel: string) => {
+    // Opfix25 B - planned 00:00 is date-only: date + time-to-confirm,
+    // never a fake exact midnight. Actual sortie/retour leads.
+    const planned = plannedRaw ? formatPlannedDateTime(plannedRaw, strings.TIME_TO_CONFIRM) : ''
     if (!actual) {
-      return planned || ''
+      return planned
     }
     return (
       <span style={{ display: 'inline-flex', flexDirection: 'column', lineHeight: 1.35 }}>
@@ -356,7 +360,7 @@ const BookingList = ({
         flex: 1,
         minWidth: 138,
         valueGetter: (value: string) => getDate(value),
-        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => renderTimeCell(value, row.actualFrom, strings.ACTUAL_PICKUP, strings.PLANNED_PICKUP),
+        renderCell: ({ row }: GridRenderCellParams<bookcarsTypes.Booking, string>) => renderTimeCell(row.from, row.actualFrom, strings.ACTUAL_PICKUP, strings.PLANNED_PICKUP),
       },
       {
         field: 'to',
@@ -373,7 +377,7 @@ const BookingList = ({
           // "28-11-2026" back into `new Date`, which is Invalid Date
           // ("0NaN-0NaN-NaN") — or, when the day is <= 12, silently
           // parsed as MM-DD-YYYY and swapped day/month. Render value.
-          const cell = renderTimeCell(value, row.actualTo, strings.ACTUAL_RETURN, strings.PLANNED_RETURN)
+          const cell = renderTimeCell(row.to, row.actualTo, strings.ACTUAL_RETURN, strings.PLANNED_RETURN)
           return inverted ? (
             <span title={strings.INVERTED_DATES}><WarningIcon fontSize="small" color="warning" /> {cell}</span>
           ) : cell
@@ -772,14 +776,14 @@ const BookingList = ({
                   <div className="booking-card__meta">
                     <span>
                       <strong>{helper.getDaysShort(bookcarsHelper.days(from, to), _language)}</strong>
-                      {` · ${bookcarsHelper.capitalize(format(actualFrom || from, _format, { locale: _locale }))} → ${bookcarsHelper.capitalize(format(actualTo || to, _format, { locale: _locale }))}`}
+                      {` · ${bookcarsHelper.capitalize(format(actualFrom || from, _format, { locale: _locale }))}${!actualFrom && isAgencyMidnight(from) ? ` (${strings.TIME_TO_CONFIRM})` : ''} → ${bookcarsHelper.capitalize(format(actualTo || to, _format, { locale: _locale }))}${!actualTo && isAgencyMidnight(to) ? ` (${strings.TIME_TO_CONFIRM})` : ''}`}
                       {from > to && (<> <small className="booking-date-warning">{strings.INVERTED_DATES}</small></>)}
                     </span>
                     {(actualFrom || actualTo) && (
                       <span>
-                        {actualFrom && `${strings.ACTUAL_PICKUP}: ${formatAgencyDateTime(actualFrom)} · ${strings.PLANNED_PICKUP}: ${formatAgencyDateTime(from)}`}
+                        {actualFrom && `${strings.ACTUAL_PICKUP}: ${formatAgencyDateTime(actualFrom)} · ${strings.PLANNED_PICKUP}: ${formatPlannedDateTime(from, strings.TIME_TO_CONFIRM)}`}
                         {actualFrom && actualTo && ' · '}
-                        {actualTo && `${strings.ACTUAL_RETURN}: ${formatAgencyDateTime(actualTo)} · ${strings.PLANNED_RETURN}: ${formatAgencyDateTime(to)}`}
+                        {actualTo && `${strings.ACTUAL_RETURN}: ${formatAgencyDateTime(actualTo)} · ${strings.PLANNED_RETURN}: ${formatPlannedDateTime(to, strings.TIME_TO_CONFIRM)}`}
                       </span>
                     )}
                     <span>

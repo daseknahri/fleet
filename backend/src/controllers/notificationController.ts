@@ -3,6 +3,7 @@ import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
 import i18n from '../lang/i18n'
 import Notification from '../models/Notification'
+import User from '../models/User'
 import NotificationCounter from '../models/NotificationCounter'
 import * as logger from '../utils/logger'
 import * as helper from '../utils/helper'
@@ -47,6 +48,48 @@ const getAuthorizedNotificationUserId = (
 }
 
 /**
+ * Opfix25 B - reminder/auto in-app sends land on the agency owner
+ * (resolveReminderRecipients: owner + staff), but the operator signs
+ * in as the platform admin, whose own inbox stayed empty and whose
+ * bell never moved while the Reminders delivery log showed the sends.
+ * The admin inbox therefore reads the same Notification rows: own
+ * rows plus every agency owner's rows (the admin could already read
+ * any user's notifications and the unscoped delivery log). Non-admin
+ * callers keep exactly their own inbox.
+ */
+export const notificationInboxUserIds = async (
+  req: Request,
+  targetUserId: mongoose.Types.ObjectId,
+): Promise<mongoose.Types.ObjectId[]> => {
+  if (req.user?.type !== bookcarsTypes.UserType.Admin || req.user._id !== String(targetUserId)) {
+    return [targetUserId]
+  }
+  const owners = await User.find({ type: bookcarsTypes.UserType.Supplier }).select('_id').lean()
+  const ids = [targetUserId, ...owners.map((owner) => new mongoose.Types.ObjectId(String(owner._id)))]
+  return [...new Map(ids.map((id) => [String(id), id])).values()]
+}
+
+/** Keep each row owner's bell counter in step when the admin inbox
+ * marks/deletes rows that belong to an agency owner. */
+const adjustOwnerCounters = async (
+  rows: { user: unknown }[],
+  delta: 1 | -1,
+): Promise<void> => {
+  const byOwner = new Map<string, number>()
+  for (const row of rows) {
+    const owner = String(row.user)
+    byOwner.set(owner, (byOwner.get(owner) || 0) + 1)
+  }
+  for (const [owner, changed] of byOwner) {
+    const counter = await NotificationCounter.findOne({ user: owner })
+    if (counter && typeof counter.count !== 'undefined') {
+      counter.count = Math.max(0, counter.count + delta * changed)
+      await counter.save()
+    }
+  }
+}
+
+/**
  * Get NotificationCounter by UserID.
  *
  * @export
@@ -60,6 +103,13 @@ export const notificationCounter = async (req: Request, res: Response) => {
   try {
     const targetUserId = getAuthorizedNotificationUserId(req, res, userId)
     if (!targetUserId) {
+      return
+    }
+
+    const inboxIds = await notificationInboxUserIds(req, targetUserId)
+    if (inboxIds.length > 1) {
+      const count = await Notification.countDocuments({ user: { $in: inboxIds }, isRead: false })
+      res.json({ user: targetUserId, count })
       return
     }
 
@@ -106,8 +156,9 @@ export const getNotifications = async (req: Request, res: Response) => {
       return
     }
 
+    const inboxIds = await notificationInboxUserIds(req, targetUserId)
     const notifications = await Notification.aggregate([
-      { $match: { user: targetUserId } },
+      { $match: { user: { $in: inboxIds } } },
       {
         $facet: {
           resultData: [{ $sort: { createdAt: -1, _id: 1 } }, { $skip: (page - 1) * size }, { $limit: size }],
@@ -156,27 +207,21 @@ export const markAsRead = async (req: Request, res: Response) => {
       .filter((id) => helper.isValidObjectId(id))
       .map((id) => new mongoose.Types.ObjectId(id))
 
+    const inboxIds = await notificationInboxUserIds(req, targetUserId)
     const ownedNotifications = await Notification.find({
       _id: { $in: ids },
-      user: targetUserId,
+      user: { $in: inboxIds },
       isRead: false,
     })
     const ownedIds = ownedNotifications.map((n) => n._id)
 
     if (ownedIds.length > 0) {
       await Notification.updateMany(
-        { _id: { $in: ownedIds }, user: targetUserId, isRead: false },
+        { _id: { $in: ownedIds }, user: { $in: inboxIds }, isRead: false },
         { $set: { isRead: true } },
       )
+      await adjustOwnerCounters(ownedNotifications, -1)
     }
-
-    const counter = await NotificationCounter.findOne({ user: targetUserId })
-    if (!counter || typeof counter.count === 'undefined') {
-      res.sendStatus(204)
-      return
-    }
-    counter.count = Math.max(0, counter.count - ownedIds.length)
-    await counter.save()
 
     res.sendStatus(200)
   } catch (err) {
@@ -214,27 +259,21 @@ export const markAsUnRead = async (req: Request, res: Response) => {
       .filter((id) => helper.isValidObjectId(id))
       .map((id) => new mongoose.Types.ObjectId(id))
 
+    const inboxIds = await notificationInboxUserIds(req, targetUserId)
     const ownedNotifications = await Notification.find({
       _id: { $in: ids },
-      user: targetUserId,
+      user: { $in: inboxIds },
       isRead: true,
     })
     const ownedIds = ownedNotifications.map((n) => n._id)
 
     if (ownedIds.length > 0) {
       await Notification.updateMany(
-        { _id: { $in: ownedIds }, user: targetUserId, isRead: true },
+        { _id: { $in: ownedIds }, user: { $in: inboxIds }, isRead: true },
         { $set: { isRead: false } },
       )
+      await adjustOwnerCounters(ownedNotifications, 1)
     }
-
-    const counter = await NotificationCounter.findOne({ user: targetUserId })
-    if (!counter || typeof counter.count === 'undefined') {
-      res.sendStatus(204)
-      return
-    }
-    counter.count += ownedIds.length
-    await counter.save()
 
     res.sendStatus(200)
   } catch (err) {
@@ -272,24 +311,19 @@ export const deleteNotifications = async (req: Request, res: Response) => {
       .filter((id) => helper.isValidObjectId(id))
       .map((id) => new mongoose.Types.ObjectId(id))
 
-    const count = await Notification.countDocuments({
+    const inboxIds = await notificationInboxUserIds(req, targetUserId)
+    const unreadRows = await Notification.find({
       _id: { $in: ids },
-      user: targetUserId,
+      user: { $in: inboxIds },
       isRead: false,
-    })
+    }).select('user').lean()
 
     await Notification.deleteMany({
       _id: { $in: ids },
-      user: targetUserId,
+      user: { $in: inboxIds },
     })
 
-    const counter = await NotificationCounter.findOne({ user: targetUserId })
-    if (!counter || typeof counter.count === 'undefined') {
-      res.sendStatus(204)
-      return
-    }
-    counter.count = Math.max(0, counter.count - count)
-    await counter.save()
+    await adjustOwnerCounters(unreadRows, -1)
 
     res.sendStatus(200)
   } catch (err) {

@@ -12,6 +12,7 @@ import {
   agencyDateParts,
   isolateBidi,
 } from '@/utils/format'
+import { isAgencyMidnight } from '@/utils/bookingTruth'
 
 // Calendar heavy fix 21 Dec 2026 — purpose-built calendar replacing the
 // vendored scheduler on this page. Root causes fixed here:
@@ -59,7 +60,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     error: 'Impossible de charger les réservations.', retry: 'Réessayer', loading: 'Chargement…',
     more: 'de plus', newBookingOn: 'Nouvelle réservation le', free: 'Libre',
     deletedCar: 'Véhicule supprimé', deletedClient: 'Client supprimé',
-    deliverTo: 'Livrer à', collectFrom: 'Reprendre chez',
+    deliverTo: 'Livrer à', collectFrom: 'Reprendre chez', timeToConfirm: 'heure à confirmer',
   },
   en: {
     vehicles: 'Vehicles', month: 'Month', week: 'Week', day: 'Day', today: 'Today',
@@ -71,7 +72,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     error: 'Could not load bookings.', retry: 'Retry', loading: 'Loading…',
     more: 'more', newBookingOn: 'New booking on', free: 'Free',
     deletedCar: 'Deleted vehicle', deletedClient: 'Deleted client',
-    deliverTo: 'Deliver to', collectFrom: 'Collect from',
+    deliverTo: 'Deliver to', collectFrom: 'Collect from', timeToConfirm: 'time to confirm',
   },
   ar: {
     vehicles: 'السيارات', month: 'الشهر', week: 'الأسبوع', day: 'اليوم', today: 'اليوم',
@@ -84,6 +85,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     more: 'أخرى', newBookingOn: 'حجز جديد في', free: 'متاحة',
     deletedCar: 'سيارة محذوفة', deletedClient: 'عميل محذوف',
     deliverTo: 'التوصيل إلى', collectFrom: 'الاسترجاع من',
+    timeToConfirm: 'الوقت يحتاج تأكيدًا',
   },
   es: {
     vehicles: 'Vehículos', month: 'Mes', week: 'Semana', day: 'Día', today: 'Hoy',
@@ -95,7 +97,7 @@ const STRINGS: Record<string, Record<string, string>> = {
     error: 'No se pudieron cargar las reservas.', retry: 'Reintentar', loading: 'Cargando…',
     more: 'más', newBookingOn: 'Nueva reserva el', free: 'Libre',
     deletedCar: 'Vehículo eliminado', deletedClient: 'Cliente eliminado',
-    deliverTo: 'Entregar a', collectFrom: 'Recoger de',
+    deliverTo: 'Entregar a', collectFrom: 'Recoger de', timeToConfirm: 'hora por confirmar',
   },
 }
 
@@ -270,6 +272,14 @@ setCars([])
   const dateTimeFmt = useMemo(() => new Intl.DateTimeFormat(locale, {
     timeZone: AGENCY_TIME_ZONE, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
   }), [locale])
+  const dateFmt = useMemo(() => new Intl.DateTimeFormat(locale, {
+    timeZone: AGENCY_TIME_ZONE, day: 'numeric', month: 'short',
+  }), [locale])
+  // Opfix25 B - planned 00:00 is date-only: never title/tooltip 00:00.
+  const plannedTime = (ms: number) => (isAgencyMidnight(new Date(ms)) ? t.timeToConfirm : isolateBidi(timeFmt.format(new Date(ms))))
+  const plannedDateTime = (ms: number) => (isAgencyMidnight(new Date(ms))
+    ? `${isolateBidi(dateFmt.format(new Date(ms)))} · ${t.timeToConfirm}`
+    : isolateBidi(dateTimeFmt.format(new Date(ms))))
 
   const events = useMemo<CalEvent[]>(() => {
     const list: CalEvent[] = bookings.map((booking) => {
@@ -285,8 +295,8 @@ setCars([])
       return {
         id: booking._id,
         kind: 'booking' as const,
-        title: `${client} · ${isolateBidi(timeFmt.format(new Date(fromMs)))}${plate ? ` · ${plate}` : ''}${booking.delivery?.requested ? ` · ${t.deliverTo}` : booking.returnCollection?.requested ? ` · ${t.collectFrom}` : ''}`,
-        tooltip: `${client} — ${car?.name || t.deletedCar}${plate ? ` (${plate})` : ''} · ${isolateBidi(dateTimeFmt.format(new Date(fromMs)))} → ${isolateBidi(dateTimeFmt.format(new Date(toMs)))} · ${helper.getBookingStatus(booking.status)}${legNote ? ` · ${legNote}` : ''}`,
+        title: `${client} · ${booking.actualFrom ? isolateBidi(timeFmt.format(new Date(booking.actualFrom))) : plannedTime(fromMs)}${plate ? ` · ${plate}` : ''}${booking.delivery?.requested ? ` · ${t.deliverTo}` : booking.returnCollection?.requested ? ` · ${t.collectFrom}` : ''}`,
+        tooltip: `${client} — ${car?.name || t.deletedCar}${plate ? ` (${plate})` : ''} · ${plannedDateTime(fromMs)} → ${plannedDateTime(toMs)} · ${helper.getBookingStatus(booking.status)}${legNote ? ` · ${legNote}` : ''}`,
         fromMs,
         toMs,
         carId: car?._id || booking.carId,
@@ -314,7 +324,7 @@ continue
       })
     }
     return list.sort((a, b) => a.fromMs - b.fromMs)
-  }, [bookings, schedules, timeFmt, dateTimeFmt, t.maintenance, t.deletedCar, t.deletedClient, t.deliverTo, t.collectFrom])
+  }, [bookings, schedules, timeFmt, dateTimeFmt, dateFmt, t.maintenance, t.deletedCar, t.deletedClient, t.deliverTo, t.collectFrom, t.timeToConfirm])
 
   const eventsOn = useCallback((d: AgencyDate) => {
     const b = boundsOf(d)

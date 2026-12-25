@@ -117,6 +117,7 @@
     "__tests__/batchEyeResSetup20261224.test.ts",
     "__tests__/batchEye20261224.test.ts",
     "__tests__/timeOdo20261225.test.ts",
+    "__tests__/opfix25b20261225.test.ts",
     "__tests__/fullproc20261225.test.ts",
     "dist",
     "node_modules"

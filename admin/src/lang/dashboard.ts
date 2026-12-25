@@ -3,6 +3,7 @@ import * as langHelper from '@/utils/langHelper'
 
 const strings = new LocalizedStrings({
   en: {
+    TIME_TO_CONFIRM: 'time to confirm',
     EYEBROW: 'AGENCY WORKSPACE',
     TITLE: 'Your day',
     SUBTITLE: 'Fleet availability and reservations that need your attention.',
@@ -144,6 +145,7 @@ const strings = new LocalizedStrings({
     QUEUE_LOAD_ERROR: 'Some queue counts could not be loaded.',
   },
   fr: {
+    TIME_TO_CONFIRM: 'heure à confirmer',
     EYEBROW: 'ESPACE AGENCE',
     TITLE: 'Votre journée',
     SUBTITLE: 'La disponibilité de votre flotte et les réservations à suivre.',
@@ -285,6 +287,7 @@ const strings = new LocalizedStrings({
     QUEUE_LOAD_ERROR: 'Certains compteurs de la file n’ont pas pu être chargés.',
   },
   es: {
+    TIME_TO_CONFIRM: 'hora por confirmar',
     EYEBROW: 'ESPACIO DE LA AGENCIA',
     TITLE: 'Tu día',
     SUBTITLE: 'Disponibilidad de la flota y reservas que requieren atención.',
@@ -426,6 +429,7 @@ const strings = new LocalizedStrings({
     QUEUE_LOAD_ERROR: 'Algunos contadores no se pudieron cargar.',
   },
   ar: {
+    TIME_TO_CONFIRM: 'الوقت يحتاج تأكيدًا',
     EYEBROW: 'مساحة الوكالة', TITLE: 'يومك', SUBTITLE: 'توفر الأسطول والحجوزات التي تحتاج إلى متابعة.', NEW_BOOKING: 'حجز جديد', AVAILABLE_CARS: 'المركبات المتاحة', READY_TO_RENT: 'جاهزة للحجز', ON_RENT: 'قيد التأجير', ACTIVE_RESERVATIONS: 'الحجوزات الجارية', UPCOMING: 'القادمة', UPCOMING_RESERVATIONS: 'الحجوزات القادمة', FOLLOW_UP_COPY: 'التأجيرات الحالية ومواعيد المغادرة القادمة.', VIEW_ALL: 'عرض الكل', DEPARTURE: 'الاستلام', BOOKING: 'الحجز', CANCELLED: 'ملغى', EMPTY_BOOKINGS: 'لا حجوزات بعد — ستظهر الجديدة هنا؛ أنشئ واحدة من الحجوزات.', CREATE_BOOKING: 'إنشاء حجز', QUICK_ACCESS: 'وصول سريع', DAILY_TOOLS: 'أدواتك اليومية.', PLANNING: 'التخطيط', CHECK_AVAILABILITY: 'تحقق من التوفر', FLEET: 'الأسطول', MANAGE_VEHICLES: 'إدارة المركبات', CLIENTS: 'العملاء', MANAGE_CLIENTS: 'فتح حسابات العملاء', MAINTENANCE: 'الصيانة', MANAGE_MAINTENANCE: 'تتبع الصيانة والمصاريف', PAYMENTS: 'المدفوعات', MANAGE_PAYMENTS: 'مراجعة وتسجيل مدفوعات العقود', CASH_JOURNAL: 'دفتر الصندوق', REVIEW_CASH: 'مراجعة المداخيل ومصاريف المركبات', LOAD_ERROR: 'تعذر تحميل بيانات الوكالة.',
     PERIOD_LABEL: 'الفترة', PERIOD_ALL: 'الكل', PERIOD_TODAY: 'اليوم', PERIOD_MONTH: 'هذا الشهر', PERIOD_CUSTOM: 'مخصصة', PERIOD_7D: '7 أيام', PERIOD_14D: '14 يومًا', PERIOD_28D: '28 يومًا', CUSTOM_FROM: 'من', CUSTOM_TO: 'إلى',
     CONTRACT_AMOUNTS: 'مبالغ العقود', HELP_AMOUNTS: 'مبالغ العقود للفترة: إجمالي الإيجار، وما تم تحصيله، وما تبقى مستحقًا.', AMOUNTS_TOOLTIP: 'يُنسب العقد كاملًا إلى كل فترة يتداخل معها (دون توزيع نسبي حسب الأيام). المحصّل = مدفوعات الكراء المسجلة فقط؛ ولا يُحتسب مبلغ الضمان أبدًا.', COLLECTED: 'المحصّل', TRASHED_EXCLUDED: 'باستثناء {amount} على حجوزات محذوفة', REMAINING: 'المتبقي (هذه الفترة)', OVERDUE_TOTAL: 'رصيد متأخر (فات تاريخ الاستحقاق، كل الفترات)', PERIOD_CONTRACTS: 'عقود الفترة', PERIOD_CONTRACTS_DETAIL: 'العقود المتداخلة مع الفترة، باستثناء الملغاة والفارغة',

@@ -16,6 +16,7 @@ import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate, formatAmount, MAX_MONEY_AMOUNT } from '@/utils/format'
 import { distinctReceivedCount, isQrExpired, mergePhoneMedia, qrLegSwitchNeedsWarning } from '@/utils/qrPhoneMedia'
+import { depositCollectionState } from '@/utils/bookingTruth'
 
 interface Props {
   bookingId: string
@@ -26,6 +27,10 @@ interface Props {
   supplierId?: string
   lifecycle?: bookcarsTypes.ContractLifecycle
   depositAmount?: number
+  /** Opfix25 B - planned deposit from the financial snapshot, so held 0
+   * reads waived/not-collected instead of settled. */
+  plannedDepositAmount?: number
+  depositDispositionKind?: string
   money?: { paidRent: number, contractTotal: number, outstanding: number, depositHeld: number, currency: string, chargeCash?: number, overpaidAmount?: number } | null
   /** GA-PAR-11: amendment history rows from the booking (read-only). */
   amendmentHistory?: bookcarsTypes.BookingAmendment[]
@@ -150,7 +155,7 @@ const reservationMoney = (actualRent: number, approvedCharges: number, paidRent:
   }
 }
 
-const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplierId, lifecycle, depositAmount, money, amendmentHistory, earlyReturn, whatsApp, onCompleted, onLifecycleChange }: Props) => {
+const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplierId, lifecycle, depositAmount, plannedDepositAmount, depositDispositionKind, money, amendmentHistory, earlyReturn, whatsApp, onCompleted, onLifecycleChange }: Props) => {
   const { user } = useUserContext() as UserContextType
   const agencyPermissions = useAgencyPermissions()
   // 2026-12-23 owner ruling: Owner/Manager charges auto-approve at
@@ -921,6 +926,8 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
   // (receivable row), so actual rent is derived, never added twice.
   const actualRent = earlyReturn ? earlyReturn.adjustedRentalTotal : Math.max(0, (money?.contractTotal ?? 0) - approvedTotal)
   const heldAuto = Number(depositAmount ?? money?.depositHeld ?? 0)
+  const plannedDeposit = Number(plannedDepositAmount || 0)
+  const depositState = depositCollectionState(plannedDepositAmount, heldAuto, depositDispositionKind)
   const moneyModel = () => reservationMoney(actualRent, approvedTotal, money?.paidRent ?? 0, money?.chargeCash ?? 0, heldAuto)
   const model = moneyModel()
   const cur = money?.currency || 'MAD'
@@ -1087,9 +1094,16 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
             )}
             {moneyKnown && model.collectMore > 0 && <Chip color="error" label={`${strings.MONEY_COLLECT_MORE}: ${formatAmount(model.collectMore, cur)}`} />}
             {moneyKnown && model.overpaid > 0 && <Chip color="warning" label={`${strings.MONEY_OVERPAID}: ${formatAmount(model.overpaid, cur)}`} />}
-            {!moneyKnown ? null : heldAuto > 0 ? (
+            {!moneyKnown ? null : depositState === 'not-collected' ? (
+              <Chip color="warning" label={strings.DEPOSIT_NOT_COLLECTED.replace('{planned}', formatAmount(plannedDeposit, cur))} />
+            ) : depositState === 'waived' ? (
+              <Chip label={strings.DEPOSIT_WAIVED_LABEL} />
+            ) : depositState === 'returned-outside' ? (
+              <Chip label={strings.DEPOSIT_RETURNED_OUTSIDE_LABEL} />
+            ) : heldAuto > 0 ? (
               <>
                 <Chip label={`${strings.DEPOSIT_HELD}: ${formatAmount(heldAuto, cur)}`} />
+                {depositState === 'partial' && <Chip color="warning" label={strings.DEPOSIT_PARTIAL.replace('{held}', formatAmount(heldAuto, cur)).replace('{due}', formatAmount(plannedDeposit - heldAuto, cur))} />}
                 <Chip label={`${strings.DEPOSIT_KEPT}: ${formatAmount(model.keptAuto, cur)}`} />
                 <Chip label={`${strings.DEPOSIT_RETURNED}: ${formatAmount(model.returnedAuto, cur)}`} />
               </>
@@ -1107,8 +1121,8 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
           <>
             <details open={currentLifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && currentLifecycle !== bookcarsTypes.ContractLifecycle.Completed ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{strings.INSPECTIONS}</summary>
-            <Typography variant="subtitle1" component="h3">{strings.INSPECTIONS}<HelpIcon text={`${strings.HELP_INSPECTIONS} ${helpStrings.BK_H22} ${helpStrings.BK_H23} ${helpStrings.BK_H24}`} /></Typography>
-            {!inspections.length && <Typography color="text.secondary">{strings.EMPTY}</Typography>}
+            <HelpIcon text={`${strings.HELP_INSPECTIONS} ${helpStrings.BK_H22} ${helpStrings.BK_H23} ${helpStrings.BK_H24}`} />
+            {!inspections.length && <Typography color="text.secondary">{strings.EMPTY_INSPECTIONS}</Typography>}
             {inspections.map((x) => (
               <div key={x._id} style={{ marginBottom: 4 }}>
                 <Typography variant="body2">{`${inspectionTypeLabel(x.type)} | ${formatDateTime(x.occurredAt)} | ${x.odometer ?? '-'} | ${x.fuelLevel ?? '-'}% | ${x.damageNote || x.condition || ''}`}</Typography>
@@ -1183,7 +1197,6 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
                 </span>
               ))}
             </div>
-            <Typography variant="subtitle2" component="h4">{strings.PROOF_MODE}</Typography>
             <Typography variant="caption" color="text.secondary" display="block">{strings.PROOF_MODE_HELP}</Typography>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
               <FormControl size="small" sx={{ minWidth: 220 }}>
@@ -1378,8 +1391,8 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
             </details>)}
             <details open={hasPendingCharge || currentLifecycle === bookcarsTypes.ContractLifecycle.Active || currentLifecycle === bookcarsTypes.ContractLifecycle.ReturnReview ? true : undefined} style={{ border: '1px solid #ddd', borderRadius: 8, padding: '8px 12px', marginTop: 8 }}>
               <summary style={{ cursor: 'pointer', fontWeight: 700 }}>{`${strings.CHARGES}${hasPendingCharge ? ` — ${strings.PENDING}: ${formatAmount(pendingTotal, cur)}` : ''}`}</summary>
-            <Typography variant="subtitle1" component="h3">{strings.CHARGES}<HelpIcon text={`${strings.HELP_CHARGES} ${helpStrings.BK_H25} ${helpStrings.HELP_CHARGE_KEPT_VS_CASH}`} /></Typography>
-            {!charges.length && <Typography color="text.secondary">{strings.EMPTY}</Typography>}
+            <HelpIcon text={`${strings.HELP_CHARGES} ${helpStrings.BK_H25} ${helpStrings.HELP_CHARGE_KEPT_VS_CASH}`} />
+            {!charges.length && <Typography color="text.secondary">{strings.EMPTY_CHARGES}</Typography>}
             {charges.map((x) => (
               <div key={x._id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <Typography variant="body2">
@@ -1460,7 +1473,11 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
             {hasPendingCharge && <Alert severity="warning" sx={{ mt: 1 }}>{strings.MONEY_PENDING_DECIDE}</Alert>}
             <Divider sx={{ my: 1 }} />
             <Typography variant="subtitle1" component="h3">{strings.DEPOSIT_SETTLEMENT}<HelpIcon text={`${strings.HELP_DEPOSIT} ${helpStrings.BK_H27}`} /></Typography>
-            {moneyKnown && heldAuto <= 0 && <Alert severity="info" sx={{ mt: 1 }}>{strings.MONEY_ZERO_DEPOSIT}</Alert>}
+            {moneyKnown && depositState === 'not-collected' && <Alert severity="warning" sx={{ mt: 1 }}>{strings.DEPOSIT_NOT_COLLECTED.replace('{planned}', formatAmount(plannedDeposit, cur))}</Alert>}
+            {moneyKnown && depositState === 'waived' && <Alert severity="info" sx={{ mt: 1 }}>{strings.DEPOSIT_WAIVED_LABEL}</Alert>}
+            {moneyKnown && depositState === 'returned-outside' && <Alert severity="info" sx={{ mt: 1 }}>{strings.DEPOSIT_RETURNED_OUTSIDE_LABEL}</Alert>}
+            {moneyKnown && depositState === 'partial' && <Alert severity="warning" sx={{ mt: 1 }}>{strings.DEPOSIT_PARTIAL.replace('{held}', formatAmount(heldAuto, cur)).replace('{due}', formatAmount(plannedDeposit - heldAuto, cur))}</Alert>}
+            {moneyKnown && depositState === 'none' && <Alert severity="info" sx={{ mt: 1 }}>{strings.MONEY_ZERO_DEPOSIT}</Alert>}
             <Alert severity="info" sx={{ mt: 1 }}>{strings.MONEY_DEPOSIT_AUTO}</Alert>
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', marginTop: 8 }}>
               <TextField label={`${strings.DEPOSIT_HELD} (${strings.AUTO_CALCULATED})`} type="number" value={moneyKnown ? heldAuto : ''} InputProps={{ readOnly: true }} />

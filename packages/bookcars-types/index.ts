@@ -1653,6 +1653,10 @@ export interface CalendarBooking {
   driverId: string
   pickupLocationId?: string
   dropOffLocationId?: string
+  /** Opfix25 B - actual sortie/retour (inspection occurredAt), attached
+   * by the calendar endpoint so planning leads with the real time. */
+  actualFrom?: Date
+  actualTo?: Date
   /** Delivery/collection legs for the calendar chip + tooltip (22 Dec 2026). */
   delivery?: BookingDelivery
   returnCollection?: BookingDelivery

@@ -44,6 +44,7 @@ import * as UserService from '@/services/UserService'
 import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
 import { formatAmount as formatSharedAmount, uiLocale, AGENCY_TIME_ZONE, agencyDayStartMs, agencyDayEndMs, agencyDateParts, agencyDateInputBoundsMs, isolateBidi } from '@/utils/format'
+import { isAgencyMidnight } from '@/utils/bookingTruth'
 import { strings } from '@/lang/dashboard'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as helpStrings } from '@/lang/help-texts'
@@ -125,6 +126,11 @@ const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 24 * 60 * 60 
 const formatDate = (value: Date | string) => isolateBidi(new Intl.DateTimeFormat(uiLocale(), {
   timeZone: AGENCY_TIME_ZONE, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
 }).format(new Date(value)))
+
+// Opfix25 B - planned 00:00 is date-only, not an exact hour.
+const formatPlanned = (value: Date | string) => (isAgencyMidnight(value)
+  ? `${isolateBidi(new Intl.DateTimeFormat(uiLocale(), { timeZone: AGENCY_TIME_ZONE, day: '2-digit', month: 'short' }).format(new Date(value)))} · ${strings.TIME_TO_CONFIRM}`
+  : formatDate(value))
 
 const formatDay = (value: Date | string) => isolateBidi(new Intl.DateTimeFormat(uiLocale(), {
   timeZone: AGENCY_TIME_ZONE, day: '2-digit', month: 'short', year: 'numeric',
@@ -1016,7 +1022,7 @@ const Dashboard = () => {
       </span>
       <span className="agency-dashboard__booking-date">
         <span>{dateLabel}</span>
-        <strong>{formatDate(booking[dateField])}</strong>
+        <strong>{(dateField === 'from' ? booking.actualFrom : booking.actualTo) ? formatDate((dateField === 'from' ? booking.actualFrom : booking.actualTo) as Date) : formatPlanned(booking[dateField])}</strong>
       </span>
       <Chip size="small" label={extra || bookingLabel(booking)} className={`agency-dashboard__status${tone ? ` agency-dashboard__status--${tone}` : ''}`} />
     </button>
@@ -1341,7 +1347,7 @@ const Dashboard = () => {
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
           returnsList.length === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_RETURNS}</Typography></div> : (
             <div className="agency-dashboard__booking-list">
-              {returnsList.slice(0, 10).map(({ booking, overdue }) => bookingRow(booking, 'to', strings.RETURN_LABEL, overdue ? `${strings.RETURN_OVERDUE} · ${formatDate(booking.to)}` : departureChip(booking), overdue ? 'danger' : undefined))}
+              {returnsList.slice(0, 10).map(({ booking, overdue }) => bookingRow(booking, 'to', strings.RETURN_LABEL, overdue ? `${strings.RETURN_OVERDUE} · ${formatPlanned(booking.to)}` : departureChip(booking), overdue ? 'danger' : undefined))}
             </div>
           )
         ))}

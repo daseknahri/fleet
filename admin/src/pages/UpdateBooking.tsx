@@ -74,7 +74,8 @@ import DatePicker from '@/components/DatePicker'
 import { Option } from '@/models/common'
 import { schema, FormFields } from '@/models/BookingForm'
 
-import { formatDateTime as formatAgencyDateTime } from '@/utils/format'
+import { formatDateTime as formatAgencyDateTime, formatPlannedDateTime } from '@/utils/format'
+import { isAgencyMidnight } from '@/utils/bookingTruth'
 
 import '@/assets/css/booking.css'
 
@@ -990,16 +991,16 @@ const UpdateBooking = () => {
               </span>
             )}
             <span className="booking-summary__item">
-              {`${formatAgencyDateTime(booking.actualFrom || booking.from)} → ${formatAgencyDateTime(booking.actualTo || booking.to)}`}
+              {`${booking.actualFrom ? formatAgencyDateTime(booking.actualFrom) : formatPlannedDateTime(booking.from, blStrings.TIME_TO_CONFIRM)} → ${booking.actualTo ? formatAgencyDateTime(booking.actualTo) : formatPlannedDateTime(booking.to, blStrings.TIME_TO_CONFIRM)}`}
               {bookcarsHelper.days(booking.from, booking.to) > 0 && (
                 <span>{` · ${helper.getDays(bookcarsHelper.days(booking.from, booking.to))}`}</span>
               )}
             </span>
             {(booking.actualFrom || booking.actualTo) && (
               <span className="booking-summary__item">
-                {booking.actualFrom && `${strings.ACTUAL_PICKUP}: ${formatAgencyDateTime(booking.actualFrom)} · ${strings.PLANNED_PICKUP}: ${formatAgencyDateTime(booking.from)}`}
+                {booking.actualFrom && `${strings.ACTUAL_PICKUP}: ${formatAgencyDateTime(booking.actualFrom)} · ${strings.PLANNED_PICKUP}: ${formatPlannedDateTime(booking.from, blStrings.TIME_TO_CONFIRM)}`}
                 {booking.actualFrom && booking.actualTo && ' · '}
-                {booking.actualTo && `${strings.ACTUAL_RETURN}: ${formatAgencyDateTime(booking.actualTo)} · ${strings.PLANNED_RETURN}: ${formatAgencyDateTime(booking.to)}`}
+                {booking.actualTo && `${strings.ACTUAL_RETURN}: ${formatAgencyDateTime(booking.actualTo)} · ${strings.PLANNED_RETURN}: ${formatPlannedDateTime(booking.to, blStrings.TIME_TO_CONFIRM)}`}
               </span>
             )}
             {pickupLocation?.name && (
@@ -1068,8 +1069,8 @@ const UpdateBooking = () => {
                   <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language)}</bdi>
                 </span>
                 <span className="booking-state-strip__chip">
-                  {strings.MONEY_DEPOSIT_HELD.split('{amount}')[0]}
-                  <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.depositHeld, moneyRow.currency, language)}</bdi>
+                  {(moneyRow.depositHeld <= 0.005 && moneyRow.depositDue > 0.005 ? strings.MONEY_DEPOSIT_NOT_COLLECTED : strings.MONEY_DEPOSIT_HELD).split('{amount}')[0]}
+                  <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.depositHeld <= 0.005 && moneyRow.depositDue > 0.005 ? moneyRow.depositDue : moneyRow.depositHeld, moneyRow.currency, language)}</bdi>
                 </span>
                 {moneyRow.depositDue > 0.005 && (
                   <span className="booking-state-strip__chip">
@@ -1398,6 +1399,7 @@ const UpdateBooking = () => {
                   }}
                   language={UserService.getLanguage()}
                 />
+                {isAgencyMidnight(to) && <p className="form-help" role="note">{blStrings.RETURN_TIME_HINT}</p>}
               </FormControl>
 
               </div>
@@ -1843,7 +1845,7 @@ const UpdateBooking = () => {
               actions next, signing + car card collapsed below. */}
           {!isAccountant && (
           <div className="col-1">
-            <ContractOperations bookingId={booking._id!} carOdometerKm={typeof booking.car !== 'string' ? booking.car?.odometerKm : undefined} carLastReading={booking.carLastReading} supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id} lifecycle={booking.lifecycle} depositAmount={moneyRow?.depositHeld} money={moneyRow} amendmentHistory={booking.amendmentHistory} earlyReturn={booking.earlyReturn} whatsApp={{
+            <ContractOperations bookingId={booking._id!} carOdometerKm={typeof booking.car !== 'string' ? booking.car?.odometerKm : undefined} carLastReading={booking.carLastReading} supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id} lifecycle={booking.lifecycle} depositAmount={moneyRow?.depositHeld} plannedDepositAmount={booking.financialSnapshot?.depositAmount ?? (moneyRow ? moneyRow.depositHeld + moneyRow.depositDue : undefined)} depositDispositionKind={booking.depositDisposition?.kind} money={moneyRow} amendmentHistory={booking.amendmentHistory} earlyReturn={booking.earlyReturn} whatsApp={{
               // GA-PAR-23: contract send — driver phone arrives via getBooking
               // (backend populates driver with phone since this item).
               phone: typeof booking.driver !== 'string' ? booking.driver?.phone : undefined,
