@@ -65,7 +65,7 @@ export default ({ mode }: { mode: string }) => {
       modulePreload: true, // Keep modulePreload enabled to ensure the best performance
       sourcemap: false, // Disable sourcemaps in production
       cssCodeSplit: true,
-      cssMinify: 'esbuild', // lightningcss native optional dep missing in Docker build (25 Dec) // Enable CSS code splitting
+      cssMinify: false, // lightningcss native optional dep missing in Docker build (25 Dec) // Enable CSS code splitting
 
       // Minification settings (Use terser for minification with aggressive settings)
       minify: 'terser', // Can also use 'esbuild' which is faster but less optimized
