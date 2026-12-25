@@ -12,6 +12,8 @@ import Car from '../models/Car'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import User from '../models/User'
 import ReportView from '../models/ReportView'
+import AgentSettlement from '../models/AgentSettlement'
+import ClientCredit from '../models/ClientCredit'
 import { getContractReceivable } from '../utils/contractReceivable'
 import ContractInspection from '../models/ContractInspection'
 import { lateReturnBookingFilter, notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
@@ -313,8 +315,11 @@ const build = async (req: Request) => {
   // agree. Contracts / receivable stay live-only.
   const trashedBookingIds = (await Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: { $ne: null } }).select('_id').lean()).map((b) => b._id)
   const paymentBookingIds = [...bookingIds, ...trashedBookingIds]
-  const [payments, expenses, fleet, invoices] = await Promise.all([
-    RentalPayment.aggregate([{ $match: { supplier, booking: { $in: paymentBookingIds }, status: types.RentalPaymentStatus.Posted } }, { $group: { _id: '$purpose', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } }, refunded: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, '$amount', 0] } } } }]),
+  const [payments, expenses, fleet, invoices, agentSettled, creditRefunded] = await Promise.all([
+    // Full-proc B: summary figures are base-currency. Foreign legs
+    // never sum 1:1 into MAD, and Adjustment legs (client-credit
+    // apply) are money already counted on the source contract.
+    RentalPayment.aggregate([{ $match: { supplier, booking: { $in: paymentBookingIds }, status: types.RentalPaymentStatus.Posted, currency: env.BASE_CURRENCY.toUpperCase(), source: { $ne: types.RentalPaymentSource.Adjustment } } }, { $group: { _id: '$purpose', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } }, refunded: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, '$amount', 0] } } } }]),
     // F7 / W3 R-7 — the expense aggregate also sums paidAmount
     // (null or absent = untracked, counted as 0 paid) and counts the
     // untracked rows separately, so an unpaid bill is never silently
@@ -324,7 +329,11 @@ const build = async (req: Request) => {
     MaintenanceExpense.aggregate([{ $match: { supplier, date: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$amount' }, paidTotal: { $sum: { $ifNull: ['$paidAmount', 0] } }, untrackedCount: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$paidAmount', null] }, null] }, 1, 0] } }, untrackedAmount: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$paidAmount', null] }, null] }, '$amount', 0] } }, count: { $sum: 1 } } }]),
     // GA-PAR-22: the fleet figure behind the old summary counts live cars only.
     Car.countDocuments({ supplier, deletedAt: null }),
-    Invoice.aggregate([{ $match: { supplier, status: { $ne: types.InvoiceStatus.Voided }, createdAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$total' }, paid: { $sum: '$paidAmount' }, count: { $sum: 1 } } }]),
+    Invoice.aggregate([{ $match: { supplier, status: { $ne: types.InvoiceStatus.Voided }, currency: env.BASE_CURRENCY.toUpperCase(), createdAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$total' }, paid: { $sum: '$paidAmount' }, count: { $sum: 1 } } }]),
+    // Full-proc B: agent settlements + client-credit refunds are
+    // paid money out with no expense row; margin must carry them.
+    AgentSettlement.aggregate([{ $match: { supplier, confirmedAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
+    ClientCredit.aggregate([{ $match: { supplier, kind: 'refund', currency: env.BASE_CURRENCY.toUpperCase(), createdAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
   ])
   const rent = Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Rent)?.total || 0)
   const deposit = Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Deposit)?.total || 0)
@@ -332,16 +341,19 @@ const build = async (req: Request) => {
   // a collected total, shown next to Revenue collected.
   const rentRefunded = round(Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Rent)?.refunded || 0))
   const expense = Number(expenses[0]?.total || 0)
-  const paidExpenses = round(Number(expenses[0]?.paidTotal || 0))
+  const agentSettlements = round(Number(agentSettled[0]?.total || 0))
+  const creditRefunds = round(Number(creditRefunded[0]?.total || 0))
+  const paidExpenses = round(Number(expenses[0]?.paidTotal || 0) + agentSettlements + creditRefunds)
   const untrackedExpenses = Number(expenses[0]?.untrackedCount || 0)
   const untrackedExpenseAmount = round(Number(expenses[0]?.untrackedAmount || 0))
-  const rentalTotal = bookings.reduce((s, b) => s + Number(b.financialSnapshot?.rentalTotal || b.price || 0), 0)
+  const baseBookings = bookings.filter((b) => (b.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase() === env.BASE_CURRENCY.toUpperCase())
+  const rentalTotal = baseBookings.reduce((s, b) => s + Number(b.financialSnapshot?.rentalTotal || b.price || 0), 0)
   // F7 / W3 R-2 — the headline receivable is the SHARED definition
   // (utils/contractReceivable.ts): per-booking outstanding, charges
   // included, all payment dates, clamped at 0 per booking — the same
   // number the builder calls `remaining`. The old period-dated figure
   // survives as `periodReceivable` (legacy, migration only).
-  const receivables = await Promise.all(bookings.map((b) => getContractReceivable(b as never)))
+  const receivables = await Promise.all(baseBookings.map((b) => getContractReceivable(b as never)))
   const receivable = round(receivables.reduce((s, r) => s + r.outstandingBalance, 0))
   const periodReceivable = Math.max(0, rentalTotal - rent)
   const days = Math.max(1, Math.ceil((to.getTime() - from.getTime()) / 86400000))
@@ -351,7 +363,7 @@ const build = async (req: Request) => {
   // estimatedMargin = collected rent − paidExpenses. The accrual
   // figure (rent − full expenses) survives as accruedMargin.
   const channelCount = (c: string) => bookings.filter((b) => (b as { channel?: string }).channel === c).length
-  const metrics = { contracts: bookings.length, channelWhatsapp: channelCount(types.BookingChannel.WhatsApp), channelPhone: channelCount(types.BookingChannel.Phone), channelWalkIn: channelCount(types.BookingChannel.WalkIn), channelWebsite: channelCount(types.BookingChannel.Website), channelUnknown: bookings.filter((b) => !(b as { channel?: string }).channel).length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: round(bookedDays / capacity * 100), invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense) }
+  const metrics = { contracts: bookings.length, channelWhatsapp: channelCount(types.BookingChannel.WhatsApp), channelPhone: channelCount(types.BookingChannel.Phone), channelWalkIn: channelCount(types.BookingChannel.WalkIn), channelWebsite: channelCount(types.BookingChannel.Website), channelUnknown: bookings.filter((b) => !(b as { channel?: string }).channel).length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, agentSettlements, creditRefunds, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: round(bookedDays / capacity * 100), invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense) }
   return { metricDictionaryVersion: METRIC_DICTIONARY_VERSION, currency: env.BASE_CURRENCY.toUpperCase(), timezone: env.TIMEZONE, from, to, metrics }
 }
 

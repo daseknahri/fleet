@@ -6,8 +6,12 @@ import * as recurringObligationController from '../controllers/recurringObligati
 
 const routes = express.Router()
 
-routes.get(routeNames.due, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadExpenses, { allowPlatformAdminAll: true }), recurringObligationController.due)
-routes.get(routeNames.cashflow, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadExpenses, { allowPlatformAdminAll: true }), recurringObligationController.cashflow)
+// Full-proc B: monthly money + cash-flow aggregates are reports,
+// not maintenance work — Mechanic (ReadExpenses) must not read
+// loan/assurance amounts or agency net. ReadReports holders:
+// Owner/Manager/Accountant/ReadOnly.
+routes.get(routeNames.due, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports, { allowPlatformAdminAll: true }), recurringObligationController.due)
+routes.get(routeNames.cashflow, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports, { allowPlatformAdminAll: true }), recurringObligationController.cashflow)
 routes.get(routeNames.list, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadExpenses, { allowPlatformAdminAll: true }), recurringObligationController.list)
 routes.post(routeNames.recordPayment, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), recurringObligationController.recordPayment)
 routes.post(routeNames.create, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), recurringObligationController.create)

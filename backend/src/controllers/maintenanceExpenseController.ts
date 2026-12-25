@@ -31,6 +31,26 @@ const getScope = (req: Request): Record<string, unknown> => {
   return { supplier: agencySupplierId(req) || '000000000000000000000000' }
 }
 
+// Full-proc B: per-expense payment lock. Two concurrent payments
+// (different idempotency keys, two staff) both read the same
+// already-paid total and both passed the overpay cap, paying the
+// bill twice. Serialise recordPayment per expense in-process (the
+// agent-settle / cash-lock pattern); the cap re-checks inside.
+const expensePaymentLocks = new Map<string, Promise<unknown>>()
+export const withExpensePaymentLock = async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+  const previous = expensePaymentLocks.get(key) || Promise.resolve()
+  let release!: () => void
+  const current = new Promise<void>((resolve) => { release = resolve })
+  expensePaymentLocks.set(key, previous.then(() => current))
+  await previous
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (expensePaymentLocks.get(key) === current) expensePaymentLocks.delete(key)
+  }
+}
+
 /**
  * GA-PAR-16 — derived payment status: computed in payloads, never
  * stored. paid when paidAmount >= amount; partial when
@@ -62,7 +82,7 @@ export const withPaymentState = (expense: unknown): Record<string, unknown> => {
 
 const normalizePayload = (payload: bookcarsTypes.UpsertMaintenanceExpensePayload) => {
   const date = new Date(payload.date)
-  const amount = typeof payload.amount === 'number' ? payload.amount : NaN
+  const amount = typeof payload.amount === 'number' && Number.isFinite(payload.amount) ? Math.round(payload.amount * 100) / 100 : NaN
   const mileage = payload.mileage === undefined || payload.mileage === null ? undefined : (typeof payload.mileage === 'number' ? payload.mileage : NaN)
   const vendor = String(payload.vendor || '').trim()
   const note = String(payload.note || '').trim()
@@ -599,7 +619,7 @@ export const remove = async (req: Request, res: Response) => {
  * cash session (confirmed Out, F6 C-7 pattern) and the expense's
  * paidAmount is recomputed as the sum of its payment records.
  */
-export const recordPayment = async (req: Request, res: Response) => {
+const recordPaymentLocked = async (req: Request, res: Response) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
       res.status(400).send('Invalid maintenance expense')
@@ -611,7 +631,7 @@ export const recordPayment = async (req: Request, res: Response) => {
       return
     }
     const date = new Date(req.body?.date)
-    const amount = typeof req.body?.amount === 'number' ? req.body.amount : NaN
+    const amount = typeof req.body?.amount === 'number' && Number.isFinite(req.body.amount) ? Math.round(req.body.amount * 100) / 100 : NaN
     const method = req.body?.method as bookcarsTypes.RentalPaymentMethod
     const reference = String(req.body?.reference || '').trim()
     const note = String(req.body?.note || '').trim()
@@ -759,6 +779,10 @@ export const recordPayment = async (req: Request, res: Response) => {
     logger.error(`[maintenanceExpense.recordPayment] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
   }
+}
+
+export const recordPayment = async (req: Request, res: Response) => {
+  await withExpensePaymentLock(String(req.params.id || ''), () => recordPaymentLocked(req, res))
 }
 
 // GH-24 — the repair path for expense payments posted unlinked (wire with

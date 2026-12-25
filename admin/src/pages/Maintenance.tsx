@@ -475,6 +475,7 @@ const Maintenance = () => {
   // (counter) see the schedules section only; expense sections and
   // their requests stay behind ReadExpenses.
   const canReadExpenses = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ReadExpenses)
+  const canReadReports = !agencyPermissions || !agencyPermissions.loaded || agencyPermissions.can(AgencyPermission.ReadReports)
   const maintenanceDenied = !!agencyPermissions?.loaded
     && !agencyPermissions.can(AgencyPermission.ReadExpenses)
     && !agencyPermissions.can(AgencyPermission.ReadFleet)
@@ -2165,7 +2166,7 @@ return
           })()}
         </section>
 
-        {canReadExpenses && <RecurringObligations cars={cars} canManage={canManageExpenses} />}
+        {canReadReports && <RecurringObligations cars={cars} canManage={canManageExpenses} />}
 
 
         {canReadExpenses && (<>

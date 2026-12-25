@@ -284,6 +284,17 @@ export const issue = async (req: Request, res: Response) => {
     // Tax: explicit override preserved; a snapshotted rate recomputes
     // on the new subtotal; VAT-off stays 0 (HT/TTC ruling untouched).
     if (!invoice.sourceQuote && invoiceBooking) {
+      // Full-proc B: issuing while charges are still Pending would
+      // print paper that omits them; once decided they can never
+      // join this invoice (one active invoice per contract).
+      const pendingCharges = await ContractCharge.countDocuments({
+        booking: invoice.booking,
+        status: bookcarsTypes.ApprovalDecision.Pending,
+      })
+      if (pendingCharges > 0) {
+        res.status(409).send(`INVOICE_PENDING_CHARGES: ${pendingCharges} charge(s) on this contract are still pending a decision. Approve or reject them first, then issue — the invoice must carry every approved charge.`)
+        return
+      }
       const approvedAll = await ContractCharge.find({
         booking: invoice.booking,
         status: bookcarsTypes.ApprovalDecision.Approved,
@@ -310,7 +321,11 @@ export const issue = async (req: Request, res: Response) => {
       invoice.depositReturned = truth.depositReturned
       invoice.subtotal = truth.subtotal
       if (!invoice.taxOverride && typeof invoice.taxRate === 'number' && Number.isFinite(invoice.taxRate)) {
-        invoice.taxAmount = Number((truth.subtotal * (invoice.taxRate / 100)).toFixed(2))
+        // Full-proc B: VAT applies to the rent (the receivable's
+        // rentalTotalInclVat), not to approved charges — taxing the
+        // grown subtotal charged VAT twice on damage/late fees and
+        // the paper exceeded the contract due.
+        invoice.taxAmount = Number((truth.rentalTotal * (invoice.taxRate / 100)).toFixed(2))
       }
       invoice.total = Number((invoice.subtotal + invoice.taxAmount).toFixed(2))
       await invoice.save()
@@ -580,12 +595,25 @@ export const voidDraftInvoice = async (req: Request, res: Response) => {
     if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Draft || reason.length < 3 || reason.length > 1000) {
  res.status(400).send('Invalid draft invoice void'); return 
 }
-    invoice.status = bookcarsTypes.InvoiceStatus.Voided
-    invoice.voidedAt = new Date()
-    invoice.voidedBy = req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined
-    invoice.voidReason = reason
-    await invoice.save()
-    res.json(invoice)
+    // Full-proc B: conditional void — a draft issued between load
+    // and save must not be voided as a draft (numbered paper).
+    const voidedDraft = await Invoice.findOneAndUpdate(
+      { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Draft },
+      {
+        $set: {
+          status: bookcarsTypes.InvoiceStatus.Voided,
+          voidedAt: new Date(),
+          voidedBy: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
+          voidReason: reason,
+        },
+      },
+      { new: true },
+    )
+    if (!voidedDraft) {
+      res.status(409).send('INVOICE_VOID_CONFLICT: This invoice changed while voiding (it may have just been issued). Reload and retry.')
+      return
+    }
+    res.json(voidedDraft)
   } catch (err) {
  logger.error('[invoice.voidDraft]', err); res.status(500).send(i18n.t('ERROR'))
 }
@@ -766,14 +794,27 @@ export const recordDelivery = async (req: Request, res: Response) => {
     if (!Object.values(bookcarsTypes.InvoiceDeliveryChannel).includes(channel)) {
  res.status(400).send('Invalid delivery channel'); return 
 }
-    invoice.deliveries = [...(invoice.deliveries || []), {
-      channel,
-      at: new Date(),
-      by: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
-    }]
-    await invoice.save()
-    await invoice.populate(populate)
-    res.json(invoice)
+    // Full-proc B: atomic push on a still-Issued invoice — a racing
+    // void must not be overwritten by a stale delivery save.
+    const delivered = await Invoice.findOneAndUpdate(
+      { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued },
+      {
+        $push: {
+          deliveries: {
+            channel,
+            at: new Date(),
+            by: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
+          },
+        },
+      },
+      { new: true },
+    )
+    if (!delivered) {
+      res.status(409).send('INVOICE_DELIVERY_CONFLICT: This invoice changed while recording delivery. Reload and retry.')
+      return
+    }
+    await delivered.populate(populate)
+    res.json(delivered)
   } catch (err) {
     logger.error('[invoice.recordDelivery]', err)
     res.status(500).send(i18n.t('ERROR'))

@@ -9006,6 +9006,7 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
             await postRentalPayment({
               bookingId: booking._id, supplierId: booking.supplier, date: new Date(), amount: carry, currency,
               method: bookcarsTypes.RentalPaymentMethod.Other, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+              source: bookcarsTypes.RentalPaymentSource.Adjustment,
               direction: bookcarsTypes.RentalPaymentDirection.Debit,
               idempotencyKey: `breakdown-carry-out-${booking._id.toString()}-${replacement._id.toString()}`,
               actorId: scope.sessionUser._id, note: 'Breakdown: deposit carried to replacement contract (no cash movement)',
@@ -9013,6 +9014,7 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
             await postRentalPayment({
               bookingId: replacement._id, supplierId: booking.supplier, date: new Date(), amount: carry, currency,
               method: bookcarsTypes.RentalPaymentMethod.Other, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+              source: bookcarsTypes.RentalPaymentSource.Adjustment,
               direction: bookcarsTypes.RentalPaymentDirection.Credit,
               idempotencyKey: `breakdown-carry-in-${booking._id.toString()}-${replacement._id.toString()}`,
               actorId: scope.sessionUser._id, note: 'Breakdown: deposit carried from original contract (no second deposit)',
