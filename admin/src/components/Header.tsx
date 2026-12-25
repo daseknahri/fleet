@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { toast } from 'react-toastify'
 import {
   AppBar,
@@ -317,8 +317,8 @@ const Header = ({
 
   useEffect(() => {
     const init = async () => {
-      if (!hidden) {
-        if (currentUser) {
+      if (!hidden && currentUser) {
+        try {
           // H-022 (hardening Wave 4): the backend serves bank details to
           // admin and supplier accounts only (authSupplier). Staff sessions
           // must not fire this request - it returned a 403 console error on
@@ -328,14 +328,18 @@ const Header = ({
             const _bankDetails = await BankDetailsService.getBankDetails()
             setBankDetails(_bankDetails)
           }
-
+        } catch {
+          // Console-network 25 Dec 2026: a brief API restart must not
+          // reject uncaught here or wedge isLoaded - the header renders
+          // without bank details and the next mount retries.
+        } finally {
           setIsSignedIn(true)
           setIsLoaded(true)
         }
       }
     }
 
-    init()
+    void init()
   }, [hidden, currentUser])
 
   // B-C1 (B-A-13): navigating from a mobile search hit closes the
@@ -345,21 +349,50 @@ const Header = ({
   }, [location.pathname])
 
   // R18 — bottom-nav money badge: WhatsApp claims + pending refunds.
+  // Console-network 25 Dec 2026: during a deploy cutover both polls
+  // fail at transport level. Keep the last known badge (a failed
+  // poll is not "zero money waiting") and back off 60s -> 120s ->
+  // 240s instead of hammering a restarting API every minute; the
+  // axios layer already retries each GET silently first.
+  const moneyBadgePartsRef = useRef({ queue: 0, refunds: 0 })
   useEffect(() => {
-    if (!isSignedIn || !showPayments) { setMoneyBadge(0); return undefined }
+    if (!isSignedIn || !showPayments) {
+ setMoneyBadge(0); return undefined
+}
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let failures = 0
     const load = async () => {
-      try {
-        const [queue, refunds] = await Promise.all([
-          RentalPaymentService.whatsappQueue(1, 1).catch(() => null),
-          RentalPaymentService.pendingRefunds().catch(() => null),
-        ])
-        if (!cancelled) setMoneyBadge((queue?.count || 0) + (refunds?.count || 0))
-      } catch { if (!cancelled) setMoneyBadge(0) }
+      const [queue, refunds] = await Promise.all([
+        RentalPaymentService.whatsappQueue(1, 1).catch(() => null),
+        RentalPaymentService.pendingRefunds().catch(() => null),
+      ])
+      if (cancelled) {
+return
+}
+      if (queue || refunds) {
+        if (queue) {
+moneyBadgePartsRef.current.queue = queue.count || 0
+}
+        if (refunds) {
+moneyBadgePartsRef.current.refunds = refunds.count || 0
+}
+        setMoneyBadge(moneyBadgePartsRef.current.queue + moneyBadgePartsRef.current.refunds)
+        failures = 0
+      } else {
+        failures += 1
+      }
+      const delay = failures === 0 ? 60000 : Math.min(240000, 60000 * 2 ** failures)
+      timer = globalThis.setTimeout(() => {
+ void load()
+}, delay)
     }
     void load()
-    const timer = globalThis.setInterval(load, 60000)
-    return () => { cancelled = true; globalThis.clearInterval(timer) }
+    return () => {
+ cancelled = true; if (timer) {
+globalThis.clearTimeout(timer)
+}
+}
   }, [isSignedIn, showPayments, location.pathname])
 
   // R17: mobile bottom navigation is rendered only for signed-in
