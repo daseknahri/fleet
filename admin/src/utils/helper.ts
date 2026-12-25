@@ -138,9 +138,6 @@ export const error = (err?: unknown, message?: string) => {
     toast.error(err.trim().length > 400 ? `${err.trim().slice(0, 400)}…` : err.trim())
     return
   }
-  if (err && console?.log) {
-    console.log(err)
-  }
   // CreateBooking 400 fix (19 Dec 2026): surface the server's own
   // refusal text (err.response.data) instead of always showing the
   // generic toast — the operator could not tell WHICH validation

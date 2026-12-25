@@ -125,6 +125,7 @@
     "__tests__/opfix26dJourneys20261225.test.ts",
     "__tests__/opfix27a20261225.test.ts",
     "__tests__/opfix27b20261225.test.ts",
+    "__tests__/e2eD20261225.test.ts",
     "dist",
     "node_modules"
   ],

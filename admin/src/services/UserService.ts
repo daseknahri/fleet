@@ -31,7 +31,7 @@ export const assignClientAgency = (clientId: string, supplierId: string): Promis
 export const signup = (data: bookcarsTypes.SignUpPayload): Promise<number> =>
   axiosInstance
     .post(
-      '/api/admin-sign-up/ ',
+      '/api/admin-sign-up',
       data
     )
     .then((res) => res.status)
@@ -88,7 +88,7 @@ export const resend = (email?: string, reset = false, appType: string = bookcars
 export const activate = (data: bookcarsTypes.ActivatePayload): Promise<number> =>
   axiosInstance
     .post(
-      '/api/activate/ ',
+      '/api/activate',
       data,
       { withCredentials: true }
     )
@@ -174,7 +174,7 @@ export const validateAccessToken = (): Promise<number> =>
  */
 export const confirmEmail = (email: string, token: string): Promise<number> => (
   axiosInstance
-    .post(
+    .get(
       `/api/confirm-email/${encodeURIComponent(email)}/${encodeURIComponent(token)}`
     )
     .then((res) => res.status)
@@ -464,7 +464,7 @@ export const checkPassword = (id: string, pass: string): Promise<number> =>
 export const changePassword = (data: bookcarsTypes.ChangePasswordPayload): Promise<number> =>
   axiosInstance
     .post(
-      '/api/change-password/ ',
+      '/api/change-password',
       data,
       { withCredentials: true }
     )

@@ -27,7 +27,7 @@ export const getNotificationCounter = (userId: string): Promise<bookcarsTypes.No
 export const markAsRead = (userId: string, ids: string[]): Promise<number> => (
   axiosInstance
     .post(
-      `/api/mark-Notifications-as-read/${encodeURIComponent(userId)}`,
+      `/api/mark-notifications-as-read/${encodeURIComponent(userId)}`,
       { ids },
       { withCredentials: true }
     )
@@ -44,7 +44,7 @@ export const markAsRead = (userId: string, ids: string[]): Promise<number> => (
 export const markAsUnread = (userId: string, ids: string[]): Promise<number> => (
   axiosInstance
     .post(
-`/api/mark-Notifications-as-unread/${encodeURIComponent(userId)}`,
+`/api/mark-notifications-as-unread/${encodeURIComponent(userId)}`,
       { ids },
       { withCredentials: true }
     )
@@ -61,7 +61,7 @@ export const markAsUnread = (userId: string, ids: string[]): Promise<number> => 
 export const deleteNotifications = (userId: string, ids: string[]): Promise<number> => (
   axiosInstance
     .post(
-      `/api/delete-Notifications/${encodeURIComponent(userId)}`,
+      `/api/delete-notifications/${encodeURIComponent(userId)}`,
       { ids },
       { withCredentials: true }
 )
@@ -78,7 +78,7 @@ export const deleteNotifications = (userId: string, ids: string[]): Promise<numb
 export const getNotifications = (userId: string, page: number): Promise<bookcarsTypes.Result<bookcarsTypes.Notification>> => (
   axiosInstance
     .get(
-      `/api/Notifications/${encodeURIComponent(userId)}/${page}/${env.PAGE_SIZE}`,
+      `/api/notifications/${encodeURIComponent(userId)}/${page}/${env.PAGE_SIZE}`,
       { withCredentials: true }
     )
     .then((res) => res.data)
