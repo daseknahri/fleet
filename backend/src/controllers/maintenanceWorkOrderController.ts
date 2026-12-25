@@ -24,22 +24,35 @@ const scope = (req: Request): Record<string, unknown> => {
   return { supplier: selected || '000000000000000000000000' }
 }
 
-const normalize = (input: bookcarsTypes.UpsertMaintenanceWorkOrderPayload) => {
-  const start = new Date(input.scheduledStart)
-  const end = new Date(input.scheduledEnd)
-  const title = String(input.title || '').trim()
-  const vendor = String(input.vendor || '').trim()
-  const note = String(input.note || '').trim()
-  const odometer = input.odometer === undefined || input.odometer === null ? undefined : Number(input.odometer)
+// E2E-B — strict JSON types (R24/R27 pattern): String()/Number()
+// coercion stored "[object Object]" titles, turned intervalDays
+// true -> 1 and '30' -> 30, and a numeric date into 1970. Text must
+// be a string, numbers JSON numbers, dates ISO strings.
+const strictText = (value: unknown): string | null =>
+  (value === undefined || value === null ? '' : typeof value === 'string' ? value.trim() : null)
+const strictNumber = (value: unknown): number | undefined =>
+  (value === undefined || value === null ? undefined : typeof value === 'number' ? value : Number.NaN)
+const strictDate = (value: unknown): Date | undefined =>
+  (!value ? undefined : typeof value === 'string' ? new Date(value) : new Date(Number.NaN))
+
+export const normalizeMaintenanceWorkOrderPayload = (input: bookcarsTypes.UpsertMaintenanceWorkOrderPayload) => {
+  const start = strictDate(input.scheduledStart) || new Date(Number.NaN)
+  const end = strictDate(input.scheduledEnd) || new Date(Number.NaN)
+  const title = strictText(input.title)
+  const vendor = strictText(input.vendor)
+  const note = strictText(input.note)
+  const odometer = strictNumber(input.odometer)
   // 24 Dec 2026 - optional explicit schedule link: undefined = not
   // supplied (leave unchanged on update), null/'' = unlink.
   const schedule = input.schedule === undefined
     ? undefined
     : input.schedule === null || input.schedule === ''
       ? null
-      : String(input.schedule).trim()
+      : strictText(input.schedule)
   const status = input.status || bookcarsTypes.WorkOrderStatus.Scheduled
   if (!mongoose.isValidObjectId(input.car) || !title || title.length > 200
+    || vendor === null || note === null
+    || (input.schedule !== undefined && input.schedule !== null && input.schedule !== '' && typeof input.schedule !== 'string')
     || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start >= end
     || !Object.values(bookcarsTypes.MaintenanceExpenseType).includes(input.type)
     || !Object.values(bookcarsTypes.WorkOrderStatus).includes(status)
@@ -48,7 +61,7 @@ const normalize = (input: bookcarsTypes.UpsertMaintenanceWorkOrderPayload) => {
     || vendor.length > 160 || note.length > 1000) {
 return null
 }
-  return { car: input.car, title, type: input.type, status, scheduledStart: start, scheduledEnd: end, odometer, vendor, note, schedule }
+  return { car: input.car, title, type: input.type, status, scheduledStart: start, scheduledEnd: end, odometer, vendor: vendor as string, note: note as string, schedule }
 }
 
 // 24 Dec 2026 - the linked schedule must belong to the same agency
@@ -113,6 +126,13 @@ export const list = async (req: Request, res: Response) => {
     // start. Stale implies Scheduled, so it overrides an explicit
     // ?status= rather than AND-ing into an empty set.
     const query: Record<string, unknown> = { ...scope(req) }
+    // E2E-B: unknown status/stale filters are 400, never ignored.
+    if ((req.query.status !== undefined
+      && !Object.values(bookcarsTypes.WorkOrderStatus).includes(req.query.status as bookcarsTypes.WorkOrderStatus))
+      || (req.query.stale !== undefined && req.query.stale !== 'true' && req.query.stale !== 'false')) {
+      res.status(400).send('Invalid status filter')
+      return
+    }
     const requestedStatus = String(req.query.status || '').trim()
     if (Object.values(bookcarsTypes.WorkOrderStatus).includes(requestedStatus as bookcarsTypes.WorkOrderStatus)) {
       query.status = requestedStatus
@@ -151,7 +171,7 @@ export const list = async (req: Request, res: Response) => {
 export const create = async (req: Request, res: Response) => {
   try {
     const user = req.user
-    const payload = normalize(req.body as bookcarsTypes.UpsertMaintenanceWorkOrderPayload)
+    const payload = normalizeMaintenanceWorkOrderPayload(req.body as bookcarsTypes.UpsertMaintenanceWorkOrderPayload)
     const supplierId = agencySupplierId(req) || (user?.type === bookcarsTypes.UserType.Admin ? req.body?.supplier : undefined)
     if (!user || !payload || (!mongoose.isValidObjectId(supplierId) && user.type !== bookcarsTypes.UserType.Admin)) {
  res.status(400).send('Invalid work order'); return 
@@ -179,7 +199,7 @@ export const update = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) {
  res.status(400).send('Invalid work order'); return 
 }
-    const payload = normalize(req.body as bookcarsTypes.UpsertMaintenanceWorkOrderPayload)
+    const payload = normalizeMaintenanceWorkOrderPayload(req.body as bookcarsTypes.UpsertMaintenanceWorkOrderPayload)
     const row = await MaintenanceWorkOrder.findOne({ _id: req.params.id, ...scope(req) })
     if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-work-order:access')
     if (!row || !payload) {

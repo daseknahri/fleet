@@ -80,15 +80,23 @@ export const withPaymentState = (expense: unknown): Record<string, unknown> => {
   }
 }
 
-const normalizePayload = (payload: bookcarsTypes.UpsertMaintenanceExpensePayload) => {
-  const date = new Date(payload.date)
+// E2E-B — strict JSON types (R24/R27 pattern): String() coercion
+// stored "[object Object]" vendor/note text and a numeric date
+// became 1970. Text must be a string, dates ISO strings.
+const strictText = (value: unknown): string | null =>
+  (value === undefined || value === null ? '' : typeof value === 'string' ? value.trim() : null)
+const strictDate = (value: unknown): Date =>
+  (typeof value === 'string' && value ? new Date(value) : new Date(Number.NaN))
+
+export const normalizeMaintenanceExpensePayload = (payload: bookcarsTypes.UpsertMaintenanceExpensePayload) => {
+  const date = strictDate(payload.date)
   const amount = typeof payload.amount === 'number' && Number.isFinite(payload.amount) ? Math.round(payload.amount * 100) / 100 : NaN
   const mileage = payload.mileage === undefined || payload.mileage === null ? undefined : (typeof payload.mileage === 'number' ? payload.mileage : NaN)
-  const vendor = String(payload.vendor || '').trim()
-  const note = String(payload.note || '').trim()
-  const receipt = payload.receipt === null ? null : (payload.receipt === undefined ? undefined : String(payload.receipt).trim())
+  const vendor = strictText(payload.vendor)
+  const note = strictText(payload.note)
+  const receipt = payload.receipt === null ? null : (payload.receipt === undefined ? undefined : strictText(payload.receipt))
   // GA-PAR-16: car is OPTIONAL (absent/null/'' = general expense).
-  const carRaw = payload.car === null || payload.car === undefined ? '' : String(payload.car).trim()
+  const carRaw = payload.car === null || payload.car === undefined ? '' : strictText(payload.car)
   const car = carRaw === '' ? undefined : carRaw
   // GA-PAR-16: paidAmount — undefined = not supplied, null = untracked,
   // otherwise a number that must satisfy 0 <= paidAmount <= amount.
@@ -108,16 +116,19 @@ const normalizePayload = (payload: bookcarsTypes.UpsertMaintenanceExpensePayload
     ? undefined
     : payload.workOrder === null
       ? null
-      : String(payload.workOrder).trim()
+      : strictText(payload.workOrder)
   // Next pass - category: undefined = not supplied, null = uncategorised,
   // otherwise an id (validated by the caller against the agency).
   const category = payload.category === undefined
     ? undefined
     : payload.category === null
       ? null
-      : String(payload.category).trim()
+      : strictText(payload.category)
 
-  if ((car !== undefined && !mongoose.isValidObjectId(car))
+  if (vendor === null || note === null || receipt === null || carRaw === null
+    || (payload.workOrder !== undefined && payload.workOrder !== null && typeof payload.workOrder !== 'string')
+    || (payload.category !== undefined && payload.category !== null && typeof payload.category !== 'string')
+    || (car !== undefined && !mongoose.isValidObjectId(car))
     || (workOrder !== undefined && workOrder !== null && !mongoose.isValidObjectId(workOrder))
     || (category !== undefined && category !== null && !mongoose.isValidObjectId(category))
     || Number.isNaN(date.getTime())
@@ -133,7 +144,7 @@ const normalizePayload = (payload: bookcarsTypes.UpsertMaintenanceExpensePayload
     return null
   }
 
-  return { car, date, type: payload.type, amount, paidAmount, mileage, vendor, note, receipt, workOrder, category }
+  return { car, date, type: payload.type, amount, paidAmount, mileage, vendor: vendor as string, note: note as string, receipt, workOrder, category }
 }
 
 /**
@@ -319,7 +330,7 @@ export const create = async (req: Request, res: Response) => {
     if (rejectDeclaredPaidAmount(req, res)) {
       return
     }
-    const payload = normalizePayload(req.body as bookcarsTypes.UpsertMaintenanceExpensePayload)
+    const payload = normalizeMaintenanceExpensePayload(req.body as bookcarsTypes.UpsertMaintenanceExpensePayload)
     const supplierId = agencySupplierId(req)
     if (!user || !payload || (!supplierId && user.type !== bookcarsTypes.UserType.Admin)) {
       res.status(400).send('Invalid maintenance expense')
@@ -411,7 +422,7 @@ export const update = async (req: Request, res: Response) => {
     if (rejectDeclaredPaidAmount(req, res)) {
       return
     }
-    const payload = normalizePayload(req.body as bookcarsTypes.UpsertMaintenanceExpensePayload)
+    const payload = normalizeMaintenanceExpensePayload(req.body as bookcarsTypes.UpsertMaintenanceExpensePayload)
     if (!user || !payload || !mongoose.isValidObjectId(req.params.id)) {
       res.status(400).send('Invalid maintenance expense')
       return

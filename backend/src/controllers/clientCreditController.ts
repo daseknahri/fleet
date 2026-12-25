@@ -10,6 +10,7 @@ import { agencySupplierId } from '../utils/agencyAuthorization'
 import { clientCreditBalance, creditSpendable } from '../utils/clientCredit'
 import { getPurposeRemaining, postRentalPayment, LedgerError } from '../utils/ledger'
 import { assertJournalOutPossible, postJournalOut, JournalOutError } from '../utils/journalOut'
+import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 
 /**
  * Full-SAAS gap hunt 2026-12-24 (Track A) — client credit ledger API.
@@ -30,8 +31,12 @@ export const getClientCredit = async (req: Request, res: Response) => {
       res.status(400).send('Invalid client credit request')
       return
     }
-    const entries = await ClientCredit.find({ supplier, client }).sort({ createdAt: 1 }).lean()
     const currency = typeof req.query.currency === 'string' && req.query.currency ? req.query.currency.toUpperCase() : 'MAD'
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      res.status(400).send('Invalid currency')
+      return
+    }
+    const entries = await ClientCredit.find({ supplier, client }).sort({ createdAt: 1 }).lean()
     res.json({ client, currency, balance: clientCreditBalance(entries as never, currency), entries })
   } catch (err) {
     logger.error('[clientCredit.get]', err)
@@ -49,6 +54,13 @@ const creditKeyForms = (supplier: string, idempotencyKey: string): string[] =>
   [idempotencyKey, creditStoredKey(supplier, idempotencyKey)]
 
 const recordedBy = (req: Request): string | undefined => (req.user?._id && mongoose.isValidObjectId(req.user._id) ? String(req.user._id) : undefined)
+
+// E2E-B — strict JSON number (R24 pattern): Number() coerced
+// true -> 1 MAD, [100] -> 100, '100'/'0x64' -> 100 on a money-out
+// path. The balance/rent caps bounded the damage; the type lie is
+// still refused at the door, with the R29 money ceiling.
+export const strictCreditAmount = (value: unknown): number =>
+  (typeof value === 'number' ? value : Number.NaN)
 const r2 = (n: number) => Math.round(n * 100) / 100
 
 /**
@@ -115,9 +127,9 @@ export const applyClientCredit = async (req: Request, res: Response) => {
   try {
     const supplier = supplierFor(req)
     const bookingId = req.body?.booking
-    const requested = Number(req.body?.amount)
+    const requested = strictCreditAmount(req.body?.amount)
     if (!supplier || !mongoose.isValidObjectId(supplier) || !mongoose.isValidObjectId(bookingId)
-      || !Number.isFinite(requested) || requested <= 0) {
+      || !Number.isFinite(requested) || requested <= 0 || exceedsMoneyCeiling(requested)) {
       res.status(400).send('Invalid client credit apply: booking and a positive amount are required')
       return
     }
@@ -206,14 +218,18 @@ export const refundClientCredit = async (req: Request, res: Response) => {
   try {
     const supplier = supplierFor(req)
     const client = req.body?.client
-    const requested = Number(req.body?.amount)
+    const requested = strictCreditAmount(req.body?.amount)
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
     if (!supplier || !mongoose.isValidObjectId(supplier) || !mongoose.isValidObjectId(client)
-      || !Number.isFinite(requested) || requested <= 0 || reason.length < 3) {
+      || !Number.isFinite(requested) || requested <= 0 || exceedsMoneyCeiling(requested) || reason.length < 3) {
       res.status(400).send('Invalid client credit refund: client, positive amount and a reason (3+ characters) are required')
       return
     }
     const currency = typeof req.body?.currency === 'string' && req.body.currency ? req.body.currency.toUpperCase() : 'MAD'
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      res.status(400).send('Invalid currency')
+      return
+    }
     // Full-proc B: a credit refund is real money leaving. The method
     // decides the journal leg (default cash); cash without an open
     // session is refused before the balance is debited.

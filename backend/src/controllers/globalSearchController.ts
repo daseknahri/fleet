@@ -9,6 +9,7 @@ import User from '../models/User'
 import * as logger from '../utils/logger'
 import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
 import { notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
+import { normalizeDigits } from '../utils/digits'
 
 /**
  * GA-Q4-2 (#52) — agency-scoped global search (read-only).
@@ -38,7 +39,9 @@ export const globalSearch = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.GlobalSearchPayload } = req
     const rawKeyword = typeof body?.keyword === 'string' ? body.keyword : ''
-    const keyword = rawKeyword.trim()
+    // E2E-B: searching a phone/CIN typed in Arabic-Indic or
+    // fullwidth digits must find the ASCII-stored record.
+    const keyword = normalizeDigits(rawKeyword.trim())
 
     if (keyword.length > bookcarsTypes.GLOBAL_SEARCH_MAX_KEYWORD_LENGTH) {
       res.status(400).send('Invalid keyword')

@@ -283,8 +283,14 @@ export const create = async (req: Request, res: Response) => {
         logger.error('[agencyMembership.create] Failed to clean up unlinked staff user', cleanupErr)
       }
     }
+    // E2E-B: a duplicate race (email / supplier+user unique index)
+    // is a 409; any other failure is a server fault, not a 400.
+    if ((err as { code?: number })?.code === 11000) {
+      sendError(res, 409, 'This staff user is already linked to the agency')
+      return
+    }
     logger.error('[agencyMembership.create] Failed to create membership', err)
-    res.status(400).send('Unable to create agency membership')
+    res.status(500).send('Unable to create agency membership')
   }
 }
 
@@ -379,8 +385,12 @@ export const update = async (req: Request, res: Response) => {
     const publicStaffUser = await User.findById(membership.user).select(publicUserFields).lean()
     res.json({ ...membership.toObject(), user: publicStaffUser })
   } catch (err) {
+    if ((err as { code?: number })?.code === 11000) {
+      sendError(res, 409, 'This staff user is already linked to the agency')
+      return
+    }
     logger.error('[agencyMembership.update] Failed to update membership', err)
-    res.status(400).send('Unable to update agency membership')
+    res.status(500).send('Unable to update agency membership')
   }
 }
 
@@ -423,6 +433,6 @@ export const remove = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error('[agencyMembership.remove] Failed to remove membership', err)
-    res.status(400).send('Unable to remove agency membership')
+    res.status(500).send('Unable to remove agency membership')
   }
 }

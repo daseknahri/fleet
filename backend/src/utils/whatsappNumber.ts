@@ -8,8 +8,12 @@
 // Anything else (too short/long, letters, a bare local number that is
 // not the Moroccan shape) is refused so the agency fixes it at save
 // time instead of the customer discovering a dead link.
+import { normalizeDigits } from './digits'
+
 export const normalizeWhatsAppNumber = (raw: unknown): { ok: true, value: string } | { ok: false } => {
-  const trimmed = String(raw || '').trim()
+  // E2E-B: Arabic-Indic/fullwidth digits normalise to the ASCII
+  // E.164 form that is stored and used in wa.me links.
+  const trimmed = normalizeDigits(String(raw || '').trim())
   if (!trimmed) {
     return { ok: true, value: '' }
   }
