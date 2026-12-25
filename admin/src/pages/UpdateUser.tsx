@@ -35,7 +35,8 @@ import Avatar from '@/components/Avatar'
 import DatePicker from '@/components/DatePicker'
 import DriverLicense from '@/components/DriverLicense'
 import ClientDocuments from '@/components/ClientDocuments'
-import { schema, FormFields } from '@/models/UserForm'
+import { makeSchema, FormFields } from '@/models/UserForm'
+import { isPlausiblePhone } from '@/utils/clientWarnings'
 import { strings as blStrings } from '@/lang/booking-list'
 import { strings as cuStrings } from '@/lang/create-user'
 import SupplierSelectList from '@/components/SupplierSelectList'
@@ -70,7 +71,7 @@ const UpdateUser = () => {
     setValue,
     trigger,
   } = useForm<FormFields>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(makeSchema(user?.phone, user?.whatsappNumber)),
     mode: 'onBlur',
     defaultValues: {
       type: '',
@@ -775,7 +776,9 @@ const UpdateUser = () => {
                   }}
                 />
                 <FormHelperText error={!!errors.phone}>
-                  {errors.phone?.message || (driver && !email?.trim() ? commonStrings.PHONE_REQUIRED_NO_EMAIL : '')}
+                  {errors.phone?.message || (phone && user?.phone === phone && !isPlausiblePhone(phone)
+                    ? commonStrings.PHONE_EXISTING_INVALID
+                    : (driver && !email?.trim() ? commonStrings.PHONE_REQUIRED_NO_EMAIL : ''))}
                 </FormHelperText>
               </FormControl>
 

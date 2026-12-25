@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Button,
   Typography,
@@ -36,8 +36,14 @@ const Clients = () => {
   // F5b (W2-04): client-list filters, passed down to UserList (which
   // sends them as GetUsersBody.filters). Held in state so the object
   // identity only changes on user action.
-  const [filters, setFilters] = useState<bookcarsTypes.ClientListFilters>({})
-  const hasActiveFilters = !!(filters.clientStatus || filters.clientType || filters.missingDocs || filters.hasContracts)
+  // Opfix26 C - dashboard action queue deep-links here with
+  // ?attention=1 (missing documents / invalid phone).
+  const [searchParams] = useSearchParams()
+  const [filters, setFilters] = useState<bookcarsTypes.ClientListFilters>(() => ({
+    ...(searchParams.get('attention') === '1' ? { attention: true } : {}),
+    ...(searchParams.get('missingDocs') === '1' ? { missingDocs: true } : {}),
+  }))
+  const hasActiveFilters = !!(filters.clientStatus || filters.clientType || filters.missingDocs || filters.hasContracts || filters.attention)
 
   return (
     <Layout strict onLoad={setUser}>
@@ -103,6 +109,16 @@ const Clients = () => {
                   />
                 )}
                 label={strings.FILTER_MISSING_DOCS}
+              />
+              <FormControlLabel
+                control={(
+                  <Checkbox
+                    checked={!!filters.attention}
+                    onChange={(e) => setFilters({ ...filters, attention: e.target.checked || undefined })}
+                    color="primary"
+                  />
+                )}
+                label={strings.FILTER_ATTENTION}
               />
               <FormControlLabel
                 control={(

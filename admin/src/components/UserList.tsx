@@ -29,7 +29,7 @@ import { useTheme } from '@mui/material/styles'
 import {
   Edit as EditIcon,
   Delete as DeleteIcon,
-  AccountCircle, Check as VerifiedIcon
+  AccountCircle, Check as VerifiedIcon, WarningAmber as WarningIcon
 } from '@mui/icons-material'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
@@ -40,6 +40,7 @@ import { strings as trashStrings } from '@/lang/trash'
 import * as helper from '@/utils/helper'
 import * as UserService from '@/services/UserService'
 import { clientStatusLabel, clientTypeLabel } from '@/components/ClientDocuments'
+import { isPlausiblePhone } from '@/utils/clientWarnings'
 
 import '@/assets/css/user-list.css'
 
@@ -292,6 +293,19 @@ const UserList = ({
         headerName: commonStrings.PHONE,
         flex: 1,
         minWidth: 150,
+        // Opfix26 C - a stored short/invalid phone is flagged in the
+        // list, never presented as a usable contact number.
+        renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.User, string>) => {
+          const invalid = row.phoneInvalid ?? (!!value?.trim() && !isPlausiblePhone(value))
+          return invalid ? (
+            <Tooltip title={strings.PHONE_INVALID_WARNING}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <WarningIcon color="warning" fontSize="small" />
+                <span>{value}</span>
+              </span>
+            </Tooltip>
+          ) : <span>{value}</span>
+        },
         valueGetter: (value: string) => value,
       },
       {
@@ -416,7 +430,22 @@ const UserList = ({
           // every caller); callers without ReadPrivateDocuments no longer
           // receive the documents array. Fall back to the array length
           // when the array is present.
-          renderCell: ({ row }: GridRenderCellParams<bookcarsTypes.User>) => <span>{row.clientDocumentsCount ?? row.clientDocuments?.length ?? 0}</span>,
+          // Opfix26 C - 0 documents / expired identity is a warning,
+          // not a bare number the operator has to interpret.
+          renderCell: ({ row }: GridRenderCellParams<bookcarsTypes.User>) => {
+            const count = row.clientDocumentsCount ?? row.clientDocuments?.length ?? 0
+            const warning = row.documentsExpired
+              ? strings.DOCUMENTS_EXPIRED
+              : (row.documentsMissing || count === 0) ? strings.DOCUMENTS_MISSING : ''
+            return warning ? (
+              <Tooltip title={warning}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <WarningIcon color="warning" fontSize="small" />
+                  <span>{`${count} — ${warning}`}</span>
+                </span>
+              </Tooltip>
+            ) : <span>{count}</span>
+          },
           valueGetter: (value: bookcarsTypes.ClientDocument[] | undefined, row: bookcarsTypes.User) => row.clientDocumentsCount ?? row.clientDocuments?.length ?? value?.length ?? 0,
         },
       ]

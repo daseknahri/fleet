@@ -171,6 +171,27 @@ export const getNotifications = async (req: Request, res: Response) => {
       },
     ])
 
+    // Opfix26 C - the admin inbox mixes every agency owner's rows;
+    // label each row with its agency so multi-agency reads are not
+    // anonymous. The admin's own rows carry no agency label.
+    const resultData = notifications?.[0]?.resultData as Record<string, unknown>[] | undefined
+    if (Array.isArray(resultData) && resultData.length > 0) {
+      const owners = await User.find({ _id: { $in: inboxIds } })
+        .select('fullName companyName type').lean()
+      const agencyByOwner = new Map(
+        owners
+          .filter((owner) => owner.type === bookcarsTypes.UserType.Supplier)
+          .map((owner) => [String(owner._id), owner.companyName || owner.fullName || '']),
+      )
+      for (const row of resultData) {
+        const agencyName = agencyByOwner.get(String(row.user))
+        if (agencyName) {
+          row.agencyId = String(row.user)
+          row.agencyName = agencyName
+        }
+      }
+    }
+
     res.json(notifications)
   } catch (err) {
     logger.error(`[notification.getNotifications] ${i18n.t('ERROR')} ${_userId}`, err)

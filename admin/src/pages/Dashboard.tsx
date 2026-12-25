@@ -289,7 +289,7 @@ const Dashboard = () => {
   // R15 — action-queue counts (approvals / cancel / amend / refunds).
   // null = that count could not be loaded (permission or error): the
   // chip shows a dash, never a false zero.
-  const [queue, setQueue] = useState<{ status: BlockStatus, approvals: number | null, cancels: number | null, amends: number | null, refunds: number | null, whatsapp: number | null }>({ status: 'loading', approvals: null, cancels: null, amends: null, refunds: null, whatsapp: null })
+  const [queue, setQueue] = useState<{ status: BlockStatus, approvals: number | null, cancels: number | null, amends: number | null, refunds: number | null, whatsapp: number | null, customers: number | null }>({ status: 'loading', approvals: null, cancels: null, amends: null, refunds: null, whatsapp: null, customers: null })
   const [widgetPrefs, setWidgetPrefs] = useState<WidgetPrefs>(defaultPrefs)
   const prefsLoadedForRef = useRef<string>('')
 
@@ -442,7 +442,7 @@ const Dashboard = () => {
       if (Array.isArray(info)) return info[0]?.totalRecords ?? row?.resultData?.length ?? 0
       return info?.totalRecord ?? row?.resultData?.length ?? 0
     }
-    const [approvals, cancels, amends, refunds, whatsapp] = await Promise.allSettled([
+    const [approvals, cancels, amends, refunds, whatsapp, customers] = await Promise.allSettled([
       // UIUX-roles 17 Dec: never call queues the role cannot read
       // (accountant/mechanic/read-only dashboard 403 console errors).
       widgetDenied(AgencyPermission.ReadApprovals)
@@ -462,14 +462,24 @@ const Dashboard = () => {
       widgetDenied(AgencyPermission.ReadPayments)
         ? Promise.reject(new Error('no-read-payments'))
         : RentalPaymentService.whatsappQueue(1, 1),
+      // Opfix26 C (operator gap 12) - customers with missing/expired
+      // documents or an invalid stored phone join the action queue;
+      // they were invisible until someone opened the Clients list.
+      widgetDenied(AgencyPermission.ReadClients)
+        ? Promise.reject(new Error('no-read-clients'))
+        : UserService.getUsers(
+          { user: userRef.current?._id || '', types: [bookcarsTypes.UserType.User], filters: { attention: true } },
+          '', 1, 1,
+        ),
     ])
     setQueue({
-      status: [approvals, cancels, amends, refunds, whatsapp].every((r) => r.status === 'rejected') ? 'error' : 'ready',
+      status: [approvals, cancels, amends, refunds, whatsapp, customers].every((r) => r.status === 'rejected') ? 'error' : 'ready',
       approvals: approvals.status === 'fulfilled' ? approvals.value.filter((a) => a.status === bookcarsTypes.ApprovalDecision.Pending).length : null,
       cancels: cancels.status === 'fulfilled' ? totalOf(cancels.value) : null,
       amends: amends.status === 'fulfilled' ? totalOf(amends.value) : null,
       refunds: refunds.status === 'fulfilled' ? refunds.value.count : null,
       whatsapp: whatsapp.status === 'fulfilled' ? whatsapp.value.count : null,
+      customers: customers.status === 'fulfilled' ? totalOf(customers.value) : null,
     })
   }, [])
 
@@ -510,7 +520,7 @@ const Dashboard = () => {
         // with [] only add second error toasts. Show empty blocks.
         setBookingsBlock({ status: 'ready', data: [], partial: false })
         setCarsBlock({ status: 'ready', data: [], partial: false })
-        setQueue({ status: 'ready', approvals: null, cancels: null, amends: null, refunds: null, whatsapp: null })
+        setQueue({ status: 'ready', approvals: null, cancels: null, amends: null, refunds: null, whatsapp: null, customers: null })
         return
       }
       void loadBookings(supplierIds)
@@ -1525,8 +1535,11 @@ const Dashboard = () => {
               {(queue.status === 'loading' || (queue.whatsapp ?? 0) > 0) && (
                 <Button className={queue.whatsapp ? undefined : 'agency-dashboard__queue-zero'} variant={queue.whatsapp ? 'contained' : 'outlined'} color={queue.whatsapp ? 'warning' : 'inherit'} onClick={() => navigate('/whatsapp-payments')}>{`${strings.PENDING_WHATSAPP}: ${queue.status === 'loading' ? '…' : queue.whatsapp ?? '—'}`}</Button>
               )}
+              {(queue.status === 'loading' || (queue.customers ?? 0) > 0) && (
+                <Button className={queue.customers ? undefined : 'agency-dashboard__queue-zero'} variant={queue.customers ? 'contained' : 'outlined'} color={queue.customers ? 'warning' : 'inherit'} onClick={() => navigate('/clients?attention=1')}>{`${strings.CUSTOMERS_ATTENTION}: ${queue.status === 'loading' ? '…' : queue.customers ?? '—'}`}</Button>
+              )}
             </Stack>
-            {queue.status === 'ready' && !queue.approvals && !queue.cancels && !queue.amends && !queue.refunds && !queue.whatsapp && awaitingList.length === 0 && (
+            {queue.status === 'ready' && !queue.approvals && !queue.cancels && !queue.amends && !queue.refunds && !queue.whatsapp && !queue.customers && awaitingList.length === 0 && (
               <Typography color="text.secondary">{helpStrings.NO_DECISIONS_TODAY}</Typography>
             )}
             <Typography component="h3" className="agency-dashboard__panel-title" sx={{ mt: 2 }}>{`${strings.PAYMENT_DEADLINES} (${bookingsBlock.status === 'ready' ? paymentDeadlines.length : '…'})`}</Typography>

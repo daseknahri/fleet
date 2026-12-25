@@ -1,12 +1,18 @@
 import { z } from 'zod'
-import isMobilePhone from 'validator/es/lib/isMobilePhone'
 import { intervalToDuration } from 'date-fns'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
 import env from '@/config/env.config'
+import { isPlausiblePhone } from '@/utils/clientWarnings'
 
-export const schema = z.object({
+// Opfix26 C (operator gap 12) - a 7-digit phone (0521454) passed the
+// old any-locale isMobilePhone check and was stored as usable contact.
+// New/changed numbers must be plausible (9-15 digits). An unchanged
+// already-saved invalid number stays allowed so existing records
+// remain editable; the form warns about it instead of locking the
+// operator out of every other field.
+export const makeSchema = (existingPhone?: string, existingWhatsappNumber?: string) => z.object({
   // F5b (W2-22): the full name must be non-blank — the server requires
   // it and an empty name used to pass zod and fail server-side generic.
   fullName: z.string().refine((val) => val.trim().length > 0, { message: commonStrings.FIELD_NOT_VALID }),
@@ -14,8 +20,8 @@ export const schema = z.object({
   // the superRefine below requires a phone instead for clients and
   // keeps email mandatory for login accounts (supplier/admin).
   email: z.string().refine((val) => !val.trim() || z.string().email().safeParse(val.trim()).success, { message: commonStrings.EMAIL_NOT_VALID }),
-  phone: z.string().refine((val) => !val || isMobilePhone(val), { message: commonStrings.PHONE_NOT_VALID }).optional(),
-  whatsappNumber: z.string().refine((val) => !val || isMobilePhone(val), { message: commonStrings.PHONE_NOT_VALID }).optional(),
+  phone: z.string().refine((val) => !val || isPlausiblePhone(val) || val === existingPhone, { message: commonStrings.PHONE_NOT_VALID }).optional(),
+  whatsappNumber: z.string().refine((val) => !val || isPlausiblePhone(val) || val === existingWhatsappNumber, { message: commonStrings.PHONE_NOT_VALID }).optional(),
   location: z.string().optional(),
   bio: z.string().optional(),
   type: z.enum([...bookcarsHelper.getAllUserTypes()] as [string, ...string[]]),
@@ -72,5 +78,7 @@ export const schema = z.object({
     })
   }
 })
+
+export const schema = makeSchema()
 
 export type FormFields = z.infer<typeof schema>
