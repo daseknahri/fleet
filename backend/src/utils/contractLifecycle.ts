@@ -72,8 +72,14 @@ export const eligibilityWarnings = (driver: { birthDate?: Date | string, license
   if (driver.birthDate) {
     const birth = new Date(driver.birthDate)
     if (!Number.isNaN(birth.getTime())) {
-      const ageAt = from && !Number.isNaN(from.getTime()) ? from.getTime() : Date.now()
-      const age = Math.floor((ageAt - birth.getTime()) / (365.25 * 24 * 60 * 60 * 1000))
+      const ageAt = from && !Number.isNaN(from.getTime()) ? from : new Date()
+      // Calendar age: a 365.25-day approximation calls some drivers
+      // 22 on their exact 23rd birthday (leap-day distribution).
+      let age = ageAt.getUTCFullYear() - birth.getUTCFullYear()
+      const birthdayThisYear = Date.UTC(ageAt.getUTCFullYear(), birth.getUTCMonth(), birth.getUTCDate())
+      if (ageAt.getTime() < birthdayThisYear) {
+        age -= 1
+      }
       if (age < minAge) warnings.push(`Driver age ${age} is under the minimum ${minAge}`)
     }
   }

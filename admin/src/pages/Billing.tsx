@@ -91,7 +91,7 @@ const Billing = () => {
   return (
     <Layout onLoad={() => {}} strict>
       <div className="commercial-page">
-        <h1>{strings.BILLING_TITLE}<HelpIcon text={helpStrings.HELP_SUBSCRIPTION_149} /></h1>
+        <h1>{strings.BILLING_TITLE}<HelpIcon text={helpStrings.HELP_SUBSCRIPTION} /></h1>
         <p className="subtitle">{strings.BILLING_SUBTITLE}</p>
         {error && (
           <div className="commercial-alert block" role="alert">

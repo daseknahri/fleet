@@ -1,48 +1,49 @@
 import LocalizedStrings from 'localized-strings'
 import * as langHelper from '@/utils/langHelper'
-import env from '@/config/env.config'
 
+// About copy (opfix26-d): {name} is replaced at render with the
+// configured agency name, or the platform brand as fallback.
+// Truthful service description only - no invented claims.
 const strings = new LocalizedStrings({
   fr: {
-    TITLE1: `${env.WEBSITE_NAME} - Votre service de location de voitures`,
-    SUBTITLE1: 'Votre partenaire de confiance pour la location de voitures',
-    CONTENT1: `Chez ${env.WEBSITE_NAME}, nous comprenons que chaque voyage est unique. Nous nous engageons à fournir à nos clients une sélection diversifiée de véhicules qui répondent à tous les besoins de voyage. Que vous exploriez une ville, que vous vous déplaciez pour affaires ou que vous recherchiez l'aventure, nos services de location de voitures fiables garantissent que votre aventure commence en toute transparence. Notre mission est de fournir un service client exceptionnel, rendant votre expérience agréable et sans stress. Avec des tarifs compétitifs, une variété de véhicules bien entretenus et une équipe dédiée prête à vous aider, nous nous efforçons d'être votre partenaire de confiance sur la route. Choisissez ${env.WEBSITE_NAME} pour tous vos besoins de location de voiture et découvrez la liberté d'explorer à votre rythme.`,
-    TITLE2: `Pourquoi choisir ${env.WEBSITE_NAME}`,
-    SUBTITLE2: "Découvrez l'excellence à chaque voyage",
-    CONTENT2: "Profitez d'une commodité, d'une fiabilité et d'une valeur inégalées avec notre service de location de voitures. Des réservations sans effort aux véhicules de haute qualité, nous sommes votre partenaire de voyage de confiance.",
-    FIND_DEAL: 'Trouver une Offre',
-    PRICING: 'Tarification',
-
+    TITLE1: "{name} - Location de voitures",
+    SUBTITLE1: "Louez une voiture avec des conditions claires, convenues avant de partir",
+    CONTENT1: "{name} loue des voitures pour vos déplacements, votre travail et vos trajets du quotidien. Avant la remise du véhicule, le prix de location, la caution remboursable et la franchise d'assurance sont convenus et écrits dans le contrat, et l'état du véhicule est constaté avec vous au départ et au retour.",
+    TITLE2: "Pourquoi louer chez {name}",
+    SUBTITLE2: "Prix clair, caution claire, retour clair",
+    CONTENT2: "Vous connaissez le total de la location avant de confirmer, le montant de la caution retenue et quand elle vous est rendue, et ce que vous paieriez si le véhicule était endommagé. Votre contrat et votre facture restent disponibles auprès de l'agence.",
+    FIND_DEAL: "Trouver une offre",
+    PRICING: "Tarification",
   },
   en: {
-    TITLE1: `${env.WEBSITE_NAME} - Your Premier Car Rental Service`,
-    SUBTITLE1: 'Your Trusted Partner for Car Rentals',
-    CONTENT1: `At ${env.WEBSITE_NAME}, we understand that every journey is unique. We are committed to providing our customers with a diverse selection of vehicles that cater to every travel need. Whether you're exploring a city, commuting for business, or seeking adventure, our reliable car rental services ensure that your adventure begins seamlessly. Our mission is to deliver exceptional customer service, making your experience enjoyable and stress-free. With competitive rates, a variety of well-maintained vehicles, and a dedicated team ready to assist you, we strive to be your trusted partner on the road. Choose ${env.WEBSITE_NAME} for all your car rental needs and experience the freedom to explore at your own pace.`,
-    TITLE2: `Why Choose ${env.WEBSITE_NAME}`,
-    SUBTITLE2: 'Experience Excellence in Every Journey',
-    CONTENT2: "Enjoy unmatched convenience, reliability, and value with our premier car rental service. From effortless bookings to high-quality vehicles, we're your trusted travel partner.",
-    FIND_DEAL: 'Find Deal',
-    PRICING: 'Pricing',
+    TITLE1: "{name} - Car rental",
+    SUBTITLE1: "Rent a car with clear terms, agreed before you drive",
+    CONTENT1: "{name} rents cars for trips, work and everyday travel. Before handover, the rental price, the refundable deposit and the insurance franchise are agreed and written in the contract, and the car condition is recorded with you at pickup and return.",
+    TITLE2: "Why rent with {name}",
+    SUBTITLE2: "Clear price, clear deposit, clear return",
+    CONTENT2: "You know the rental total before you confirm, what deposit is held and when it is returned, and what you would pay if the car is damaged. Your contract and invoice documents stay available from the agency.",
+    FIND_DEAL: "Find a car",
+    PRICING: "Pricing",
   },
   ar: {
-    TITLE1: `${env.WEBSITE_NAME} - خدمة تأجير السيارات المميزة`,
-    SUBTITLE1: 'شريكك الموثوق لتأجير السيارات',
-    CONTENT1: `في ${env.WEBSITE_NAME}، ندرك أن كل رحلة فريدة من نوعها. نلتزم بتزويد عملائنا بتشكيلة متنوعة من المركبات تلبي جميع احتياجات السفر. سواء كنت تستكشف مدينة، أو تتنقل للعمل، أو تبحث عن المغامرة، فإن خدمات تأجير السيارات الموثوقة لدينا تضمن أن تبدأ مغامرتك بسلاسة. مهمتنا هي تقديم خدمة عملاء استثنائية تجعل تجربتك ممتعة وخالية من التوتر. بفضل أسعار تنافسية ومجموعة من المركبات المُصانة جيداً وفريق متفانٍ جاهز لمساعدتك، نسعى لأن نكون شريكك الموثوق على الطريق. اختر ${env.WEBSITE_NAME} لجميع احتياجات تأجير السيارات واستمتع بحرية الاستكشاف بالوتيرة التي تناسبك.`,
-    TITLE2: `لماذا تختار ${env.WEBSITE_NAME}`,
-    SUBTITLE2: 'استمتع بالتميز في كل رحلة',
-    CONTENT2: 'استمتع براحة وموثوقية وقيمة لا مثيل لها مع خدمة تأجير السيارات المميزة لدينا. من الحجوزات السهلة إلى المركبات عالية الجودة، نحن شريكك الموثوق في السفر.',
-    FIND_DEAL: 'ابحث عن عرض',
-    PRICING: 'التسعير',
+    TITLE1: "{name} - كراء السيارات",
+    SUBTITLE1: "اكرِ سيارة بشروط واضحة متفق عليها قبل الانطلاق",
+    CONTENT1: "تؤجر {name} السيارات لرحلاتكم وعملكم وتنقلاتكم اليومية. قبل تسليم السيارة، يتم الاتفاق على ثمن الكراء ومبلغ الضمان القابل للاسترجاع ومبلغ التحمل في التأمين وتدوينها في العقد، وتتم معاينة حالة السيارة معكم عند الانطلاق وعند الرجوع.",
+    TITLE2: "لماذا تكرون عند {name}",
+    SUBTITLE2: "ثمن واضح، ضمان واضح، رجوع واضح",
+    CONTENT2: "تعرفون مجموع ثمن الكراء قبل التأكيد، ومبلغ الضمان المحتجَز ومتى يُرجَع إليكم، وما ستدفعونه إذا تعرضت السيارة لأضرار. يبقى عقدكم وفاتورتكم متاحين لدى الوكالة.",
+    FIND_DEAL: "ابحث عن سيارة",
+    PRICING: "الأسعار",
   },
   es: {
-    TITLE1: `${env.WEBSITE_NAME} - Su servicio de alquiler de coches`,
-    SUBTITLE1: 'Su socio de confianza para alquileres de coches',
-    CONTENT1: `En ${env.WEBSITE_NAME}, entendemos que cada viaje es único. Nos comprometemos a brindarles a nuestros clientes una selección diversa de vehículos que satisfagan todas las necesidades de viaje. Ya sea que esté explorando una ciudad, viajando por negocios o buscando aventuras, nuestros confiables servicios de alquiler de automóviles garantizan que su aventura comience sin problemas. Nuestra misión es brindar un servicio al cliente excepcional, haciendo que su experiencia sea agradable y sin estrés. Con tarifas competitivas, una variedad de vehículos bien mantenidos y un equipo dedicado listo para ayudarlo, nos esforzamos por ser su socio de confianza en la carretera. Elija ${env.WEBSITE_NAME} para todas sus necesidades de alquiler de automóviles y experimente la libertad de explorar a su propio ritmo.`,
-    TITLE2: `Por qué elegir ${env.WEBSITE_NAME}`,
-    SUBTITLE2: 'Experimenta la excelencia en cada viaje',
-    CONTENT2: 'Disfruta de una comodidad, fiabilidad y valor inigualables con nuestro servicio de alquiler de coches de primera calidad. Desde reservas sencillas hasta vehículos de alta calidad, somos tu socio de viajes de confianza.',
-    FIND_DEAL: 'Buscar oferta',
-    PRICING: 'Precios',
+    TITLE1: "{name} - Alquiler de coches",
+    SUBTITLE1: "Alquile un coche con condiciones claras, acordadas antes de salir",
+    CONTENT1: "{name} alquila coches para sus viajes, su trabajo y sus desplazamientos diarios. Antes de la entrega, el precio del alquiler, la fianza reembolsable y la franquicia del seguro se acuerdan y quedan escritos en el contrato, y el estado del vehículo se comprueba con usted a la salida y a la vuelta.",
+    TITLE2: "Por qué alquilar en {name}",
+    SUBTITLE2: "Precio claro, fianza clara, devolución clara",
+    CONTENT2: "Conoce el total del alquiler antes de confirmar, qué fianza se retiene y cuándo se le devuelve, y qué pagaría si el vehículo resultara dañado. Su contrato y su factura quedan disponibles en la agencia.",
+    FIND_DEAL: "Buscar un coche",
+    PRICING: "Precios",
   },
 })
 
