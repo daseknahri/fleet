@@ -126,14 +126,8 @@ export const schema = z.object({
   garageName: z.string().optional(),
   garageSince: z.date().optional().nullable(),
   garageExpectedBack: z.date().optional().nullable(),
-  // Scorecard #18: service state (flat form fields, assembled into the
-  // service sub-object at payload time). Km values are numbers >= 0
-  // (enforced server-side); the form only requires the next >= last
-  // order per pair.
-  serviceLastOilChangeKm: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  serviceLastFilterChangeKm: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  serviceNextOilChangeKm: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  serviceNextFilterChangeKm: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  // Oil/filter km fields removed 25 Dec 2026 (maintenance schedules
+  // own them); stored car.service data stays for compatibility.
   isDateBasedPrice: z.boolean(),
   dateBasedPrices: z.array(dateBasedPriceSchema).optional(),
 }).superRefine((data, ctx) => {
@@ -143,21 +137,6 @@ export const schema = z.object({
       code: 'custom',
       path: ['garageExpectedBack'],
       message: strings.GARAGE_DATES_NOT_VALID,
-    })
-  }
-  // Scorecard #18: next change km must not precede the last change km, per pair.
-  if (data.serviceLastOilChangeKm && data.serviceNextOilChangeKm && Number(data.serviceNextOilChangeKm) < Number(data.serviceLastOilChangeKm)) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['serviceNextOilChangeKm'],
-      message: strings.SERVICE_KM_NOT_VALID,
-    })
-  }
-  if (data.serviceLastFilterChangeKm && data.serviceNextFilterChangeKm && Number(data.serviceNextFilterChangeKm) < Number(data.serviceLastFilterChangeKm)) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['serviceNextFilterChangeKm'],
-      message: strings.SERVICE_KM_NOT_VALID,
     })
   }
 })

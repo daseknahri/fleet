@@ -4342,6 +4342,43 @@ const maskPhone = (phone?: string) => (phone ? `***${phone.replace(/\D/g, '').sl
  * @param {Response} res
  * @returns {unknown}
  */
+/**
+ * 25 Dec 2026 — actual sortie/retour read-model. The planned
+ * `from`/`to` can be a date-only midnight (00:00) while the client
+ * really took the car at 15:00; the handover/return inspections'
+ * `occurredAt` is the fact. Attach the latest of each leg as
+ * `actualFrom`/`actualTo` (display only, never stored) so list and
+ * detail show the real time alongside the planned one.
+ */
+const attachActualTimes = async (rows: Record<string, unknown>[]) => {
+  const ids = rows.map((row) => row._id).filter((id): id is mongoose.Types.ObjectId => !!id)
+  if (ids.length === 0) {
+    return
+  }
+  const inspections = await ContractInspection.find({
+    booking: { $in: ids },
+    type: { $in: [bookcarsTypes.InspectionType.Handover, bookcarsTypes.InspectionType.Return] },
+  }).select('booking type occurredAt').sort({ occurredAt: 1, createdAt: 1 }).lean()
+  const byBooking = new Map<string, Record<string, unknown>>()
+  for (const row of rows) {
+    if (row._id) {
+      byBooking.set(String(row._id), row)
+    }
+  }
+  for (const inspection of inspections) {
+    const row = byBooking.get(String(inspection.booking))
+    if (!row) {
+      continue
+    }
+    // Sorted ascending: the latest inspection of each leg wins.
+    if (inspection.type === bookcarsTypes.InspectionType.Handover) {
+      row.actualFrom = inspection.occurredAt
+    } else {
+      row.actualTo = inspection.occurredAt
+    }
+  }
+}
+
 export const getBooking = async (req: Request, res: Response) => {
   const { id } = req.params
   const sessionId = (req.query.sessionId as string | undefined) || (req.query.guestToken as string | undefined)
@@ -4653,6 +4690,26 @@ export const getBooking = async (req: Request, res: Response) => {
             email: maskEmail(view._additionalDriver.email),
             phone: maskPhone(view._additionalDriver.phone),
             birthDate: undefined,
+          }
+        }
+      }
+
+      // 25 Dec 2026 — actual sortie/retour + last known car reading
+      // (odometer/fuel prefill for the next inspection form). The
+      // reading is agency-only; actual times ride the ownership
+      // checks above like the planned dates already do.
+      await attachActualTimes([booking as unknown as Record<string, unknown>])
+      if (isSupplier || isAdmin) {
+        const lastReading = await ContractInspection.findOne({
+          car: booking.car._id,
+          supplier: booking.supplier._id,
+        }).select('odometer fuelLevel occurredAt type').sort({ occurredAt: -1, createdAt: -1 }).lean()
+        if (lastReading && (lastReading.odometer != null || lastReading.fuelLevel != null)) {
+          ;(booking as unknown as Record<string, unknown>).carLastReading = {
+            odometer: lastReading.odometer ?? undefined,
+            fuelLevel: lastReading.fuelLevel ?? undefined,
+            occurredAt: lastReading.occurredAt,
+            type: lastReading.type,
           }
         }
       }
@@ -5450,6 +5507,11 @@ export const getBookings = async (req: Request, res: Response) => {
         row.rentOutstanding = Math.max(0, Number((rentalTotal - (rentPaidByBooking.get(booking._id.toString()) || 0)).toFixed(2)))
       }
     }
+
+    // 25 Dec 2026 — actual sortie/retour per row (one query for the
+    // page) so the list never shows a planned 00:00 as the real time
+    // once the car has gone out / come back.
+    await attachActualTimes(bookings as unknown as Record<string, unknown>[])
 
     // Autopilot 2026-12-25: Mechanic masking covered the detail read
     // only; the list carried price/depositPaid/rentOutstanding.

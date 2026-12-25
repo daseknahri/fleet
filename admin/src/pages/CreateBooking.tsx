@@ -53,6 +53,7 @@ import { strings as deliveryStrings } from '@/lang/delivery'
 import type { DeliveryLegForm } from '@/components/DeliveryFields'
 
 import useDirtyFormWarning from '@/hooks/useDirtyFormWarning'
+import { defaultBookingWindow, normalizeSlotWindow, plusOneDaySameTime } from '@/utils/bookingTimes'
 import '@/assets/css/create-booking.css'
 
 const CreateBooking = () => {
@@ -118,6 +119,9 @@ const CreateBooking = () => {
     resolver: zodResolver(createSchema),
     mode: 'onSubmit',
     defaultValues: {
+      // 25 Dec 2026 — pickup defaults to now (rounded), return to the
+      // same time tomorrow: no more date-only 00:00 plans. Editable.
+      ...defaultBookingWindow(),
       supplier: undefined,
       driver: undefined,
       pickupLocation: undefined,
@@ -460,11 +464,14 @@ const CreateBooking = () => {
       const toParam = params.get('to')
       const fromDate = fromParam ? new Date(fromParam) : null
       const toDate = toParam ? new Date(toParam) : null
-      if (fromDate && !Number.isNaN(fromDate.getTime())) {
-        setValue('from', fromDate)
+      // A date-only slot (midnight) means no time was chosen: apply
+      // the current time instead of storing a misleading 00:00.
+      const slot = normalizeSlotWindow(fromDate, toDate)
+      if (slot.from) {
+        setValue('from', slot.from)
       }
-      if (toDate && !Number.isNaN(toDate.getTime())) {
-        setValue('to', toDate)
+      if (slot.to) {
+        setValue('to', slot.to)
       }
       const carId = params.get('car')
       if (carId) {
@@ -646,8 +653,10 @@ const CreateBooking = () => {
                   setValue('from', (date || undefined) as never)
                   setOverlapWarning(false)
 
-                  if (date && to && date > to) {
-                    setValue('to', undefined as never)
+                  // Keep a sane return at the same time instead of
+                  // clearing it (re-picking landed at 00:00).
+                  if (date && (!to || date >= to)) {
+                    setValue('to', plusOneDaySameTime(date) as never)
                   }
                 }}
                 onError={(err: DateTimeValidationError) => {

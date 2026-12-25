@@ -19,6 +19,10 @@ import { distinctReceivedCount, isQrExpired, mergePhoneMedia, qrLegSwitchNeedsWa
 
 interface Props {
   bookingId: string
+  /** 25 Dec 2026 — odometer/fuel prefill sources: the car's current
+   * odometer and its latest inspection reading (any booking). */
+  carOdometerKm?: number
+  carLastReading?: bookcarsTypes.Booking['carLastReading']
   supplierId?: string
   lifecycle?: bookcarsTypes.ContractLifecycle
   depositAmount?: number
@@ -146,7 +150,7 @@ const reservationMoney = (actualRent: number, approvedCharges: number, paidRent:
   }
 }
 
-const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, money, amendmentHistory, earlyReturn, whatsApp, onCompleted, onLifecycleChange }: Props) => {
+const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplierId, lifecycle, depositAmount, money, amendmentHistory, earlyReturn, whatsApp, onCompleted, onLifecycleChange }: Props) => {
   const { user } = useUserContext() as UserContextType
   const agencyPermissions = useAgencyPermissions()
   // 2026-12-23 owner ruling: Owner/Manager charges auto-approve at
@@ -178,6 +182,10 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
   const [snapshots, setSnapshots] = useState<bookcarsTypes.ContractSnapshot[]>([])
   const [currentLifecycle, setCurrentLifecycle] = useState(lifecycle)
   const [form, setForm] = useState({ odometer: '', fuelLevel: '', condition: '', damageNote: '', occurredAt: '' })
+  // 25 Dec 2026 — prefill hint (source + date) and a touched flag so a
+  // reload never overwrites readings the operator already typed.
+  const [prefillHint, setPrefillHint] = useState('')
+  const readingsTouchedRef = useRef(false)
   const [chargeForm, setChargeForm] = useState({ type: bookcarsTypes.ContractChargeType.Damage as bookcarsTypes.ContractChargeType, amount: '', currency: 'MAD', reason: '' })
   const [busy, setBusy] = useState(false)
   // Final-verify 23 Dec: synchronous lock (state-only busy let a
@@ -286,6 +294,40 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
         setProofReason(proof.source === 'contract' ? (proof.noneReason || '') : '')
       }
       setInspections(i)
+      // 25 Dec 2026 — prefill odometer + fuel from the latest known
+      // data instead of a blank form: the return leg starts from the
+      // handover readings (equal odometer is valid), the handover leg
+      // from the car's last reading / current odometer. Editable; a
+      // reload never overwrites typed values.
+      if (!readingsTouchedRef.current) {
+        const handover = [...i].reverse().find((x) => x.type === bookcarsTypes.InspectionType.Handover)
+        const hasReturnInsp = i.some((x) => x.type === bookcarsTypes.InspectionType.Return)
+        let prefill: { odometer?: number, fuelLevel?: number, source: string, date?: Date | string } | undefined
+        if (handover && !hasReturnInsp) {
+          prefill = { odometer: handover.odometer, fuelLevel: handover.fuelLevel, source: strings.PREFILL_FROM_HANDOVER, date: handover.occurredAt }
+        } else if (!handover) {
+          const lastOdo = carLastReading?.odometer
+          const carOdo = carOdometerKm
+          const odometer = lastOdo != null && carOdo != null ? Math.max(lastOdo, carOdo) : (lastOdo ?? carOdo)
+          if (odometer != null || carLastReading?.fuelLevel != null) {
+            prefill = {
+              odometer,
+              fuelLevel: carLastReading?.fuelLevel,
+              source: carLastReading?.occurredAt ? strings.PREFILL_FROM_LAST_READING : strings.PREFILL_FROM_CAR,
+              date: carLastReading?.occurredAt,
+            }
+          }
+        }
+        if (prefill && (prefill.odometer != null || prefill.fuelLevel != null)) {
+          const { odometer: preOdo, fuelLevel: preFuel, source, date } = prefill
+          setForm((current) => ({
+            ...current,
+            odometer: current.odometer === '' && preOdo != null ? String(preOdo) : current.odometer,
+            fuelLevel: current.fuelLevel === '' && preFuel != null ? String(preFuel) : current.fuelLevel,
+          }))
+          setPrefillHint(strings.PREFILL_HINT.replace('{source}', source).replace('{date}', date ? formatDateTime(date) : '—'))
+        }
+      }
       setCharges(c)
       setSnapshots(s)
       const hasReturn = i.some((inspection) => inspection.type === bookcarsTypes.InspectionType.Return)
@@ -307,7 +349,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
     } finally {
       setLoading(false)
     }
-  }, [bookingId, supplierId, lifecycle])
+  }, [bookingId, supplierId, lifecycle, carOdometerKm, carLastReading])
 
   useEffect(() => {
     setCurrentLifecycle(lifecycle)
@@ -650,6 +692,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
         onLifecycleChange?.(result.booking.lifecycle)
       }
       setForm({ odometer: '', fuelLevel: '', condition: '', damageNote: '', occurredAt: '' })
+      readingsTouchedRef.current = false
+      setPrefillHint('')
       setPhotoFiles([])
       setSlotPhotos({})
       setVideoFiles([])
@@ -1119,8 +1163,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
             )}
             <Divider sx={{ my: 1 }} />
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
-              <TextField label={strings.ODOMETER} type="number" required value={form.odometer} onChange={(e) => setForm({ ...form, odometer: e.target.value })} inputProps={{ min: 0 }} helperText={helpStrings.CAR_C28_ODO} />
-              <TextField label={strings.FUEL} type="number" required value={form.fuelLevel} onChange={(e) => setForm({ ...form, fuelLevel: e.target.value })} inputProps={{ min: 0, max: 100 }} error={form.fuelLevel !== '' && (Number(form.fuelLevel) < 0 || Number(form.fuelLevel) > 100)} helperText={helpStrings.BK_H23} />
+              <TextField label={strings.ODOMETER} type="number" required value={form.odometer} onChange={(e) => { readingsTouchedRef.current = true; setForm({ ...form, odometer: e.target.value }) }} inputProps={{ min: 0 }} helperText={prefillHint || helpStrings.CAR_C28_ODO} />
+              <TextField label={strings.FUEL} type="number" required value={form.fuelLevel} onChange={(e) => { readingsTouchedRef.current = true; setForm({ ...form, fuelLevel: e.target.value }) }} inputProps={{ min: 0, max: 100 }} error={form.fuelLevel !== '' && (Number(form.fuelLevel) < 0 || Number(form.fuelLevel) > 100)} helperText={helpStrings.BK_H23} />
               <TextField label={strings.OCCURRED_AT} type="datetime-local" value={form.occurredAt} onChange={(e) => setForm({ ...form, occurredAt: e.target.value })} InputLabelProps={{ shrink: true }} helperText={strings.OCCURRED_AT_HELP} />
               <TextField label={strings.CONDITION} value={form.condition} onChange={(e) => setForm({ ...form, condition: e.target.value })} />
               <TextField label={strings.DAMAGE} value={form.damageNote} onChange={(e) => setForm({ ...form, damageNote: e.target.value })} />

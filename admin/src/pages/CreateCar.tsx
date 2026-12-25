@@ -149,10 +149,6 @@ const CreateCar = () => {
       garageName: '',
       garageSince: null,
       garageExpectedBack: null,
-      serviceLastOilChangeKm: '',
-      serviceLastFilterChangeKm: '',
-      serviceNextOilChangeKm: '',
-      serviceNextFilterChangeKm: '',
       isDateBasedPrice: false,
       dateBasedPrices: [],
     }
@@ -361,16 +357,7 @@ const CreateCar = () => {
             expectedBack: data.garageExpectedBack || undefined,
           }
           : undefined,
-        // Scorecard #18: service state — sent only when at least one
-        // field is set; empty fields are omitted, never sent as ''.
-        service: (data.serviceLastOilChangeKm || data.serviceLastFilterChangeKm || data.serviceNextOilChangeKm || data.serviceNextFilterChangeKm)
-          ? {
-            lastOilChangeKm: data.serviceLastOilChangeKm ? Number(data.serviceLastOilChangeKm) : undefined,
-            lastFilterChangeKm: data.serviceLastFilterChangeKm ? Number(data.serviceLastFilterChangeKm) : undefined,
-            nextOilChangeKm: data.serviceNextOilChangeKm ? Number(data.serviceNextOilChangeKm) : undefined,
-            nextFilterChangeKm: data.serviceNextFilterChangeKm ? Number(data.serviceNextFilterChangeKm) : undefined,
-          }
-          : undefined,
+        // Oil/filter km: not sent (maintenance schedules own it).
         isDateBasedPrice: data.isDateBasedPrice,
         dateBasedPrices: data.dateBasedPrices || [],
       }
@@ -1171,78 +1158,10 @@ const CreateCar = () => {
 
             </>)}
 
-            {/* Scorecard #18: service state — oil/filter change km
-                tracking, informational only; it never changes booking
-                behaviour (that rides on the fleet status). */}
-            <div className="info">
-              <InfoIcon />
-              <span>{strings.SERVICE_HEADING}</span><HelpIcon text={helpStrings.CAR_C25} />
-            </div>
-
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={strings.SERVICE_LAST_OIL_CHANGE_KM}
-                {...register('serviceLastOilChangeKm')}
-                variant="standard"
-                autoComplete="off"
-                error={!!errors.serviceLastOilChangeKm}
-                helperText={errors.serviceLastOilChangeKm?.message || helpStrings.CAR_C25}
-                onChange={() => {
-                  if (errors.serviceLastOilChangeKm) {
-                    clearErrors('serviceLastOilChangeKm')
-                  }
-                }}
-              />
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={strings.SERVICE_LAST_FILTER_CHANGE_KM}
-                {...register('serviceLastFilterChangeKm')}
-                variant="standard"
-                autoComplete="off"
-                error={!!errors.serviceLastFilterChangeKm}
-                helperText={errors.serviceLastFilterChangeKm?.message || helpStrings.CAR_C25}
-                onChange={() => {
-                  if (errors.serviceLastFilterChangeKm) {
-                    clearErrors('serviceLastFilterChangeKm')
-                  }
-                }}
-              />
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={strings.SERVICE_NEXT_OIL_CHANGE_KM}
-                {...register('serviceNextOilChangeKm')}
-                variant="standard"
-                autoComplete="off"
-                error={!!errors.serviceNextOilChangeKm}
-                helperText={errors.serviceNextOilChangeKm?.message || helpStrings.CAR_C25}
-                onChange={() => {
-                  if (errors.serviceNextOilChangeKm) {
-                    clearErrors('serviceNextOilChangeKm')
-                  }
-                }}
-              />
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={strings.SERVICE_NEXT_FILTER_CHANGE_KM}
-                {...register('serviceNextFilterChangeKm')}
-                variant="standard"
-                autoComplete="off"
-                error={!!errors.serviceNextFilterChangeKm}
-                helperText={errors.serviceNextFilterChangeKm?.message || helpStrings.CAR_C25}
-                onChange={() => {
-                  if (errors.serviceNextFilterChangeKm) {
-                    clearErrors('serviceNextFilterChangeKm')
-                  }
-                }}
-              />
-            </FormControl>
-
+            {/* 25 Dec 2026 — oil/filter km fields removed from the car
+                form: maintenance schedules are the source of truth.
+                Stored car.service data is left untouched (the payload
+                omits `service`, which the backend reads as no-change). */}
             <FormControl fullWidth margin="dense" className="checkbox-fc">
               <FormControlLabel
                 control={

@@ -35,6 +35,7 @@ const strings = new LocalizedStrings({
     LOAD_ERROR_RETRY: 'Les réservations n’ont pas pu être chargées.', LOAD_ERROR_STALE: 'La liste n’a pas pu être actualisée — les réservations affichées peuvent être périmées.',
 
     RETRY: 'Réessayer',
+    ACTUAL_PICKUP: 'Sortie réelle', ACTUAL_RETURN: 'Retour réel', PLANNED_PICKUP: 'Départ prévu', PLANNED_RETURN: 'Retour prévu',
   },
   ar: {
     REFERENCE: 'المرجع',
@@ -69,6 +70,7 @@ const strings = new LocalizedStrings({
     LOAD_ERROR_RETRY: 'تعذر تحميل الحجوزات.', LOAD_ERROR_STALE: 'تعذر تحديث القائمة — قد تكون الحجوزات المعروضة قديمة.',
 
     RETRY: 'إعادة المحاولة',
+    ACTUAL_PICKUP: 'الخروج الفعلي', ACTUAL_RETURN: 'الإرجاع الفعلي', PLANNED_PICKUP: 'الانطلاق المقرر', PLANNED_RETURN: 'الإرجاع المقرر',
   },
   en: {
     REFERENCE: 'Reference',
@@ -103,6 +105,7 @@ const strings = new LocalizedStrings({
     LOAD_ERROR_RETRY: 'Bookings could not be loaded.', LOAD_ERROR_STALE: 'The list could not be refreshed — the bookings shown may be out of date.',
 
     RETRY: 'Retry',
+    ACTUAL_PICKUP: 'Actual pickup', ACTUAL_RETURN: 'Actual return', PLANNED_PICKUP: 'Planned pickup', PLANNED_RETURN: 'Planned return',
   },
   es: {
     REFERENCE: 'Referencia',
@@ -137,6 +140,7 @@ const strings = new LocalizedStrings({
     LOAD_ERROR_RETRY: 'No se pudieron cargar las reservas.', LOAD_ERROR_STALE: 'No se pudo actualizar la lista: las reservas mostradas pueden estar desactualizadas.',
 
     RETRY: 'Reintentar',
+    ACTUAL_PICKUP: 'Salida real', ACTUAL_RETURN: 'Devolución real', PLANNED_PICKUP: 'Salida prevista', PLANNED_RETURN: 'Devolución prevista',
   },
 })
 

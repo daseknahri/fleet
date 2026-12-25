@@ -914,6 +914,17 @@ export interface Booking {
    * stored; attached by getBookings so the list can show 'Rent paid —
    * deposit due' for Paid bookings whose deposit is still outstanding. */
   depositPaid?: number
+  /** 25 Dec 2026 — actual sortie/retour read-model: latest handover /
+   * return inspection `occurredAt`, attached by getBooking/getBookings.
+   * Never stored on the booking; `from`/`to` stay the planned times, so
+   * a car taken at 15:00 no longer displays the planned 00:00 as fact. */
+  actualFrom?: Date
+  actualTo?: Date
+  /** 25 Dec 2026 — latest known odometer/fuel reading for this booking's
+   * car (most recent inspection on any booking of the car), attached by
+   * getBooking for agency readers so the handover form prefills instead
+   * of starting blank. Display/prefill only, never stored. */
+  carLastReading?: { odometer?: number, fuelLevel?: number, occurredAt?: Date, type?: InspectionType }
   /** Ruling 21 Dec 2026 — rent still owed (rental total minus posted
    * Rent/Charge payments, clamped at 0). Display-only read-model
    * field, never stored; attached by getBookings so list/dashboard

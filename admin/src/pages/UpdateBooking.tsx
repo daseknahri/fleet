@@ -980,11 +980,18 @@ const UpdateBooking = () => {
               </span>
             )}
             <span className="booking-summary__item">
-              {`${formatAgencyDateTime(booking.from)} → ${formatAgencyDateTime(booking.to)}`}
+              {`${formatAgencyDateTime(booking.actualFrom || booking.from)} → ${formatAgencyDateTime(booking.actualTo || booking.to)}`}
               {bookcarsHelper.days(booking.from, booking.to) > 0 && (
                 <span>{` · ${helper.getDays(bookcarsHelper.days(booking.from, booking.to))}`}</span>
               )}
             </span>
+            {(booking.actualFrom || booking.actualTo) && (
+              <span className="booking-summary__item">
+                {booking.actualFrom && `${strings.ACTUAL_PICKUP}: ${formatAgencyDateTime(booking.actualFrom)} · ${strings.PLANNED_PICKUP}: ${formatAgencyDateTime(booking.from)}`}
+                {booking.actualFrom && booking.actualTo && ' · '}
+                {booking.actualTo && `${strings.ACTUAL_RETURN}: ${formatAgencyDateTime(booking.actualTo)} · ${strings.PLANNED_RETURN}: ${formatAgencyDateTime(booking.to)}`}
+              </span>
+            )}
             {pickupLocation?.name && (
               <span className="booking-summary__item">
                 {dropOffLocation?.name && dropOffLocation.name !== pickupLocation.name
@@ -1826,7 +1833,7 @@ const UpdateBooking = () => {
               actions next, signing + car card collapsed below. */}
           {!isAccountant && (
           <div className="col-1">
-            <ContractOperations bookingId={booking._id!} supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id} lifecycle={booking.lifecycle} depositAmount={moneyRow?.depositHeld} money={moneyRow} amendmentHistory={booking.amendmentHistory} earlyReturn={booking.earlyReturn} whatsApp={{
+            <ContractOperations bookingId={booking._id!} carOdometerKm={typeof booking.car !== 'string' ? booking.car?.odometerKm : undefined} carLastReading={booking.carLastReading} supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id} lifecycle={booking.lifecycle} depositAmount={moneyRow?.depositHeld} money={moneyRow} amendmentHistory={booking.amendmentHistory} earlyReturn={booking.earlyReturn} whatsApp={{
               // GA-PAR-23: contract send — driver phone arrives via getBooking
               // (backend populates driver with phone since this item).
               phone: typeof booking.driver !== 'string' ? booking.driver?.phone : undefined,

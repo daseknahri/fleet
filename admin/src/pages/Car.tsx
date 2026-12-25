@@ -25,7 +25,6 @@ import * as bookcarsHelper from ':bookcars-helper'
 import Layout from '@/components/Layout'
 import env from '@/config/env.config'
 import { strings as commonStrings } from '@/lang/common'
-import { strings as helpStrings } from '@/lang/help-texts'
 import { strings } from '@/lang/cars'
 import { strings as trashStrings } from '@/lang/trash'
 import * as UserService from '@/services/UserService'
@@ -291,59 +290,8 @@ const Car = () => {
                       </div>
                     </Tooltip>
                   </li>
-                  {/* Scorecard #18: service state — last/next oil/filter
-                      km as recorded on the car; the due badges are a pure
-                      display comparison against the car's current mileage
-                      (mileage >= next km). */}
-                  {car.service && (car.service.lastOilChangeKm != null || car.service.nextOilChangeKm != null) && (
-                    <li>
-                      <div className="car-info-list-item">
-                        <MileageIcon />
-                        <span className="car-info-list-text">
-                          {[
-                            car.service.lastOilChangeKm != null ? `${strings.SERVICE_LAST_OIL}: ${bookcarsHelper.formatNumber(car.service.lastOilChangeKm, language)} km` : '',
-                            car.service.nextOilChangeKm != null ? `${strings.SERVICE_NEXT_OIL}: ${bookcarsHelper.formatNumber(car.service.nextOilChangeKm, language)} km` : '',
-                          ].filter(Boolean).join(' · ')}
-                        </span>
-                      </div>
-                    </li>
-                  )}
-                  {car.service && car.service.nextOilChangeKm != null && car.odometerKm != null && car.odometerKm >= car.service.nextOilChangeKm && (
-                    <li className="car-maintenance">
-                      <div className="car-info-list-item">
-                        <MileageIcon />
-                        <span className="car-info-list-text">{strings.SERVICE_OIL_DUE}</span>
-                      </div>
-                    </li>
-                  )}
-                  {car.service && car.service.nextOilChangeKm != null && car.odometerKm == null && (
-                    <li className="car-maintenance">
-                      <div className="car-info-list-item">
-                        <span className="car-info-list-text">{helpStrings.ODOMETER_UNKNOWN}</span>
-                      </div>
-                    </li>
-                  )}
-                  {car.service && (car.service.lastFilterChangeKm != null || car.service.nextFilterChangeKm != null) && (
-                    <li>
-                      <div className="car-info-list-item">
-                        <MileageIcon />
-                        <span className="car-info-list-text">
-                          {[
-                            car.service.lastFilterChangeKm != null ? `${strings.SERVICE_LAST_FILTER}: ${bookcarsHelper.formatNumber(car.service.lastFilterChangeKm, language)} km` : '',
-                            car.service.nextFilterChangeKm != null ? `${strings.SERVICE_NEXT_FILTER}: ${bookcarsHelper.formatNumber(car.service.nextFilterChangeKm, language)} km` : '',
-                          ].filter(Boolean).join(' · ')}
-                        </span>
-                      </div>
-                    </li>
-                  )}
-                  {car.service && car.service.nextFilterChangeKm != null && car.odometerKm != null && car.odometerKm >= car.service.nextFilterChangeKm && (
-                    <li className="car-maintenance">
-                      <div className="car-info-list-item">
-                        <MileageIcon />
-                        <span className="car-info-list-text">{strings.SERVICE_FILTER_DUE}</span>
-                      </div>
-                    </li>
-                  )}
+                  {/* Oil/filter km display removed 25 Dec 2026:
+                      maintenance schedules own due state. */}
                   <li>
                     <Tooltip title={car.cancellation > -1 ? strings.CANCELLATION_TOOLTIP : helper.getCancellation(car.cancellation, language)} placement="left">
                       <div className="car-info-list-item">
