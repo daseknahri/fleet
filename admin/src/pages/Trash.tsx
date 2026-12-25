@@ -32,6 +32,7 @@ import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissi
 import env from '@/config/env.config'
 import { strings } from '@/lang/trash'
 import { strings as commonStrings } from '@/lang/common'
+import { strings as csStrings } from '@/lang/cars'
 import * as helper from '@/utils/helper'
 import * as langHelper from '@/utils/langHelper'
 import * as BookingService from '@/services/BookingService'
@@ -422,7 +423,17 @@ const Trash = () => {
         actionsColumn,
       ]
       : [
-        { field: 'name', headerName: 'Name', width: 200 },
+        {
+          field: 'name',
+          headerName: 'Name',
+          width: 320,
+          // Opfix27 integrate: a trashed orphan car is labelled,
+          // never a blank/dead-agency row; nameless reads as such.
+          valueGetter: (_value: unknown, row: bookcarsTypes.Car) => [
+            row.name?.trim() ? row.name : csStrings.UNNAMED_CAR,
+            ...(row.supplierMissing ? [csStrings.SUPPLIER_MISSING] : []),
+          ].join(' - '),
+        },
         { field: 'licensePlate', headerName: 'Plate', width: 140 },
         ...trashedColumns,
         actionsColumn,

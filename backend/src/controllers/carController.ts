@@ -20,7 +20,7 @@ import { contentMatchesExtension } from '../utils/fileContent'
 import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatusOr, reservationStatusOrExpr, validateBookingWindow } from '../utils/bookingReservationHelper'
 import { deriveFleetStatus, emptyFleetStatusCounts, fleetStatusForList, isFleetStatus } from '../utils/fleetStatus'
 import { isAllEnumValuesSelected } from '../utils/moneyTruth'
-import { buildCarListBaseConditions, normalizeCarListRow } from '../utils/fleetVisibility'
+import { buildCarListBaseConditions, buildTrashedCarListConditions, normalizeCarListRow } from '../utils/fleetVisibility'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { defaultDeposit } from '../utils/depositDefaults'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
@@ -3837,23 +3837,31 @@ export const getTrashedCars = async (req: Request, res: Response) => {
       return
     }
     const agencyId = agencySupplierId(req)
-    const suppliers = req.user?.type !== bookcarsTypes.UserType.Admin && agencyId
-      ? [new mongoose.Types.ObjectId(agencyId)]
-      : (req.body as bookcarsTypes.GetCarsPayload).suppliers!.map((id) => new mongoose.Types.ObjectId(id))
-    const keyword = escapeStringRegexp(String(req.query.s || ''))
-    const options = 'i'
+    // Opfix27 integrate (lane C residual): platform admin sees every
+    // trashed car, orphan-supplier included - the Trash page sends
+    // only existing supplier ids, so scoping admin to that list hid
+    // trashed cars whose agency no longer exists. Agency callers
+    // stay forced to their own supplier scope.
+    const adminAggregate = req.user?.type === bookcarsTypes.UserType.Admin
+    const suppliers = adminAggregate
+      ? []
+      : agencyId
+        ? [new mongoose.Types.ObjectId(agencyId)]
+        : (req.body as bookcarsTypes.GetCarsPayload).suppliers!.map((id) => new mongoose.Types.ObjectId(id))
 
     const $match: mongoose.QueryFilter<bookcarsTypes.Car> = {
-      $and: [
-        { $or: [{ name: { $regex: keyword, $options: options } }, { licensePlate: { $regex: keyword, $options: options } }] },
-        { supplier: { $in: suppliers } },
-        { deletedAt: { $ne: null } },
-      ],
+      $and: buildTrashedCarListConditions({
+        keyword: String(req.query.s || ''),
+        supplierIds: suppliers,
+        adminAggregate,
+      }) as mongoose.QueryFilter<bookcarsTypes.Car>['$and'],
     }
 
     const data = await Car.aggregate(
       [
         { $match },
+        // Carry the pre-lookup supplier id for the orphan placeholder.
+        { $addFields: { _supplierId: '$supplier' } },
         {
           $lookup: {
             from: 'User',
@@ -3862,7 +3870,11 @@ export const getTrashedCars = async (req: Request, res: Response) => {
             as: 'supplier',
           },
         },
-        { $unwind: '$supplier' },
+        // Preserve orphan rows: a trashed car whose supplier no
+        // longer exists must appear in Trash (restore refuses with
+        // SUPPLIER_MISSING, purge stays available), labelled
+        // supplierMissing by normalizeCarListRow below.
+        { $unwind: { path: '$supplier', preserveNullAndEmptyArrays: true } },
         {
           $facet: {
             resultData: [
@@ -3895,8 +3907,10 @@ export const getTrashedCars = async (req: Request, res: Response) => {
         : []
       const names = new Map(actors.map((a) => [a._id.toString(), a.fullName]))
       for (const row of rows) {
-        const { _id, fullName, avatar } = row.supplier as { _id: unknown, fullName: string, avatar: string }
-        row.supplier = { _id, fullName, avatar }
+        // Trims the supplier shape, or keeps an orphan row with a
+        // placeholder + supplierMissing / identityMissing flags
+        // (the old destructure crashed on a missing supplier).
+        normalizeCarListRow(row)
         delete row.trashHistory
         row.deletedByName = row.deletedBy ? (names.get(String(row.deletedBy)) || '') : ''
       }

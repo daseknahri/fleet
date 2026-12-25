@@ -59,6 +59,37 @@ export const buildCarListBaseConditions = (
 }
 
 /**
+ * Base $and conditions for the trashed-car list (getTrashedCars).
+ * Same hidden-row mechanisms as the live list: with no keyword there
+ * is no name/plate clause (a name/plate-less trashed car stays
+ * visible), and the platform-admin aggregate carries no supplier
+ * clause - the Trash page only ever lists existing suppliers, so an
+ * orphan trashed car (supplier user deleted) could never match a
+ * supplier $in and stayed hidden in Trash. Agency callers stay
+ * scoped to their own supplier id server-side. Trashed cars only.
+ */
+export const buildTrashedCarListConditions = (
+  input: CarListBaseInput,
+): Record<string, unknown>[] => {
+  const conditions: Record<string, unknown>[] = []
+  const keyword = String(input.keyword || '').trim()
+  if (keyword) {
+    const pattern = escapeStringRegexp(keyword)
+    conditions.push({
+      $or: [
+        { name: { $regex: pattern, $options: 'i' } },
+        { licensePlate: { $regex: pattern, $options: 'i' } },
+      ],
+    })
+  }
+  if (!input.adminAggregate) {
+    conditions.push({ supplier: { $in: input.supplierIds } })
+  }
+  conditions.push({ deletedAt: { $ne: null } })
+  return conditions
+}
+
+/**
  * Normalize one getCars aggregate row in place: trim the supplier to
  * the public list shape, or - when the supplier user is gone
  * (orphan supplier id, preserved by the pipeline's

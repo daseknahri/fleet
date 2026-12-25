@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import {
   buildCarListBaseConditions,
+  buildTrashedCarListConditions,
   normalizeCarListRow,
 } from '../src/utils/fleetVisibility'
 import {
@@ -36,7 +37,11 @@ type FixtureCar = {
 const matchesConditions = (car: FixtureCar, conditions: Record<string, unknown>[]): boolean => (
   conditions.every((condition) => {
     if ('deletedAt' in condition) {
-      return car.deletedAt === condition.deletedAt
+      const spec = condition.deletedAt as { $ne: unknown } | Date | null
+      if (spec && typeof spec === 'object' && '$ne' in spec) {
+        return car.deletedAt !== spec.$ne
+      }
+      return car.deletedAt === spec
     }
     if ('supplier' in condition) {
       const supplier = condition.supplier as { $in: unknown[] }
@@ -141,6 +146,54 @@ describe('Opfix27 C - hidden live cars (orphan supplier, name/plate-less)', () =
     const types = readAdmin('packages/bookcars-types/index.ts')
     expect(types).toContain('supplierMissing')
     expect(types).toContain('identityMissing')
+  })
+
+  // Opfix27 integrate residual (lane C): a trashed orphan car was
+  // hidden in Trash - getTrashedCars unwound supplier without
+  // preserve, and the admin scope only ever listed existing
+  // suppliers, so the orphan id never matched the $in either.
+  it('trashed orphan + nameless cars are visible to platform admin, scoped for agencies', () => {
+    const trashedFleet: FixtureCar[] = [
+      { _id: 'trashed-normal', name: 'Peugeot 208', licensePlate: '1-A-1', supplier: 'agency1', deletedAt: new Date() },
+      { _id: 'trashed-orphan', name: 'Renault Clio', licensePlate: '2-B-2', supplier: 'deleted-agency', deletedAt: new Date() },
+      { _id: 'trashed-nameless', name: null, licensePlate: null, supplier: 'agency1', deletedAt: new Date() },
+      { _id: 'live-orphan', name: 'Dacia Logan', licensePlate: '3-C-3', supplier: 'deleted-agency', deletedAt: null },
+      { _id: 'trashed-other', name: 'Fiat Tipo', licensePlate: '4-D-4', supplier: 'agency2', deletedAt: new Date() },
+    ]
+    // Platform admin aggregate: every trashed car, orphan included;
+    // live cars never leak into Trash.
+    const adminConditions = buildTrashedCarListConditions({
+      keyword: '', supplierIds: [], adminAggregate: true,
+    })
+    expect(trashedFleet.filter((car) => matchesConditions(car, adminConditions)).map((car) => car._id))
+      .toEqual(['trashed-normal', 'trashed-orphan', 'trashed-nameless', 'trashed-other'])
+    expect(JSON.stringify(adminConditions)).not.toContain('$regex')
+    // Agency scope: own trashed cars only (nameless included), never
+    // another agency's or a deleted agency's.
+    const agencyConditions = buildTrashedCarListConditions({
+      keyword: '  ', supplierIds: ['agency1'], adminAggregate: false,
+    })
+    expect(trashedFleet.filter((car) => matchesConditions(car, agencyConditions)).map((car) => car._id))
+      .toEqual(['trashed-normal', 'trashed-nameless'])
+    // A real keyword still searches name/plate only.
+    const keywordConditions = buildTrashedCarListConditions({
+      keyword: 'clio', supplierIds: [], adminAggregate: true,
+    })
+    expect(trashedFleet.filter((car) => matchesConditions(car, keywordConditions)).map((car) => car._id))
+      .toEqual(['trashed-orphan'])
+  })
+
+  it('getTrashedCars preserves orphan rows and Trash labels them', () => {
+    const car = read('src/controllers/carController.ts')
+    const start = car.indexOf('export const getTrashedCars')
+    expect(start).toBeGreaterThan(-1)
+    const section = car.slice(start, start + 4000)
+    expect(section).toContain('buildTrashedCarListConditions')
+    expect(section).toContain("preserveNullAndEmptyArrays: true")
+    expect(section).toContain('normalizeCarListRow(row)')
+    const trash = readAdmin('admin/src/pages/Trash.tsx')
+    expect(trash).toContain('SUPPLIER_MISSING')
+    expect(trash).toContain('UNNAMED_CAR')
   })
 })
 
