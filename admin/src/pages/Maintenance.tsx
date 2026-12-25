@@ -2035,6 +2035,9 @@ return
         <MaintenanceGuide />
 
 
+        <MaintenanceGuide />
+
+
         {canReadExpenses && (<>
         <div className="agency-maintenance__summary">
 
