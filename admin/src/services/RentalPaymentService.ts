@@ -1,7 +1,7 @@
 import * as bookcarsTypes from ':bookcars-types'
 import axiosInstance from './axiosInstance'
 
-export const list = (params?: { page?: number, size?: number, status?: string, purpose?: string, booking?: string, from?: string, to?: string }): Promise<bookcarsTypes.RentalPayment[] | bookcarsTypes.PagedResult<bookcarsTypes.RentalPayment>> =>
+export const list = (params?: { page?: number, size?: number, status?: string, purpose?: string, booking?: string, from?: string, to?: string, trashed?: 'exclude' | 'only' | 'include' }): Promise<bookcarsTypes.RentalPayment[] | bookcarsTypes.PagedResult<bookcarsTypes.RentalPayment>> =>
   axiosInstance.get('/api/rental-payments', { params, withCredentials: true }).then((res) => res.data)
 
 // F6 / W3 P-8 — edit / delete a stuck Pending entry.
@@ -102,8 +102,10 @@ export const linkCashSession = (paymentId: string, cashSessionId: string): Promi
 export const linkBankSession = (paymentId: string, bankSessionId: string): Promise<{ payment: bookcarsTypes.RentalPayment, movement: bookcarsTypes.CashMovement }> =>
   axiosInstance.post(`/api/rental-payments/${encodeURIComponent(paymentId)}/link-bank-session`, { bankSessionId }, { withCredentials: true }).then((res) => res.data)
 
-export const exportCsv = () =>
-  axiosInstance.get('/api/rental-payments/export.csv', { responseType: 'blob', withCredentials: true }).then((res) => res.data as Blob)
+// OpFix26 A: CSV follows the same trashed universe as the list
+// (default exclude, matching the totals; only/include labelled).
+export const exportCsv = (trashed?: 'exclude' | 'only' | 'include') =>
+  axiosInstance.get('/api/rental-payments/export.csv', { params: trashed ? { trashed } : undefined, responseType: 'blob', withCredentials: true }).then((res) => res.data as Blob)
 
 // WhatsApp payment flow — staff queue of declared transfers, confirm
 // (existing ledger confirm endpoint) and reject-not-received.

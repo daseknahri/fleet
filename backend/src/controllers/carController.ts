@@ -19,6 +19,7 @@ import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { contentMatchesExtension } from '../utils/fileContent'
 import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatusOr, reservationStatusOrExpr, validateBookingWindow } from '../utils/bookingReservationHelper'
 import { deriveFleetStatus, emptyFleetStatusCounts, fleetStatusForList, isFleetStatus } from '../utils/fleetStatus'
+import { isAllEnumValuesSelected } from '../utils/moneyTruth'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { defaultDeposit } from '../utils/depositDefaults'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
@@ -2674,7 +2675,11 @@ export const getCars = async (req: Request, res: Response) => {
       ],
     }
 
-    if (fuelPolicy) {
+    // OpFix26 A fleet audit: every value selected = no filter. As a
+    // $in, the Cars page default (all values) hid live cars whose
+    // field is unset/legacy while dashboard/reports/suppliers counted
+    // them (0/2 vs Cars 1). A partial selection still filters exactly.
+    if (fuelPolicy && !isAllEnumValuesSelected(fuelPolicy, Object.values(bookcarsTypes.FuelPolicy))) {
       $match.$and!.push({ fuelPolicy: { $in: fuelPolicy } })
     }
 
@@ -2690,11 +2695,11 @@ export const getCars = async (req: Request, res: Response) => {
       }
     }
 
-    if (carType) {
+    if (carType && !isAllEnumValuesSelected(carType, Object.values(bookcarsTypes.CarType))) {
       $match.$and!.push({ type: { $in: carType } })
     }
 
-    if (gearbox) {
+    if (gearbox && !isAllEnumValuesSelected(gearbox, Object.values(bookcarsTypes.GearboxType))) {
       $match.$and!.push({ gearbox: { $in: gearbox } })
     }
 
@@ -2730,7 +2735,7 @@ export const getCars = async (req: Request, res: Response) => {
       }
     }
 
-    if (ranges) {
+    if (ranges && !isAllEnumValuesSelected(ranges, Object.values(bookcarsTypes.CarRange))) {
       $match.$and!.push({ range: { $in: ranges } })
     }
 

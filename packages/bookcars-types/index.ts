@@ -3529,6 +3529,13 @@ export interface RentalPayment {
   bankSession?: string | CashSession
   reference?: string
   note?: string
+  /**
+   * OpFix26 A: list/CSV rows label payments whose booking is in
+   * Trash. Default list universe excludes them (matching totals);
+   * ?trashed=only|include returns them with this flag set.
+   */
+  bookingTrashed?: boolean
+  bookingDeletedAt?: Date | string
   confirmedBy?: string | User
   confirmedAt?: Date
   rejectedBy?: string | User
@@ -3667,6 +3674,8 @@ export interface CashJournalRow {
   amount: number
   rentalPayment?: string
   bookingReference?: string
+  /** OpFix26 A: linked booking is in Trash; money stays in balance. */
+  bookingTrashed?: boolean
   // 25 Dec 2026 (fullproc C) - an expense-payment Out names what it
   // paid: expense type + car + plate, so assurance/vignette/visite/
   // loan rows are readable in the journal instead of a generic
@@ -3698,6 +3707,17 @@ export interface CashJournalTotals {
   pendingOut: number
   expectedBalance: number
   currency: string
+  /**
+   * OpFix26 A: confirmed in/out/net of movements linked to trashed
+   * bookings - already inside income/expenses/expectedBalance,
+   * named so the balance reconciles instead of surprising.
+   */
+  trashedIn?: number
+  trashedOut?: number
+  trashedNet?: number
+  trashedCount?: number
+  trashedPendingIn?: number
+  trashedPendingOut?: number
 }
 
 // F6 / W3 C-7 — a cash-method ledger payment with no drawer movement

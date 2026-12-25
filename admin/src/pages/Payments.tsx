@@ -164,6 +164,7 @@ const Payments = () => {
   // lives in ?page= (1-based, param-less = page 1).
   const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1)
   const loadedPageRef = useRef(0)
+  const loadedTrashedRef = useRef<'exclude' | 'only' | 'include' | null>(null)
   const [paymentsTotal, setPaymentsTotal] = useState(0)
   // F6 / W3 P-8 — the Pending entry being edited (null = new entry).
   const [editingPayment, setEditingPayment] = useState<bookcarsTypes.RentalPayment | null>(null)
@@ -203,6 +204,13 @@ const Payments = () => {
     'holds-expiring', 'paid-in-full', 'age-current', 'age-1-7', 'age-8-30', 'age-30-plus',
   ] as string[]).includes(filterParam) ? filterParam as ReceivablesFilter : 'overdue-due-soon'
   const setReceivablesFilter = (filter: ReceivablesFilter) => updateParams({ filter: filter === 'overdue-due-soon' ? null : filter })
+  // OpFix26 A: payments rows/CSV trashed universe. Default exclude
+  // (matches the headline totals); only = reconciliation view;
+  // include = full ledger, trashed rows labelled either way.
+  type TrashedFilter = 'exclude' | 'only' | 'include'
+  const trashedParam = searchParams.get('trashed')
+  const trashedFilter: TrashedFilter = trashedParam === 'only' || trashedParam === 'include' ? trashedParam : 'exclude'
+  const setTrashedFilter = (value: TrashedFilter) => updateParams({ trashed: value === 'exclude' ? null : value, page: null })
   // R2-B03 - GH-04 links land here with ?clientId=<userId> (User list
   // balance, client-detail balance + oldest-due). The id is read once
   // on mount (same URLSearchParams convention as UpdateBooking's ?b=)
@@ -273,7 +281,13 @@ const Payments = () => {
         : [user._id || '']
       const [bookingResult, paymentPage] = await Promise.all([
         BookingService.getBookings({ suppliers: supplierIds, statuses: Object.values(bookcarsTypes.BookingStatus) }, 1, 1000),
-        RentalPaymentService.list({ page: Math.max(1, Number.parseInt(new URLSearchParams(window.location.search).get('page') || '1', 10) || 1), size: PAGE_SIZE }),
+        RentalPaymentService.list({
+          page: Math.max(1, Number.parseInt(new URLSearchParams(window.location.search).get('page') || '1', 10) || 1),
+          size: PAGE_SIZE,
+          trashed: (['only', 'include'] as string[]).includes(new URLSearchParams(window.location.search).get('trashed') || '')
+            ? new URLSearchParams(window.location.search).get('trashed') as 'only' | 'include'
+            : 'exclude',
+        }),
       ])
       setBookings(bookingResult?.[0]?.resultData || [])
       // F6 / W3 X-1 — the table is server-paginated; the service returns
@@ -287,6 +301,9 @@ const Payments = () => {
         setPaymentsTotal(paymentPage.total)
       }
       loadedPageRef.current = Math.max(1, Number.parseInt(new URLSearchParams(window.location.search).get('page') || '1', 10) || 1)
+      loadedTrashedRef.current = (['only', 'include'] as string[]).includes(new URLSearchParams(window.location.search).get('trashed') || '')
+        ? new URLSearchParams(window.location.search).get('trashed') as 'only' | 'include'
+        : 'exclude'
       // GA-PAR-17 — collections KPI (dictionary v2026-11-15.1). A failure
       // degrades this card only, never the page.
       await refreshCollections()
@@ -719,12 +736,13 @@ const Payments = () => {
   }
 
   useEffect(() => {
-    if (loadedPageRef.current === 0 || loadedPageRef.current === page) {
+    if (loadedPageRef.current === 0
+      || (loadedPageRef.current === page && loadedTrashedRef.current === trashedFilter)) {
       return
     }
     let cancelled = false
     setLoading(true)
-    RentalPaymentService.list({ page, size: PAGE_SIZE })
+    RentalPaymentService.list({ page, size: PAGE_SIZE, trashed: trashedFilter })
       .then((res) => {
         if (cancelled) {
           return
@@ -737,6 +755,7 @@ const Payments = () => {
           setPaymentsTotal(res.total)
         }
         loadedPageRef.current = page
+        loadedTrashedRef.current = trashedFilter
       })
       .catch((error) => {
         if (!cancelled) {
@@ -751,7 +770,7 @@ const Payments = () => {
     return () => {
       cancelled = true
     }
-  }, [page])
+  }, [page, trashedFilter])
 
   const handleReverse = async (payment: bookcarsTypes.RentalPayment) => {
     if (!payment._id || !globalThis.window.confirm(strings.REVERSE_CONFIRM)) {
@@ -784,7 +803,7 @@ const Payments = () => {
 
   const handleExportCsv = async () => {
     try {
-      const blob = await RentalPaymentService.exportCsv()
+      const blob = await RentalPaymentService.exportCsv(trashedFilter)
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -1026,6 +1045,11 @@ const Payments = () => {
         <section className="agency-payments__panel">
           <div className="agency-payments__toolbar">
             <TextField size="small" fullWidth placeholder={strings.SEARCH} value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+            <TextField select size="small" label={strings.TRASHED_FILTER} value={trashedFilter} onChange={(event) => setTrashedFilter(event.target.value as TrashedFilter)}>
+              <MenuItem value="exclude">{strings.TRASHED_EXCLUDE}</MenuItem>
+              <MenuItem value="only">{strings.TRASHED_ONLY}</MenuItem>
+              <MenuItem value="include">{strings.TRASHED_INCLUDE}</MenuItem>
+            </TextField>
             <Button variant="outlined" startIcon={<DownloadRoundedIcon />} onClick={handleExportCsv}>{strings.EXPORT_CSV}</Button>
           </div>
           <div className="agency-payments__table-head agency-payments__payments-head"><span>{strings.DATE}</span><span>{strings.CONTRACT}</span><span>{strings.CUSTOMER}</span><span>{strings.VEHICLE}</span><span>{strings.METHOD}</span><span>{strings.PURPOSE}</span><span>{strings.AMOUNT}</span><span>{strings.STATUS}</span><span>{strings.REFERENCE}</span><span>{strings.ACTIONS}</span></div>
@@ -1042,7 +1066,7 @@ const Payments = () => {
               && canRecordPayments
             return <div className="agency-payments__row agency-payments__payments-row" key={payment._id}>
               <span data-label={strings.DATE}>{formatDate(payment.date)}</span>
-              <strong>{bookingLabel(booking)}</strong>
+              <strong>{bookingLabel(booking)}{payment.bookingTrashed && (<><br /><Chip size="small" color="warning" label={strings.TRASHED_BOOKING} /></>)}</strong>
               <span data-label={strings.CUSTOMER}>{customerName(booking)}</span>
               <span data-label={strings.VEHICLE}>{carName(booking)}</span>
               <span data-label={strings.METHOD}>{methodLabel(payment.method)}</span>

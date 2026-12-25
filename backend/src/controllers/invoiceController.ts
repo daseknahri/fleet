@@ -19,7 +19,7 @@ import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceC
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import ContractCharge from '../models/ContractCharge'
 import { buildInvoiceLines } from '../utils/invoiceLines'
-import { invoiceReceivedTruth } from '../utils/moneyTruth'
+import { invoicePdfTrashedNotice, invoiceReceivedTruth } from '../utils/moneyTruth'
 
 // R15 (P2-3) — an admin agency selector is honoured: with a
 // selector the scope is that agency only; without one (platform
@@ -519,6 +519,9 @@ export const issue = async (req: Request, res: Response) => {
         invoice: freshObj,
         supplier: { ...(emailSupplier as object | null || {}), ...(freshObj.fiscalIdentity || {}) } as never,
         booking: emailBooking as never,
+        trashedNotice: invoicePdfTrashedNotice(
+          (emailBooking as unknown as { deletedAt?: Date | string | null } | null)?.deletedAt,
+        ),
       })
       const emailBookingObj = emailBooking as unknown as { reference?: string, car?: { name?: string } } | null
       await emailDriver({
@@ -891,6 +894,13 @@ const sendInvoicePdf = async (res: Response, invoice: env.Invoice) => {
       invoice: invoiceObj,
       supplier: { ...(supplier as object | null || {}), ...(invoiceObj.fiscalIdentity || {}) } as never,
       booking: booking as never,
+      // OpFix26 A residual 2: an issued invoice of a trashed booking
+      // still renders (fiscal record, may be in the client's hands)
+      // but stamped TRASHED BOOKING - never a clean live invoice.
+      // Restore removes the stamp; issue/record already 409 trashed.
+      trashedNotice: invoicePdfTrashedNotice(
+        (booking as unknown as { deletedAt?: Date | string | null } | null)?.deletedAt,
+      ),
     })
     res.type('application/pdf')
       .set('Cache-Control', 'private, no-store')
@@ -926,8 +936,10 @@ export const getCustomerInvoiceByBooking = async (req: Request, res: Response) =
       res.sendStatus(204)
       return
     }
-    const booking = await Booking.findById(req.params.bookingId).select('driver').lean()
-    if (!booking) { res.sendStatus(204); return }
+    const booking = await Booking.findById(req.params.bookingId).select('driver deletedAt').lean()
+    // OpFix26 A: a trashed booking has no customer invoice surface
+    // (same universe as the agency list); restore brings it back.
+    if (!booking || booking.deletedAt) { res.sendStatus(204); return }
     if (booking.driver?.toString() !== req.user?._id?.toString()) { res.status(403).send('Forbidden'); return }
     const invoice = await Invoice.findOne({ booking: booking._id, status: { $ne: bookcarsTypes.InvoiceStatus.Voided } })
       .sort({ createdAt: -1 }).select('_id number status total currency issuedAt').lean()
