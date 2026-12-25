@@ -60,6 +60,7 @@ const staffBooking = async (req: Request, res: Response) => {
     : Booking.findOne({ _id: bookingId })).select('_id supplier status lifecycle deletedAt inspectionProof')
   if (!booking || booking.deletedAt
     || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+    || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
     || booking.status === bookcarsTypes.BookingStatus.Void
     || booking.status === bookcarsTypes.BookingStatus.Cancelled) {
     res.sendStatus(404)
@@ -141,6 +142,7 @@ const publicBooking = async (req: Request, res: Response): Promise<PublicContext
   if (!booking || !booking.inspectionUploadNonce || booking.inspectionUploadNonce !== parsed.nonce
     || booking.deletedAt
     || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
+    || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
     || booking.status === bookcarsTypes.BookingStatus.Void
     || booking.status === bookcarsTypes.BookingStatus.Cancelled) {
     res.status(400).json({ message: GENERIC_INVALID })

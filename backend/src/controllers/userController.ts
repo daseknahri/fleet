@@ -40,6 +40,9 @@ import { applyRestore, applyTrash, isValidTrashReason, liveBookingTrashFilter, t
 import RentalPayment from '../models/RentalPayment'
 import { cascadeSupplierOwnedRows, findSupplierPurgeBlocker } from './supplierController'
 import ReportView from '../models/ReportView'
+import ClientCredit from '../models/ClientCredit'
+import Quote from '../models/Quote'
+import Rating from '../models/Rating'
 import { isSeedSupplier } from '../utils/seedGuard'
 import { supportsTransactions } from '../utils/ledger'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
@@ -3485,6 +3488,26 @@ export const deleteUsers = async (req: Request, res: Response) => {
           res.status(409).send(`PURGE_BLOCKED_BOOKING: Client ${id} still has bookings and cannot be purged. Purge the bookings first.`)
           return
         }
+        // OpFix27 D: credit is money owed to this client, a quote is
+        // a fiscal document, a rating is contract history — purging
+        // the client orphaned all three before.
+        const [hasCredit, hasQuote, hasRating] = await Promise.all([
+          ClientCredit.findOne({ client: id }).select('_id').lean(),
+          Quote.findOne({ client: id }).select('_id').lean(),
+          Rating.findOne({ driver: id }).select('_id').lean(),
+        ])
+        if (hasCredit) {
+          res.status(409).send(`PURGE_BLOCKED_CLIENT_CREDIT: Client ${id} still has client credit and cannot be purged.`)
+          return
+        }
+        if (hasQuote) {
+          res.status(409).send(`PURGE_BLOCKED_QUOTE: Client ${id} still has quotes and cannot be purged.`)
+          return
+        }
+        if (hasRating) {
+          res.status(409).send(`PURGE_BLOCKED_RATING: Client ${id} still has ratings and cannot be purged.`)
+          return
+        }
       }
       if (target.type === bookcarsTypes.UserType.Supplier) {
         // NEW-P2-11 — the GA supplier is seed data; the bulk path
@@ -4661,6 +4684,11 @@ export const getUserTrashWarning = async (req: Request, res: Response) => {
     }
 
     const bookings = await Booking.find({ driver: client._id }).select('_id').lean()
+    const [hasCredit, hasQuote, hasRating] = await Promise.all([
+      ClientCredit.findOne({ client: client._id }).select('_id').lean(),
+      Quote.findOne({ client: client._id }).select('_id').lean(),
+      Rating.findOne({ driver: client._id }).select('_id').lean(),
+    ])
     const bookingIds = bookings.map((b) => b._id)
     const payments = bookingIds.length > 0
       ? await RentalPayment.find({ booking: { $in: bookingIds }, status: bookcarsTypes.RentalPaymentStatus.Posted }).select('amount direction').lean()
@@ -4670,8 +4698,14 @@ export const getUserTrashWarning = async (req: Request, res: Response) => {
       bookingsCount: bookings.length,
       paymentsCount: payments.length,
       paymentsCollected: Number(collected.toFixed(2)),
-      // Trash 409 fix: any booking blocks client purge.
-      purgeBlockers: bookings.length > 0 ? ['BOOKING'] : [],
+      // Trash 409 fix: any booking blocks client purge. OpFix27 D:
+      // credit/quotes/ratings block too, same guards as deleteUsers.
+      purgeBlockers: [
+        ...(bookings.length > 0 ? ['BOOKING'] : []),
+        ...(hasCredit ? ['CLIENT_CREDIT'] : []),
+        ...(hasQuote ? ['QUOTE'] : []),
+        ...(hasRating ? ['RATING'] : []),
+      ],
     }
     res.json(warning)
   } catch (err) {

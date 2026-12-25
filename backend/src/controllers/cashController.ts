@@ -1,6 +1,6 @@
 import { Request, Response } from 'express'
 import { sendApiError } from '../utils/apiError'
-import { escapeCsvCell as escapeCsv } from '../utils/csv'
+import { csvDocument, escapeCsvCell as escapeCsv } from '../utils/csv'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import CashSession from '../models/CashSession'
@@ -1464,7 +1464,7 @@ export const journalCsv = async (req: Request, res: Response) => {
     ]
     res.type('text/csv')
       .set('Content-Disposition', `attachment; filename="gestion-auto-cash-journal-${built.session._id}.csv"`)
-      .send([header, ...lines, ...summary, ...unlinkedSection].join('\r\n') + '\r\n')
+      .send(csvDocument([header, ...lines, ...summary, ...unlinkedSection]))
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Cash journal export failed'
     if (message === 'Cash session not found') {

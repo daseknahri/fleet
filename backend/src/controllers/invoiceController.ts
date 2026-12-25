@@ -19,6 +19,7 @@ import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceC
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import ContractCharge from '../models/ContractCharge'
 import { buildInvoiceLines } from '../utils/invoiceLines'
+import { formatInvoiceNumber, unnumberedInvoiceFilter } from '../utils/invoiceNumber'
 import { invoicePdfTrashedNotice, invoiceReceivedTruth } from '../utils/moneyTruth'
 
 // R15 (P2-3) — an admin agency selector is honoured: with a
@@ -439,8 +440,10 @@ export const issue = async (req: Request, res: Response) => {
       )
       counterValue = counter.value
       const numbered = await Invoice.findOneAndUpdate(
-        { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, number: { $exists: false } },
-        { $set: { number: `${env.DOCUMENT_PREFIX}-${year}-${String(counter.value).padStart(6, '0')}` } },
+        // OpFix27 D: absent/null/blank all mean unnumbered — a
+        // number:null draft must still number (and roll back).
+        { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, ...unnumberedInvoiceFilter },
+        { $set: { number: formatInvoiceNumber(env.DOCUMENT_PREFIX, year, counter.value) } },
         { new: true },
       )
       if (!numbered) {
@@ -467,7 +470,7 @@ export const issue = async (req: Request, res: Response) => {
           )
         }
         await Invoice.findOneAndUpdate(
-          { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, number: { $exists: false } },
+          { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Issued, ...unnumberedInvoiceFilter },
           { $set: { status: bookcarsTypes.InvoiceStatus.Draft }, $unset: { issuedAt: '', issuedBy: '', fiscalIdentity: '' } },
         )
       } catch (rollbackErr) {

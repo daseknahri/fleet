@@ -20,7 +20,11 @@ describe('trash 409 (24 Dec 2026)', () => {
     for (const code of ['RENTAL_PAYMENT', 'INVOICE', 'CONTRACT_CHARGE', 'QUOTE', 'CONTRACT_SNAPSHOT', 'CONTRACT_INSPECTION', 'AGENT_SETTLEMENT']) {
       expect(booking).toContain(`'${code}'`)
     }
-    expect(read('backend/src/controllers/userController.ts')).toContain("purgeBlockers: bookings.length > 0 ? ['BOOKING'] : []")
+    // OpFix27 D: client purge also blocks on credit/quotes/ratings.
+    const user = read('backend/src/controllers/userController.ts')
+    for (const code of ['BOOKING', 'CLIENT_CREDIT', 'QUOTE', 'RATING']) {
+      expect(user).toContain(`'${code}'`)
+    }
     const car = read('backend/src/controllers/carController.ts')
     expect(car).toContain("'SEED_PROTECTED'")
     expect(car).toContain("'CAR_HISTORY'")

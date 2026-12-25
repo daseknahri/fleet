@@ -47,6 +47,9 @@ import ContractInspection from '../models/ContractInspection'
 import * as bookingAmendmentController from './bookingAmendmentController'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
+import ClientCredit from '../models/ClientCredit'
+import InspectionMediaUpload from '../models/InspectionMediaUpload'
+import ReturnAlert from '../models/ReturnAlert'
 import { approvalRequiredWithAggregate, maskMoneyForRole } from '../utils/moneyMasking'
 import { defaultPaymentDueBy, effectivePaymentDueBy, flagWhatsAppClaimsRefundOwed, getPendingWireRefundAmount, getPurposeRemaining, getRentDebitsSince, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
 import { clampDeposit } from '../utils/depositDefaults'
@@ -4264,7 +4267,7 @@ export const deleteBookings = async (req: Request, res: Response) => {
     // S-1 sweep missed — a settlement referencing the booking blocks
     // the purge (PURGE_BLOCKED_AGENT_SETTLEMENT).
     for (const booking of bookings) {
-      const [payment, invoice, charge, quote, snapshot, inspection, settlement] = await Promise.all([
+      const [payment, invoice, charge, quote, snapshot, inspection, settlement, credit, media, rating, returnAlert] = await Promise.all([
         RentalPayment.findOne({ booking: booking._id }).select('_id').lean(),
         Invoice.findOne({ booking: booking._id }).select('_id').lean(),
         ContractCharge.findOne({ booking: booking._id }).select('_id').lean(),
@@ -4272,6 +4275,13 @@ export const deleteBookings = async (req: Request, res: Response) => {
         ContractSnapshot.findOne({ booking: booking._id }).select('_id').lean(),
         ContractInspection.findOne({ booking: booking._id }).select('_id').lean(),
         AgentSettlement.findOne({ bookingRefs: booking._id }).select('_id').lean(),
+        // OpFix27 D: client credit is money owed to the client, QR
+        // media is inspection proof, a rating/return alert is contract
+        // history — all orphaned silently on purge before.
+        ClientCredit.findOne({ $or: [{ sourceBooking: booking._id }, { appliedBooking: booking._id }] }).select('_id').lean(),
+        InspectionMediaUpload.findOne({ booking: booking._id }).select('_id').lean(),
+        Rating.findOne({ booking: booking._id }).select('_id').lean(),
+        ReturnAlert.findOne({ booking: booking._id }).select('_id').lean(),
       ])
       const blockers: Array<[unknown, string, string]> = [
         [payment, 'RENTAL_PAYMENT', 'rental payments'],
@@ -4281,6 +4291,10 @@ export const deleteBookings = async (req: Request, res: Response) => {
         [snapshot, 'CONTRACT_SNAPSHOT', 'contract snapshots'],
         [inspection, 'CONTRACT_INSPECTION', 'contract inspections'],
         [settlement, 'AGENT_SETTLEMENT', 'agent settlements'],
+        [credit, 'CLIENT_CREDIT', 'client credit'],
+        [media, 'INSPECTION_MEDIA_UPLOAD', 'inspection media uploads'],
+        [rating, 'RATING', 'ratings'],
+        [returnAlert, 'RETURN_ALERT', 'return alerts'],
       ]
       const found = blockers.find(([row]) => !!row)
       if (found) {
@@ -8803,7 +8817,7 @@ export const getBookingTrashWarning = async (req: Request, res: Response) => {
       return
     }
 
-    const [payments, invoices, charges, anyPayment, anyInvoice, anyCharge, quote, snapshot, inspection, settlement] = await Promise.all([
+    const [payments, invoices, charges, anyPayment, anyInvoice, anyCharge, quote, snapshot, inspection, settlement, credit, media, rating, returnAlert] = await Promise.all([
       RentalPayment.find({ booking: booking._id, status: bookcarsTypes.RentalPaymentStatus.Posted }).select('amount direction').lean(),
       Invoice.find({ booking: booking._id, status: { $ne: bookcarsTypes.InvoiceStatus.Voided } }).select('status').lean(),
       ContractCharge.find({ booking: booking._id, status: bookcarsTypes.ApprovalDecision.Pending }).select('_id').lean(),
@@ -8818,6 +8832,10 @@ export const getBookingTrashWarning = async (req: Request, res: Response) => {
       ContractSnapshot.findOne({ booking: booking._id }).select('_id').lean(),
       ContractInspection.findOne({ booking: booking._id }).select('_id').lean(),
       AgentSettlement.findOne({ bookingRefs: booking._id }).select('_id').lean(),
+      ClientCredit.findOne({ $or: [{ sourceBooking: booking._id }, { appliedBooking: booking._id }] }).select('_id').lean(),
+      InspectionMediaUpload.findOne({ booking: booking._id }).select('_id').lean(),
+      Rating.findOne({ booking: booking._id }).select('_id').lean(),
+      ReturnAlert.findOne({ booking: booking._id }).select('_id').lean(),
     ])
     const collected = payments.reduce((sum, p) => sum + (p.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -Number(p.amount || 0) : Number(p.amount || 0)), 0)
     const warning: bookcarsTypes.TrashWarning = {
@@ -8834,6 +8852,10 @@ export const getBookingTrashWarning = async (req: Request, res: Response) => {
         ...(snapshot ? ['CONTRACT_SNAPSHOT'] : []),
         ...(inspection ? ['CONTRACT_INSPECTION'] : []),
         ...(settlement ? ['AGENT_SETTLEMENT'] : []),
+        ...(credit ? ['CLIENT_CREDIT'] : []),
+        ...(media ? ['INSPECTION_MEDIA_UPLOAD'] : []),
+        ...(rating ? ['RATING'] : []),
+        ...(returnAlert ? ['RETURN_ALERT'] : []),
       ],
     }
     res.json(warning)

@@ -41,6 +41,7 @@ import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import Reminder from '../models/Reminder'
 import Rating from '../models/Rating'
 import Quote from '../models/Quote'
+import RecurringObligation from '../models/RecurringObligation'
 import { resolveStoredFilePath } from '../utils/storedFile'
 
 const canManageAgency = (user: { _id: mongoose.Types.ObjectId | string, type?: bookcarsTypes.UserType } | undefined, supplierId: string) =>
@@ -1844,20 +1845,24 @@ export const deleteCar = async (req: Request, res: Response) => {
       }
       // Wave D (auth P3-7) — maintenance/reminder/rating/quote rows
       // referencing the car block the purge instead of orphaning.
-      const [maintExpense, maintSchedule, maintWorkOrder, reminder, rating, quote] = await Promise.all([
+      const [maintExpense, maintSchedule, maintWorkOrder, reminder, rating, quote, obligation] = await Promise.all([
         MaintenanceExpense.findOne({ car: car._id }).select('_id').lean(),
         MaintenanceSchedule.findOne({ car: car._id }).select('_id').lean(),
         MaintenanceWorkOrder.findOne({ car: car._id }).select('_id').lean(),
         Reminder.findOne({ car: car._id }).select('_id').lean(),
         Rating.findOne({ car: car._id }).select('_id').lean(),
         Quote.findOne({ car: car._id }).select('_id').lean(),
+        // OpFix27 D: a financing/recurring obligation is money
+        // history for this car; it orphaned on purge before.
+        RecurringObligation.findOne({ car: car._id }).select('_id').lean(),
       ])
       const carBlocker = maintExpense ? 'maintenance expenses'
         : maintSchedule ? 'maintenance schedules'
           : maintWorkOrder ? 'maintenance work orders'
             : reminder ? 'reminders'
               : rating ? 'ratings'
-                : quote ? 'quotes' : null
+                : quote ? 'quotes'
+                  : obligation ? 'recurring obligations' : null
       if (carBlocker) {
         res.status(409).send(`PURGE_BLOCKED_CAR_HISTORY: This car has ${carBlocker} and cannot be deleted. Mark it unavailable instead.`)
         return
@@ -3945,7 +3950,7 @@ export const getCarTrashWarning = async (req: Request, res: Response) => {
     }
 
 
-    const [liveBookingsCount, trashedBookingsCount, maintExpense, maintSchedule, maintWorkOrder, reminder, rating, quote] = await Promise.all([
+    const [liveBookingsCount, trashedBookingsCount, maintExpense, maintSchedule, maintWorkOrder, reminder, rating, quote, obligation] = await Promise.all([
       Booking.countDocuments({ car: car._id, deletedAt: null }),
       Booking.countDocuments({ car: car._id, deletedAt: { $ne: null } }),
       // Trash 409 fix: same any-history guards deleteCar enforces.
@@ -3955,6 +3960,7 @@ export const getCarTrashWarning = async (req: Request, res: Response) => {
       Reminder.findOne({ car: car._id }).select('_id').lean(),
       Rating.findOne({ car: car._id }).select('_id').lean(),
       Quote.findOne({ car: car._id }).select('_id').lean(),
+      RecurringObligation.findOne({ car: car._id }).select('_id').lean(),
     ])
     const warning: bookcarsTypes.TrashWarning = {
       liveBookingsCount,
@@ -3962,7 +3968,7 @@ export const getCarTrashWarning = async (req: Request, res: Response) => {
       bookingsCount: liveBookingsCount + trashedBookingsCount,
       purgeBlockers: [
         ...(isTestName(car.name) ? ['SEED_PROTECTED'] : []),
-        ...((liveBookingsCount + trashedBookingsCount > 0 || maintExpense || maintSchedule || maintWorkOrder || reminder || rating || quote) ? ['CAR_HISTORY'] : []),
+        ...((liveBookingsCount + trashedBookingsCount > 0 || maintExpense || maintSchedule || maintWorkOrder || reminder || rating || quote || obligation) ? ['CAR_HISTORY'] : []),
       ],
     }
     res.json(warning)

@@ -1,6 +1,6 @@
 import { Request, Response } from 'express'
 import { sendApiError } from '../utils/apiError'
-import { escapeCsvCell as escapeCsv } from '../utils/csv'
+import { csvDocument, escapeCsvCell as escapeCsv } from '../utils/csv'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
@@ -2268,7 +2268,7 @@ export const exportPaymentsCsv = async (req: Request, res: Response) => {
         labelled.bookingDeletedAt ? new Date(labelled.bookingDeletedAt).toISOString() : '',
       ].map(escapeCsv).join(',')
     })
-    res.type('text/csv').set('Content-Disposition', 'attachment; filename="gestion-auto-payments.csv"').send([header, ...lines].join('\r\n') + '\r\n')
+    res.type('text/csv').set('Content-Disposition', 'attachment; filename="gestion-auto-payments.csv"').send(csvDocument([header, ...lines]))
   } catch (err) {
     logger.error(`[rentalPayment.exportPaymentsCsv] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
