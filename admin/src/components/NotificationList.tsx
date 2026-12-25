@@ -92,6 +92,9 @@ const NotificationList = ({ user }: NotificationListProps) => {
   // Opfix26 C - failed/queued/sending deliveries (not received by the
   // recipient) shown here, not only in the Reminders delivery log.
   const [deliveries, setDeliveries] = useState<bookcarsTypes.NotificationDelivery[]>([])
+  // Opfix27 C: exact server total of delivery problems; the section
+  // only ever fetches the latest 20 (bounded), never the whole log.
+  const [deliveryTotal, setDeliveryTotal] = useState(0)
   const [deliveryBusyId, setDeliveryBusyId] = useState('')
   const [selectedRows, setSelectedRows] = useState<bookcarsTypes.Notification[]>([])
   const notificationsListRef = useRef<HTMLDivElement>(null)
@@ -141,20 +144,21 @@ const NotificationList = ({ user }: NotificationListProps) => {
     }
     let cancelled = false
     // The delivery log is agency-scoped server-side (admin: all
-    // agencies). Roles without ReadReminders get 403s - the section
-    // simply stays hidden for them, no error toast.
-    Promise.allSettled([
-      NotificationDeliveryService.list(undefined, { status: 'failed' }),
-      NotificationDeliveryService.list(undefined, { status: 'queued' }),
-      NotificationDeliveryService.list(undefined, { status: 'sending' }),
-    ]).then((results) => {
+    // agencies). Roles without ReadReminders get a 403 - the section
+    // simply stays hidden for them, no error toast. Opfix27 C: ONE
+    // bounded request (status list + page/size) returns the latest
+    // 20 problems and the exact total, instead of fetching every
+    // failed/queued/sending row in three unpaginated calls.
+    NotificationDeliveryService.listPaged(undefined, {
+      status: 'failed,queued,sending',
+      page: 1,
+      size: 20,
+    }).then((data) => {
       if (cancelled) {
         return
       }
-      const groups = results
-        .filter((r): r is PromiseFulfilledResult<bookcarsTypes.NotificationDelivery[]> => r.status === 'fulfilled')
-        .map((r) => r.value)
-      setDeliveries(mergeDeliveryProblems(groups))
+      setDeliveries(mergeDeliveryProblems([data.rows || []]))
+      setDeliveryTotal(data.total || 0)
     }).catch(() => undefined)
     return () => { cancelled = true }
   }, [user])
@@ -166,6 +170,10 @@ const NotificationList = ({ user }: NotificationListProps) => {
     try {
       setDeliveryBusyId(delivery._id)
       const updated = await NotificationDeliveryService.retry(delivery._id)
+      if (updated.status === 'sent') {
+        // The problem is resolved: the exact total drops by one.
+        setDeliveryTotal((current) => Math.max(0, current - 1))
+      }
       setDeliveries((current) => (updated.status === 'sent'
         ? current.filter((row) => row._id !== updated._id)
         // Retry answers unpopulated ids; keep the agency/recipient
@@ -239,15 +247,15 @@ const NotificationList = ({ user }: NotificationListProps) => {
                   </div>
                 )
               })}
-              {deliveries.length > 20 && (
+              {deliveryTotal > deliveries.length && (
                 <Typography color="textSecondary">
-                  {strings.DELIVERY_SHOWING.replace('{shown}', '20').replace('{total}', String(deliveries.length))}
+                  {strings.DELIVERY_SHOWING.replace('{shown}', String(deliveries.length)).replace('{total}', String(deliveryTotal))}
                 </Typography>
               )}
             </CardContent>
           </Card>
         )}
-        {totalRecords === 0 && deliveries.length === 0 && (
+        {totalRecords === 0 && deliveries.length === 0 && deliveryTotal === 0 && (
           <Card variant="outlined" className="empty-list">
             <CardContent>
               <Typography color="textSecondary">{strings.EMPTY_LIST}</Typography>

@@ -10,6 +10,7 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import * as mailHelper from '../utils/mailHelper'
 import { pagedResponse, paginationSkip, parsePagination } from '../utils/pagination'
+import { parseDeliveryStatusFilter, deliveryStatusQuery } from '../utils/notificationDeliveryFilter'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { createInAppNotification, markDeliveryFailed, markDeliverySent, sendPush } from '../utils/reminderNotify'
 import { randomUUID } from 'node:crypto'
@@ -21,7 +22,10 @@ import { randomUUID } from 'node:crypto'
  * Agency-scoped exactly like the reminders controller: ReadReminders
  * gates the list, ManageReminders gates retry (route middleware).
  * Cross-agency rows answer 404 (the established :id-route pattern).
- * Filters: status, channel, templateKey. Pagination follows the F6
+ * Filters: status (single, or a comma list e.g.
+ * status=failed,queued,sending - Opfix27 C, so Notifications fetches
+ * one bounded latest-20 page + exact total instead of every problem
+ * delivery), channel, templateKey. Pagination follows the F6
  * pattern (no page/size params → the full filtered array).
  */
 
@@ -36,19 +40,19 @@ const scope = (req: Request) => {
 export const list = async (req: Request, res: Response) => {
   try {
     const query: Record<string, unknown> = scope(req)
-    const status = typeof req.query.status === 'string' ? req.query.status : undefined
+    const statuses = parseDeliveryStatusFilter(req.query.status)
     const channel = typeof req.query.channel === 'string' ? req.query.channel : undefined
     const templateKey = typeof req.query.templateKey === 'string' ? req.query.templateKey : undefined
     // R27 — an unknown/non-string filter used to be silently dropped,
     // returning the unfiltered log as if it matched (silent-wrong).
-    if ((req.query.status !== undefined && (!status || !['queued', 'sending', 'sent', 'failed'].includes(status)))
+    if (statuses === null
       || (req.query.channel !== undefined && (!channel || !['inApp', 'email', 'push'].includes(channel)))
       || (req.query.templateKey !== undefined && !templateKey)) {
       res.status(400).send('Invalid notification delivery filter')
       return
     }
-    if (status) {
-      query.status = status
+    if (statuses) {
+      query.status = deliveryStatusQuery(statuses)
     }
     if (channel) {
       query.channel = channel
@@ -65,7 +69,9 @@ export const list = async (req: Request, res: Response) => {
     // Opfix26 C - populate agency + recipient names so the log (and
     // the Notifications delivery-problems section) never shows raw
     // ids for who a failed/queued send belonged to.
-    let cursor = NotificationDelivery.find(query).sort({ createdAt: -1 })
+    // Opfix27 C: _id tiebreak so a bounded latest-N page is stable
+    // when deliveries share a createdAt millisecond.
+    let cursor = NotificationDelivery.find(query).sort({ createdAt: -1, _id: -1 })
       .populate('supplier', 'fullName companyName email')
       .populate('recipient', 'fullName email')
       .lean()

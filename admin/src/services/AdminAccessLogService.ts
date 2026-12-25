@@ -16,6 +16,17 @@ export interface AdminAccessLogRow {
   createdAt: string
 }
 
+/** Opfix27 C: repeat-collapse keys of the rows immediately
+ * before/after the fetched page (null at the log's ends). */
+export interface AdminAccessLogBoundary {
+  prevKey: string | null
+  nextKey: string | null
+}
+
+export interface AdminAccessLogPage extends bookcarsTypes.PagedResult<AdminAccessLogRow> {
+  boundary?: AdminAccessLogBoundary
+}
+
 export interface AdminAccessLogFilters {
   agency?: string
   actor?: string
@@ -30,7 +41,7 @@ export interface AdminAccessLogFilters {
  */
 export const list = (
   filters?: AdminAccessLogFilters,
-): Promise<bookcarsTypes.PagedResult<AdminAccessLogRow>> =>
+): Promise<AdminAccessLogPage> =>
   axiosInstance
     .get(
       '/api/admin-access-log',

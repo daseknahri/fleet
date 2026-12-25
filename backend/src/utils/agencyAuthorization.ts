@@ -4,7 +4,7 @@ import AgencyMembership from '../models/AgencyMembership'
 import AdminAccessLog from '../models/AdminAccessLog'
 import User from '../models/User'
 import * as logger from './logger'
-import { accessLogDedupeKey, shouldLogAdminAccess } from './accessLogDedupe'
+import { AccessLogDedupeStore, accessLogDedupeKey, bulkInsertInsertedCount } from './accessLogDedupe'
 import type { Request, Response, NextFunction } from 'express'
 
 export type AgencyContext = {
@@ -341,25 +341,33 @@ export const adminSelectorSupplierIds = (req: Request): string[] => {
 // Opfix26 C (operator gap 15) - last-logged time per identical
 // admin read, so dashboard polling does not write the same audit
 // row every few seconds. In-memory by design: a restart simply
-// logs the next read again.
-const lastAccessLogAt = new Map<string, number>()
+// logs the next read again. Opfix27 C: a claim is released when
+// its audit insert fails (a failed insert no longer suppresses
+// the whole minute), and the store prunes oldest-first instead of
+// clearing every slot at once. The store's claim() applies the
+// shouldLogAdminAccess decision (GET-only, 60 s window).
+const accessLogDedupe = new AccessLogDedupeStore()
+
+interface AccessLogClaim {
+  key: string
+  claimedAt: number
+}
 
 const claimAccessLogSlot = (
   actor: string,
   agency: string | null,
   action: string,
   req: Request,
-): boolean => {
+): AccessLogClaim | null => {
   const key = accessLogDedupeKey(actor, agency, action, req.method, req.path)
-  const now = Date.now()
-  if (!shouldLogAdminAccess(req.method, lastAccessLogAt.get(key), now)) {
-    return false
+  const claimedAt = accessLogDedupe.claim(key, req.method)
+  return claimedAt === null ? null : { key, claimedAt }
+}
+
+const releaseAccessLogSlots = (claims: AccessLogClaim[]): void => {
+  for (const claim of claims) {
+    accessLogDedupe.release(claim.key, claim.claimedAt)
   }
-  lastAccessLogAt.set(key, now)
-  if (lastAccessLogAt.size > 5000) {
-    lastAccessLogAt.clear()
-  }
-  return true
 }
 
 export const logAdminCrossAgencyAccess = async (
@@ -367,13 +375,20 @@ export const logAdminCrossAgencyAccess = async (
   supplierIds: string[],
   action: string,
 ): Promise<void> => {
+  const claims: AccessLogClaim[] = []
   try {
     const actor = req.user?._id
     if (!actor || !mongoose.isValidObjectId(actor) || supplierIds.length === 0) {
       return
     }
     const rows = supplierIds
-      .filter((agency) => claimAccessLogSlot(actor, agency, action, req))
+      .filter((agency) => {
+        const claim = claimAccessLogSlot(actor, agency, action, req)
+        if (claim) {
+          claims.push(claim)
+        }
+        return !!claim
+      })
       .map((agency) => ({
       actor: new mongoose.Types.ObjectId(actor),
       agency: new mongoose.Types.ObjectId(agency),
@@ -385,6 +400,13 @@ export const logAdminCrossAgencyAccess = async (
       await AdminAccessLog.insertMany(rows, { ordered: false })
     }
   } catch (err) {
+    // Opfix27 C: a total insert failure releases the dedupe slots
+    // so the next identical read logs again; a PARTIAL bulk insert
+    // keeps them (releasing would double-log the written rows; the
+    // unwritten agencies stay suppressed for at most the window).
+    if (bulkInsertInsertedCount(err) === 0) {
+      releaseAccessLogSlots(claims)
+    }
     logger.error('[agencyAuthorization.logAdminCrossAgencyAccess] audit log failed', err)
   }
 }
@@ -400,12 +422,14 @@ export const logAdminPlatformWideAccess = async (
   req: Request,
   action: string,
 ): Promise<void> => {
+  let claim: AccessLogClaim | null = null
   try {
     const actor = req.user?._id
     if (!actor || !mongoose.isValidObjectId(actor)) {
       return
     }
-    if (!claimAccessLogSlot(actor, null, action, req)) {
+    claim = claimAccessLogSlot(actor, null, action, req)
+    if (!claim) {
       return
     }
     await AdminAccessLog.create({
@@ -416,6 +440,10 @@ export const logAdminPlatformWideAccess = async (
       path: req.path,
     })
   } catch (err) {
+    // Opfix27 C: failed insert releases the slot (see cross-agency).
+    if (claim) {
+      releaseAccessLogSlots([claim])
+    }
     logger.error('[agencyAuthorization.logAdminPlatformWideAccess] audit log failed', err)
   }
 }

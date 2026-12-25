@@ -24,7 +24,10 @@ const partyId = (party: AccessLogRowLike['actor'] | AccessLogRowLike['agency']):
   !party ? '' : typeof party === 'string' ? party : party._id
 )
 
-const rowKey = (row: AccessLogRowLike): string => [
+/** Repeat-collapse identity - same format as the backend key
+ * (accessLogDedupe.accessLogRowKey) so server boundary keys compare
+ * equal to page rows. */
+export const accessLogRowKey = (row: AccessLogRowLike): string => [
   partyId(row.actor), partyId(row.agency), row.action, row.method || '', row.path || '',
 ].join('|')
 
@@ -37,7 +40,7 @@ export const collapseAccessLogRows = (rows: AccessLogRowLike[]): CollapsedAccess
   const collapsed: CollapsedAccessLogRow[] = []
   for (const row of rows) {
     const last = collapsed[collapsed.length - 1]
-    if (last && rowKey(last) === rowKey(row)) {
+    if (last && accessLogRowKey(last) === accessLogRowKey(row)) {
       last.repeats += 1
       last.firstAt = row.createdAt
     } else {
@@ -87,3 +90,30 @@ export const humanizeAccessAction = (action: string): string => {
     .toLowerCase()
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : action
 }
+
+export interface AccessLogBoundary {
+  /** Collapse key of the row immediately before this page, or null. */
+  prevKey: string | null
+  /** Collapse key of the row immediately after this page, or null. */
+  nextKey: string | null
+}
+
+/**
+ * Opfix27 C - collapse is per fetched page, so a repeat group split
+ * by the page boundary used to show as two separate groups with
+ * partial counts. The server now sends the boundary neighbours'
+ * keys; when they match the first/last collapsed group, that group
+ * honestly continues on the neighbouring page (its full repeat
+ * count spans both pages).
+ */
+export const accessLogBoundaryContinuation = (
+  collapsed: CollapsedAccessLogRow[],
+  boundary: AccessLogBoundary | null | undefined,
+): { firstContinuesFromPrev: boolean, lastContinuesToNext: boolean } => ({
+  firstContinuesFromPrev: !!boundary?.prevKey
+    && collapsed.length > 0
+    && accessLogRowKey(collapsed[0]) === boundary.prevKey,
+  lastContinuesToNext: !!boundary?.nextKey
+    && collapsed.length > 0
+    && accessLogRowKey(collapsed[collapsed.length - 1]) === boundary.nextKey,
+})

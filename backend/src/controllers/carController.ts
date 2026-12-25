@@ -20,6 +20,7 @@ import { contentMatchesExtension } from '../utils/fileContent'
 import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatusOr, reservationStatusOrExpr, validateBookingWindow } from '../utils/bookingReservationHelper'
 import { deriveFleetStatus, emptyFleetStatusCounts, fleetStatusForList, isFleetStatus } from '../utils/fleetStatus'
 import { isAllEnumValuesSelected } from '../utils/moneyTruth'
+import { buildCarListBaseConditions, normalizeCarListRow } from '../utils/fleetVisibility'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { defaultDeposit } from '../utils/depositDefaults'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
@@ -2494,10 +2495,21 @@ export const getCar = async (req: Request, res: Response) => {
       // when a session exists and absent for public callers.
       const sessionUser = req.user
       const sessionAgencyId = agencySupplierId(req)
+      // Opfix27 C: an orphan car (supplier user deleted) populates
+      // supplier as null - the old code crashed on car.supplier._id.
+      // It is not public work (no agency to book with) and no agency
+      // caller owns it, so only the platform admin sees it, with a
+      // truthful placeholder; everyone else keeps the silent 204.
+      const supplierDoc = (car.supplier || null) as typeof car.supplier | null
       const isAgencyCaller = !!sessionUser
         && [bookcarsTypes.UserType.Supplier, bookcarsTypes.UserType.Staff].includes(sessionUser.type as bookcarsTypes.UserType)
-        && car.supplier._id?.toString() === sessionAgencyId
+        && !!supplierDoc?._id
+        && supplierDoc._id.toString() === sessionAgencyId
       const isAdminCaller = sessionUser?.type === bookcarsTypes.UserType.Admin
+      if (!supplierDoc && !isAdminCaller) {
+        res.sendStatus(204)
+        return
+      }
       if (car.deletedAt && !isAgencyCaller && !isAdminCaller) {
         res.sendStatus(204)
         return
@@ -2505,11 +2517,16 @@ export const getCar = async (req: Request, res: Response) => {
       // R30: a fully hidden supplier's car is not public at all;
       // a non-listed (seed/test) supplier's car stays bookable with
       // its identity masked below. Agency/admin callers see all.
-      if (isSupplierFullyHidden(car.supplier) && !isAgencyCaller && !isAdminCaller) {
+      if (supplierDoc && isSupplierFullyHidden(supplierDoc) && !isAgencyCaller && !isAdminCaller) {
         res.sendStatus(204)
         return
       }
 
+      // Opfix27 C: recover the orphan supplier id (populate nulled
+      // it) only on the rare admin-orphan path.
+      const orphanSupplierId = supplierDoc
+        ? undefined
+        : (await Car.findById(id).select('supplier').lean())?.supplier
       const {
         _id,
         fullName,
@@ -2517,7 +2534,14 @@ export const getCar = async (req: Request, res: Response) => {
         payLater,
         licenseRequired,
         priceChangeRate,
-      } = car.supplier
+      } = supplierDoc ?? {
+        _id: orphanSupplierId,
+        fullName: '',
+        avatar: undefined,
+        payLater: undefined,
+        licenseRequired: undefined,
+        priceChangeRate: undefined,
+      } as typeof car.supplier
       car.supplier = {
         _id,
         fullName,
@@ -2525,8 +2549,11 @@ export const getCar = async (req: Request, res: Response) => {
         payLater,
         licenseRequired,
         priceChangeRate,
-        publiclyListed: car.supplier.publiclyListed,
+        publiclyListed: supplierDoc?.publiclyListed,
       }
+      ;(car as unknown as Record<string, unknown>).supplierMissing = !supplierDoc
+      ;(car as unknown as Record<string, unknown>).identityMissing = !String(car.name ?? '').trim()
+        && !String(car.licensePlate ?? '').trim()
       if (!isAgencyCaller && !isAdminCaller) {
         maskSupplierIdentity(car.supplier, env.WEBSITE_NAME)
       }
@@ -2661,18 +2688,18 @@ export const getCars = async (req: Request, res: Response) => {
       sendApiError(req, res, 400, 'INVALID_FLEET_STATUS')
       return
     }
-    const keyword = escapeStringRegexp(String(req.query.s || ''))
-    const options = 'i'
-
+    // Opfix27 C: with no keyword the base match is exactly the
+    // dashboard denominator's universe (live cars in scope). The old
+    // unconditional name/plate $regex clause hid name/plate-less
+    // live cars (Mongo $regex never matches missing/null), so the
+    // dashboard counted cars the Cars list could not show.
     const adminAggregate = req.user?.type === bookcarsTypes.UserType.Admin && suppliers.length === 0
     const $match: mongoose.QueryFilter<bookcarsTypes.Car> = {
-      $and: [
-        { $or: [{ name: { $regex: keyword, $options: options } }, { licensePlate: { $regex: keyword, $options: options } }] },
-        ...(adminAggregate ? [] : [{ supplier: { $in: suppliers } }]),
-        // GA-PAR-22: live cars only — trashed cars never leak into the
-        // live list (the trash view has its own endpoint).
-        { deletedAt: null },
-      ],
+      $and: buildCarListBaseConditions({
+        keyword: String(req.query.s || ''),
+        supplierIds: suppliers,
+        adminAggregate,
+      }) as mongoose.QueryFilter<bookcarsTypes.Car>['$and'],
     }
 
     // OpFix26 A fleet audit: every value selected = no filter. As a
@@ -2784,6 +2811,10 @@ export const getCars = async (req: Request, res: Response) => {
     const data = await Car.aggregate(
       [
         { $match },
+        // Opfix27 C: carry the pre-lookup supplier id so an orphan
+        // car (supplier user deleted) keeps its truthful placeholder
+        // id after the preserving unwind below.
+        { $addFields: { _supplierId: '$supplier' } },
         {
           $lookup: {
             from: 'User',
@@ -2792,7 +2823,11 @@ export const getCars = async (req: Request, res: Response) => {
             as: 'supplier',
           },
         },
-        { $unwind: '$supplier' },
+        // Opfix27 C: preserveNullAndEmptyArrays - a live car whose
+        // supplier no longer exists must still appear in the admin
+        // Cars list (the dashboard counts it); normalizeCarListRow
+        // labels it supplierMissing instead of the row vanishing.
+        { $unwind: { path: '$supplier', preserveNullAndEmptyArrays: true } },
         // {
         //   $lookup: {
         //     from: 'Location',
@@ -2882,7 +2917,11 @@ export const getCars = async (req: Request, res: Response) => {
     // not one per car. (Aggregate rows are untyped, so the supplier
     // ids are cast; the lean() rows are cast too — mongoose's
     // inferred lean union exposes no properties.)
-    const supplierIds: mongoose.Types.ObjectId[] = [...new Set<mongoose.Types.ObjectId>(data[0].resultData.map((car) => car.supplier._id as mongoose.Types.ObjectId))]
+    const supplierIds: mongoose.Types.ObjectId[] = [...new Set(
+      (data[0].resultData
+        .map((car) => (car.supplier?._id ?? car._supplierId) as mongoose.Types.ObjectId | null) as Array<mongoose.Types.ObjectId | null>)
+        .filter((id): id is mongoose.Types.ObjectId => !!id),
+    )]
     const settingsRows = (await AgencyReturnSettings.find({ supplier: { $in: supplierIds } }).lean()) as unknown as { supplier: mongoose.Types.ObjectId; oneWayFee: number }[]
     const oneWayFeeBySupplier = new Map(
       settingsRows.map((settings): [string, number] => [settings.supplier.toString(), Number(settings.oneWayFee || 0)]),
@@ -2897,8 +2936,9 @@ export const getCars = async (req: Request, res: Response) => {
     const financingPaidByCar = await getFinancingPaidByCar(financedCarIds)
 
     for (const car of data[0].resultData) {
-      const { _id, fullName, avatar } = car.supplier
-      car.supplier = { _id, fullName, avatar }
+      // Opfix27 C: trims the supplier shape, or keeps an orphan row
+      // with a placeholder + supplierMissing / identityMissing flags.
+      normalizeCarListRow(car)
       car.oneWayFee = oneWayFeeBySupplier.get(car.supplier._id?.toString()) || 0
       if (car.financing && car.financing.type !== bookcarsTypes.CarFinancingType.Cash) {
         car.financingPaidAmount = financingPaidByCar.get(car._id.toString()) || 0
