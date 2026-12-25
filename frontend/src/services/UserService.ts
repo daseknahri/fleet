@@ -421,7 +421,7 @@ export const changePassword = (data: bookcarsTypes.ChangePasswordPayload): Promi
  * @returns {Promise<string>}
  */
 export const getIP = async (): Promise<string> => {
-  const res = await axios.get('https://api.ipify.org/?format=json')
+  const res = await axios.get('https://api.ipify.org/?format=json', { timeout: 3000 })
   return String(res.data.ip)
 }
 
