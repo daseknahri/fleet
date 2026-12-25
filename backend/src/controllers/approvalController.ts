@@ -246,6 +246,11 @@ export const create = async (req: Request, res: Response) => {
     await notifyApprovalCreated(approval)
     res.status(201).json((await withSubjectUrls(await withNames([approval.toObject()])))[0])
   } catch (err) {
+    // E2E-B: concurrent create for the same subject hits the
+    // pending-subject unique index — same 409 as the pre-check.
+    if ((err as { code?: number })?.code === 11000) {
+      res.status(409).send('A pending approval already exists for this subject'); return
+    }
  logger.error('[approval.create]', err); res.status(500).send(i18n.t('ERROR')) 
 }
 }

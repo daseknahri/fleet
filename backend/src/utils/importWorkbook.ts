@@ -27,6 +27,7 @@ import * as maintenanceExpenseController from '../controllers/maintenanceExpense
 import MaintenanceExpense from '../models/MaintenanceExpense'
 import { exceedsMoneyCeiling } from './moneyCeiling'
 import { isPlausiblePhone } from './clientAttention'
+import { normalizeDigits } from './digits'
 
 /**
  * GA-PAR-15 — Excel (.xlsx) imports for cars, clients and bookings
@@ -532,7 +533,9 @@ const asNumber = (value: unknown): number | undefined => {
   if (typeof value === 'number') {
     return value
   }
-  const n = Number(String(value).replace(/\s/g, '').replace(',', '.'))
+  // E2E-B: Arabic-Indic/fullwidth digits in a typed Excel cell are
+  // the same number (stored ASCII), not a row error.
+  const n = Number(normalizeDigits(String(value)).replace(/\s/g, '').replace(',', '.'))
   return Number.isFinite(n) ? n : Number.NaN
 }
 

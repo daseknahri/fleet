@@ -278,17 +278,28 @@ export const list = async (req: Request, res: Response) => {
   }
 }
 
-const normalizePayload = (payload: bookcarsTypes.UpsertRecurringObligationPayload) => {
-  const title = String(payload.title || '').trim()
+// E2E-B — strict JSON types (R24/R27 pattern): String() coercion
+// stored "[object Object]" vendor/note text and a numeric date
+// became 1970. Text must be a string, dates ISO strings.
+const strictText = (value: unknown): string | null =>
+  (value === undefined || value === null ? '' : typeof value === 'string' ? value.trim() : null)
+const strictDate = (value: unknown): Date =>
+  (typeof value === 'string' && value ? new Date(value) : new Date(Number.NaN))
+
+export const normalizeRecurringObligationPayload = (payload: bookcarsTypes.UpsertRecurringObligationPayload) => {
+  const title = strictText(payload.title)
   const amount = typeof payload.amount === 'number' && Number.isFinite(payload.amount) ? Math.round(payload.amount * 100) / 100 : NaN
-  const firstDueDate = new Date(payload.firstDueDate)
+  const firstDueDate = strictDate(payload.firstDueDate)
   const endDate = payload.endDate === undefined || payload.endDate === null
     ? null
-    : new Date(payload.endDate)
-  const carRaw = payload.car === null || payload.car === undefined ? '' : String(payload.car).trim()
-  const vendor = String(payload.vendor || '').trim()
-  const note = String(payload.note || '').trim()
+    : strictDate(payload.endDate)
+  const carRaw = payload.car === null || payload.car === undefined ? '' : strictText(payload.car)
+  const vendor = strictText(payload.vendor)
+  const note = strictText(payload.note)
   if (!title || title.length > 200
+    || vendor === null || note === null || carRaw === null
+    // E2E-B: active:'false' used to become true (!== false).
+    || (payload.active !== undefined && typeof payload.active !== 'boolean')
     || !Object.values(bookcarsTypes.RecurringObligationKind).includes(payload.kind)
     || !Object.values(bookcarsTypes.RecurringFrequency).includes(payload.frequency)
     || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, env.BASE_CURRENCY)
@@ -308,7 +319,7 @@ const normalizePayload = (payload: bookcarsTypes.UpsertRecurringObligationPayloa
     endDate,
     vendor: vendor || undefined,
     note: note || undefined,
-    active: payload.active !== false,
+    active: payload.active ?? true,
   }
 }
 
@@ -348,7 +359,7 @@ const duplicatePaperObligation = async (
 
 export const create = async (req: Request, res: Response) => {
   try {
-    const payload = normalizePayload(req.body as bookcarsTypes.UpsertRecurringObligationPayload)
+    const payload = normalizeRecurringObligationPayload(req.body as bookcarsTypes.UpsertRecurringObligationPayload)
     if (!payload) {
       res.status(400).send('Invalid recurring obligation')
       return
@@ -382,7 +393,7 @@ export const update = async (req: Request, res: Response) => {
       res.status(400).send('Invalid recurring obligation')
       return
     }
-    const payload = normalizePayload(req.body as bookcarsTypes.UpsertRecurringObligationPayload)
+    const payload = normalizeRecurringObligationPayload(req.body as bookcarsTypes.UpsertRecurringObligationPayload)
     if (!payload) {
       res.status(400).send('Invalid recurring obligation')
       return

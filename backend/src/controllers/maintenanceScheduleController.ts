@@ -48,20 +48,32 @@ return bookcarsTypes.MaintenanceScheduleStatus.Due
   return bookcarsTypes.MaintenanceScheduleStatus.Upcoming
 }
 
-const normalize = (input: bookcarsTypes.UpsertMaintenanceSchedulePayload) => {
-  const title = String(input.title || '').trim()
+// E2E-B — strict JSON types (R24/R27 pattern): String()/Number()
+// coercion stored "[object Object]" titles, turned intervalDays
+// true -> 1 and '30' -> 30, and a numeric date into 1970. Text must
+// be a string, numbers JSON numbers, dates ISO strings.
+const strictText = (value: unknown): string | null =>
+  (value === undefined || value === null ? '' : typeof value === 'string' ? value.trim() : null)
+const strictNumber = (value: unknown): number | undefined =>
+  (value === undefined || value === null ? undefined : typeof value === 'number' ? value : Number.NaN)
+const strictDate = (value: unknown): Date | undefined =>
+  (!value ? undefined : typeof value === 'string' ? new Date(value) : new Date(Number.NaN))
+
+export const normalizeMaintenanceSchedulePayload = (input: bookcarsTypes.UpsertMaintenanceSchedulePayload) => {
+  const title = strictText(input.title)
   // Next pass - category: undefined = not supplied, null = uncategorised.
   const category = input.category === undefined
     ? undefined
     : input.category === null
       ? null
-      : String(input.category).trim()
-  const lastDate = input.lastServiceDate ? new Date(input.lastServiceDate) : undefined
-  const requestedDue = input.nextDueDate ? new Date(input.nextDueDate) : undefined
-  const intervalDays = input.intervalDays === undefined || input.intervalDays === null ? undefined : Number(input.intervalDays)
-  const intervalKm = input.intervalKm === undefined || input.intervalKm === null ? undefined : Number(input.intervalKm)
-  const lastMileage = input.lastServiceMileage === undefined || input.lastServiceMileage === null ? undefined : Number(input.lastServiceMileage)
-  const nextMileage = input.nextDueMileage === undefined || input.nextDueMileage === null ? undefined : Number(input.nextDueMileage)
+      : strictText(input.category)
+  const note = strictText(input.note)
+  const lastDate = strictDate(input.lastServiceDate)
+  const requestedDue = strictDate(input.nextDueDate)
+  const intervalDays = strictNumber(input.intervalDays)
+  const intervalKm = strictNumber(input.intervalKm)
+  const lastMileage = strictNumber(input.lastServiceMileage)
+  const nextMileage = strictNumber(input.nextDueMileage)
   if (!mongoose.isValidObjectId(input.car) || !title || title.length > 200
     || !Object.values(bookcarsTypes.MaintenanceExpenseType).includes(input.type)
     || (lastDate && Number.isNaN(lastDate.getTime()))
@@ -71,8 +83,9 @@ const normalize = (input: bookcarsTypes.UpsertMaintenanceSchedulePayload) => {
     || (lastMileage !== undefined && (!Number.isFinite(lastMileage) || lastMileage < 0))
     || (nextMileage !== undefined && (!Number.isFinite(nextMileage) || nextMileage < 0))
     || (intervalDays === undefined && intervalKm === undefined && !requestedDue)
-    || (category !== undefined && category !== null && !mongoose.isValidObjectId(category))
-    || String(input.note || '').trim().length > 1000) {
+    || title === null || note === null || note.length > 1000
+    || (input.category !== undefined && input.category !== null && typeof input.category !== 'string')
+    || (category !== undefined && category !== null && !mongoose.isValidObjectId(category))) {
 return null
 }
   // GAP-MAINT-P0-1 — do NOT default a km-only schedule's due date to
@@ -87,7 +100,7 @@ return null
   const status = input.status === bookcarsTypes.MaintenanceScheduleStatus.Completed
     ? bookcarsTypes.MaintenanceScheduleStatus.Completed
     : dueStatus(nextDueDate)
-  return { car: input.car, title, type: input.type, intervalDays, intervalKm, lastServiceDate: lastDate, lastServiceMileage: lastMileage, nextDueDate, nextDueMileage: nextMileage, status, note: String(input.note || '').trim(), ...(category !== undefined ? { category } : {}) }
+  return { car: input.car, title: title as string, type: input.type, intervalDays, intervalKm, lastServiceDate: lastDate, lastServiceMileage: lastMileage, nextDueDate, nextDueMileage: nextMileage, status, note: note as string, ...(category !== undefined ? { category } : {}) }
 }
 
 const carInScope = async (carId: string, supplierId?: string, admin = false) => admin
@@ -115,6 +128,13 @@ export const list = async (req: Request, res: Response) => {
     // one: the stored status is date-only and can be stale, so a
     // schedule the list shows as Due was invisible to ?status=due.
     // No writes on a GET: the merged status is never persisted here.
+    // E2E-B: an unknown status filter used to be silently ignored
+    // (200 with every row) — refuse it like the finance lists do.
+    if (req.query.status !== undefined
+      && !Object.values(bookcarsTypes.MaintenanceScheduleStatus).includes(req.query.status as bookcarsTypes.MaintenanceScheduleStatus)) {
+      res.status(400).send('Invalid status filter')
+      return
+    }
     const requestedStatus = String(req.query.status || '').trim()
     const validStatus = Object.values(bookcarsTypes.MaintenanceScheduleStatus).includes(requestedStatus as bookcarsTypes.MaintenanceScheduleStatus)
       ? requestedStatus as bookcarsTypes.MaintenanceScheduleStatus
@@ -130,7 +150,7 @@ export const list = async (req: Request, res: Response) => {
 export const create = async (req: Request, res: Response) => {
   try {
     const user = req.user
-    const payload = normalize(req.body as bookcarsTypes.UpsertMaintenanceSchedulePayload)
+    const payload = normalizeMaintenanceSchedulePayload(req.body as bookcarsTypes.UpsertMaintenanceSchedulePayload)
     const supplierId = agencySupplierId(req) || (user?.type === bookcarsTypes.UserType.Admin ? req.body?.supplier : undefined)
     if (!user || !payload || (!mongoose.isValidObjectId(supplierId) && user.type !== bookcarsTypes.UserType.Admin)) {
  res.status(400).send('Invalid maintenance schedule'); return 
@@ -193,7 +213,7 @@ export const update = async (req: Request, res: Response) => {
     if (!mongoose.isValidObjectId(req.params.id)) {
  res.status(400).send('Invalid maintenance schedule'); return 
 }
-    const payload = normalize(req.body as bookcarsTypes.UpsertMaintenanceSchedulePayload)
+    const payload = normalizeMaintenanceSchedulePayload(req.body as bookcarsTypes.UpsertMaintenanceSchedulePayload)
     const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) })
     if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:access')
     if (!row || !payload) {
@@ -306,12 +326,12 @@ export const completeService = async (req: Request, res: Response) => {
 }
     const body = req.body as bookcarsTypes.CompleteServicePayload
     const workOrderId = typeof body.workOrderId === 'string' && mongoose.isValidObjectId(body.workOrderId) ? body.workOrderId : undefined
-    const serviceDate = body.serviceDate ? new Date(body.serviceDate) : new Date()
+    const serviceDate = body.serviceDate ? strictDate(body.serviceDate) as Date : new Date()
     const odometerKm = body.odometerKm === undefined || body.odometerKm === null ? undefined : (typeof body.odometerKm === 'number' ? body.odometerKm : NaN)
-    const note = String(body.note || '').trim()
+    const note = strictText(body.note)
     if (Number.isNaN(serviceDate.getTime())
       || (odometerKm !== undefined && (!Number.isFinite(odometerKm) || odometerKm < 0))
-      || note.length > 1000) {
+      || note === null || note.length > 1000) {
  res.status(400).send('Invalid service record'); return 
 }
 

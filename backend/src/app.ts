@@ -8,6 +8,7 @@ import i18n from './lang/i18n'
 import * as env from './config/env.config'
 import cors from './middlewares/cors'
 import { errorLocalization } from './utils/errorLocalization'
+import { classifyHttpError } from './utils/httpError'
 import allowedMethods from './middlewares/allowedMethods'
 import supplierRoutes from './routes/supplierRoutes'
 import bookingRoutes from './routes/bookingRoutes'
@@ -179,32 +180,30 @@ app.use((err: unknown, req: express.Request, res: express.Response, next: expres
   // check-token credentials and emails in the path.
   const routePattern = (req as { route?: { path?: string } }).route?.path || 'unmatched-route'
   logger.error(`[app] Unhandled error on ${req.method} ${routePattern}`, err)
-  const name = (err as { name?: string } | null)?.name
-  const type = (err as { type?: string } | null)?.type
-  // R26 — a Mongoose validation/cast failure that escaped a
-  // controller catch is a client error, never a 500.
-  if (name === 'ValidationError' || name === 'CastError') {
-    res.status(400).send(i18n.t('ERROR'))
-    return
-  }
-  if (name === 'MulterError') {
-    // R18 — an oversized upload is 413, other multer errors 400.
-    const code = (err as { code?: string } | null)?.code
-    res.status(code === 'LIMIT_FILE_SIZE' ? 413 : 400).send(i18n.t('ERROR'))
-    return
-  }
-  // R18 — too-large body is 413; malformed body stays 400.
-  if (type === 'entity.too.large') {
+  // R26/E2E-B — classify once (utils/httpError): validation/cast
+  // 400, duplicate-key race 409, multer 413/400, too-large 413,
+  // malformed body 400, unsupported charset/encoding 415, other
+  // framework 4xx passthrough; only a true fault is a 500.
+  const { status, kind } = classifyHttpError(err)
+  if (kind === 'too-large') {
     res.status(413).json({ message: 'Request body too large' })
     return
   }
-  // F-10 — a malformed body is a client error with a usable JSON message
-  // (not the generic "Internal Error" text).
-  if (type === 'entity.parse.failed') {
+  if (kind === 'parse-failed') {
+    // F-10 — a malformed body is a client error with a usable JSON
+    // message (not the generic "Internal Error" text).
     res.status(400).json({ message: 'Invalid request body' })
     return
   }
-  res.status(500).send(i18n.t('ERROR'))
+  if (kind === 'duplicate') {
+    res.status(409).send('Conflict: this record already exists')
+    return
+  }
+  if (kind === 'unsupported') {
+    res.status(415).json({ message: 'Unsupported request encoding' })
+    return
+  }
+  res.status(status).send(i18n.t('ERROR'))
 })
 
 i18n.locale = env.DEFAULT_LANGUAGE

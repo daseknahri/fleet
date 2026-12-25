@@ -71,6 +71,12 @@ const duplicateName = async (supplierId: string, name: string, excludeId?: strin
 export const list = async (req: Request, res: Response) => {
   try {
     const filter: Record<string, unknown> = { ...getScope(req) }
+    // E2E-B: an unknown active filter used to be silently ignored
+    // (200 with every row) — refuse it like the finance lists do.
+    if (req.query.active !== undefined && req.query.active !== 'true' && req.query.active !== 'false') {
+      res.status(400).send('Invalid status filter')
+      return
+    }
     if (req.query.active === 'true') {
       filter.active = true
     }
@@ -101,6 +107,12 @@ export const create = async (req: Request, res: Response) => {
     const row = await MaintenanceCategory.create({ ...payload, active: payload.active ?? true, supplier: supplierId })
     res.status(201).json(present(row))
   } catch (err) {
+    // E2E-B: concurrent create of the same name hits the unique
+    // index — that is the same 409 as the pre-check, never a 500.
+    if ((err as { code?: number })?.code === 11000) {
+      res.status(409).send('A category with this name already exists')
+      return
+    }
     logger.error('[maintenanceCategory.create]', err)
     res.status(500).send(i18n.t('ERROR'))
   }
@@ -134,6 +146,10 @@ export const update = async (req: Request, res: Response) => {
     await row.save()
     res.json(present(row))
   } catch (err) {
+    if ((err as { code?: number })?.code === 11000) {
+      res.status(409).send('A category with this name already exists')
+      return
+    }
     logger.error('[maintenanceCategory.update]', err)
     res.status(500).send(i18n.t('ERROR'))
   }
