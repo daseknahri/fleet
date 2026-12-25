@@ -28,6 +28,7 @@ import { formatDateCasablanca, formatDateTimeCasablanca } from '@/utils/dateHelp
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import SafeImage from '@/components/SafeImage'
+import SupplierLogo from '@/components/SupplierLogo'
 import * as BookingService from '@/services/BookingService'
 import * as PaymentService from '@/services/PaymentService'
 import * as helper from '@/utils/helper'
@@ -342,7 +343,7 @@ const BookingList = ({
         minWidth: 120,
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => (
           <div className="cell-supplier">
-            <SafeImage src={bookcarsHelper.joinURL(env.CDN_USERS, (row.supplier as bookcarsTypes.User).avatar)} alt={value} />
+            <SupplierLogo name={value} avatar={(row.supplier as bookcarsTypes.User).avatar} />
           </div>
         ),
         valueGetter: (value: bookcarsTypes.User) => value?.fullName,
@@ -519,7 +520,7 @@ const BookingList = ({
                     <span className="booking-detail-title">{commonStrings.SUPPLIER}</span>
                     <div className="booking-detail-value">
                       <div className="car-supplier">
-                        <SafeImage src={bookcarsHelper.joinURL(env.CDN_USERS, bookingSupplier.avatar)} alt={bookingSupplier.fullName} />
+                        <SupplierLogo name={bookingSupplier.fullName} avatar={bookingSupplier.avatar} />
                         <span className="car-supplier-name">{bookingSupplier.fullName}</span>
                       </div>
                     </div>

@@ -18,7 +18,6 @@ import {
   Delete as DeleteIcon
 } from '@mui/icons-material'
 import * as bookcarsTypes from ':bookcars-types'
-import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
 import Const from '@/config/const'
 import { strings as commonStrings } from '@/lang/common'
@@ -26,6 +25,7 @@ import { strings } from '@/lang/supplier-list'
 import * as SupplierService from '@/services/SupplierService'
 import * as helper from '@/utils/helper'
 import Pager from '@/components/Pager'
+import SupplierLogo from '@/components/SupplierLogo'
 import Progress from '@/components/Progress'
 
 import '@/assets/css/supplier-list.css'
@@ -201,7 +201,7 @@ const SupplierList = ({
               <article key={supplier._id}>
                 <div className="supplier-item">
                   <div className="supplier-item-avatar">
-                    <img src={bookcarsHelper.joinURL(env.CDN_USERS, supplier.avatar)} alt={supplier.fullName} />
+                    <SupplierLogo name={supplier.fullName} avatar={supplier.avatar} />
                   </div>
                   <span className="supplier-item-title">{supplier.fullName}</span>
                   {

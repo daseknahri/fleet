@@ -22,6 +22,7 @@ import * as helper from '@/utils/helper'
 import Layout from '@/components/Layout'
 import Backdrop from '@/components/SimpleBackdrop'
 import Avatar from '@/components/Avatar'
+import SupplierLogo from '@/components/SupplierLogo'
 import CarList from '@/components/CarList'
 import InfoBox from '@/components/InfoBox'
 import Error from './Error'
@@ -157,7 +158,7 @@ const Supplier = () => {
               ) : (
                 <div className="car-supplier">
                   <span className="car-supplier-logo">
-                    <img src={bookcarsHelper.joinURL(env.CDN_USERS, supplier.avatar)} alt={supplier.fullName} style={{ width: env.SUPPLIER_IMAGE_WIDTH }} />
+                    <SupplierLogo name={supplier.fullName} avatar={supplier.avatar} style={{ width: env.SUPPLIER_IMAGE_WIDTH }} />
                   </span>
                   <span className="car-supplier-info">{supplier.fullName}</span>
                 </div>

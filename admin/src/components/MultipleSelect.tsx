@@ -20,6 +20,7 @@ import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
 import { strings as commonStrings } from '@/lang/common'
 
+import SupplierLogo from '@/components/SupplierLogo'
 import '@/assets/css/multiple-select.css'
 
 interface MultipleSelectProps {
@@ -201,7 +202,7 @@ const MultipleSelect = ({
                       <>
                         <InputAdornment position="start">
                           <div className="supplier-ia">
-                            <img src={bookcarsHelper.joinURL(env.CDN_USERS, option.image)} alt={option.name} />
+                            <SupplierLogo name={option.name} avatar={option.image} />
                           </div>
                         </InputAdornment>
                         {params.InputProps.startAdornment}
@@ -335,7 +336,7 @@ const MultipleSelect = ({
             return (
               <li {..._props} key={option._id} className={`${props.className} ms-option`}>
                 <span className="option-image supplier-ia">
-                  <img src={bookcarsHelper.joinURL(env.CDN_USERS, option.image)} alt={option.name} />
+                  <SupplierLogo name={option.name} avatar={option.image} />
                 </span>
                 <span className="option-name">{option.name}</span>
               </li>

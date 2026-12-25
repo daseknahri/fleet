@@ -4,6 +4,7 @@ import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
 import { strings as commonStrings } from '@/lang/common'
 import Accordion from './Accordion'
+import SupplierLogo from '@/components/SupplierLogo'
 
 import '@/assets/css/supplier-filter.css'
 
@@ -140,9 +141,9 @@ const SupplierFilter = ({
                   onClick={handleSupplierClick}
                   className="supplier"
                 >
-                  <img
-                    src={bookcarsHelper.joinURL(env.CDN_USERS, supplier.avatar)}
-                    alt={supplier.fullName}
+                  <SupplierLogo
+                    name={supplier.fullName}
+                    avatar={supplier.avatar}
                     title={supplier.fullName}
                   />
                 </span>
