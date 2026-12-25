@@ -117,10 +117,25 @@ export const expenseTypeForKind = (kind: bookcarsTypes.RecurringObligationKind):
       return bookcarsTypes.MaintenanceExpenseType.Insurance
     case bookcarsTypes.RecurringObligationKind.Vignette:
       return bookcarsTypes.MaintenanceExpenseType.Vignette
+    case bookcarsTypes.RecurringObligationKind.Visite:
+      return bookcarsTypes.MaintenanceExpenseType.VisiteTechnique
     default:
       return bookcarsTypes.MaintenanceExpenseType.Other
   }
 }
+
+/** Car papers with exactly one live obligation per car: a second
+ * active assurance/vignette/visite/loan for the same car would show
+ * due twice and could be paid twice. Tax/Other stay repeatable
+ * (several taxes / fixed costs per car or agency are real). */
+export const ONE_PER_CAR_KINDS = new Set<bookcarsTypes.RecurringObligationKind>([
+  bookcarsTypes.RecurringObligationKind.Loan,
+  bookcarsTypes.RecurringObligationKind.Insurance,
+  bookcarsTypes.RecurringObligationKind.Vignette,
+  bookcarsTypes.RecurringObligationKind.Visite,
+])
+
+export const isOnePerCarKind = (kind: bookcarsTypes.RecurringObligationKind): boolean => ONE_PER_CAR_KINDS.has(kind)
 
 export type CashFlowGroup = 'loan' | 'insurance' | 'maintenance' | 'other'
 

@@ -134,3 +134,19 @@
   .agency-maintenance__guide-intro, .agency-maintenance__guide-body { padding-inline: 14px; }
   .agency-maintenance__guide-summary.MuiAccordionSummary-root { padding-inline: 14px; }
 }
+
+/* Fullproc C (25 Dec 2026) - 390px: schedule/work-order rows carry
+   up to 6 cells (title, window, status, stale, linked, actions);
+   the 2-column phone grid placed cells 5-6 in implicit columns and
+   overflowed. Actions take a full-width last row and wrap. */
+@media (max-width: 600px) {
+  .agency-maintenance__schedule-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .agency-maintenance__schedule-row > * { min-width: 0; }
+  .agency-maintenance__schedule-row > :nth-child(5) { grid-column: 1; }
+  .agency-maintenance__schedule-row > .agency-maintenance__actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  .agency-maintenance__schedule-row .agency-maintenance__actions .MuiButton-root { min-height: 36px; }
+}

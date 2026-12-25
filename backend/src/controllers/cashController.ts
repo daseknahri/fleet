@@ -1133,9 +1133,15 @@ const buildJournal = async (req: Request) => {
     // so the journal row (and the admin page) can show it instead
     // of guessing the session account's method.
     .populate({ path: 'rentalPayment', select: 'booking purpose direction status method', populate: { path: 'booking', select: 'reference' } })
+    // 25 Dec 2026 (fullproc C) - an expense-payment Out names what it
+    // paid (type + car + plate) in the journal and CSV.
+    .populate({ path: 'expensePayment', select: 'expense method', populate: { path: 'expense', select: 'type vendor car', populate: { path: 'car', select: 'name licensePlate' } } })
     .lean()
   const filtered = keyword
-    ? movements.filter((movement) => `${movement.reference || ''} ${movement.note || ''} ${movement.source || ''}`.toLocaleLowerCase().includes(keyword))
+    ? movements.filter((movement) => {
+      const row = journalRowOf(movement as Parameters<typeof journalRowOf>[0])
+      return `${movement.reference || ''} ${movement.note || ''} ${movement.source || ''} ${row.expenseType || ''} ${row.expenseCarName || ''} ${row.expenseCarPlate || ''} ${row.expenseVendor || ''}`.toLocaleLowerCase().includes(keyword)
+    })
     : movements
   // Wave 2.6 — the journal's buckets come from the shared helper, the
   // same one close() uses (M8: deposit refunds now count).
@@ -1266,9 +1272,18 @@ const buildJournal = async (req: Request) => {
   }
 }
 
-const journalRowOf = (movement: Awaited<ReturnType<typeof buildJournal>>['movements'][number]): bookcarsTypes.CashJournalRow => {
+export const journalRowOf = (movement: Awaited<ReturnType<typeof buildJournal>>['movements'][number]): bookcarsTypes.CashJournalRow => {
   const linked = movement.rentalPayment && typeof movement.rentalPayment === 'object' ? movement.rentalPayment as { _id?: unknown, booking?: unknown, method?: bookcarsTypes.RentalPaymentMethod } : null
   const booking = linked?.booking && typeof linked.booking === 'object' ? linked.booking as { reference?: string, _id?: unknown } : null
+  const expensePayment = movement.expensePayment && typeof movement.expensePayment === 'object'
+    ? movement.expensePayment as { method?: bookcarsTypes.RentalPaymentMethod, expense?: unknown }
+    : null
+  const expense = expensePayment?.expense && typeof expensePayment.expense === 'object'
+    ? expensePayment.expense as { type?: bookcarsTypes.MaintenanceExpenseType, vendor?: string, car?: unknown }
+    : null
+  const expenseCar = expense?.car && typeof expense.car === 'object'
+    ? expense.car as { name?: string, licensePlate?: string }
+    : null
   return {
     id: movement._id.toString(),
     date: movement.date,
@@ -1279,12 +1294,16 @@ const journalRowOf = (movement: Awaited<ReturnType<typeof buildJournal>>['moveme
     // R6-32 — the linked payment's own method (BankTransfer, Card,
     // Cash, Other): the admin page renders it instead of guessing
     // Cash for every linked row.
-    method: linked?.method,
+    method: linked?.method || expensePayment?.method,
     reference: movement.reference,
     note: movement.note,
     amount: Number(movement.amount || 0),
     rentalPayment: linked?._id ? String(linked._id) : undefined,
     bookingReference: booking?.reference || (booking?._id ? String(booking._id).slice(-8).toUpperCase() : undefined),
+    expenseType: expense?.type,
+    expenseCarName: expenseCar?.name || undefined,
+    expenseCarPlate: expenseCar?.licensePlate || undefined,
+    expenseVendor: expense?.vendor || undefined,
   }
 }
 
@@ -1345,7 +1364,7 @@ export const journal = async (req: Request, res: Response) => {
 export const journalCsv = async (req: Request, res: Response) => {
   try {
     const built = await buildJournal(req)
-    const header = 'date,direction,source,status,purpose,reference,note,amount,currency,linkedPayment,bookingReference'
+    const header = 'date,direction,source,status,purpose,reference,note,amount,currency,linkedPayment,bookingReference,expenseType,expenseCar,expensePlate,expenseVendor'
     const lines = built.movements.map(journalRowOf).map((row) => [
       row.date ? new Date(row.date).toISOString() : '',
       row.direction,
@@ -1358,6 +1377,10 @@ export const journalCsv = async (req: Request, res: Response) => {
       built.totals.currency,
       row.rentalPayment || '',
       row.bookingReference || '',
+      row.expenseType || '',
+      row.expenseCarName || '',
+      row.expenseCarPlate || '',
+      row.expenseVendor || '',
     ].map(escapeCsv).join(','))
     const t = built.totals
     const summary = [

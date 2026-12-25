@@ -3,6 +3,7 @@ import * as langHelper from '@/utils/langHelper'
 
 const strings = new LocalizedStrings({
   en: {
+    MANUAL_GUARD: 'Car papers and garage bills: record them in Monthly payments / Maintenance, not here — a manual movement plus that payment would count the money twice.',
     EYEBROW: 'FINANCE', TITLE: 'Cash journal', SUBTITLE: 'Review the selected cash session’s drawer movements in one timeline.',
     INCOME: 'Recorded income', EXPENSES: 'Recorded expenses', NET: 'Net movement', ENTRIES: 'Entries',
     SEARCH: 'Search client, vehicle, contract, or reason', FROM: 'From', TO: 'To', DATE: 'Date', TYPE: 'Type',
@@ -15,6 +16,7 @@ const strings = new LocalizedStrings({
     AMOUNT_INVALID: 'Enter an amount greater than zero.',
   },
   fr: {
+    MANUAL_GUARD: 'Papiers de voiture et factures de garage : enregistrez-les dans Paiements mensuels / Maintenance, pas ici — un mouvement manuel plus ce paiement compterait l’argent deux fois.',
     EYEBROW: 'FINANCE', TITLE: 'Journal de caisse', SUBTITLE: 'Consultez les mouvements du tiroir de la session sélectionnée dans une chronologie.',
     INCOME: 'Recettes enregistrées', EXPENSES: 'Dépenses enregistrées', NET: 'Solde des mouvements', ENTRIES: 'Écritures',
     SEARCH: 'Rechercher client, véhicule, contrat ou motif', FROM: 'Du', TO: 'Au', DATE: 'Date', TYPE: 'Type',
@@ -27,6 +29,7 @@ const strings = new LocalizedStrings({
     AMOUNT_INVALID: 'Saisissez un montant supérieur à zéro.',
   },
   es: {
+    MANUAL_GUARD: 'Papeles del coche y facturas de taller: regístralos en Pagos mensuales / Mantenimiento, no aquí — un movimiento manual más ese pago contaría el dinero dos veces.',
     EYEBROW: 'FINANZAS', TITLE: 'Libro de caja', SUBTITLE: 'Consulta los movimientos de caja de la sesión seleccionada en una cronología.',
     INCOME: 'Ingresos registrados', EXPENSES: 'Gastos registrados', NET: 'Movimiento neto', ENTRIES: 'Asientos',
     SEARCH: 'Buscar cliente, vehículo, contrato o motivo', FROM: 'Desde', TO: 'Hasta', DATE: 'Fecha', TYPE: 'Tipo',
@@ -39,6 +42,7 @@ const strings = new LocalizedStrings({
     AMOUNT_INVALID: 'Introduzca un importe mayor que cero.',
   },
   ar: {
+    MANUAL_GUARD: 'أوراق السيارة وفواتير المرآب: سجّلها في المدفوعات الشهرية / الصيانة، لا هنا — حركة يدوية مع ذلك الدفع تحسب المال مرتين.',
     EYEBROW: 'المالية', TITLE: 'دفتر الصندوق', SUBTITLE: 'راجع حركات صندوق الجلسة المحددة في مخطط زمني واحد.',
     INCOME: 'المداخيل المسجلة', EXPENSES: 'المصاريف المسجلة', NET: 'صافي الحركة', ENTRIES: 'القيود', SEARCH: 'البحث عن عميل أو مركبة أو عقد أو سبب', FROM: 'من', TO: 'إلى', DATE: 'التاريخ', TYPE: 'النوع', REASON: 'السبب', CONTEXT: 'العقد / المركبة', METHOD: 'الطريقة', AMOUNT: 'المبلغ', PAYMENT: 'دفعة العقد', MAINTENANCE: 'مصروف المركبة', CASH: 'نقداً', BANK: 'تحويل بنكي', CARD: 'بطاقة', OTHER: 'أخرى', EMPTY: 'لا توجد قيود مطابقة — امسح البحث أو التواريخ، أو أضف حركة عند تحرك النقد.', LOAD_ERROR: 'تعذر تحميل القيود.', INCOMING: 'دخل', OUTGOING: 'مصروف', OPEN_SESSION: 'فتح جلسة الصندوق', CLOSE_SESSION: 'إغلاق الجلسة', OPENING_BALANCE: 'الرصيد الافتتاحي', COUNTED_BALANCE: 'الرصيد المعدود', SESSION_OPEN: 'الجلسة مفتوحة', SESSION_CLOSED: 'الجلسة مغلقة', SESSION_CLOSED_DETAIL: 'أُغلقت الجلسة — المتوقع {expected}، المعدود {counted}، الفرق {discrepancy}', SESSION_OPEN_DETAIL: 'الجلسة مفتوحة — الرصيد الافتتاحي {opening}', COUNTED_REQUIRED: 'عدّ النقد وأدخل الرصيد المعدود قبل الإغلاق.', COUNTER_CLOSE_HINT: 'يمكن لموظف الاستقبال الإغلاق فقط بفرق 0؛ أي فرق يحتاج مالكًا/مديرًا/محاسبًا.', NO_SESSION: 'لا توجد جلسة مفتوحة', SESSION_ERROR: 'تعذر تحديث جلسة الصندوق.', SAVE: 'حفظ', CANCEL: 'إلغاء', CLOSE_NOTE: 'ملاحظة الإغلاق', EXPECTED: 'المتوقع', DISCREPANCY: 'الفرق', ADD_MOVEMENT: 'إضافة حركة', DIRECTION: 'الاتجاه', REFERENCE: 'المرجع', NOTE: 'ملاحظة', MANUAL_MOVEMENT: 'حركة يدوية', TRANSFER: 'تحويل داخلي', ACCOUNT: 'الحساب', BANK_ACCOUNT: 'البنك', AGENCY: 'الوكالة', ALL_AGENCIES: 'جميع الوكالات', AGENCY_REQUIRED: 'اختر وكالة قبل تعديل جلسة الصندوق.', TRANSFER_ERROR: 'اختر جلسة وجهة وأدخل مبلغاً أكبر من الصفر.', Z_REPORT: 'تقرير Z', Z_REPORT_ERROR: 'تعذّر إنشاء تقرير Z.',
     DEPOSITS: 'مبالغ الضمان المحتجزة', DEPOSIT_REFUNDS: 'مبالغ الضمان المرجعة', DEPOSIT: 'مبلغ الضمان', PENDING: 'قيد الانتظار', EXPORT_CSV: 'تصدير CSV', JOURNAL_EXPORT_ERROR: 'تعذّر تصدير الدفتر.', UNLINKED_CASH: 'مدفوعات نقدية بلا حركة صندوق', UNLINKED_BANK: 'مدفوعات مصرفية بلا جلسة مصرفية', LINK: 'ربط', LINK_SWITCH_ACCOUNT: 'بدّل الحساب أعلاه إلى {account} لربط هذه المدفوعات.', LINK_NO_SESSION: 'لا توجد جلسة مفتوحة لهذا الحساب — افتح جلسة لربط هذه المدفوعات.', LINK_SESSION_CLOSED: 'جلسة هذا الحساب مغلقة — افتح جلسة جديدة لربط هذه المدفوعات.',
