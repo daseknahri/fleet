@@ -1322,6 +1322,7 @@ export interface AgencyReturnSettings extends Document {
   deliveryFee?: number
   collectionFee?: number
   noShowFeeAmount?: number
+  turnaroundMinutes?: number
   inspectionProofMode?: bookcarsTypes.InspectionProofMode
   inspectionProofNoneReason?: string
 }
@@ -1362,6 +1363,9 @@ export interface Booking extends Document {
     settlementStatus?: 'held' | 'settled'
     settledAt?: Date
     settledBy?: Types.ObjectId
+    carryOverDeposit?: number
+    carryOverRentCredit?: number
+    carryOverMethod?: string
   }
   insurance?: bookcarsTypes.BookingInsurance
   ownerControlAudit?: bookcarsTypes.OwnerControlAuditEntry[]
@@ -1878,6 +1882,10 @@ export interface Invoice extends Document {
   // still an open ADR-001 decision; the flag only records provenance.
   taxOverride?: boolean
   total: number
+  lines?: Array<{ kind: 'rent' | 'charge' | 'depositKept' | 'depositReturned', label: string, amount: number, chargeId?: string, chargeType?: string }>
+  rentalPeriod?: { from?: Date, to?: Date }
+  depositKept?: number
+  depositReturned?: number
   paidAmount: number
   paymentStatus: 'unpaid' | 'partial' | 'paid'
   payments?: Types.ObjectId[]

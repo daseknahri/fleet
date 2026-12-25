@@ -111,6 +111,16 @@ routes.get('/health', async (_req, res) => {
     missingIndexes: (missing || []).map((miss) => `${miss.model}.${miss.indexName}`),
     version: await getVersion(),
     commit: getCommit(),
+    // Full-SAAS 2026-12-24 (Track E): backup age for external alerting.
+    // BC_BACKUP_LAST_AT is stamped by the backup job (ISO date); absent
+    // or unparsable reports 'unknown', never a fabricated fresh backup.
+    backup: (() => {
+      const raw = (process.env.BC_BACKUP_LAST_AT || '').trim()
+      const at = raw ? new Date(raw) : null
+      if (!at || Number.isNaN(at.getTime())) return { lastAt: null, ageHours: null, state: 'unknown' }
+      const ageHours = Math.round(((Date.now() - at.getTime()) / 3600000) * 10) / 10
+      return { lastAt: at.toISOString(), ageHours, state: ageHours <= 36 ? 'ok' : 'stale' }
+    })(),
   }
   res.status(ok ? 200 : 503).send(body)
 })
