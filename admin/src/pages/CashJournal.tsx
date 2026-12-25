@@ -11,6 +11,8 @@ import * as CashService from '@/services/CashService'
 import * as RentalPaymentService from '@/services/RentalPaymentService'
 import * as UserService from '@/services/UserService'
 import * as SupplierService from '@/services/SupplierService'
+import * as CarService from '@/services/CarService'
+import RecurringObligations from '@/components/RecurringObligations'
 import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 import { strings } from '@/lang/cash-journal'
@@ -117,6 +119,9 @@ const CashJournal = () => {
   const [dialogError, setDialogError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
   const [movementIdempotencyKey, setMovementIdempotencyKey] = useState('')
+  const [paperCars, setPaperCars] = useState<bookcarsTypes.Car[]>([])
+  const canReadExpenses = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadExpenses)
+  const canManageExpenses = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageExpenses)
 
   const isAdmin = user?.type === bookcarsTypes.RecordType.Admin
   const supplierScope = isAdmin ? (agencyId || undefined) : undefined
@@ -195,9 +200,11 @@ const CashJournal = () => {
         direction: row.direction,
         reason: row.source === bookcarsTypes.CashMovementSource.Transfer
           ? strings.TRANSFER
-          : row.rentalPayment
-            ? strings.PAYMENT
-            : strings.MANUAL_MOVEMENT,
+          : row.source === bookcarsTypes.CashMovementSource.ExpensePayment
+            ? strings.MAINTENANCE
+            : row.rentalPayment
+              ? strings.PAYMENT
+              : strings.MANUAL_MOVEMENT,
         context: [row.bookingReference, row.reference, row.note].filter(Boolean).join(' · ') || '—',
         // R6-32 — a linked row shows the payment's own method
         // (BankTransfer, Card, Cash, Other): the old code rendered
@@ -213,6 +220,19 @@ const CashJournal = () => {
         rentalPayment: row.rentalPayment,
       }))
       setRows(movementRows.sort((a, b) => b.date.getTime() - a.date.getTime()))
+      // 25 Dec 2026 (simplify) - car papers / monthly payments panel
+      // needs the car list for its add-premium form; best-effort.
+      try {
+        const supplierIds = currentUser.type === bookcarsTypes.RecordType.Admin
+          ? (scope ? [scope] : agencies.map((agency) => agency._id || '').filter(Boolean))
+          : [currentUser._id || '']
+        if (supplierIds.length) {
+          const carResult = await CarService.getCars('', { suppliers: supplierIds, includeAlreadyBookedCars: true, includeComingSoonCars: true }, 1, 1000)
+          setPaperCars(carResult?.[0]?.resultData || [])
+        }
+      } catch {
+        setPaperCars([])
+      }
     } catch (error) {
  setLoadError(true); helper.error(error) 
 } finally {
@@ -595,6 +615,7 @@ const CashJournal = () => {
           <Card><CardContent><span className="agency-cash__summary-icon"><SavingsRoundedIcon /></span><small>{strings.DEPOSITS}</small><strong>{loading ? '—' : formatAmount(deposits)}</strong></CardContent></Card>
           <Card><CardContent><span className="agency-cash__summary-icon agency-cash__summary-icon--out">−</span><small>{strings.DEPOSIT_REFUNDS}</small><strong>{loading ? '—' : formatAmount(depositRefunds)}</strong></CardContent></Card>
         </div>
+        {canReadExpenses && (!isAdmin || !!agencyId) && <RecurringObligations cars={paperCars} canManage={canManageExpenses} compact defaultMethod={accountFocus === bookcarsTypes.CashAccountType.Bank ? bookcarsTypes.RentalPaymentMethod.BankTransfer : bookcarsTypes.RentalPaymentMethod.Cash} onPaid={() => void onLoad(user || undefined)} />}
         {!loading && (pendingIn > 0 || pendingOut > 0) && <Typography variant="caption" className="agency-cash__pending">{strings.PENDING}: +{formatAmount(pendingIn)} / −{formatAmount(pendingOut)}</Typography>}
         {!loading && unlinkedCashPayments.length > 0 && <Alert severity="warning" className="agency-cash__alert">{strings.UNLINKED_CASH}: {formatAmount(unlinkedCashTotal)} ({unlinkedCashCount ?? unlinkedCashPayments.length})</Alert>}
         {!loading && unlinkedBankPayments.length > 0 && <Alert severity="warning" className="agency-cash__alert">{strings.UNLINKED_BANK}: {formatAmount(unlinkedBankTotal)} ({unlinkedBankCount ?? unlinkedBankPayments.length})</Alert>}

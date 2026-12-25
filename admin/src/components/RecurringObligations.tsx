@@ -35,6 +35,12 @@ import { strings } from '@/lang/recurring-obligations'
 interface Props {
   cars: bookcarsTypes.Car[]
   canManage: boolean
+  // 25 Dec 2026 (simplify) - compact = due list + Record payment
+  // only (Cash Journal: car papers / monthly payments where the
+  // money is counted). Full panel keeps obligations + cash flow.
+  compact?: boolean
+  onPaid?: () => void
+  defaultMethod?: bookcarsTypes.RentalPaymentMethod
 }
 
 const currentMonth = (): string => {
@@ -92,7 +98,7 @@ const emptyForm = (): ObligationForm => ({
   vendor: '',
 })
 
-const RecurringObligations = ({ cars, canManage }: Props) => {
+const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod }: Props) => {
   const [month, setMonth] = useState(currentMonth())
   const [items, setItems] = useState<bookcarsTypes.RecurringDueItem[]>([])
   const [obligations, setObligations] = useState<bookcarsTypes.RecurringObligation[]>([])
@@ -112,8 +118,8 @@ const RecurringObligations = ({ cars, canManage }: Props) => {
     try {
       const [dueResult, obligationRows, cashflowResult] = await Promise.all([
         RecurringObligationService.due(month),
-        RecurringObligationService.list(),
-        RecurringObligationService.cashflow(month),
+        compact ? Promise.resolve([]) : RecurringObligationService.list(),
+        compact ? Promise.resolve(null) : RecurringObligationService.cashflow(month),
       ])
       setItems(dueResult.items || [])
       setObligations((obligationRows || []).filter((o) => o.active))
@@ -122,7 +128,7 @@ const RecurringObligations = ({ cars, canManage }: Props) => {
     } catch {
       setLoadError(true)
     }
-  }, [month])
+  }, [month, compact])
 
   useEffect(() => {
     void load()
@@ -132,7 +138,7 @@ const RecurringObligations = ({ cars, canManage }: Props) => {
     setPayTarget(item)
     setPayAmount(String(item.remainingAmount || item.amount || ''))
     setPayDate(new Date().toISOString().slice(0, 10))
-    setPayMethod(bookcarsTypes.RentalPaymentMethod.BankTransfer)
+    setPayMethod(defaultMethod || bookcarsTypes.RentalPaymentMethod.BankTransfer)
     setPayReference('')
   }
 
@@ -159,6 +165,7 @@ const RecurringObligations = ({ cars, canManage }: Props) => {
       setPayTarget(null)
       setNotice({ severity: 'success', text: strings.PAID_OK })
       await load()
+      onPaid?.()
     } catch (error) {
       const status = (error as { response?: { status?: number, data?: unknown } })?.response?.status
       const detail = (error as { response?: { data?: unknown } })?.response?.data
@@ -253,7 +260,7 @@ const RecurringObligations = ({ cars, canManage }: Props) => {
       <p>{strings.SUBTITLE}</p>
       {loadError && <Alert severity="error">{strings.LOAD_ERROR}</Alert>}
       {notice && <Alert severity={notice.severity} onClose={() => setNotice(null)}>{notice.text}</Alert>}
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', margin: '12px 0' }}>
+      {!compact && <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', margin: '12px 0' }}>
         <TextField
           size="small"
           type="month"
@@ -267,11 +274,11 @@ const RecurringObligations = ({ cars, canManage }: Props) => {
             {strings.ADD}
           </Button>
         )}
-      </div>
+      </div>}
 
       <Typography component="h3">{strings.DUE_TITLE}</Typography>
-      {items.length === 0 && <p>{strings.EMPTY}</p>}
-      {items.map((item) => (
+      {(compact ? items.filter((item) => item.status === 'overdue' || item.status === 'due' || item.status === 'partial' || item.needsAmount) : items).length === 0 && <p>{strings.EMPTY}</p>}
+      {(compact ? items.filter((item) => item.status === 'overdue' || item.status === 'due' || item.status === 'partial' || item.needsAmount) : items).map((item) => (
         <Card key={`${item.key}|${item.period}`} style={{ marginBottom: 8 }}>
           <CardContent style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
@@ -316,7 +323,7 @@ const RecurringObligations = ({ cars, canManage }: Props) => {
         </Card>
       ))}
 
-      {obligations.length > 0 && (
+      {!compact && obligations.length > 0 && (
         <>
           <Typography component="h3">{strings.OBLIGATIONS}</Typography>
           {obligations.map((obligation) => (
@@ -343,7 +350,7 @@ const RecurringObligations = ({ cars, canManage }: Props) => {
         </>
       )}
 
-      {cashflow && (
+      {!compact && cashflow && (
         <>
           <Typography component="h3">{strings.CF_TITLE}</Typography>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
@@ -358,14 +365,14 @@ const RecurringObligations = ({ cars, canManage }: Props) => {
         </>
       )}
 
-      <Accordion disableGutters elevation={0}>
+      {!compact && <Accordion disableGutters elevation={0}>
         <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
           <Typography component="h3">{strings.GUIDE_TITLE}</Typography>
         </AccordionSummary>
         <AccordionDetails>
           {strings.GUIDE_BODY.split('\n').map((line: string, index: number) => <p key={index}>{line}</p>)}
         </AccordionDetails>
-      </Accordion>
+      </Accordion>}
 
       <Dialog open={!!payTarget} onClose={() => setPayTarget(null)} fullWidth maxWidth="sm">
         <DialogTitle>{payTarget ? strings.PAY_TITLE.replace('{title}', payTarget.title) : ''}</DialogTitle>

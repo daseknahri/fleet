@@ -546,13 +546,15 @@ const Maintenance = () => {
   // GAP-MAINT-P0-2 — "Complete service" dialog state.
   const [completeTarget, setCompleteTarget] = useState<bookcarsTypes.MaintenanceSchedule | null>(null)
 
-  const [completeForm, setCompleteForm] = useState({ serviceDate: new Date().toISOString().slice(0, 10), odometerKm: '', workOrderId: '', note: '' })
+  const [completeForm, setCompleteForm] = useState({ serviceDate: new Date().toISOString().slice(0, 10), odometerKm: '', workOrderId: '', note: '', cost: '', vendor: '', paidHow: 'unpaid' as 'unpaid' | 'cash' | 'bank' })
 
   const [completeSaving, setCompleteSaving] = useState(false)
 
   const [completeError, setCompleteError] = useState(false)
 
   const [completeErrorMessage, setCompleteErrorMessage] = useState('')
+
+  const [completeCashSession, setCompleteCashSession] = useState<'unknown' | 'open' | 'none'>('unknown')
 
   // Eye batch 24 Dec: completion outcome in words (next due /
   // ambiguous / nothing closed), never a silent dialog close.
@@ -814,6 +816,33 @@ const Maintenance = () => {
     }
   }, [])
 
+
+  // 25 Dec 2026 (simplify) - notification fast button lands here:
+  // /maintenance?complete=<scheduleId> opens the complete form once
+  // the schedules are loaded, then clears the param so a refresh
+  // does not reopen it.
+  const completeParamHandledRef = useRef(false)
+  useEffect(() => {
+    if (completeParamHandledRef.current || loading || schedules.length === 0) {
+      return
+    }
+    const params = new URLSearchParams(window.location.search)
+    const completeId = params.get('complete')
+    if (!completeId) {
+      completeParamHandledRef.current = true
+      return
+    }
+    const target = schedules.find((schedule) => schedule._id === completeId)
+    completeParamHandledRef.current = true
+    params.delete('complete')
+    const query = params.toString()
+    window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
+    if (target && target.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed && canManageExpenses) {
+      openCompleteService(target)
+    }
+    // openCompleteService is stable enough for this one-shot landing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, schedules, canManageExpenses])
 
   const filtered = useMemo(() => {
     const query = keyword.trim().toLocaleLowerCase()
@@ -1369,11 +1398,21 @@ return
   const openCompleteService = (schedule: bookcarsTypes.MaintenanceSchedule) => {
     setCompleteTarget(schedule)
 
-    setCompleteForm({ serviceDate: new Date().toISOString().slice(0, 10), odometerKm: '', workOrderId: '', note: '' })
+    // 25 Dec 2026 (simplify) - one fast form: prefill the car's
+    // latest odometer so the operator only adjusts what changed.
+    const scheduleCarId = typeof schedule.car === 'string' ? schedule.car : schedule.car?._id || ''
+    const scheduleCar = cars.find((car) => car._id === scheduleCarId)
+    setCompleteForm({ serviceDate: new Date().toISOString().slice(0, 10), odometerKm: scheduleCar?.odometerKm ? String(scheduleCar.odometerKm) : '', workOrderId: '', note: '', cost: '', vendor: '', paidHow: 'unpaid' })
 
     setCompleteError(false)
 
     setCompleteErrorMessage('')
+
+    setCompleteCashSession('unknown')
+    const supplierId = typeof schedule.supplier === 'string' ? schedule.supplier : schedule.supplier?._id || ''
+    void CashService.current(bookcarsTypes.CashAccountType.Cash, supplierId || undefined)
+      .then((session) => setCompleteCashSession(session ? 'open' : 'none'))
+      .catch(() => setCompleteCashSession('unknown'))
   }
 
   const handleCompleteService = async () => {
@@ -1392,6 +1431,23 @@ return
 
     if (odometerKm !== undefined && (!Number.isFinite(odometerKm) || odometerKm < 0)) {
       setCompleteErrorMessage(`${strings.SCHEDULE_INVALID_FIELD}${strings.MILEAGE}`)
+
+      setCompleteError(true)
+
+      return
+    }
+
+    const cost = completeForm.cost.trim() === '' ? undefined : Number(completeForm.cost)
+    if (cost !== undefined && (!Number.isFinite(cost) || cost <= 0 || cost > MAX_MONEY_AMOUNT)) {
+      setCompleteErrorMessage(`${strings.SCHEDULE_INVALID_FIELD}${strings.AMOUNT}`)
+
+      setCompleteError(true)
+
+      return
+    }
+
+    if (cost !== undefined && completeForm.paidHow === 'cash' && completeCashSession === 'none') {
+      setCompleteErrorMessage(strings.PAYMENT_NO_CASH_SESSION)
 
       setCompleteError(true)
 
@@ -1428,7 +1484,59 @@ return
 
       setCompleteTarget(null)
 
-      if (completedWorkOrderId) {
+      // 25 Dec 2026 (simplify) - cost in the same form: one expense,
+      // and when paid now one payment through the existing flow, so
+      // cash/bank journal count it exactly once. The schedule is
+      // already completed and the next one created above; if the
+      // money leg fails we open the money form prefilled instead of
+      // asking the operator to complete the service again.
+      if (cost !== undefined) {
+        try {
+          const created = await MaintenanceExpenseService.create({
+            car: completedCar || undefined,
+            workOrder: completedWorkOrderId || null,
+            category: !completeTarget.category ? null : typeof completeTarget.category === 'string' ? completeTarget.category : completeTarget.category._id || null,
+            date: completeForm.serviceDate ? new Date(`${completeForm.serviceDate}T12:00:00`) : new Date(),
+            type: completedType,
+            amount: cost,
+            mileage: odometerKm,
+            vendor: completeForm.vendor.trim(),
+            note: completeForm.note.trim(),
+          })
+          setExpenses((rows) => [created, ...rows])
+          if (completeForm.paidHow !== 'unpaid') {
+            try {
+              const { expense } = await MaintenanceExpenseService.recordPayment(created._id || '', {
+                date: completeForm.serviceDate ? new Date(`${completeForm.serviceDate}T12:00:00`) : new Date(),
+                amount: cost,
+                method: completeForm.paidHow === 'cash' ? bookcarsTypes.RentalPaymentMethod.Cash : bookcarsTypes.RentalPaymentMethod.BankTransfer,
+                idempotencyKey: globalThis.crypto.randomUUID(),
+              })
+              setExpenses((rows) => rows.map((row) => row._id === created._id ? expense : row))
+            } catch (paymentError) {
+              setCompletionFeedback({ severity: 'warning', message: strings.COMPLETE_PAYMENT_FAILED })
+              openPayment(created)
+            }
+          }
+        } catch (expenseError) {
+          setCompletionFeedback({ severity: 'warning', message: strings.COMPLETE_EXPENSE_FAILED })
+          setSelected(null)
+          setReceiptFile(null)
+          setForm({
+            ...emptyForm(),
+            car: completedCar,
+            workOrder: completedWorkOrderId,
+            type: completedType,
+            amount: String(cost),
+            vendor: completeForm.vendor.trim(),
+            mileage: odometerKm === undefined ? '' : String(odometerKm),
+            note: completeForm.note.trim(),
+          })
+          setFormError(false)
+          setFormErrorMessage('')
+          setDialogOpen(true)
+        }
+      } else if (completedWorkOrderId) {
         const workOrder = workOrders.find((row) => row._id === completedWorkOrderId)
         openExpenseForWorkOrder({
           workOrderId: completedWorkOrderId,
@@ -2033,8 +2141,29 @@ return
         {completionFeedback && <Alert severity={completionFeedback.severity} className="agency-maintenance__alert" aria-live="polite" onClose={() => setCompletionFeedback(null)}>{completionFeedback.message}</Alert>}
 
 
-        <MaintenanceGuide />
 
+        {/* 25 Dec 2026 (simplify) - recurrent work first: what is due
+            now, one Complete button, one form, next created auto. */}
+        <section className="agency-maintenance__panel" aria-label={strings.DUE_NOW}>
+          <div className="agency-maintenance__section-heading">
+            <Typography component="h2">{strings.DUE_NOW}</Typography>
+            <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openScheduleNew} disabled={cars.length === 0 || !canManageExpenses}>{strings.ADD_SCHEDULE}</Button>
+          </div>
+          {(() => {
+            const dueSchedules = schedules.filter((schedule) => schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Overdue || schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Due)
+            if (dueSchedules.length === 0) {
+              return <div className="agency-maintenance__empty">{strings.DUE_NOW_EMPTY}</div>
+            }
+            return dueSchedules.map((schedule) => (
+              <div className="agency-maintenance__schedule-row" key={schedule._id}>
+                <div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</span></div>
+                <span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${schedule.kmUntilDue} km` : ''}</span>
+                <span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}</span>
+                {canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" variant="contained" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button></span>}
+              </div>
+            ))
+          })()}
+        </section>
 
         {canReadExpenses && <RecurringObligations cars={cars} canManage={canManageExpenses} />}
 
@@ -2127,7 +2256,7 @@ return
 
         </section>
 
-        <section className="agency-maintenance__panel" aria-label={strings.UNLINKED_PAYMENTS}>
+        {unlinkedPayments.length > 0 && <section className="agency-maintenance__panel" aria-label={strings.UNLINKED_PAYMENTS}>
           <div className="agency-maintenance__section-heading">
             <Typography component="h2">{strings.UNLINKED_PAYMENTS}</Typography>
           </div>
@@ -2149,7 +2278,7 @@ return
               </div>
             )
           })}
-        </section>
+        </section>}
         </>)}
 
         <section className="agency-maintenance__panel" aria-label={strings.SCHEDULES}>
@@ -2204,6 +2333,8 @@ return
 
         </section>
         </>)}
+
+        <MaintenanceGuide />
 
       </div>
 
@@ -2438,9 +2569,11 @@ return
 
       <Dialog open={completeTarget !== null} onClose={() => !completeSaving && setCompleteTarget(null)} fullWidth maxWidth="sm">
 
-        <DialogTitle>{strings.COMPLETE_SERVICE}</DialogTitle>
+        <DialogTitle>{strings.COMPLETE_SERVICE}{completeTarget ? ` — ${completeTarget.title}` : ''}</DialogTitle>
 
         <DialogContent className="agency-maintenance__form">
+
+          {completeTarget && <Typography variant="body2">{!completeTarget.car || typeof completeTarget.car === 'string' ? '—' : `${completeTarget.car.name || '—'}${completeTarget.car.licensePlate ? ` · ${completeTarget.car.licensePlate}` : ''}`}</Typography>}
 
           {completeError && <Alert severity="error">{completeErrorMessage || strings.COMPLETE_SERVICE_ERROR}</Alert>}
 
@@ -2456,11 +2589,26 @@ return
 
           </TextField>
 
+          <div className="agency-maintenance__form-grid">
+            <TextField fullWidth type="number" label={strings.COMPLETE_COST} value={completeForm.cost} onChange={(event) => setCompleteForm((current) => ({ ...current, cost: event.target.value }))} inputProps={{ min: 0.01, step: 0.01, max: MAX_MONEY_AMOUNT }} helperText={strings.COMPLETE_COST_HINT} />
+            <TextField select fullWidth label={strings.PAID_HOW} value={completeForm.paidHow} onChange={(event) => setCompleteForm((current) => ({ ...current, paidHow: event.target.value as 'unpaid' | 'cash' | 'bank' }))} disabled={completeForm.cost.trim() === ''}>
+              <MenuItem value="unpaid">{strings.NOT_PAID_YET}</MenuItem>
+              <MenuItem value="cash">{strings.PAID_CASH}</MenuItem>
+              <MenuItem value="bank">{strings.PAID_BANK}</MenuItem>
+            </TextField>
+          </div>
+
+          <TextField fullWidth label={strings.VENDOR} value={completeForm.vendor} onChange={(event) => setCompleteForm((current) => ({ ...current, vendor: event.target.value }))} inputProps={{ maxLength: 160 }} />
+
+          {completeForm.paidHow === 'cash' && completeCashSession === 'none' && <Alert severity="warning">{strings.PAYMENT_NO_CASH_SESSION}</Alert>}
+
+          <Typography variant="body2">{strings.NEXT_AUTO}{completeTarget?.intervalDays ? ` · ${completeTarget.intervalDays}d` : ''}{completeTarget?.intervalKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(completeTarget.intervalKm)} km` : ''}</Typography>
+
           <TextField fullWidth multiline minRows={3} label={strings.NOTE} value={completeForm.note} onChange={(event) => setCompleteForm((current) => ({ ...current, note: event.target.value }))} inputProps={{ maxLength: 1000 }} />
 
         </DialogContent>
 
-        <DialogActions><Button onClick={() => setCompleteTarget(null)} disabled={completeSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handleCompleteService} disabled={completeSaving}>{strings.COMPLETE_SERVICE}</Button></DialogActions>
+        <DialogActions><Button onClick={() => setCompleteTarget(null)} disabled={completeSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handleCompleteService} disabled={completeSaving || (completeForm.paidHow === 'cash' && completeCashSession === 'none')}>{strings.COMPLETE_SERVICE}</Button></DialogActions>
 
       </Dialog>
 

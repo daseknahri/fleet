@@ -32,6 +32,7 @@ import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 import Backdrop from '@/components/SimpleBackdrop'
 import { useNotificationContext, NotificationContextType } from '@/context/NotificationContext'
+import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 
 import '@/assets/css/notification-list.css'
 
@@ -55,11 +56,15 @@ const notificationDestination = (row: bookcarsTypes.Notification): string | null
     case 'supplier':
       // R6-29 — the weekly recap is about the supplier's money.
       return '/payments'
-    case 'maintenance-schedule':
+    case 'maintenance-schedule': {
+      // 25 Dec 2026 (simplify) - fast button: land on Maintenance
+      // with the complete form for this schedule already open.
+      const subjectId = (row as { subjectId?: string }).subjectId
+      return subjectId ? `/maintenance?complete=${encodeURIComponent(subjectId)}` : '/maintenance'
+    }
     case 'maintenance-work-order':
+      return '/maintenance'
     case 'reminder':
-      // R6-29 — no item to land on: those pages read no query
-      // param, so the View button is dropped for these rows.
       return null
     case 'approval':
       return '/approbations'
@@ -70,6 +75,8 @@ const notificationDestination = (row: bookcarsTypes.Notification): string | null
 
 const NotificationList = ({ user }: NotificationListProps) => {
   const navigate = useNavigate()
+  const agencyPermissions = useAgencyPermissions()
+  const canCompleteWork = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageExpenses)
   const { setNotificationCount } = useNotificationContext() as NotificationContextType
 
   const [loading, setLoading] = useState(true)
@@ -300,7 +307,7 @@ const NotificationList = ({ user }: NotificationListProps) => {
                           </Tooltip>
                         )}
                         {!row.booking && !row.car && notificationDestination(row) && (
-                          <Tooltip title={strings.VIEW}>
+                          <Tooltip title={(row as { subjectType?: string }).subjectType === 'maintenance-schedule' ? strings.COMPLETE_WORK : strings.VIEW}>
                             <IconButton
                               onClick={async () => {
                                 try {
@@ -333,7 +340,9 @@ const NotificationList = ({ user }: NotificationListProps) => {
                                 }
                               }}
                             >
-                              <ViewIcon />
+                              {(row as { subjectType?: string }).subjectType === 'maintenance-schedule' && canCompleteWork
+                                ? <Button size="small" variant="contained" component="span">{strings.COMPLETE_WORK}</Button>
+                                : <ViewIcon />}
                             </IconButton>
                           </Tooltip>
                         )}
