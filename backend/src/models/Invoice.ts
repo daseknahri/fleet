@@ -41,6 +41,20 @@ const schema = new Schema<env.Invoice>({
   // still an open ADR-001 decision; the flag only records provenance.
   taxOverride: { type: Boolean, default: false },
   total: { type: Number, required: true, min: 0 },
+  // Full-SAAS 2026-12-24 (Track A): issue-time truth snapshot — rent +
+  // approved-charge lines, deposit kept/returned as non-revenue lines,
+  // rental period. Absent on pre-existing/quote invoices.
+  lines: [{
+    kind: { type: String, enum: ['rent', 'charge', 'depositKept', 'depositReturned'] },
+    label: { type: String, maxlength: 300 },
+    amount: { type: Number, min: 0 },
+    chargeId: { type: String, maxlength: 64 },
+    chargeType: { type: String, maxlength: 64 },
+    _id: false,
+  }],
+  rentalPeriod: { from: { type: Date }, to: { type: Date } },
+  depositKept: { type: Number, min: 0 },
+  depositReturned: { type: Number, min: 0 },
   paidAmount: { type: Number, required: true, min: 0, default: 0 },
   paymentStatus: { type: String, required: true, enum: ['unpaid', 'partial', 'paid'], default: 'unpaid', index: true },
   payments: [{ type: Schema.Types.ObjectId, ref: 'RentalPayment' }],

@@ -6,6 +6,7 @@ import fs from 'node:fs/promises'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import Booking from '../models/Booking'
+import ClientCredit from '../models/ClientCredit'
 import CashMovement from '../models/CashMovement'
 import CashSession from '../models/CashSession'
 import ContractInspection from '../models/ContractInspection'
@@ -2719,6 +2720,37 @@ export const complete = async (req: Request, res: Response) => {
       await syncBookingPaidInFull(booking!._id)
     } catch (syncErr) {
       logger.error('[contractOperations.complete] isPayedInFull could not be synced after completion', syncErr)
+    }
+    // Full-SAAS 2026-12-24 (Track A): credit disposition grants a real
+    // spendable client-credit balance (idempotent per booking), and
+    // the pending-refund chase for credit ends — the money now lives
+    // in the credit ledger, not in a refund queue.
+    if (overpaidDispositionInput?.action === 'credit') {
+      try {
+        await ClientCredit.updateOne(
+          { idempotencyKey: `overpaid-credit-${booking!._id.toString()}` },
+          {
+            $setOnInsert: {
+              supplier: booking!.supplier,
+              client: booking!.driver,
+              kind: 'grant',
+              amount: overpaidDispositionInput.amount,
+              currency,
+              sourceBooking: booking!._id,
+              reason: overpaidDispositionInput.reason,
+              recordedBy: actor,
+              idempotencyKey: `overpaid-credit-${booking!._id.toString()}`,
+            },
+          },
+          { upsert: true },
+        )
+        if (booking!.overpaidDisposition) {
+          booking!.overpaidDisposition.refundStatus = 'none'
+          await booking!.save()
+        }
+      } catch (creditErr) {
+        logger.error('[contractOperations.complete] client credit grant failed', creditErr)
+      }
     }
     const receivable = await getContractReceivable(booking!, completedAt)
     // R10-C03 — completion emails the driver the final settlement

@@ -20,15 +20,34 @@ invoiceQuery.session(session)
 return null
 }
 
+  // Full-SAAS 2026-12-24 (Track A): the invoice total now includes
+  // approved charges, so linked Charge/ChargeCash legs count as paid
+  // too, and the kept-deposit snapshot is a paid leg (money already
+  // held, reclassified — never new cash). Rent-only recompute showed
+  // a false balance on every damage invoice.
   const paymentQuery = RentalPayment.find({
-    _id: { $in: invoice.payments || [] },
-    purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, null] },
+    booking: invoice.booking,
+    purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, bookcarsTypes.RentalPaymentPurpose.Charge, bookcarsTypes.RentalPaymentPurpose.ChargeCash, null] },
+    status: bookcarsTypes.RentalPaymentStatus.Posted,
   }).select('amount direction status currency purpose')
   if (session) {
 paymentQuery.session(session)
 }
-  const linked = await paymentQuery
-  const paidMinor = linked.reduce((sum, item) => {
+  const linkedIds = new Set((invoice.payments || []).map((id) => id.toString()))
+  const linked = (await paymentQuery).filter((item) => (
+    item.purpose === bookcarsTypes.RentalPaymentPurpose.Charge
+    || item.purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash
+    || linkedIds.has(item._id.toString())
+  ))
+  // Kept deposit and Charge credits are the same money (settlement
+  // posts Charge legs for the kept amount): count the larger, never both.
+  const keptMinor = toMinorUnits(Number(invoice.depositKept || 0), invoice.currency)
+  const chargeCreditMinor = linked
+    .filter((item) => item.purpose === bookcarsTypes.RentalPaymentPurpose.Charge && item.status === bookcarsTypes.RentalPaymentStatus.Posted && (item.currency || invoice.currency).toUpperCase() === invoice.currency.toUpperCase())
+    .reduce((sum, item) => sum + (item.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -1 : 1) * toMinorUnits(item.amount, invoice.currency), 0)
+  const paidMinor = Math.max(keptMinor, chargeCreditMinor) + linked
+    .filter((item) => item.purpose !== bookcarsTypes.RentalPaymentPurpose.Charge)
+    .reduce((sum, item) => {
     if (item.status !== bookcarsTypes.RentalPaymentStatus.Posted) {
 return sum
 }

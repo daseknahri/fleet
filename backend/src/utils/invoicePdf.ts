@@ -163,10 +163,19 @@ export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage,
       `Total (TTC): ${money(invoice.total, currency)}`,
     )
   } else {
+    // Full-SAAS 2026-12-24 (Track A): stored issue-time lines (rent,
+    // approved charges, deposit kept/returned) + rental period.
+    const stored = (invoice as { lines?: Array<{ kind: string, label: string, amount: number }>, rentalPeriod?: { from?: Date | string, to?: Date | string } }).lines
+    const period = (invoice as { rentalPeriod?: { from?: Date | string, to?: Date | string } }).rentalPeriod
+    if (period?.from || period?.to) {
+      lines.push(`Rental period: ${period.from ? new Date(period.from).toISOString().slice(0, 10) : '-'} to ${period.to ? new Date(period.to).toISOString().slice(0, 10) : '-'}`)
+    }
     lines.push(
       '',
       'Lines:',
-      `Rental: ${money(invoice.subtotal, currency)}`,
+      ...(stored && stored.length > 0
+        ? stored.map((l) => `${l.label}: ${money(l.amount, currency)}`)
+        : [`Rental: ${money(invoice.subtotal, currency)}`]),
       '',
       `Subtotal (HT): ${money(invoice.subtotal, currency)}`,
       `VAT (TVA)${typeof invoice.taxRate === 'number' ? ` ${invoice.taxRate}%` : ''}: ${money(invoice.taxAmount, currency)}`,

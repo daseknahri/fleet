@@ -17,6 +17,8 @@ import { renderInvoicePdf } from '../utils/invoicePdf'
 import { emailDriver } from '../utils/driverEmail'
 import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceCreation'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
+import ContractCharge from '../models/ContractCharge'
+import { buildInvoiceLines } from '../utils/invoiceLines'
 
 // R15 (P2-3) — an admin agency selector is honoured: with a
 // selector the scope is that agency only; without one (platform
@@ -236,7 +238,7 @@ export const issue = async (req: Request, res: Response) => {
     // issued — restore the booking first. (Void stays allowed: it is
     // fiscal close-out, not contract advancement — except for a Void
     // booking that never carried a payment, R8-41 below.)
-    const invoiceBooking = await Booking.findById(invoice.booking).select('_id deletedAt status paymentIntentId paypalOrderId financialSnapshot.fxRate').lean()
+    const invoiceBooking = await Booking.findById(invoice.booking).select('_id deletedAt status paymentIntentId paypalOrderId price from to financialSnapshot depositSettlement').lean()
     if (invoiceBooking?.deletedAt) {
  res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
 }
@@ -275,6 +277,37 @@ export const issue = async (req: Request, res: Response) => {
       && (await RentalPayment.countDocuments({ booking: invoice.booking, status: bookcarsTypes.RentalPaymentStatus.Posted })) === 0) {
  res.status(409).send('FULLY_REFUNDED_INVOICE: This invoice belongs to a booking whose payments were all reversed or refunded and cannot be issued.'); return 
 }
+    // Full-SAAS 2026-12-24 (Track A): issue-time invoice truth. A draft
+    // created at booking time only knew the rent; approved charges and
+    // the kept deposit must be on the paper or client and screen
+    // disagree. Quote-converted invoices keep quote totals verbatim.
+    // Tax: explicit override preserved; a snapshotted rate recomputes
+    // on the new subtotal; VAT-off stays 0 (HT/TTC ruling untouched).
+    if (!invoice.sourceQuote && invoiceBooking) {
+      const approved = await ContractCharge.find({
+        booking: invoice.booking,
+        status: bookcarsTypes.ApprovalDecision.Approved,
+        currency: invoice.currency,
+      }).select('_id type reason amount').lean()
+      const truth = buildInvoiceLines({
+        rentalTotal: Number(invoiceBooking.financialSnapshot?.rentalTotal || invoiceBooking.price || 0),
+        approvedCharges: approved.map((c) => ({ id: c._id.toString(), type: c.type, reason: c.reason, amount: c.amount })),
+        depositKept: invoiceBooking.depositSettlement?.keptAmount,
+        depositReturned: invoiceBooking.depositSettlement?.returnedAmount,
+        rentalFrom: invoiceBooking.from,
+        rentalTo: invoiceBooking.to,
+      })
+      invoice.lines = truth.lines
+      invoice.rentalPeriod = truth.rentalPeriod
+      invoice.depositKept = truth.depositKept
+      invoice.depositReturned = truth.depositReturned
+      invoice.subtotal = truth.subtotal
+      if (!invoice.taxOverride && typeof invoice.taxRate === 'number' && Number.isFinite(invoice.taxRate)) {
+        invoice.taxAmount = Number((truth.subtotal * (invoice.taxRate / 100)).toFixed(2))
+      }
+      invoice.total = Number((invoice.subtotal + invoice.taxAmount).toFixed(2))
+      await invoice.save()
+    }
     // M7 (Wave 1.4) — the approval request is produced BEFORE the invoice
     // is marked Issued: an above-threshold invoice must never exist
     // without its gate record. A producer failure fails the issue, so

@@ -46,6 +46,7 @@ import inspectionUploadRoutes from './routes/inspectionUploadRoutes'
 import reportRoutes from './routes/reportRoutes'
 import importRoutes from './routes/importRoutes'
 import globalSearchRoutes from './routes/globalSearchRoutes'
+import clientCreditRoutes from './routes/clientCreditRoutes'
 import healthRoutes from './routes/healthRoutes'
 import commercialRoutes from './routes/commercialRoutes'
 import * as helper from './utils/helper'
@@ -152,6 +153,7 @@ app.use('/', contractOperationRoutes)
 app.use('/', reportRoutes)
 app.use('/', importRoutes)
 app.use('/', globalSearchRoutes)
+app.use('/', clientCreditRoutes)
 app.use('/', commercialRoutes)
 
 if (env.ENABLE_SENTRY) {
