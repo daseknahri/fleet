@@ -3335,6 +3335,12 @@ export interface UpsertMaintenanceExpensePayload {
   vendor?: string
   note?: string
   receipt?: string | null
+  // 25 Dec 2026 (maint simplify, track E P0-1) - stable key per form
+  // opening, sent on create so a double-tap / retry-after-timeout
+  // replays the same bill instead of creating a second one. The
+  // backend dedupe lands in the parallel backend track; sending the
+  // key is harmless until then.
+  idempotencyKey?: string
 }
 
 /**

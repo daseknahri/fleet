@@ -17,7 +17,6 @@ import {
 import { DateTimeValidationError } from '@mui/x-date-pickers'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
-import env from '@/config/env.config'
 import { strings } from '@/lang/quick-create'
 import { strings as carStrings } from '@/lang/create-car'
 import { strings as csStrings } from '@/lang/cars'
@@ -99,19 +98,7 @@ const zodFieldErrors = (error: { issues: Array<{ path: Array<string | number | s
 }
 
 // Maintenance dialog's server-error detail extractor, verbatim.
-const apiErrorMessage = (error: unknown): string => {
-  const detail = (error as { response?: { data?: unknown } })?.response?.data
-  if (typeof detail === 'string' && detail.trim()) {
-    return detail.trim()
-  }
-  if (detail && typeof detail === 'object') {
-    const message = (detail as { message?: unknown }).message
-    if (typeof message === 'string' && message.trim()) {
-      return message.trim()
-    }
-  }
-  return ''
-}
+const apiErrorMessage = (error: unknown): string => helper.getErrorMessage(error, '')
 
 const agentTypeLabel = (type: bookcarsTypes.AgentType) => (
   type === bookcarsTypes.AgentType.Riad ? agentStrings.TYPE_RIAD
@@ -809,10 +796,17 @@ const QuickCreate = () => {
   const [expenseVendor, setExpenseVendor] = useState('')
   const [expenseNote, setExpenseNote] = useState('')
   const [expenseReceiptFile, setExpenseReceiptFile] = useState<File | null>(null)
+  // Same Paid-how as the Maintenance bill form (track B): the quick
+  // door must not silently create an unpaid bill.
+  const [expensePaidHow, setExpensePaidHow] = useState<'unpaid' | 'cash' | 'bank'>('unpaid')
+  const expenseSavingRef = useRef(false)
+  const expenseKeyRef = useRef('')
   const [expenseFormError, setExpenseFormError] = useState(false)
   const [expenseFormErrorMessage, setExpenseFormErrorMessage] = useState('')
 
   const resetExpense = () => {
+    expenseKeyRef.current = globalThis.crypto.randomUUID()
+    setExpensePaidHow('unpaid')
     setExpenseCar('')
     setExpenseDate(new Date().toISOString().slice(0, 10))
     setExpenseType(bookcarsTypes.MaintenanceExpenseType.Maintenance)
@@ -854,18 +848,26 @@ const QuickCreate = () => {
   }, [kind, isAdmin, user?._id])
 
   const submitExpense = async () => {
+    if (expenseSavingRef.current) return
     // The Maintenance dialog's own checks, verbatim.
     const amount = Number(expenseAmount)
     const mileage = expenseMileage.trim() ? Number(expenseMileage) : undefined
     // No paidAmount field: the server rejects a declared paid amount
     // on create (payments go through the payment endpoint) — offering
     // the field was a guaranteed 400 (form-error sweep 23 Dec).
+    if (!expenseCar) {
+      setExpenseFormError(true)
+      setExpenseFormErrorMessage(maintenanceStrings.CHOOSE_CAR_OR_AGENCY)
+      return
+    }
     if (!expenseDate || !Number.isFinite(amount) || amount <= 0
       || (mileage !== undefined && (!Number.isFinite(mileage) || mileage < 0))) {
       setExpenseFormError(true)
+      setExpenseFormErrorMessage('')
       return
     }
-
+    if (!expenseKeyRef.current) expenseKeyRef.current = globalThis.crypto.randomUUID()
+    expenseSavingRef.current = true
     setSaving(true)
     setExpenseFormError(false)
     try {
@@ -874,7 +876,7 @@ const QuickCreate = () => {
         receipt = (await MaintenanceExpenseService.uploadReceipt(expenseReceiptFile)).filename
       }
       const payload: bookcarsTypes.UpsertMaintenanceExpensePayload = {
-        car: expenseCar || undefined,
+        car: expenseCar === 'agency' ? undefined : expenseCar || undefined,
         date: new Date(`${expenseDate}T12:00:00`),
         type: expenseType,
         amount,
@@ -882,8 +884,25 @@ const QuickCreate = () => {
         vendor: expenseVendor.trim(),
         note: expenseNote.trim(),
         receipt,
+        idempotencyKey: expenseKeyRef.current,
       }
       const created = await MaintenanceExpenseService.create(payload)
+      if (created?._id && expensePaidHow !== 'unpaid') {
+        try {
+          await MaintenanceExpenseService.recordPayment(created._id, {
+            date: new Date(`${expenseDate}T12:00:00`),
+            amount,
+            method: expensePaidHow === 'cash' ? bookcarsTypes.RentalPaymentMethod.Cash : bookcarsTypes.RentalPaymentMethod.BankTransfer,
+            idempotencyKey: `expense-create-payment:${expenseKeyRef.current}`,
+          })
+        } catch {
+          // Bill kept unpaid; Maintenance opens the pay form there.
+          resetExpense()
+          closeAll()
+          navigate('/maintenance')
+          return
+        }
+      }
       if (created && created._id) {
         resetExpense()
         closeAll()
@@ -892,15 +911,13 @@ const QuickCreate = () => {
         helper.error()
       }
     } catch (error) {
-      const detail = apiErrorMessage(error)
-      helper.error(error, detail || undefined)
       setExpenseFormError(true)
-      setExpenseFormErrorMessage(detail)
+      setExpenseFormErrorMessage(apiErrorMessage(error))
     } finally {
+      expenseSavingRef.current = false
       setSaving(false)
     }
   }
-
   // ---- agent (Agents dialog) ----
   const [agentName, setAgentName] = useState('')
   const [agentPhone, setAgentPhone] = useState('')
@@ -1423,23 +1440,32 @@ const QuickCreate = () => {
         <DialogTitle>{maintenanceStrings.NEW}</DialogTitle>
         <DialogContent className="quick-create__form">
           {expenseFormError && <Alert severity="error">{expenseFormErrorMessage || maintenanceStrings.SAVE_ERROR}</Alert>}
-          <TextField select fullWidth label={maintenanceStrings.VEHICLE} value={expenseCar} onChange={(e) => setExpenseCar(e.target.value)}>
-            <MenuItem value="">{maintenanceStrings.GENERAL_EXPENSE}</MenuItem>
+          <TextField select fullWidth required label={maintenanceStrings.VEHICLE} value={expenseCar} onChange={(e) => setExpenseCar(e.target.value)}>
+            <MenuItem value="" disabled>{maintenanceStrings.CHOOSE_CAR_OR_AGENCY}</MenuItem>
+            <MenuItem value="agency">{maintenanceStrings.GENERAL_EXPENSE}</MenuItem>
             {expenseCars.map((car) => <MenuItem value={car._id} key={car._id}>{car.name}{car.licensePlate ? ` · ${car.licensePlate}` : ''}</MenuItem>)}
           </TextField>
           <TextField select fullWidth required label={maintenanceStrings.TYPE} value={expenseType} onChange={(e) => setExpenseType(e.target.value as bookcarsTypes.MaintenanceExpenseType)}>
-            {Object.values(bookcarsTypes.MaintenanceExpenseType).map((type) => <MenuItem value={type} key={type}>{expenseTypeLabel(type)}</MenuItem>)}
+            {Object.values(bookcarsTypes.MaintenanceExpenseType)
+              .filter((type) => ![bookcarsTypes.MaintenanceExpenseType.Insurance, bookcarsTypes.MaintenanceExpenseType.Vignette, bookcarsTypes.MaintenanceExpenseType.LoanPayment, bookcarsTypes.MaintenanceExpenseType.Rent, bookcarsTypes.MaintenanceExpenseType.Salaries].includes(type))
+              .map((type) => <MenuItem value={type} key={type}>{expenseTypeLabel(type)}</MenuItem>)}
           </TextField>
           <TextField fullWidth required type="date" label={maintenanceStrings.DATE} value={expenseDate} onChange={(e) => setExpenseDate(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <TextField fullWidth required type="number" label={maintenanceStrings.AMOUNT} value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} inputProps={{ min: 0.01, step: 0.01 }} />
+          <TextField fullWidth required type="number" label={maintenanceStrings.AMOUNT} value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} inputProps={{ min: 0.01, step: 0.01, inputMode: 'decimal', dir: 'ltr' }} />
           <TextField fullWidth type="number" label={maintenanceStrings.MILEAGE} value={expenseMileage} onChange={(e) => setExpenseMileage(e.target.value)} inputProps={{ min: 0, step: 1 }} />
+          <Alert severity="info">{maintenanceStrings.PAPERS_REDIRECT_HINT}</Alert>
+          <TextField select fullWidth label={maintenanceStrings.PAID_HOW} value={expensePaidHow} onChange={(e) => setExpensePaidHow(e.target.value as 'unpaid' | 'cash' | 'bank')}>
+            <MenuItem value="unpaid">{maintenanceStrings.NOT_PAID_YET}</MenuItem>
+            <MenuItem value="cash">{maintenanceStrings.PAID_CASH}</MenuItem>
+            <MenuItem value="bank">{maintenanceStrings.PAID_BANK}</MenuItem>
+          </TextField>
           <TextField fullWidth label={maintenanceStrings.VENDOR} value={expenseVendor} onChange={(e) => setExpenseVendor(e.target.value)} inputProps={{ maxLength: 160 }} />
           <input aria-label={maintenanceStrings.RECEIPT} type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => setExpenseReceiptFile(event.target.files?.[0] || null)} />
           <TextField fullWidth multiline minRows={3} label={maintenanceStrings.NOTE} value={expenseNote} onChange={(e) => setExpenseNote(e.target.value)} inputProps={{ maxLength: 1000 }} />
         </DialogContent>
         <DialogActions>
           <Button onClick={closeAll} disabled={saving}>{maintenanceStrings.CANCEL}</Button>
-          <Button variant="contained" onClick={submitExpense} disabled={saving}>{maintenanceStrings.SAVE}</Button>
+          <Button variant="contained" onClick={submitExpense} disabled={saving || !expenseCar}>{maintenanceStrings.SAVE}</Button>
         </DialogActions>
       </Dialog>
 
