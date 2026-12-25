@@ -23,7 +23,7 @@ import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { resolveVatRatePercent, vatAmountMinor } from '../utils/fiscal'
 import { METRIC_DICTIONARY_VERSION } from './reportController'
-import { collectionRatePct } from '../utils/moneyTruth'
+import { collectionRatePct, parseTrashedPaymentsFilter, TrashedPaymentsFilter } from '../utils/moneyTruth'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
@@ -39,6 +39,62 @@ const populatedPaths = [
   { path: 'booking', populate: [{ path: 'car', select: 'name licensePlate' }, { path: 'driver', select: 'fullName email phone' }] },
   { path: 'supplier', select: 'fullName' },
 ]
+
+// OpFix26 A residual 1 - payments rows + CSV share one trashed
+// universe with the headline totals (OpFix25 A): default excludes
+// payments of trashed bookings, ?trashed=only is the explicit
+// reconciliation view, ?trashed=include is the full ledger. Rows in
+// the only/include views carry bookingTrashed + bookingDeletedAt so
+// no surface can present them as live money. Orphan payments (booking
+// hard-deleted) stay visible in exclude/include and are labelled
+// bookingTrashed=false - they are fiscal history, not trash.
+const trashedBookingScope = async (
+  req: Request,
+  mode: TrashedPaymentsFilter,
+): Promise<{ filter: Record<string, unknown>, trashedIds: Set<string> }> => {
+  const scope = getScope(req)
+  const trashed = await Booking.find({
+    ...(scope.supplier ? { supplier: scope.supplier } : {}),
+    deletedAt: { $ne: null },
+  }).select('_id').lean()
+  const trashedIds = new Set(trashed.map((b) => b._id.toString()))
+  if (mode === 'include' || trashed.length === 0) {
+    return { filter: mode === 'only' ? { booking: { $in: [] } } : {}, trashedIds }
+  }
+  const ids = trashed.map((b) => b._id)
+  return {
+    filter: mode === 'only' ? { booking: { $in: ids } } : { booking: { $nin: ids } },
+    trashedIds,
+  }
+}
+
+const labelTrashedPayment = <T extends { booking?: unknown }>(
+  payment: T,
+  trashedIds: Set<string>,
+  deletedAtById: Map<string, Date>,
+): T & { bookingTrashed: boolean, bookingDeletedAt?: Date } => {
+  const booking = payment.booking && typeof payment.booking === 'object'
+    ? payment.booking as { _id?: unknown }
+    : null
+  const bookingId = booking?._id ? String(booking._id) : String(payment.booking || '')
+  const bookingTrashed = trashedIds.has(bookingId)
+  return {
+    ...payment,
+    bookingTrashed,
+    ...(bookingTrashed && deletedAtById.has(bookingId)
+      ? { bookingDeletedAt: deletedAtById.get(bookingId) }
+      : {}),
+  }
+}
+
+const trashedDeletedAtById = async (req: Request): Promise<Map<string, Date>> => {
+  const scope = getScope(req)
+  const trashed = await Booking.find({
+    ...(scope.supplier ? { supplier: scope.supplier } : {}),
+    deletedAt: { $ne: null },
+  }).select('_id deletedAt').lean()
+  return new Map(trashed.map((b) => [b._id.toString(), b.deletedAt as Date]))
+}
 
 export const list = async (req: Request, res: Response) => {
   try {
@@ -65,12 +121,26 @@ export const list = async (req: Request, res: Response) => {
       }
       filter.purpose = req.query.purpose
     }
+    // OpFix26 A: default row universe = totals universe (live only).
+    const trashedMode = parseTrashedPaymentsFilter(req.query.trashed)
+    if (!trashedMode) {
+      res.status(400).send('Invalid trashed filter')
+      return
+    }
+    const { filter: trashedFilter, trashedIds } = await trashedBookingScope(req, trashedMode)
+    Object.assign(filter, trashedFilter)
     if (typeof req.query.booking === 'string' && req.query.booking) {
       if (!mongoose.isValidObjectId(req.query.booking)) {
         res.status(400).send('Invalid booking filter')
         return
       }
-      filter.booking = req.query.booking
+      // An explicit booking narrows inside the trashed universe: a
+      // trashed booking under the default exclude answers empty,
+      // never silently switches universe.
+      const wanted = req.query.booking
+      const inUniverse = trashedMode === 'include'
+        || (trashedMode === 'only' ? trashedIds.has(wanted) : !trashedIds.has(wanted))
+      filter.booking = inUniverse ? wanted : { $in: [] }
     }
     // R6-14 — a date-only `to` is the end of the Casablanca wall day,
     // so the whole `to` day is listed/exported instead of only its midnight.
@@ -85,13 +155,19 @@ export const list = async (req: Request, res: Response) => {
     if (from || to) {
       filter.date = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) }
     }
+    const deletedAtById = trashedMode === 'exclude' ? new Map<string, Date>() : await trashedDeletedAtById(req)
     if (!parsed.pagination) {
-      res.json(await RentalPayment.find(filter).sort({ date: -1, createdAt: -1 }).populate(populatedPaths))
+      const rows = await RentalPayment.find(filter).sort({ date: -1, createdAt: -1 }).populate(populatedPaths).lean()
+      res.json(rows.map((row) => labelTrashedPayment(row, trashedIds, deletedAtById)))
       return
     }
     const total = await RentalPayment.countDocuments(filter)
-    const payments = await RentalPayment.find(filter).sort({ date: -1, createdAt: -1 }).skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size).populate(populatedPaths)
-    res.json(pagedResponse(payments, total, parsed.pagination))
+    const payments = await RentalPayment.find(filter).sort({ date: -1, createdAt: -1 }).skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size).populate(populatedPaths).lean()
+    res.json(pagedResponse(
+      payments.map((row) => labelTrashedPayment(row, trashedIds, deletedAtById)),
+      total,
+      parsed.pagination,
+    ))
   } catch (err) {
     logger.error(`[rentalPayment.list] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))
@@ -2124,12 +2200,15 @@ export const collectionsSummary = async (req: Request, res: Response) => {
   }
 }
 
-// Payments CSV export: one row per RentalPayment in scope — the
+// Payments CSV export: one row per RentalPayment in scope - the
 // PAYMENTS rows themselves (not report metric rows). Default scope is
-// the payments list's own scope (agency-wide, every status — a
-// reversed payment appears with its real stored status/direction,
-// nothing is silently filtered); optional status / purpose / from /
-// to query filters narrow it.
+// the payments list's own scope (agency-wide, every status - a
+// reversed payment appears with its real stored status/direction);
+// optional status / purpose / from / to query filters narrow it.
+// OpFix26 A: the trashed universe matches the list and the totals -
+// default excludes trashed bookings' payments, ?trashed=only exports
+// exactly those, ?trashed=include exports all; every row carries
+// bookingTrashed + bookingDeletedAt columns either way.
 
 export const exportPaymentsCsv = async (req: Request, res: Response) => {
   try {
@@ -2161,11 +2240,20 @@ export const exportPaymentsCsv = async (req: Request, res: Response) => {
     if (from || to) {
       filter.date = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) }
     }
+    const trashedMode = parseTrashedPaymentsFilter(req.query.trashed)
+    if (!trashedMode) {
+      res.status(400).send('Invalid trashed filter')
+      return
+    }
+    const { filter: trashedFilter, trashedIds } = await trashedBookingScope(req, trashedMode)
+    Object.assign(filter, trashedFilter)
+    const deletedAtById = await trashedDeletedAtById(req)
     const payments = await RentalPayment.find(filter).sort({ date: -1, createdAt: -1 }).populate(populatedPaths).lean()
-    const header = 'date,bookingReference,clientName,car,purpose,status,direction,amount,currency'
+    const header = 'date,bookingReference,clientName,car,purpose,status,direction,amount,currency,bookingTrashed,bookingDeletedAt'
     const lines = (payments as unknown as Array<Record<string, unknown>>).map((payment) => {
       const booking = (payment.booking && typeof payment.booking === 'object' ? payment.booking : {}) as { reference?: string, _id?: unknown, car?: { name?: string, licensePlate?: string }, driver?: { fullName?: string } }
       const carLabel = booking.car ? (booking.car.licensePlate ? `${booking.car.name || ''} (${booking.car.licensePlate})` : booking.car.name || '') : ''
+      const labelled = labelTrashedPayment(payment, trashedIds, deletedAtById)
       return [
         payment.date ? new Date(payment.date as string).toISOString() : '',
         booking.reference || (booking._id ? String(booking._id) : String(payment.booking || '')),
@@ -2176,6 +2264,8 @@ export const exportPaymentsCsv = async (req: Request, res: Response) => {
         payment.direction || '',
         Number(payment.amount || 0).toFixed(2),
         payment.currency || '',
+        labelled.bookingTrashed ? 'true' : 'false',
+        labelled.bookingDeletedAt ? new Date(labelled.bookingDeletedAt).toISOString() : '',
       ].map(escapeCsv).join(',')
     })
     res.type('text/csv').set('Content-Disposition', 'attachment; filename="gestion-auto-payments.csv"').send([header, ...lines].join('\r\n') + '\r\n')

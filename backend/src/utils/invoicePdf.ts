@@ -49,6 +49,7 @@ export interface InvoicePdfBooking {
   reference?: string
   driver?: InvoicePdfDriver | string
   car?: InvoicePdfCar | string
+  deletedAt?: Date | string | null
 }
 
 export interface InvoicePdfInvoice {
@@ -83,6 +84,13 @@ export interface InvoicePdfInput {
   clientCin?: string
   /** Free-entry vehicle label (quotes without a registered car). */
   carLabel?: string
+  /**
+   * OpFix26 A: when the invoice's booking is in Trash, the caller
+   * passes the stamp text (moneyTruth.invoicePdfTrashedNotice). The
+   * issued invoice remains a fiscal document, so it still renders -
+   * but never as a clean live invoice.
+   */
+  trashedNotice?: string | null
 }
 
 // pdf-lib's standard Helvetica encodes WinAnsi only: fold common typographic
@@ -103,7 +111,7 @@ const asObject = <T,>(value: T | string | undefined | null): T | undefined => (
   value && typeof value === 'object' ? value as T : undefined
 )
 
-export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage, kind, clientName, clientPhone, clientCin, carLabel }: InvoicePdfInput): Promise<Buffer> => {
+export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage, kind, clientName, clientPhone, clientCin, carLabel, trashedNotice }: InvoicePdfInput): Promise<Buffer> => {
   const isQuote = kind === 'quote'
   const currency = (invoice.currency || 'MAD').toUpperCase()
   const driver = asObject<InvoicePdfDriver>(booking?.driver)
@@ -130,6 +138,7 @@ export const renderInvoicePdf = async ({ invoice, supplier, booking, stampImage,
       'Agency:',
       supplier?.fullName || '-',
     ]
+  if (trashedNotice) lines.push('', `*** ${trashedNotice} ***`)
   if (supplier?.fiscalAddress) lines.push(`Address: ${supplier.fiscalAddress}`)
   if (supplier?.city) lines.push(`City: ${supplier.city}`)
   if (supplier?.phone) lines.push(`Phone: ${supplier.phone}`)

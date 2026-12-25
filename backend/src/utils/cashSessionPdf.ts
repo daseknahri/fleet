@@ -45,6 +45,8 @@ export interface CashSessionPdfMovementLine {
   reference?: string
   note?: string
   amount: number
+  /** OpFix26 A: linked payment's booking is in Trash (money stays in balance). */
+  bookingTrashed?: boolean
 }
 
 export interface CashSessionPdfInput {
@@ -73,6 +75,12 @@ export interface CashSessionPdfInput {
   pendingIn: number
   pendingOut: number
   pendingCount: number
+  /**
+   * OpFix26 A: confirmed net of movements linked to trashed bookings,
+   * already inside the expected balance - labelled, never removed.
+   */
+  trashedNet?: number
+  trashedCount?: number
   /** Every movement of the session, date order. */
   movements: CashSessionPdfMovementLine[]
   generatedAt: Date | string
@@ -148,6 +156,9 @@ export const renderCashSessionPdf = async (input: CashSessionPdfInput): Promise<
     `Confirmed out: ${money(input.confirmedOut, currency)} (${movementsLabel(input.confirmedOutCount)})`,
     `Confirmed net: ${signedMoney(confirmedNet, currency)}`,
     `Opening + confirmed net: ${money(Number((input.openingBalance + confirmedNet).toFixed(2)), currency)}`,
+    ...(input.trashedCount
+      ? [`Of which linked to trashed bookings (still in the balance): ${signedMoney(input.trashedNet || 0, currency)} (${movementsLabel(input.trashedCount)})`]
+      : []),
     '',
     'Pending confirmation (not counted in the expected balance):',
     `Pending in: ${money(input.pendingIn, currency)}`,
@@ -172,7 +183,7 @@ export const renderCashSessionPdf = async (input: CashSessionPdfInput): Promise<
     lines.push('(none)')
   }
   for (const m of input.movements) {
-    lines.push(`${dayTime(m.date)} | ${m.direction} | ${m.source} | ${m.status} | ${m.reference || '-'}${m.note ? ` | ${m.note}` : ''} | ${money(m.amount, currency)}`)
+    lines.push(`${dayTime(m.date)} | ${m.direction} | ${m.source} | ${m.status} | ${m.reference || '-'}${m.note ? ` | ${m.note}` : ''}${m.bookingTrashed ? ' | TRASHED BOOKING' : ''} | ${money(m.amount, currency)}`)
   }
 
   lines.push(

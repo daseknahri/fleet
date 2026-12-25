@@ -39,6 +39,8 @@ interface JournalRow {
   status?: 'pending' | 'confirmed'
   purpose?: bookcarsTypes.RentalPaymentPurpose
   rentalPayment?: string
+  // OpFix26 A: linked booking is in Trash; money stays in balance.
+  bookingTrashed?: boolean
 }
 
 const formatAmount = (amount: number) => formatSharedAmount(amount)
@@ -238,6 +240,7 @@ const CashJournal = () => {
         status: row.status,
         purpose: row.purpose,
         rentalPayment: row.rentalPayment,
+        bookingTrashed: row.bookingTrashed,
       }))
       setRows(movementRows.sort((a, b) => b.date.getTime() - a.date.getTime()))
       // 25 Dec 2026 (simplify) - car papers / monthly payments panel
@@ -503,6 +506,9 @@ const CashJournal = () => {
   const depositRefunds = journalTotals?.depositRefunds ?? 0
   const pendingIn = journalTotals?.pendingIn ?? 0
   const pendingOut = journalTotals?.pendingOut ?? 0
+  // OpFix26 A: trashed-linked part of the balance (included, labelled).
+  const trashedNet = journalTotals?.trashedNet ?? 0
+  const trashedCount = journalTotals?.trashedCount ?? 0
 
   // GA-PAR-24 — on-demand Z-report PDF for the closed focused session.
   // Same blob-download pattern as the Reports car PDF; the button renders
@@ -637,6 +643,7 @@ const CashJournal = () => {
         </div>
         {canReadReports && (!isAdmin || !!agencyId) && <RecurringObligations cars={paperCars} canManage={canManageExpenses} compact defaultMethod={accountFocus === bookcarsTypes.CashAccountType.Bank ? bookcarsTypes.RentalPaymentMethod.BankTransfer : bookcarsTypes.RentalPaymentMethod.Cash} onPaid={() => void onLoad(user || undefined)} />}
         {!loading && (pendingIn > 0 || pendingOut > 0) && <Typography variant="caption" className="agency-cash__pending">{strings.PENDING}: +{formatAmount(pendingIn)} / −{formatAmount(pendingOut)}</Typography>}
+        {!loading && trashedCount > 0 && <Alert severity="info" className="agency-cash__alert">{strings.TRASHED_IN_BALANCE.replace('{amount}', formatAmount(trashedNet)).replace('{count}', String(trashedCount))}</Alert>}
         {!loading && unlinkedCashPayments.length > 0 && <Alert severity="warning" className="agency-cash__alert">{strings.UNLINKED_CASH}: {formatAmount(unlinkedCashTotal)} ({unlinkedCashCount ?? unlinkedCashPayments.length})</Alert>}
         {!loading && unlinkedBankPayments.length > 0 && <Alert severity="warning" className="agency-cash__alert">{strings.UNLINKED_BANK}: {formatAmount(unlinkedBankTotal)} ({unlinkedBankCount ?? unlinkedBankPayments.length})</Alert>}
         {!loading && unlinkedCashPayments.length > 0 && (
@@ -683,7 +690,7 @@ const CashJournal = () => {
             <div className="agency-cash__row" key={row.id}>
               <span>{formatDate(row.date)}</span>
               <span><span className={`agency-cash__kind ${row.direction === 'out' ? 'agency-cash__kind--out' : ''}`}>{row.direction === 'in' ? strings.INCOMING : strings.OUTGOING}{row.status === 'pending' ? ` · ${strings.PENDING}` : ''}</span></span>
-              <strong>{row.reason}{row.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? ` · ${strings.DEPOSIT}` : ''}</strong><span>{row.context}</span><span>{row.method}</span>
+              <strong>{row.reason}{row.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit ? ` · ${strings.DEPOSIT}` : ''}{row.bookingTrashed ? ` · ${strings.TRASHED_BOOKING}` : ''}</strong><span>{row.context}</span><span>{row.method}</span>
               <strong className={row.direction === 'out' ? 'agency-cash__amount--out' : ''}>{row.direction === 'out' ? '−' : '+'}{formatAmount(row.amount)}</strong>
             </div>
           ))}

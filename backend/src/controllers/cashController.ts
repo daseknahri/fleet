@@ -19,6 +19,7 @@ import { postedStatusOr } from '../utils/postedStatus'
 import { parseDateRange } from '../utils/casablancaDate'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { renderCashSessionPdf } from '../utils/cashSessionPdf'
+import { drawerTrashedReconciliation } from '../utils/moneyTruth'
 import * as env from '../config/env.config'
 
 const currency = () => env.BASE_CURRENCY.toUpperCase()
@@ -1133,7 +1134,7 @@ const buildJournal = async (req: Request) => {
     // R6-32 — the populate carries the linked payment's method,
     // so the journal row (and the admin page) can show it instead
     // of guessing the session account's method.
-    .populate({ path: 'rentalPayment', select: 'booking purpose direction status method', populate: { path: 'booking', select: 'reference' } })
+    .populate({ path: 'rentalPayment', select: 'booking purpose direction status method', populate: { path: 'booking', select: 'reference deletedAt' } })
     // 25 Dec 2026 (fullproc C) - an expense-payment Out names what it
     // paid (type + car + plate) in the journal and CSV.
     .populate({ path: 'expensePayment', select: 'expense method', populate: { path: 'expense', select: 'type vendor car', populate: { path: 'car', select: 'name licensePlate' } } })
@@ -1156,6 +1157,16 @@ const buildJournal = async (req: Request) => {
   const fullBuckets = (from || to)
     ? computeSessionBalance(session.openingBalance, session.currency, await CashMovement.find({ session: session._id }).lean())
     : buckets
+  // OpFix26 A residual 3: movements linked to trashed bookings stay
+  // in every bucket and in expectedBalance (real drawer money); the
+  // totals additionally name how much of the balance they are, over
+  // the same filtered movement set as the period buckets.
+  const trashedDrawer = drawerTrashedReconciliation(filtered.map((movement) => ({
+    amount: movement.amount,
+    direction: movement.direction,
+    status: movement.status,
+    bookingTrashed: journalRowOf(movement as Parameters<typeof journalRowOf>[0]).bookingTrashed,
+  })))
   const totals: bookcarsTypes.CashJournalTotals = {
     openingBalance: normalizeLedgerAmount(session.openingBalance, session.currency),
     income: buckets.income,
@@ -1167,6 +1178,12 @@ const buildJournal = async (req: Request) => {
     pendingOut: buckets.pendingOut,
     expectedBalance: fullBuckets.expectedBalance,
     currency: session.currency,
+    trashedIn: trashedDrawer.trashedIn,
+    trashedOut: trashedDrawer.trashedOut,
+    trashedNet: trashedDrawer.trashedNet,
+    trashedCount: trashedDrawer.trashedCount,
+    trashedPendingIn: trashedDrawer.trashedPendingIn,
+    trashedPendingOut: trashedDrawer.trashedPendingOut,
   }
   // C-7 reconciliation: posted cash payments of this agency with no
   // drawer movement (no open session when posted, or pre-linkage).
@@ -1285,7 +1302,7 @@ const buildJournal = async (req: Request) => {
 
 export const journalRowOf = (movement: Awaited<ReturnType<typeof buildJournal>>['movements'][number]): bookcarsTypes.CashJournalRow => {
   const linked = movement.rentalPayment && typeof movement.rentalPayment === 'object' ? movement.rentalPayment as { _id?: unknown, booking?: unknown, method?: bookcarsTypes.RentalPaymentMethod } : null
-  const booking = linked?.booking && typeof linked.booking === 'object' ? linked.booking as { reference?: string, _id?: unknown } : null
+  const booking = linked?.booking && typeof linked.booking === 'object' ? linked.booking as { reference?: string, _id?: unknown, deletedAt?: Date | string | null } : null
   const expensePayment = movement.expensePayment && typeof movement.expensePayment === 'object'
     ? movement.expensePayment as { method?: bookcarsTypes.RentalPaymentMethod, expense?: unknown }
     : null
@@ -1311,6 +1328,9 @@ export const journalRowOf = (movement: Awaited<ReturnType<typeof buildJournal>>[
     amount: Number(movement.amount || 0),
     rentalPayment: linked?._id ? String(linked._id) : undefined,
     bookingReference: booking?.reference || (booking?._id ? String(booking._id).slice(-8).toUpperCase() : undefined),
+    // OpFix26 A: the linked booking is in Trash; the movement and its
+    // money stay in the session balance, labelled.
+    bookingTrashed: !!booking?.deletedAt,
     expenseType: expense?.type,
     expenseCarName: expenseCar?.name || undefined,
     expenseCarPlate: expenseCar?.licensePlate || undefined,
@@ -1375,7 +1395,7 @@ export const journal = async (req: Request, res: Response) => {
 export const journalCsv = async (req: Request, res: Response) => {
   try {
     const built = await buildJournal(req)
-    const header = 'date,direction,source,status,purpose,reference,note,amount,currency,linkedPayment,bookingReference,expenseType,expenseCar,expensePlate,expenseVendor'
+    const header = 'date,direction,source,status,purpose,reference,note,amount,currency,linkedPayment,bookingReference,bookingTrashed,expenseType,expenseCar,expensePlate,expenseVendor'
     const lines = built.movements.map(journalRowOf).map((row) => [
       row.date ? new Date(row.date).toISOString() : '',
       row.direction,
@@ -1388,6 +1408,7 @@ export const journalCsv = async (req: Request, res: Response) => {
       built.totals.currency,
       row.rentalPayment || '',
       row.bookingReference || '',
+      row.bookingTrashed ? 'true' : 'false',
       row.expenseType || '',
       row.expenseCarName || '',
       row.expenseCarPlate || '',
@@ -1405,6 +1426,11 @@ export const journalCsv = async (req: Request, res: Response) => {
       ['summary', 'pendingIn', t.pendingIn.toFixed(2), t.currency].map(escapeCsv).join(','),
       ['summary', 'pendingOut', t.pendingOut.toFixed(2), t.currency].map(escapeCsv).join(','),
       ['summary', 'expectedBalance', t.expectedBalance.toFixed(2), t.currency].map(escapeCsv).join(','),
+      // OpFix26 A: trashed-linked part of the balance (included, labelled).
+      ['summary', 'trashedIn', (t.trashedIn || 0).toFixed(2), t.currency].map(escapeCsv).join(','),
+      ['summary', 'trashedOut', (t.trashedOut || 0).toFixed(2), t.currency].map(escapeCsv).join(','),
+      ['summary', 'trashedNet', (t.trashedNet || 0).toFixed(2), t.currency].map(escapeCsv).join(','),
+      ['summary', 'trashedCount', String(t.trashedCount || 0), t.currency].map(escapeCsv).join(','),
       ['summary', 'unlinkedCashTotal', built.unlinkedCashTotal.toFixed(2), t.currency].map(escapeCsv).join(','),
       // R7-26 — the unlinked-bank total was missing from the export
       // while the unlinked-cash total was present.
@@ -1480,7 +1506,9 @@ export const zReport = async (req: Request, res: Response) => {
     if (session.status !== bookcarsTypes.CashSessionStatus.Closed) {
       res.status(409).send('Cash session is not closed'); return
     }
-    const movements = await CashMovement.find({ session: session._id }).sort({ date: 1, createdAt: 1 }).lean()
+    const movements = await CashMovement.find({ session: session._id }).sort({ date: 1, createdAt: 1 })
+      .populate({ path: 'rentalPayment', select: 'booking', populate: { path: 'booking', select: 'reference deletedAt' } })
+      .lean()
     const supplierDoc = await User.findById(supplierId).select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city').lean()
     const personIds = [session.openedBy, session.closedBy].filter((id): id is mongoose.Types.ObjectId => !!id)
     const people = await User.find({ _id: { $in: personIds } }).select('fullName').lean()
@@ -1488,6 +1516,22 @@ export const zReport = async (req: Request, res: Response) => {
       const row = people.find((person) => person._id.toString() === String(id || ''))
       return row?.fullName || ''
     }
+    const movementBookingTrashed = (movement: (typeof movements)[number]): boolean => {
+      const linked = movement.rentalPayment && typeof movement.rentalPayment === 'object'
+        ? movement.rentalPayment as unknown as { booking?: unknown }
+        : null
+      const booking = linked?.booking && typeof linked.booking === 'object'
+        ? linked.booking as { deletedAt?: Date | string | null }
+        : null
+      return !!booking?.deletedAt
+    }
+    // OpFix26 A: name the trashed-linked part of the closed balance.
+    const trashedDrawer = drawerTrashedReconciliation(movements.map((movement) => ({
+      amount: movement.amount,
+      direction: movement.direction,
+      status: movement.status,
+      bookingTrashed: movementBookingTrashed(movement),
+    })))
     const confirmed = movements.filter((movement) => !movement.status || movement.status === 'confirmed')
     const pending = movements.filter((movement) => movement.status === 'pending')
     const sum = (rows: typeof movements, direction: bookcarsTypes.CashMovementDirection) => normalizeLedgerAmount(
@@ -1516,6 +1560,8 @@ export const zReport = async (req: Request, res: Response) => {
       pendingIn: sum(pending, bookcarsTypes.CashMovementDirection.In),
       pendingOut: sum(pending, bookcarsTypes.CashMovementDirection.Out),
       pendingCount: pending.length,
+      trashedNet: trashedDrawer.trashedNet,
+      trashedCount: trashedDrawer.trashedCount,
       movements: movements.map((movement) => ({
         date: movement.date,
         direction: movement.direction,
@@ -1524,6 +1570,7 @@ export const zReport = async (req: Request, res: Response) => {
         reference: movement.reference,
         note: movement.note,
         amount: Number(movement.amount || 0),
+        bookingTrashed: movementBookingTrashed(movement),
       })),
       generatedAt: new Date(),
     })

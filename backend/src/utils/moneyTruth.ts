@@ -128,3 +128,119 @@ export const isReturnAlertVisible = (
   && booking.lifecycle === 'active'
   && booking.status !== 'void'
   && booking.status !== 'cancelled'
+
+/**
+ * OpFix26 A residual 1 - payments list rows + CSV. Headline totals
+ * already exclude trashed bookings (OpFix25 A); the row universe now
+ * matches by default. `?trashed=only` is the explicit reconciliation
+ * view (rows labelled bookingTrashed), `?trashed=include` is the full
+ * ledger with the same labels. Anything else is a 400, never a
+ * silent fallback that would mix universes.
+ */
+export type TrashedPaymentsFilter = 'exclude' | 'only' | 'include'
+
+export const parseTrashedPaymentsFilter = (value: unknown): TrashedPaymentsFilter | null => {
+  if (value === undefined || value === '') {
+    return 'exclude'
+  }
+  if (value === 'exclude' || value === 'only' || value === 'include') {
+    return value
+  }
+  return null
+}
+
+/**
+ * OpFix26 A residual 2 - invoice PDF truth. An issued invoice stays a
+ * fiscal document after its booking is trashed (it may already be in
+ * the client's hands), so the PDF is still rendered - but stamped:
+ * the booking is in Trash and the invoice is not live work. Restoring
+ * the booking removes the stamp; nothing is rewritten.
+ */
+export const invoicePdfTrashedNotice = (deletedAt: Date | string | null | undefined): string | null => {
+  if (!deletedAt) {
+    return null
+  }
+  const when = new Date(deletedAt)
+  const day = Number.isNaN(when.getTime()) ? '' : ` on ${when.toISOString().slice(0, 10)}`
+  return `TRASHED BOOKING: this booking was moved to Trash${day}. `
+    + 'This invoice is kept for the fiscal record and is not live work; '
+    + 'restore the booking before collecting against it.'
+}
+
+export interface DrawerTrashedReconciliation {
+  /** Confirmed In movements linked to trashed bookings (inside income/deposits). */
+  trashedIn: number
+  /** Confirmed Out movements linked to trashed bookings (inside expenses/refunds). */
+  trashedOut: number
+  /** trashedIn - trashedOut: the trashed-linked part of expectedBalance. */
+  trashedNet: number
+  /** Confirmed trashed-linked movement count. */
+  trashedCount: number
+  trashedPendingIn: number
+  trashedPendingOut: number
+}
+
+/**
+ * OpFix26 A residual 3 - drawer movements linked to trashed payments.
+ * The cash is real drawer money, so it stays in the session balance
+ * (removing it would break the counted close). What was missing is
+ * the label: how much of the expected balance belongs to bookings now
+ * in Trash. Confirmed-only, same rule as computeSessionBalance
+ * (legacy null status counts as confirmed); pending is separate.
+ */
+export const drawerTrashedReconciliation = (
+  movements: Array<{
+    amount?: number | null
+    direction: string
+    status?: string | null
+    bookingTrashed?: boolean
+  }>,
+): DrawerTrashedReconciliation => {
+  const result: DrawerTrashedReconciliation = {
+    trashedIn: 0,
+    trashedOut: 0,
+    trashedNet: 0,
+    trashedCount: 0,
+    trashedPendingIn: 0,
+    trashedPendingOut: 0,
+  }
+  for (const movement of movements) {
+    if (!movement.bookingTrashed) {
+      continue
+    }
+    const amount = Number(movement.amount || 0)
+    if (movement.status === 'pending') {
+      if (movement.direction === 'in') result.trashedPendingIn += amount
+      else if (movement.direction === 'out') result.trashedPendingOut += amount
+      continue
+    }
+    if (movement.direction === 'in') result.trashedIn += amount
+    else if (movement.direction === 'out') result.trashedOut += amount
+    else continue
+    result.trashedCount += 1
+  }
+  result.trashedIn = round2(result.trashedIn)
+  result.trashedOut = round2(result.trashedOut)
+  result.trashedPendingIn = round2(result.trashedPendingIn)
+  result.trashedPendingOut = round2(result.trashedPendingOut)
+  result.trashedNet = round2(result.trashedIn - result.trashedOut)
+  return result
+}
+
+/**
+ * OpFix26 A residual 4 - fleet count vs Cars list. The Cars page
+ * sends every enum value for fuelPolicy / type / gearbox / range by
+ * default; as a Mongo $in that silently hides a live car whose field
+ * is unset or legacy, while dashboard/reports/suppliers count it
+ * (0/2 vs Cars 1). Every value selected means no filter.
+ */
+export const isAllEnumValuesSelected = (
+  selected: readonly string[] | null | undefined,
+  all: readonly string[],
+): boolean => {
+  if (!selected || selected.length === 0 || all.length === 0) {
+    return false
+  }
+  const chosen = new Set(selected)
+  return all.every((value) => chosen.has(value))
+}

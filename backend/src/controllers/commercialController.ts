@@ -684,9 +684,13 @@ export const getPreflight = async (req: Request, res: Response) => {
       User.find({ type: bookcarsTypes.UserType.Supplier, deletedAt: null })
         .select('fullName whatsappNumber rib ice registreCommerce identifiantFiscal publiclyListed')
         .lean(),
-      Car.countDocuments({ available: true, name: /^TEST -/ }),
+      // OpFix26 A fleet audit: a trashed car is not fleet - the
+      // go-live counts must not include it (dashboard/reports/
+      // suppliers already exclude deletedAt).
+      Car.countDocuments({ available: true, deletedAt: null, name: /^TEST -/ }),
       Car.countDocuments({
         available: true,
+        deletedAt: null,
         $or: [{ theftProtection: { $gt: 0 } }, { collisionDamageWaiver: { $gt: 0 } }, { fullInsurance: { $gt: 0 } }],
       }),
       LocationValue.countDocuments({ value: /^TEST -/ }),
