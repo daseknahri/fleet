@@ -185,7 +185,7 @@ export const isAuthError = (err: unknown): boolean => {
  */
 export const confirmEmail = (email: string, token: string): Promise<number> => (
   axiosInstance
-    .post(
+    .get(
       `/api/confirm-email/${encodeURIComponent(email)}/${encodeURIComponent(token)}`
     )
     .then((res) => res.status)
