@@ -125,11 +125,8 @@
     "__tests__/opfix26dJourneys20261225.test.ts",
     "__tests__/opfix27a20261225.test.ts",
     "__tests__/opfix27b20261225.test.ts",
-<<<<<<< HEAD
     "__tests__/e2eAFrontend20261225.test.ts",
-=======
     "__tests__/e2eD20261225.test.ts",
->>>>>>> e084f34c136dd3303ae334bcf524fe3eac0b03f8
     "dist",
     "node_modules"
   ],
