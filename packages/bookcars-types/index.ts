@@ -554,6 +554,7 @@ export enum RecurringObligationKind {
   Loan = 'loan',
   Insurance = 'insurance',
   Vignette = 'vignette',
+  Visite = 'visite',
   Tax = 'tax',
   Other = 'other',
 }
@@ -3636,6 +3637,14 @@ export interface CashJournalRow {
   amount: number
   rentalPayment?: string
   bookingReference?: string
+  // 25 Dec 2026 (fullproc C) - an expense-payment Out names what it
+  // paid: expense type + car + plate, so assurance/vignette/visite/
+  // loan rows are readable in the journal instead of a generic
+  // "Vehicle expense". Label only; totals are unchanged.
+  expenseType?: MaintenanceExpenseType
+  expenseCarName?: string
+  expenseCarPlate?: string
+  expenseVendor?: string
 }
 
 // F6 / W3 C-5 — journal headline figures, all computed server-side from

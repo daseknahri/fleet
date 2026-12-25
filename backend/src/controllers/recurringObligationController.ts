@@ -21,6 +21,7 @@ import {
   emptyOuts,
   expenseTypeForKind,
   isOccurrence,
+  isOnePerCarKind,
   loanCoveredForOccurrence,
   monthRange,
   occurrencesBetween,
@@ -205,38 +206,59 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
       })
     }
   }
-  // Assurance hint: insurance expiry known, no premium obligation yet.
-  const insuredCars = new Set(
-    defs.filter((d) => d.kind === bookcarsTypes.RecurringObligationKind.Insurance && d.carId).map((d) => d.carId),
-  )
-  const cars = await Car.find({ ...scope, deletedAt: null, insuranceExpiryDate: { $ne: null } })
-    .select('name licensePlate supplier insuranceProvider insuranceExpiryDate').lean()
-  for (const car of cars) {
-    if (insuredCars.has(car._id.toString()) || !car.insuranceExpiryDate) {
-      continue
+  // Car-papers hints (25 Dec 2026 fullproc C): the car Documents
+  // expiry is the legal date; the obligation is the money. When the
+  // expiry is known but no amount obligation exists yet, surface it
+  // here once (assurance / vignette / visite) and ask for the amount
+  // - the app never invents it, and the document date itself is
+  // never edited from the money panel.
+  const paperKinds: Array<{
+    kind: bookcarsTypes.RecurringObligationKind
+    field: 'insuranceExpiryDate' | 'vignetteExpiryDate' | 'technicalInspectionExpiryDate'
+    keyPrefix: string
+  }> = [
+    { kind: bookcarsTypes.RecurringObligationKind.Insurance, field: 'insuranceExpiryDate', keyPrefix: 'insurance-hint' },
+    { kind: bookcarsTypes.RecurringObligationKind.Vignette, field: 'vignetteExpiryDate', keyPrefix: 'vignette-hint' },
+    { kind: bookcarsTypes.RecurringObligationKind.Visite, field: 'technicalInspectionExpiryDate', keyPrefix: 'visite-hint' },
+  ]
+  const cars = await Car.find({
+    ...scope,
+    deletedAt: null,
+    $or: paperKinds.map((paper) => ({ [paper.field]: { $ne: null } })),
+  })
+    .select('name licensePlate supplier insuranceProvider insuranceExpiryDate vignetteExpiryDate technicalInspectionExpiryDate').lean()
+  for (const paper of paperKinds) {
+    const coveredCars = new Set(
+      defs.filter((d) => d.kind === paper.kind && d.carId).map((d) => d.carId),
+    )
+    for (const car of cars) {
+      const expiryRaw = car[paper.field]
+      if (coveredCars.has(car._id.toString()) || !expiryRaw) {
+        continue
+      }
+      const expiry = dayStart(new Date(expiryRaw))
+      const inMonth = expiry >= range.start && expiry < range.end
+      const overdueRecent = expiry < dayStart(now) && expiry >= from
+      if (!inMonth && !overdueRecent) {
+        continue
+      }
+      items.push({
+        key: `${paper.keyPrefix}:${car._id.toString()}`,
+        kind: paper.kind,
+        title: car.name,
+        car: { _id: car._id.toString(), name: car.name, licensePlate: car.licensePlate },
+        vendor: paper.kind === bookcarsTypes.RecurringObligationKind.Insurance ? car.insuranceProvider : undefined,
+        frequency: bookcarsTypes.RecurringFrequency.Annual,
+        dueDate: expiry,
+        period: periodKeyFor(expiry, bookcarsTypes.RecurringFrequency.Monthly),
+        amount: 0,
+        paidAmount: 0,
+        remainingAmount: 0,
+        status: dueStatusFor(expiry, 1, 0, now),
+        source: 'insuranceExpiry',
+        needsAmount: true,
+      })
     }
-    const expiry = dayStart(new Date(car.insuranceExpiryDate))
-    const inMonth = expiry >= range.start && expiry < range.end
-    const overdueRecent = expiry < dayStart(now) && expiry >= from
-    if (!inMonth && !overdueRecent) {
-      continue
-    }
-    items.push({
-      key: `insurance-hint:${car._id.toString()}`,
-      kind: bookcarsTypes.RecurringObligationKind.Insurance,
-      title: car.name,
-      car: { _id: car._id.toString(), name: car.name, licensePlate: car.licensePlate },
-      vendor: car.insuranceProvider,
-      frequency: bookcarsTypes.RecurringFrequency.Annual,
-      dueDate: expiry,
-      period: periodKeyFor(expiry, bookcarsTypes.RecurringFrequency.Monthly),
-      amount: 0,
-      paidAmount: 0,
-      remainingAmount: 0,
-      status: dueStatusFor(expiry, 1, 0, now),
-      source: 'insuranceExpiry',
-      needsAmount: true,
-    })
   }
   return items
     .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
@@ -303,6 +325,27 @@ const resolveSupplierForCar = async (req: Request, carId?: string): Promise<stri
   return car ? car.supplier.toString() : null
 }
 
+// 25 Dec 2026 (fullproc C) - one active car-paper obligation per
+// car (assurance/vignette/visite/loan): a second one would show due
+// twice and could be paid twice. Edit the existing one instead.
+const duplicatePaperObligation = async (
+  supplier: string,
+  payload: { kind: bookcarsTypes.RecurringObligationKind, car?: string, active: boolean },
+  excludeId?: string,
+): Promise<boolean> => {
+  if (!payload.active || !payload.car || !isOnePerCarKind(payload.kind)) {
+    return false
+  }
+  const existing = await RecurringObligation.findOne({
+    supplier,
+    car: payload.car,
+    kind: payload.kind,
+    active: true,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  }).select('_id').lean()
+  return !!existing
+}
+
 export const create = async (req: Request, res: Response) => {
   try {
     const payload = normalizePayload(req.body as bookcarsTypes.UpsertRecurringObligationPayload)
@@ -315,16 +358,14 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('Invalid recurring obligation: select a vehicle of your agency, or work inside an agency for an agency-level obligation.')
       return
     }
-    // Full-proc B: two active manual loans for one car double the
-    // monthly due (the derived loan is suppressed by the first).
-    if (payload.kind === bookcarsTypes.RecurringObligationKind.Loan && payload.car) {
-      const duplicateLoan = await RecurringObligation.exists({
-        supplier, car: payload.car, kind: bookcarsTypes.RecurringObligationKind.Loan, active: true,
-      })
-      if (duplicateLoan) {
-        res.status(409).send('RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second monthly payment.')
-        return
-      }
+    // Full-proc B+C reconciled: one active obligation per car per
+    // paper kind (loan/insurance/vignette/visite) - a second would
+    // show due twice and could be paid twice. Loan keeps B's code.
+    if (await duplicatePaperObligation(supplier, payload)) {
+      res.status(409).send(payload.kind === bookcarsTypes.RecurringObligationKind.Loan
+        ? 'RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second monthly payment.'
+        : 'RECURRING_DUPLICATE_KIND: This vehicle already has an active obligation of this kind. Edit that one instead of adding a second - two would show due twice.')
+      return
     }
     const row = await RecurringObligation.create({ ...payload, supplier })
     await row.populate('car', 'name licensePlate')
@@ -374,15 +415,14 @@ export const update = async (req: Request, res: Response) => {
         return
       }
     }
-    if (payload.kind === bookcarsTypes.RecurringObligationKind.Loan && payload.car && payload.active) {
-      const duplicateLoan = await RecurringObligation.exists({
-        _id: { $ne: row._id }, supplier, car: payload.car,
-        kind: bookcarsTypes.RecurringObligationKind.Loan, active: true,
-      })
-      if (duplicateLoan) {
-        res.status(409).send('RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second monthly payment.')
-        return
-      }
+    // Full-proc B+C reconciled: one active obligation per car per
+    // paper kind (loan/insurance/vignette/visite) - a second would
+    // show due twice and could be paid twice. Loan keeps B's code.
+    if (await duplicatePaperObligation(supplier, payload, row._id.toString())) {
+      res.status(409).send(payload.kind === bookcarsTypes.RecurringObligationKind.Loan
+        ? 'RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second monthly payment.'
+        : 'RECURRING_DUPLICATE_KIND: This vehicle already has an active obligation of this kind. Edit that one instead of adding a second - two would show due twice.')
+      return
     }
     Object.assign(row, { ...payload, car: payload.car || undefined, endDate: payload.endDate || undefined })
     await row.save()
@@ -446,8 +486,8 @@ export const recordPayment = async (req: Request, res: Response) => {
       res.status(400).send('Invalid recurring payment')
       return
     }
-    if (key.startsWith('insurance-hint:')) {
-      res.status(400).send('RECURRING_NEEDS_AMOUNT: Add the insurance premium amount first (Add obligation), then record the payment.')
+    if (key.includes('-hint:')) {
+      res.status(400).send('RECURRING_NEEDS_AMOUNT: Add the amount first (Add obligation), then record the payment.')
       return
     }
     const defs = await buildDefs(req)

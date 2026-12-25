@@ -53,6 +53,7 @@ const kindLabel = (kind: bookcarsTypes.RecurringObligationKind): string => {
     case bookcarsTypes.RecurringObligationKind.Loan: return strings.KIND_LOAN
     case bookcarsTypes.RecurringObligationKind.Insurance: return strings.KIND_INSURANCE
     case bookcarsTypes.RecurringObligationKind.Vignette: return strings.KIND_VIGNETTE
+    case bookcarsTypes.RecurringObligationKind.Visite: return strings.KIND_VISITE
     case bookcarsTypes.RecurringObligationKind.Tax: return strings.KIND_TAX
     default: return strings.KIND_OTHER
   }
@@ -169,13 +170,17 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
     } catch (error) {
       const status = (error as { response?: { status?: number, data?: unknown } })?.response?.status
       const detail = (error as { response?: { data?: unknown } })?.response?.data
-      setPayTarget(null)
       if (status === 409 && typeof detail === 'string' && detail.includes('RECURRING_PERIOD_ALREADY_PAID')) {
+        // Already paid elsewhere: close and reload, nothing doubled.
+        setPayTarget(null)
         setNotice({ severity: 'warning', text: strings.DUPLICATE })
+        await load()
       } else {
+        // Keep the dialog open with the typed amount/date (fullproc
+        // C): e.g. cash with no open session - open the session or
+        // switch method and confirm again, do not re-type.
         setNotice({ severity: 'error', text: typeof detail === 'string' && detail ? detail : strings.SAVE_ERROR })
       }
-      await load()
     } finally {
       setSaving(false)
     }
@@ -227,7 +232,12 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
       await load()
     } catch (error) {
       const detail = (error as { response?: { data?: unknown } })?.response?.data
-      setNotice({ severity: 'error', text: typeof detail === 'string' && detail ? detail : strings.SAVE_ERROR })
+      setNotice({
+        severity: 'error',
+        text: typeof detail === 'string' && detail.includes('RECURRING_DUPLICATE_KIND')
+          ? strings.DUPLICATE_KIND
+          : typeof detail === 'string' && detail ? detail : strings.SAVE_ERROR,
+      })
     } finally {
       setSaving(false)
     }
@@ -237,8 +247,12 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
     if (!obligation._id || !window.confirm(strings.DEACTIVATE_CONFIRM)) {
       return
     }
-    await RecurringObligationService.deactivate(obligation._id)
-    await load()
+    try {
+      await RecurringObligationService.deactivate(obligation._id)
+      await load()
+    } catch {
+      setNotice({ severity: 'error', text: strings.SAVE_ERROR })
+    }
   }
 
   const cfRows: Array<[string, number]> = cashflow ? [
@@ -257,7 +271,7 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
       <div className="agency-maintenance__section-heading">
         <Typography component="h2">{strings.TITLE}</Typography>
       </div>
-      <p>{strings.SUBTITLE}</p>
+      {!compact && <p>{strings.SUBTITLE}</p>}
       {loadError && <Alert severity="error">{strings.LOAD_ERROR}</Alert>}
       {notice && <Alert severity={notice.severity} onClose={() => setNotice(null)}>{notice.text}</Alert>}
       {!compact && <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', margin: '12px 0' }}>
@@ -303,9 +317,9 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
               <Button
                 variant="outlined"
                 onClick={() => openNew({
-                  kind: bookcarsTypes.RecurringObligationKind.Insurance,
+                  kind: item.kind,
                   car: item.car?._id || '',
-                  title: `${strings.KIND_INSURANCE} ${item.title}`,
+                  title: `${kindLabel(item.kind)} ${item.title}`,
                   frequency: bookcarsTypes.RecurringFrequency.Annual,
                   firstDueDate: new Date(item.dueDate).toISOString().slice(0, 10),
                   vendor: item.vendor || '',
@@ -377,6 +391,10 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
       <Dialog open={!!payTarget} onClose={() => setPayTarget(null)} fullWidth maxWidth="sm">
         <DialogTitle>{payTarget ? strings.PAY_TITLE.replace('{title}', payTarget.title) : ''}</DialogTitle>
         <DialogContent style={{ display: 'grid', gap: 12, paddingTop: 12 }}>
+          {notice && notice.severity === 'error' && <Alert severity="error" onClose={() => setNotice(null)}>{notice.text}</Alert>}
+          {payTarget && payTarget.remainingAmount > 0 && (
+            <p style={{ margin: 0 }}>{strings.REMAINING.replace('{amount}', formatAmount(payTarget.remainingAmount))} · {kindLabel(payTarget.kind)}{payTarget.car?.licensePlate ? ` · ${payTarget.car.licensePlate}` : ''}</p>
+          )}
           <TextField label={strings.AMOUNT} type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} slotProps={{ htmlInput: { min: 0, step: '0.01' } }} />
           <TextField label={strings.DATE} type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
           <TextField select label={strings.METHOD} value={payMethod} onChange={(e) => setPayMethod(e.target.value as bookcarsTypes.RentalPaymentMethod)}>
@@ -389,20 +407,43 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setPayTarget(null)}>{strings.CANCEL}</Button>
-          <Button variant="contained" disabled={saving} onClick={() => void confirmPay()}>{strings.CONFIRM_PAY}</Button>
+          <Button variant="contained" disabled={saving || !(Number(payAmount) > 0)} onClick={() => void confirmPay()}>{strings.CONFIRM_PAY}</Button>
         </DialogActions>
       </Dialog>
 
       <Dialog open={formOpen} onClose={() => setFormOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>{form.id ? strings.FORM_TITLE_EDIT : strings.FORM_TITLE_NEW}</DialogTitle>
         <DialogContent style={{ display: 'grid', gap: 12, paddingTop: 12 }}>
+          {notice && notice.severity === 'error' && <Alert severity="error" onClose={() => setNotice(null)}>{notice.text}</Alert>}
           <TextField label={strings.FIELD_TITLE} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          <TextField select label={strings.FIELD_KIND} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as bookcarsTypes.RecurringObligationKind })}>
-            {Object.values(bookcarsTypes.RecurringObligationKind).map((kind) => (
-              <MenuItem key={kind} value={kind}>{kindLabel(kind)}</MenuItem>
-            ))}
+          <TextField select label={strings.FIELD_KIND} value={form.kind} onChange={(e) => {
+            const kind = e.target.value as bookcarsTypes.RecurringObligationKind
+            const car = cars.find((row) => row._id === form.car)
+            setForm({
+              ...form,
+              kind,
+              // Name follows kind + car until typed by hand.
+              title: form.title.trim() ? form.title : `${kindLabel(kind)}${car ? ` ${car.name}` : ''}`,
+            })
+          }}>
+            {Object.values(bookcarsTypes.RecurringObligationKind)
+              // The monthly car payment comes from car financing -
+              // offering Loan here too invited a second door. Existing
+              // manual loan obligations can still be edited.
+              .filter((kind) => form.id || kind !== bookcarsTypes.RecurringObligationKind.Loan)
+              .map((kind) => (
+                <MenuItem key={kind} value={kind}>{kindLabel(kind)}</MenuItem>
+              ))}
           </TextField>
-          <TextField select label={strings.FIELD_CAR} value={form.car} onChange={(e) => setForm({ ...form, car: e.target.value })}>
+          <TextField select label={strings.FIELD_CAR} value={form.car} onChange={(e) => {
+            const carId = e.target.value
+            const car = cars.find((row) => row._id === carId)
+            setForm({
+              ...form,
+              car: carId,
+              title: form.title.trim() ? form.title : `${kindLabel(form.kind)}${car ? ` ${car.name}` : ''}`,
+            })
+          }}>
             <MenuItem value="">{strings.NO_CAR}</MenuItem>
             {cars.map((car) => (
               <MenuItem key={car._id} value={car._id}>{car.name}{car.licensePlate ? ` (${car.licensePlate})` : ''}</MenuItem>
