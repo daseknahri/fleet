@@ -1434,6 +1434,9 @@ export interface AmendBookingPayload {
   overlapException?: { reason: string }
   /** Hardening 19 Dec 2026: Owner/Manager eligibility override when the amendment changes driver/car/dates into a warning. */
   eligibilityOverride?: { reason: string }
+  /** Opfix27 A - see CheckoutPayload.confirmMidnightTimes (amend:
+   * only a NEW midnight endpoint needs it). */
+  confirmMidnightTimes?: boolean
 
   /** F4 / W1 #6 — correction inputs (see bookingAmendmentController):
    * new pickup/drop-off locations, a replacement vehicle, add-on
@@ -1588,6 +1591,10 @@ export interface CheckoutPayload {
   currency?: string
   paymentGateway?: PaymentGateway
   paymentFlow?: 'embedded' | 'paymentSheet'
+  /** Opfix27 A - explicit confirmation that a 00:00 pickup/return is
+   * the real agreed time, not a date-only placeholder. Without it the
+   * server refuses midnight endpoints (BOOKING_TIME_UNCONFIRMED). */
+  confirmMidnightTimes?: boolean
   /** @deprecated Ignored by the server. Retained for older client source compatibility. */
   payLater?: boolean
   /** @deprecated Provider references are generated or verified by the server. */
@@ -1717,6 +1724,10 @@ export interface UpsertBookingPayload {
   // override (under minimum age / licence expiry) at staff create;
   // the backend records who/when and the warning reasons.
   eligibilityOverride?: { reason: string }
+  /** Opfix27 A - see CheckoutPayload.confirmMidnightTimes. On update,
+   * only a NEW midnight endpoint needs it; a stored midnight left
+   * unchanged never traps other-field edits. */
+  confirmMidnightTimes?: boolean
 }
 
 export interface LocationName {

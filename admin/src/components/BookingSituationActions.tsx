@@ -21,6 +21,7 @@ import CarSelectList from '@/components/CarSelectList'
 import CompactSection from '@/components/CompactSection'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 import { formatDateTime as formatAgencyDateTime } from '@/utils/format'
+import { isAgencyMidnight } from '@/utils/bookingTruth'
 
 interface Props {
   booking: bookcarsTypes.Booking
@@ -84,6 +85,7 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
   const [replacementFrom, setReplacementFrom] = useState('')
   const [replacementTo, setReplacementTo] = useState('')
   const [breakdownError, setBreakdownError] = useState('')
+  const [breakdownMidnightConfirmed, setBreakdownMidnightConfirmed] = useState(false)
 
   // Damage form state
   const [devisAmount, setDevisAmount] = useState('')
@@ -168,6 +170,7 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
     setReplacementCar(undefined)
     setReplacementFrom(toLocalInput(new Date()))
     setReplacementTo(toLocalInput(booking.to))
+    setBreakdownMidnightConfirmed(false)
     setBreakdownError('')
     setBreakdownOpen(true)
   }
@@ -181,11 +184,19 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
       setBreakdownError(strings.BREAKDOWN_REPLACEMENT_REQUIRED)
       return
     }
+    // Opfix27 A - replacement is a new booking; a midnight endpoint
+    // (often inherited from the broken contract) needs confirming.
+    if (replacementOn && !breakdownMidnightConfirmed
+      && (isAgencyMidnight(new Date(replacementFrom)) || isAgencyMidnight(new Date(replacementTo)))) {
+      setBreakdownError(strings.BREAKDOWN_MIDNIGHT_CONFIRM)
+      return
+    }
     setBreakdownError('')
     try {
       await run('breakdown', async () => {
         const result = await BookingService.breakdown(booking._id as string, {
           reason: breakdownReason.trim() || undefined,
+          confirmMidnightTimes: breakdownMidnightConfirmed || undefined,
           replacement: replacementOn ? {
             car: replacementCar?._id as string,
             from: new Date(replacementFrom),
@@ -801,6 +812,13 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
                 disabled={!!busy}
                 onChange={(e) => setReplacementTo(e.target.value)}
               />
+              {(isAgencyMidnight(new Date(replacementFrom)) || isAgencyMidnight(new Date(replacementTo))) && (
+                <FormControlLabel
+                  control={<Switch checked={breakdownMidnightConfirmed} onChange={(e) => setBreakdownMidnightConfirmed(e.target.checked)} />}
+                  label={strings.BREAKDOWN_MIDNIGHT_CONFIRM}
+                  sx={{ minHeight: 44 }}
+                />
+              )}
               <p style={reasonSx}>{strings.BREAKDOWN_REPLACEMENT_PRICED}</p>
             </>
           )}

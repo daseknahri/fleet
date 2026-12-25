@@ -22,6 +22,7 @@ import {
   AssignmentTurnedIn as ChecklistIcon,
 } from '@mui/icons-material'
 import { formatDateTimeCasablanca } from '@/utils/dateHelper'
+import { isCasablancaMidnight } from '@/utils/bookingTimes'
 import {
   EmbeddedCheckoutProvider,
   EmbeddedCheckout,
@@ -131,6 +132,8 @@ const Checkout = () => {
   const [payPalLoaded, setPayPalLoaded] = useState(false)
   const [payPalInit, setPayPalInit] = useState(false)
   const [payPalProcessing, setPayPalProcessing] = useState(false)
+  // Opfix27 A - explicit confirmation of a 00:00 pickup/return.
+  const [midnightConfirmed, setMidnightConfirmed] = useState(false)
 
   const birthDateRef = useRef<HTMLInputElement | null>(null)
   const additionalDriverBirthDateRef = useRef<HTMLInputElement | null>(null)
@@ -139,6 +142,7 @@ const Checkout = () => {
   const lastPayloadRef = useRef<bookcarsTypes.CheckoutPayload | null>(null)
 
   const bookingDetailHeight = env.SUPPLIER_IMAGE_HEIGHT + 10
+  const midnightUnconfirmed = isCasablancaMidnight(from) || isCasablancaMidnight(to)
   const days = bookcarsHelper.days(from, to)
   const daysLabel = from && to && `${helper.getDaysShort(days)} (${formatDateTimeCasablanca(from)} (${commonStrings.TIMEZONE_MOROCCO}) - ${formatDateTimeCasablanca(to)} (${commonStrings.TIMEZONE_MOROCCO}))`
 
@@ -344,6 +348,8 @@ const Checkout = () => {
           helper.error(err, strings.CHECKOUT_DEPOSIT_UNAVAILABLE)
         } else if (/greater[ _]than[ _]zero/i.test(message)) {
           helper.error(err, strings.CHECKOUT_AMOUNT_INVALID)
+        } else if (/booking[ _]time[ _]unconfirmed/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_MIDNIGHT_CONFIRM_REQUIRED)
         } else if (/invalid[ _]rental[ _]dates/i.test(message)) {
           helper.error(err, strings.CHECKOUT_INVALID_DATES)
         } else if (/pick[-_]up[ _]and[ _]drop[-_]off[ _]locations/i.test(message)) {
@@ -362,6 +368,14 @@ const Checkout = () => {
     try {
       if (!car || !pickupLocation || !dropOffLocation || !from || !to) {
         helper.error()
+        return
+      }
+
+      // Opfix27 A - a date-only link lands at 00:00; never contract
+      // that placeholder (server: BOOKING_TIME_UNCONFIRMED) without
+      // the customer's explicit confirm.
+      if (midnightUnconfirmed && !midnightConfirmed) {
+        helper.error(undefined, strings.CHECKOUT_MIDNIGHT_CONFIRM_REQUIRED)
         return
       }
 
@@ -437,6 +451,7 @@ const Checkout = () => {
         paymentMode,
         currency: PaymentService.getCurrency(),
         paymentGateway: env.PAYMENT_GATEWAY,
+        confirmMidnightTimes: midnightUnconfirmed && midnightConfirmed ? true : undefined,
       }
 
       lastPayloadRef.current = payload
@@ -476,6 +491,8 @@ const Checkout = () => {
           helper.error(err, strings.CHECKOUT_DEPOSIT_UNAVAILABLE)
         } else if (/greater[ _]than[ _]zero/i.test(message)) {
           helper.error(err, strings.CHECKOUT_AMOUNT_INVALID)
+        } else if (/booking[ _]time[ _]unconfirmed/i.test(message)) {
+          helper.error(err, strings.CHECKOUT_MIDNIGHT_CONFIRM_REQUIRED)
         } else if (/invalid[ _]rental[ _]dates/i.test(message)) {
           helper.error(err, strings.CHECKOUT_INVALID_DATES)
         } else if (/pick[-_]up[ _]and[ _]drop[-_]off[ _]locations/i.test(message)) {
@@ -1283,6 +1300,13 @@ const Checkout = () => {
                             />
                           </div>
                         ) : null
+                    )}
+                    {midnightUnconfirmed && (
+                      <FormControlLabel
+                        control={<Checkbox checked={midnightConfirmed} onChange={(e) => setMidnightConfirmed(e.target.checked)} />}
+                        label={strings.CHECKOUT_MIDNIGHT_CONFIRM_LABEL}
+                        sx={{ minHeight: 44 }}
+                      />
                     )}
                     <div className="checkout-buttons">
                       {(

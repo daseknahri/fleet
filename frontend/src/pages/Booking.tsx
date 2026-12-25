@@ -21,6 +21,7 @@ import { strings as headerStrings } from '@/lang/header'
 import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
 import { formatDateTimeCasablanca } from '@/utils/dateHelper'
+import { effectivePaymentDueBy } from '@/utils/bookingTimes'
 import Layout from '@/components/Layout'
 import * as UserService from '@/services/UserService'
 import * as BookingService from '@/services/BookingService'
@@ -550,7 +551,13 @@ const Booking = () => {
     && (!!guestSession || UserService.getCurrentUser()?._id === (booking.driver as bookcarsTypes.User)?._id)
 
   const bookingRec = (booking || {}) as unknown as Record<string, unknown>
-  const paymentDeadline = (bookingRec.paymentDueBy as string) || booking?.expireAt
+  // Opfix27 A - customer sees the effective due (old confirm-instant
+  // stamps derive to pickup), never a deadline before handover.
+  const paymentDeadline = effectivePaymentDueBy(
+    bookingRec.paymentDueBy as string,
+    booking?.from,
+    ((bookingRec.paymentDueOverride as { count?: number } | undefined)?.count || 0) > 0,
+  ) || booking?.expireAt
   const cancelEligible = !!booking && !booking.cancelRequest && booking.status !== bookcarsTypes.BookingStatus.Cancelled && booking.status !== bookcarsTypes.BookingStatus.Void && new Date(booking.from).getTime() > Date.now() && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Active && booking.lifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Completed
   const nextStep = !booking ? '' : booking.status === bookcarsTypes.BookingStatus.Pending ? bookingStrings.NEXT_STEP_PENDING : rentDue > 0 ? bookingStrings.NEXT_STEP_CONFIRMED : bookingStrings.NEXT_STEP_PAID
   const expParam = new URLSearchParams(window.location.search).get('exp')

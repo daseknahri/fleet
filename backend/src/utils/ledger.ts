@@ -1244,7 +1244,7 @@ export type BookingPaymentStatusRefresh = {
  * REVERSIBLE DEFAULT — change PAYMENT_DUE_DAYS_BEFORE_PICKUP below (and
  * the matching comment on the Booking model) to change the default.
  */
-export { PAYMENT_DUE_DAYS_BEFORE_PICKUP, defaultPaymentDueBy } from './paymentDue'
+export { PAYMENT_DUE_DAYS_BEFORE_PICKUP, defaultPaymentDueBy, effectivePaymentDueBy, isPaymentOverdue } from './paymentDue'
 /**
  * NEW-P2-03 — Rent-purpose debits posted on/after a date: the money
  * already sent back for an overpaid completion. The pending-refunds

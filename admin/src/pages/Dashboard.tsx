@@ -44,7 +44,7 @@ import * as UserService from '@/services/UserService'
 import env from '@/config/env.config'
 import * as helper from '@/utils/helper'
 import { formatAmount as formatSharedAmount, uiLocale, AGENCY_TIME_ZONE, agencyDayStartMs, agencyDayEndMs, agencyDateParts, agencyDateInputBoundsMs, isolateBidi } from '@/utils/format'
-import { isAgencyMidnight } from '@/utils/bookingTruth'
+import { effectivePaymentDueBy, isAgencyMidnight } from '@/utils/bookingTruth'
 import { strings } from '@/lang/dashboard'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as helpStrings } from '@/lang/help-texts'
@@ -848,14 +848,20 @@ const Dashboard = () => {
   // the money authority on Payments).
   const paymentDeadlines = useMemo(() => {
     const end = endOfDay(new Date()).getTime()
+    // Opfix27 A - queue reads the effective due, so an old
+    // confirm-instant stamp does not chase before pickup.
+    const dueOf = (b: Booking) => effectivePaymentDueBy(
+      b.paymentDueBy, b.from, (b.paymentDueOverride?.count || 0) > 0,
+    )
     return liveBookings
-      .filter((b) => !isCompleted(b) && b.paymentDueBy && new Date(b.paymentDueBy).getTime() <= end)
+      .filter((b) => !isCompleted(b) && dueOf(b) && (dueOf(b) as Date).getTime() <= end)
       .map((booking) => ({
         booking,
         remaining: bookingMoneyRemaining(booking).cashToCollect,
+        due: dueOf(booking) as Date,
       }))
       .filter((row) => row.remaining > 0.005)
-      .sort((a, b) => new Date(a.booking.paymentDueBy as Date).getTime() - new Date(b.booking.paymentDueBy as Date).getTime())
+      .sort((a, b) => a.due.getTime() - b.due.getTime())
   }, [liveBookings, bookingMoneyRemaining])
 
   const latestBookings = useMemo(() => {
@@ -1549,7 +1555,7 @@ const Dashboard = () => {
                 : (
                   <>
                     <div className="agency-dashboard__booking-list">
-                      {paymentDeadlines.slice(0, 10).map(({ booking, remaining }) => bookingRow(booking, 'from', strings.DEPARTURE, `${new Date(booking.paymentDueBy as Date).getTime() < Date.now() ? strings.PAYMENT_DEADLINE_PASSED : strings.DUE_BY.replace('{date}', formatDate(booking.paymentDueBy as Date))} · ${formatAmount(remaining)}`, new Date(booking.paymentDueBy as Date).getTime() < Date.now() ? 'danger' : 'warning'))}
+                      {paymentDeadlines.slice(0, 10).map(({ booking, remaining, due }) => bookingRow(booking, 'from', strings.DEPARTURE, `${due.getTime() < Date.now() ? strings.PAYMENT_DEADLINE_PASSED : strings.DUE_BY.replace('{date}', formatDate(due))} \u00b7 ${formatAmount(remaining)}`, due.getTime() < Date.now() ? 'danger' : 'warning'))}
                     </div>
                     {paymentDeadlines.length > 10 && <Button size="small" onClick={() => navigate('/payments')}>{strings.VIEW_ALL}</Button>}
                   </>

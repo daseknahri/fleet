@@ -75,7 +75,7 @@ import { Option } from '@/models/common'
 import { schema, FormFields } from '@/models/BookingForm'
 
 import { formatDateTime as formatAgencyDateTime, formatPlannedDateTime } from '@/utils/format'
-import { isAgencyMidnight, plannedTimesUnconfirmed } from '@/utils/bookingTruth'
+import { effectivePaymentDueBy, isAgencyMidnight, isPaymentOverdue, plannedTimesUnconfirmed } from '@/utils/bookingTruth'
 
 import '@/assets/css/booking.css'
 
@@ -251,6 +251,10 @@ const UpdateBooking = () => {
   const [openAmendDialog, setOpenAmendDialog] = useState(false)
   const [amendFrom, setAmendFrom] = useState('')
   const [amendTo, setAmendTo] = useState('')
+  // Opfix27 A - explicit 00:00 confirmations (new midnight endpoint
+  // only; a stored midnight left unchanged needs none).
+  const [midnightConfirmed, setMidnightConfirmed] = useState(false)
+  const [amendMidnightConfirmed, setAmendMidnightConfirmed] = useState(false)
   const [amendReason, setAmendReason] = useState('')
   const [amendExceptionReason, setAmendExceptionReason] = useState('')
   const [amendBusy, setAmendBusy] = useState(false)
@@ -394,6 +398,7 @@ const UpdateBooking = () => {
     setAmendTo(toLocalInput(booking.to))
     setAmendReason('')
     setAmendExceptionReason('')
+    setAmendMidnightConfirmed(false)
     setAmendConflict('')
     setAmendNext(null)
     setOpenAmendDialog(true)
@@ -435,6 +440,9 @@ const UpdateBooking = () => {
       // refuses everyone else and stamps only a real bypass).
       if (canOverlapException && amendExceptionReason.trim()) {
         payload.overlapException = { reason: amendExceptionReason.trim() }
+      }
+      if (amendMidnightConfirmed) {
+        payload.confirmMidnightTimes = true
       }
       const amended = await BookingService.amend(booking._id, payload)
       setBooking(amended)
@@ -731,6 +739,9 @@ const UpdateBooking = () => {
         payload = { booking: _booking }
       }
 
+      if (midnightConfirmed) {
+        payload.confirmMidnightTimes = true
+      }
       const _status = await BookingService.update(payload)
 
       if (_status === 200) {
@@ -1021,11 +1032,11 @@ const UpdateBooking = () => {
               by default, immediate if pickup is within 7 days): shown
               on the booking detail so staff see the staff-queue
               deadline at a glance. */}
-          {booking.paymentDueBy && (
-            <p style={{ fontSize: 14, margin: '4px 0 0', fontWeight: new Date(booking.paymentDueBy).getTime() < Date.now() && (moneyRow?.outstanding ?? 0) > 0 ? 700 : 400 }}>
-              {`${strings.PAYMENT_DUE_BY} : ${formatAgencyDateTime(booking.paymentDueBy)}`}
+          {effectivePaymentDueBy(booking.paymentDueBy, booking.from, (booking.paymentDueOverride?.count || 0) > 0) && (
+            <p style={{ fontSize: 14, margin: '4px 0 0', fontWeight: isPaymentOverdue(booking.paymentDueBy, booking.from, new Date(), (booking.paymentDueOverride?.count || 0) > 0) && (moneyRow?.outstanding ?? 0) > 0 ? 700 : 400 }}>
+              {`${strings.PAYMENT_DUE_BY} : ${formatAgencyDateTime(effectivePaymentDueBy(booking.paymentDueBy, booking.from, (booking.paymentDueOverride?.count || 0) > 0) as Date)}`}
               {moneyRow && moneyRow.outstanding > 0 ? ` — ${strings.MONEY_REMAINING.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language))}` : ''}
-              {new Date(booking.paymentDueBy).getTime() < Date.now() && (moneyRow?.outstanding ?? 0) > 0 ? ` (${strings.PAYMENT_OVERDUE_WORD})` : ''}
+              {isPaymentOverdue(booking.paymentDueBy, booking.from, new Date(), (booking.paymentDueOverride?.count || 0) > 0) && (moneyRow?.outstanding ?? 0) > 0 ? ` (${strings.PAYMENT_OVERDUE_WORD})` : ''}
               <HelpIcon text={helpStrings.BK_H18} />
             </p>
           )}
@@ -1404,6 +1415,14 @@ const UpdateBooking = () => {
               </FormControl>
 
               </div>
+              {booking && ((isAgencyMidnight(from) && from?.getTime() !== new Date(booking.from).getTime())
+                || (isAgencyMidnight(to) && to?.getTime() !== new Date(booking.to).getTime())) && (
+                <FormControlLabel
+                  control={<Switch checked={midnightConfirmed} onChange={(e) => setMidnightConfirmed(e.target.checked)} />}
+                  label={blStrings.MIDNIGHT_CONFIRM}
+                  sx={{ minHeight: 44 }}
+                />
+              )}
               {/* R9-21 — the form prevents *creating* an inversion (the
                   From onChange clears To), but a stored inverted shape
                   (amend/return history) must still warn, not render
@@ -1971,6 +1990,14 @@ const UpdateBooking = () => {
                         with the reason, instead of a silent 409 on submit. */}
                     <TextField label={strings.AMEND_NEW_FROM} type="datetime-local" fullWidth margin="dense" InputLabelProps={{ shrink: true }} value={amendFrom} disabled={booking.lifecycle === bookcarsTypes.ContractLifecycle.Active || booking.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview} helperText={(booking.lifecycle === bookcarsTypes.ContractLifecycle.Active || booking.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview) ? strings.AMEND_ERR_FROM_AFTER_HANDOVER : ''} onChange={(e) => { setAmendFrom(e.target.value); setAmendConflict('') }} />
                     <TextField label={strings.AMEND_NEW_TO} type="datetime-local" fullWidth margin="dense" InputLabelProps={{ shrink: true }} value={amendTo} inputProps={booking.lifecycle === bookcarsTypes.ContractLifecycle.Active ? { min: toLocalInput(booking.to) } : undefined} helperText={booking.lifecycle === bookcarsTypes.ContractLifecycle.Active ? strings.AMEND_ERR_SHORTEN_ACTIVE : ''} onChange={(e) => { setAmendTo(e.target.value); setAmendConflict('') }} />
+                    {((amendFrom && isAgencyMidnight(new Date(amendFrom)) && new Date(amendFrom).getTime() !== new Date(booking.from).getTime())
+                      || (amendTo && isAgencyMidnight(new Date(amendTo)) && new Date(amendTo).getTime() !== new Date(booking.to).getTime())) && (
+                      <FormControlLabel
+                        control={<Switch checked={amendMidnightConfirmed} onChange={(e) => setAmendMidnightConfirmed(e.target.checked)} />}
+                        label={blStrings.MIDNIGHT_CONFIRM}
+                        sx={{ minHeight: 44 }}
+                      />
+                    )}
                     <TextField label={strings.AMEND_REASON} multiline minRows={2} fullWidth margin="dense" required inputProps={{ maxLength: 1000 }} value={amendReason} onChange={(e) => setAmendReason(e.target.value)} />
                     {amendConflict && <Alert severity="error" sx={{ mt: 1 }}>{amendConflict}</Alert>}
                     <div style={{ marginTop: 8 }}>

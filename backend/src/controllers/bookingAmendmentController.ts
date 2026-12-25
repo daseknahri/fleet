@@ -13,7 +13,7 @@ import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { BookingConflictError, saveBookingWithAvailability } from '../utils/bookingReservationHelper'
-import { casablancaTodayStart } from '../utils/casablancaDate'
+import { casablancaTodayStart, unconfirmedMidnightError } from '../utils/casablancaDate'
 import { defaultPaymentDueBy, refreshBookingPaymentStatus } from '../utils/ledger'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import { clampDeposit } from '../utils/depositDefaults'
@@ -232,6 +232,18 @@ export const amend = async (req: Request, res: Response) => {
     const newTo = body.to ? snapToStoredMinute(new Date(body.to), new Date(booking.to)) : new Date(booking.to)
     if (Number.isNaN(newFrom.getTime()) || Number.isNaN(newTo.getTime()) || newFrom >= newTo) {
       res.status(400).send('Invalid rental dates')
+      return
+    }
+    // Opfix27 A - amending an endpoint onto a NEW midnight
+    // placeholder needs confirmMidnightTimes; leaving a stored
+    // midnight untouched (pure extension) is never trapped.
+    const amendMidnightError = unconfirmedMidnightError({
+      from: newFrom, to: newTo,
+      previousFrom: booking.from, previousTo: booking.to,
+      confirmed: body.confirmMidnightTimes === true,
+    })
+    if (amendMidnightError) {
+      res.status(400).send(amendMidnightError)
       return
     }
     const datesChanged = newFrom.getTime() !== new Date(booking.from).getTime() || newTo.getTime() !== new Date(booking.to).getTime()

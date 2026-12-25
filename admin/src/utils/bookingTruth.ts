@@ -88,3 +88,38 @@ export const proofUiVisibility = (mode: string, explicit: boolean): ProofUiVisib
   // Explicit video-only, and the non-explicit video default.
   return { guidedPhotos: false, qr: true, qrKind: 'video', photoUpload: false, videoUpload: true }
 }
+
+/**
+ * Opfix27 A - mirror of backend paymentDue.effectivePaymentDueBy
+ * (keep the two in sync): a stored due strictly between pickup-7d
+ * and pickup with no audited explicit override is an old
+ * confirm-instant stamp and reads as due at pickup, never overdue
+ * before handover. The deliberate pickup-7d advance deadline, dues
+ * at/after pickup, and explicit overrides read exactly as stored.
+ * The stored row is never rewritten.
+ */
+export const effectivePaymentDueBy = (
+  stored: Date | string | undefined | null,
+  from: Date | string | undefined | null,
+  explicitOverride = false,
+): Date | undefined => {
+  if (!stored) return undefined
+  const dueAt = new Date(stored).getTime()
+  if (Number.isNaN(dueAt)) return undefined
+  if (explicitOverride || !from) return new Date(dueAt)
+  const pickupAt = new Date(from).getTime()
+  if (Number.isNaN(pickupAt)) return new Date(dueAt)
+  const advanceDeadline = pickupAt - 7 * 24 * 60 * 60 * 1000
+  if (dueAt > advanceDeadline && dueAt < pickupAt) return new Date(pickupAt)
+  return new Date(dueAt)
+}
+
+export const isPaymentOverdue = (
+  stored: Date | string | undefined | null,
+  from: Date | string | undefined | null,
+  now = new Date(),
+  explicitOverride = false,
+): boolean => {
+  const effective = effectivePaymentDueBy(stored, from, explicitOverride)
+  return !!effective && effective.getTime() < now.getTime()
+}

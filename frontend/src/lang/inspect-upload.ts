@@ -26,6 +26,8 @@ const strings = new LocalizedStrings({
     PROOF_NONE_TITLE: 'Aucune preuve demandée',
     PROOF_NONE_TEXT: 'L’agence ne demande ni photo ni vidéo pour ce contrat. Vous pouvez fermer cette page.',
     RETRY: 'Réessayer l’envoi', OFFLINE_TITLE: 'Pas de connexion', OFFLINE_TEXT: 'Votre lien est peut-être encore valable, mais le téléphone n\u2019a pas de réseau. Retrouvez du signal puis réessayez - ne demandez pas encore un nouveau QR.', OFFLINE_RETRY: 'Réessayer', UPLOAD_OFFLINE: 'Pas de connexion. La photo/vidéo est gardée sur cette page : retrouvez du signal puis réessayez l\u2019envoi.', INVALID_PHOTO: 'Cette photo n\u2019a pas été acceptée (format non reconnu). Refaite-la avec l\u2019appareil photo.', INVALID_VIDEO: 'Cette vidéo n\u2019a pas été acceptée (format non reconnu). Filmez avec l\u2019appareil photo, 30 à 60 secondes.', UPLOAD_LIMIT: 'Limite d\u2019envois atteinte pour ce lien. L\u2019agence a déjà reçu vos fichiers - fermez cette page ou demandez-lui un nouveau QR.', PROOF_NOT_REQUIRED: 'L\u2019agence ne demande plus de photo ni de vidéo pour ce contrat. Vous pouvez fermer cette page.', LINK_EXPIRED: 'Ce lien a expiré ou a été remplacé. Demandez un nouveau QR code à l\u2019agence - vos envois déjà reçus restent sur le contrat.', EXPIRES_AT: 'Lien valable jusqu’à', RECEIVED: 'Reçu par l’agence',
+    TITLE_HANDOVER_VIDEO: 'Vidéo de sortie du véhicule', TITLE_RETURN_VIDEO: 'Vidéo de retour du véhicule', TITLE_HANDOVER_PROOF: 'Preuve de sortie du véhicule', TITLE_RETURN_PROOF: 'Preuve de retour du véhicule',
+    PHOTOS_KEPT_NOTE: 'Photos déjà reçues : elles restent sur le contrat, aucune autre photo n’est demandée.', VIDEO_KEPT_NOTE: 'Vidéo déjà reçue : elle reste sur le contrat, aucune autre vidéo n’est demandée.',
   },
   ar: {
     TITLE_HANDOVER: 'صور خروج السيارة',
@@ -51,6 +53,8 @@ const strings = new LocalizedStrings({
     PROOF_NONE_TITLE: 'لا دليل مطلوب',
     PROOF_NONE_TEXT: 'الوكالة لا تطلب صورة ولا فيديو لهذا العقد. يمكنك إغلاق هذه الصفحة.',
     RETRY: 'إعادة الإرسال', OFFLINE_TITLE: 'لا اتصال', OFFLINE_TEXT: 'قد يكون رابطك ما زال صالحاً، لكن الهاتف بلا شبكة. عد إلى منطقة فيها إشارة ثم حاول مجدداً - لا تطلب QR جديداً بعد.', OFFLINE_RETRY: 'حاول مجدداً', UPLOAD_OFFLINE: 'لا اتصال. الصورة/الفيديو محفوظة في هذه الصفحة: عد إلى الإشارة ثم أعد الإرسال.', INVALID_PHOTO: 'لم تُقبل هذه الصورة (صيغة غير معروفة). أعد التقاطها بالكاميرا.', INVALID_VIDEO: 'لم يُقبل هذا الفيديو (صيغة غير معروفة). صوّر بالكاميرا، 30 إلى 60 ثانية.', UPLOAD_LIMIT: 'بلغت حد الإرسال لهذا الرابط. الوكالة استلمت ملفاتك بالفعل - أغلق هذه الصفحة أو اطلب منها QR جديداً.', PROOF_NOT_REQUIRED: 'الوكالة لم تعد تطلب صورة ولا فيديو لهذا العقد. يمكنك إغلاق هذه الصفحة.', LINK_EXPIRED: 'انتهى هذا الرابط أو استُبدل. اطلب رمز QR جديداً من الوكالة - إرسالاتك المستلمة تبقى على العقد.', EXPIRES_AT: 'الرابط صالح حتى', RECEIVED: 'استلمته الوكالة',
+    TITLE_HANDOVER_VIDEO: 'فيديو تسليم السيارة', TITLE_RETURN_VIDEO: 'فيديو إرجاع السيارة', TITLE_HANDOVER_PROOF: 'إثبات تسليم السيارة', TITLE_RETURN_PROOF: 'إثبات إرجاع السيارة',
+    PHOTOS_KEPT_NOTE: 'الصور المستلمة من قبل: تبقى في العقد، ولا تُطلب صور أخرى.', VIDEO_KEPT_NOTE: 'الفيديو المستلم من قبل: يبقى في العقد، ولا يُطلب فيديو آخر.',
   },
   en: {
     TITLE_HANDOVER: 'Vehicle handover photos',
@@ -76,6 +80,8 @@ const strings = new LocalizedStrings({
     PROOF_NONE_TITLE: 'No proof needed',
     PROOF_NONE_TEXT: 'The agency asks for no photo or video on this contract. You can close this page.',
     RETRY: 'Retry upload', OFFLINE_TITLE: 'No connection', OFFLINE_TEXT: 'Your link may still be valid, but the phone has no network. Get signal back, then retry - do not ask for a new QR yet.', OFFLINE_RETRY: 'Retry', UPLOAD_OFFLINE: 'No connection. Your photo/video is kept on this page: get signal back, then retry the upload.', INVALID_PHOTO: 'This photo was not accepted (unrecognised format). Retake it with the camera.', INVALID_VIDEO: 'This video was not accepted (unrecognised format). Film with the camera, 30 to 60 seconds.', UPLOAD_LIMIT: 'Upload limit reached for this link. The agency already has your files - close this page or ask them for a new QR.', PROOF_NOT_REQUIRED: 'The agency no longer asks for a photo or video on this contract. You can close this page.', LINK_EXPIRED: 'This link has expired or was replaced. Ask the agency for a new QR code - uploads already received stay on the contract.', EXPIRES_AT: 'Link valid until', RECEIVED: 'Received by agency',
+    TITLE_HANDOVER_VIDEO: 'Vehicle handover video', TITLE_RETURN_VIDEO: 'Vehicle return video', TITLE_HANDOVER_PROOF: 'Vehicle handover proof', TITLE_RETURN_PROOF: 'Vehicle return proof',
+    PHOTOS_KEPT_NOTE: 'Photos already received stay on the contract; no more photos are needed.', VIDEO_KEPT_NOTE: 'Video already received stays on the contract; no more video is needed.',
   },
   es: {
     TITLE_HANDOVER: 'Fotos de entrega del vehículo',
@@ -101,6 +107,8 @@ const strings = new LocalizedStrings({
     PROOF_NONE_TITLE: 'Sin prueba necesaria',
     PROOF_NONE_TEXT: 'La agencia no pide foto ni vídeo en este contrato. Puede cerrar esta página.',
     RETRY: 'Reintentar envío', OFFLINE_TITLE: 'Sin conexión', OFFLINE_TEXT: 'Su enlace puede seguir válido, pero el teléfono no tiene red. Recupere señal y reintente: no pida aún un QR nuevo.', OFFLINE_RETRY: 'Reintentar', UPLOAD_OFFLINE: 'Sin conexión. Su foto/vídeo queda en esta página: recupere señal y reintente el envío.', INVALID_PHOTO: 'Esta foto no fue aceptada (formato no reconocido). Repítala con la cámara.', INVALID_VIDEO: 'Este vídeo no fue aceptado (formato no reconocido). Filme con la cámara, 30 a 60 segundos.', UPLOAD_LIMIT: 'Límite de envíos alcanzado para este enlace. La agencia ya tiene sus archivos: cierre esta página o pida un QR nuevo.', PROOF_NOT_REQUIRED: 'La agencia ya no pide foto ni vídeo en este contrato. Puede cerrar esta página.', LINK_EXPIRED: 'Este enlace caducó o fue reemplazado. Pida un nuevo código QR a la agencia: los envíos ya recibidos quedan en el contrato.', EXPIRES_AT: 'Enlace válido hasta', RECEIVED: 'Recibido por la agencia',
+    TITLE_HANDOVER_VIDEO: 'Vídeo de entrega del vehículo', TITLE_RETURN_VIDEO: 'Vídeo de devolución del vehículo', TITLE_HANDOVER_PROOF: 'Prueba de entrega del vehículo', TITLE_RETURN_PROOF: 'Prueba de devolución del vehículo',
+    PHOTOS_KEPT_NOTE: 'Las fotos ya recibidas quedan en el contrato; no se piden más fotos.', VIDEO_KEPT_NOTE: 'El vídeo ya recibido queda en el contrato; no se pide más vídeo.',
   },
 })
 
