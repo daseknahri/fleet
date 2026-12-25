@@ -1,0 +1,205 @@
+import * as bookcarsTypes from ':bookcars-types'
+
+/**
+ * 25 Dec 2026 (Track B) — pure recurring-obligation arithmetic:
+ * monthly car payment, assurance, vignette/tax and other fixed
+ * costs. No DB here; the controller feeds it stored obligations,
+ * car financing blocks and period expenses. Dates are local
+ * calendar dates (agency timezone handling matches financingSchedule:
+ * day-start local dates, month-end anchors clamp without drifting —
+ * 31 Jan -> 28 Feb -> 31 Mar, each date derived from the anchor).
+ */
+
+export const FREQUENCY_MONTHS: Record<bookcarsTypes.RecurringFrequency, number> = {
+  [bookcarsTypes.RecurringFrequency.Monthly]: 1,
+  [bookcarsTypes.RecurringFrequency.Quarterly]: 3,
+  [bookcarsTypes.RecurringFrequency.Semiannual]: 6,
+  [bookcarsTypes.RecurringFrequency.Annual]: 12,
+}
+
+export const round2 = (n: number): number => Math.round(n * 100) / 100
+
+export const dayStart = (d: Date): Date => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+
+export const addMonthsClamped = (anchor: Date, months: number): Date => {
+  const d = new Date(anchor.getFullYear(), anchor.getMonth(), 1)
+  d.setMonth(d.getMonth() + months)
+  const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
+  d.setDate(Math.min(anchor.getDate(), lastDay))
+  return d
+}
+
+/**
+ * The period a due date pays. Monthly '2026-12', quarterly '2026-Q4',
+ * semiannual '2026-H2', annual '2026'. One expense per key+period is
+ * the duplicate guard, so the period must be stable for a given
+ * occurrence and distinct between occurrences.
+ */
+export const periodKeyFor = (dueDate: Date, frequency: bookcarsTypes.RecurringFrequency): string => {
+  const y = dueDate.getFullYear()
+  const m = dueDate.getMonth() + 1
+  switch (frequency) {
+    case bookcarsTypes.RecurringFrequency.Quarterly:
+      return `${y}-Q${Math.floor((m - 1) / 3) + 1}`
+    case bookcarsTypes.RecurringFrequency.Semiannual:
+      return `${y}-H${m <= 6 ? 1 : 2}`
+    case bookcarsTypes.RecurringFrequency.Annual:
+      return `${y}`
+    default:
+      return `${y}-${String(m).padStart(2, '0')}`
+  }
+}
+
+export interface Occurrence {
+  index: number
+  dueDate: Date
+  period: string
+}
+
+/**
+ * Occurrences of an anchored schedule inside [from, to] (inclusive,
+ * day granularity), optionally capped by a total count (loan
+ * duration) and an end date. The anchor is occurrence 0.
+ */
+export const occurrencesBetween = (
+  anchor: Date,
+  frequency: bookcarsTypes.RecurringFrequency,
+  from: Date,
+  to: Date,
+  options?: { maxCount?: number, endDate?: Date | null },
+): Occurrence[] => {
+  const step = FREQUENCY_MONTHS[frequency]
+  const start = dayStart(anchor)
+  const lo = dayStart(from)
+  const hi = dayStart(to)
+  const end = options?.endDate ? dayStart(new Date(options.endDate)) : null
+  const out: Occurrence[] = []
+  // Start near the window instead of walking from a years-old anchor.
+  const monthsDiff = (lo.getFullYear() - start.getFullYear()) * 12 + (lo.getMonth() - start.getMonth())
+  let index = Math.max(0, Math.floor(monthsDiff / step) - 1)
+  for (; ; index += 1) {
+    if (options?.maxCount !== undefined && index >= options.maxCount) {
+      break
+    }
+    const dueDate = addMonthsClamped(start, index * step)
+    if (dueDate > hi || (end && dueDate > end)) {
+      break
+    }
+    if (dueDate >= lo) {
+      out.push({ index, dueDate, period: periodKeyFor(dueDate, frequency) })
+    }
+    if (index > 1200) {
+      break
+    }
+  }
+  return out
+}
+
+/** Is `dueDate` a real occurrence of this schedule (period matches)? */
+export const isOccurrence = (
+  anchor: Date,
+  frequency: bookcarsTypes.RecurringFrequency,
+  dueDate: Date,
+  period: string,
+  options?: { maxCount?: number, endDate?: Date | null },
+): boolean => {
+  const day = dayStart(dueDate)
+  const found = occurrencesBetween(anchor, frequency, day, day, options)
+  return found.length === 1 && found[0].period === period
+}
+
+/** Which expense type a paid obligation lands as. */
+export const expenseTypeForKind = (kind: bookcarsTypes.RecurringObligationKind): bookcarsTypes.MaintenanceExpenseType => {
+  switch (kind) {
+    case bookcarsTypes.RecurringObligationKind.Loan:
+      return bookcarsTypes.MaintenanceExpenseType.LoanPayment
+    case bookcarsTypes.RecurringObligationKind.Insurance:
+      return bookcarsTypes.MaintenanceExpenseType.Insurance
+    case bookcarsTypes.RecurringObligationKind.Vignette:
+      return bookcarsTypes.MaintenanceExpenseType.Vignette
+    default:
+      return bookcarsTypes.MaintenanceExpenseType.Other
+  }
+}
+
+export type CashFlowGroup = 'loan' | 'insurance' | 'maintenance' | 'other'
+
+const MAINTENANCE_TYPES = new Set<string>([
+  bookcarsTypes.MaintenanceExpenseType.Maintenance,
+  bookcarsTypes.MaintenanceExpenseType.Repair,
+  bookcarsTypes.MaintenanceExpenseType.Cleaning,
+  bookcarsTypes.MaintenanceExpenseType.Oil,
+  bookcarsTypes.MaintenanceExpenseType.Tyres,
+  bookcarsTypes.MaintenanceExpenseType.Battery,
+  bookcarsTypes.MaintenanceExpenseType.VisiteTechnique,
+  bookcarsTypes.MaintenanceExpenseType.AdBlue,
+  bookcarsTypes.MaintenanceExpenseType.Bodywork,
+  bookcarsTypes.MaintenanceExpenseType.Glass,
+  bookcarsTypes.MaintenanceExpenseType.Electrical,
+  bookcarsTypes.MaintenanceExpenseType.AirConditioning,
+  bookcarsTypes.MaintenanceExpenseType.Exhaust,
+])
+
+/** Cash-flow grouping of an expense type: loan / insurance /
+ * maintenance (workshop & running repairs) / other (vignette, tax,
+ * rent, salaries, fuel, fines, …). */
+export const cashFlowGroupForExpenseType = (type: string): CashFlowGroup => {
+  if (type === bookcarsTypes.MaintenanceExpenseType.LoanPayment) {
+    return 'loan'
+  }
+  if (type === bookcarsTypes.MaintenanceExpenseType.Insurance) {
+    return 'insurance'
+  }
+  return MAINTENANCE_TYPES.has(type) ? 'maintenance' : 'other'
+}
+
+export const emptyOuts = (): Record<CashFlowGroup, number> => ({
+  loan: 0, insurance: 0, maintenance: 0, other: 0,
+})
+
+/**
+ * Loan allocation: recorded Loan-payment money covers instalments
+ * oldest-first (the same reading as financingSchedule's
+ * paymentsMade). Returns how much of occurrence `index` is already
+ * covered, so a legacy manually-recorded instalment never shows as
+ * still due — and is never recorded a second time.
+ */
+export const loanCoveredForOccurrence = (index: number, instalment: number, recordedPaidTotal: number): number => {
+  if (!(instalment > 0) || !(recordedPaidTotal > 0)) {
+    return 0
+  }
+  return round2(Math.max(0, Math.min(instalment, recordedPaidTotal - index * instalment)))
+}
+
+export type DueStatus = bookcarsTypes.RecurringDueItem['status']
+
+export const dueStatusFor = (dueDate: Date, remainingAmount: number, paidAmount: number, now: Date): DueStatus => {
+  if (remainingAmount <= 0.005) {
+    return 'paid'
+  }
+  if (paidAmount > 0.005) {
+    return 'partial'
+  }
+  const today = dayStart(now)
+  const due = dayStart(dueDate)
+  if (due < today) {
+    return 'overdue'
+  }
+  return due.getTime() === today.getTime() ? 'due' : 'upcoming'
+}
+
+/** Parse a 'YYYY-MM' month param into [start, endExclusive). */
+export const monthRange = (month: string): { start: Date, end: Date } | null => {
+  const match = /^(\d{4})-(\d{2})$/.exec(month || '')
+  if (!match) {
+    return null
+  }
+  const year = Number(match[1])
+  const mon = Number(match[2])
+  if (mon < 1 || mon > 12) {
+    return null
+  }
+  return { start: new Date(year, mon - 1, 1), end: new Date(year, mon, 1) }
+}
+
+export const currentMonthKey = (now: Date = new Date()): string => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`

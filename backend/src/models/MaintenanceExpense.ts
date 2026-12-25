@@ -58,6 +58,13 @@ const maintenanceExpenseSchema = new Schema<env.MaintenanceExpense>(
     workOrder: { type: Schema.Types.ObjectId, ref: 'MaintenanceWorkOrder', index: true },
     // Next pass - the agency-created category, if any.
     category: { type: Schema.Types.ObjectId, ref: 'MaintenanceCategory', index: true },
+    // 25 Dec 2026 (Track B) — recurring obligation period marker.
+    // Set only by recurringObligationController.recordPayment; the
+    // unique partial index below makes a second expense for the same
+    // obligation+period impossible (double-tap / re-record safety).
+    recurringKey: { type: String, trim: true, maxlength: 80 },
+    recurringPeriod: { type: String, trim: true, maxlength: 20 },
+    recurringObligation: { type: Schema.Types.ObjectId, ref: 'RecurringObligation', index: true },
   },
   {
     timestamps: true,
@@ -69,6 +76,14 @@ const maintenanceExpenseSchema = new Schema<env.MaintenanceExpense>(
 maintenanceExpenseSchema.index({ supplier: 1, date: -1 })
 maintenanceExpenseSchema.index({ car: 1, date: -1 })
 maintenanceExpenseSchema.index({ workOrder: 1, date: -1 })
+maintenanceExpenseSchema.index(
+  { supplier: 1, recurringKey: 1, recurringPeriod: 1 },
+  {
+    unique: true,
+    name: 'recurring_period_unique',
+    partialFilterExpression: { recurringKey: { $type: 'string' }, recurringPeriod: { $type: 'string' } },
+  },
+)
 
 const MaintenanceExpense = model<env.MaintenanceExpense>('MaintenanceExpense', maintenanceExpenseSchema)
 

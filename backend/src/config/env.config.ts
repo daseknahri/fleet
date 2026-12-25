@@ -2044,6 +2044,28 @@ export interface MaintenanceExpense extends Document {
   vendor?: string
   note?: string
   receipt?: string
+  // 25 Dec 2026 (Track B) — recurring obligation period marker (see
+  // bookcars-types MaintenanceExpense). Unique per supplier+key+period.
+  recurringKey?: string
+  recurringPeriod?: string
+  recurringObligation?: Types.ObjectId | null
+}
+
+/** 25 Dec 2026 (Track B) — a stored recurring obligation (insurance
+ * premium, vignette, tax, rent, other). Loan instalments are NOT
+ * stored here: they derive from Car.financing. */
+export interface RecurringObligation extends Document {
+  supplier: Types.ObjectId
+  car?: Types.ObjectId | null
+  kind: bookcarsTypes.RecurringObligationKind
+  title: string
+  amount: number
+  frequency: bookcarsTypes.RecurringFrequency
+  firstDueDate: Date
+  endDate?: Date | null
+  vendor?: string
+  note?: string
+  active: boolean
 }
 
 /** F7 / W3 M-2 — one append-only payment record against an expense. */

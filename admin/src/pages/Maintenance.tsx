@@ -84,6 +84,7 @@ import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 
 import { strings } from '@/lang/maintenance'
+import RecurringObligations from '@/components/RecurringObligations'
 import { completionFeedbackForService, completionFeedbackForWorkOrder, CompletionFeedback } from '@/utils/maintenanceCompletion'
 
 
@@ -2035,7 +2036,7 @@ return
         <MaintenanceGuide />
 
 
-        <MaintenanceGuide />
+        {canReadExpenses && <RecurringObligations cars={cars} canManage={canManageExpenses} />}
 
 
         {canReadExpenses && (<>

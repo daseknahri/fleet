@@ -1,0 +1,641 @@
+import { Request, Response } from 'express'
+import mongoose from 'mongoose'
+import * as bookcarsTypes from ':bookcars-types'
+import * as env from '../config/env.config'
+import Car from '../models/Car'
+import MaintenanceExpense from '../models/MaintenanceExpense'
+import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
+import CashSession from '../models/CashSession'
+import RentalPayment from '../models/RentalPayment'
+import RecurringObligation from '../models/RecurringObligation'
+import { linkExpensePaymentToBank, linkExpensePaymentToCash, recomputeExpensePaid } from '../utils/expensePayment'
+import { isBankLikeExpenseMethod } from '../utils/expensePaymentCap'
+import { getFinancingPaidByCar } from '../utils/financingPaid'
+import {
+  cashFlowGroupForExpenseType,
+  currentMonthKey,
+  dayStart,
+  dueStatusFor,
+  emptyOuts,
+  expenseTypeForKind,
+  isOccurrence,
+  loanCoveredForOccurrence,
+  monthRange,
+  occurrencesBetween,
+  periodKeyFor,
+  round2,
+} from '../utils/recurringObligations'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
+import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
+import * as logger from '../utils/logger'
+import i18n from '../lang/i18n'
+
+/**
+ * 25 Dec 2026 (Track B) — monthly car payment + assurance + other
+ * recurring costs in cash flow.
+ *
+ * One loop, no parallel money system:
+ * - The monthly car payment derives from Car.financing (instalment,
+ *   first due date, duration, lender) — never duplicated into a
+ *   second record. A stored loan obligation for the same car
+ *   suppresses the derived one (operator chose manual tracking).
+ * - Assurance / vignette / tax / rent / other are stored
+ *   RecurringObligation rows (per car or agency-level). A car whose
+ *   insurance expiry is known but which has no premium obligation
+ *   yet surfaces as a "needs amount" hint — the app never invents a
+ *   premium.
+ * - Recording a payment creates ONE MaintenanceExpense for the
+ *   period (unique supplier+recurringKey+recurringPeriod) plus a
+ *   MaintenanceExpensePayment through the existing expense-payment
+ *   flow (cash -> Cash Journal Out, wire/card/other -> bank journal
+ *   Out, reversal and reports unchanged). A second tap / re-record
+ *   of a paid period is refused 409, never double-posted.
+ * - Nothing auto-pays: every payment is a manual confirm.
+ */
+
+interface ObligationDef {
+  key: string
+  kind: bookcarsTypes.RecurringObligationKind
+  title: string
+  supplier: string
+  carId?: string
+  carName?: string
+  licensePlate?: string
+  vendor?: string
+  amount: number
+  frequency: bookcarsTypes.RecurringFrequency
+  anchor: Date
+  endDate?: Date | null
+  maxCount?: number
+  source: 'financing' | 'obligation'
+  autoDebit?: boolean
+  obligationId?: string
+}
+
+const getScope = (req: Request): Record<string, unknown> => {
+  if (req.user?.type === bookcarsTypes.UserType.Admin && !agencySupplierId(req)) {
+    return {}
+  }
+  return { supplier: agencySupplierId(req) || '000000000000000000000000' }
+}
+
+const isDuplicateKeyError = (err: unknown): boolean => (
+  typeof err === 'object' && err !== null && (err as { code?: number }).code === 11000
+)
+
+const buildDefs = async (req: Request): Promise<ObligationDef[]> => {
+  const scope = getScope(req)
+  const [obligations, cars] = await Promise.all([
+    RecurringObligation.find({ ...scope, active: true }).populate('car', 'name licensePlate').lean(),
+    Car.find({ ...scope, deletedAt: null })
+      .select('name licensePlate supplier financing insuranceProvider insuranceExpiryDate')
+      .lean(),
+  ])
+  const defs: ObligationDef[] = obligations.map((o) => {
+    const car = o.car as unknown as { _id: mongoose.Types.ObjectId, name?: string, licensePlate?: string } | null
+    return {
+      key: `obl:${o._id.toString()}`,
+      kind: o.kind,
+      title: o.title,
+      supplier: o.supplier.toString(),
+      carId: car?._id?.toString(),
+      carName: car?.name,
+      licensePlate: car?.licensePlate,
+      vendor: o.vendor,
+      amount: o.amount,
+      frequency: o.frequency,
+      anchor: new Date(o.firstDueDate),
+      endDate: o.endDate ? new Date(o.endDate) : null,
+      source: 'obligation' as const,
+      obligationId: o._id.toString(),
+    }
+  })
+  const manualLoanCars = new Set(
+    defs.filter((d) => d.kind === bookcarsTypes.RecurringObligationKind.Loan && d.carId).map((d) => d.carId),
+  )
+  for (const car of cars) {
+    const f = car.financing
+    if (!f || !f.type || f.type === bookcarsTypes.CarFinancingType.Cash) {
+      continue
+    }
+    const instalment = Number(f.instalmentAmount || 0)
+    const anchorRaw = f.firstDueDate || f.nextDueDate
+    if (!(instalment > 0) || !anchorRaw || Number.isNaN(new Date(anchorRaw).getTime())) {
+      continue
+    }
+    if (manualLoanCars.has(car._id.toString())) {
+      continue
+    }
+    defs.push({
+      key: `loan:${car._id.toString()}`,
+      kind: bookcarsTypes.RecurringObligationKind.Loan,
+      title: car.name,
+      supplier: car.supplier.toString(),
+      carId: car._id.toString(),
+      carName: car.name,
+      licensePlate: car.licensePlate,
+      vendor: f.lender,
+      amount: instalment,
+      frequency: bookcarsTypes.RecurringFrequency.Monthly,
+      anchor: new Date(anchorRaw),
+      maxCount: f.firstDueDate && f.durationMonths ? f.durationMonths : undefined,
+      source: 'financing',
+      autoDebit: !!f.autoDebit,
+    })
+  }
+  return defs
+}
+
+const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes.RecurringDueItem[]> => {
+  const range = monthRange(month)
+  if (!range) {
+    return []
+  }
+  const scope = getScope(req)
+  const defs = await buildDefs(req)
+  const keys = defs.map((d) => d.key)
+  const periodExpenses = keys.length
+    ? await MaintenanceExpense.find({ ...scope, recurringKey: { $in: keys } })
+      .select('recurringKey recurringPeriod amount paidAmount').lean()
+    : []
+  const expenseByPeriod = new Map(periodExpenses.map((e) => [`${e.recurringKey}|${e.recurringPeriod}`, e]))
+  const loanCarIds = defs.filter((d) => d.source === 'financing' && d.carId).map((d) => d.carId as string)
+  const financingPaid = await getFinancingPaidByCar(loanCarIds)
+  const now = new Date()
+  // Overdue lookback: unpaid occurrences from the last 24 months plus
+  // everything due inside the viewed month.
+  const from = new Date(range.start.getFullYear(), range.start.getMonth() - 24, 1)
+  const to = new Date(range.end.getTime() - 86400000)
+  const items: bookcarsTypes.RecurringDueItem[] = []
+  for (const def of defs) {
+    const occurrences = occurrencesBetween(def.anchor, def.frequency, from, to, {
+      maxCount: def.maxCount,
+      endDate: def.endDate,
+    })
+    for (const occ of occurrences) {
+      const expense = expenseByPeriod.get(`${def.key}|${occ.period}`)
+      const expensePaid = expense ? Number(expense.paidAmount || 0) : 0
+      const covered = def.source === 'financing' && def.carId
+        ? loanCoveredForOccurrence(occ.index, def.amount, financingPaid.get(def.carId) || 0)
+        : 0
+      const paidAmount = round2(Math.max(expensePaid, covered))
+      const remainingAmount = round2(Math.max(0, def.amount - paidAmount))
+      const inMonth = occ.dueDate >= range.start && occ.dueDate < range.end
+      if (!inMonth && remainingAmount <= 0.005) {
+        continue
+      }
+      items.push({
+        key: def.key,
+        kind: def.kind,
+        title: def.title,
+        car: def.carId ? { _id: def.carId, name: def.carName || '', licensePlate: def.licensePlate } : null,
+        vendor: def.vendor,
+        frequency: def.frequency,
+        dueDate: occ.dueDate,
+        period: occ.period,
+        amount: def.amount,
+        paidAmount,
+        remainingAmount,
+        status: dueStatusFor(occ.dueDate, remainingAmount, paidAmount, now),
+        source: def.source,
+        autoDebit: def.autoDebit,
+        expenseId: expense?._id.toString(),
+      })
+    }
+  }
+  // Assurance hint: insurance expiry known, no premium obligation yet.
+  const insuredCars = new Set(
+    defs.filter((d) => d.kind === bookcarsTypes.RecurringObligationKind.Insurance && d.carId).map((d) => d.carId),
+  )
+  const cars = await Car.find({ ...scope, deletedAt: null, insuranceExpiryDate: { $ne: null } })
+    .select('name licensePlate supplier insuranceProvider insuranceExpiryDate').lean()
+  for (const car of cars) {
+    if (insuredCars.has(car._id.toString()) || !car.insuranceExpiryDate) {
+      continue
+    }
+    const expiry = dayStart(new Date(car.insuranceExpiryDate))
+    const inMonth = expiry >= range.start && expiry < range.end
+    const overdueRecent = expiry < dayStart(now) && expiry >= from
+    if (!inMonth && !overdueRecent) {
+      continue
+    }
+    items.push({
+      key: `insurance-hint:${car._id.toString()}`,
+      kind: bookcarsTypes.RecurringObligationKind.Insurance,
+      title: car.name,
+      car: { _id: car._id.toString(), name: car.name, licensePlate: car.licensePlate },
+      vendor: car.insuranceProvider,
+      frequency: bookcarsTypes.RecurringFrequency.Annual,
+      dueDate: expiry,
+      period: periodKeyFor(expiry, bookcarsTypes.RecurringFrequency.Monthly),
+      amount: 0,
+      paidAmount: 0,
+      remainingAmount: 0,
+      status: dueStatusFor(expiry, 1, 0, now),
+      source: 'insuranceExpiry',
+      needsAmount: true,
+    })
+  }
+  return items
+    .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime())
+    .slice(0, 200)
+}
+
+export const list = async (req: Request, res: Response) => {
+  try {
+    const rows = await RecurringObligation.find(getScope(req))
+      .sort({ active: -1, firstDueDate: 1 })
+      .populate('car', 'name licensePlate')
+      .lean()
+    res.json(rows)
+  } catch (err) {
+    logger.error(`[recurringObligation.list] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+const normalizePayload = (payload: bookcarsTypes.UpsertRecurringObligationPayload) => {
+  const title = String(payload.title || '').trim()
+  const amount = typeof payload.amount === 'number' ? payload.amount : NaN
+  const firstDueDate = new Date(payload.firstDueDate)
+  const endDate = payload.endDate === undefined || payload.endDate === null
+    ? null
+    : new Date(payload.endDate)
+  const carRaw = payload.car === null || payload.car === undefined ? '' : String(payload.car).trim()
+  const vendor = String(payload.vendor || '').trim()
+  const note = String(payload.note || '').trim()
+  if (!title || title.length > 200
+    || !Object.values(bookcarsTypes.RecurringObligationKind).includes(payload.kind)
+    || !Object.values(bookcarsTypes.RecurringFrequency).includes(payload.frequency)
+    || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, env.BASE_CURRENCY)
+    || Number.isNaN(firstDueDate.getTime())
+    || (endDate !== null && (Number.isNaN(endDate.getTime()) || endDate < firstDueDate))
+    || (carRaw !== '' && !mongoose.isValidObjectId(carRaw))
+    || vendor.length > 160 || note.length > 1000) {
+    return null
+  }
+  return {
+    car: carRaw === '' ? undefined : carRaw,
+    kind: payload.kind,
+    title,
+    amount,
+    frequency: payload.frequency,
+    firstDueDate,
+    endDate,
+    vendor: vendor || undefined,
+    note: note || undefined,
+    active: payload.active !== false,
+  }
+}
+
+const resolveSupplierForCar = async (req: Request, carId?: string): Promise<string | null> => {
+  const supplierId = agencySupplierId(req)
+  if (!carId) {
+    return supplierId || null
+  }
+  const car = await Car.findOne({
+    _id: carId,
+    deletedAt: null,
+    ...(req.user?.type === bookcarsTypes.UserType.Admin ? {} : { supplier: supplierId || '000000000000000000000000' }),
+  }).select('supplier').lean()
+  return car ? car.supplier.toString() : null
+}
+
+export const create = async (req: Request, res: Response) => {
+  try {
+    const payload = normalizePayload(req.body as bookcarsTypes.UpsertRecurringObligationPayload)
+    if (!payload) {
+      res.status(400).send('Invalid recurring obligation')
+      return
+    }
+    const supplier = await resolveSupplierForCar(req, payload.car)
+    if (!supplier) {
+      res.status(400).send('Invalid recurring obligation: select a vehicle of your agency, or work inside an agency for an agency-level obligation.')
+      return
+    }
+    const row = await RecurringObligation.create({ ...payload, supplier })
+    await row.populate('car', 'name licensePlate')
+    res.status(201).json(row)
+  } catch (err) {
+    logger.error(`[recurringObligation.create] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+export const update = async (req: Request, res: Response) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      res.status(400).send('Invalid recurring obligation')
+      return
+    }
+    const payload = normalizePayload(req.body as bookcarsTypes.UpsertRecurringObligationPayload)
+    if (!payload) {
+      res.status(400).send('Invalid recurring obligation')
+      return
+    }
+    const row = await RecurringObligation.findOne({ _id: req.params.id, ...getScope(req) })
+    if (!row) {
+      res.sendStatus(404)
+      return
+    }
+    const supplier = await resolveSupplierForCar(req, payload.car)
+    if (!supplier || supplier !== row.supplier.toString()) {
+      res.status(400).send('Invalid recurring obligation: the vehicle must belong to the same agency.')
+      return
+    }
+    Object.assign(row, { ...payload, car: payload.car || undefined, endDate: payload.endDate || undefined })
+    await row.save()
+    await row.populate('car', 'name licensePlate')
+    res.json(row)
+  } catch (err) {
+    logger.error(`[recurringObligation.update] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+/** Deactivate (never hard-delete: period expenses keep their link). */
+export const remove = async (req: Request, res: Response) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      res.status(400).send('Invalid recurring obligation')
+      return
+    }
+    const row = await RecurringObligation.findOne({ _id: req.params.id, ...getScope(req) })
+    if (!row) {
+      res.sendStatus(404)
+      return
+    }
+    row.active = false
+    await row.save()
+    res.json(row)
+  } catch (err) {
+    logger.error(`[recurringObligation.remove] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+export const due = async (req: Request, res: Response) => {
+  try {
+    const month = typeof req.query.month === 'string' && req.query.month ? req.query.month : currentMonthKey()
+    if (!monthRange(month)) {
+      res.status(400).send('Invalid month (expected YYYY-MM)')
+      return
+    }
+    res.json({ month, items: await buildDueItems(req, month) })
+  } catch (err) {
+    logger.error(`[recurringObligation.due] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+export const recordPayment = async (req: Request, res: Response) => {
+  try {
+    const body = req.body as bookcarsTypes.RecordRecurringPaymentPayload
+    const key = String(body?.key || '').trim()
+    const period = String(body?.period || '').trim()
+    const dueDate = new Date(body?.dueDate)
+    const method = body?.method as bookcarsTypes.RentalPaymentMethod
+    const date = body?.date ? new Date(body.date) : new Date()
+    const reference = String(body?.reference || '').trim()
+    const note = String(body?.note || '').trim()
+    if (!key || !period || Number.isNaN(dueDate.getTime()) || Number.isNaN(date.getTime())
+      || !Object.values(bookcarsTypes.RentalPaymentMethod).includes(method)
+      || reference.length > 160 || note.length > 1000
+      || (body?.amount !== undefined && (typeof body.amount !== 'number' || !Number.isFinite(body.amount) || body.amount <= 0 || exceedsMoneyCeiling(body.amount, env.BASE_CURRENCY)))) {
+      res.status(400).send('Invalid recurring payment')
+      return
+    }
+    if (key.startsWith('insurance-hint:')) {
+      res.status(400).send('RECURRING_NEEDS_AMOUNT: Add the insurance premium amount first (Add obligation), then record the payment.')
+      return
+    }
+    const defs = await buildDefs(req)
+    const def = defs.find((d) => d.key === key)
+    if (!def) {
+      res.status(404).send('RECURRING_NOT_FOUND: This obligation no longer exists. Reload the list.')
+      return
+    }
+    if (!isOccurrence(def.anchor, def.frequency, dueDate, period, { maxCount: def.maxCount, endDate: def.endDate })) {
+      res.status(400).send('RECURRING_INVALID_PERIOD: This due date is not a period of this obligation. Reload the list.')
+      return
+    }
+    const existing = await MaintenanceExpense.findOne({
+      supplier: def.supplier, recurringKey: key, recurringPeriod: period,
+    })
+    let alreadyPaid = 0
+    let paymentCount = 0
+    if (existing) {
+      const payments = await MaintenanceExpensePayment.find({ expense: existing._id }).select('amount reversedAt').lean()
+      paymentCount = payments.length
+      alreadyPaid = round2(payments.filter((p) => !p.reversedAt).reduce((s, p) => s + Number(p.amount || 0), 0))
+    }
+    let covered = alreadyPaid
+    if (def.source === 'financing' && def.carId) {
+      const occurrences = occurrencesBetween(def.anchor, def.frequency, dayStart(dueDate), dayStart(dueDate), { maxCount: def.maxCount })
+      const paidByCar = await getFinancingPaidByCar([def.carId])
+      const legacyCovered = occurrences.length
+        ? loanCoveredForOccurrence(occurrences[0].index, def.amount, paidByCar.get(def.carId) || 0)
+        : 0
+      covered = Math.max(alreadyPaid, legacyCovered)
+    }
+    const remaining = round2(Math.max(0, def.amount - covered))
+    if (remaining <= 0.005) {
+      res.status(409).send(`RECURRING_PERIOD_ALREADY_PAID: ${period} is already recorded as paid for this obligation. Reload the list — recording it again would double-post the cash flow.`)
+      return
+    }
+    const amount = round2(body.amount !== undefined ? body.amount : remaining)
+    // Cash needs an open cash session BEFORE any record is created,
+    // exactly like the expense-payment flow (no orphan unpaid bill).
+    if (method === bookcarsTypes.RentalPaymentMethod.Cash) {
+      const session = await CashSession.findOne({
+        supplier: def.supplier,
+        account: bookcarsTypes.CashAccountType.Cash,
+        status: bookcarsTypes.CashSessionStatus.Open,
+        currency: env.BASE_CURRENCY.toUpperCase(),
+      }).select('_id').lean()
+      if (!session) {
+        res.status(409).send('EXPENSE_NO_CASH_SESSION: No cash session is open. Open a cash session first, then record the payment.')
+        return
+      }
+    }
+    let expense = existing
+    if (!expense) {
+      expense = new MaintenanceExpense({
+        supplier: def.supplier,
+        car: def.carId || undefined,
+        date: dayStart(dueDate),
+        type: expenseTypeForKind(def.kind),
+        // The bill for this period: at least what remains due, or the
+        // actual amount when it changed (premium/instalment changed).
+        amount: Math.max(remaining, amount),
+        paidAmount: 0,
+        vendor: def.vendor,
+        note: note || `${def.title} — ${period}`,
+        recurringKey: key,
+        recurringPeriod: period,
+        recurringObligation: def.obligationId || undefined,
+      })
+      try {
+        await expense.save()
+      } catch (err) {
+        if (isDuplicateKeyError(err)) {
+          res.status(409).send(`RECURRING_PERIOD_ALREADY_PAID: ${period} was just recorded for this obligation. Reload the list — recording it again would double-post the cash flow.`)
+          return
+        }
+        throw err
+      }
+    } else if (amount > expense.amount - alreadyPaid + 0.005) {
+      // Actual amount grew (e.g. premium increase): raise the bill so
+      // the payment never exceeds it (expense overpay cap).
+      expense.amount = round2(alreadyPaid + amount)
+      await expense.save()
+    }
+    const payment = new MaintenanceExpensePayment({
+      supplier: def.supplier,
+      expense: expense._id,
+      date,
+      amount,
+      currency: env.BASE_CURRENCY.toUpperCase(),
+      method,
+      reference: reference || undefined,
+      note: note || `${def.title} — ${period}`,
+      actor: req.user?._id,
+      // Deterministic per attempt state: a double-tap replays/conflicts
+      // on the unique index; a later top-up or a re-record after a
+      // reversal has a different count/paid state, so it is a new key.
+      idempotencyKey: `recurring:${key}:${period}:${paymentCount}:${alreadyPaid.toFixed(2)}`,
+    })
+    try {
+      await payment.save()
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        res.status(409).send(`RECURRING_PERIOD_ALREADY_PAID: ${period} was just recorded for this obligation. Reload the list — recording it again would double-post the cash flow.`)
+        return
+      }
+      throw err
+    }
+    const movementStatus = (req.user?.type === bookcarsTypes.UserType.Admin
+      || req.user?.type === bookcarsTypes.UserType.Supplier
+      || hasAgencyPermission(req.agency, AgencyPermission.ManageCash)) ? 'confirmed' : 'pending'
+    if (isBankLikeExpenseMethod(method)) {
+      await linkExpensePaymentToBank(payment, undefined, undefined, movementStatus)
+    } else {
+      await linkExpensePaymentToCash(payment, undefined, undefined, movementStatus)
+    }
+    await recomputeExpensePaid(expense._id)
+    const updated = await MaintenanceExpense.findById(expense._id)
+      .populate('car', 'name licensePlate').lean()
+    res.status(201).json({ payment, expense: updated, period, remainingAfter: round2(Math.max(0, remaining - amount)) })
+  } catch (err) {
+    logger.error(`[recurringObligation.recordPayment] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
+
+export const cashflow = async (req: Request, res: Response) => {
+  try {
+    const month = typeof req.query.month === 'string' && req.query.month ? req.query.month : currentMonthKey()
+    const range = monthRange(month)
+    if (!range) {
+      res.status(400).send('Invalid month (expected YYYY-MM)')
+      return
+    }
+    const scope = getScope(req)
+    const supplierFilter = scope.supplier
+      ? { supplier: new mongoose.Types.ObjectId(scope.supplier as string) }
+      : {}
+    const [incomeRows, paymentRows, untrackedRows, dueItems] = await Promise.all([
+      RentalPayment.aggregate<{ _id: string, total: number }>([
+        {
+          $match: {
+            ...supplierFilter,
+            date: { $gte: range.start, $lt: range.end },
+            status: bookcarsTypes.RentalPaymentStatus.Posted,
+          },
+        },
+        {
+          $group: {
+            _id: '$purpose',
+            total: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] },
+                  { $multiply: ['$amount', -1] },
+                  '$amount',
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      MaintenanceExpensePayment.aggregate<{ _id: string, total: number }>([
+        {
+          $match: {
+            ...supplierFilter,
+            date: { $gte: range.start, $lt: range.end },
+            reversedAt: { $in: [null, undefined] },
+          },
+        },
+        {
+          $lookup: {
+            from: 'MaintenanceExpense',
+            localField: 'expense',
+            foreignField: '_id',
+            as: 'expenseDoc',
+          },
+        },
+        { $unwind: '$expenseDoc' },
+        { $group: { _id: '$expenseDoc.type', total: { $sum: '$amount' } } },
+      ]),
+      // Legacy untracked expenses (no payment records, paidAmount
+      // absent) count as paid on their date — the same reading
+      // financingPaid uses for loan instalments. Once a payment is
+      // recorded paidAmount is set and only the payment counts, so
+      // nothing is ever counted twice.
+      MaintenanceExpense.aggregate<{ _id: string, total: number }>([
+        {
+          $match: {
+            ...supplierFilter,
+            date: { $gte: range.start, $lt: range.end },
+            $expr: { $eq: [{ $ifNull: ['$paidAmount', null] }, null] },
+          },
+        },
+        { $group: { _id: '$type', total: { $sum: '$amount' } } },
+      ]),
+      buildDueItems(req, month),
+    ])
+    const purposeTotal = (purpose: string): number => round2(Number(incomeRows.find((r) => r._id === purpose)?.total || 0))
+    const rentIncome = purposeTotal(bookcarsTypes.RentalPaymentPurpose.Rent)
+    const chargeIncome = purposeTotal(bookcarsTypes.RentalPaymentPurpose.ChargeCash)
+    const depositsExcluded = purposeTotal(bookcarsTypes.RentalPaymentPurpose.Deposit)
+    const outs = emptyOuts()
+    let untrackedOuts = 0
+    for (const row of paymentRows) {
+      outs[cashFlowGroupForExpenseType(row._id)] = round2(outs[cashFlowGroupForExpenseType(row._id)] + Number(row.total || 0))
+    }
+    for (const row of untrackedRows) {
+      outs[cashFlowGroupForExpenseType(row._id)] = round2(outs[cashFlowGroupForExpenseType(row._id)] + Number(row.total || 0))
+      untrackedOuts = round2(untrackedOuts + Number(row.total || 0))
+    }
+    const outsTotal = round2(outs.loan + outs.insurance + outs.maintenance + outs.other)
+    const income = round2(rentIncome + chargeIncome)
+    const dueUnpaid = dueItems.filter((i) => !i.needsAmount && i.remainingAmount > 0.005)
+    const summary: bookcarsTypes.CashFlowSummary = {
+      month,
+      currency: env.BASE_CURRENCY.toUpperCase(),
+      income,
+      rentIncome,
+      chargeIncome,
+      depositsExcluded,
+      outs: { ...outs, total: outsTotal },
+      untrackedOuts,
+      net: round2(income - outsTotal),
+      dueUnpaidTotal: round2(dueUnpaid.reduce((s, i) => s + i.remainingAmount, 0)),
+      dueUnpaidCount: dueUnpaid.length,
+    }
+    res.json(summary)
+  } catch (err) {
+    logger.error(`[recurringObligation.cashflow] ${i18n.t('ERROR')}`, err)
+    res.status(500).send(i18n.t('ERROR'))
+  }
+}
