@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -38,6 +39,15 @@ export const getClientCredit = async (req: Request, res: Response) => {
   }
 }
 
+/** Supplier-namespaced stored key: the ClientCredit unique index is
+ * global, so the same caller key in another agency used to collide
+ * on insert and be reported as this agency's duplicate (false
+ * success, nothing recorded). Hashing also drops truncation risk. */
+const creditStoredKey = (supplier: string, idempotencyKey: string): string =>
+  `cc:${supplier}:${createHash('sha256').update(idempotencyKey).digest('hex')}`
+const creditKeyForms = (supplier: string, idempotencyKey: string): string[] =>
+  [idempotencyKey, creditStoredKey(supplier, idempotencyKey)]
+
 const recordedBy = (req: Request): string | undefined => (req.user?._id && mongoose.isValidObjectId(req.user._id) ? String(req.user._id) : undefined)
 const r2 = (n: number) => Math.round(n * 100) / 100
 
@@ -54,27 +64,40 @@ const debitCredit = async (args: {
   supplier: string, client: string, kind: 'apply' | 'refund', amount: number, currency: string,
   appliedBooking?: string, reason: string, actor?: string, idempotencyKey: string,
 }): Promise<'ok' | 'duplicate' | 'insufficient' | 'mismatch'> => {
-  const existing = await ClientCredit.findOne({ supplier: args.supplier, idempotencyKey: args.idempotencyKey }).lean()
-  if (existing) {
-    // Full-proc B: a replay must be the SAME debit. Reusing a key for
-    // another client/booking/kind/amount used to return the other
-    // debit's amount as success — money truth by coincidence.
+  const storedKey = creditStoredKey(args.supplier, args.idempotencyKey)
+  const findExisting = () => ClientCredit.findOne({
+    supplier: args.supplier,
+    idempotencyKey: { $in: creditKeyForms(args.supplier, args.idempotencyKey) },
+  }).lean()
+  // Full-proc B: a replay must be the SAME debit. Reusing a key for
+  // another client/booking/kind/amount used to return the other
+  // debit's amount as success - money truth by coincidence.
+  const verdict = (existing: Awaited<ReturnType<typeof findExisting>>) => {
+    if (!existing) return null
     const same = existing.kind === args.kind
       && existing.client.toString() === args.client
       && Math.abs(Number(existing.amount) - args.amount) <= 0.005
       && (existing.currency || 'MAD').toUpperCase() === args.currency
       && String(existing.appliedBooking || '') === String(args.appliedBooking || '')
-    return same ? 'duplicate' : 'mismatch'
+    return same ? 'duplicate' as const : 'mismatch' as const
   }
+  const prior = verdict(await findExisting())
+  if (prior) return prior
   let entry
   try {
     entry = await ClientCredit.create({
       supplier: args.supplier, client: args.client, kind: args.kind, amount: args.amount,
       currency: args.currency, appliedBooking: args.appliedBooking, reason: args.reason,
-      recordedBy: args.actor, idempotencyKey: args.idempotencyKey,
+      recordedBy: args.actor, idempotencyKey: storedKey,
     })
   } catch (err) {
-    if ((err as { code?: number })?.code === 11000) return 'duplicate'
+    if ((err as { code?: number })?.code === 11000) {
+      // Only a same-supplier row is our duplicate; a global-index
+      // collision with another agency must never read as success.
+      const raced = verdict(await findExisting())
+      if (raced) return raced
+      throw err
+    }
     throw err
   }
   const entries = await ClientCredit.find({ supplier: args.supplier, client: args.client }).lean()
@@ -138,7 +161,7 @@ export const applyClientCredit = async (req: Request, res: Response) => {
       return
     }
     if (debit === 'duplicate') {
-      const existing = await ClientCredit.findOne({ supplier, idempotencyKey }).lean()
+      const existing = await ClientCredit.findOne({ supplier, idempotencyKey: { $in: creditKeyForms(supplier, idempotencyKey) } }).lean()
       res.json({ applied: existing?.amount ?? amount, currency, balance, duplicate: true })
       return
     }
@@ -159,13 +182,13 @@ export const applyClientCredit = async (req: Request, res: Response) => {
         // the same money is never counted as income twice.
         source: bookcarsTypes.RentalPaymentSource.Adjustment,
         purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
-        idempotencyKey: `rent-${idempotencyKey}`,
+        idempotencyKey: `rent-${creditStoredKey(supplier, idempotencyKey)}`,
         actorId: req.user?._id,
         note: 'Client credit applied (overpaid credit from an earlier contract)',
       })
     } catch (postErr) {
       // Roll the debit back: credit must never vanish without rent paid.
-      await ClientCredit.deleteOne({ supplier, idempotencyKey }).catch(() => undefined)
+      await ClientCredit.deleteOne({ supplier, idempotencyKey: { $in: creditKeyForms(supplier, idempotencyKey) } }).catch(() => undefined)
       if (postErr instanceof LedgerError) {
         res.status(409).send(`CLIENT_CREDIT_RENT_REFUSED: ${postErr.message}`)
         return
@@ -224,7 +247,7 @@ export const refundClientCredit = async (req: Request, res: Response) => {
       return
     }
     if (debit === 'duplicate') {
-      const existing = await ClientCredit.findOne({ supplier, idempotencyKey }).lean()
+      const existing = await ClientCredit.findOne({ supplier, idempotencyKey: { $in: creditKeyForms(supplier, idempotencyKey) } }).lean()
       res.json({ refunded: existing?.amount ?? amount, currency, balance, duplicate: true })
       return
     }
@@ -244,7 +267,7 @@ export const refundClientCredit = async (req: Request, res: Response) => {
     } catch (journalErr) {
       // Roll the debit back: balance must never drop without the
       // money-out trace the drawer/bank reconciliation reads.
-      await ClientCredit.deleteOne({ supplier, idempotencyKey }).catch(() => undefined)
+      await ClientCredit.deleteOne({ supplier, idempotencyKey: { $in: creditKeyForms(supplier, idempotencyKey) } }).catch(() => undefined)
       if (journalErr instanceof JournalOutError) { res.status(409).send(journalErr.message); return }
       throw journalErr
     }

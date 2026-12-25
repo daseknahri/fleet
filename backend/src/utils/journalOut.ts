@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import CashMovement from '../models/CashMovement'
@@ -19,6 +20,13 @@ import CashSession from '../models/CashSession'
  * so the gap is visible, never silent. The movement is idempotency-
  * keyed by the caller so a retry never posts a second Out.
  */
+/** Supplier-namespaced stored key: the CashMovement unique index is
+ * global, so a raw caller key reused by another agency would match
+ * that agency's movement and report linked with no Out of its own.
+ * Hashing the full key also removes the 200-char truncation collision. */
+export const journalOutStoredKey = (supplier: string, idempotencyKey: string): string =>
+  `jo:${supplier}:${createHash('sha256').update(idempotencyKey).digest('hex')}`
+
 export class JournalOutError extends Error {
   constructor(public code: 'NO_CASH_SESSION', message: string) {
     super(message)
@@ -58,7 +66,12 @@ export const assertJournalOutPossible = async (input: Pick<JournalOutInput, 'sup
 }
 
 export const postJournalOut = async (input: JournalOutInput): Promise<{ linked: boolean, movementId?: string }> => {
-  const existing = await CashMovement.findOne({ idempotencyKey: input.idempotencyKey }).select('_id').lean()
+  const storedKey = journalOutStoredKey(String(input.supplier), input.idempotencyKey)
+  // Legacy rows (pre-namespacing) still match, but only within the
+  // same supplier - never another agency's movement.
+  const existing = await CashMovement.findOne({
+    $or: [{ idempotencyKey: storedKey }, { idempotencyKey: input.idempotencyKey, supplier: input.supplier }],
+  }).select('_id').lean()
   if (existing) return { linked: true, movementId: existing._id.toString() }
   const account = accountFor(input.method)
   const session = await CashSession.findOne({
@@ -84,7 +97,7 @@ export const postJournalOut = async (input: JournalOutInput): Promise<{ linked: 
       amount: input.amount,
       source: bookcarsTypes.CashMovementSource.Adjustment,
       status: 'confirmed',
-      idempotencyKey: input.idempotencyKey.slice(0, 200),
+      idempotencyKey: storedKey,
       reference: input.reference,
       note: input.note.slice(0, 1000),
       actor: input.actor,
@@ -92,7 +105,9 @@ export const postJournalOut = async (input: JournalOutInput): Promise<{ linked: 
     return { linked: true, movementId: movement._id.toString() }
   } catch (err) {
     if ((err as { code?: number })?.code === 11000) {
-      const raced = await CashMovement.findOne({ idempotencyKey: input.idempotencyKey }).select('_id').lean()
+      const raced = await CashMovement.findOne({
+        $or: [{ idempotencyKey: storedKey }, { idempotencyKey: input.idempotencyKey, supplier: input.supplier }],
+      }).select('_id').lean()
       if (raced) return { linked: true, movementId: raced._id.toString() }
     }
     throw err

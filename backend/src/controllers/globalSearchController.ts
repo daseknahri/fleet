@@ -83,6 +83,15 @@ export const globalSearch = async (req: Request, res: Response) => {
     // end of security check
 
     const pattern = escapeStringRegexp(keyword)
+    // Gym autopilot 25 Dec: operators type phone/plate/CIN with the
+    // separators they see (06 12..., 85695-B-15) while stored values
+    // may be compact (CIN is stored separator-free) or spaced. The
+    // flexible pattern matches either stored form; names/email keep
+    // the exact pattern. Capped so the regex stays small.
+    const compact = keyword.replace(/[\s-]+/g, '')
+    const flexPattern = compact.length >= 2 && compact.length <= 32
+      ? compact.split('').map((ch) => escapeStringRegexp(ch)).join('[\\s-]*')
+      : pattern
     const options = 'i'
     const limit = bookcarsTypes.GLOBAL_SEARCH_PER_GROUP_LIMIT
     const result: bookcarsTypes.GlobalSearchResult = { bookings: [], cars: [], clients: [] }
@@ -99,8 +108,8 @@ export const globalSearch = async (req: Request, res: Response) => {
           // have from WhatsApp, not only the client name.
           $or: [
             { fullName: { $regex: pattern, $options: options } },
-            { phone: { $regex: pattern, $options: options } },
-            { whatsappNumber: { $regex: pattern, $options: options } },
+            { phone: { $regex: flexPattern, $options: options } },
+            { whatsappNumber: { $regex: flexPattern, $options: options } },
           ],
         })
         .select('_id')
@@ -115,7 +124,7 @@ export const globalSearch = async (req: Request, res: Response) => {
           deletedAt: null,
           $or: [
             { name: { $regex: pattern, $options: options } },
-            { licensePlate: { $regex: pattern, $options: options } },
+            { licensePlate: { $regex: flexPattern, $options: options } },
           ],
         })
         .select('_id')
@@ -162,7 +171,7 @@ export const globalSearch = async (req: Request, res: Response) => {
           deletedAt: null,
           $or: [
             { name: { $regex: pattern, $options: options } },
-            { licensePlate: { $regex: pattern, $options: options } },
+            { licensePlate: { $regex: flexPattern, $options: options } },
           ],
         })
         .sort({ updatedAt: -1 })
@@ -187,9 +196,9 @@ export const globalSearch = async (req: Request, res: Response) => {
           $or: [
             { fullName: { $regex: pattern, $options: options } },
             { email: { $regex: pattern, $options: options } },
-            { phone: { $regex: pattern, $options: options } },
-            { whatsappNumber: { $regex: pattern, $options: options } },
-            { cinNumber: { $regex: pattern, $options: options } },
+            { phone: { $regex: flexPattern, $options: options } },
+            { whatsappNumber: { $regex: flexPattern, $options: options } },
+            { cinNumber: { $regex: flexPattern, $options: options } },
           ],
         })
         .sort({ fullName: 1 })

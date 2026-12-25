@@ -21,7 +21,7 @@ describe('Fullproc-D 2026-12-25 - reliability, security, UX-easier', () => {
   it('global search finds contracts by phone fragment and plate, min 2 chars', () => {
     const search = read('src/controllers/globalSearchController.ts')
     expect(search).toContain('keyword.length < 2')
-    expect(search).toContain('whatsappNumber: { $regex: pattern')
+    expect(search).toContain('whatsappNumber: { $regex: flexPattern')
     expect(search).toContain('matchedCars')
     expect(search).toContain('car: { $in: matchedCars.map')
   })

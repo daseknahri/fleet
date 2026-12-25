@@ -12,7 +12,7 @@ describe('Autopilot 2026-12-25 — client credit hardening', () => {
     expect(src).toContain('CLIENT_CREDIT_NO_RENT_DUE')
     expect(src).toContain('CLIENT_CREDIT_BOOKING_CLOSED')
     expect(src).toContain('debitCredit')
-    expect(src).toContain("findOne({ supplier, idempotencyKey })")
+    expect(src).toContain("creditKeyForms(supplier, idempotencyKey)")
     // spendable math: balance 1200, request 1200, rent remaining 500 -> 500
     expect(creditSpendable(1200, 1200, 500)).toBe(500)
     expect(clientCreditBalance([

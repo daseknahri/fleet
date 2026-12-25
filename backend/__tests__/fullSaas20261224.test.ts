@@ -58,7 +58,7 @@ describe('Track B reserve/confirm/breakdown', () => {
   })
   it('staff create and breakdown replacement born Confirmed (reserve car)', () => {
     const src = read('src/controllers/bookingController.ts')
-    expect(src).toContain('staff-\n      // entered reservation IS the staff confirmation')
+    expect(src).toContain('entered reservation IS the staff confirmation')
     expect(src).toContain('replacement is born')
     expect(src).toContain('breakdown-carry-in-')
     expect(src).toContain('breakdown-rent-credit-')
