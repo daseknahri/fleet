@@ -541,6 +541,30 @@ export enum MaintenanceExpensePaymentStatus {
   Paid = 'paid',
 }
 
+/**
+ * 25 Dec 2026 (Track B) — recurring money obligations: the monthly car
+ * payment (loan/lease instalment), assurance (insurance premium),
+ * vignette/tax and other fixed costs. A loan obligation is DERIVED
+ * from the car's financing block (never duplicated); the others are
+ * stored RecurringObligation rows. Paying one creates a normal
+ * MaintenanceExpense + expense payment for that period, so the cash
+ * journal / bank journal / reports see it exactly once.
+ */
+export enum RecurringObligationKind {
+  Loan = 'loan',
+  Insurance = 'insurance',
+  Vignette = 'vignette',
+  Tax = 'tax',
+  Other = 'other',
+}
+
+export enum RecurringFrequency {
+  Monthly = 'monthly',
+  Quarterly = 'quarterly',
+  Semiannual = 'semiannual',
+  Annual = 'annual',
+}
+
 export enum WorkOrderStatus {
   Scheduled = "scheduled",
   InProgress = "inProgress",
@@ -3137,8 +3161,99 @@ export interface MaintenanceExpense {
   vendor?: string
   note?: string
   receipt?: string
+  // 25 Dec 2026 (Track B) — set only when this expense was created by
+  // recording a recurring obligation payment: recurringKey identifies
+  // the obligation ('loan:<carId>' derived, 'obl:<id>' stored) and
+  // recurringPeriod the period it pays (e.g. '2026-12', '2026-Q4',
+  // '2026'). The pair is unique per agency — one expense per period.
+  recurringKey?: string
+  recurringPeriod?: string
+  recurringObligation?: string | null
   createdAt?: Date
   updatedAt?: Date
+}
+
+export interface RecurringObligation {
+  _id?: string
+  supplier: string | User
+  car?: string | Car | null
+  kind: RecurringObligationKind
+  title: string
+  amount: number
+  frequency: RecurringFrequency
+  /** First due date; later dues derive from it (month-end clamps). */
+  firstDueDate: Date
+  /** Optional last due date (e.g. end of a lease); absent = open-ended. */
+  endDate?: Date | null
+  vendor?: string
+  note?: string
+  active: boolean
+  createdAt?: Date
+  updatedAt?: Date
+}
+
+export interface UpsertRecurringObligationPayload {
+  car?: string | null
+  kind: RecurringObligationKind
+  title: string
+  amount: number
+  frequency: RecurringFrequency
+  firstDueDate: Date | string
+  endDate?: Date | string | null
+  vendor?: string
+  note?: string
+  active?: boolean
+}
+
+/** One due occurrence in the due/upcoming list. */
+export interface RecurringDueItem {
+  /** 'loan:<carId>' | 'obl:<id>' | 'insurance-hint:<carId>' */
+  key: string
+  kind: RecurringObligationKind
+  title: string
+  car?: { _id: string, name: string, licensePlate?: string } | null
+  vendor?: string
+  frequency: RecurringFrequency
+  dueDate: Date
+  period: string
+  /** Full amount for the period (0 when needsAmount). */
+  amount: number
+  paidAmount: number
+  remainingAmount: number
+  status: 'overdue' | 'due' | 'upcoming' | 'partial' | 'paid'
+  source: 'financing' | 'obligation' | 'insuranceExpiry'
+  /** Insurance expiry known but no premium amount stored yet. */
+  needsAmount?: boolean
+  autoDebit?: boolean
+  expenseId?: string
+}
+
+export interface RecordRecurringPaymentPayload {
+  key: string
+  period: string
+  dueDate: Date | string
+  amount?: number
+  method: RentalPaymentMethod
+  date?: Date | string
+  reference?: string
+  note?: string
+}
+
+/** Monthly cash-flow summary: rental income in, grouped outs, net.
+ * Deposit (مبلغ الضمان) is never income or out — depositsExcluded is
+ * reported only so the operator sees it was left out on purpose. */
+export interface CashFlowSummary {
+  month: string
+  currency: string
+  income: number
+  rentIncome: number
+  chargeIncome: number
+  depositsExcluded: number
+  outs: { loan: number, insurance: number, maintenance: number, other: number, total: number }
+  untrackedOuts: number
+  net: number
+  dueUnpaidTotal: number
+  dueUnpaidCount: number
 }
 
 export interface UpsertMaintenanceExpensePayload {
