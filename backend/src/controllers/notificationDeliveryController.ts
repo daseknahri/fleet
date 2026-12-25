@@ -62,7 +62,13 @@ export const list = async (req: Request, res: Response) => {
       return
     }
     const total = await NotificationDelivery.countDocuments(query)
-    let cursor = NotificationDelivery.find(query).sort({ createdAt: -1 }).lean()
+    // Opfix26 C - populate agency + recipient names so the log (and
+    // the Notifications delivery-problems section) never shows raw
+    // ids for who a failed/queued send belonged to.
+    let cursor = NotificationDelivery.find(query).sort({ createdAt: -1 })
+      .populate('supplier', 'fullName companyName email')
+      .populate('recipient', 'fullName email')
+      .lean()
     if (parsed.pagination) {
       cursor = cursor.skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size)
     }

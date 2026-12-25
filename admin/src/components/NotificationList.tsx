@@ -4,6 +4,7 @@ import {
   Card,
   CardContent,
   Checkbox,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -28,6 +29,8 @@ import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/notifications'
 import * as NotificationService from '@/services/NotificationService'
+import * as NotificationDeliveryService from '@/services/NotificationDeliveryService'
+import { mergeDeliveryProblems, deliveryPartyName } from '@/utils/notificationDeliveries'
 import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 import Backdrop from '@/components/SimpleBackdrop'
@@ -77,6 +80,7 @@ const NotificationList = ({ user }: NotificationListProps) => {
   const navigate = useNavigate()
   const agencyPermissions = useAgencyPermissions()
   const canCompleteWork = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageExpenses)
+  const canRetryDelivery = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageReminders)
   const { setNotificationCount } = useNotificationContext() as NotificationContextType
 
   const [loading, setLoading] = useState(true)
@@ -85,6 +89,10 @@ const NotificationList = ({ user }: NotificationListProps) => {
   const [rowCount, setRowCount] = useState(-1)
   const [totalRecords, setTotalRecords] = useState(-1)
   const [openDeleteDialog, setOpenDeleteDialog] = useState(false)
+  // Opfix26 C - failed/queued/sending deliveries (not received by the
+  // recipient) shown here, not only in the Reminders delivery log.
+  const [deliveries, setDeliveries] = useState<bookcarsTypes.NotificationDelivery[]>([])
+  const [deliveryBusyId, setDeliveryBusyId] = useState('')
   const [selectedRows, setSelectedRows] = useState<bookcarsTypes.Notification[]>([])
   const notificationsListRef = useRef<HTMLDivElement>(null)
 
@@ -127,6 +135,60 @@ const NotificationList = ({ user }: NotificationListProps) => {
     fetch()
   }, [fetch])
 
+  useEffect(() => {
+    if (!user?._id) {
+      return
+    }
+    let cancelled = false
+    // The delivery log is agency-scoped server-side (admin: all
+    // agencies). Roles without ReadReminders get 403s - the section
+    // simply stays hidden for them, no error toast.
+    Promise.allSettled([
+      NotificationDeliveryService.list(undefined, { status: 'failed' }),
+      NotificationDeliveryService.list(undefined, { status: 'queued' }),
+      NotificationDeliveryService.list(undefined, { status: 'sending' }),
+    ]).then((results) => {
+      if (cancelled) {
+        return
+      }
+      const groups = results
+        .filter((r): r is PromiseFulfilledResult<bookcarsTypes.NotificationDelivery[]> => r.status === 'fulfilled')
+        .map((r) => r.value)
+      setDeliveries(mergeDeliveryProblems(groups))
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [user])
+
+  const retryDelivery = async (delivery: bookcarsTypes.NotificationDelivery) => {
+    if (!delivery._id) {
+      return
+    }
+    try {
+      setDeliveryBusyId(delivery._id)
+      const updated = await NotificationDeliveryService.retry(delivery._id)
+      setDeliveries((current) => (updated.status === 'sent'
+        ? current.filter((row) => row._id !== updated._id)
+        // Retry answers unpopulated ids; keep the agency/recipient
+        // names already on the row instead of overwriting with ids.
+        : current.map((row) => (row._id === updated._id
+          ? { ...row, ...updated, supplier: row.supplier, recipient: row.recipient }
+          : row))))
+    } catch (err) {
+      helper.error(err)
+    } finally {
+      setDeliveryBusyId('')
+    }
+  }
+
+  const deliveryStatusLabel = (status: bookcarsTypes.NotificationDeliveryStatus) => (
+    status === 'failed' ? strings.DELIVERY_FAILED
+      : status === 'sending' ? strings.DELIVERY_SENDING : strings.DELIVERY_QUEUED
+  )
+  const deliveryChannelLabel = (channel: bookcarsTypes.NotificationDeliveryChannel) => (
+    channel === 'email' ? strings.DELIVERY_CHANNEL_EMAIL
+      : channel === 'push' ? strings.DELIVERY_CHANNEL_PUSH : strings.DELIVERY_CHANNEL_INAPP
+  )
+
   const checkedRows = rows.filter((row) => row.checked)
   const allChecked = rows.length > 0 && checkedRows.length === rows.length
   const indeterminate = checkedRows.length > 0 && checkedRows.length < rows.length
@@ -134,7 +196,58 @@ const NotificationList = ({ user }: NotificationListProps) => {
   return (
     <>
       <div className="notifications">
-        {totalRecords === 0 && (
+        {deliveries.length > 0 && (
+          <Card variant="outlined" className="delivery-problems" style={{ marginBottom: 16 }}>
+            <CardContent>
+              <Typography component="h2" variant="h6">{strings.DELIVERY_PROBLEMS}</Typography>
+              <Typography color="textSecondary" style={{ marginBottom: 12 }}>{strings.DELIVERY_PROBLEMS_HINT}</Typography>
+              {deliveries.slice(0, 20).map((delivery) => {
+                const agencyName = deliveryPartyName(delivery.supplier)
+                const recipientName = deliveryPartyName(delivery.recipient)
+                return (
+                  <div key={delivery._id} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap', padding: '8px 0', borderTop: '1px solid rgba(0,0,0,0.08)' }}>
+                    <Chip
+                      size="small"
+                      color={delivery.status === 'failed' ? 'error' : 'warning'}
+                      label={deliveryStatusLabel(delivery.status)}
+                    />
+                    <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+                      <div>{delivery.subject || delivery.body}</div>
+                      <Typography variant="body2" color="textSecondary">
+                        {[
+                          deliveryChannelLabel(delivery.channel),
+                          agencyName ? `${strings.DELIVERY_AGENCY}: ${agencyName}` : '',
+                          recipientName ? `${strings.DELIVERY_RECIPIENT}: ${recipientName}` : '',
+                          `${strings.DELIVERY_ATTEMPTS}: ${delivery.attempts}`,
+                          delivery.createdAt ? format(new Date(delivery.createdAt), _format, { locale: _locale }) : '',
+                        ].filter(Boolean).join(' · ')}
+                      </Typography>
+                      {delivery.lastError && (
+                        <Typography variant="body2" color="error">{delivery.lastError}</Typography>
+                      )}
+                    </div>
+                    {canRetryDelivery && delivery.status !== 'sending' && (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        disabled={deliveryBusyId === delivery._id}
+                        onClick={() => void retryDelivery(delivery)}
+                      >
+                        {strings.DELIVERY_RETRY}
+                      </Button>
+                    )}
+                  </div>
+                )
+              })}
+              {deliveries.length > 20 && (
+                <Typography color="textSecondary">
+                  {strings.DELIVERY_SHOWING.replace('{shown}', '20').replace('{total}', String(deliveries.length))}
+                </Typography>
+              )}
+            </CardContent>
+          </Card>
+        )}
+        {totalRecords === 0 && deliveries.length === 0 && (
           <Card variant="outlined" className="empty-list">
             <CardContent>
               <Typography color="textSecondary">{strings.EMPTY_LIST}</Typography>
@@ -262,6 +375,11 @@ const NotificationList = ({ user }: NotificationListProps) => {
                         format(new Date(row.createdAt), _format, {
                           locale: _locale,
                         }),
+                      )}
+                      {/* Opfix26 C - agency label: the admin inbox mixes
+                          agencies, rows must say whose they are. */}
+                      {row.agencyName && (
+                        <Chip size="small" variant="outlined" label={row.agencyName} style={{ marginInlineStart: 8 }} />
                       )}
                     </div>
                     <div className="message-container">

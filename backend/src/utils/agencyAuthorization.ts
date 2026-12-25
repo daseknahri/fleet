@@ -4,6 +4,7 @@ import AgencyMembership from '../models/AgencyMembership'
 import AdminAccessLog from '../models/AdminAccessLog'
 import User from '../models/User'
 import * as logger from './logger'
+import { accessLogDedupeKey, shouldLogAdminAccess } from './accessLogDedupe'
 import type { Request, Response, NextFunction } from 'express'
 
 export type AgencyContext = {
@@ -337,6 +338,30 @@ export const adminSelectorSupplierIds = (req: Request): string[] => {
  * doing what, and when. Best-effort by design — a logging failure is
  * recorded in the server log and never refuses the call it audits.
  */
+// Opfix26 C (operator gap 15) - last-logged time per identical
+// admin read, so dashboard polling does not write the same audit
+// row every few seconds. In-memory by design: a restart simply
+// logs the next read again.
+const lastAccessLogAt = new Map<string, number>()
+
+const claimAccessLogSlot = (
+  actor: string,
+  agency: string | null,
+  action: string,
+  req: Request,
+): boolean => {
+  const key = accessLogDedupeKey(actor, agency, action, req.method, req.path)
+  const now = Date.now()
+  if (!shouldLogAdminAccess(req.method, lastAccessLogAt.get(key), now)) {
+    return false
+  }
+  lastAccessLogAt.set(key, now)
+  if (lastAccessLogAt.size > 5000) {
+    lastAccessLogAt.clear()
+  }
+  return true
+}
+
 export const logAdminCrossAgencyAccess = async (
   req: Request,
   supplierIds: string[],
@@ -347,14 +372,18 @@ export const logAdminCrossAgencyAccess = async (
     if (!actor || !mongoose.isValidObjectId(actor) || supplierIds.length === 0) {
       return
     }
-    const rows = supplierIds.map((agency) => ({
+    const rows = supplierIds
+      .filter((agency) => claimAccessLogSlot(actor, agency, action, req))
+      .map((agency) => ({
       actor: new mongoose.Types.ObjectId(actor),
       agency: new mongoose.Types.ObjectId(agency),
       action,
-      method: req.method,
-      path: req.path,
-    }))
-    await AdminAccessLog.insertMany(rows, { ordered: false })
+        method: req.method,
+        path: req.path,
+      }))
+    if (rows.length > 0) {
+      await AdminAccessLog.insertMany(rows, { ordered: false })
+    }
   } catch (err) {
     logger.error('[agencyAuthorization.logAdminCrossAgencyAccess] audit log failed', err)
   }
@@ -374,6 +403,9 @@ export const logAdminPlatformWideAccess = async (
   try {
     const actor = req.user?._id
     if (!actor || !mongoose.isValidObjectId(actor)) {
+      return
+    }
+    if (!claimAccessLogSlot(actor, null, action, req)) {
       return
     }
     await AdminAccessLog.create({

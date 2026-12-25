@@ -27,6 +27,7 @@ import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AdditionalDriver from '../models/AdditionalDriver'
 import * as logger from '../utils/logger'
 import { sendApiError } from '../utils/apiError'
+import { clientAttentionMatch, isPlausiblePhone } from '../utils/clientAttention'
 import { strictPage, strictSize } from '../utils/pagination'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { createLicenseCapabilityFilename, isValidLicenseCapabilityFilename } from '../utils/tempFileCapability'
@@ -3237,6 +3238,11 @@ export const getUsers = async (req: Request, res: Response) => {
         ],
       })
     }
+    if (filters?.attention === true) {
+      // Opfix26 C (operator gap 12) - dashboard action queue count:
+      // missing/expired documents OR an invalid stored phone.
+      $match.$and!.push({ $or: clientAttentionMatch(new Date()) } as mongoose.QueryFilter<env.User>)
+    }
     if (filters?.hasContracts === true) {
       $match.$and!.push({ 'contracts.0': { $exists: true } } as mongoose.QueryFilter<env.User>)
     }
@@ -3327,6 +3333,10 @@ export const getUsers = async (req: Request, res: Response) => {
             .some((d) => !!d && new Date(d as string).getTime() < now.getTime())
           row.documentsExpired = expired
           row.documentsMissing = !Array.isArray(documents) || documents.length === 0 || expired
+          // Opfix26 C - a stored phone that cannot be dialled (e.g.
+          // 0521454) is flagged, never presented as usable contact.
+          row.phoneInvalid = typeof row.phone === 'string' && row.phone.trim() !== ''
+            && !isPlausiblePhone(row.phone)
         }
         if (!canReadPrivateDocuments) {
           delete row.clientDocuments

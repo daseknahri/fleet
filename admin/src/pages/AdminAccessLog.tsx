@@ -15,6 +15,9 @@ import { strings as feedbackStrings } from '@/lang/action-feedback'
 import * as SupplierService from '@/services/SupplierService'
 import * as AdminAccessLogService from '@/services/AdminAccessLogService'
 import type { AdminAccessLogRow } from '@/services/AdminAccessLogService'
+import {
+  collapseAccessLogRows, accessLogLabelKey, humanizeAccessPath, humanizeAccessAction,
+} from '@/utils/accessLogLabels'
 
 const uiLocale = () => {
   const language = UserService.getLanguage()
@@ -98,6 +101,13 @@ const AdminAccessLog = () => {
   }
 
   const pageCount = Math.max(1, Math.ceil(total / size))
+  // Opfix26 C - consecutive identical polling rows collapse into one
+  // row with a repeat count (audit rows themselves are untouched).
+  const collapsedRows = collapseAccessLogRows(rows)
+  const pathLabel = (path?: string) => {
+    const key = accessLogLabelKey(path)
+    return key ? (strings as unknown as Record<string, string>)[key] : humanizeAccessPath(path)
+  }
 
   return (
     <Layout strict onLoad={setUser}>
@@ -162,14 +172,29 @@ const AdminAccessLog = () => {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {rows.map((row) => (
+                  {collapsedRows.map((row) => (
                     <TableRow key={row._id}>
-                      <TableCell>{formatDate(row.createdAt)}</TableCell>
+                      <TableCell>
+                        {formatDate(row.createdAt)}
+                        {row.repeats > 1 && (
+                          <div>
+                            <small title={`${formatDate(row.firstAt)} - ${formatDate(row.createdAt)}`}>
+                              {strings.REPEATS.replace('{count}', String(row.repeats))}
+                            </small>
+                          </div>
+                        )}
+                      </TableCell>
                       <TableCell>{displayName(row.actor)}</TableCell>
                       <TableCell>{row.agency === null ? strings.PLATFORM_WIDE : displayName(row.agency)}</TableCell>
-                      <TableCell>{row.action}</TableCell>
+                      <TableCell>
+                        {humanizeAccessAction(row.action)}
+                        <div><small>{row.action}</small></div>
+                      </TableCell>
                       <TableCell>{row.method || '—'}</TableCell>
-                      <TableCell>{row.path || '—'}</TableCell>
+                      <TableCell>
+                        {pathLabel(row.path) || '—'}
+                        {row.path && <div><small>{row.path}</small></div>}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

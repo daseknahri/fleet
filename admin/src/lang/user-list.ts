@@ -11,6 +11,9 @@ const strings = new LocalizedStrings({
     BALANCE_DUE: 'Solde dû',
     CLIENT_STATUS: 'Statut',
     DOCUMENTS: 'Documents',
+    PHONE_INVALID_WARNING: 'Numéro invalide ou trop court — à corriger',
+    DOCUMENTS_MISSING: 'Documents manquants',
+    DOCUMENTS_EXPIRED: 'Documents expirés',
   },
   en: {
     DELETE_USER: 'Are you sure you want to delete this user and all his data?',
@@ -21,6 +24,9 @@ const strings = new LocalizedStrings({
     BALANCE_DUE: 'Balance due',
     CLIENT_STATUS: 'Status',
     DOCUMENTS: 'Documents',
+    PHONE_INVALID_WARNING: 'Invalid or too-short number — fix it',
+    DOCUMENTS_MISSING: 'Missing documents',
+    DOCUMENTS_EXPIRED: 'Expired documents',
   },
   ar: {
     DELETE_USER: 'هل تريد حذف هذا المستخدم وجميع بياناته؟',
@@ -31,6 +37,9 @@ const strings = new LocalizedStrings({
     BALANCE_DUE: 'المبلغ المستحق',
     CLIENT_STATUS: 'الحالة',
     DOCUMENTS: 'المستندات',
+    PHONE_INVALID_WARNING: 'رقم غير صالح أو قصير جداً — صحّحه',
+    DOCUMENTS_MISSING: 'مستندات ناقصة',
+    DOCUMENTS_EXPIRED: 'مستندات منتهية',
   },
   es: {
     DELETE_USER: '¿Estás seguro de que quieres eliminar a este usuario y todos sus datos?',
@@ -41,6 +50,9 @@ const strings = new LocalizedStrings({
     BALANCE_DUE: 'Saldo adeudado',
     CLIENT_STATUS: 'Estado',
     DOCUMENTS: 'Documentos',
+    PHONE_INVALID_WARNING: 'Número no válido o demasiado corto — corríjalo',
+    DOCUMENTS_MISSING: 'Documentos faltantes',
+    DOCUMENTS_EXPIRED: 'Documentos vencidos',
   },
 })
 

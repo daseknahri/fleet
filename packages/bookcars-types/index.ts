@@ -2106,6 +2106,8 @@ export interface User {
   /** F5b (W2-04): per-row document flags (customer rows only). */
   documentsMissing?: boolean
   documentsExpired?: boolean
+  /** Opfix26 C: stored phone present but not diallable (too short/invalid). */
+  phoneInvalid?: boolean
   /** GA-PAR-22: trash / restore (client rows only — see backend models/User.ts). */
   deletedAt?: Date | null
   deletedBy?: string | User
@@ -3779,6 +3781,10 @@ export interface GetBookingCarsPayload {
 export interface Notification {
   _id: string
   user: string
+  /** Opfix26 C: agency (supplier owner) the row belongs to, when the
+   * admin inbox mixes agencies. Absent for the admin's own rows. */
+  agencyId?: string
+  agencyName?: string
   message: string
   booking?: string
   car?: string
@@ -3851,6 +3857,8 @@ export interface ClientListFilters {
   clientType?: ClientType | string
   missingDocs?: boolean
   hasContracts?: boolean
+  /** Opfix26 C: missing/expired documents OR an invalid stored phone. */
+  attention?: boolean
 }
 
 export interface GetUsersBody {
