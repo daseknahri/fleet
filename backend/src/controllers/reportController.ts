@@ -1,6 +1,6 @@
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
-import { escapeCsvCell as escapeCsv } from '../utils/csv'
+import { csvDocument, escapeCsvCell as escapeCsv } from '../utils/csv'
 import * as types from ':bookcars-types'
 import * as env from '../config/env.config'
 import Booking from '../models/Booking'
@@ -279,7 +279,7 @@ const supplierFor = (req: Request) => {
 }
 const makeCsv = (rows: Array<Record<string, unknown>>) => {
   const keys = Object.keys(rows[0] || {})
-  return [keys.join(','), ...rows.map((row) => keys.map((k) => escapeCsv(row[k])).join(','))].join('\r\n') + '\r\n'
+  return csvDocument([keys.join(','), ...rows.map((row) => keys.map((k) => escapeCsv(row[k])).join(','))])
 }
 
 const resolveRange = (query: Request['query']) => {
@@ -891,6 +891,9 @@ export const builderCsv = async (req: Request, res: Response) => {
       key: row.key,
       carId: row.carId || '',
       carName: row.carName || '',
+      // OpFix27 D: the JSON row carries carTrashed; the CSV dropped
+      // it, so a trashed car's money read as live in the export.
+      carTrashed: row.carTrashed ? 'true' : 'false',
       contractAmount: row.contractAmount,
       collected: row.collected,
       rentRefunded: '',
@@ -912,6 +915,7 @@ export const builderCsv = async (req: Request, res: Response) => {
       key: 'TOTAL',
       carId: result.carId || '',
       carName: '',
+      carTrashed: 'false',
       contractAmount: result.totals.contractAmount,
       collected: result.totals.collected,
       rentRefunded: result.totals.rentRefunded,

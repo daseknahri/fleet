@@ -84,16 +84,19 @@ export const damageLiability = (
   excluded: boolean,
   insurance: bookcarsTypes.BookingInsurance | undefined | null,
 ): number => {
+  // OpFix27 D: a negative/NaN/infinite devis is no devis — it must
+  // never become a negative client share (a charge that pays out).
+  const devis = Number.isFinite(devisAmount) && devisAmount > 0 ? devisAmount : 0
   if (excluded) {
-    return devisAmount
+    return devis
   }
   // RC-only (incl. legacy snapshots with no cap recorded): full devis.
   if (insurance?.rcOnlyFullLiability || (insurance?.type === bookcarsTypes.CarInsuranceType.RcOnly && insurance?.liabilityCap === undefined)) {
-    return devisAmount
+    return devis
   }
   const rawCap = Number(insurance?.liabilityCap ?? insurance?.franchiseAmount ?? DEFAULT_FRANCHISE_MAD)
   const cap = Number.isFinite(rawCap) && rawCap >= 0 ? rawCap : DEFAULT_FRANCHISE_MAD
-  return Math.min(devisAmount, cap)
+  return Math.min(devis, cap)
 }
 
 /**
