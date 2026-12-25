@@ -1466,8 +1466,9 @@ export interface Booking extends Document {
   confirmedBy?: Types.ObjectId
   confirmedAt?: Date
   /** R13-LIFE-08 — payment deadline for a confirmed hold: default 7
-   * days before pickup (immediate — now — when pickup is within 7
-   * days); an explicit paymentDueBy / paymentDueInDays at confirm
+   * days before pickup (at pickup when pickup is within 7 days,
+   * never before it - opfix26 B); an explicit paymentDueBy /
+   * paymentDueInDays at confirm
    * time overrides it. Staff-queue trigger only: no auto-release,
    * no auto-no-show at the deadline. */
   paymentDueBy?: Date

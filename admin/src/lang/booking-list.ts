@@ -39,6 +39,7 @@ const strings = new LocalizedStrings({
     TIME_TO_CONFIRM: 'heure à confirmer',
     RETURN_TIME_HINT: 'Heure de retour 00:00 — indiquez l’heure réelle de retour pour que client et équipe aient la même heure.',
     PICKUP_TIME_HINT: 'Heure de départ 00:00 — indiquez l’heure réelle de départ pour que client et équipe aient la même heure.',
+    DAY_COUNT_PROVISIONAL: '(provisoire — heures à confirmer)',
   },
   ar: {
     REFERENCE: 'المرجع',
@@ -77,6 +78,7 @@ const strings = new LocalizedStrings({
     TIME_TO_CONFIRM: 'الوقت يحتاج تأكيدًا',
     RETURN_TIME_HINT: 'وقت الإرجاع 00:00 — حدّد وقت الإرجاع الحقيقي حتى يتفق الزبون والفريق على نفس الساعة.',
     PICKUP_TIME_HINT: 'وقت الانطلاق 00:00 — حدّد وقت الانطلاق الحقيقي حتى يتفق الزبون والفريق على نفس الساعة.',
+    DAY_COUNT_PROVISIONAL: '(مؤقت — الوقت يحتاج تأكيدًا)',
   },
   en: {
     REFERENCE: 'Reference',
@@ -115,6 +117,7 @@ const strings = new LocalizedStrings({
     TIME_TO_CONFIRM: 'time to confirm',
     RETURN_TIME_HINT: 'Return time is 00:00 — set the real return time so the client and staff plan on the same hour.',
     PICKUP_TIME_HINT: 'Pickup time is 00:00 — set the real pickup time so the client and staff plan on the same hour.',
+    DAY_COUNT_PROVISIONAL: '(provisional — times to confirm)',
   },
   es: {
     REFERENCE: 'Referencia',
@@ -153,6 +156,7 @@ const strings = new LocalizedStrings({
     TIME_TO_CONFIRM: 'hora por confirmar',
     RETURN_TIME_HINT: 'Hora de devolución 00:00: indique la hora real de devolución para que cliente y equipo compartan la misma hora.',
     PICKUP_TIME_HINT: 'Hora de salida 00:00: indique la hora real de salida para que cliente y equipo compartan la misma hora.',
+    DAY_COUNT_PROVISIONAL: '(provisional: horas por confirmar)',
   },
 })
 

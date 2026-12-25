@@ -45,7 +45,7 @@ import StatusList from './StatusList'
 import BookingStatus from './BookingStatus'
 
 import { formatDateTime as formatAgencyDateTime, formatPlannedDateTime, formatAmount, isolateBidi } from '@/utils/format'
-import { isAgencyMidnight } from '@/utils/bookingTruth'
+import { isAgencyMidnight, plannedTimesUnconfirmed } from '@/utils/bookingTruth'
 
 import '@/assets/css/booking-list.css'
 
@@ -775,7 +775,7 @@ const BookingList = ({
                   </div>
                   <div className="booking-card__meta">
                     <span>
-                      <strong>{helper.getDaysShort(bookcarsHelper.days(from, to), _language)}</strong>
+                      <strong>{helper.getDaysShort(bookcarsHelper.days(from, to), _language)}</strong>{plannedTimesUnconfirmed(from, to) && <small>{` ${strings.DAY_COUNT_PROVISIONAL}`}</small>}
                       {` · ${bookcarsHelper.capitalize(format(actualFrom || from, _format, { locale: _locale }))}${!actualFrom && isAgencyMidnight(from) ? ` (${strings.TIME_TO_CONFIRM})` : ''} → ${bookcarsHelper.capitalize(format(actualTo || to, _format, { locale: _locale }))}${!actualTo && isAgencyMidnight(to) ? ` (${strings.TIME_TO_CONFIRM})` : ''}`}
                       {from > to && (<> <small className="booking-date-warning">{strings.INVERTED_DATES}</small></>)}
                     </span>

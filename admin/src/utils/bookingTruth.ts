@@ -37,3 +37,54 @@ export const isAgencyMidnight = (value: Date | string | undefined | null): boole
   const get = (type: string) => Number(parts.find((part) => part.type === type)?.value || 0)
   return get('hour') % 24 === 0 && get('minute') === 0 && get('second') === 0
 }
+
+/**
+ * Opfix26 B - a planned endpoint at stored 00:00 means the hour was
+ * never chosen, so the priced day count (wall-calendar ceil, e.g.
+ * 25->27 Dec 00:00 = exactly 2) is provisional: correcting one end
+ * to a real hour can move the ceil. The count itself is NOT changed
+ * here (money truth needs the real times first); screens label it
+ * provisional and new bookings must pick real times.
+ */
+export const plannedTimesUnconfirmed = (
+  from: Date | string | undefined | null,
+  to: Date | string | undefined | null,
+): boolean => isAgencyMidnight(from) || isAgencyMidnight(to)
+
+/** Opfix26 B - below a quarter tank at handover/return is flagged. */
+export const LOW_FUEL_THRESHOLD_PERCENT = 25
+
+export const isLowFuel = (fuelLevel: number | undefined | null): boolean => (
+  typeof fuelLevel === 'number' && Number.isFinite(fuelLevel)
+  && fuelLevel < LOW_FUEL_THRESHOLD_PERCENT
+)
+
+export type ProofUiVisibility = {
+  guidedPhotos: boolean
+  qr: boolean
+  qrKind: 'photos-video' | 'video' | 'photos' | null
+  photoUpload: boolean
+  videoUpload: boolean
+}
+
+/**
+ * Opfix26 B - what the inspection proof UI may offer per effective
+ * mode. Video-only (incl. the non-explicit default) must not show a
+ * guided-photos progress or a "photos+video" QR label; photos-only
+ * must not offer video; none offers neither. The QR itself stays
+ * available wherever phone proof is accepted, labelled by what it
+ * actually captures for the mode.
+ */
+export const proofUiVisibility = (mode: string, explicit: boolean): ProofUiVisibility => {
+  if (explicit && mode === 'none') {
+    return { guidedPhotos: false, qr: false, qrKind: null, photoUpload: false, videoUpload: false }
+  }
+  if (explicit && mode === 'photosOnly') {
+    return { guidedPhotos: true, qr: true, qrKind: 'photos', photoUpload: true, videoUpload: false }
+  }
+  if (explicit && mode === 'photosAndVideo') {
+    return { guidedPhotos: true, qr: true, qrKind: 'photos-video', photoUpload: true, videoUpload: true }
+  }
+  // Explicit video-only, and the non-explicit video default.
+  return { guidedPhotos: false, qr: true, qrKind: 'video', photoUpload: false, videoUpload: true }
+}

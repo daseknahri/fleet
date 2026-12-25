@@ -16,7 +16,7 @@ import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate, formatAmount, MAX_MONEY_AMOUNT } from '@/utils/format'
 import { distinctReceivedCount, isQrExpired, mergePhoneMedia, qrLegSwitchNeedsWarning } from '@/utils/qrPhoneMedia'
-import { depositCollectionState } from '@/utils/bookingTruth'
+import { depositCollectionState, isLowFuel, proofUiVisibility } from '@/utils/bookingTruth'
 
 interface Props {
   bookingId: string
@@ -604,12 +604,17 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
   const proofMode = proofState?.mode || bookcarsTypes.InspectionProofMode.VideoOnly
   const proofExplicit = !!proofState?.explicit
   const proofNone = proofExplicit && proofMode === bookcarsTypes.InspectionProofMode.None
-  const proofNeedsPhotos = proofExplicit
-    && (proofMode === bookcarsTypes.InspectionProofMode.PhotosAndVideo
-      || proofMode === bookcarsTypes.InspectionProofMode.PhotosOnly)
-  const proofNeedsVideo = !proofExplicit
-    || proofMode === bookcarsTypes.InspectionProofMode.PhotosAndVideo
-    || proofMode === bookcarsTypes.InspectionProofMode.VideoOnly
+  // Opfix26 B - one visibility rule per mode: video-only shows no
+  // guided-photos progress and a video QR label, photos-only offers
+  // no video, none offers neither.
+  const proofUi = proofUiVisibility(proofMode, proofExplicit)
+  const proofNeedsPhotos = proofUi.photoUpload
+  const proofNeedsVideo = proofUi.videoUpload
+  const qrLabel = (leg: 'handover' | 'return'): string => {
+    if (proofUi.qrKind === 'video') return leg === 'handover' ? strings.QR_HANDOVER_VIDEO : strings.QR_RETURN_VIDEO
+    if (proofUi.qrKind === 'photos') return leg === 'handover' ? strings.QR_HANDOVER_PHOTOS : strings.QR_RETURN_PHOTOS
+    return leg === 'handover' ? strings.QR_HANDOVER : strings.QR_RETURN
+  }
   const proofModeLabel = (mode: bookcarsTypes.InspectionProofMode) => ({
     [bookcarsTypes.InspectionProofMode.PhotosAndVideo]: strings.PROOF_PHOTOS_VIDEO,
     [bookcarsTypes.InspectionProofMode.VideoOnly]: strings.PROOF_VIDEO_ONLY,
@@ -1125,7 +1130,15 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
             {!inspections.length && <Typography color="text.secondary">{strings.EMPTY_INSPECTIONS}</Typography>}
             {inspections.map((x) => (
               <div key={x._id} style={{ marginBottom: 4 }}>
-                <Typography variant="body2">{`${inspectionTypeLabel(x.type)} | ${formatDateTime(x.occurredAt)} | ${x.odometer ?? '-'} | ${x.fuelLevel ?? '-'}% | ${x.damageNote || x.condition || ''}`}</Typography>
+                <Typography variant="body2">
+                  {`${inspectionTypeLabel(x.type)} | ${formatDateTime(x.occurredAt)} | ${strings.ODOMETER}: ${x.odometer ?? '-'} | ${strings.FUEL}: ${x.fuelLevel ?? '-'}%`}
+                  {isLowFuel(x.fuelLevel) && <Chip size="small" color="warning" label={strings.LOW_FUEL} style={{ marginInlineStart: 6 }} />}
+                </Typography>
+                {(x.condition || x.damageNote) && (
+                  <Typography variant="body2" color="text.secondary">
+                    {`${x.condition ? `${strings.CONDITION}: ${x.condition}` : ''}${x.condition && x.damageNote ? ' | ' : ''}${x.damageNote ? `${strings.DAMAGE}: ${x.damageNote}` : ''}`}
+                  </Typography>
+                )}
                 {x.checklist && CHECKLIST_ITEMS.filter((item) => x.checklist![item.key] !== undefined).map((item) => (
                   <Typography key={item.key} variant="body2" color="text.secondary">{`${item.label()}: ${x.checklist![item.key] ? strings.YES : strings.NO}`}</Typography>
                 ))}
@@ -1176,6 +1189,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               </>
             )}
             <Divider sx={{ my: 1 }} />
+            <Typography variant="subtitle2" component="h4">{strings.NEW_INSPECTION_READINGS}</Typography>
             <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
               <TextField label={strings.ODOMETER} type="number" required value={form.odometer} onChange={(e) => { readingsTouchedRef.current = true; setForm({ ...form, odometer: e.target.value }) }} inputProps={{ min: 0 }} helperText={prefillHint || helpStrings.CAR_C28_ODO} />
               <TextField label={strings.FUEL} type="number" required value={form.fuelLevel} onChange={(e) => { readingsTouchedRef.current = true; setForm({ ...form, fuelLevel: e.target.value }) }} inputProps={{ min: 0, max: 100 }} error={form.fuelLevel !== '' && (Number(form.fuelLevel) < 0 || Number(form.fuelLevel) > 100)} helperText={helpStrings.BK_H23} />
@@ -1183,6 +1197,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               <TextField label={strings.CONDITION} value={form.condition} onChange={(e) => setForm({ ...form, condition: e.target.value })} />
               <TextField label={strings.DAMAGE} value={form.damageNote} onChange={(e) => setForm({ ...form, damageNote: e.target.value })} />
             </div>
+            {isLowFuel(form.fuelLevel === '' ? undefined : Number(form.fuelLevel)) && <Alert severity="warning" sx={{ mt: 1 }}>{strings.LOW_FUEL}</Alert>}
             <Typography variant="subtitle2" component="h4">{strings.CHECKLIST}</Typography>
             <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
               {CHECKLIST_ITEMS.map((item) => (
@@ -1229,15 +1244,18 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               </Typography>
             </div>
             {proofNone && <Alert severity="info" sx={{ mt: 1 }}>{strings.PROOF_NONE_NOTE}</Alert>}
-            {!proofNone && (
-              <Typography variant="subtitle2" component="h4">{`${strings.PHOTO_SLOTS} — ${PHOTO_SLOTS.filter((slot) => slot !== bookcarsTypes.InspectionPhotoSlot.Extra && slotPhotos[slot]).length}/6 ${strings.GUIDED_PROGRESS}${videoFiles.length ? ` · ${strings.VIDEO_PROOF} ✓` : ''}`}</Typography>
+            {proofUi.guidedPhotos && (
+              <Typography variant="subtitle2" component="h4">{`${strings.PHOTO_SLOTS} — ${PHOTO_SLOTS.filter((slot) => slot !== bookcarsTypes.InspectionPhotoSlot.Extra && slotPhotos[slot]).length}/6 ${strings.GUIDED_PROGRESS}${proofUi.videoUpload && videoFiles.length ? ` · ${strings.VIDEO_PROOF} ✓` : ''}`}</Typography>
+            )}
+            {proofUi.qrKind === 'video' && (
+              <Typography variant="subtitle2" component="h4">{`${strings.VIDEO_PROOF}${videoFiles.length ? ' ✓' : ''}`}</Typography>
             )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-              {!proofNone && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('handover')}>{strings.QR_HANDOVER}</Button>}
-              {!proofNone && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('return')}>{strings.QR_RETURN}</Button>}
+              {proofUi.qr && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('handover')}>{qrLabel('handover')}</Button>}
+              {proofUi.qr && <Button size="small" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => requestQr('return')}>{qrLabel('return')}</Button>}
               {qrLink && (
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 340, minWidth: 0 }}>
-                  <Typography variant="subtitle2">{qrLink.type === bookcarsTypes.InspectionType.Return ? strings.QR_RETURN : strings.QR_HANDOVER}</Typography>
+                  <Typography variant="subtitle2">{qrLabel(qrLink.type === bookcarsTypes.InspectionType.Return ? 'return' : 'handover')}</Typography>
                   <img src={qrLink.qrPngDataUrl} alt={strings.QR_PHONE} width={220} height={220} style={{ maxWidth: '100%', height: 'auto', opacity: qrExpired ? 0.35 : 1, filter: qrExpired ? 'grayscale(1)' : undefined }} />
                   {qrExpired && <Alert severity="warning">{strings.QR_EXPIRED}</Alert>}
                   <Typography variant="caption">{strings.QR_HELP}</Typography>

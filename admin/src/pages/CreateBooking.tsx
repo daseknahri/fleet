@@ -54,7 +54,7 @@ import type { DeliveryLegForm } from '@/components/DeliveryFields'
 
 import useDirtyFormWarning from '@/hooks/useDirtyFormWarning'
 import { defaultBookingWindow, normalizeSlotWindow, plusOneDaySameTime } from '@/utils/bookingTimes'
-import { isAgencyMidnight } from '@/utils/bookingTruth'
+import { isAgencyMidnight, plannedTimesUnconfirmed } from '@/utils/bookingTruth'
 import '@/assets/css/create-booking.css'
 
 const CreateBooking = () => {
@@ -293,6 +293,16 @@ const CreateBooking = () => {
     setSubmitError('')
     if (!carObj || fromError || toError) {
       setSubmitError(strings.REQUIRED_FIELDS)
+      return
+    }
+
+    // Opfix26 B - a new booking needs real pickup/return hours: a
+    // stored 00:00 is a date-only placeholder, and pricing the day
+    // count from it is provisional at best. Existing bookings stay
+    // editable in UpdateBooking (hints only) so other fixes are
+    // never trapped behind a time correction.
+    if (plannedTimesUnconfirmed(data.from, data.to)) {
+      setSubmitError(isAgencyMidnight(data.from) ? blStrings.PICKUP_TIME_HINT : blStrings.RETURN_TIME_HINT)
       return
     }
 
@@ -669,6 +679,7 @@ const CreateBooking = () => {
                 }}
                 language={UserService.getLanguage()}
               />
+              {isAgencyMidnight(from) && <p className="form-help" role="note">{blStrings.PICKUP_TIME_HINT}</p>}
             </FormControl>
 
             <FormControl fullWidth margin="dense">
@@ -1073,7 +1084,7 @@ const CreateBooking = () => {
                 {previewPrice !== undefined && from && to
                   ? (
                     <>
-                      {`${helper.getDays(bookcarsHelper.days(from, to))} · ${strings.PREVIEW_TOTAL.split('{amount}')[0]}`}
+                      {`${helper.getDays(bookcarsHelper.days(from, to))}${plannedTimesUnconfirmed(from, to) ? ` ${blStrings.DAY_COUNT_PROVISIONAL}` : ''} · ${strings.PREVIEW_TOTAL.split('{amount}')[0]}`}
                       <bdi dir="ltr">{bookcarsHelper.formatPrice(previewPrice, commonStrings.CURRENCY, UserService.getLanguage())}</bdi>
                     </>
                   )
