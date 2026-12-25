@@ -8,6 +8,8 @@ import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
 import CashSession from '../models/CashSession'
 import RentalPayment from '../models/RentalPayment'
 import RecurringObligation from '../models/RecurringObligation'
+import AgentSettlement from '../models/AgentSettlement'
+import ClientCredit from '../models/ClientCredit'
 import { linkExpensePaymentToBank, linkExpensePaymentToCash, recomputeExpensePaid } from '../utils/expensePayment'
 import { isBankLikeExpenseMethod } from '../utils/expensePaymentCap'
 import { getFinancingPaidByCar } from '../utils/financingPaid'
@@ -256,7 +258,7 @@ export const list = async (req: Request, res: Response) => {
 
 const normalizePayload = (payload: bookcarsTypes.UpsertRecurringObligationPayload) => {
   const title = String(payload.title || '').trim()
-  const amount = typeof payload.amount === 'number' ? payload.amount : NaN
+  const amount = typeof payload.amount === 'number' && Number.isFinite(payload.amount) ? Math.round(payload.amount * 100) / 100 : NaN
   const firstDueDate = new Date(payload.firstDueDate)
   const endDate = payload.endDate === undefined || payload.endDate === null
     ? null
@@ -313,6 +315,17 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('Invalid recurring obligation: select a vehicle of your agency, or work inside an agency for an agency-level obligation.')
       return
     }
+    // Full-proc B: two active manual loans for one car double the
+    // monthly due (the derived loan is suppressed by the first).
+    if (payload.kind === bookcarsTypes.RecurringObligationKind.Loan && payload.car) {
+      const duplicateLoan = await RecurringObligation.exists({
+        supplier, car: payload.car, kind: bookcarsTypes.RecurringObligationKind.Loan, active: true,
+      })
+      if (duplicateLoan) {
+        res.status(409).send('RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second monthly payment.')
+        return
+      }
+    }
     const row = await RecurringObligation.create({ ...payload, supplier })
     await row.populate('car', 'name licensePlate')
     res.status(201).json(row)
@@ -342,6 +355,34 @@ export const update = async (req: Request, res: Response) => {
     if (!supplier || supplier !== row.supplier.toString()) {
       res.status(400).send('Invalid recurring obligation: the vehicle must belong to the same agency.')
       return
+    }
+    // Full-proc B: once a period is recorded, changing the anchor,
+    // frequency, kind or vehicle orphans the paid period keys and
+    // the same month becomes due again under a new key (double
+    // pay). Amount/title/vendor stay editable; structure changes
+    // need a new obligation (deactivate this one first).
+    const structureChanged = payload.kind !== row.kind
+      || payload.frequency !== row.frequency
+      || String(payload.car || '') !== String(row.car || '')
+      || payload.firstDueDate.getTime() !== new Date(row.firstDueDate).getTime()
+    if (structureChanged) {
+      const recordedPeriod = await MaintenanceExpense.exists({
+        supplier: row.supplier, recurringKey: `obl:${row._id.toString()}`,
+      })
+      if (recordedPeriod) {
+        res.status(409).send('RECURRING_STRUCTURE_LOCKED: This obligation already has recorded periods, so its vehicle, kind, frequency and first due date cannot change (paid periods would become due again). Deactivate it and add a new obligation instead.')
+        return
+      }
+    }
+    if (payload.kind === bookcarsTypes.RecurringObligationKind.Loan && payload.car && payload.active) {
+      const duplicateLoan = await RecurringObligation.exists({
+        _id: { $ne: row._id }, supplier, car: payload.car,
+        kind: bookcarsTypes.RecurringObligationKind.Loan, active: true,
+      })
+      if (duplicateLoan) {
+        res.status(409).send('RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second monthly payment.')
+        return
+      }
     }
     Object.assign(row, { ...payload, car: payload.car || undefined, endDate: payload.endDate || undefined })
     await row.save()
@@ -444,6 +485,14 @@ export const recordPayment = async (req: Request, res: Response) => {
       return
     }
     const amount = round2(body.amount !== undefined ? body.amount : remaining)
+    // Full-proc B: paying more than the period still owes used to
+    // silently raise the bill to the typed amount (extra-zero typo =
+    // real cash out, period closed). Refuse plainly; a genuinely
+    // higher premium/instalment is edited on the obligation first.
+    if (amount > remaining + 0.005) {
+      res.status(409).send(`RECURRING_OVERPAY: ${period} still owes ${remaining} ${env.BASE_CURRENCY.toUpperCase()}; recording ${amount} would overpay this period. If the amount really changed, edit the obligation amount first, then record the payment.`)
+      return
+    }
     // Cash needs an open cash session BEFORE any record is created,
     // exactly like the expense-payment flow (no orphan unpaid bill).
     if (method === bookcarsTypes.RentalPaymentMethod.Cash) {
@@ -544,13 +593,19 @@ export const cashflow = async (req: Request, res: Response) => {
     const supplierFilter = scope.supplier
       ? { supplier: new mongoose.Types.ObjectId(scope.supplier as string) }
       : {}
-    const [incomeRows, paymentRows, untrackedRows, dueItems] = await Promise.all([
+    const [incomeRows, paymentRows, untrackedRows, dueItems, agentRows, creditRefundRows] = await Promise.all([
       RentalPayment.aggregate<{ _id: string, total: number }>([
         {
           $match: {
             ...supplierFilter,
             date: { $gte: range.start, $lt: range.end },
             status: bookcarsTypes.RentalPaymentStatus.Posted,
+            // Full-proc B: the summary is in base currency — foreign
+            // legs must never sum 1:1 into MAD, and Adjustment legs
+            // (client-credit apply, breakdown carry) are reclassified
+            // money already counted when first collected.
+            currency: env.BASE_CURRENCY.toUpperCase(),
+            source: { $ne: bookcarsTypes.RentalPaymentSource.Adjustment },
           },
         },
         {
@@ -603,6 +658,17 @@ export const cashflow = async (req: Request, res: Response) => {
         { $group: { _id: '$type', total: { $sum: '$amount' } } },
       ]),
       buildDueItems(req, month),
+      // Full-proc B: agent settlements and client-credit refunds are
+      // real money out that no expense payment records — count them
+      // in outs.other or net overstates the month by exactly them.
+      AgentSettlement.aggregate<{ _id: null, total: number }>([
+        { $match: { ...supplierFilter, confirmedAt: { $gte: range.start, $lt: range.end } } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ]),
+      ClientCredit.aggregate<{ _id: null, total: number }>([
+        { $match: { ...supplierFilter, kind: 'refund', currency: env.BASE_CURRENCY.toUpperCase(), createdAt: { $gte: range.start, $lt: range.end } } },
+        { $group: { _id: null, total: { $sum: '$amount' } } },
+      ]),
     ])
     const purposeTotal = (purpose: string): number => round2(Number(incomeRows.find((r) => r._id === purpose)?.total || 0))
     const rentIncome = purposeTotal(bookcarsTypes.RentalPaymentPurpose.Rent)
@@ -617,6 +683,7 @@ export const cashflow = async (req: Request, res: Response) => {
       outs[cashFlowGroupForExpenseType(row._id)] = round2(outs[cashFlowGroupForExpenseType(row._id)] + Number(row.total || 0))
       untrackedOuts = round2(untrackedOuts + Number(row.total || 0))
     }
+    outs.other = round2(outs.other + Number(agentRows[0]?.total || 0) + Number(creditRefundRows[0]?.total || 0))
     const outsTotal = round2(outs.loan + outs.insurance + outs.maintenance + outs.other)
     const income = round2(rentIncome + chargeIncome)
     const dueUnpaid = dueItems.filter((i) => !i.needsAmount && i.remainingAmount > 0.005)

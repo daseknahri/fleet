@@ -8,6 +8,7 @@ import i18n from '../lang/i18n'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { clientCreditBalance, creditSpendable } from '../utils/clientCredit'
 import { getPurposeRemaining, postRentalPayment, LedgerError } from '../utils/ledger'
+import { assertJournalOutPossible, postJournalOut, JournalOutError } from '../utils/journalOut'
 
 /**
  * Full-SAAS gap hunt 2026-12-24 (Track A) — client credit ledger API.
@@ -52,9 +53,19 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 const debitCredit = async (args: {
   supplier: string, client: string, kind: 'apply' | 'refund', amount: number, currency: string,
   appliedBooking?: string, reason: string, actor?: string, idempotencyKey: string,
-}): Promise<'ok' | 'duplicate' | 'insufficient'> => {
+}): Promise<'ok' | 'duplicate' | 'insufficient' | 'mismatch'> => {
   const existing = await ClientCredit.findOne({ supplier: args.supplier, idempotencyKey: args.idempotencyKey }).lean()
-  if (existing) return 'duplicate'
+  if (existing) {
+    // Full-proc B: a replay must be the SAME debit. Reusing a key for
+    // another client/booking/kind/amount used to return the other
+    // debit's amount as success — money truth by coincidence.
+    const same = existing.kind === args.kind
+      && existing.client.toString() === args.client
+      && Math.abs(Number(existing.amount) - args.amount) <= 0.005
+      && (existing.currency || 'MAD').toUpperCase() === args.currency
+      && String(existing.appliedBooking || '') === String(args.appliedBooking || '')
+    return same ? 'duplicate' : 'mismatch'
+  }
   let entry
   try {
     entry = await ClientCredit.create({
@@ -122,6 +133,10 @@ export const applyClientCredit = async (req: Request, res: Response) => {
       appliedBooking: bookingId, reason: 'Applied to contract rent',
       actor: recordedBy(req), idempotencyKey,
     })
+    if (debit === 'mismatch') {
+      res.status(409).send('CLIENT_CREDIT_IDEMPOTENCY_MISMATCH: This idempotency key was already used for a different client-credit operation.')
+      return
+    }
     if (debit === 'duplicate') {
       const existing = await ClientCredit.findOne({ supplier, idempotencyKey }).lean()
       res.json({ applied: existing?.amount ?? amount, currency, balance, duplicate: true })
@@ -139,6 +154,10 @@ export const applyClientCredit = async (req: Request, res: Response) => {
         amount,
         currency,
         method: bookcarsTypes.RentalPaymentMethod.Other,
+        // Adjustment source: no new cash arrived (collected on the
+        // source contract) — cash-flow/report income excludes it so
+        // the same money is never counted as income twice.
+        source: bookcarsTypes.RentalPaymentSource.Adjustment,
         purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
         idempotencyKey: `rent-${idempotencyKey}`,
         actorId: req.user?._id,
@@ -172,6 +191,20 @@ export const refundClientCredit = async (req: Request, res: Response) => {
       return
     }
     const currency = typeof req.body?.currency === 'string' && req.body.currency ? req.body.currency.toUpperCase() : 'MAD'
+    // Full-proc B: a credit refund is real money leaving. The method
+    // decides the journal leg (default cash); cash without an open
+    // session is refused before the balance is debited.
+    const method = typeof req.body?.method === 'string' && req.body.method ? req.body.method : bookcarsTypes.RentalPaymentMethod.Cash
+    if (!Object.values(bookcarsTypes.RentalPaymentMethod).includes(method as bookcarsTypes.RentalPaymentMethod)) {
+      res.status(400).send('Invalid client credit refund method')
+      return
+    }
+    try {
+      await assertJournalOutPossible({ supplier, currency, method })
+    } catch (err) {
+      if (err instanceof JournalOutError) { res.status(409).send(err.message); return }
+      throw err
+    }
     const entries = await ClientCredit.find({ supplier, client }).lean()
     const balance = clientCreditBalance(entries as never, currency)
     const amount = creditSpendable(balance, requested)
@@ -186,6 +219,10 @@ export const refundClientCredit = async (req: Request, res: Response) => {
       supplier, client, kind: 'refund', amount, currency,
       reason: reason.slice(0, 1000), actor: recordedBy(req), idempotencyKey,
     })
+    if (debit === 'mismatch') {
+      res.status(409).send('CLIENT_CREDIT_IDEMPOTENCY_MISMATCH: This idempotency key was already used for a different client-credit operation.')
+      return
+    }
     if (debit === 'duplicate') {
       const existing = await ClientCredit.findOne({ supplier, idempotencyKey }).lean()
       res.json({ refunded: existing?.amount ?? amount, currency, balance, duplicate: true })
@@ -195,7 +232,23 @@ export const refundClientCredit = async (req: Request, res: Response) => {
       res.status(409).send('CLIENT_CREDIT_EMPTY: This client has no credit balance to refund.')
       return
     }
-    res.json({ refunded: amount, currency, balance: Math.max(0, r2(balance - amount)) })
+    let journalLinked = false
+    try {
+      const journal = await postJournalOut({
+        supplier, amount, currency, method,
+        note: `Client credit refund: ${reason.slice(0, 900)}`,
+        idempotencyKey: `credit-refund-${idempotencyKey}`,
+        actor: recordedBy(req),
+      })
+      journalLinked = journal.linked
+    } catch (journalErr) {
+      // Roll the debit back: balance must never drop without the
+      // money-out trace the drawer/bank reconciliation reads.
+      await ClientCredit.deleteOne({ supplier, idempotencyKey }).catch(() => undefined)
+      if (journalErr instanceof JournalOutError) { res.status(409).send(journalErr.message); return }
+      throw journalErr
+    }
+    res.json({ refunded: amount, currency, balance: Math.max(0, r2(balance - amount)), journalLinked })
   } catch (err) {
     logger.error('[clientCredit.refund]', err)
     res.status(500).send(i18n.t('ERROR'))

@@ -373,7 +373,26 @@ export const update = async (req: Request, res: Response) => {
     quote.taxAmount = totals.taxAmount
     quote.taxRate = totals.taxRate
     quote.total = totals.total
-    await quote.save()
+    // Full-proc B: only a still-Draft quote may be edited — a quote
+    // sent/accepted between load and save must not have its amounts
+    // rewritten under the client.
+    const savedQuote = await Quote.findOneAndUpdate(
+      { _id: quote._id, status: bookcarsTypes.QuoteStatus.Draft },
+      {
+        $set: {
+          booking: quote.booking, client: quote.client, clientSnapshot: quote.clientSnapshot,
+          car: quote.car, carLabel: quote.carLabel, days: quote.days, dailyRate: quote.dailyRate,
+          currency: quote.currency, subtotal: quote.subtotal, taxAmount: quote.taxAmount,
+          taxRate: quote.taxRate, total: quote.total,
+        },
+      },
+      { new: true },
+    )
+    if (!savedQuote) {
+      res.status(409).send('Only draft quotes can be edited')
+      return
+    }
+    Object.assign(quote, savedQuote.toObject())
     await quote.populate(populate)
     res.json(quote)
   } catch (err) {
@@ -400,10 +419,19 @@ export const transition = async (req: Request, res: Response) => {
     if (!allowed.includes(target)) {
       res.status(409).send(`Illegal quote transition: ${quote.status} -> ${target || '(none)'}`); return
     }
-    quote.status = target as bookcarsTypes.QuoteStatus
-    await quote.save()
-    await quote.populate(populate)
-    res.json(quote)
+    // Full-proc B: conditional transition — two taps racing
+    // (sent vs expired) must not both succeed last-writer-wins.
+    const moved = await Quote.findOneAndUpdate(
+      { _id: quote._id, status: quote.status },
+      { $set: { status: target } },
+      { new: true },
+    )
+    if (!moved) {
+      res.status(409).send('QUOTE_TRANSITION_CONFLICT: This quote changed while updating. Reload and retry.')
+      return
+    }
+    await moved.populate(populate)
+    res.json(moved)
   } catch (err) {
     logger.error('[quote.transition]', err); res.status(500).send(i18n.t('ERROR'))
   }
@@ -505,6 +533,14 @@ export const convert = async (req: Request, res: Response) => {
     // generic 'booking' subject no longer count — a fresh request is
     // opened below so the manager approves this exact conversion.
     const receivable = await getContractReceivable(booking as never)
+    // Full-proc B: a foreign-currency quote skipped the approval
+    // gate entirely (diff compared only on currency match) and
+    // converted into a foreign invoice against a MAD contract.
+    // Refuse plainly: re-issue the quote in the contract currency.
+    if (quoteCurrency !== receivable.currency) {
+      res.status(409).send(`QUOTE_CURRENCY_MISMATCH: This quote is in ${quoteCurrency} but the contract is in ${receivable.currency}. Re-issue the quote in ${receivable.currency} before converting.`)
+      return
+    }
     const bookingTotal = receivable.rentalTotalInclVat
     const diff = Math.abs(Number(quote.total || 0) - bookingTotal)
     let gateApprovalId: mongoose.Types.ObjectId | undefined

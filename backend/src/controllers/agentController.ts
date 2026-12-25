@@ -8,6 +8,8 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
+import * as env from '../config/env.config'
+import { assertJournalOutPossible, postJournalOut, JournalOutError } from '../utils/journalOut'
 import {
   getAgentFigures, getAgentKpis, fifoBookingRefs, isValidCommission, roundMoney,
 } from '../utils/agentCommission'
@@ -267,6 +269,19 @@ export const settle = async (req: Request, res: Response) => {
     if (idempotencyKey !== '' && (idempotencyKey.length < 8 || idempotencyKey.length > 200)) {
       res.status(400).send('Invalid settlement idempotency key'); return
     }
+    // Full-proc B: a cash settlement leaves the drawer — refuse up
+    // front when no cash session is open (expense-cash rule), instead
+    // of recording a settlement the journal never sees.
+    try {
+      await assertJournalOutPossible({
+        supplier: agent.supplier.toString(),
+        currency: env.BASE_CURRENCY.toUpperCase(),
+        method: body.method as string,
+      })
+    } catch (err) {
+      if (err instanceof JournalOutError) { res.status(409).send(err.message); return }
+      throw err
+    }
     const outcome = await withSettleLock(agent._id.toString(), async () => {
       if (idempotencyKey !== '') {
         const existing = await AgentSettlement.findOne({ idempotencyKey })
@@ -298,8 +313,31 @@ export const settle = async (req: Request, res: Response) => {
         bookingRefs,
         ...(idempotencyKey !== '' ? { idempotencyKey } : {}),
       })
+      // Journal leg: cash Out in the open drawer session, bank-like
+      // Out in the open bank session (journalLinked:false when no
+      // bank session is open — visible, never silent). A journal
+      // failure rolls the settlement back so due and drawer agree.
+      let journalLinked = false
+      try {
+        const journal = await postJournalOut({
+          supplier: agent.supplier,
+          amount,
+          currency: env.BASE_CURRENCY.toUpperCase(),
+          method: body.method as string,
+          note: `Agent settlement: ${agent.name || agent._id.toString()}${cleanText(body.note, 200) ? ` — ${cleanText(body.note, 200)}` : ''}`,
+          idempotencyKey: `agent-settle-${settlement._id.toString()}`,
+          actor: req.user?._id,
+        })
+        journalLinked = journal.linked
+      } catch (journalErr) {
+        await AgentSettlement.deleteOne({ _id: settlement._id }).catch(() => undefined)
+        if (journalErr instanceof JournalOutError) {
+          return { status: 409, body: journalErr.message }
+        }
+        throw journalErr
+      }
       await settlement.populate({ path: 'confirmedBy', select: 'fullName email' })
-      return { status: 201, body: { settlement, due: roundMoney(figures.due - amount) } }
+      return { status: 201, body: { settlement, due: roundMoney(figures.due - amount), journalLinked } }
     })
     if (typeof outcome.body === 'string') {
       res.status(outcome.status).send(outcome.body); return

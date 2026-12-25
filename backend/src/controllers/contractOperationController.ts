@@ -903,13 +903,34 @@ const chargeScope = async (req: Request) => {
   return booking
 }
 
+// Full-proc B: mechanic money masking was booking-only — charges,
+// settlement preview and contract PDFs leaked full amounts to the
+// one role ruled to see no money.
+const mechanicMoneyRefused = (req: Request, res: Response): boolean => {
+  if (req.agency?.role === bookcarsTypes.AgencyRole.Mechanic) {
+    res.status(403).send('MONEY_MASKED: Money amounts are not shown for the mechanic role.')
+    return true
+  }
+  return false
+}
+
 export const listCharges = async (req: Request, res: Response) => {
   try {
     const booking = await chargeScope(req)
     if (!booking) {
  res.sendStatus(404); return 
 }
-    res.json(await ContractCharge.find({ booking: booking._id, supplier: booking.supplier }).sort({ createdAt: -1 }).populate('requestedBy decidedBy', 'fullName'))
+    const charges = await ContractCharge.find({ booking: booking._id, supplier: booking.supplier }).sort({ createdAt: -1 }).populate('requestedBy decidedBy', 'fullName')
+    if (req.agency?.role === bookcarsTypes.AgencyRole.Mechanic) {
+      res.json(charges.map((charge) => {
+        const row = charge.toObject() as unknown as Record<string, unknown>
+        delete row.amount
+        row.moneyMasked = true
+        return row
+      }))
+      return
+    }
+    res.json(charges)
   } catch (err) {
  logger.error('[contractOperations.listCharges]', err); res.status(500).send(i18n.t('ERROR')) 
 }
@@ -1489,6 +1510,7 @@ export const createSnapshot = async (req: Request, res: Response) => {
  */
 export const printContract = async (req: Request, res: Response) => {
   try {
+    if (mechanicMoneyRefused(req, res)) return
     const booking = await chargeScope(req)
     if (!isLiveBooking(booking) || booking.deletedAt) {
       res.sendStatus(404); return
@@ -1601,6 +1623,7 @@ export const printContract = async (req: Request, res: Response) => {
 
 export const getSnapshotFile = async (req: Request, res: Response) => {
   try {
+    if (mechanicMoneyRefused(req, res)) return
     const booking = await chargeScope(req); const filename = String(req.params.filename || '')
     if (!booking || !safeContractFilename(filename)) {
  res.sendStatus(404); return 
@@ -1649,6 +1672,7 @@ export const listSnapshots = async (req: Request, res: Response) => {
  */
 export const settlementPreview = async (req: Request, res: Response) => {
   try {
+    if (mechanicMoneyRefused(req, res)) return
     const booking = await bookingScope(req)
     if (invalidBooking(booking)) {
       res.status(404).send('Contract not found')
