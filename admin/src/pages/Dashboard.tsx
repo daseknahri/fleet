@@ -1038,6 +1038,9 @@ const Dashboard = () => {
               <Typography component="p" className="agency-dashboard__metric-value">{formatAmount(summaryBlock.data?.contractAmount || 0)}</Typography>
             </Tooltip>
             <Typography className="agency-dashboard__metric-detail">{`${strings.COLLECTED}: ${formatAmount(summaryBlock.data?.collected || 0)}`}</Typography>
+            {!!summaryBlock.data?.trashedCollected && (
+              <Typography className="agency-dashboard__metric-detail">{strings.TRASHED_EXCLUDED.replace('{amount}', formatAmount(summaryBlock.data.trashedCollected))}</Typography>
+            )}
             <Typography className="agency-dashboard__metric-detail">{`${strings.REMAINING}: ${formatAmount(summaryBlock.data?.remaining || 0)}`}</Typography>
             {overdueBlock.status === 'ready' && (
               <Typography className="agency-dashboard__metric-detail">{`${strings.OVERDUE_TOTAL}: ${formatAmount(overdueBlock.data?.overdueTotal || 0)}`}</Typography>

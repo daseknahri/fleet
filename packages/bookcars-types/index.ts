@@ -2394,6 +2394,15 @@ export interface Invoice {
    * heldRentAmount, each with the reason it is not linked. Computed
    * on read, never stored. */
   heldRentPayments?: HeldRentPayment[]
+  /** OpFix25 A — invoice received truth, computed on read: linked
+   * money (paidAmount), unlinked posted rent on the booking, their
+   * total, and the payment state derived from that total, so a paid
+   * booking never reads Unpaid / Received 0. */
+  linkedReceivedAmount?: number
+  unlinkedReceivedAmount?: number
+  totalReceivedOnBooking?: number
+  derivedPaymentStatus?: 'unpaid' | 'partial' | 'paid'
+  receivedNotLinked?: boolean
   payments?: string[]
   // F7 / W3 B-2 — what the invoice looked like when it was voided.
   // Voiding clears paidAmount / paymentStatus / payments (see
@@ -2738,6 +2747,10 @@ export interface UpdateReportViewPayload {
 export interface ReportBuilderRow {
   key: string
   carId?: string
+  /** OpFix25 A — human car label (trashed marked, deleted named);
+   * never fall back to the raw carId. */
+  carName?: string
+  carTrashed?: boolean
   contractAmount: number
   collected: number
   remaining: number
@@ -2753,6 +2766,9 @@ export interface ReportBuilderRow {
 export interface ReportBuilderTotals {
   contractAmount: number
   collected: number
+  /** OpFix25 A — posted rent of trashed bookings, excluded from
+   * collected; reconciliation only. */
+  trashedCollected?: number
   remaining: number
   expenses: number
   /** F7 / W3 R-7 — Σ MaintenanceExpense.paidAmount for the period. */
@@ -2824,6 +2840,10 @@ export interface FleetAnalyticsResult {
   fleetOccupancyPct: number | null
   idleCars: number
   rows: FleetAnalyticsCarRow[]
+  /** OpFix25 A — live bookings/expenses on trashed/deleted cars:
+   * in periodTotals, out of fleet rows and the denominator. */
+  excludedTrashedCar?: { bookingsCount: number, contractAmount: number, collected: number, expenses: number }
+  periodTotals?: ReportBuilderTotals
   totals: {
     bookingsCount: number
     contractAmount: number
@@ -2841,6 +2861,7 @@ export interface MonthlyValueSummary {
   bookings: number
   contractAmount: number
   collected: number
+  trashedCollected?: number
   remaining: number
   expenses: number
   paidExpenses: number
@@ -2895,6 +2916,10 @@ export interface CollectionsSummary {
   currency: string
   contractAmount: number
   collected: number
+  /** OpFix25 A — trashed bookings' posted rent, excluded from
+   * collected/rate/postedNetTotal; reconciliation only. The rate is
+   * never capped and shares collected's live universe. */
+  trashedCollected?: number
   remaining: number
   collectionRatePct: number | null
   bookingsCount: number
@@ -2914,6 +2939,7 @@ export interface DashboardSummary {
   scope: ReportScope
   contractAmount: number
   collected: number
+  trashedCollected?: number
   remaining: number
   contracts: number
   // F8 / W5 D3 + D4 — server-side fleet counts, exact at any scale:

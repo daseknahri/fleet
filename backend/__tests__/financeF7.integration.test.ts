@@ -180,7 +180,7 @@ describe('F7 / W3 R-2 — summary receivable is the shared definition', () => {
   it('counts out-of-period payments and approved charges; periodReceivable follows the same collected base', async () => {
     const res = await get(ownerToken, '/api/reports/summary?from=2026-11-10&to=2026-11-19')
     expect(res.status).toBe(200)
-    expect(res.body.metricDictionaryVersion).toBe('2026-12-13.1')
+    expect(res.body.metricDictionaryVersion).toBe('2026-12-25.1')
     const m = res.body.metrics
     // Booking A: max(0, 700 + 50 - (300 + 999)) = 0 — the Nov 20
     // payment counts even though it falls outside the window, and the
@@ -1151,10 +1151,13 @@ describe('R8-24 — collectionRatePct is computed over the live universe only', 
     // unchanged; the rate is live-only (0 collected live over 500),
     // not 1000/500 = 200% as the pre-fix maths read it.
     expect(after.body.contractAmount).toBe(500)
-    expect(after.body.collected).toBe(1000)
+    // OpFix25 A: trashed rent leaves headline collected (was 1000
+    // under GA-PAR-22 2.5) and is reported as trashedCollected.
+    expect(after.body.collected).toBe(0)
+    expect(after.body.trashedCollected).toBe(1000)
+    expect(after.body.postedNetTotal).toBe(0)
     expect(after.body.remaining).toBe(500)
     expect(after.body.collectionRatePct).toBe(0)
-    expect(after.body.collectionRatePct).toBeLessThanOrEqual(100)
     await Booking.updateOne({ _id: unpaid._id }, { $set: { deletedAt: new Date(), deletedBy: freshSupplier._id, deleteReason: 'R8-24 fixture' } })
   })
 })
