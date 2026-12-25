@@ -36,7 +36,7 @@ import DatePicker from '@/components/DatePicker'
 import DriverLicense from '@/components/DriverLicense'
 import ClientDocuments from '@/components/ClientDocuments'
 import { makeSchema, FormFields } from '@/models/UserForm'
-import { isPlausiblePhone } from '@/utils/clientWarnings'
+import { isPlausiblePhone, isAcceptableWhatsAppNumber } from '@/utils/clientWarnings'
 import { strings as blStrings } from '@/lang/booking-list'
 import { strings as cuStrings } from '@/lang/create-user'
 import SupplierSelectList from '@/components/SupplierSelectList'
@@ -105,6 +105,7 @@ const UpdateUser = () => {
   const fullName = useWatch({ control, name: 'fullName' })
   const email = useWatch({ control, name: 'email' })
   const phone = useWatch({ control, name: 'phone' })
+  const whatsappNumber = useWatch({ control, name: 'whatsappNumber' })
   const birthDate = useWatch({ control, name: 'birthDate' })
   const blacklisted = useWatch({ control, name: 'blacklisted' })
   const cinExpiry = useWatch({ control, name: 'cinExpiry' })
@@ -800,7 +801,9 @@ const UpdateUser = () => {
                     }}
                   />
                   <FormHelperText error={!!errors.whatsappNumber}>
-                    {errors.whatsappNumber?.message || commonStrings.WHATSAPP_CLIENT_HINT}
+                    {errors.whatsappNumber?.message || (whatsappNumber && user?.whatsappNumber === whatsappNumber && !isAcceptableWhatsAppNumber(whatsappNumber)
+                      ? commonStrings.PHONE_EXISTING_INVALID
+                      : commonStrings.WHATSAPP_CLIENT_HINT)}
                   </FormHelperText>
                 </FormControl>
               )}

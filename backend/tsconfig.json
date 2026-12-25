@@ -122,6 +122,7 @@
     "__tests__/opfix26C20261225.test.ts",
     "__tests__/fullproc20261225.test.ts",
     "__tests__/opfix26dJourneys20261225.test.ts",
+    "__tests__/opfix27b20261225.test.ts",
     "dist",
     "node_modules"
   ],

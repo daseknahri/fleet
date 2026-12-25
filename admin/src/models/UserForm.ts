@@ -4,10 +4,10 @@ import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
 import env from '@/config/env.config'
-import { isPlausiblePhone } from '@/utils/clientWarnings'
+import { isPlausiblePhone, isAcceptableWhatsAppNumber } from '@/utils/clientWarnings'
 
 // Opfix26 C (operator gap 12) - a 7-digit phone (0521454) passed the
-// old any-locale isMobilePhone check and was stored as usable contact.
+// old any-locale mobile check and was stored as usable contact.
 // New/changed numbers must be plausible (9-15 digits). An unchanged
 // already-saved invalid number stays allowed so existing records
 // remain editable; the form warns about it instead of locking the
@@ -21,7 +21,9 @@ export const makeSchema = (existingPhone?: string, existingWhatsappNumber?: stri
   // keeps email mandatory for login accounts (supplier/admin).
   email: z.string().refine((val) => !val.trim() || z.string().email().safeParse(val.trim()).success, { message: commonStrings.EMAIL_NOT_VALID }),
   phone: z.string().refine((val) => !val || isPlausiblePhone(val) || val === existingPhone, { message: commonStrings.PHONE_NOT_VALID }).optional(),
-  whatsappNumber: z.string().refine((val) => !val || isPlausiblePhone(val) || val === existingWhatsappNumber, { message: commonStrings.PHONE_NOT_VALID }).optional(),
+  // Opfix27 B - WhatsApp must satisfy the WhatsApp rule the API
+  // enforces (normalisable to international), not just plausible-phone.
+  whatsappNumber: z.string().refine((val) => !val || isAcceptableWhatsAppNumber(val) || val === existingWhatsappNumber, { message: commonStrings.PHONE_NOT_VALID }).optional(),
   location: z.string().optional(),
   bio: z.string().optional(),
   type: z.enum([...bookcarsHelper.getAllUserTypes()] as [string, ...string[]]),

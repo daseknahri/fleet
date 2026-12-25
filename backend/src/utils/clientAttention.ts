@@ -14,6 +14,39 @@ export const isPlausiblePhone = (phone?: string | null): boolean => {
   return digits >= 9 && digits <= 15
 }
 
+// Opfix27 B (opfix26 C residual) - one clear rejection text for every
+// phone write path (create/signup/update/supplier/guest/import), so a
+// non-form caller learns the rule instead of a bare "Invalid phone".
+export const INVALID_PHONE_MESSAGE = 'Invalid phone: enter a valid phone number (9 to 15 digits, e.g. 0612345678 or +212612345678) (phone)'
+
+/**
+ * Update-path allowance: a new/changed number must be plausible, but
+ * an unchanged already-saved implausible number stays allowed so the
+ * record remains editable (the UI warns; fixing it is the operator's
+ * choice, not a lockout). Empty/absent (clearing / not touching the
+ * field) is always allowed here - required-ness is checked elsewhere.
+ */
+export const phoneChangeAllowed = (
+  next?: string | null,
+  existing?: string | null,
+): boolean => {
+  if (next === undefined || next === null || !next.trim()) {
+    return true
+  }
+  return isPlausiblePhone(next) || next.trim() === existing?.trim()
+}
+
+/**
+ * Model-save twin of phoneChangeAllowed: a new document or a modified
+ * phone path must be plausible; an untouched legacy value on an
+ * existing document never blocks saving unrelated fields.
+ */
+export const isPhoneSaveAllowed = (
+  value: string | null | undefined,
+  isNew: boolean,
+  isModified: boolean,
+): boolean => !value?.trim() || isPlausiblePhone(value) || (!isNew && !isModified)
+
 // Mongo-side twin of isPlausiblePhone for the attention filter:
 // a plausible stored phone matches, anything else non-empty does not.
 export const PLAUSIBLE_PHONE_REGEX = /^\+?(?:\D*\d){9,15}\D*$/

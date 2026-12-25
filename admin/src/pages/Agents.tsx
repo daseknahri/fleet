@@ -14,6 +14,8 @@ import * as UserService from '@/services/UserService'
 import * as helper from '@/utils/helper'
 import { strings } from '@/lang/agents'
 import { strings as blStrings } from '@/lang/booking-list'
+import { strings as commonStrings } from '@/lang/common'
+import { isPlausiblePhone } from '@/utils/clientWarnings'
 import SupplierSelectList from '@/components/SupplierSelectList'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 
@@ -158,7 +160,18 @@ const Agents = () => {
     setFormOpen(true)
   }
 
-  const handleSave = () => runAction(async () => {
+  const editingAgent = editId ? agents.find((agent) => agent._id === editId) : undefined
+  const agentPhoneInvalid = !!fPhone.trim() && !isPlausiblePhone(fPhone)
+    && fPhone.trim() !== editingAgent?.phone?.trim()
+  const agentPhoneExistingInvalid = !!fPhone.trim() && !isPlausiblePhone(fPhone)
+    && fPhone.trim() === editingAgent?.phone?.trim()
+
+  const handleSave = () => {
+    if (agentPhoneInvalid) {
+      setActionError(commonStrings.PHONE_NOT_VALID)
+      return
+    }
+    runAction(async () => {
     const payload: bookcarsTypes.CreateAgentPayload = {
       supplier: isAdmin && !editId ? pickedSupplier?._id : supplierScope,
       name: fName.trim(),
@@ -176,7 +189,8 @@ const Agents = () => {
     }
     setFormOpen(false)
     await load()
-  }, editId ? strings.UPDATED : strings.CREATED)
+    }, editId ? strings.UPDATED : strings.CREATED)
+  }
 
   const openSettle = (agent: Agent) => {
     settleKeyRef.current = { fingerprint: '', key: '' }
@@ -385,7 +399,7 @@ const Agents = () => {
               </FormControl>
             )}
             <TextField autoFocus label={strings.NAME} value={fName} onChange={(e) => setFName(e.target.value)} required fullWidth />
-            <TextField label={strings.PHONE} value={fPhone} onChange={(e) => setFPhone(e.target.value)} fullWidth />
+            <TextField label={strings.PHONE} value={fPhone} onChange={(e) => setFPhone(e.target.value)} fullWidth error={agentPhoneInvalid} helperText={agentPhoneInvalid ? commonStrings.PHONE_NOT_VALID : agentPhoneExistingInvalid ? commonStrings.PHONE_EXISTING_INVALID : ''} />
             <FormControl fullWidth>
               <InputLabel>{strings.TYPE}</InputLabel>
               <Select label={strings.TYPE} value={fType} onChange={(e) => setFType(e.target.value as bookcarsTypes.AgentType)}>

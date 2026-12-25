@@ -1,12 +1,15 @@
 import { z } from 'zod'
-import isMobilePhone from 'validator/es/lib/isMobilePhone'
+import { isPlausiblePhone } from '@/utils/clientWarnings'
 import { intervalToDuration } from 'date-fns'
 import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
 import { strings as commonStrings } from '@/lang/common'
 import { supplierSchema, optionSchema } from '@/models/common'
 
-export const schema = z.object({
+// Opfix27 B - additional-driver phone follows the same plausible
+// rule as every other phone (9-15 digits); an unchanged saved
+// implausible number stays editable on UpdateBooking.
+export const makeSchema = (existingAdditionalDriverPhone?: string) => z.object({
   supplier: supplierSchema.optional(),
   driver: optionSchema.optional(),
   pickupLocation: optionSchema.optional(),
@@ -26,7 +29,7 @@ export const schema = z.object({
   additionalDriver: z.boolean().default(false).optional(),
   additionalDriverFullName: z.string().optional(),
   additionalDriverEmail: z.string().email({ message: commonStrings.EMAIL_NOT_VALID }).optional().or(z.literal('')),
-  additionalDriverPhone: z.string().refine(val => !val || isMobilePhone(val), {
+  additionalDriverPhone: z.string().refine(val => !val || isPlausiblePhone(val) || val === existingAdditionalDriverPhone, {
     message: commonStrings.PHONE_NOT_VALID,
   }).optional(),
   additionalDriverBirthDate: z.date().refine((val) => {
@@ -38,6 +41,8 @@ export const schema = z.object({
     return sub >= env.MINIMUM_AGE
   }).optional(),
 })
+
+export const schema = makeSchema()
 
 export type FormFields = z.infer<typeof schema>
 

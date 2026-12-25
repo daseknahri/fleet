@@ -24,6 +24,7 @@ import NotificationCounter from '../models/NotificationCounter'
 import PushToken from '../models/PushToken'
 import AdditionalDriver from '../models/AdditionalDriver'
 import * as helper from '../utils/helper'
+import { isPlausiblePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
 import * as mailHelper from '../utils/mailHelper'
 import { deliverNotification } from '../utils/reminderNotify'
 import { notifyAgencyStaff } from '../utils/staffNotify'
@@ -538,6 +539,11 @@ export const create = async (req: Request, res: Response) => {
       // R15 — additional-driver allowlist (no caller-chosen _id).
       const { fullName, email, phone, birthDate } = body.additionalDriver as {
         fullName?: string, email?: string, phone?: string, birthDate?: Date | string
+      }
+      // Opfix27 B - additional-driver phone must be plausible.
+      if (!phoneChangeAllowed(phone, undefined) || !phone?.trim()) {
+        res.status(400).send(INVALID_PHONE_MESSAGE)
+        return
       }
       const additionalDriver = new AdditionalDriver({ fullName, email, phone, birthDate })
       await additionalDriver.save()
@@ -2381,6 +2387,12 @@ export const checkout = async (req: Request, res: Response) => {
           res.status(400).send('Invalid driver information')
           return
         }
+        // Opfix27 B - guest account phone must be plausible, refused
+        // here with a clear 400 instead of a model-save failure.
+        if (!isPlausiblePhone(guestPhone)) {
+          res.status(400).send(INVALID_PHONE_MESSAGE)
+          return
+        }
         if (carObj.minimumAge) {
           // Full-process 25 Dec 2026: age at PICKUP, not at checkout —
           // a driver who turns the minimum age before the rental
@@ -2605,6 +2617,11 @@ export const checkout = async (req: Request, res: Response) => {
     if (body.booking.additionalDriver && body.additionalDriver) {
       const { fullName, email, phone, birthDate } = body.additionalDriver as {
         fullName?: string, email?: string, phone?: string, birthDate?: Date | string
+      }
+      // Opfix27 B - additional-driver phone must be plausible.
+      if (!phoneChangeAllowed(phone, undefined) || !phone?.trim()) {
+        res.status(400).send(INVALID_PHONE_MESSAGE)
+        return
       }
       const additionalDriver = new AdditionalDriver({ fullName, email, phone, birthDate })
       await additionalDriver.save()
@@ -3463,12 +3480,24 @@ export const update = async (req: Request, res: Response) => {
             res.status(204).send(msg)
             return
           }
+          // Opfix27 B - changed additional-driver phone must be
+          // plausible; unchanged legacy value stays editable.
+          if (!phone?.trim() || !phoneChangeAllowed(phone, additionalDriverRecord.phone)) {
+            res.status(400).send(INVALID_PHONE_MESSAGE)
+            return
+          }
           additionalDriverRecord.fullName = fullName
           additionalDriverRecord.email = email
-          additionalDriverRecord.phone = phone
+          if (phone.trim() !== additionalDriverRecord.phone?.trim()) {
+            additionalDriverRecord.phone = phone
+          }
           additionalDriverRecord.birthDate = birthDate
           await additionalDriverRecord.save()
         } else {
+          if (!phone?.trim() || !phoneChangeAllowed(phone, undefined)) {
+            res.status(400).send(INVALID_PHONE_MESSAGE)
+            return
+          }
           const additionalDriverRecord = new AdditionalDriver({
             fullName,
             email,

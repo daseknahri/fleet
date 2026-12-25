@@ -31,7 +31,8 @@ import NoMatch from './NoMatch'
 import Avatar from '@/components/Avatar'
 import ContractList from '@/components/ContractList'
 import ReturnSettingsForm from '@/components/ReturnSettingsForm'
-import { schema, FormFields } from '@/models/SupplierForm'
+import { makeSchema, FormFields } from '@/models/SupplierForm'
+import { isPlausiblePhone, isAcceptableWhatsAppNumber } from '@/utils/clientWarnings'
 
 import '@/assets/css/update-supplier.css'
 
@@ -68,7 +69,7 @@ const UpdateSupplier = () => {
     formState: { errors, isSubmitting },
     trigger,
   } = useForm<FormFields>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(makeSchema(supplier?.phone, supplier?.whatsappNumber)),
     mode: 'onBlur',
     defaultValues: {
       fullName: '',
@@ -98,6 +99,8 @@ const UpdateSupplier = () => {
     },
   })
 
+  const phone = useWatch({ control, name: 'phone' })
+  const whatsappNumber = useWatch({ control, name: 'whatsappNumber' })
   const payLater = useWatch({ control, name: 'payLater' })
   const licenseRequired = useWatch({ control, name: 'licenseRequired' })
   const notifyAdminOnNewCar = useWatch({ control, name: 'notifyAdminOnNewCar' })
@@ -540,7 +543,9 @@ const UpdateSupplier = () => {
                   }}
                 />
                 <FormHelperText error={!!errors.phone}>
-                  {errors.phone?.message || ''}
+                  {errors.phone?.message || (phone && supplier?.phone === phone && !isPlausiblePhone(phone)
+                    ? commonStrings.PHONE_EXISTING_INVALID
+                    : '')}
                 </FormHelperText>
               </FormControl>
 
@@ -560,7 +565,9 @@ const UpdateSupplier = () => {
                   }}
                 />
                 <FormHelperText error={!!errors.whatsappNumber}>
-                  {errors.whatsappNumber?.message || commonStrings.WHATSAPP_NUMBER_HINT}
+                  {errors.whatsappNumber?.message || (whatsappNumber && supplier?.whatsappNumber === whatsappNumber && !isAcceptableWhatsAppNumber(whatsappNumber)
+                    ? commonStrings.PHONE_EXISTING_INVALID
+                    : commonStrings.WHATSAPP_NUMBER_HINT)}
                 </FormHelperText>
               </FormControl>
 

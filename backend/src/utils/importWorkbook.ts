@@ -26,6 +26,7 @@ import * as userController from '../controllers/userController'
 import * as maintenanceExpenseController from '../controllers/maintenanceExpenseController'
 import MaintenanceExpense from '../models/MaintenanceExpense'
 import { exceedsMoneyCeiling } from './moneyCeiling'
+import { isPlausiblePhone } from './clientAttention'
 
 /**
  * GA-PAR-15 — Excel (.xlsx) imports for cars, clients and bookings
@@ -978,6 +979,13 @@ const validateClients = async (
       } else {
         seenEmails.set(emailKey, row.row)
       }
+    }
+    // Opfix27 B - phone truth at dry-run too: commit goes through
+    // userController.create (which now refuses implausible numbers),
+    // so the dry run must flag the row instead of calling it valid.
+    const phone = asText(v.phone)
+    if (phone && (phone.length > 32 || !isPlausiblePhone(phone))) {
+      rowErrors.push({ row: row.row, field: 'phone', message: `Invalid phone: "${phone}" (9 to 15 digits required, e.g. 0612345678 or +212612345678)` })
     }
     const cin = asText(v.cinNumber)
     if (cin) {

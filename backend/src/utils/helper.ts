@@ -6,6 +6,7 @@ import validator from 'validator'
 import Stripe from 'stripe'
 import { nanoid } from 'nanoid'
 import { wallDaysBetween } from './casablancaWall'
+import { isPlausiblePhone } from './clientAttention'
 
 /**
  * Convert string to boolean.
@@ -149,9 +150,10 @@ export const isValidObjectId = (id?: string) => mongoose.isValidObjectId(id)
 // email must read as invalid, never as a 500.
 export const isValidEmail = (email?: unknown) => typeof email === 'string' && !!email && validator.isEmail(email)
 
-// R26 — mirror of the User model phone validator, type-guarded the
-// same way (validator.isMobilePhone throws on non-strings).
-export const isValidPhone = (phone?: unknown) => typeof phone === 'string' && validator.isMobilePhone(phone)
+// Opfix27 B (opfix26 C residual) - the plausible 9-15 digit rule
+// (clientAttention), type-guarded. The old any-locale mobile check
+// accepted short numbers like 0521454 (7 digits) as usable contact.
+export const isValidPhone = (phone?: unknown) => typeof phone === 'string' && isPlausiblePhone(phone)
 
 /**
  * Generate user token.

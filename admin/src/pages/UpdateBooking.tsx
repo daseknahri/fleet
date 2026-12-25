@@ -72,7 +72,8 @@ import StatusList from '@/components/StatusList'
 import DateTimePicker from '@/components/DateTimePicker'
 import DatePicker from '@/components/DatePicker'
 import { Option } from '@/models/common'
-import { schema, FormFields } from '@/models/BookingForm'
+import { makeSchema, FormFields } from '@/models/BookingForm'
+import { isPlausiblePhone } from '@/utils/clientWarnings'
 
 import { formatDateTime as formatAgencyDateTime, formatPlannedDateTime } from '@/utils/format'
 import { isAgencyMidnight, plannedTimesUnconfirmed } from '@/utils/bookingTruth'
@@ -88,9 +89,10 @@ interface AdditionalDriverFormProps {
   trigger: UseFormTrigger<FormFields>
   setValue: UseFormSetValue<FormFields>
   language: string
+  existingAdditionalDriverPhone?: string
 }
 
-const AdditionalDriverForm = ({ control, register, errors, clearErrors, trigger, setValue, language }: AdditionalDriverFormProps) => {
+const AdditionalDriverForm = ({ control, register, errors, clearErrors, trigger, setValue, language, existingAdditionalDriverPhone }: AdditionalDriverFormProps) => {
   // Only watch the fields needed in this component
   const additionalDriverBirthDate = useWatch({ control, name: 'additionalDriverBirthDate' })
   const additionalEmail = useWatch({ control, name: 'additionalDriverEmail' })
@@ -155,6 +157,9 @@ const AdditionalDriverForm = ({ control, register, errors, clearErrors, trigger,
           }}
         />
         {errors.additionalDriverPhone && <FormHelperText error>{errors.additionalDriverPhone.message}</FormHelperText>}
+        {!errors.additionalDriverPhone && additionalDriverPhone && existingAdditionalDriverPhone === additionalDriverPhone && !isPlausiblePhone(additionalDriverPhone) && (
+          <FormHelperText>{commonStrings.PHONE_EXISTING_INVALID}</FormHelperText>
+        )}
       </FormControl>
       <FormControl fullWidth margin="dense">
         <DatePicker
@@ -288,7 +293,7 @@ const UpdateBooking = () => {
     clearErrors,
     trigger,
   } = useForm<FormFields>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(makeSchema((booking?._additionalDriver as bookcarsTypes.AdditionalDriver | undefined)?.phone)),
     mode: 'onSubmit',
     defaultValues: {
       supplier: undefined,
@@ -1787,6 +1792,7 @@ const UpdateBooking = () => {
                   trigger={trigger}
                   setValue={setValue}
                   language={language}
+                  existingAdditionalDriverPhone={(booking?._additionalDriver as bookcarsTypes.AdditionalDriver | undefined)?.phone}
                 />
               )}
               </CompactSection>

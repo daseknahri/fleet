@@ -2,6 +2,7 @@ import validator from 'validator'
 import { Schema, model } from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
+import { isPhoneSaveAllowed } from '../utils/clientAttention'
 
 export const USER_EXPIRE_AT_INDEX_NAME = 'expireAt'
 
@@ -34,16 +35,14 @@ const userSchema = new Schema<env.User>(
     phone: {
       type: String,
       validate: {
-        validator: (value: string) => {
-          // Check if value is empty then return true.
-          if (!value) {
-            return true
-          }
-
-          // If value is empty will not validate for mobile phone.
-          return validator.isMobilePhone(value)
+        // Opfix27 B - plausible 9-15 digits for new/changed numbers;
+        // an untouched legacy implausible value never blocks saving
+        // unrelated fields (isPhoneSaveAllowed).
+        validator: function (this: unknown, value: string) {
+          const doc = this as { isNew?: boolean, isModified?: (path: string) => boolean }
+          return isPhoneSaveAllowed(value, doc.isNew ?? false, doc.isModified ? doc.isModified('phone') : true)
         },
-        message: '{VALUE} is not valid',
+        message: 'phone is not valid (9 to 15 digits required)',
       },
       trim: true,
     },

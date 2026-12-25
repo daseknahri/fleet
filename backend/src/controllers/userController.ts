@@ -27,7 +27,7 @@ import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AdditionalDriver from '../models/AdditionalDriver'
 import * as logger from '../utils/logger'
 import { sendApiError } from '../utils/apiError'
-import { clientAttentionMatch, isPlausiblePhone } from '../utils/clientAttention'
+import { clientAttentionMatch, isPlausiblePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
 import { strictPage, strictSize } from '../utils/pagination'
 import { canDeleteOwnedTempFile } from '../utils/authorization'
 import { createLicenseCapabilityFilename, isValidLicenseCapabilityFilename } from '../utils/tempFileCapability'
@@ -45,7 +45,7 @@ import { supportsTransactions } from '../utils/ledger'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
 import { issueAccountToken, peekAccountToken, consumeAccountToken, revokeAccountTokens, hashAccountToken } from '../utils/accountToken'
 import { contactMailGate } from '../utils/commercial'
-import { normalizeWhatsAppNumber } from '../utils/whatsappNumber'
+import { normalizeWhatsAppNumber, whatsappChangeAllowed } from '../utils/whatsappNumber'
 
 /**
  * Get status message as HTML.
@@ -311,7 +311,12 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
     // R26 — malformed profile input is a 400, never a model 500.
     const invalidProfile = invalidUserProfileField(body as unknown as Record<string, unknown>)
     if (invalidProfile) {
-      res.status(400).send(`Invalid ${invalidProfile}`)
+      // Opfix27 B - name the phone/WhatsApp rule, not a bare field name.
+      res.status(400).send(invalidProfile === 'phone'
+        ? INVALID_PHONE_MESSAGE
+        : invalidProfile === 'whatsappNumber'
+          ? 'Invalid whatsappNumber: use international format (e.g. +212612345678) or a Moroccan local number (06...) (whatsappNumber)'
+          : `Invalid ${invalidProfile}`)
       return
     }
     if (body.avatar && (typeof body.avatar !== 'string' || path.basename(body.avatar) !== body.avatar || body.avatar.includes('\\'))) {
@@ -569,7 +574,12 @@ export const create = async (req: Request, res: Response) => {
       { emailOptional: isClientRecord && hasPhone },
     )
     if (invalidProfile) {
-      res.status(400).send(`Invalid ${invalidProfile}`)
+      // Opfix27 B - name the phone/WhatsApp rule, not a bare field name.
+      res.status(400).send(invalidProfile === 'phone'
+        ? INVALID_PHONE_MESSAGE
+        : invalidProfile === 'whatsappNumber'
+          ? 'Invalid whatsappNumber: use international format (e.g. +212612345678) or a Moroccan local number (06...) (whatsappNumber)'
+          : `Invalid ${invalidProfile}`)
       return
     }
     if (isClientRecord && !hasEmail && !hasPhone) {
@@ -707,8 +717,17 @@ export const create = async (req: Request, res: Response) => {
       : targetType === bookcarsTypes.UserType.User
         ? [...CLIENT_IDENTITY_KEYS]
         : []
+    // Opfix27 B - a supplier WhatsApp given at create was validated
+    // above but silently dropped; store it normalised like the
+    // supplier-update path does.
+    const normalizedSupplierWhatsapp = targetType === bookcarsTypes.UserType.Supplier
+      ? normalizeWhatsAppNumber(body.whatsappNumber)
+      : null
     const user = new User({
       ...pickUserFields(body as unknown as Record<string, unknown>, [...commonFields, ...targetFields]),
+      ...(normalizedSupplierWhatsapp?.ok && normalizedSupplierWhatsapp.value
+        ? { whatsappNumber: normalizedSupplierWhatsapp.value }
+        : {}),
       // Absent email stays absent on a phone-only client (never ''
       // or an invented address) so the partial unique index and
       // every mail path see "no email", not a fake one.
@@ -2057,9 +2076,11 @@ export const update = async (req: Request, res: Response) => {
       res.status(400).send('Phone is required when the client has no email (phone)')
       return
     }
+    // Opfix27 B - a changed number must be plausible (9-15 digits);
+    // the unchanged already-saved implausible number stays editable.
     if (phone !== undefined && mergedPhone && (typeof mergedPhone !== 'string' || mergedPhone.trim().length > 32
-      || !helper.isValidPhone(mergedPhone.trim()))) {
-      res.status(400).send('Invalid phone')
+      || !phoneChangeAllowed(mergedPhone, user.phone))) {
+      res.status(400).send(INVALID_PHONE_MESSAGE)
       return
     }
     // Adding a real email to a phone-only client: admin or the owning
@@ -2090,16 +2111,23 @@ export const update = async (req: Request, res: Response) => {
     if (user.type === bookcarsTypes.UserType.User) {
       if (body.whatsappNumber !== undefined) {
         if (typeof body.whatsappNumber !== 'string'
-          || (body.whatsappNumber.trim() && !normalizeWhatsAppNumber(body.whatsappNumber).ok)) {
-          res.status(400).send('Invalid whatsappNumber')
+          || (body.whatsappNumber.trim() && !whatsappChangeAllowed(body.whatsappNumber, user.whatsappNumber))) {
+          res.status(400).send('Invalid whatsappNumber: use international format (e.g. +212612345678) or a Moroccan local number (06...) (whatsappNumber)')
           return
         }
-        user.whatsappNumber = resolveClientWhatsApp(body.whatsappNumber, mergedPhone)
+        // Unchanged legacy value: keep the stored string exactly so
+        // the save never rewrites (or re-validates) it.
+        user.whatsappNumber = body.whatsappNumber.trim()
+          && body.whatsappNumber.trim() === user.whatsappNumber?.trim()
+          ? user.whatsappNumber
+          : resolveClientWhatsApp(body.whatsappNumber, mergedPhone)
       } else if (!user.whatsappNumber && mergedPhone) {
         user.whatsappNumber = resolveClientWhatsApp(undefined, mergedPhone)
       }
     }
-    user.phone = mergedPhone
+    if (typeof mergedPhone !== 'string' || mergedPhone.trim() !== user.phone?.trim()) {
+      user.phone = mergedPhone
+    }
     user.location = location
     user.bio = bio
     user.birthDate = birthDate ? new Date(birthDate) : undefined
