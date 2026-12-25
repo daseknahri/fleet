@@ -1240,6 +1240,10 @@ const buildJournal = async (req: Request) => {
     supplier: session.supplier,
     booking: { $nin: trashedBookingIds },
     method: bookcarsTypes.RentalPaymentMethod.Cash,
+    // cash409 — a Charge credit reclassifies held deposit money; it never
+    // enters a drawer, so listing it as unlinked was a guaranteed 409 on
+    // every Link tap (linkLedgerCashPayment returns null for Charge).
+    purpose: { $ne: bookcarsTypes.RentalPaymentPurpose.Charge },
     _id: { $nin: movementBackedIds },
     $and: [
       { $or: postedStatusOr },
@@ -1282,6 +1286,7 @@ const buildJournal = async (req: Request) => {
     supplier: session.supplier,
     booking: { $nin: trashedBookingIds },
     method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
+    purpose: { $ne: bookcarsTypes.RentalPaymentPurpose.Charge },
     _id: { $nin: movementBackedIds },
     $and: [
       { $or: postedStatusOr },

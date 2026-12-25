@@ -1701,6 +1701,12 @@ export const linkCashSession = async (req: Request, res: Response) => {
       res.status(409).send('Only a posted cash payment can be linked to a cash session')
       return
     }
+    if (payment.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
+      // cash409 — name the real refusal instead of the generic
+      // could-not-be-linked 409 the util's null used to produce.
+      res.status(409).send('A charge settlement reclassifies held deposit money and never enters a cash session')
+      return
+    }
     const existing = await CashMovement.findOne({ rentalPayment: payment._id }).select('_id session')
     if (existing) {
       // R7-03 — a concurrent double-link: the loser's pre-check lands
@@ -1774,6 +1780,10 @@ export const linkBankSession = async (req: Request, res: Response) => {
     }
     if (payment.method !== bookcarsTypes.RentalPaymentMethod.BankTransfer || !isPostedStatus(payment.status)) {
       res.status(409).send('Only a posted bank-transfer payment can be linked to a bank session')
+      return
+    }
+    if (payment.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
+      res.status(409).send('A charge settlement reclassifies held deposit money and never enters a bank session')
       return
     }
     const existing = await CashMovement.findOne({ rentalPayment: payment._id }).select('_id session')
