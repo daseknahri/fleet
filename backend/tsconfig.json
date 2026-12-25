@@ -127,6 +127,7 @@
     "__tests__/opfix27b20261225.test.ts",
     "__tests__/e2eAFrontend20261225.test.ts",
     "__tests__/e2eD20261225.test.ts",
+    "__tests__/consoleNetwork20261225.test.ts",
     "dist",
     "node_modules"
   ],
