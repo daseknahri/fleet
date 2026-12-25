@@ -33,9 +33,9 @@ import { createLicenseCapabilityFilename, isValidLicenseCapabilityFilename } fro
 import { contentMatchesExtension } from '../utils/fileContent'
 import { agencySupplierId, AgencyPermission, hasAgencyPermission, hasUniqueActiveMembershipCount, logAdminCrossAgencyAccess } from '../utils/agencyAuthorization'
 import { normalizeFiscalFields, applyFiscalFields, FISCAL_STRING_KEYS } from '../utils/fiscal'
-import { normalizeClientIdentityFields, applyClientIdentityFields, consentAtForTransition, CLIENT_IDENTITY_KEYS } from '../utils/clientIdentity'
+import { normalizeClientIdentityFields, normalizeIdentityNumber, applyClientIdentityFields, consentAtForTransition, CLIENT_IDENTITY_KEYS } from '../utils/clientIdentity'
 import { getClientBalances } from '../utils/contractReceivable'
-import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
+import { applyRestore, applyTrash, isValidTrashReason, liveBookingTrashFilter, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
 import { cascadeSupplierOwnedRows, findSupplierPurgeBlocker } from './supplierController'
 import ReportView from '../models/ReportView'
@@ -222,12 +222,19 @@ export const findDuplicateClientIdentityRecord = async (
   passportNumber: string | undefined,
   excludeId?: string,
 ): Promise<DuplicateClientIdentity | null> => {
+  // Full-process 25 Dec 2026: match however the number was typed
+  // or stored ("AB 123456" = "ab-123456" = "AB123456"), including
+  // legacy rows saved before write-side normalization.
+  const identityPattern = (value: string) => new RegExp(
+    `^${normalizeIdentityNumber(value).split('').map((ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]*')}$`,
+    'i',
+  )
   const or: Record<string, unknown>[] = []
   if (cinNumber) {
-    or.push({ cinNumber })
+    or.push({ cinNumber: identityPattern(cinNumber) })
   }
   if (passportNumber) {
-    or.push({ passportNumber })
+    or.push({ passportNumber: identityPattern(passportNumber) })
   }
   if (or.length === 0) {
     return null
@@ -257,7 +264,7 @@ export const findDuplicateClientIdentityRecord = async (
   // existing client to the caller reveals nothing they cannot
   // already see in their own client list.
   const existing = { id: dup._id.toString(), fullName: dup.fullName, type: dup.type }
-  if (cinNumber && typeof dup.cinNumber === 'string' && dup.cinNumber.toLowerCase() === cinNumber.toLowerCase()) {
+  if (cinNumber && typeof dup.cinNumber === 'string' && normalizeIdentityNumber(dup.cinNumber) === normalizeIdentityNumber(cinNumber)) {
     return { field: 'cinNumber', existing }
   }
   return { field: 'passportNumber', existing }
@@ -4360,6 +4367,15 @@ export const trashUsers = async (req: Request, res: Response) => {
       }
       if (user.expireAt) {
         res.status(409).send(`TEMP_USER: User ${user._id.toString()} is a temporary account and cannot be trashed.`)
+        return
+      }
+      // Full-process 25 Dec 2026: never trash a client under a live
+      // rental — handover/return/settlement would run against a
+      // vanished client. Cancel or complete that booking first.
+      const liveBooking = await Booking.findOne(liveBookingTrashFilter('driver', user._id.toString()))
+        .select('_id reference').lean()
+      if (liveBooking) {
+        res.status(409).send(`TRASH_CLIENT_HAS_BOOKINGS: This client has a live booking${liveBooking.reference ? ` (${liveBooking.reference})` : ''} and cannot be trashed. Cancel or complete that booking first.`)
         return
       }
     }

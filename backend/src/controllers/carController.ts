@@ -29,7 +29,7 @@ import Notification from '../models/Notification'
 import NotificationCounter from '../models/NotificationCounter'
 import * as mailHelper from '../utils/mailHelper'
 import Location from '../models/Location'
-import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
+import { applyRestore, applyTrash, isValidTrashReason, liveBookingTrashFilter, trashedMessage } from '../utils/trash'
 import { isTestName } from '../utils/seedGuard'
 import { isSupplierFullyHidden, maskSupplierIdentity } from '../utils/publicSupplier'
 import MaintenanceExpense from '../models/MaintenanceExpense'
@@ -2977,7 +2977,15 @@ export const getBookingCars = async (req: Request, res: Response) => {
               // status, so null stays bookable); the 403 refusal at submit
               // remains the enforcement backstop.
               { operationalStatus: { $in: [bookcarsTypes.CarOperationalStatus.InService, null] } },
-              { name: { $regex: keyword, $options: options } },
+              // Full-process 25 Dec 2026: operators search the plate
+              // they see in the yard, not only the model name (the
+              // client picker already matches phone/CIN/licence).
+              {
+                $or: [
+                  { name: { $regex: keyword, $options: options } },
+                  { licensePlate: { $regex: keyword, $options: options } },
+                ],
+              },
             ],
           },
         },
@@ -3628,6 +3636,15 @@ export const trashCar = async (req: Request, res: Response) => {
 
     if (car.deletedAt) {
       res.status(409).send(`TRASHED: Car ${car._id.toString()} is already trashed.`)
+      return
+    }
+    // Full-process 25 Dec 2026: never trash a car under a live
+    // rental (future/confirmed/active/return-unsettled) — the
+    // contract would keep running against a vanished car.
+    const liveBooking = await Booking.findOne(liveBookingTrashFilter('car', car._id.toString()))
+      .select('_id reference').lean()
+    if (liveBooking) {
+      res.status(409).send(`TRASH_CAR_HAS_BOOKINGS: This car has a live booking${liveBooking.reference ? ` (${liveBooking.reference})` : ''} and cannot be trashed. Cancel or complete that booking first.`)
       return
     }
 

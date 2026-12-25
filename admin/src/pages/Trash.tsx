@@ -127,7 +127,10 @@ const Trash = () => {
     // Casablanca day boundary).
     if (booking.status === bookcarsTypes.BookingStatus.Cancelled
       || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
-      || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled) return false
+      || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
+      // Legacy in-progress rows restore as exact reversal too.
+      || booking.lifecycle === bookcarsTypes.ContractLifecycle.Active
+      || booking.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview) return false
     const day = (value: Date | string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Casablanca' }).format(new Date(value))
     return day(booking.from) < day(new Date())
   })

@@ -35,7 +35,7 @@ import { BookingConflictError, checkBookingAvailability, findBookingConflictForR
 import { eligibilityWarnings, uncoveredEligibilityWarnings } from '../utils/contractLifecycle'
 export { eligibilityWarnings }
 import { bookingDateOverlapClauses, casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
-import { applyRestore, applyTrash, isValidTrashReason, trashedMessage } from '../utils/trash'
+import { applyRestore, applyTrash, isInProgressLifecycle, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
 import BankDetails from '../models/BankDetails'
 import Invoice from '../models/Invoice'
@@ -2382,10 +2382,12 @@ export const checkout = async (req: Request, res: Response) => {
           return
         }
         if (carObj.minimumAge) {
-          const nowDate = new Date()
-          let driverAge = nowDate.getFullYear() - guestBirthDate.getFullYear()
-          const monthDelta = nowDate.getMonth() - guestBirthDate.getMonth()
-          if (monthDelta < 0 || (monthDelta === 0 && nowDate.getDate() < guestBirthDate.getDate())) {
+          // Full-process 25 Dec 2026: age at PICKUP, not at checkout —
+          // a driver who turns the minimum age before the rental
+          // starts is eligible (handover checks the same basis).
+          let driverAge = fromDate.getFullYear() - guestBirthDate.getFullYear()
+          const monthDelta = fromDate.getMonth() - guestBirthDate.getMonth()
+          if (monthDelta < 0 || (monthDelta === 0 && fromDate.getDate() < guestBirthDate.getDate())) {
             driverAge--
           }
           if (driverAge < carObj.minimumAge) {
@@ -8354,6 +8356,15 @@ export const trashBookings = async (req: Request, res: Response) => {
         res.status(409).send(`TEMP_BOOKING: Booking ${booking._id.toString()} is a temporary checkout booking and cannot be trashed.`)
         return
       }
+      // Full-process 25 Dec 2026: a car that is out (Active) or back
+      // but unsettled (ReturnReview) must never be trashed — trash
+      // frees the car for a double-booking while it is physically
+      // out, and the past-pickup restore guard then made the
+      // contract unrecoverable. Return + complete it first.
+      if (isInProgressLifecycle(booking.lifecycle)) {
+        res.status(409).send(`TRASH_ACTIVE_CONTRACT: Booking ${booking._id.toString()} is in progress (car out or return unsettled) and cannot be trashed. Record the return and complete the contract first.`)
+        return
+      }
       // §5.7 money warning, from the same sources the Payments /
       // Invoices pages use; the flags land on the history row (§2.5).
       const [payment, invoice] = await Promise.all([
@@ -8458,7 +8469,14 @@ export const restoreBookings = async (req: Request, res: Response) => {
       // blocks past-pickup Pending/Void/reserving restores.)
       if (booking.status === bookcarsTypes.BookingStatus.Cancelled
         || booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
-        || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled) {
+        || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
+        // Full-process 25 Dec 2026: a legacy Active/ReturnReview row
+        // trashed before the trash guard existed restores as exact
+        // reversal too — the car is physically out/back-unsettled,
+        // so past-pickup/car/client/overlap legs must not strand it
+        // with no live contract. A real overlap created meanwhile
+        // surfaces on the restored contract, where staff can see it.
+        || isInProgressLifecycle(booking.lifecycle)) {
         continue
       }
       // R6-20 - a reserving trashed booking whose pickup date has
@@ -8890,6 +8908,11 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
         collisionDamageWaiver: !!booking.collisionDamageWaiver,
         fullInsurance: !!booking.fullInsurance,
         additionalDriver: !!booking.additionalDriver,
+        // Full-process 25 Dec 2026: the option (and its price) carried
+        // over but the additional driver's details did not — the
+        // replacement contract showed a paid additional driver with
+        // nobody named. Carry the same driver row.
+        _additionalDriver: booking._additionalDriver,
         supplier: booking.supplier,
         car: carId,
         driver: booking.driver,

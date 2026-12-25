@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import * as env from '../config/env.config'
+import * as bookcarsTypes from ':bookcars-types'
 
 /**
  * GA-PAR-22 — Trash / restore shared helpers (scorecard row #47).
@@ -109,3 +110,32 @@ export const applyRestore = (
     reason: reason?.trim() || '',
   })
 }
+
+/**
+ * Full-process gap hunt 25 Dec 2026 (Track A) — a car/client with a
+ * live rental must not be trashed underneath it: the booking stays
+ * live while its car/client vanishes from every picker and list,
+ * and handover/return then run against a trashed record. "Live"
+ * = not trashed, not cancelled/void, lifecycle not completed/
+ * cancelled, and either the car is out / back-unsettled
+ * (Active/ReturnReview, whatever the dates say) or the rental
+ * window has not ended yet. A stale past draft never blocks.
+ */
+export const liveBookingTrashFilter = (field: 'car' | 'driver', id: string, now = new Date()) => ({
+  [field]: new mongoose.Types.ObjectId(id),
+  deletedAt: null,
+  status: { $nin: [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void] },
+  lifecycle: {
+    $nin: [bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled],
+  },
+  $or: [
+    { lifecycle: { $in: [bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview] } },
+    { to: { $gt: now } },
+  ],
+})
+
+/** Lifecycles whose contract is physically in progress: trash is
+ * refused, and a legacy trashed row restores as exact reversal. */
+export const isInProgressLifecycle = (lifecycle: string | undefined | null): boolean =>
+  lifecycle === bookcarsTypes.ContractLifecycle.Active
+  || lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview

@@ -909,7 +909,13 @@ const UpdateBooking = () => {
   // live inside ContractOperations with their own form state
   // (odometer/fuel/photos), so the strip jumps to that card instead
   // of duplicating their handlers.
-  const nextAction: 'confirm' | 'handover' | 'return' | 'complete' | null = booking?.lifecycle === bookcarsTypes.ContractLifecycle.Draft
+  // Full-process 25 Dec 2026: a cancelled/void contract has no next
+  // action — the sticky bar offered Confirm/Handover on dead rows.
+  const bookingDead = !booking
+    || [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
+    || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled
+  const nextAction: 'confirm' | 'handover' | 'return' | 'complete' | null = bookingDead ? null
+    : booking?.lifecycle === bookcarsTypes.ContractLifecycle.Draft
     ? 'confirm'
     : booking?.lifecycle === bookcarsTypes.ContractLifecycle.Confirmed
       ? 'handover'
@@ -934,7 +940,11 @@ const UpdateBooking = () => {
     && [bookcarsTypes.ContractLifecycle.Draft, bookcarsTypes.ContractLifecycle.Confirmed].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle)
     && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
     && new Date(booking.from).getTime() < Date.now()
+  // Trash refuses in-progress contracts (car out / return
+  // unsettled) — do not offer the dead button.
   const showDeleteBooking = !readOnlyInspection && canDeleteBooking
+    && ![bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview]
+      .includes(booking?.lifecycle as bookcarsTypes.ContractLifecycle)
   const showDangerZone = showCancelBooking || showNoShow || showDeleteBooking
   const showNextAction = !!nextAction && !isAccountant
   const showStickyBar = showNextAction || !readOnlyInspection

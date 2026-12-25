@@ -422,8 +422,20 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
         // confirm (car/driver/dates amended, licence now expiring
         // before return). An Owner/Manager records the override via
         // confirm-reservation; handover never silently waives it.
-        const handoverDriver = await User.findById(booking!.driver).select('birthDate licenseExpiry').session(session).lean()
-        const handoverCarAge = await Car.findById(booking!.car).select('minimumAge').session(session).lean()
+        const handoverDriver = await User.findById(booking!.driver).select('birthDate licenseExpiry clientStatus blacklisted deletedAt').session(session).lean()
+        const handoverCarAge = await Car.findById(booking!.car).select('minimumAge deletedAt').session(session).lean()
+        // Full-process 25 Dec 2026: trash guards now refuse trashing
+        // a car/client under a live rental, but a legacy trashed (or
+        // since-blocked) record must still stop the car leaving.
+        if (!handoverCarAge || handoverCarAge.deletedAt) {
+          throw new Error('CAR_TRASHED: This car is trashed and cannot be handed over. Restore the car first.')
+        }
+        if (!handoverDriver || handoverDriver.deletedAt) {
+          throw new Error('CLIENT_TRASHED: This client is trashed and cannot be handed over to. Restore the client first.')
+        }
+        if (handoverDriver.clientStatus === bookcarsTypes.ClientStatus.Blocked || handoverDriver.blacklisted === true) {
+          throw new Error('CLIENT_BLOCKED: This client is blocked and cannot be handed over to.')
+        }
         const handoverWarnings = uncoveredEligibilityWarnings(
           eligibilityWarnings(handoverDriver as { birthDate?: Date, licenseExpiry?: Date }, (handoverCarAge as { minimumAge?: number } | null)?.minimumAge, new Date(booking!.to), new Date(booking!.from)),
           (booking as { eligibilityOverride?: { reasons?: string[] } }).eligibilityOverride?.reasons,

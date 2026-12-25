@@ -37,6 +37,10 @@ export interface ClientIdentityFields {
   consentScope?: string[]
 }
 
+/** Canonical identity number: no spaces/hyphens, upper case. */
+export const normalizeIdentityNumber = (value: string): string =>
+  value.replace(/[\s-]+/g, '').toUpperCase()
+
 export const CLIENT_IDENTITY_STRING_LIMITS: Record<string, number> = {
   cinNumber: 50,
   passportNumber: 50,
@@ -111,7 +115,14 @@ export const normalizeClientIdentityFields = (
     if (raw !== null && typeof raw !== 'string') {
       return { ok: false, error: `Invalid client identity field: ${key}`, field: key }
     }
-    const trimmed = (raw || '').trim()
+    // Full-process 25 Dec 2026: identity numbers are one person
+    // however they were typed — "AB 123456", "ab-123456" and
+    // "AB123456" must be the same CIN, or the duplicate check is
+    // bypassed and the client's history/credit splits in two.
+    // Company/contact names keep their typed form.
+    const trimmed = ['cinNumber', 'passportNumber', 'licenseNumber'].includes(key)
+      ? normalizeIdentityNumber(raw || '')
+      : (raw || '').trim()
     if (trimmed.length > CLIENT_IDENTITY_STRING_LIMITS[key]) {
       return { ok: false, error: `Client identity field too long: ${key}`, field: key }
     }

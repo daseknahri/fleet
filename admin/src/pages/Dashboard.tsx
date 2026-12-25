@@ -144,7 +144,10 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 
 const getBookingDate = (booking: Booking, field: 'from' | 'to') => new Date(booking[field]).getTime()
 
+// Full-process 25 Dec 2026: lifecycle-cancelled (no-show/breakdown
+// close) and trashed rows are not live work either.
 const isExcluded = (booking: Booking) => booking.status === BookingStatus.Void || booking.status === BookingStatus.Cancelled
+  || booking.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled || !!booking.deletedAt
 const isCompleted = (booking: Booking) => booking.lifecycle === bookcarsTypes.ContractLifecycle.Completed
 
 const rentalTotalOf = (booking: Booking) => Number(booking.financialSnapshot?.rentalTotal || booking.price || 0)
@@ -786,18 +789,26 @@ const Dashboard = () => {
   }, [carsBlock, schedulesBlock])
 
   const upcomingBookings = useMemo(() => liveBookings
-    .filter((b) => !isCompleted(b) && getBookingDate(b, 'from') > now)
+    .filter((b) => !isCompleted(b) && b.lifecycle !== bookcarsTypes.ContractLifecycle.Active
+      && b.lifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview && getBookingDate(b, 'from') > now)
     .sort((a, b) => getBookingDate(a, 'from') - getBookingDate(b, 'from')), [liveBookings, now])
 
+  // Full-process 25 Dec 2026: "active" is the lifecycle truth (car
+  // out, or back and unsettled), not the date window — a confirmed
+  // booking whose client is late was shown active, and a late
+  // return (to < now) vanished from this panel.
   const activeBookings = useMemo(() => liveBookings
-    .filter((b) => !isCompleted(b) && getBookingDate(b, 'from') <= now && getBookingDate(b, 'to') >= now)
+    .filter((b) => b.lifecycle === bookcarsTypes.ContractLifecycle.Active
+      || b.lifecycle === bookcarsTypes.ContractLifecycle.ReturnReview)
     .sort((a, b) => getBookingDate(a, 'to') - getBookingDate(b, 'to')), [liveBookings, now])
 
   const departuresToday = useMemo(() => {
     const start = startOfDay(new Date()).getTime()
     const end = endOfDay(new Date()).getTime()
     return liveBookings
-      .filter((b) => !isCompleted(b) && getBookingDate(b, 'from') >= start && getBookingDate(b, 'from') <= end)
+      .filter((b) => !isCompleted(b) && b.lifecycle !== bookcarsTypes.ContractLifecycle.Active
+        && b.lifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview
+        && getBookingDate(b, 'from') >= start && getBookingDate(b, 'from') <= end)
       .sort((a, b) => getBookingDate(a, 'from') - getBookingDate(b, 'from'))
   }, [liveBookings])
 
@@ -1301,7 +1312,7 @@ const Dashboard = () => {
           <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.RETURNS_TITLE} (${bookingsBlock.status === 'ready' ? returnsList.length : '…'})`}</Typography>
           {bookingsBlock.status === 'ready' && (
             <Typography className="agency-dashboard__metric-detail">
-              {`Late ${returnsList.filter((r) => r.overdue).length} · Today ${returnsList.filter((r) => !r.overdue && getBookingDate(r.booking, 'to') < endOfDay(new Date()).getTime()).length} · Tomorrow+ ${returnsList.filter((r) => !r.overdue && getBookingDate(r.booking, 'to') >= endOfDay(new Date()).getTime()).length}`}
+              {`${strings.RETURN_OVERDUE} ${returnsList.filter((r) => r.overdue).length} · ${strings.PERIOD_TODAY} ${returnsList.filter((r) => !r.overdue && getBookingDate(r.booking, 'to') < endOfDay(new Date()).getTime()).length} · ${strings.RETURNS_TOMORROW_PLUS} ${returnsList.filter((r) => !r.overdue && getBookingDate(r.booking, 'to') >= endOfDay(new Date()).getTime()).length}`}
             </Typography>
           )}
           <span>{partialChip(bookingsBlock.partial)}{returnsList.length > 10 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}{renderCustomControls('lists', 'returns')}</span>

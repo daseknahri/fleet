@@ -381,10 +381,14 @@ export const update = async (req: Request, res: Response) => {
   }
 }
 
-const TRANSITIONS: Record<string, string[]> = {
+export const QUOTE_TRANSITIONS: Record<string, string[]> = {
   [bookcarsTypes.QuoteStatus.Draft]: [bookcarsTypes.QuoteStatus.Sent, bookcarsTypes.QuoteStatus.Expired],
   [bookcarsTypes.QuoteStatus.Sent]: [bookcarsTypes.QuoteStatus.Accepted, bookcarsTypes.QuoteStatus.Expired],
-  [bookcarsTypes.QuoteStatus.Accepted]: [],
+  // Full-process 25 Dec 2026: an accepted quote whose client then
+  // declines (or whose booking is cancelled) was a dead end — it
+  // could neither convert nor close, and sat Accepted forever.
+  // Expiring it is the honest close; converted stays terminal.
+  [bookcarsTypes.QuoteStatus.Accepted]: [bookcarsTypes.QuoteStatus.Expired],
   [bookcarsTypes.QuoteStatus.Expired]: [],
   [bookcarsTypes.QuoteStatus.Converted]: [],
 }
@@ -396,7 +400,7 @@ export const transition = async (req: Request, res: Response) => {
     if (!quote) { res.sendStatus(404); return }
     await logAdminResourceAccess(req, (quote.supplier as { _id?: unknown } | undefined)?._id?.toString() || quote.supplier?.toString(), 'quote:access')
     const target = String(req.body?.status || '')
-    const allowed = TRANSITIONS[quote.status] || []
+    const allowed = QUOTE_TRANSITIONS[quote.status] || []
     if (!allowed.includes(target)) {
       res.status(409).send(`Illegal quote transition: ${quote.status} -> ${target || '(none)'}`); return
     }

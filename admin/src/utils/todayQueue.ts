@@ -11,18 +11,29 @@ export interface TodayBookingLike {
   lifecycle?: string
   status?: string
   channel?: string
+  expireAt?: string | Date | null
+  deletedAt?: string | Date | null
 }
 const t = (d?: string | Date) => (d ? new Date(d).getTime() : Number.NaN)
 const sameDay = (a: number, b: Date) => {
   const d = new Date(a)
   return d.getFullYear() === b.getFullYear() && d.getMonth() === b.getMonth() && d.getDate() === b.getDate()
 }
+// Full-process 25 Dec 2026: lifecycle-cancelled (no-show/breakdown
+// close) and trashed rows are terminal too — they queued as
+// pickups/awaiting and sent the operator to dead contracts.
 const terminal = (b: TodayBookingLike) => ['cancelled', 'void'].includes(String(b.status || '').toLowerCase())
-  || ['completed'].includes(String(b.lifecycle || '').toLowerCase())
+  || ['completed', 'cancelled'].includes(String(b.lifecycle || '').toLowerCase())
+  || !!b.deletedAt
 
 /** Website (or any) Draft that still needs a human confirmation. */
-export const awaitingConfirmation = <T extends TodayBookingLike>(bookings: T[]): T[] => (bookings || [])
-  .filter((b) => !terminal(b) && (!b.lifecycle || b.lifecycle === 'draft'))
+export const awaitingConfirmation = <T extends TodayBookingLike>(bookings: T[], now = new Date()): T[] => (bookings || [])
+  .filter((b) => !terminal(b) && (!b.lifecycle || b.lifecycle === 'draft')
+    // An expired checkout hold and a past-pickup draft can no longer
+    // be confirmed (CONFIRM_PAST_PICKUP) — never queue them as the
+    // operator's next action.
+    && !(b.expireAt && t(b.expireAt) <= now.getTime())
+    && !(t(b.from) < new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()))
   .sort((a, b) => t(a.from) - t(b.from))
 
 export const buildTodayQueue = <T extends TodayBookingLike>(bookings: T[], now = new Date()) => {
@@ -30,15 +41,15 @@ export const buildTodayQueue = <T extends TodayBookingLike>(bookings: T[], now =
   const overdueReturns = live
     .filter((b) => b.lifecycle === 'active' && t(b.to) < now.getTime())
     .sort((a, b) => t(a.to) - t(b.to))
-  const awaiting = awaitingConfirmation(live)
+  const awaiting = awaitingConfirmation(live, now)
   const pickupsToday = live
-    .filter((b) => sameDay(t(b.from), now) && b.lifecycle !== 'active')
+    .filter((b) => sameDay(t(b.from), now) && b.lifecycle !== 'active' && b.lifecycle !== 'returnReview')
     .sort((a, b) => t(a.from) - t(b.from))
   const returnsToday = live
     .filter((b) => sameDay(t(b.to), now) && b.lifecycle === 'active')
     .sort((a, b) => t(a.to) - t(b.to))
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-  const tomorrowPickups = live.filter((b) => sameDay(t(b.from), tomorrow))
+  const tomorrowPickups = live.filter((b) => sameDay(t(b.from), tomorrow) && b.lifecycle !== 'active' && b.lifecycle !== 'returnReview')
   const tomorrowReturns = live.filter((b) => sameDay(t(b.to), tomorrow) && b.lifecycle === 'active')
   return { overdueReturns, awaiting, pickupsToday, returnsToday, tomorrowPickups, tomorrowReturns }
 }

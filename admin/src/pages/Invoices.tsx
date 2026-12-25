@@ -775,7 +775,10 @@ const Invoices = () => {
                         </>
                       )}
                       {canManage && quote.status === bookcarsTypes.QuoteStatus.Accepted && (
-                        <Button size="small" variant="contained" disabled={busy || !quote.booking} onClick={() => handleQuoteConvert(quote)}>{strings.Q_CONVERT}</Button>
+                        <>
+                          <Button size="small" variant="contained" disabled={busy || !quote.booking} onClick={() => handleQuoteConvert(quote)}>{strings.Q_CONVERT}</Button>
+                          <Button size="small" variant="outlined" color="error" disabled={busy} onClick={() => handleQuoteTransition(quote, bookcarsTypes.QuoteStatus.Expired, strings.Q_EXPIRED_OK)}>{strings.Q_EXPIRE}</Button>
+                        </>
                       )}
                       {quote.status === bookcarsTypes.QuoteStatus.Converted && (
                         <Button size="small" variant="outlined" disabled={busy} onClick={() => setTab('invoices')}>{strings.Q_OPEN_INVOICE}</Button>
