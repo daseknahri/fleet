@@ -95,3 +95,32 @@ export const contractWhatsAppUrl = (input: ContractWhatsAppInput): string | null
   })
   return buildWhatsAppUrl(input.phone, message)
 }
+
+/**
+ * Full-SAAS gap hunt 2026-12-24 (Track D) — daily WhatsApp templates.
+ * Prefilled wa.me links only; the operator edits and sends. Templates
+ * are supplied by the caller's i18n bundle with {client} {car} {date}
+ * {amount} {currency} {agency} placeholders.
+ */
+export type WhatsAppTemplateKind = 'confirmation' | 'pickupReminder' | 'returnReminder' | 'balanceChase' | 'ribSend'
+export interface DailyWhatsAppInput {
+  phone?: string | null
+  template: string
+  clientName: string
+  carLabel?: string
+  dateText?: string
+  amountText?: string
+  currency?: string
+  agencyName?: string
+}
+export const dailyWhatsAppUrl = (input: DailyWhatsAppInput): string | null => {
+  const message = formatTemplate(input.template, {
+    client: input.clientName,
+    car: input.carLabel || '',
+    date: input.dateText || '',
+    amount: input.amountText || '',
+    currency: input.currency || '',
+    agency: input.agencyName || '',
+  }).replace(/\s+/g, ' ').trim()
+  return buildWhatsAppUrl(input.phone, message)
+}

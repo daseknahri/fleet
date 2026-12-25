@@ -11,6 +11,7 @@ import { effectiveNextDueMileage, expiredDocumentOf, findOverdueSchedule } from 
 import { nextBookingReference } from './bookingReference'
 import * as helper from '../utils/helper'
 import { casablancaTodayStart, wallDay } from './casablancaDate'
+import { normalizeTurnaroundMinutes } from './turnaround'
 
 // R2-B13 / R6-34 - calendar-day comparison on the Casablanca wall
 // day (same convention as maintenanceSchedule.ts).
@@ -462,6 +463,12 @@ export const checkBookingAvailability = async (
       throw new ExpiredDocumentError(expiredDoc.label, expiredDoc.date)
     }
   }
+  // Full-SAAS 2026-12-24 (Track D): agency turnaround buffer widens
+  // the conflict window when set (wash/fuel/inspect between rentals).
+  const returnSettings = await AgencyReturnSettings.findOne({ supplier: booking.supplier }).select('turnaroundMinutes').lean().catch(() => null)
+  const bufferMs = returnSettings?.turnaroundMinutes === undefined
+    ? 0
+    : normalizeTurnaroundMinutes(returnSettings.turnaroundMinutes) * 60 * 1000
   const query = Booking.findOne({
     _id: { $nin: bookingIds },
     car: new mongoose.Types.ObjectId(carId),
@@ -469,8 +476,8 @@ export const checkBookingAvailability = async (
     deletedAt: null,
     // F4 / W1 #4 — strict range: a booking whose pickup is exactly
     // this booking's return (or vice versa) does not overlap.
-    from: { $lt: booking.to },
-    to: { $gt: booking.from },
+    from: { $lt: new Date(new Date(booking.to).getTime() + bufferMs) },
+    to: { $gt: new Date(new Date(booking.from).getTime() - bufferMs) },
     // R9-60 - with includePendingBookings, a live Pending booking also
     // blocks (an admin draft). The shared predicate alone would let a
     // new draft be created on top of an existing draft.

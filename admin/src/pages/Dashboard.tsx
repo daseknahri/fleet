@@ -50,6 +50,7 @@ import { strings as helpStrings } from '@/lang/help-texts'
 import { strings as deliveryStrings } from '@/lang/delivery'
 import HelpIcon from '@/components/HelpIcon'
 import SetupBanner from '@/components/SetupBanner'
+import { awaitingConfirmation } from '@/utils/todayQueue'
 
 import '@/assets/css/dashboard.css'
 
@@ -1476,6 +1477,12 @@ const Dashboard = () => {
               )}
               {(queue.status === 'loading' || (queue.refunds ?? 0) > 0) && (
                 <Button className={queue.refunds ? undefined : 'agency-dashboard__queue-zero'} variant={queue.refunds ? 'contained' : 'outlined'} color={queue.refunds ? 'error' : 'inherit'} onClick={() => navigate('/payments')}>{`${strings.PENDING_REFUNDS}: ${queue.status === 'loading' ? '…' : queue.refunds ?? '—'}`}</Button>
+              )}
+              {/* Full-SAAS 2026-12-24 (Track D): awaiting-confirmation
+                  queue — staff must confirm every website reservation,
+                  paid or not; it must not depend on memory. */}
+              {bookingsBlock.status === 'ready' && awaitingConfirmation(bookingsBlock.data).length > 0 && (
+                <Button variant="contained" color="warning" onClick={() => navigate(`/update-booking?b=${awaitingConfirmation(bookingsBlock.data)[0]._id}`)}>{`${strings.AWAITING_CONFIRMATION}: ${awaitingConfirmation(bookingsBlock.data).length}`}</Button>
               )}
               {(queue.status === 'loading' || (queue.whatsapp ?? 0) > 0) && (
                 <Button className={queue.whatsapp ? undefined : 'agency-dashboard__queue-zero'} variant={queue.whatsapp ? 'contained' : 'outlined'} color={queue.whatsapp ? 'warning' : 'inherit'} onClick={() => navigate('/whatsapp-payments')}>{`${strings.PENDING_WHATSAPP}: ${queue.status === 'loading' ? '…' : queue.whatsapp ?? '—'}`}</Button>

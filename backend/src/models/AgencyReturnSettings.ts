@@ -25,6 +25,9 @@ const schema = new Schema<env.AgencyReturnSettings>({
   deliveryFee: { type: Number, min: 0 },
   collectionFee: { type: Number, min: 0 },
   noShowFeeAmount: { type: Number, min: 0 },
+  // Full-SAAS 2026-12-24 (Track D): turnaround buffer minutes between
+  // return and next pickup, same car. Absent = 60 (utils/turnaround).
+  turnaroundMinutes: { type: Number, min: 0, max: 1440 },
   // Inspection proof mode agency default (23 Dec 2026); per-contract
   // override lives on Booking.inspectionProof. `none` needs a reason
   // (enforced in the controller, which sees the merged document).

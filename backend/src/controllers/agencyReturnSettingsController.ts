@@ -23,7 +23,7 @@ const supplierFor = (req: Request): string | undefined => (req.user?.type === bo
   ? (typeof req.query.supplier === 'string' && req.query.supplier) || (typeof req.body?.supplier === 'string' && req.body.supplier) || undefined
   : agencySupplierId(req))
 
-const RATE_FIELDS = ['includedKmPerDay', 'extraKmPrice', 'fuelPricePerLitre', 'washFee', 'defaultDeposit', 'lateFeePerHour', 'lateFeePerDay', 'oneWayFee', 'deliveryFee', 'collectionFee', 'noShowFeeAmount'] as const
+const RATE_FIELDS = ['includedKmPerDay', 'extraKmPrice', 'fuelPricePerLitre', 'washFee', 'defaultDeposit', 'lateFeePerHour', 'lateFeePerDay', 'oneWayFee', 'deliveryFee', 'collectionFee', 'noShowFeeAmount', 'turnaroundMinutes'] as const
 
 export const getAgencyReturnSettings = async (req: Request, res: Response) => {
   try {
