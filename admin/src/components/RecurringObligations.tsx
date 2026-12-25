@@ -20,6 +20,7 @@ import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded'
 import * as bookcarsTypes from ':bookcars-types'
 import * as RecurringObligationService from '@/services/RecurringObligationService'
 import { formatAmount, formatDate } from '@/utils/format'
+import { isMoneyValue } from '@/utils/formValidation'
 import { strings } from '@/lang/recurring-obligations'
 
 /**
@@ -148,7 +149,10 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
       return
     }
     const amount = Number(payAmount)
-    if (!Number.isFinite(amount) || amount <= 0) {
+    // E2E-A: strict money, a real date, and never above the
+    // remaining amount for the period.
+    const remaining = payTarget.remainingAmount ?? payTarget.amount
+    if (!isMoneyValue(payAmount) || !payDate || (remaining !== undefined && remaining !== null && amount > remaining + 0.005)) {
       setNotice({ severity: 'error', text: strings.SAVE_ERROR })
       return
     }
@@ -207,7 +211,7 @@ const RecurringObligations = ({ cars, canManage, compact, onPaid, defaultMethod 
 
   const saveForm = async () => {
     const amount = Number(form.amount)
-    if (!form.title.trim() || !Number.isFinite(amount) || amount <= 0 || !form.firstDueDate) {
+    if (!form.title.trim() || !isMoneyValue(form.amount) || !form.firstDueDate) {
       setNotice({ severity: 'error', text: strings.SAVE_ERROR })
       return
     }

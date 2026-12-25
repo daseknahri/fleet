@@ -7,8 +7,13 @@ import { strings as commonStrings } from '@/lang/common'
 // longitude -180..180. Same rule as the server-side
 // invalidCoordinateField in utils/locationHelper.
 const coordinateSchema = (min: number, max: number) => z.string().refine((val) => {
-  if (!val) {
-    return true
+  // E2E-A: whitespace-only used to pass as Number(' ') === 0 and
+  // silently pin the location at 0,0; hex/exponent likewise.
+  if (!val.trim()) {
+    return val === ''
+  }
+  if (!/^-?\d+(\.\d+)?$/.test(val.trim())) {
+    return false
   }
   const num = Number(val)
   return Number.isFinite(num) && num >= min && num <= max

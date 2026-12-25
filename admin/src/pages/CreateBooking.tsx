@@ -39,6 +39,7 @@ import * as CarService from '@/services/CarService'
 import * as AgentService from '@/services/AgentService'
 import { strings as agentStrings } from '@/lang/agents'
 import * as helper from '@/utils/helper'
+import { isCommissionValueValid } from '@/utils/formValidation'
 import SupplierSelectList from '@/components/SupplierSelectList'
 import UserSelectList from '@/components/UserSelectList'
 import LocationSelectList from '@/components/LocationSelectList'
@@ -382,7 +383,8 @@ const CreateBooking = () => {
       additionalDriver: additionalDriverSet,
     }
 
-    if (agentId && agentValue !== '' && (!Number.isFinite(Number(agentValue)) || Number(agentValue) < 0)) {
+    // E2E-A: percent commission capped at 100, whitespace is not 0.
+    if (agentId && agentValue.trim() !== '' && !isCommissionValueValid(agentMode || agents.find((agent) => agent._id === agentId)?.commissionMode || 'fixed', agentValue)) {
       helper.error(undefined, strings.REQUIRED_FIELDS)
       return
     }

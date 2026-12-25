@@ -41,6 +41,7 @@ import type { DeliveryLegForm } from '@/components/DeliveryFields'
 import { strings as trashStrings } from '@/lang/trash'
 import { visuallyHidden } from '@mui/utils'
 import * as helper from '@/utils/helper'
+import { isCommissionValueValid } from '@/utils/formValidation'
 import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import AccessDenied from '@/components/AccessDenied'
@@ -711,6 +712,13 @@ const UpdateBooking = () => {
           agentPayload.value = Number(agentValue)
         }
         ;(_booking as { agent?: unknown }).agent = agentPayload
+      }
+
+      // E2E-A: agent commission validated like CreateBooking
+      // (percent <= 100, whitespace is not 0, never negative/huge).
+      if (agentId && agentValue.trim() !== '' && !isCommissionValueValid(agentMode || agents.find((agent) => agent._id === agentId)?.commissionMode || 'fixed', agentValue)) {
+        helper.error(undefined, commonStrings.FIELD_NOT_VALID)
+        return
       }
 
       // GA-PAR-10: on the retry after a revealed conflict, resubmit the

@@ -32,7 +32,7 @@ import { PayPalButtons } from '@paypal/react-paypal-js'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import isEmail from 'validator/es/lib/isEmail'
-import isMobilePhone from 'validator/es/lib/isMobilePhone'
+import { isPlausiblePhone } from '@/utils/formValidation'
 import { createSchema, FormFields } from '@/models/CheckoutForm'
 import CarList from '@/components/CarList'
 import * as bookcarsTypes from ':bookcars-types'
@@ -269,7 +269,7 @@ const Checkout = () => {
   }, [car, depositPrice, payInFull, payLater, payDeposit, setValue, onlinePaymentAvailable])
 
   const validatePhone = (phone: string) => {
-    return isMobilePhone(phone)
+    return isPlausiblePhone(phone)
   }
 
   // R2-A04 - the checkout success branch, shared by the first submit

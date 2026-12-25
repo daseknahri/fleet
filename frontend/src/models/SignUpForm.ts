@@ -1,14 +1,14 @@
 import { z } from 'zod'
 import isEmail from 'validator/es/lib/isEmail'
-import isMobilePhone from 'validator/es/lib/isMobilePhone'
+import { isPlausiblePhone } from '@/utils/formValidation'
 import { intervalToDuration } from 'date-fns'
 import { strings as commonStrings } from '@/lang/common'
 import env from '@/config/env.config'
 
 export const schema = z.object({
-  fullName: z.string().min(1, { message: commonStrings.REQUIRED_FIELD }),
+  fullName: z.string().refine((val) => val.trim().length > 0, { message: commonStrings.REQUIRED_FIELD }),
   email: z.string().refine((value) => isEmail(value), { message: commonStrings.EMAIL_NOT_VALID }),
-  phone: z.string().refine((value) => isMobilePhone(value), { message: commonStrings.PHONE_NOT_VALID }),
+  phone: z.string().refine((value) => isPlausiblePhone(value), { message: commonStrings.PHONE_NOT_VALID }),
   birthDate: z.date({ message: commonStrings.REQUIRED_FIELD }).refine((value) => {
     const sub = intervalToDuration({ start: value, end: new Date() }).years ?? 0
     return sub >= env.MINIMUM_AGE

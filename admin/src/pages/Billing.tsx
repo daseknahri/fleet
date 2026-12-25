@@ -8,6 +8,7 @@ import * as CommercialService from '@/services/CommercialService'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import * as helper from '@/utils/helper'
 import { isolateBidi, uiLocale } from '@/utils/format'
+import { isMoneyValue } from '@/utils/formValidation'
 
 import '@/assets/css/commercial.css'
 
@@ -198,7 +199,7 @@ const Billing = () => {
                   onSubmit={(e) => {
                     e.preventDefault()
                     const value = Number(amount)
-                    if (!Number.isFinite(value) || value <= 0) {
+                    if (!isMoneyValue(amount)) {
                       helper.error(undefined, strings.ACTION_ERROR)
                       return
                     }
@@ -207,8 +208,8 @@ const Billing = () => {
                         amount: value,
                         method,
                         invoice: invoiceId || undefined,
-                        reference: reference || undefined,
-                        note: note || undefined,
+                        reference: reference.trim() || undefined,
+                        note: note.trim() || undefined,
                         idempotencyKey: intentKey(paymentKey),
                       })
                       paymentKey.current = ''

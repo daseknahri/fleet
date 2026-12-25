@@ -15,6 +15,7 @@ import SignaturePad from '@/components/SignaturePad'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate, formatAmount, MAX_MONEY_AMOUNT } from '@/utils/format'
+import { inspectionReadingsValid } from '@/utils/formValidation'
 import { distinctReceivedCount, isQrExpired, mergePhoneMedia, qrLegSwitchNeedsWarning } from '@/utils/qrPhoneMedia'
 import { depositCollectionState, isLowFuel, proofUiVisibility } from '@/utils/bookingTruth'
 
@@ -680,6 +681,12 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
     if (type === 'return' && (form.odometer.trim() === '' || form.fuelLevel.trim() === '')) {
       setError(strings.RETURN_FUEL_REQUIRED)
       throw new Error(strings.RETURN_FUEL_REQUIRED)
+    }
+    // E2E-A: readings in range before submit (fuel 150% / negative
+    // odometer only showed a red field and still submitted).
+    if (!inspectionReadingsValid(form.odometer, form.fuelLevel)) {
+      setError(strings.HANDOVER_READINGS_REQUIRED)
+      throw new Error(strings.HANDOVER_READINGS_REQUIRED)
     }
     setBusy(true)
     setError('')
@@ -1446,7 +1453,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               <TextField label={strings.AMOUNT} type="number" value={chargeForm.amount} onChange={(e) => setChargeForm({ ...chargeForm, amount: e.target.value })} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} error={chargeForm.amount !== '' && Number(chargeForm.amount) <= 0} helperText={helpStrings.BK_H25} />
               <TextField label={strings.REASON} value={chargeForm.reason} onChange={(e) => setChargeForm({ ...chargeForm, reason: e.target.value })} helperText={chargeForm.reason.length > 0 && chargeForm.reason.length < 3 ? helpStrings.BK_H25 : undefined} />
             </div>
-            <Button sx={{ mt: 1 }} disabled={busy || !moneyKnown || !chargeForm.amount || Number(chargeForm.amount) <= 0 || chargeForm.reason.length < 3} onClick={createCharge}>{strings.ADD_CHARGE}</Button>
+            <Button sx={{ mt: 1 }} disabled={busy || !moneyKnown || !chargeForm.amount || Number(chargeForm.amount) <= 0 || Number(chargeForm.amount) > MAX_MONEY_AMOUNT || chargeForm.reason.trim().length < 3} onClick={createCharge}>{strings.ADD_CHARGE}</Button>
             {!moneyKnown && <Typography variant="caption" color="text.secondary" style={{ display: 'block' }}>{strings.MONEY_UNKNOWN}</Typography>}
             {hasPendingCharge && <Alert severity="warning" sx={{ mt: 1 }}>{strings.AWAITING_APPROVAL}</Alert>}
             <Divider sx={{ my: 1 }} />

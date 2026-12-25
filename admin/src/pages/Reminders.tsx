@@ -14,6 +14,8 @@ import * as NotificationDeliveryService from '@/services/NotificationDeliverySer
 import * as CarService from '@/services/CarService'
 import * as UserService from '@/services/UserService'
 import * as helper from '@/utils/helper'
+import { parseReminderOffsets, parseStrictNumber } from '@/utils/formValidation'
+import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/reminders'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
@@ -242,10 +244,25 @@ const Reminders = () => {
     setFormOpen(true)
   }
 
-  const parseOffsets = () => fOffsets.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n >= 0 && n <= 720)
+  const parseOffsets = () => parseReminderOffsets(fOffsets)
 
-  const handleSave = () => runAction(async () => {
+  const handleSave = () => {
+    // E2E-A: invalid offsets / custom interval / missing link /
+    // no channel refuse here instead of silently saving a
+    // different reminder than typed.
     const offsets = parseOffsets()
+    const interval = parseStrictNumber(fInterval)
+    if (!offsets
+      || (fKind === bookcarsTypes.ReminderRecurrenceKind.Custom && (interval === null || !Number.isInteger(interval) || interval < 1 || interval > 3650))
+      || (fLinkType === bookcarsTypes.ReminderLinkType.Car && !fCar)
+      || (fLinkType === bookcarsTypes.ReminderLinkType.Client && !fClient)
+      || (!fInApp && !fEmail && !fPush)
+      || Number.isNaN(new Date(fFirstDue).getTime())) {
+      setActionError(commonStrings.FIELD_NOT_VALID)
+      helper.error(undefined, commonStrings.FIELD_NOT_VALID)
+      return
+    }
+    return runAction(async () => {
     const payload: bookcarsTypes.CreateReminderPayload = {
       supplier: isAdmin && !editId ? pickedSupplier?._id : supplierScope,
       title: fTitle.trim(),
@@ -259,7 +276,7 @@ const Reminders = () => {
         intervalDays: fKind === bookcarsTypes.ReminderRecurrenceKind.Custom ? Number(fInterval) : undefined,
       },
       firstDueAt: new Date(fFirstDue).toISOString(),
-      notifyAheadHours: offsets.length ? offsets : [0],
+      notifyAheadHours: offsets,
       channels: { inApp: fInApp, email: fEmail, push: fPush },
       active: fActive,
     }
@@ -270,7 +287,8 @@ const Reminders = () => {
     }
     setFormOpen(false)
     await load()
-  }, editId ? strings.UPDATED : strings.CREATED)
+    }, editId ? strings.UPDATED : strings.CREATED)
+  }
 
   const handleDelete = () => {
     if (!deleteTarget?._id) return

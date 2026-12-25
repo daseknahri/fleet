@@ -78,6 +78,7 @@ import * as UserService from '@/services/UserService'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { strings as helpStrings } from '@/lang/help-texts'
 import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale, MAX_MONEY_AMOUNT } from '@/utils/format'
+import { dateRangeValid, isMoneyValue } from '@/utils/formValidation'
 
 import * as helper from '@/utils/helper'
 
@@ -963,7 +964,7 @@ const Maintenance = () => {
 
     const mileage = form.mileage.trim() ? Number(form.mileage) : undefined
 
-    if (!form.date || !Number.isFinite(amount) || amount <= 0
+    if (!form.date || !isMoneyValue(form.amount)
 
       || (mileage !== undefined && (!Number.isFinite(mileage) || mileage < 0))) {
       setFormError(true)
@@ -1782,7 +1783,8 @@ return '—'
       return
     }
 
-    if (new Date(`${workOrderForm.scheduledStart}T12:00:00`) >= new Date(`${workOrderForm.scheduledEnd}T12:00:00`)) {
+    // E2E-A: same-day work orders are valid (end >= start).
+    if (!dateRangeValid(workOrderForm.scheduledStart, workOrderForm.scheduledEnd)) {
       failWorkOrderValidation(`${strings.WORK_ORDER_INVALID_FIELD}${strings.END}`)
 
       return

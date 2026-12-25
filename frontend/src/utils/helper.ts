@@ -6,6 +6,7 @@ import { strings as commonStrings } from '@/lang/common'
 import env from '@/config/env.config'
 import * as PaymentService from '@/services/PaymentService'
 import * as UserService from '@/services/UserService'
+import { sanitizeApiErrorText } from '@/utils/formValidation'
 
 /**
  * Get language.
@@ -53,8 +54,9 @@ export const error = (err?: unknown, message?: string) => {
     : data && typeof data === 'object' && typeof (data as { message?: unknown }).message === 'string'
       ? (data as { message: string }).message
       : ''
-  const text = raw.trim().replace(/^[A-Z][A-Z0-9_]{2,}: /, '')
-  toast.error(text ? (text.length > 400 ? `${text.slice(0, 400)}.` : text) : commonStrings.GENERIC_ERROR)
+  // E2E-A: HTML error pages and machine codes never reach the
+  // customer raw (admin helper parity).
+  toast.error(sanitizeApiErrorText(raw, commonStrings.GENERIC_ERROR))
 }
 
 /**

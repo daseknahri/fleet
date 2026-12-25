@@ -12,8 +12,10 @@ const dateBasedPriceSchema = z.object({
   _id: z.string().optional(),
   startDate: z.date().nullable(),
   endDate: z.date().nullable(),
+  // E2E-A: Number('')/Number(' ')/Number('-5') all passed the old
+  // isNaN check - a date price must be a real non-negative amount.
   dailyPrice: z.string()
-    .refine((val) => !isNaN(Number(val)), { message: commonStrings.REQUIRED }),
+    .refine((val) => /^\d+(\.\d+)?$/.test(val.trim()), { message: commonStrings.REQUIRED }),
 })
 
 export type DateBasedPrice = z.infer<typeof dateBasedPriceSchema>
@@ -89,8 +91,10 @@ export const schema = z.object({
   blockOnPay: z.boolean(),
   type: z.string(),
   gearbox: z.string(),
-  seats: z.string(),
-  doors: z.string(),
+  // E2E-A: seats/doors are parseInt-ed at payload time; empty or
+  // non-numeric became NaN in the payload.
+  seats: z.string().refine((val) => /^\d+$/.test(val.trim()) && Number(val) >= 1 && Number(val) <= 99, { message: commonStrings.FIELD_NOT_VALID }),
+  doors: z.string().refine((val) => /^\d+$/.test(val.trim()) && Number(val) >= 1 && Number(val) <= 99, { message: commonStrings.FIELD_NOT_VALID }),
   aircon: z.boolean(),
   mileage: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   fuelPolicy: z.string(),
@@ -102,7 +106,7 @@ export const schema = z.object({
   additionalDriver: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   range: z.string(),
   multimedia: z.array(z.enum([...bookcarsHelper.getAllMultimedias()] as [string, ...string[]])).optional(),
-  rating: z.string().optional(),
+  rating: z.string().refine((val) => !val || (/^\d+(\.\d+)?$/.test(val.trim()) && Number(val) >= 0 && Number(val) <= 5), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   co2: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   tankCapacityLitres: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   // GA-PAR-08: financing block (flat form fields, assembled into the

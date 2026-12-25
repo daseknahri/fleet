@@ -22,6 +22,8 @@ import * as SupplierService from '@/services/SupplierService'
 import * as UserService from '@/services/UserService'
 import { useSearchParams } from 'react-router-dom'
 import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale, AGENCY_TIME_ZONE, MAX_MONEY_AMOUNT } from '@/utils/format'
+import { quoteNumbersValid, isPlausiblePhone } from '@/utils/formValidation'
+import { strings as commonStrings } from '@/lang/common'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
@@ -500,7 +502,19 @@ const Invoices = () => {
     taxAmount: qTaxAmount.trim() !== '' ? Number(qTaxAmount) : undefined,
   })
 
-  const handleQuoteSave = () => runAction(async () => {
+  const handleQuoteSave = () => {
+    // E2E-A: an all-empty / negative / huge quote, a registered
+    // client/car mode with nothing selected, or an implausible free
+    // phone must refuse here - not save a 0 quote or fail generic.
+    if (!quoteNumbersValid({ days: qDays, dailyRate: qDailyRate, subtotal: qSubtotal, taxAmount: qTaxAmount })
+      || (qClientMode === 'registered' && !qClientId)
+      || (qCarMode === 'registered' && !qCarId)
+      || (qClientMode === 'free' && qClientPhone.trim() !== '' && !isPlausiblePhone(qClientPhone))) {
+      setActionError(commonStrings.FIELD_NOT_VALID)
+      helper.error(undefined, commonStrings.FIELD_NOT_VALID)
+      return
+    }
+    return runAction(async () => {
     if (quoteEditId) {
       await QuoteService.update(quoteEditId, quotePayload())
     } else {
@@ -508,7 +522,8 @@ const Invoices = () => {
     }
     setQuoteDialogOpen(false)
     await load(currentUser || undefined)
-  }, quoteEditId ? strings.Q_UPDATED : strings.Q_CREATED)
+    }, quoteEditId ? strings.Q_UPDATED : strings.Q_CREATED)
+  }
 
   const handleQuoteTransition = (quote: Quote, status: bookcarsTypes.QuoteStatus, success: string) => runAction(async () => {
     await QuoteService.transition(quote._id as string, status)

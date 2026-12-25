@@ -3,6 +3,8 @@ import { FormControlLabel, Switch, TextField, Typography } from '@mui/material'
 import * as bookcarsTypes from ':bookcars-types'
 import { strings } from '@/lang/delivery'
 import HelpIcon from '@/components/HelpIcon'
+import { isPlausiblePhone, isMoneyValue } from '@/utils/formValidation'
+import { strings as commonStrings } from '@/lang/common'
 
 /**
  * Delivery-to-customer / collection-from-customer fields (22 Dec
@@ -48,8 +50,13 @@ export const legError = (leg: DeliveryLegForm): string => {
   if (leg.address.trim().length < 3) {
     return strings.ADDRESS_REQUIRED
   }
-  if (leg.fee.trim() !== '' && (!Number.isFinite(Number(leg.fee)) || Number(leg.fee) < 0)) {
+  if (leg.fee.trim() !== '' && !isMoneyValue(leg.fee, true)) {
     return strings.FEE_INVALID
+  }
+  // E2E-A: a typed delivery phone must be plausible, like every
+  // other phone in the app.
+  if (leg.phone.trim() !== '' && !isPlausiblePhone(leg.phone)) {
+    return commonStrings.PHONE_NOT_VALID
   }
   return ''
 }

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import isEmail from 'validator/es/lib/isEmail'
-import isMobilePhone from 'validator/es/lib/isMobilePhone'
+import { isPlausiblePhone } from '@/utils/formValidation'
 import { intervalToDuration } from 'date-fns'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
@@ -22,7 +22,7 @@ const baseSchema = z.object({
     email: z.string().refine((value) => !value || isEmail(value), {
         message: commonStrings.EMAIL_NOT_VALID,
     }).optional(),
-    phone: z.string().refine((value) => !value || isMobilePhone(value), {
+    phone: z.string().refine((value) => !value || isPlausiblePhone(value), {
         message: commonStrings.PHONE_NOT_VALID,
     }).optional(),
     birthDate: z.date().optional(),
@@ -51,7 +51,7 @@ const baseSchema = z.object({
         }).optional(),
     additionalDriverPhone: z
         .string()
-        .refine((value) => !value || isMobilePhone(value), {
+        .refine((value) => !value || isPlausiblePhone(value), {
             message: commonStrings.PHONE_NOT_VALID,
         }).optional()
     ,
@@ -70,7 +70,7 @@ const createBaseSchema = (car?: bookcarsTypes.Car, requireDriver = false) => {
                 email: z.string({ message: commonStrings.REQUIRED_FIELD }).trim().min(1, { message: commonStrings.REQUIRED_FIELD }).refine((value) => isEmail(value), {
                     message: commonStrings.EMAIL_NOT_VALID,
                 }),
-                phone: z.string({ message: commonStrings.REQUIRED_FIELD }).trim().min(1, { message: commonStrings.REQUIRED_FIELD }).refine((value) => isMobilePhone(value), {
+                phone: z.string({ message: commonStrings.REQUIRED_FIELD }).trim().min(1, { message: commonStrings.REQUIRED_FIELD }).refine((value) => isPlausiblePhone(value), {
                     message: commonStrings.PHONE_NOT_VALID,
                 }),
                 birthDate: z.date({ message: commonStrings.REQUIRED_FIELD }).refine(
@@ -111,6 +111,6 @@ export const createSchema = (car?: bookcarsTypes.Car, requireDriver = false) => 
     if (!data.additionalDriver) return
     if (!data.additionalDriverFullName?.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverFullName'], message: commonStrings.REQUIRED_FIELD })
     if (!data.additionalDriverEmail || !isEmail(data.additionalDriverEmail)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverEmail'], message: commonStrings.EMAIL_NOT_VALID })
-    if (!data.additionalDriverPhone || !isMobilePhone(data.additionalDriverPhone)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverPhone'], message: commonStrings.PHONE_NOT_VALID })
+    if (!data.additionalDriverPhone || !isPlausiblePhone(data.additionalDriverPhone)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverPhone'], message: commonStrings.PHONE_NOT_VALID })
     if (!data.additionalDriverBirthDate || (car && !validateBirthDate(car, data.additionalDriverBirthDate))) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['additionalDriverBirthDate'], message: car?.minimumAge ? helper.getBirthDateError(car.minimumAge) : commonStrings.REQUIRED_FIELD })
 })
