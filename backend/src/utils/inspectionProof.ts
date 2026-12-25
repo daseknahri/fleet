@@ -9,12 +9,15 @@ import * as bookcarsTypes from ':bookcars-types'
  * per-contract override (Booking.inspectionProof) -> agency default
  * (AgencyReturnSettings.inspectionProofMode) -> legacy default.
  *
- * Legacy default discipline: when nobody ever set a mode, the
- * effective mode reads photosAndVideo for guidance (the QR offers
- * both) but enforcement stays the pre-existing rule - at least one
- * photo per leg, video optional - so contracts already in flight
- * never brick at complete. The moment a human explicitly sets a
- * mode (agency or contract), that mode is enforced exactly.
+ * Default discipline (user ruling 24 Dec 2026: "leave the video as
+ * the default"): when nobody ever set a mode, the effective mode is
+ * videoOnly - a new QR session asks for the walk-around video, not
+ * six photos. Enforcement for that un-set default is grandfathered:
+ * a leg already carrying photos (in-flight contract from the old
+ * photo rule) still passes, so nothing bricks at complete; a leg
+ * with neither photo nor video names VIDEO_REQUIRED. The moment a
+ * human explicitly sets a mode (agency or contract), that mode is
+ * enforced exactly and is never overridden by the default.
  */
 
 export const isInspectionProofMode = (value: unknown): value is bookcarsTypes.InspectionProofMode => (
@@ -62,7 +65,7 @@ export const resolveInspectionProof = (inputs: InspectionProofInputs): bookcarsT
     }
   }
   return {
-    mode: bookcarsTypes.InspectionProofMode.PhotosAndVideo,
+    mode: bookcarsTypes.InspectionProofMode.VideoOnly,
     source: 'default',
     explicit: false,
   }
@@ -73,8 +76,9 @@ export const proofRequirements = (
   state: Pick<bookcarsTypes.InspectionProofState, 'mode' | 'explicit'>,
 ): { photos: boolean, video: boolean } => {
   if (!state.explicit) {
-    // Legacy default: photo required, video optional (pre-23-Dec rule).
-    return { photos: true, video: false }
+    // Un-set default: video is the asked-for proof (24 Dec ruling).
+    // validateInspectionProof grandfathers photo-only legs.
+    return { photos: false, video: true }
   }
   switch (state.mode) {
     case bookcarsTypes.InspectionProofMode.VideoOnly:
@@ -101,6 +105,13 @@ export const validateInspectionProof = (
 ): ProofValidationResult => {
   if (state.explicit && state.mode === bookcarsTypes.InspectionProofMode.None && !state.noneReason) {
     return { ok: false, reason: 'NONE_REASON_REQUIRED' }
+  }
+  if (!state.explicit) {
+    // Grandfather: photos taken under the old default still count;
+    // only a leg with no visual proof at all fails, naming video.
+    return media.videoCount > 0 || media.photoCount > 0
+      ? { ok: true }
+      : { ok: false, reason: 'VIDEO_REQUIRED' }
   }
   const required = proofRequirements(state)
   if (required.photos && media.photoCount === 0) {

@@ -20,6 +20,10 @@ export interface InspectionMediaUploadDoc extends Document {
   slot?: bookcarsTypes.InspectionPhotoSlot
   file: string
   sizeBytes: number
+  /** sha256 of the bytes: a re-sent identical file is one proof. */
+  contentHash?: string
+  /** Who filmed it: the QR phone link (no login) - audit trail. */
+  source?: 'qr'
   attachedInspection?: Types.ObjectId
   createdAt: Date
   updatedAt: Date
@@ -33,6 +37,8 @@ const schema = new Schema<InspectionMediaUploadDoc>({
   slot: { type: String, enum: Object.values(bookcarsTypes.InspectionPhotoSlot) },
   file: { type: String, required: true, maxlength: 200 },
   sizeBytes: { type: Number, required: true, min: 1 },
+  contentHash: { type: String, maxlength: 64 },
+  source: { type: String, enum: ['qr'] },
   attachedInspection: { type: Schema.Types.ObjectId, ref: 'ContractInspection' },
 }, { timestamps: true, strict: true, collection: 'InspectionMediaUpload' })
 

@@ -84,7 +84,7 @@ export const revokeInspectionUploadLink = (bookingId: string, supplierId?: strin
   axiosInstance.post(withSupplier(`${base}/${bookingId}/inspection-upload-link/revoke`, supplierId), null, config()).then((res) => res.data)
 
 export const listPendingInspectionMedia = (bookingId: string, supplierId?: string) =>
-  axiosInstance.get(`${base}/${bookingId}/inspection-media`, config(supplierId)).then((res) => res.data as { type: string, kind: 'photo' | 'video', slot?: bookcarsTypes.InspectionPhotoSlot, file: string }[])
+  axiosInstance.get(`${base}/${bookingId}/inspection-media`, config(supplierId)).then((res) => res.data as { type: string, kind: 'photo' | 'video', slot?: bookcarsTypes.InspectionPhotoSlot, file: string, createdAt?: string, sizeBytes?: number, source?: string, attached?: boolean }[])
 
 export const getInspectionProof = (bookingId: string, supplierId?: string) =>
   axiosInstance.get(`${base}/${bookingId}/inspection-proof`, config(supplierId)).then((res) => res.data as bookcarsTypes.InspectionProofState)

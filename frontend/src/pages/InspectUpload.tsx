@@ -152,8 +152,9 @@ const InspectUpload = () => {
 
   // Inspection proof mode (23 Dec 2026): guided steps adapt -
   // video only asks no photos, photos only asks no video, none asks
-  // nothing. Absent mode (older link) keeps photos + video.
-  const proofMode = summary.proofMode || bookcarsTypes.InspectionProofMode.PhotosAndVideo
+  // nothing. Absent mode (older link) defaults to video, the
+  // standing default since 24 Dec 2026.
+  const proofMode = summary.proofMode || bookcarsTypes.InspectionProofMode.VideoOnly
   const showPhotos = proofMode !== bookcarsTypes.InspectionProofMode.VideoOnly
     && proofMode !== bookcarsTypes.InspectionProofMode.None
   const showVideo = proofMode !== bookcarsTypes.InspectionProofMode.PhotosOnly

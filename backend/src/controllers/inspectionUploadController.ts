@@ -230,6 +230,23 @@ export const uploadInspectionMedia = async (req: Request, res: Response) => {
       res.status(400).json({ message: kind === 'video' ? 'INVALID_VIDEO' : 'INVALID_PHOTO' })
       return
     }
+    // Duplicate guard: the same bytes re-sent (retry after a dropped
+    // connection, double tap) are the same proof, not a second
+    // attachment. Return the existing record instead of storing twice.
+    const contentHash = crypto.createHash('sha256').update(await fs.readFile(file.path)).digest('hex')
+    const duplicate = await InspectionMediaUpload.findOne({
+      booking: ctx.booking._id, type: ctx.type as bookcarsTypes.InspectionType, kind, contentHash,
+    }).lean()
+    if (duplicate) {
+      await fs.unlink(file.path).catch(() => undefined)
+      const dup = await progress(ctx.booking._id, ctx.type)
+      res.status(201).json({
+        filename: duplicate.file, kind, slot: duplicate.slot,
+        slotsDone: dup.slotsDone, videoCount: dup.videoCount,
+        attached: Boolean(duplicate.attachedInspection), duplicate: true,
+      })
+      return
+    }
     const filename = `${kind}-${crypto.randomUUID()}${ext}`
     const target = path.resolve(env.CDN_CONTRACTS, `inspection_${ctx.booking._id}_${filename}`)
     await fs.copyFile(file.path, target, fs.constants.COPYFILE_EXCL)
@@ -253,6 +270,8 @@ export const uploadInspectionMedia = async (req: Request, res: Response) => {
       slot: kind === 'photo' ? slot : undefined,
       file: filename,
       sizeBytes: file.size,
+      contentHash,
+      source: 'qr',
       attachedInspection: inspection?._id,
     })
     const { slotsDone, videoCount } = await progress(ctx.booking._id, ctx.type)
@@ -267,8 +286,15 @@ export const listPendingInspectionMedia = async (req: Request, res: Response) =>
   try {
     const booking = await staffBooking(req, res)
     if (!booking) return
-    const media = await InspectionMediaUpload.find({ booking: booking._id, supplier: booking.supplier, attachedInspection: { $exists: false } }).sort({ createdAt: 1 }).lean()
-    res.json(media.map((m) => ({ type: m.type, kind: m.kind, slot: m.slot, file: m.file, createdAt: m.createdAt })))
+    // Pending AND attached: the admin list must survive a refresh -
+    // pending rows refill the form, attached rows carry the
+    // size/time/source metadata shown next to a saved video.
+    const media = await InspectionMediaUpload.find({ booking: booking._id, supplier: booking.supplier }).sort({ createdAt: 1 }).lean()
+    res.json(media.map((m) => ({
+      type: m.type, kind: m.kind, slot: m.slot, file: m.file,
+      createdAt: m.createdAt, sizeBytes: m.sizeBytes,
+      source: m.source, attached: Boolean(m.attachedInspection),
+    })))
   } catch (err) {
     logger.error('[inspectionUpload.pending]', err)
     res.status(500).send(i18n.t('ERROR'))

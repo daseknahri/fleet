@@ -205,7 +205,12 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
   const [proofChoice, setProofChoice] = useState('')
   const [proofReason, setProofReason] = useState('')
   const proofLabelId = useId()
-  const [phoneMedia, setPhoneMedia] = useState<{ type: string, kind: string, slot?: bookcarsTypes.InspectionPhotoSlot, file: string }[]>([])
+  const [phoneMedia, setPhoneMedia] = useState<{ type: string, kind: string, slot?: bookcarsTypes.InspectionPhotoSlot, file: string, createdAt?: string, sizeBytes?: number, source?: string, attached?: boolean }[]>([])
+  // Inline video player: Watch loads the private file (authenticated
+  // blob) and plays it here - no popup, works on phone and desktop.
+  const [watchVideo, setWatchVideo] = useState<{ file: string, url: string }>()
+  const [watchLoading, setWatchLoading] = useState('')
+  const [confirmDeleteFile, setConfirmDeleteFile] = useState('')
   // Eye batch 24 Dec: the 5s phone poll must never undo the operator -
   // manual slot uploads win over phone shots, removed videos stay removed.
   const manualSlotsRef = useRef<Set<string>>(new Set())
@@ -239,12 +244,42 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
     setLoading(true)
     setError('')
     try {
-      const [i, c, s, proof] = await Promise.all([
+      const [i, c, s, proof, media] = await Promise.all([
         ContractOperationService.list(bookingId, supplierId),
         ContractOperationService.listCharges(bookingId, supplierId),
         ContractOperationService.listSnapshots(bookingId, supplierId),
         ContractOperationService.getInspectionProof(bookingId, supplierId).catch(() => undefined),
+        // Phone proof is loaded on every refresh, not only while a QR
+        // panel is open: a filmed video must still be here (with its
+        // Watch button) after F5. Failure only hides the list.
+        ContractOperationService.listPendingInspectionMedia(bookingId, supplierId).catch(() => []),
       ])
+      setPhoneMedia(media)
+      // Refill the next leg's form from staged (unattached) media.
+      const nextLeg = !i.some((x) => x.type === bookcarsTypes.InspectionType.Handover)
+        ? bookcarsTypes.InspectionType.Handover
+        : !i.some((x) => x.type === bookcarsTypes.InspectionType.Return)
+          ? bookcarsTypes.InspectionType.Return
+          : undefined
+      if (nextLeg) {
+        const staged = media.filter((item) => item.type === nextLeg && !item.attached)
+        if (staged.length) {
+          setSlotPhotos((current) => mergePhoneMedia({
+            slotPhotos: current as Record<string, string | undefined>,
+            manualSlots: manualSlotsRef.current,
+            videoFiles: [],
+            removedVideoFiles: removedVideoFilesRef.current,
+            media: staged,
+          }).slotPhotos as Partial<Record<bookcarsTypes.InspectionPhotoSlot, string>>)
+          setVideoFiles((current) => mergePhoneMedia({
+            slotPhotos: {},
+            manualSlots: manualSlotsRef.current,
+            videoFiles: current,
+            removedVideoFiles: removedVideoFilesRef.current,
+            media: staged,
+          }).videoFiles)
+        }
+      }
       if (proof) {
         setProofState(proof)
         setProofChoice(proof.contractMode || '')
@@ -334,6 +369,84 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
 
   const openPhoto = (filename: string) => openBlob(() => ContractOperationService.fetchFileUrl(bookingId, filename, supplierId))
 
+  const toggleWatch = async (file: string) => {
+    if (watchVideo?.file === file) {
+      URL.revokeObjectURL(watchVideo.url)
+      setWatchVideo(undefined)
+      return
+    }
+    setWatchLoading(file)
+    setError('')
+    try {
+      const url = await ContractOperationService.fetchFileUrl(bookingId, file, supplierId)
+      setWatchVideo((current) => {
+        if (current) URL.revokeObjectURL(current.url)
+        return { file, url }
+      })
+    } catch (err) {
+      setError(localizedContractError(err))
+    } finally {
+      setWatchLoading('')
+    }
+  }
+
+  // Delete a not-yet-saved video: awaited, so a server refusal keeps
+  // the row (and says why) instead of silently reappearing later.
+  const deletePendingVideo = async (file: string) => {
+    setBusy(true)
+    setError('')
+    try {
+      await ContractOperationService.deleteFile(bookingId, file, supplierId)
+      removedVideoFilesRef.current.add(file)
+      setVideoFiles((current) => current.filter((f) => f !== file))
+      setPhoneMedia((current) => current.filter((m) => m.file !== file))
+      if (watchVideo?.file === file) {
+        URL.revokeObjectURL(watchVideo.url)
+        setWatchVideo(undefined)
+      }
+      setConfirmDeleteFile('')
+    } catch (err) {
+      setError(localizedContractError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const mediaMeta = (file: string): string => {
+    const item = phoneMedia.find((m) => m.file === file)
+    if (!item) return ''
+    const parts: string[] = []
+    if (item.createdAt) parts.push(formatDateTime(item.createdAt))
+    if (item.sizeBytes) parts.push(item.sizeBytes >= 1024 * 1024 ? `${(item.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(item.sizeBytes / 1024))} KB`)
+    if (item.source === 'qr') parts.push(strings.VIDEO_FROM_QR)
+    return parts.join(' - ')
+  }
+
+  const renderVideo = (file: string, deletable: boolean) => (
+    <span key={file} style={{ display: 'inline-flex', flexDirection: 'column', gap: 4, maxWidth: '100%' }}>
+      <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <Button size="small" variant="outlined" sx={{ minHeight: 44 }} disabled={busy || watchLoading === file} title={file} onClick={() => void toggleWatch(file)}>
+          {watchLoading === file ? strings.VIDEO_LOADING : watchVideo?.file === file ? strings.VIDEO_HIDE : strings.WATCH_VIDEO}
+        </Button>
+        {mediaMeta(file) && <Typography variant="caption" color="text.secondary">{mediaMeta(file)}</Typography>}
+        {deletable && confirmDeleteFile !== file && (
+          <Button size="small" sx={{ minHeight: 44 }} disabled={busy} onClick={() => setConfirmDeleteFile(file)}>{commonStrings.DELETE}</Button>
+        )}
+        {deletable && confirmDeleteFile === file && (
+          <>
+            <Typography variant="caption">{strings.VIDEO_DELETE_CONFIRM}</Typography>
+            <Button size="small" color="error" variant="contained" sx={{ minHeight: 44 }} disabled={busy} onClick={() => void deletePendingVideo(file)}>{commonStrings.DELETE}</Button>
+            <Button size="small" sx={{ minHeight: 44 }} disabled={busy} onClick={() => setConfirmDeleteFile('')}>{strings.CANCEL}</Button>
+          </>
+        )}
+      </span>
+      {watchVideo?.file === file && (
+        // eslint-disable-next-line jsx-a11y/media-has-caption
+        <video src={watchVideo.url} controls playsInline preload="metadata" style={{ width: '100%', maxWidth: 520, borderRadius: 8, background: '#000' }} />
+      )}
+    </span>
+  )
+
   useEffect(() => {
     if (!qrLink) return undefined
     setQrNow(Date.now())
@@ -350,8 +463,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
         if (cancelled) return
         // Only this QR's leg: pending sortie media must never fill the
         // retour form (or inflate its received count), and vice versa.
-        const media = allMedia.filter((item) => item.type === qrLink.type)
-        setPhoneMedia(media)
+        const media = allMedia.filter((item) => item.type === qrLink.type && !item.attached)
+        setPhoneMedia(allMedia)
         // Merge, never overwrite: manual slots and removed videos
         // survive every poll (utils/qrPhoneMedia).
         setSlotPhotos((current) => mergePhoneMedia({
@@ -439,15 +552,17 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
 
   // Inspection proof mode derivation: explicit mode is enforced
   // exactly; the legacy default keeps photo-required/video-optional.
-  const proofMode = proofState?.mode || bookcarsTypes.InspectionProofMode.PhotosAndVideo
+  // Default (nothing set anywhere) is video only - user ruling
+  // 24 Dec 2026. An explicitly set agency/contract mode wins.
+  const proofMode = proofState?.mode || bookcarsTypes.InspectionProofMode.VideoOnly
   const proofExplicit = !!proofState?.explicit
   const proofNone = proofExplicit && proofMode === bookcarsTypes.InspectionProofMode.None
-  const proofNeedsPhotos = !proofExplicit
-    || proofMode === bookcarsTypes.InspectionProofMode.PhotosAndVideo
-    || proofMode === bookcarsTypes.InspectionProofMode.PhotosOnly
-  const proofNeedsVideo = proofExplicit
+  const proofNeedsPhotos = proofExplicit
     && (proofMode === bookcarsTypes.InspectionProofMode.PhotosAndVideo
-      || proofMode === bookcarsTypes.InspectionProofMode.VideoOnly)
+      || proofMode === bookcarsTypes.InspectionProofMode.PhotosOnly)
+  const proofNeedsVideo = !proofExplicit
+    || proofMode === bookcarsTypes.InspectionProofMode.PhotosAndVideo
+    || proofMode === bookcarsTypes.InspectionProofMode.VideoOnly
   const proofModeLabel = (mode: bookcarsTypes.InspectionProofMode) => ({
     [bookcarsTypes.InspectionProofMode.PhotosAndVideo]: strings.PROOF_PHOTOS_VIDEO,
     [bookcarsTypes.InspectionProofMode.VideoOnly]: strings.PROOF_VIDEO_ONLY,
@@ -456,6 +571,15 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
   }[mode])
   const proofError = (): string => {
     if (proofNone && !proofState?.noneReason) return strings.PROOF_NONE_REASON_REQUIRED
+    if (!proofExplicit) {
+      // Video default, grandfathered: photos already taken under the
+      // old rule still count; only no proof at all blocks, naming video.
+      const hasPhoto = photoFiles.length > 0 || Object.values(slotPhotos).some(Boolean)
+        || phoneMedia.some((m) => !m.attached && m.kind === 'photo')
+      const hasVideo = videoFiles.length > 0
+        || phoneMedia.some((m) => !m.attached && m.kind === 'video')
+      return hasVideo || hasPhoto ? '' : strings.VIDEO_REQUIRED
+    }
     if (proofNeedsPhotos && photoFiles.length === 0 && !Object.values(slotPhotos).some(Boolean)) return strings.PHOTO_REQUIRED
     if (proofNeedsVideo && videoFiles.length === 0) return strings.VIDEO_REQUIRED
     return ''
@@ -950,6 +1074,12 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
                 {(x.photos || []).map((photo) => (
                   <Button key={`${photo.slot}-${photo.file}`} size="small" title={photo.file} onClick={() => openPhoto(photo.file)}>{`${slotLabel(photo.slot)} — ${formatDateTime(x.occurredAt)}`}</Button>
                 ))}
+                {(x.videoFiles || []).length > 0 && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                    <Typography variant="caption">{strings.VIDEO_FILES}</Typography>
+                    {(x.videoFiles || []).map((file) => renderVideo(file, false))}
+                  </div>
+                )}
                 {(x.photoFiles?.length || x.signatureFile) && (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {(x.photoFiles || []).map((file) => (
@@ -1055,7 +1185,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
                   {qrExpired && <Alert severity="warning">{strings.QR_EXPIRED}</Alert>}
                   <Typography variant="caption">{strings.QR_HELP}</Typography>
                   <Typography variant="caption">{`${strings.QR_EXPIRES_AT}: ${formatDateTime(qrLink.expiresAt)}`}</Typography>
-                  <Typography variant="caption" aria-live="polite">{`${strings.PHONE_RECEIVED}: ${distinctReceivedCount(phoneMedia)}`}</Typography>
+                  <Typography variant="caption" aria-live="polite">{`${strings.PHONE_RECEIVED}: ${distinctReceivedCount(phoneMedia.filter((m) => m.type === qrLink.type))}`}</Typography>
                   {qrCopyState === 'copied' && <Typography variant="caption" aria-live="polite">{strings.QR_LINK_COPIED}</Typography>}
                   {qrCopyState === 'failed' && <Typography variant="caption" color="error" aria-live="polite">{strings.QR_COPY_FAILED}</Typography>}
                   <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -1071,7 +1201,8 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
                         try {
                           await ContractOperationService.revokeInspectionUploadLink(bookingId, supplierId)
                           setQrLink(undefined)
-                          setPhoneMedia([])
+                          // Received proof stays listed below: revoking
+                          // stops new uploads, it never deletes proof.
                         } catch (err) {
                           setError(localizedContractError(err))
                         }
@@ -1099,7 +1230,7 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
               <input ref={signatureInput} hidden type="file" accept="image/*,.pdf" onChange={(e) => onPick(e, 'signature')} />
               {proofNeedsPhotos && <Button disabled={busy} variant="outlined" onClick={() => photoInput.current?.click()}>{strings.UPLOAD_PHOTO}</Button>}
               <input ref={videoInput} hidden type="file" accept="video/*" capture="environment" onChange={(e) => void onPick(e, 'video')} />
-              {(!proofExplicit || proofNeedsVideo) && <Button disabled={busy} variant="outlined" onClick={() => videoInput.current?.click()}>{strings.UPLOAD_VIDEO}</Button>}
+              {proofNeedsVideo && <Button disabled={busy} variant="outlined" sx={{ minHeight: 44 }} onClick={() => videoInput.current?.click()}>{strings.UPLOAD_VIDEO}</Button>}
               <Button disabled={busy} variant="outlined" onClick={() => signatureInput.current?.click()}>{strings.UPLOAD_SIGNATURE}</Button>
               <Button disabled={busy} variant="outlined" aria-expanded={showSignaturePad} onClick={() => setShowSignaturePad((current) => !current)}>{strings.DRAW_SIGNATURE}</Button>
             </div>
@@ -1115,30 +1246,31 @@ const ContractOperations = ({ bookingId, supplierId, lifecycle, depositAmount, m
                 }}
               />
             )}
-            {videoFiles.length > 0 && (
-              <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <Typography variant="caption">{strings.VIDEO_FILES}</Typography>
-                {videoFiles.map((file) => (
-                  <span key={file}>
-                    <Button size="small" disabled={busy} onClick={() => openPhoto(file)}>{`${strings.VIDEO_PROOF}: ${file}`}</Button>
-                    <Button
-                      size="small"
-                      disabled={busy}
-                      onClick={() => {
-                        removedVideoFilesRef.current.add(file)
-                        ContractOperationService.deleteFile(bookingId, file, supplierId).catch(() => undefined)
-                        setVideoFiles((current) => current.filter((f) => f !== file))
-                      }}
-                    >
-                      {commonStrings.DELETE}
-                    </Button>
+            {phoneMedia.some((m) => !m.attached) && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+                <Typography variant="caption">{strings.PHONE_RECEIVED_PENDING}</Typography>
+                {phoneMedia.filter((m) => !m.attached).map((item) => (
+                  <span key={item.file} style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <Typography variant="caption">
+                      {`${item.type === bookcarsTypes.InspectionType.Return ? strings.RETURN : strings.HANDOVER} - ${item.kind === 'video' ? strings.VIDEO_PROOF : slotLabel(item.slot as bookcarsTypes.InspectionPhotoSlot)}`}
+                    </Typography>
+                    {item.kind === 'video'
+                      ? renderVideo(item.file, true)
+                      : <Button size="small" variant="outlined" sx={{ minHeight: 44 }} disabled={busy} title={item.file} onClick={() => openPhoto(item.file)}>{strings.PHOTO}</Button>}
                   </span>
                 ))}
               </div>
             )}
+            {videoFiles.filter((file) => !phoneMedia.some((m) => m.file === file && !m.attached)).length > 0 && (
+              <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                <Typography variant="caption">{strings.VIDEO_FILES}</Typography>
+                {videoFiles.filter((file) => !phoneMedia.some((m) => m.file === file && !m.attached)).map((file) => renderVideo(file, true))}
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <Typography variant="caption">{strings.ATTACHMENTS}</Typography>
-              {!photoFiles.length && !signatureFile && <Typography variant="caption" color="text.secondary">{strings.NO_FILES}</Typography>}
+              {!photoFiles.length && !signatureFile && !videoFiles.length && !phoneMedia.some((m) => !m.attached) && <Typography variant="caption" color="text.secondary">{strings.NO_FILES}</Typography>}
+              {(videoFiles.length > 0 || phoneMedia.some((m) => !m.attached && m.kind === 'video')) && <Typography variant="caption">{`${strings.VIDEO_FILES}: ${new Set([...videoFiles, ...phoneMedia.filter((m) => !m.attached && m.kind === 'video').map((m) => m.file)]).size}`}</Typography>}
               {photoFiles.map((file) => (
                 <span key={file}>
                   <Button size="small" disabled={busy} onClick={() => openPhoto(file)}>{`${strings.PHOTO}: ${file}`}</Button>
