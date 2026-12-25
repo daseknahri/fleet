@@ -7,6 +7,8 @@ import * as langHelper from '@/utils/langHelper'
 // the client never computes liability or prices as truth.
 const strings = new LocalizedStrings({
   fr: {
+    OWNER_FRANCHISE_ADVANCED: 'Franchise et plafond (avancé)',
+    OWNER_FRANCHISE_FIXED_NOTE: 'La franchise ne change pas d’une réservation à l’autre : elle vient de la voiture. Au quotidien, seule la caution change. Modifiez la franchise ici seulement en cas exceptionnel, avec un motif.',
     TITLE: 'Panne, dommages et absence',
     OWNER_MANAGER_ONLY: 'Propriétaire ou manager uniquement. Le comptoir confirme les réservations.',
     SETTLE_ROLES_ONLY: 'Propriétaire, manager ou comptable uniquement.',
@@ -122,6 +124,8 @@ const strings = new LocalizedStrings({
     OPEN_BOOKING: 'Ouvrir',
   },
   en: {
+    OWNER_FRANCHISE_ADVANCED: 'Franchise and cap (advanced)',
+    OWNER_FRANCHISE_FIXED_NOTE: 'The franchise does not change from one reservation to the next: it comes from the car. Day to day, only the deposit changes. Edit the franchise here only in an exceptional case, with a reason.',
     TITLE: 'Breakdown, damage and no-show',
     OWNER_MANAGER_ONLY: 'Owner or Manager only. Counter staff confirm reservations.',
     SETTLE_ROLES_ONLY: 'Owner, Manager or Accountant only.',
@@ -237,6 +241,8 @@ const strings = new LocalizedStrings({
     OPEN_BOOKING: 'Open',
   },
   ar: {
+    OWNER_FRANCHISE_ADVANCED: 'التحمّل والسقف (متقدم)',
+    OWNER_FRANCHISE_FIXED_NOTE: 'التحمّل لا يتغيّر من حجز إلى آخر: فهو يأتي من السيارة. في العمل اليومي، مبلغ الضمان وحده يتغيّر. عدّل التحمّل هنا في حالة استثنائية فقط، مع ذكر السبب.',
     TITLE: 'العطل والأضرار وعدم الحضور',
     OWNER_MANAGER_ONLY: 'المالك أو المدير فقط. موظف المكتب يؤكد الحجوزات.',
     SETTLE_ROLES_ONLY: 'المالك أو المدير أو المحاسب فقط.',
@@ -352,6 +358,8 @@ const strings = new LocalizedStrings({
     OPEN_BOOKING: 'فتح',
   },
   es: {
+    OWNER_FRANCHISE_ADVANCED: 'Franquicia y tope (avanzado)',
+    OWNER_FRANCHISE_FIXED_NOTE: 'La franquicia no cambia de una reserva a otra: viene del coche. En el día a día, solo cambia la fianza. Edita la franquicia aquí solo en un caso excepcional, con un motivo.',
     TITLE: 'Avería, daños y no presentado',
     OWNER_MANAGER_ONLY: 'Solo propietario o gerente. El mostrador confirma reservas.',
     SETTLE_ROLES_ONLY: 'Solo propietario, gerente o contable.',

@@ -18,6 +18,7 @@ import { strings } from '@/lang/booking-situations'
 import * as helper from '@/utils/helper'
 import * as BookingService from '@/services/BookingService'
 import CarSelectList from '@/components/CarSelectList'
+import CompactSection from '@/components/CompactSection'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 import { formatDateTime as formatAgencyDateTime } from '@/utils/format'
 
@@ -438,9 +439,16 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
       {success && <Alert severity="success" sx={{ mt: 1 }} onClose={() => setSuccess('')}>{success}</Alert>}
       {error && <Alert severity="error" sx={{ mt: 1 }} onClose={() => setError('')}>{error}</Alert>}
 
-      {/* Breakdown */}
-      <div style={sectionSx}>
-        <h4 style={{ margin: '0 0 4px' }}>{strings.BREAKDOWN_TITLE}</h4>
+      {/* Breakdown — rare: collapsed until it happens (24 Dec
+          compact UI); a recorded/held breakdown forces it open. */}
+      <CompactSection
+        id="resv-breakdown"
+        title={strings.BREAKDOWN_TITLE}
+        summary={breakdown?.settlementStatus === 'held' ? strings.BREAKDOWN_HELD
+          : breakdown?.closedAt ? strings.BREAKDOWN_SETTLED
+            : breakdownEligible ? strings.BREAKDOWN_ACTION : strings.BREAKDOWN_NOT_ELIGIBLE}
+        forceOpen={!!breakdown?.closedAt || breakdown?.settlementStatus === 'held'}
+      >
         <p style={{ margin: 0, fontSize: 13 }}>{strings.BREAKDOWN_HELP}</p>
         {breakdown?.closedAt && (
           <p style={{ margin: '6px 0 0' }}>
@@ -466,11 +474,18 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
         {!canAct && !breakdown?.closedAt && <p style={reasonSx}>{strings.OWNER_MANAGER_ONLY}</p>}
         {canAct && !breakdown?.closedAt && !breakdownEligible && <p style={reasonSx}>{strings.BREAKDOWN_NOT_ELIGIBLE}</p>}
         {breakdown?.settlementStatus === 'held' && !canSettle && <p style={reasonSx}>{strings.SETTLE_ROLES_ONLY}</p>}
-      </div>
+      </CompactSection>
 
-      {/* Damage */}
-      <div style={sectionSx}>
-        <h4 style={{ margin: '0 0 4px' }}>{strings.DAMAGE_TITLE}</h4>
+      {/* Damage — rare: collapsed; the summary carries the fixed
+          franchise line, recorded damage forces it open. */}
+      <CompactSection
+        id="resv-damage"
+        title={strings.DAMAGE_TITLE}
+        summary={insurance?.franchiseAmount !== undefined
+          ? `${strings.INSURANCE_FRANCHISE} : ${money(Number(insurance.franchiseAmount))}`
+          : undefined}
+        forceOpen={!!damage?.recordedAt}
+      >
         <p style={{ margin: 0, fontSize: 13 }}>{strings.DAMAGE_HELP}</p>
         <details style={{ margin: '6px 0 0', fontSize: 13 }} data-testid="damage-deposit-guide">
           <summary style={{ cursor: 'pointer', fontWeight: 600 }}>{strings.DAMAGE_GUIDE_TITLE}</summary>
@@ -555,14 +570,21 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
             {canAct && !damageEligible && <p style={reasonSx}>{strings.DAMAGE_NOT_ELIGIBLE}</p>}
           </>
         )}
-      </div>
+      </CompactSection>
 
-      {/* Owner controls per client (19 Dec 2026) */}
+      {/* Owner controls per client (19 Dec 2026). Compact ruling
+          24 Dec: the franchise does not change per reservation, so
+          it is one read-only line here and its editing lives in
+          the collapsed advanced block below; only the deposit —
+          the amount that actually changes — stays an editable
+          field in the money area. */}
       <div style={sectionSx}>
         <h4 style={{ margin: '0 0 4px' }}>{strings.OWNER_TITLE}</h4>
-        <p style={{ margin: 0, fontSize: 13 }}>{strings.OWNER_HELP}</p>
         {insurance?.depositAmount !== undefined && (
           <p style={{ margin: '6px 0 0' }}>{`${strings.OWNER_DEPOSIT} : ${money(Number(insurance.depositAmount))}${booking.depositMethod ? ` (${booking.depositMethod === bookcarsTypes.DepositMethod.Wire ? strings.OWNER_WIRE : strings.OWNER_CASH})` : ''}`}</p>
+        )}
+        {insurance?.franchiseAmount !== undefined && (
+          <p style={{ margin: '2px 0 0' }}>{`${strings.INSURANCE_FRANCHISE} : ${money(Number(insurance.franchiseAmount))}`}</p>
         )}
         {insurance?.rcOnlyFullLiability && <Alert severity="warning" sx={{ mt: 1 }}>{strings.OWNER_RC_FULL}</Alert>}
         {insurance?.depositBelowFranchise && <Alert severity="warning" sx={{ mt: 1 }}>{strings.OWNER_DEPOSIT_BELOW}</Alert>}
@@ -576,7 +598,16 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
           <MenuItem value={bookcarsTypes.DepositMethod.Cash}>{strings.OWNER_CASH}</MenuItem>
           <MenuItem value={bookcarsTypes.DepositMethod.Wire}>{strings.OWNER_WIRE}</MenuItem>
         </TextField>
-        <TextField label={strings.OWNER_FRANCHISE} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocFranchise} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcFranchise(e.target.value)} />
+        <CompactSection
+          id="resv-franchise-advanced"
+          title={strings.OWNER_FRANCHISE_ADVANCED}
+          summary={insurance?.franchiseAmount !== undefined ? money(Number(insurance.franchiseAmount)) : undefined}
+          forceOpen={!!ocFranchise || !!ocReduced || !!ocBuybackDaily || !!ocBuybackTaken || !!ocCap || ocCapFull
+            || insurance?.buybackTaken === 'reduced' || insurance?.buybackTaken === 'zero'}
+        >
+          <p style={{ margin: '4px 0 8px', fontSize: 13 }}>{strings.OWNER_FRANCHISE_FIXED_NOTE}</p>
+          <p style={{ margin: '0 0 8px', fontSize: 13 }}>{strings.OWNER_HELP}</p>
+          <TextField label={strings.OWNER_FRANCHISE} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocFranchise} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcFranchise(e.target.value)} />
         {(() => {
           const buybackInUse = insurance?.buybackTaken === 'reduced' || insurance?.buybackTaken === 'zero'
           const buybackVisible = showBuyback || buybackInUse || !!ocReduced || !!ocBuybackDaily || !!ocBuybackTaken
@@ -599,11 +630,12 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
           </>)
         })()}
         <TextField label={strings.OWNER_CAP} type="number" fullWidth margin="dense" inputProps={{ min: 0, step: 'any', inputMode: 'decimal' }} value={ocCap} disabled={!!busy || !canAct || closedStatus || ocCapFull} onChange={(e) => setOcCap(e.target.value)} />
-        <FormControlLabel
-          control={<Switch checked={ocCapFull} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcCapFull(e.target.checked)} />}
-          label={strings.OWNER_CAP_FULL}
-          sx={{ minHeight: 44 }}
-        />
+          <FormControlLabel
+            control={<Switch checked={ocCapFull} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcCapFull(e.target.checked)} />}
+            label={strings.OWNER_CAP_FULL}
+            sx={{ minHeight: 44 }}
+          />
+        </CompactSection>
         <TextField label={strings.OWNER_REASON} fullWidth margin="dense" multiline minRows={2} inputProps={{ maxLength: 1000 }} value={ocReason} disabled={!!busy || !canAct || closedStatus} onChange={(e) => setOcReason(e.target.value)} />
         {ocError && <Alert severity="error" sx={{ mt: 1 }}>{ocError}</Alert>}
         <div style={buttonsSx}>
@@ -614,9 +646,17 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
         {!canAct && <p style={reasonSx}>{strings.OWNER_MANAGER_ONLY}</p>}
       </div>
 
-      {/* No-show */}
-      <div style={sectionSx}>
-        <h4 style={{ margin: '0 0 4px' }}>{strings.NOSHOW_TITLE}</h4>
+      {/* No-show — collapsed until pickup time passes or a call is
+          recorded; then it is the next action and forces open. */}
+      <CompactSection
+        id="resv-noshow"
+        title={strings.NOSHOW_TITLE}
+        summary={noShow?.calledAt
+          ? strings.NOSHOW_RECORDED.replace('{outcome}', outcomeLabel(noShow.callOutcome)).replace('{date}', formatAgencyDateTime(noShow.calledAt))
+          : noShowEligible && pickupReached ? strings.NOSHOW_TITLE
+            : strings.NOSHOW_NOT_APPLICABLE}
+        forceOpen={!!noShow?.calledAt || (noShowEligible && pickupReached)}
+      >
         <p style={{ margin: 0, fontSize: 13 }}>{strings.NOSHOW_HELP}</p>
         {!noShowEligible && (
           <p style={{ margin: '6px 0 0', fontWeight: 600 }}>{strings.NOSHOW_NOT_APPLICABLE}</p>
@@ -708,7 +748,7 @@ const BookingSituationActions = ({ booking, role, language, onChanged }: Props) 
             ))}
           </div>
         )}
-      </div>
+      </CompactSection>
 
       {/* Breakdown dialog */}
       <Dialog maxWidth="sm" fullWidth open={breakdownOpen} onClose={busy ? undefined : () => setBreakdownOpen(false)}>

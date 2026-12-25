@@ -1,0 +1,101 @@
+/* CompactSection — rare reservation parts, collapsed by default
+   (24 Dec 2026). One shared block for detail + create + situation
+   actions; colours come from the --ga-* tokens in common.css. */
+
+.compact-section {
+  margin: 10px 0;
+  border: 1px solid var(--ga-border, #dfe6e3);
+  border-radius: var(--ga-radius-s, 8px);
+  background: var(--ga-surface, #fff);
+  overflow: hidden;
+}
+
+.compact-section__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  background: var(--ga-surface-muted, #f6f8f7);
+  color: var(--ga-ink, #1c2b26);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.compact-section__head:focus-visible {
+  outline: 3px solid var(--ga-primary, #146c43);
+  outline-offset: -3px;
+}
+
+.compact-section__title {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.compact-section__summary {
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--ga-muted, #5a6b64);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.compact-section__chevron {
+  flex: 0 0 auto;
+  transition: transform 160ms ease;
+}
+
+.compact-section__chevron--open {
+  transform: rotate(180deg);
+}
+
+.compact-section__body {
+  padding: 4px 12px 12px;
+}
+
+.compact-section__body[hidden] {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compact-section__chevron {
+    transition: none;
+  }
+}
+
+/* Reservation compact UI shared bits (24 Dec 2026): paired everyday
+   fields side by side when there is room, one column on a phone;
+   option switches as a dense grid instead of six tall rows. */
+.resv-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 16px;
+}
+
+@media only screen and (width >=700px) {
+  .resv-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.resv-options-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 16px;
+}
+
+@media only screen and (width >=560px) {
+  .resv-options-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.resv-options-grid .checkbox-fc {
+  margin: 0 !important;
+  min-height: 44px;
+  justify-content: center;
+}

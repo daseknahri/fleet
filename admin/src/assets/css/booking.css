@@ -387,3 +387,77 @@ div.booking .booking-danger-zone__actions button {
     scroll-margin-top: 140px;
   }
 }
+
+/* Reservation compact UI (24 Dec 2026): summary head, tighter
+   cards, live price in the sticky bar. Everyday first, rare
+   collapsed (CompactSection); nothing removed. */
+div.booking {
+  padding-top: 16px;
+}
+
+.booking-head {
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+
+.booking-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--ga-ink);
+}
+
+.booking-summary__item {
+  overflow-wrap: anywhere;
+}
+
+.booking-car-money {
+  margin: 10px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ga-ink);
+}
+
+.booking-grid {
+  gap: 12px;
+}
+
+.booking-main,
+.booking-aside {
+  gap: 12px;
+}
+
+div.booking div.col-1,
+div.booking div.col-2 {
+  padding: 14px 16px;
+}
+
+div.booking .booking-next-bar {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+}
+
+div.booking .booking-next-bar__price {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ga-ink);
+  white-space: nowrap;
+}
+
+div.booking .booking-danger-zone {
+  padding: 14px 16px;
+}
+
+@media only screen and (width <=960px) {
+  div.booking {
+    padding: 12px 12px calc(20px + var(--ga-bottom-nav-h));
+  }
+
+  .booking-head,
+  div.booking div.col-1,
+  div.booking div.col-2 {
+    padding: 12px;
+  }
+}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
+  Alert,
   FormControl,
   Button,
   Paper,
@@ -32,7 +33,6 @@ import { strings as bfStrings } from '@/lang/booking-filter'
 import { strings as csStrings } from '@/lang/cars'
 import { strings } from '@/lang/create-booking'
 import { strings as helpStrings } from '@/lang/help-texts'
-import HelpIcon from '@/components/HelpIcon'
 import * as UserService from '@/services/UserService'
 import * as BookingService from '@/services/BookingService'
 import * as CarService from '@/services/CarService'
@@ -48,6 +48,8 @@ import DatePicker from '@/components/DatePicker'
 import { Option, Supplier } from '@/models/common'
 import { createSchema, CreateFormFields } from '@/models/BookingForm'
 import DeliveryFields, { emptyLeg, legError, legPayload } from '@/components/DeliveryFields'
+import CompactSection from '@/components/CompactSection'
+import { strings as deliveryStrings } from '@/lang/delivery'
 import type { DeliveryLegForm } from '@/components/DeliveryFields'
 
 import useDirtyFormWarning from '@/hooks/useDirtyFormWarning'
@@ -223,6 +225,37 @@ const CreateBooking = () => {
   const from = useWatch({ control, name: 'from' })
   const to = useWatch({ control, name: 'to' })
   const additionalDriverEnabled = useWatch({ control, name: 'additionalDriver' })
+  const cancellationOn = useWatch({ control, name: 'cancellation' })
+  const amendmentsOn = useWatch({ control, name: 'amendments' })
+  const theftProtectionOn = useWatch({ control, name: 'theftProtection' })
+  const collisionDamageWaiverOn = useWatch({ control, name: 'collisionDamageWaiver' })
+  const fullInsuranceOn = useWatch({ control, name: 'fullInsurance' })
+  const optionsOnCount = [cancellationOn, amendmentsOn, theftProtectionOn, collisionDamageWaiverOn, fullInsuranceOn, additionalDriverEnabled].filter(Boolean).length
+  // Compact UI (24 Dec 2026): live estimated total for the sticky
+  // bar, recomputed from the same helper the submit path uses.
+  // Estimate only — the server reprices on create.
+  const [previewPrice, setPreviewPrice] = useState<number>()
+  const [submitError, setSubmitError] = useState('')
+  useEffect(() => {
+    if (!carObj || !from || !to || from >= to) {
+      setPreviewPrice(undefined)
+      return
+    }
+    try {
+      const price = bookcarsHelper.calculateTotalPrice(carObj, from, to, carObj.supplier.priceChangeRate || 0, {
+        cancellation: !!cancellationOn,
+        amendments: !!amendmentsOn,
+        theftProtection: !!theftProtectionOn,
+        collisionDamageWaiver: !!collisionDamageWaiverOn,
+        fullInsurance: !!fullInsuranceOn,
+        additionalDriver: !!additionalDriverEnabled,
+      })
+      const discount = discountAmount.trim() === '' ? 0 : Number(discountAmount)
+      setPreviewPrice(Number.isFinite(discount) && discount > 0 ? Math.max(0, price - discount) : price)
+    } catch {
+      setPreviewPrice(undefined)
+    }
+  }, [carObj, from, to, cancellationOn, amendmentsOn, theftProtectionOn, collisionDamageWaiverOn, fullInsuranceOn, additionalDriverEnabled, discountAmount])
 
   useEffect(() => {
     if (from) {
@@ -252,8 +285,9 @@ const CreateBooking = () => {
     .filter((id): id is string => !!id)
 
   const onSubmit = async (data: CreateFormFields) => {
+    setSubmitError('')
     if (!carObj || fromError || toError) {
-      helper.error(undefined, strings.REQUIRED_FIELDS)
+      setSubmitError(strings.REQUIRED_FIELDS)
       return
     }
 
@@ -270,7 +304,7 @@ const CreateBooking = () => {
 
     const legProblem = legError(deliveryLeg) || legError(collectionLeg)
     if (legProblem) {
-      helper.error(undefined, legProblem)
+      setSubmitError(legProblem)
       return
     }
 
@@ -471,9 +505,10 @@ const CreateBooking = () => {
       <div className="create-booking">
         <Paper className="booking-form booking-form-wrapper" elevation={10} style={visible ? {} : { display: 'none' }}>
           <h1 className="booking-form-title">{strings.NEW_BOOKING_HEADING}</h1>
-          <p className="form-help">{helpStrings.BK_H01}</p>
-          <p className="form-help">{strings.AFTER_SUBMIT_HELP}</p>
-          <form onSubmit={handleSubmit(onSubmit, () => helper.error(undefined, strings.REQUIRED_FIELDS))}>
+          {submitError && (
+            <Alert severity="error" sx={{ mb: 1 }} onClose={() => setSubmitError('')}>{submitError}</Alert>
+          )}
+          <form onSubmit={handleSubmit(onSubmit, () => setSubmitError(strings.REQUIRED_FIELDS))}>
             {showSupplierPicker && (
               <FormControl fullWidth margin="dense">
                 <SupplierSelectList
@@ -506,8 +541,8 @@ const CreateBooking = () => {
               onChange={(values) => setValue('driver', values.length > 0 ? values[0] as Option : undefined as never)}
             />
             {errors.driver && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
-            <p className="form-help">{helpStrings.BK_H02}</p>
 
+            <div className="resv-pair">
             <FormControl fullWidth margin="dense">
               <LocationSelectList
                 label={bfStrings.PICK_UP_LOCATION}
@@ -549,8 +584,8 @@ const CreateBooking = () => {
                 onChange={(values) => setValue('dropOffLocation', values.length > 0 ? values[0] as Option : undefined as never)}
               />
               {errors.dropOffLocation && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
-              <p className="form-help">{helpStrings.BK_H03}</p>
             </FormControl>
+            </div>
 
             <CarSelectList
               label={blStrings.CAR}
@@ -584,9 +619,19 @@ const CreateBooking = () => {
               required
             />
             {errors.car && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
-            <p className="form-help">{helpStrings.BK_H04}</p>
             {carObj?.garage && <FormHelperText error>{helpStrings.GARAGE_CAR_WARNING}</FormHelperText>}
+            {carObj && (carObj.deposit !== undefined || carObj.franchiseAmount !== undefined) && (
+              <p className="car-money-line" data-testid="create-car-money">
+                {carObj.franchiseAmount !== undefined
+                  ? strings.CAR_MONEY_LINE
+                    .replace('{deposit}', bookcarsHelper.formatPrice(carObj.deposit || 0, commonStrings.CURRENCY, UserService.getLanguage()))
+                    .replace('{franchise}', bookcarsHelper.formatPrice(carObj.franchiseAmount, commonStrings.CURRENCY, UserService.getLanguage()))
+                  : strings.DEPOSIT_ONLY_LINE
+                    .replace('{deposit}', bookcarsHelper.formatPrice(carObj.deposit || 0, commonStrings.CURRENCY, UserService.getLanguage()))}
+              </p>
+            )}
 
+            <div className="resv-pair">
             <FormControl fullWidth margin="dense">
               <DateTimePicker
                 label={commonStrings.FROM}
@@ -639,14 +684,19 @@ const CreateBooking = () => {
               />
             </FormControl>
 
+            </div>
             <p className="form-help">{strings.DATES_HELP}</p>
-            <p className="form-help">{helpStrings.BK_H05}</p>
-            <p className="form-help">{helpStrings.BK_H07}</p>
 
             {carObj && (
+              <CompactSection
+                id="create-reserved"
+                title={strings.RESERVED_PERIODS_TITLE}
+                summary={reservedLoadFailed ? helpStrings.RESERVED_PERIODS_LOAD_FAILED
+                  : reservedPeriods.length === 0 ? strings.RESERVED_PERIODS_EMPTY
+                    : String(reservedPeriods.length)}
+                forceOpen={reservedLoadFailed}
+              >
               <div className="reserved-periods">
-                <div className="reserved-periods-title">{strings.RESERVED_PERIODS_TITLE}</div>
-                <p className="form-help">{helpStrings.BK_H06}</p>
                 {reservedLoadFailed ? (
                   <FormHelperText error>{helpStrings.RESERVED_PERIODS_LOAD_FAILED}</FormHelperText>
                 ) : !reservedLoading && reservedPeriods.length === 0 ? (
@@ -661,9 +711,11 @@ const CreateBooking = () => {
                   </ul>
                 )}
               </div>
+              </CompactSection>
             )}
 
 
+            <div className="resv-pair">
             <FormControl fullWidth margin="dense">
               <InputLabel>{strings.CHANNEL}</InputLabel>
               <Select
@@ -691,7 +743,14 @@ const CreateBooking = () => {
               </Select>
               <FormHelperText>{helpStrings.HELP_DEPOSIT_METHOD}</FormHelperText>
             </FormControl>
+            </div>
 
+            <CompactSection
+              id="create-agent"
+              title={strings.AGENT}
+              summary={agents.find((agent) => agent._id === agentId)?.name || (agentId ? strings.AGENT : strings.AGENT_NONE)}
+              forceOpen={!!agentId}
+            >
             <FormControl fullWidth margin="dense">
               <InputLabel>{strings.AGENT}</InputLabel>
               <Select
@@ -755,8 +814,18 @@ const CreateBooking = () => {
                 </FormControl>
               </>
             )}
+            </CompactSection>
 
+            <CompactSection
+              id="create-delivery"
+              title={deliveryStrings.TITLE}
+              summary={deliveryLeg.requested || collectionLeg.requested
+                ? (deliveryLeg.address || collectionLeg.address || deliveryStrings.TITLE)
+                : strings.COMPACT_OFF}
+              forceOpen={deliveryLeg.requested || collectionLeg.requested}
+            >
             <DeliveryFields
+              hideTitle
               delivery={deliveryLeg}
               collection={collectionLeg}
               onChange={(delivery, collection) => {
@@ -764,13 +833,17 @@ const CreateBooking = () => {
                 setCollectionLeg(collection)
               }}
             />
+            </CompactSection>
 
-            <div className="info">
-              <InfoIcon />
-              <span>{commonStrings.OPTIONAL}</span>
-              <HelpIcon text={helpStrings.BK_H10} />
-            </div>
-            <p className="form-help">{helpStrings.BK_H10}</p>
+            <CompactSection
+              id="create-options"
+              title={commonStrings.OPTIONAL}
+              summary={optionsOnCount > 0
+                ? strings.COMPACT_ON_COUNT.replace('{count}', String(optionsOnCount))
+                : strings.COMPACT_OFF}
+              forceOpen={!!additionalDriverEnabled}
+            >
+            <div className="resv-options-grid">
 
             <FormControl fullWidth margin="dense" className="checkbox-fc">
               <FormControlLabel
@@ -856,13 +929,13 @@ const CreateBooking = () => {
               />
             </FormControl>
 
+            </div>
             {carObj && helper.carOptionAvailable(carObj, 'additionalDriver') && additionalDriverEnabled && (
               <>
                 <div className="info">
                   <DriverIcon />
                   <span>{csStrings.ADDITIONAL_DRIVER}</span>
                 </div>
-                <p className="form-help">{helpStrings.BK_H11}</p>
                 <FormControl fullWidth margin="dense">
                   <InputLabel className="required">{commonStrings.FULL_NAME}</InputLabel>
                   <Input
@@ -919,6 +992,7 @@ const CreateBooking = () => {
                 </FormControl>
               </>
             )}
+            </CompactSection>
 
             {overlapConflict && canOverlapException && (
               <div className="overlap-exception">
@@ -965,22 +1039,41 @@ const CreateBooking = () => {
 
             {overlapWarning && <FormHelperText error>{strings.OVERLAP_WARNING}</FormHelperText>}
 
-            <FormControl fullWidth margin="dense">
-              <TextField type="number" label={strings.DISCOUNT_AMOUNT} value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} inputProps={{ min: 0, step: 0.01 }} helperText={helpStrings.HELP_DISCOUNT} />
-            </FormControl>
-            {discountAmount.trim() !== '' && Number(discountAmount) > 0 && (
+            <CompactSection
+              id="create-discount"
+              title={strings.DISCOUNT_AMOUNT}
+              summary={discountAmount.trim() !== '' && Number(discountAmount) > 0
+                ? bookcarsHelper.formatPrice(Number(discountAmount), commonStrings.CURRENCY, UserService.getLanguage())
+                : strings.COMPACT_OFF}
+              forceOpen={discountAmount.trim() !== '' && Number(discountAmount) > 0}
+            >
               <FormControl fullWidth margin="dense">
-                <TextField label={strings.DISCOUNT_REASON} multiline minRows={2} required value={discountReason} onChange={(e) => setDiscountReason(e.target.value)} inputProps={{ maxLength: 1000 }} />
+                <TextField type="number" label={strings.DISCOUNT_AMOUNT} value={discountAmount} onChange={(e) => setDiscountAmount(e.target.value)} inputProps={{ min: 0, step: 0.01, inputMode: 'decimal' }} helperText={helpStrings.HELP_DISCOUNT} />
               </FormControl>
-            )}
+              {discountAmount.trim() !== '' && Number(discountAmount) > 0 && (
+                <FormControl fullWidth margin="dense">
+                  <TextField label={strings.DISCOUNT_REASON} multiline minRows={2} required value={discountReason} onChange={(e) => setDiscountReason(e.target.value)} inputProps={{ maxLength: 1000 }} />
+                </FormControl>
+              )}
+            </CompactSection>
 
-            <div>
+            <div className="create-sticky-bar" data-testid="create-sticky-bar">
+              <span className="create-sticky-bar__preview">
+                {previewPrice !== undefined && from && to
+                  ? (
+                    <>
+                      {`${helper.getDays(bookcarsHelper.days(from, to))} · ${strings.PREVIEW_TOTAL.split('{amount}')[0]}`}
+                      <bdi dir="ltr">{bookcarsHelper.formatPrice(previewPrice, commonStrings.CURRENCY, UserService.getLanguage())}</bdi>
+                    </>
+                  )
+                  : strings.PREVIEW_HINT}
+              </span>
               <div className="buttons">
-                <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={isSubmitting || reservedLoadFailed}>
-                  {commonStrings.CREATE}
-                </Button>
-                <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/')}>
+                <Button variant="contained" className="btn-secondary" size="small" onClick={() => navigate('/')}>
                   {commonStrings.CANCEL}
+                </Button>
+                <Button type="submit" variant="contained" className="btn-primary" size="small" disabled={isSubmitting || reservedLoadFailed}>
+                  {commonStrings.CREATE}
                 </Button>
               </div>
             </div>

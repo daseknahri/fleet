@@ -61,9 +61,11 @@ interface Props {
   /** Car already out: delivery leg is history, collection still editable. */
   deliveryLocked?: boolean
   collectionLocked?: boolean
+  /** Compact pages render the title on the collapsible header. */
+  hideTitle?: boolean
 }
 
-const DeliveryFields = ({ delivery, collection, onChange, deliveryLocked, collectionLocked }: Props) => {
+const DeliveryFields = ({ delivery, collection, onChange, deliveryLocked, collectionLocked, hideTitle }: Props) => {
   const legFields = (
     leg: DeliveryLegForm,
     setLeg: (next: DeliveryLegForm) => void,
@@ -80,6 +82,7 @@ const DeliveryFields = ({ delivery, collection, onChange, deliveryLocked, collec
           />
         )}
         label={labels.toggle}
+        sx={{ minHeight: 44 }}
       />
       {leg.requested && (
         <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', marginTop: 4 }}>
@@ -110,11 +113,13 @@ const DeliveryFields = ({ delivery, collection, onChange, deliveryLocked, collec
   )
 
   return (
-    <div style={{ marginTop: 16 }}>
-      <Typography variant="h6" component="h2">
-        {strings.TITLE}
-        <HelpIcon text={strings.HELP} />
-      </Typography>
+    <div style={{ marginTop: hideTitle ? 0 : 16 }}>
+      {!hideTitle && (
+        <Typography variant="h6" component="h2">
+          {strings.TITLE}
+          <HelpIcon text={strings.HELP} />
+        </Typography>
+      )}
       {(deliveryLocked || collectionLocked) && (
         <Typography variant="body2" color="text.secondary">{strings.LOCKED}</Typography>
       )}

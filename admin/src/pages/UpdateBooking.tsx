@@ -56,6 +56,8 @@ import Error from './Error'
 import CarList from '@/components/CarList'
 import ContractOperations from '@/components/ContractOperations'
 import BookingSituationActions from '@/components/BookingSituationActions'
+import CompactSection from '@/components/CompactSection'
+import { strings as deliveryStrings } from '@/lang/delivery'
 import { strings as bsStrings } from '@/lang/booking-situations'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 import RecordPaymentDialog from '@/components/RecordPaymentDialog'
@@ -955,6 +957,41 @@ const UpdateBooking = () => {
           <div className="booking-reference">
             {`${blStrings.REFERENCE} : ${booking.reference || (booking._id || '').slice(-8).toUpperCase()}`}
           </div>
+          {/* Compact summary (24 Dec 2026): who, car, when — the
+              three facts every opening of this page needs, before
+              any form field. Phone/plate are LTR-isolated so
+              Arabic RTL never reorders them. */}
+          <div className="booking-summary" data-testid="booking-summary">
+            {typeof booking.driver !== 'string' && booking.driver?.fullName && (
+              <span className="booking-summary__item">
+                <strong>{booking.driver.fullName}</strong>
+                {booking.driver.phone && (
+                  <bdi dir="ltr">{` · ${booking.driver.phone}`}</bdi>
+                )}
+              </span>
+            )}
+            {typeof booking.car !== 'string' && booking.car?.name && (
+              <span className="booking-summary__item">
+                <strong>{booking.car.name}</strong>
+                {booking.car.licensePlate && (
+                  <bdi dir="ltr">{` · ${booking.car.licensePlate}`}</bdi>
+                )}
+              </span>
+            )}
+            <span className="booking-summary__item">
+              {`${formatAgencyDateTime(booking.from)} → ${formatAgencyDateTime(booking.to)}`}
+              {bookcarsHelper.days(booking.from, booking.to) > 0 && (
+                <span>{` · ${helper.getDays(bookcarsHelper.days(booking.from, booking.to))}`}</span>
+              )}
+            </span>
+            {pickupLocation?.name && (
+              <span className="booking-summary__item">
+                {dropOffLocation?.name && dropOffLocation.name !== pickupLocation.name
+                  ? `${pickupLocation.name} → ${dropOffLocation.name}`
+                  : pickupLocation.name}
+              </span>
+            )}
+          </div>
           {/* R11-N15 — the guest email the find-booking lookup keys
               on, surfaced on the booking detail (getBooking already
               populates driver.email). */}
@@ -1003,9 +1040,30 @@ const UpdateBooking = () => {
               </span>
             )}
             {moneyRow && (
-              <span className="booking-state-strip__chip">
-                {`${strings.MONEY_PAID.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.paidRent, moneyRow.currency, language))} · ${strings.MONEY_REMAINING.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language))} · ${strings.MONEY_DEPOSIT_HELD.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.depositHeld, moneyRow.currency, language))} · ${strings.MONEY_DEPOSIT_DUE.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.depositDue, moneyRow.currency, language))} · ${strings.MONEY_TO_COLLECT.replace('{amount}', bookcarsHelper.formatPrice(moneyRow.cashToCollect, moneyRow.currency, language))}`}
-              </span>
+              <>
+                <span className="booking-state-strip__chip">
+                  {strings.MONEY_PAID.split('{amount}')[0]}
+                  <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.paidRent, moneyRow.currency, language)}</bdi>
+                </span>
+                <span className="booking-state-strip__chip">
+                  {strings.MONEY_REMAINING.split('{amount}')[0]}
+                  <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language)}</bdi>
+                </span>
+                <span className="booking-state-strip__chip">
+                  {strings.MONEY_DEPOSIT_HELD.split('{amount}')[0]}
+                  <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.depositHeld, moneyRow.currency, language)}</bdi>
+                </span>
+                {moneyRow.depositDue > 0.005 && (
+                  <span className="booking-state-strip__chip">
+                    {strings.MONEY_DEPOSIT_DUE.split('{amount}')[0]}
+                    <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.depositDue, moneyRow.currency, language)}</bdi>
+                  </span>
+                )}
+                <span className="booking-state-strip__chip">
+                  {strings.MONEY_TO_COLLECT.split('{amount}')[0]}
+                  <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.cashToCollect, moneyRow.currency, language)}</bdi>
+                </span>
+              </>
             )}
             <HelpIcon text={`${helpStrings.BK_H15} ${helpStrings.BK_H32}`} />
             {moneyLoadFailed && !moneyRow && (
@@ -1018,12 +1076,21 @@ const UpdateBooking = () => {
             )}
             {/* Next action moved to the sticky bar below (19 Dec). */}
           </div>
+          {carObj && (carObj.deposit !== undefined || carObj.franchiseAmount !== undefined) && (
+            <p className="booking-car-money" data-testid="booking-car-money">
+              {carObj.franchiseAmount !== undefined
+                ? strings.CAR_MONEY_LINE
+                  .replace('{deposit}', bookcarsHelper.formatPrice(carObj.deposit || 0, commonStrings.CURRENCY, language))
+                  .replace('{franchise}', bookcarsHelper.formatPrice(carObj.franchiseAmount, commonStrings.CURRENCY, language))
+                : strings.DEPOSIT_ONLY_LINE
+                  .replace('{deposit}', bookcarsHelper.formatPrice(carObj.deposit || 0, commonStrings.CURRENCY, language))}
+            </p>
+          )}
           {carObj?.garage && <Alert severity="warning" sx={{ mt: 1 }}>{helpStrings.GARAGE_CAR_WARNING}</Alert>}
           {actionSuccess && <Alert severity="success" sx={{ mt: 1 }} onClose={() => setActionSuccess('')}>{actionSuccess}</Alert>}
           {readOnlyInspection && (
             <Alert severity="info" sx={{ mt: 1 }}>{isAccountant ? bsStrings.ACCOUNTANT_READ_ONLY : strings.READ_ONLY_NOTICE}</Alert>
           )}
-          <p style={{ fontSize: 13, opacity: 0.8, margin: '4px 0 0' }}>{strings.AFTER_SUBMIT_HELP}</p>
           {booking.overlapException && (
             <div className="overlap-exception-record">
               <span>{strings.OVERLAP_EXCEPTION_RECORDED}</span>
@@ -1079,6 +1146,12 @@ const UpdateBooking = () => {
                     </Button>
                   )}
                 </>
+              )}
+              {days > 0 && price !== undefined && (
+                <span className="booking-next-bar__price" data-testid="booking-price-preview">
+                  {`${helper.getDays(days)} · `}
+                  <bdi dir="ltr">{bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}</bdi>
+                </span>
               )}
               {!readOnlyInspection && (
                 <Button variant={showNextAction ? 'outlined' : 'contained'} className={`${showNextAction ? 'btn-secondary' : 'btn-primary'} booking-next-bar__save`} size="small" type="submit" form="booking-edit-form" disabled={isSubmitting}>
@@ -1143,6 +1216,7 @@ const UpdateBooking = () => {
                 value={driver}
               />
 
+              <div className="resv-pair">
               <FormControl fullWidth margin="dense">
                 <LocationSelectList
                   label={bfStrings.PICK_UP_LOCATION}
@@ -1162,6 +1236,7 @@ const UpdateBooking = () => {
                   value={dropOffLocation}
                 />
               </FormControl>
+              </div>
 
               <CarSelectList
                 label={blStrings.CAR}
@@ -1213,6 +1288,7 @@ const UpdateBooking = () => {
                 required
               />
 
+              <div className="resv-pair">
               <FormControl fullWidth margin="dense">
                 <DateTimePicker
                   label={commonStrings.FROM}
@@ -1306,6 +1382,7 @@ const UpdateBooking = () => {
                 />
               </FormControl>
 
+              </div>
               {/* R9-21 — the form prevents *creating* an inversion (the
                   From onChange clears To), but a stored inverted shape
                   (amend/return history) must still warn, not render
@@ -1335,6 +1412,13 @@ const UpdateBooking = () => {
                 />
               </FormControl>
 
+              <CompactSection
+                id="resv-agent"
+                title={strings.AGENT}
+                summary={agents.find((agent) => agent._id === agentId)?.name
+                  || (agentId || booking?.agent ? strings.AGENT : strings.AGENT_NONE)}
+                forceOpen={!!agentId}
+              >
               <FormControl fullWidth margin="dense">
                 <InputLabel>{strings.AGENT}</InputLabel>
                 <Select
@@ -1421,8 +1505,18 @@ const UpdateBooking = () => {
                   </FormControl>
                 </>
               )}
+              </CompactSection>
 
+              <CompactSection
+                id="resv-delivery"
+                title={deliveryStrings.TITLE}
+                summary={deliveryLeg.requested || collectionLeg.requested
+                  ? (deliveryLeg.address || collectionLeg.address || deliveryStrings.TITLE)
+                  : strings.COMPACT_OFF}
+                forceOpen={deliveryLeg.requested || collectionLeg.requested}
+              >
               <DeliveryFields
+                hideTitle
                 delivery={deliveryLeg}
                 collection={collectionLeg}
                 onChange={(delivery, collection) => {
@@ -1437,11 +1531,20 @@ const UpdateBooking = () => {
                   || booking?.lifecycle === bookcarsTypes.ContractLifecycle.Completed
                   || booking?.lifecycle === bookcarsTypes.ContractLifecycle.Cancelled}
               />
+              </CompactSection>
 
-              <div className="info">
-                <InfoIcon />
-                <span>{commonStrings.OPTIONAL}</span>
-              </div>
+              {/* Options: rare switches, collapsed with an on-count
+                  summary; the additional-driver form (required
+                  fields) forces the section open. */}
+              <CompactSection
+                id="resv-options"
+                title={commonStrings.OPTIONAL}
+                summary={[cancellation, amendments, theftProtection, collisionDamageWaiver, fullInsurance, additionalDriver].filter(Boolean).length > 0
+                  ? strings.COMPACT_ON_COUNT.replace('{count}', String([cancellation, amendments, theftProtection, collisionDamageWaiver, fullInsurance, additionalDriver].filter(Boolean).length))
+                  : strings.COMPACT_OFF}
+                forceOpen={!!additionalDriver}
+              >
+              <div className="resv-options-grid">
 
               <FormControl fullWidth margin="dense" className="checkbox-fc">
                 <FormControlLabel
@@ -1653,6 +1756,7 @@ const UpdateBooking = () => {
                 />
               </FormControl>
 
+              </div>
               {carObj && helper.carOptionAvailable(carObj, 'additionalDriver') && additionalDriver && (
                 <AdditionalDriverForm
                   control={control}
@@ -1664,6 +1768,7 @@ const UpdateBooking = () => {
                   language={language}
                 />
               )}
+              </CompactSection>
 
               {overlapConflict && canOverlapException && (
                 <div className="overlap-exception">
@@ -1715,10 +1820,40 @@ const UpdateBooking = () => {
           )}
           </div>
           <aside className="booking-aside">
+          {/* Aside order (24 Dec compact UI): contract operations
+              first (the everyday money/lifecycle card), situation
+              actions next, signing + car card collapsed below. */}
+          {!isAccountant && (
+          <div className="col-1">
+            <ContractOperations bookingId={booking._id!} supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id} lifecycle={booking.lifecycle} depositAmount={moneyRow?.depositHeld} money={moneyRow} amendmentHistory={booking.amendmentHistory} earlyReturn={booking.earlyReturn} whatsApp={{
+              // GA-PAR-23: contract send — driver phone arrives via getBooking
+              // (backend populates driver with phone since this item).
+              phone: typeof booking.driver !== 'string' ? booking.driver?.phone : undefined,
+              clientName: typeof booking.driver !== 'string' ? booking.driver?.fullName || '' : '',
+              reference: booking.reference || '',
+              carLabel: typeof booking.car !== 'string' ? `${booking.car?.name || ''}${booking.car?.licensePlate ? ` · ${booking.car.licensePlate}` : ''}` : '',
+              from: booking.from,
+              to: booking.to,
+              agencyName: typeof booking.supplier !== 'string' ? booking.supplier?.fullName || '' : '',
+            }} onCompleted={() => setBooking({ ...booking, lifecycle: bookcarsTypes.ContractLifecycle.Completed })}
+            onLifecycleChange={(l) => setBooking((b) => (b ? { ...b, lifecycle: l } : b))} />
+          </div>
+          )}
+          <BookingSituationActions
+            booking={booking}
+            role={agencyPermissions?.role ?? null}
+            language={language}
+            onChanged={() => onLoad(user)}
+          />
           {agencyPermissions?.can(AgencyPermission.ManageBookings) && (
             <div className="col-1">
               <div className="signing-panel">
-                <h3>{strings.SIGNING_TITLE}<HelpIcon text={helpStrings.BK_H29} /></h3>
+                <CompactSection
+                  id="resv-signing"
+                  title={strings.SIGNING_TITLE}
+                  summary={booking.onlineSignature?.signedAt ? strings.SIGNING_SIGNED : strings.SIGNING_UNSIGNED}
+                  forceOpen={!!signingLink || !!booking.onlineSignature?.signedAt}
+                >
                 {booking.onlineSignature?.signedAt ? (
                   <p>{`${strings.SIGNING_SIGNED} — ${formatAgencyDateTime(booking.onlineSignature.signedAt)}`}</p>
                 ) : (
@@ -1751,32 +1886,16 @@ const UpdateBooking = () => {
                     </div>
                   </>
                 )}
+                </CompactSection>
               </div>
             </div>
           )}
-          <BookingSituationActions
-            booking={booking}
-            role={agencyPermissions?.role ?? null}
-            language={language}
-            onChanged={() => onLoad(user)}
-          />
-          {!isAccountant && (
-          <div className="col-1">
-            <ContractOperations bookingId={booking._id!} supplierId={typeof booking.supplier === 'string' ? booking.supplier : booking.supplier?._id} lifecycle={booking.lifecycle} depositAmount={moneyRow?.depositHeld} money={moneyRow} amendmentHistory={booking.amendmentHistory} earlyReturn={booking.earlyReturn} whatsApp={{
-              // GA-PAR-23: contract send — driver phone arrives via getBooking
-              // (backend populates driver with phone since this item).
-              phone: typeof booking.driver !== 'string' ? booking.driver?.phone : undefined,
-              clientName: typeof booking.driver !== 'string' ? booking.driver?.fullName || '' : '',
-              reference: booking.reference || '',
-              carLabel: typeof booking.car !== 'string' ? `${booking.car?.name || ''}${booking.car?.licensePlate ? ` · ${booking.car.licensePlate}` : ''}` : '',
-              from: booking.from,
-              to: booking.to,
-              agencyName: typeof booking.supplier !== 'string' ? booking.supplier?.fullName || '' : '',
-            }} onCompleted={() => setBooking({ ...booking, lifecycle: bookcarsTypes.ContractLifecycle.Completed })}
-            onLifecycleChange={(l) => setBooking((b) => (b ? { ...b, lifecycle: l } : b))} />
-          </div>
-          )}
           <div className="col-2">
+            <CompactSection
+              id="resv-car"
+              title={blStrings.CAR}
+              summary={carObj ? `${carObj.name}${carObj.licensePlate ? ` · ${carObj.licensePlate}` : ''}` : undefined}
+            >
             {
               // NEW-25 — price is undefined until the booking loads (Booking.price is optional);
               // formatPrice(undefined) throws in formatNumber.toFixed and crashed this page once.
@@ -1798,6 +1917,7 @@ const UpdateBooking = () => {
               language={language}
               hidePrice
             />
+                      </CompactSection>
           </div>
           </aside>
           </div>

@@ -79,3 +79,82 @@ div.create-booking {
   font-size: 13px;
   line-height: 1.6;
 }
+
+/* Reservation compact UI (24 Dec 2026): wider, denser form;
+   rare parts collapsed (CompactSection); sticky preview bar. */
+div.create-booking {
+  margin: 16px 0;
+  padding: 0 12px;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.booking-form-wrapper {
+  margin: 8px 0 24px;
+}
+
+.booking-form-title {
+  text-align: start;
+  font-size: 1.35rem;
+  margin: 0 0 12px;
+}
+
+@media only screen and (width <=960px) {
+  .booking-form {
+    width: min(720px, calc(100vw - 24px));
+    padding: 16px;
+    box-sizing: border-box;
+  }
+}
+
+@media only screen and (width >=960px) {
+  .booking-form {
+    width: 720px;
+    max-width: calc(100vw - 48px);
+    padding: 20px 24px;
+    box-sizing: border-box;
+  }
+}
+
+.create-booking .car-money-line {
+  margin: 6px 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.create-booking .create-sticky-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin-top: 16px;
+  padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--ga-border, #dfe6e3);
+  background: var(--ga-surface, #fff);
+}
+
+.create-booking .create-sticky-bar__preview {
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.create-booking .create-sticky-bar .buttons {
+  display: flex;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.create-booking .create-sticky-bar button {
+  min-height: 44px;
+  margin: 0 !important;
+}
+
+.create-booking .reserved-periods {
+  border: 0;
+  background: transparent;
+  padding: 4px 0;
+}

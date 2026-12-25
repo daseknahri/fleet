@@ -3,6 +3,10 @@ import * as langHelper from '@/utils/langHelper'
 
 const strings = new LocalizedStrings({
   fr: {
+    COMPACT_OFF: 'Non',
+    COMPACT_ON_COUNT: '{count} activée(s)',
+    CAR_MONEY_LINE: 'Caution : {deposit} · Franchise (fixe) : {franchise}',
+    DEPOSIT_ONLY_LINE: 'Caution : {deposit}',
     TOTAL: 'Total :',
     UPDATE_BOOKING_HEADING: 'Modifier la réservation',
     READ_ONLY_NOTICE: 'Vous pouvez enregistrer les inspections de cette réservation. Les détails de la réservation sont en lecture seule.',
@@ -74,6 +78,10 @@ const strings = new LocalizedStrings({
     DANGER_ZONE_HINT: 'Ces actions annulent ou suppriment cette réservation. Chacune demande une confirmation d’abord.',
   },
   en: {
+    COMPACT_OFF: 'Off',
+    COMPACT_ON_COUNT: '{count} on',
+    CAR_MONEY_LINE: 'Deposit: {deposit} · Franchise (fixed): {franchise}',
+    DEPOSIT_ONLY_LINE: 'Deposit: {deposit}',
     TOTAL: 'Total:',
     UPDATE_BOOKING_HEADING: 'Update booking',
     READ_ONLY_NOTICE: 'You can record inspections on this booking. Booking details are read-only.',
@@ -145,6 +153,10 @@ const strings = new LocalizedStrings({
     DANGER_ZONE_HINT: 'These actions cancel or delete this booking. Each one asks for confirmation first.',
   },
   ar: {
+    COMPACT_OFF: 'لا',
+    COMPACT_ON_COUNT: '{count} مفعّلة',
+    CAR_MONEY_LINE: 'مبلغ الضمان: {deposit} · التحمّل (ثابت): {franchise}',
+    DEPOSIT_ONLY_LINE: 'مبلغ الضمان: {deposit}',
     TOTAL: 'المجموع:',
     UPDATE_BOOKING_HEADING: 'تعديل الحجز',
     READ_ONLY_NOTICE: 'يمكنك تسجيل عمليات فحص هذا الحجز. تفاصيل الحجز للقراءة فقط.',
@@ -216,6 +228,10 @@ const strings = new LocalizedStrings({
     DANGER_ZONE_HINT: 'هذه الإجراءات تلغي هذا الحجز أو تحذفه. كل إجراء يطلب التأكيد أولاً.',
   },
   es: {
+    COMPACT_OFF: 'No',
+    COMPACT_ON_COUNT: '{count} activada(s)',
+    CAR_MONEY_LINE: 'Fianza: {deposit} · Franquicia (fija): {franchise}',
+    DEPOSIT_ONLY_LINE: 'Fianza: {deposit}',
     TOTAL: 'Total:',
     UPDATE_BOOKING_HEADING: 'Actualizar reserva',
     READ_ONLY_NOTICE: 'Puedes registrar inspecciones en esta reserva. Los detalles de la reserva son de solo lectura.',

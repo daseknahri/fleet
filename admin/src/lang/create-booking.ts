@@ -3,6 +3,12 @@ import * as langHelper from '@/utils/langHelper'
 
 const strings = new LocalizedStrings({
   fr: {
+    COMPACT_OFF: 'Non',
+    COMPACT_ON_COUNT: '{count} activée(s)',
+    CAR_MONEY_LINE: 'Caution : {deposit} · Franchise (fixe) : {franchise}',
+    DEPOSIT_ONLY_LINE: 'Caution : {deposit}',
+    PREVIEW_TOTAL: 'Total estimé : {amount}',
+    PREVIEW_HINT: 'Choisissez la voiture et les dates pour voir le total.',
     DISCOUNT_AMOUNT: 'Remise (MAD, optionnel)',
     DISCOUNT_REASON: 'Motif de la remise (obligatoire si remise)',
     NEW_BOOKING_HEADING: 'Nouvelle réservation',
@@ -27,6 +33,12 @@ const strings = new LocalizedStrings({
     OVERLAP_WARNING: "Ces dates chevauchent une réservation existante. Choisissez d’autres dates.",
   },
   en: {
+    COMPACT_OFF: 'Off',
+    COMPACT_ON_COUNT: '{count} on',
+    CAR_MONEY_LINE: 'Deposit: {deposit} · Franchise (fixed): {franchise}',
+    DEPOSIT_ONLY_LINE: 'Deposit: {deposit}',
+    PREVIEW_TOTAL: 'Estimated total: {amount}',
+    PREVIEW_HINT: 'Pick the car and the dates to see the total.',
     DISCOUNT_AMOUNT: 'Discount (MAD, optional)',
     DISCOUNT_REASON: 'Discount reason (required with a discount)',
     NEW_BOOKING_HEADING: 'New booking',
@@ -51,6 +63,12 @@ const strings = new LocalizedStrings({
     OVERLAP_WARNING: 'These dates overlap an existing booking. Choose different dates.',
   },
   ar: {
+    COMPACT_OFF: 'لا',
+    COMPACT_ON_COUNT: '{count} مفعّلة',
+    CAR_MONEY_LINE: 'مبلغ الضمان: {deposit} · التحمّل (ثابت): {franchise}',
+    DEPOSIT_ONLY_LINE: 'مبلغ الضمان: {deposit}',
+    PREVIEW_TOTAL: 'المجموع التقديري: {amount}',
+    PREVIEW_HINT: 'اختر السيارة والتواريخ لرؤية المجموع.',
     DISCOUNT_AMOUNT: 'الخصم (درهم، اختياري)',
     DISCOUNT_REASON: 'سبب الخصم (إلزامي عند وجود خصم)',
     NEW_BOOKING_HEADING: 'حجز جديد',
@@ -75,6 +93,12 @@ const strings = new LocalizedStrings({
     OVERLAP_WARNING: 'هذه التواريخ تتداخل مع حجز موجود. اختر تواريخ أخرى.',
   },
   es: {
+    COMPACT_OFF: 'No',
+    COMPACT_ON_COUNT: '{count} activada(s)',
+    CAR_MONEY_LINE: 'Fianza: {deposit} · Franquicia (fija): {franchise}',
+    DEPOSIT_ONLY_LINE: 'Fianza: {deposit}',
+    PREVIEW_TOTAL: 'Total estimado: {amount}',
+    PREVIEW_HINT: 'Elige el coche y las fechas para ver el total.',
     DISCOUNT_AMOUNT: 'Descuento (MAD, opcional)',
     DISCOUNT_REASON: 'Motivo del descuento (obligatorio con descuento)',
     NEW_BOOKING_HEADING: 'Nueva reserva',
