@@ -36,7 +36,7 @@ describe('QR proof UI pilot blockers (24 Dec 2026)', () => {
   it('wiring pins: leg-filtered poll, awaited revoke, phone retry, safe-area', () => {
     const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8')
     const admin = read('../admin/src/components/ContractOperations.tsx')
-    expect(admin).toContain('allMedia.filter((item) => item.type === qrLink.type)')
+    expect(admin).toContain('allMedia.filter((item) => item.type === qrLink.type && !item.attached)')
     expect(admin).toContain('await ContractOperationService.revokeInspectionUploadLink')
     expect(admin).toContain('strings.QR_EXPIRES_AT')
     expect(admin).toContain('strings.QR_REISSUE')

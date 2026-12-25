@@ -24,7 +24,7 @@ describe('inspection proof mode resolution', () => {
     const agency = resolveInspectionProof({ agency: { inspectionProofMode: M.PhotosOnly } })
     expect(agency).toMatchObject({ mode: M.PhotosOnly, source: 'agency', explicit: true })
     const legacy = resolveInspectionProof({})
-    expect(legacy).toMatchObject({ mode: M.PhotosAndVideo, source: 'default', explicit: false })
+    expect(legacy).toMatchObject({ mode: M.VideoOnly, source: 'default', explicit: false })
     // Garbage stored values never become a mode.
     expect(resolveInspectionProof({ contract: { mode: 'everything' } }).source).toBe('default')
     expect(isInspectionProofMode('videoOnly')).toBe(true)
@@ -46,12 +46,12 @@ describe('inspection proof mode resolution', () => {
 })
 
 describe('inspection proof requirements', () => {
-  it('explicit modes enforce exactly; legacy default keeps photo rule', () => {
+  it('explicit modes enforce exactly; un-set default is video (24 Dec ruling)', () => {
     expect(proofRequirements({ mode: M.PhotosAndVideo, explicit: true })).toEqual({ photos: true, video: true })
     expect(proofRequirements({ mode: M.VideoOnly, explicit: true })).toEqual({ photos: false, video: true })
     expect(proofRequirements({ mode: M.PhotosOnly, explicit: true })).toEqual({ photos: true, video: false })
     expect(proofRequirements({ mode: M.None, explicit: true })).toEqual({ photos: false, video: false })
-    expect(proofRequirements({ mode: M.PhotosAndVideo, explicit: false })).toEqual({ photos: true, video: false })
+    expect(proofRequirements({ mode: M.VideoOnly, explicit: false })).toEqual({ photos: false, video: true })
   })
 
   it('video only needs no images; photos only needs no video; extra proof allowed', () => {
@@ -88,11 +88,11 @@ describe('inspection proof requirements', () => {
       bookcarsTypes.InspectionType.Return,
       none,
     ).ok).toBe(true)
-    // No proof state passed: legacy photo rule unchanged.
+    // No proof state passed: video default, empty leg names video.
     expect(validateInspectionFields(
       { odometer: 10, fuelLevel: 50 },
       bookcarsTypes.InspectionType.Handover,
-    )).toEqual({ ok: false, reason: 'PHOTO_REQUIRED' })
+    )).toEqual({ ok: false, reason: 'VIDEO_REQUIRED' })
   })
 })
 

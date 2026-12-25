@@ -215,12 +215,11 @@ return { ok: false, reason: 'INVALID' }
   // Inspection proof mode (23 Dec 2026): both legs are proof, shaped by
   // the effective mode - photos+video, video only (no images), photos
   // only, or none with a recorded reason. No explicit mode anywhere
-  // keeps the legacy rule (at least one photo; a slotted photo counts,
-  // the controller merges slots into photoFiles). Callers that do not
-  // pass a proof state get that same legacy rule.
+  // defaults to video (24 Dec ruling), grandfathering photo-only
+  // legs. Callers that do not pass a proof state get that default.
   if (type === bookcarsTypes.InspectionType.Handover || type === bookcarsTypes.InspectionType.Return) {
     const state = proof || {
-      mode: bookcarsTypes.InspectionProofMode.PhotosAndVideo,
+      mode: bookcarsTypes.InspectionProofMode.VideoOnly,
       source: 'default' as const,
       explicit: false,
     }
