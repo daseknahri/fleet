@@ -94,6 +94,24 @@ export interface Preflight {
 
 const opts = { withCredentials: true }
 
+/** Public founding offer — the same payload the storefront pricing
+ * page reads, so admin and public can never show two prices. */
+export interface PublicPricing {
+  monthlyAmount: number
+  setupAmount: number
+  currency: string
+  trialDays: number
+  graceDays: number
+  priceRuled: boolean
+  contactEmail: string
+  brandName: string
+  collection: string
+  onlinePayment: boolean
+}
+
+export const getPricing = (): Promise<PublicPricing> =>
+  axiosInstance.get('/api/commercial/pricing', opts).then((res) => res.data)
+
 export const getStatus = (): Promise<CommercialStatus> =>
   axiosInstance.get('/api/commercial/status', opts).then((res) => res.data)
 

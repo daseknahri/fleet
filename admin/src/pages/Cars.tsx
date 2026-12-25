@@ -226,6 +226,10 @@ const Cars = () => {
 
               {rowCount > 0 && <InfoBox value={`${bookcarsHelper.formatNumber(rowCount, language)} ${rowCount > 1 ? commonStrings.CARS : commonStrings.CAR}`} className="car-count" />}
 
+              {/* Operator test 25 Dec 2026 (gap 13): the filter
+                  wall is collapsed by default at every width;
+                  search, trash and the car count stay visible. */}
+              <div className="cars-filters">
               {admin && (
                 loadingSuppliers ? (
                   <div className="filter-progress-wrapper">
@@ -251,6 +255,7 @@ const Cars = () => {
                   <FleetStatusFilter value={fleetStatus} onChange={handleFleetStatusFilterChange} />
                 </>
               )}
+              </div>
             </div>
           </div>
           <div className="col-2">
