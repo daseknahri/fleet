@@ -44,7 +44,11 @@ describe('Simplify maintenance 2026-12-25 - recurrent due now, one form', () => 
     expect(recurring).toContain('onPaid?.()')
   })
 
-  it('unlinked panel hides when empty', () => {
-    expect(maintenance).toContain('{unlinkedPayments.length > 0 && <section')
+  it('unlinked alert hides when empty and links to Cash Journal', () => {
+    // Three-door union (25 Dec): the full unlinked panel became a
+    // one-line alert in Due now; repair itself lives in Cash Journal.
+    expect(maintenance).toContain('{canManageExpenses && unlinkedPayments.length > 0 && (')
+    expect(maintenance).toContain('strings.UNLINKED_ALERT')
+    expect(maintenance).toContain('strings.FIX_IN_CASH_JOURNAL')
   })
 })
