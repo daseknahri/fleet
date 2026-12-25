@@ -36,6 +36,9 @@ const strings = new LocalizedStrings({
 
     RETRY: 'Réessayer',
     ACTUAL_PICKUP: 'Sortie réelle', ACTUAL_RETURN: 'Retour réel', PLANNED_PICKUP: 'Départ prévu', PLANNED_RETURN: 'Retour prévu',
+    TIME_TO_CONFIRM: 'heure à confirmer',
+    RETURN_TIME_HINT: 'Heure de retour 00:00 — indiquez l’heure réelle de retour pour que client et équipe aient la même heure.',
+    PICKUP_TIME_HINT: 'Heure de départ 00:00 — indiquez l’heure réelle de départ pour que client et équipe aient la même heure.',
   },
   ar: {
     REFERENCE: 'المرجع',
@@ -71,6 +74,9 @@ const strings = new LocalizedStrings({
 
     RETRY: 'إعادة المحاولة',
     ACTUAL_PICKUP: 'الخروج الفعلي', ACTUAL_RETURN: 'الإرجاع الفعلي', PLANNED_PICKUP: 'الانطلاق المقرر', PLANNED_RETURN: 'الإرجاع المقرر',
+    TIME_TO_CONFIRM: 'الوقت يحتاج تأكيدًا',
+    RETURN_TIME_HINT: 'وقت الإرجاع 00:00 — حدّد وقت الإرجاع الحقيقي حتى يتفق الزبون والفريق على نفس الساعة.',
+    PICKUP_TIME_HINT: 'وقت الانطلاق 00:00 — حدّد وقت الانطلاق الحقيقي حتى يتفق الزبون والفريق على نفس الساعة.',
   },
   en: {
     REFERENCE: 'Reference',
@@ -106,6 +112,9 @@ const strings = new LocalizedStrings({
 
     RETRY: 'Retry',
     ACTUAL_PICKUP: 'Actual pickup', ACTUAL_RETURN: 'Actual return', PLANNED_PICKUP: 'Planned pickup', PLANNED_RETURN: 'Planned return',
+    TIME_TO_CONFIRM: 'time to confirm',
+    RETURN_TIME_HINT: 'Return time is 00:00 — set the real return time so the client and staff plan on the same hour.',
+    PICKUP_TIME_HINT: 'Pickup time is 00:00 — set the real pickup time so the client and staff plan on the same hour.',
   },
   es: {
     REFERENCE: 'Referencia',
@@ -141,6 +150,9 @@ const strings = new LocalizedStrings({
 
     RETRY: 'Reintentar',
     ACTUAL_PICKUP: 'Salida real', ACTUAL_RETURN: 'Devolución real', PLANNED_PICKUP: 'Salida prevista', PLANNED_RETURN: 'Devolución prevista',
+    TIME_TO_CONFIRM: 'hora por confirmar',
+    RETURN_TIME_HINT: 'Hora de devolución 00:00: indique la hora real de devolución para que cliente y equipo compartan la misma hora.',
+    PICKUP_TIME_HINT: 'Hora de salida 00:00: indique la hora real de salida para que cliente y equipo compartan la misma hora.',
   },
 })
 

@@ -12,6 +12,7 @@ import { agencySupplierId } from '../utils/agencyAuthorization'
 import { parseDateRange } from '../utils/casablancaDate'
 import { notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
 import { resolveScheduleDue } from '../utils/maintenanceSchedule'
+import { attachActualTimes } from './bookingController'
 import {
   CALENDAR_BOOKING_LIMIT,
   CALENDAR_MAINTENANCE_LIMIT,
@@ -102,6 +103,8 @@ export const getCalendarBookings = async (req: Request, res: Response) => {
     })
     const data = await Booking.aggregate(pipeline as unknown as mongoose.PipelineStage[])
     const bookings = (data[0]?.rows || []) as bookcarsTypes.CalendarBooking[]
+    // Opfix25 B - planning shows the real sortie time, not planned 00:00.
+    await attachActualTimes(bookings as unknown as Record<string, unknown>[])
     const totalBookings = (data[0]?.pageInfo?.[0]?.totalRecords || 0) as number
 
     let maintenance: bookcarsTypes.CalendarMaintenance[] = []

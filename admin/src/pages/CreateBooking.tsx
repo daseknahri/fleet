@@ -54,6 +54,7 @@ import type { DeliveryLegForm } from '@/components/DeliveryFields'
 
 import useDirtyFormWarning from '@/hooks/useDirtyFormWarning'
 import { defaultBookingWindow, normalizeSlotWindow, plusOneDaySameTime } from '@/utils/bookingTimes'
+import { isAgencyMidnight } from '@/utils/bookingTruth'
 import '@/assets/css/create-booking.css'
 
 const CreateBooking = () => {
@@ -691,6 +692,7 @@ const CreateBooking = () => {
                 }}
                 language={UserService.getLanguage()}
               />
+              {isAgencyMidnight(to) && <p className="form-help" role="note">{blStrings.RETURN_TIME_HINT}</p>}
             </FormControl>
 
             </div>

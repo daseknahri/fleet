@@ -1,4 +1,5 @@
 import env from '@/config/env.config'
+import { isAgencyMidnight } from '@/utils/bookingTruth'
 import * as UserService from '@/services/UserService'
 
 // Wave D (R15 B9/B10) — one money/date formatter for the admin.
@@ -48,6 +49,15 @@ export const formatDateTime = (value: Date | string | undefined | null) => (valu
     year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
   }).format(new Date(value)))
   : '—')
+
+// Opfix25 B - a planned 00:00 is date-only, not an exact hour: render
+// the date plus the caller's "time to confirm" label instead of 00:00.
+export const formatPlannedDateTime = (
+  value: Date | string | undefined | null,
+  timeToConfirmLabel: string,
+) => (value && isAgencyMidnight(value)
+  ? `${formatDate(value)} \u00b7 ${timeToConfirmLabel}`
+  : formatDateTime(value))
 
 export const formatDate = (value: Date | string | undefined | null) => (value
   ? isolateBidi(new Intl.DateTimeFormat(uiLocale(), {

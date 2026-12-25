@@ -4352,7 +4352,7 @@ const maskPhone = (phone?: string) => (phone ? `***${phone.replace(/\D/g, '').sl
  * `actualFrom`/`actualTo` (display only, never stored) so list and
  * detail show the real time alongside the planned one.
  */
-const attachActualTimes = async (rows: Record<string, unknown>[]) => {
+export const attachActualTimes = async (rows: Record<string, unknown>[]) => {
   const ids = rows.map((row) => row._id).filter((id): id is mongoose.Types.ObjectId => !!id)
   if (ids.length === 0) {
     return
