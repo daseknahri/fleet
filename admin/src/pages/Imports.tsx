@@ -94,7 +94,7 @@ const Imports = () => {
   return (
     <Layout strict onLoad={onLoad}>
       <Box className="imports-page">
-        <Typography variant="h4" className="imports-title">{strings.TITLE}</Typography>
+        <Typography variant="h4" component="h1" className="imports-title">{strings.TITLE}</Typography>
         <Typography variant="body1" className="imports-subtitle">{strings.SUBTITLE}</Typography>
 
         <Tabs

@@ -252,7 +252,7 @@ const Agents = () => {
       <div className="agency-agents">
         <div className="agency-agents__heading">
           <div>
-            <Typography variant="h4" className="agency-agents__title">{strings.TITLE}</Typography>
+            <Typography variant="h4" component="h1" className="agency-agents__title">{strings.TITLE}</Typography>
             <Typography className="agency-agents__subtitle">{strings.SUBTITLE}</Typography>
           </div>
           <Box className="agency-agents__toolbar">

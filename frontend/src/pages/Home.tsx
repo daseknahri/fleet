@@ -171,6 +171,10 @@ const Home = () => {
   // now carries only the derived place COUNT; the full list stays in
   // the trust strip / services copy below, in body-size type.
   const fleetText = (template: string) => template.replace('{count}', fleetCount === undefined ? '…' : String(fleetCount)).split('{places}').join(places)
+  // Operator test 25 Dec 2026 (gap 14): a 1-car fleet read "1 cars
+  // across Morocco" in three places. The singular template is used
+  // exactly when the live count is 1; 0 and 2+ keep the plural.
+  const fleetTemplate = (plural: string, singular: string) => fleetText(fleetCount === 1 ? singular : plural)
   const coverText = placeNames.length === 0
     ? strings.COVER_FALLBACK
     : placeNames.length === 1
@@ -221,7 +225,7 @@ const Home = () => {
           </div>
         </div>
         <div className="home-trust">
-          <span>{fleetText(strings.TRUST_STRIP)}</span>
+          <span>{fleetTemplate(strings.TRUST_STRIP, strings.TRUST_STRIP_ONE)}</span>
         </div>
 
         <div className="why">
@@ -256,7 +260,7 @@ const Home = () => {
               </div>
               <div className="why-text-wrapper">
                 <span className="why-title">{strings.WHY_FLEET_TITLE}</span>
-                <span className="why-text">{fleetText(strings.WHY_FLEET)}</span>
+                <span className="why-text">{fleetTemplate(strings.WHY_FLEET, strings.WHY_FLEET_ONE)}</span>
               </div>
             </div>
 
@@ -285,7 +289,7 @@ const Home = () => {
               </div>
               <div className="services-text-wrapper">
                 <span className="services-title">{strings.SERVICES_FLEET_TITLE}</span>
-                <span className="services-text">{fleetText(strings.SERVICES_FLEET)}</span>
+                <span className="services-text">{fleetTemplate(strings.SERVICES_FLEET, strings.SERVICES_FLEET_ONE)}</span>
               </div>
             </div>
 

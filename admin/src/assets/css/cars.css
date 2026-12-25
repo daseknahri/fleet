@@ -1,6 +1,8 @@
 /* R17 — cars shell: title head + filter rail + fleet list.
-   Mobile: cars first, filters behind one toggle (was 10 filter
-   accordions before the first car). */
+   Operator test 25 Dec 2026 (gap 13): filters are collapsed by
+   default at EVERY width behind the Filters toggle — on desktop
+   the toggle used to be display:none, so a 1-car fleet still got
+   the full filter wall. Search/trash/count stay visible. */
 div.cars {
   display: flex;
   flex-direction: column;
@@ -31,7 +33,15 @@ div.cars {
 }
 
 .cars-filters-toggle {
-  display: none !important;
+  display: inline-flex !important;
+}
+
+.cars-filters {
+  display: none;
+}
+
+.cars-body--filters-open .cars-filters {
+  display: block;
 }
 
 .cars-body {
@@ -84,10 +94,6 @@ div.cars .filter-progress {
 @media only screen and (width <=960px) {
   div.cars {
     padding: 18px 16px calc(24px + var(--ga-bottom-nav-h));
-  }
-
-  .cars-filters-toggle {
-    display: inline-flex !important;
   }
 
   .cars-head {

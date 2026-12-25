@@ -1,26 +1,56 @@
+/* Platform pricing: one founding offer card, amount from the
+   commercial pricing API (operator test 25 Dec 2026, gap 11). */
 div.pricing {
   display: flex;
   flex-direction: column;
-  flex: 1 0 auto;
-  justify-content: center;
   align-items: center;
-  transform: translate3d(0, 0, 0);
+  width: min(760px, 100%);
+  margin: 0 auto;
+  padding: 24px clamp(16px, 3vw, 40px) 48px;
+  box-sizing: border-box;
+  text-align: center;
 }
 
-.pricing-plan-wrapper {
-  padding: 20px;
+.pricing-title {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+.pricing-subtitle {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}
+
+.pricing-card {
+  width: min(520px, calc(100vw - 32px));
+  padding: 24px;
+  box-sizing: border-box;
 }
 
 .pricing-plan-title {
   text-align: center;
-  text-transform: capitalize;
   color: #121212;
 }
 
 .pricing-plan-price {
   text-align: center;
-  font-size: 1.5em;
+  font-size: 1.8em;
+  font-weight: 700;
   color: #121212;
+  margin: 8px 0 16px;
+}
+
+.pricing-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgb(0 0 0 / 8%);
+  text-align: start;
+}
+
+.pricing-note {
+  overflow-wrap: anywhere;
 }
 
 ul.pricing-plan-features {
@@ -34,43 +64,8 @@ ul.pricing-plan-features li {
   color: #444;
 }
 
-/* Device width is less than or equal to 960px */
-
-@media only screen and (width <=960px) {
-  .pricing-plans {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    flex-wrap: wrap;
-  }
-
-  .pricing-plan {
-    width: min(360px, calc(100vw - 32px));
-    min-height: 300px;
-  }
-
-  .pricing-plan-wrapper {
-    margin: 30px 0;
-  }
-}
-
-/* Device width is greater than or equal to 960px */
-
-@media only screen and (width >=960px) {
-  .pricing-plans {
-    display: flex;
-    flex-direction: row;
-    justify-content: center;
-    align-items: center;
-    flex-wrap: wrap;
-    margin: 100px 0;
-  }
-
-  .pricing-plan {
-    width: 260px;
-    min-height: 300px;
-    margin-top: 20px;
-    margin-inline-end: 50px;
-  }
+.pricing-error {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
 }
