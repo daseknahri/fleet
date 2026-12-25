@@ -9,7 +9,9 @@ COPY ./frontend/.env.docker .env
 COPY ./packages /bookcars/packages
 # R13-INF-10: npm ci (exact lockfile reproduction) instead of
 # npm install --force; npm ci --dry-run passes on this lockfile.
-RUN npm ci
+RUN npm ci --fetch-retries=5 --fetch-retry-mintimeout=10000 \
+ && node -e "require('lightningcss')" \
+ || { echo 'FATAL: lightningcss native package missing after npm ci (optional-dep skip on network flake) - redeploy'; exit 1; }
 # R30 rename/provisioning: brand + API host are build-time values for
 # the SPA. Defaults reproduce today's production build exactly; a
 # copy-per-client deployment overrides them via compose build args

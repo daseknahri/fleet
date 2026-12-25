@@ -65,7 +65,12 @@ export default ({ mode }: { mode: string }) => {
       modulePreload: true, // Keep modulePreload enabled to ensure the best performance
       sourcemap: false, // Disable sourcemaps in production
       cssCodeSplit: true,
-      cssMinify: false, // lightningcss native optional dep missing in Docker build (25 Dec) // Enable CSS code splitting
+      cssMinify: 'lightningcss', // Vite 8 default, explicit: esbuild is NOT in the Vite 8 tree
+      // (cssMinify 'esbuild' fails deterministically). The 25 Dec Docker failure was
+      // npm ci silently skipping the optional lightningcss-linux-x64-musl package on a
+      // network flake (next attempt: ECONNRESET); the Dockerfile now retries fetches and
+      // fails loud right after npm ci if the native package is missing, so a flake is a
+      // clear early build failure (prod untouched, redeploy) instead of unminified CSS.
 
       // Minification settings (Use terser for minification with aggressive settings)
       minify: 'terser', // Can also use 'esbuild' which is faster but less optimized
