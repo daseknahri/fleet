@@ -14,9 +14,13 @@ import {
 
   Checkbox,
 
-  Card,
+  Chip,
 
-  CardContent,
+  IconButton,
+
+  Menu,
+
+  Skeleton,
 
   Dialog,
 
@@ -39,8 +43,7 @@ import {
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
 
 import BuildRoundedIcon from '@mui/icons-material/BuildRounded'
-import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded'
-import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded'
+import MoreVertRoundedIcon from '@mui/icons-material/MoreVertRounded'
 
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 
@@ -82,7 +85,6 @@ import { dateRangeValid, isMoneyValue } from '@/utils/formValidation'
 
 import * as helper from '@/utils/helper'
 
-import env from '@/config/env.config'
 
 import { strings } from '@/lang/maintenance'
 import RecurringObligations from '@/components/RecurringObligations'
@@ -96,23 +98,9 @@ import '@/assets/css/maintenance.css'
 
 // Surface it so operators can fix the form instead of seeing only a generic failure.
 
-const apiErrorMessage = (error: unknown): string => {
-  const detail = (error as { response?: { data?: unknown } })?.response?.data
-
-  if (typeof detail === 'string' && detail.trim()) {
-    return detail.trim()
-  }
-
-  if (detail && typeof detail === 'object') {
-    const message = (detail as { message?: unknown }).message
-
-    if (typeof message === 'string' && message.trim()) {
-      return message.trim()
-    }
-  }
-
-  return ''
-}
+// Sanitised operator error (track D P0-4): helper strips machine
+// codes / HTML and caps length; raw backend text never reaches a dialog.
+const apiErrorMessage = (error: unknown): string => helper.getErrorMessage(error, '')
 
 
 
@@ -132,6 +120,8 @@ const guideLine = (line: string, key: number) => (
 
 const MaintenanceGuide = () => {
   const sections: Array<[string, string]> = [
+    [strings.GUIDE_PAYMENT_VS_TITLE, strings.GUIDE_PAYMENT_VS_BODY],
+    [strings.GUIDE_MONTHLY_TITLE, strings.GUIDE_MONTHLY_BODY],
     [strings.GUIDE_PARTS_TITLE, strings.GUIDE_PARTS_BODY],
     [strings.GUIDE_RHYTHM_TITLE, strings.GUIDE_RHYTHM_BODY],
     [strings.GUIDE_EXAMPLE_TITLE, strings.GUIDE_EXAMPLE_BODY],
@@ -142,10 +132,7 @@ const MaintenanceGuide = () => {
   ]
 
   return (
-    <section className="agency-maintenance__panel agency-maintenance__guide" aria-label={strings.GUIDE_TITLE}>
-      <div className="agency-maintenance__section-heading">
-        <Typography component="h2">{strings.GUIDE_TITLE}</Typography>
-      </div>
+    <section className="agency-maintenance__guide" aria-label={strings.GUIDE_TITLE}>
       <p className="agency-maintenance__guide-intro">{strings.GUIDE_INTRO}</p>
       {sections.map(([title, body]) => (
         <Accordion key={title} disableGutters elevation={0} className="agency-maintenance__guide-section">
@@ -276,9 +263,10 @@ const emptyScheduleForm = (car = ''): ScheduleForm => ({
 
   category: '',
 
-  nextDueDate: new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10),
-
-  intervalDays: '90',
+  // No phantom interval: the operator chooses days and/or km;
+  // typing an interval fills the next due from today.
+  nextDueDate: '',
+  intervalDays: '',
 
   intervalKm: '',
 
@@ -379,6 +367,17 @@ const SCHEDULE_TYPES = [
   bookcarsTypes.MaintenanceExpenseType.Other,
 ]
 
+// Papers / fixed money (track A/B/E): paid in Papers & monthly
+// money, never offered on a NEW bill or garage job (legacy rows keep
+// their label and stay editable). Recording them here too counts twice.
+const PAPER_TYPES = [
+  bookcarsTypes.MaintenanceExpenseType.Insurance,
+  bookcarsTypes.MaintenanceExpenseType.Vignette,
+  bookcarsTypes.MaintenanceExpenseType.LoanPayment,
+  bookcarsTypes.MaintenanceExpenseType.Rent,
+  bookcarsTypes.MaintenanceExpenseType.Salaries,
+]
+const NEW_BILL_TYPES = Object.values(bookcarsTypes.MaintenanceExpenseType).filter((type) => !PAPER_TYPES.includes(type))
 const typeLabel = (type: bookcarsTypes.MaintenanceExpenseType) => {
   switch (type) {
     case bookcarsTypes.MaintenanceExpenseType.Maintenance: return strings.MAINTENANCE
@@ -453,6 +452,9 @@ return strings.GENERAL_EXPENSE
 
 
 
+// Identity line for money/delete dialogs: type · car plate · amount.
+const expenseIdentity = (expense: bookcarsTypes.MaintenanceExpense) => `${typeLabel(expense.type)} · ${carName(expense)} · ${formatSharedAmount(expense.amount)}`
+const scheduleCarLabel = (schedule: bookcarsTypes.MaintenanceSchedule) => (!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`)
 const formatDate = (date: Date) => formatAgencyDate(date)
 
 
@@ -574,6 +576,8 @@ const Maintenance = () => {
   const [keyword, setKeyword] = useState('')
 
   const [typeFilter, setTypeFilter] = useState('')
+  const [billFilter, setBillFilter] = useState<'all' | 'toPay' | 'paid'>('all')
+  const [rowMenu, setRowMenu] = useState<{ anchor: HTMLElement, expense: bookcarsTypes.MaintenanceExpense } | null>(null)
 
   const [dialogOpen, setDialogOpen] = useState(false)
 
@@ -681,12 +685,19 @@ const Maintenance = () => {
   // Synchronous locks: state alone lets a same-tick double tap fire
   // two POSTs (the second then 409s / double-records).
   const paymentSavingRef = useRef(false)
+  // Synchronous double-submit locks (track B/E): set before any await.
+  const expenseSavingRef = useRef(false)
+  const scheduleSavingRef = useRef(false)
+  const workOrderSavingRef = useRef(false)
+  const categorySavingRef = useRef(false)
+  const completeSavingRef = useRef(false)
+  // Stable expense-create idempotency key per form opening (track E
+  // P0-1); the paid-now payment key is derived from it, never fresh.
+  const expenseKeyRef = useRef('')
   // Final-verify 23 Dec: one synchronous lock for every delete dialog
   // (state-only/no lock let a double tap fire the hard delete twice).
   const deleteBusyRef = useRef(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
-
-  const linkingRef = useRef(false)
 
   // Stable idempotency key per payment attempt: same payload replays,
   // an edited payload gets a fresh key (never a mismatch 409).
@@ -696,16 +707,6 @@ const Maintenance = () => {
   // row could link into (keyed supplier:account). The Link button posts
   // to that session; when none is open it is disabled with the reason.
   const [unlinkedPayments, setUnlinkedPayments] = useState<bookcarsTypes.MaintenanceExpensePayment[]>([])
-
-  const [openSessions, setOpenSessions] = useState<Record<string, bookcarsTypes.CashSession | null>>({})
-
-  const [sessionsLoaded, setSessionsLoaded] = useState(false)
-
-  const [linkingId, setLinkingId] = useState('')
-
-  const [linkError, setLinkError] = useState('')
-
-  const [linkSuccess, setLinkSuccess] = useState(false)
 
   // F7 / W3 M-7 — audit history dialog + delete reason.
   const [historyTarget, setHistoryTarget] = useState<bookcarsTypes.MaintenanceExpense | null>(null)
@@ -734,24 +735,10 @@ const Maintenance = () => {
     try {
       const rows = await MaintenanceExpenseService.listUnlinkedPayments()
       setUnlinkedPayments(rows || [])
-      const supplierIds = [...new Set((rows || []).map((row) => (typeof row.supplier === 'string' ? row.supplier : row.supplier?._id)).filter(Boolean))] as string[]
-      const entries = await Promise.allSettled(supplierIds.flatMap((supplierId) => [
-        CashService.current(bookcarsTypes.CashAccountType.Cash, supplierId).then((session) => [`${supplierId}:${bookcarsTypes.CashAccountType.Cash}`, session] as const),
-        CashService.current(bookcarsTypes.CashAccountType.Bank, supplierId).then((session) => [`${supplierId}:${bookcarsTypes.CashAccountType.Bank}`, session] as const),
-      ]))
-      const map: Record<string, bookcarsTypes.CashSession | null> = {}
-      for (const entry of entries) {
-        if (entry.status === 'fulfilled') {
-          map[entry.value[0]] = entry.value[1]
-        }
-      }
-      setOpenSessions(map)
-      setSessionsLoaded(true)
-    } catch (error) {
-      helper.error(error)
+    } catch {
+      // Alert line only: a failure here never blanks the page.
     }
   }, [])
-
   const unlinkedLoadedRef = useRef(false)
   useEffect(() => {
     if (canManageExpenses && !unlinkedLoadedRef.current) {
@@ -795,7 +782,7 @@ const Maintenance = () => {
       // Audit-fix 2026-11-24 (F-03) — one failing call must not blank
       // the whole page: each list settles independently, and the banner
       // only flags the failure while the sections that loaded render.
-      const expensesAllowed = adminUser || !agencyPermissions?.loaded || agencyPermissions.can(AgencyPermission.ReadExpenses)
+      const expensesAllowed = adminUser || (!!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadExpenses))
       const deniedCall = () => Promise.reject(new Error('no-read-expenses'))
       const [carResult, expenseRows, scheduleRows, workOrderRows, reportData, categoryRows] = await Promise.allSettled([
 
@@ -847,23 +834,29 @@ const Maintenance = () => {
       if (expensesAllowed && canManageExpenses) {
         await loadUnlinkedPayments()
       }
-    } catch (error) {
+    } catch {
       setLoadError(true)
-
-      helper.error(error)
     } finally {
       setLoading(false)
     }
-  }, [])
-
-
+  }, [agencyPermissions, canManageExpenses, loadUnlinkedPayments])
+  // Permissions resolve after first paint: re-run once loaded so a
+  // ReadExpenses role gets its sections and Counter never 403s.
+  const permissionsLoadedRef = useRef(false)
+  useEffect(() => {
+    if (agencyPermissions?.loaded && !permissionsLoadedRef.current) {
+      permissionsLoadedRef.current = true
+      const user = UserService.getCurrentUser()
+      if (user) void onLoad(user)
+    }
+  }, [agencyPermissions?.loaded, onLoad])
   // 25 Dec 2026 (simplify) - notification fast button lands here:
   // /maintenance?complete=<scheduleId> opens the complete form once
   // the schedules are loaded, then clears the param so a refresh
   // does not reopen it.
   const completeParamHandledRef = useRef(false)
   useEffect(() => {
-    if (completeParamHandledRef.current || loading || schedules.length === 0) {
+    if (completeParamHandledRef.current || loading || !agencyPermissions?.loaded) {
       return
     }
     const params = new URLSearchParams(window.location.search)
@@ -872,18 +865,27 @@ const Maintenance = () => {
       completeParamHandledRef.current = true
       return
     }
+    if (loadError) {
+      // Keep the param: Retry reloads and this effect decides then.
+      return
+    }
     const target = schedules.find((schedule) => schedule._id === completeId)
     completeParamHandledRef.current = true
     params.delete('complete')
     const query = params.toString()
     window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`)
-    if (target && target.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed && canManageExpenses) {
+    if (!target) {
+      setCompletionFeedback({ severity: 'info', message: strings.COMPLETE_NOT_FOUND })
+    } else if (target.status === bookcarsTypes.MaintenanceScheduleStatus.Completed) {
+      setCompletionFeedback({ severity: 'info', message: strings.ALREADY_COMPLETED })
+    } else if (!canManageExpenses) {
+      setCompletionFeedback({ severity: 'warning', message: strings.COMPLETE_NO_PERMISSION })
+    } else {
       openCompleteService(target)
     }
     // openCompleteService is stable enough for this one-shot landing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, schedules, canManageExpenses])
-
+  }, [loading, schedules, canManageExpenses, agencyPermissions?.loaded, loadError])
   const filtered = useMemo(() => {
     const query = keyword.trim().toLocaleLowerCase()
 
@@ -896,20 +898,18 @@ const Maintenance = () => {
 
       const categoryName = !expense.category ? '' : typeof expense.category === 'string' ? (categories.find((category) => category._id === expense.category)?.name || '') : expense.category.name || ''
 
-      const matchesQuery = !query || `${carName(expense)} ${expense.vendor || ''} ${expense.note || ''} ${categoryName}`.toLocaleLowerCase().includes(query)
-
-      return matchesType && matchesCategory && matchesQuery
+      const matchesQuery = !query || `${carName(expense)} ${expense.vendor || ''} ${expense.note || ''} ${categoryName} ${typeLabel(expense.type)} ${expense.amount} ${paymentStatusLabel(paymentStatusOf(expense))}`.toLocaleLowerCase().includes(query)
+      const matchesBill = billFilter === 'all' || (billFilter === 'toPay' ? paymentRemainingOf(expense) > 0 : paymentRemainingOf(expense) <= 0)
+      return matchesType && matchesCategory && matchesQuery && matchesBill
     })
-  }, [expenses, keyword, typeFilter, categoryFilter, categories])
+  }, [expenses, keyword, typeFilter, categoryFilter, categories, billFilter])
 
-  const total = expenses.reduce((sum, expense) => sum + expense.amount, 0)
 
 
   const openNew = () => {
     setSelected(null)
-
     setReceiptFile(null)
-
+    expenseKeyRef.current = globalThis.crypto.randomUUID()
     setForm({ ...emptyForm(), car: '' })
 
     setFormError(false)
@@ -927,8 +927,7 @@ const Maintenance = () => {
 
     setForm({
 
-      car: typeof expense.car === 'string' ? expense.car : expense.car?._id || '',
-
+      car: (typeof expense.car === 'string' ? expense.car : expense.car?._id || '') || 'agency',
       workOrder: !expense.workOrder ? '' : typeof expense.workOrder === 'string' ? expense.workOrder : expense.workOrder._id || '',
 
       category: !expense.category ? '' : typeof expense.category === 'string' ? expense.category : expense.category._id || '',
@@ -960,15 +959,20 @@ const Maintenance = () => {
 
 
   const handleSave = async () => {
+    if (expenseSavingRef.current) return
     const amount = Number(form.amount)
 
     const mileage = form.mileage.trim() ? Number(form.mileage) : undefined
 
+    if (!form.car) {
+      setFormError(true)
+      setFormErrorMessage(strings.CHOOSE_CAR_OR_AGENCY)
+      return
+    }
     if (!form.date || !isMoneyValue(form.amount)
-
       || (mileage !== undefined && (!Number.isFinite(mileage) || mileage < 0))) {
       setFormError(true)
-
+      setFormErrorMessage('')
       return
     }
 
@@ -984,7 +988,7 @@ const Maintenance = () => {
       }
       const selectedCarId = typeof selected.car === 'string' ? selected.car : selected.car?._id || ''
       const moneyFieldChanged = Math.abs(amount - selected.amount) > 0.005
-        || (form.car || '') !== selectedCarId
+        || (form.car === 'agency' ? '' : form.car) !== selectedCarId
         || form.type !== selected.type
         || form.date !== new Date(selected.date).toISOString().slice(0, 10)
       if (moneyFieldChanged && form.reason.trim().length < 3) {
@@ -995,14 +999,18 @@ const Maintenance = () => {
     }
 
 
+    expenseSavingRef.current = true
+    setSaving(true)
     // Cash paid now needs an open cash session: say so before the
     // expense exists, not after (same rule as complete-service).
     // Platform admin naming a car is checked after creation instead
     // (the car's agency is only certain from the created row).
-    if (!selected && form.paidHow === 'cash' && (!isAdmin || (!form.car && adminSupplier))) {
+    if (!selected && form.paidHow === 'cash' && (!isAdmin || (form.car === 'agency' && adminSupplier))) {
       try {
         const session = await CashService.current(bookcarsTypes.CashAccountType.Cash, isAdmin ? adminSupplier : undefined)
         if (!session) {
+          expenseSavingRef.current = false
+          setSaving(false)
           setFormError(true)
           setFormErrorMessage(strings.PAYMENT_NO_CASH_SESSION)
           return
@@ -1013,11 +1021,7 @@ const Maintenance = () => {
       }
     }
 
-    setSaving(true)
-
     setFormError(false)
-
-
     try {
       let receipt: string | undefined
 
@@ -1027,7 +1031,7 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
       const payload: bookcarsTypes.UpsertMaintenanceExpensePayload = {
 
-        car: form.car || undefined,
+        car: form.car === 'agency' ? undefined : form.car || undefined,
 
         workOrder: form.workOrder || null,
 
@@ -1047,7 +1051,8 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
         receipt,
 
-        ...(isAdmin && !selected && !form.car && adminSupplier ? { supplier: adminSupplier } : {}),
+        ...(isAdmin && !selected && form.car === 'agency' && adminSupplier ? { supplier: adminSupplier } : {}),
+        ...(!selected && expenseKeyRef.current ? { idempotencyKey: expenseKeyRef.current } : {}),
 
       }
 
@@ -1070,7 +1075,7 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
               date: new Date(`${form.date}T12:00:00`),
               amount,
               method: form.paidHow === 'cash' ? bookcarsTypes.RentalPaymentMethod.Cash : bookcarsTypes.RentalPaymentMethod.BankTransfer,
-              idempotencyKey: globalThis.crypto.randomUUID(),
+              idempotencyKey: `expense-create-payment:${expenseKeyRef.current}`,
             })
             setExpenses((rows) => rows.map((row) => row._id === created._id ? expense : row))
           } catch {
@@ -1087,23 +1092,17 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
       setReceiptFile(null)
     } catch (error) {
-      const detail = apiErrorMessage(error)
-
-      helper.error(error, detail || undefined)
-
       setFormError(true)
-
-      setFormErrorMessage(detail)
+      setFormErrorMessage(apiErrorMessage(error))
     } finally {
+      expenseSavingRef.current = false
       setSaving(false)
     }
   }
-
-
   const openScheduleNew = () => {
     setSelectedSchedule(null)
 
-    setScheduleForm(emptyScheduleForm(cars[0]?._id || ''))
+    setScheduleForm(emptyScheduleForm(''))
     setScheduleDueTouched({ date: false, km: false })
 
     setScheduleFormError(false)
@@ -1153,6 +1152,7 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
 
   const handleScheduleSave = async () => {
+    if (scheduleSavingRef.current) return
     const intervalDays = scheduleForm.intervalDays.trim() ? Number(scheduleForm.intervalDays) : undefined
 
     const intervalKm = scheduleForm.intervalKm.trim() ? Number(scheduleForm.intervalKm) : undefined
@@ -1211,8 +1211,8 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
       return
     }
 
+    scheduleSavingRef.current = true
     setScheduleSaving(true)
-
     setScheduleFormError(false)
 
     const payload: bookcarsTypes.UpsertMaintenanceSchedulePayload = {
@@ -1233,8 +1233,7 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
       nextDueMileage,
 
-      status: scheduleForm.status,
-
+      status: selectedSchedule?._id ? scheduleForm.status : bookcarsTypes.MaintenanceScheduleStatus.Upcoming,
       note: scheduleForm.note.trim(),
 
     }
@@ -1252,14 +1251,10 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
       setScheduleDialogOpen(false)
     } catch (error) {
-      const detail = apiErrorMessage(error)
-
-      helper.error(error, detail || undefined)
-
       setScheduleFormError(true)
-
-      setScheduleFormErrorMessage(detail)
+      setScheduleFormErrorMessage(apiErrorMessage(error))
     } finally {
+      scheduleSavingRef.current = false
       setScheduleSaving(false)
     }
   }
@@ -1299,6 +1294,7 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
 
   const handleCategorySave = async () => {
+    if (categorySavingRef.current) return
 
     if (!categoryForm.name.trim()) {
 
@@ -1310,8 +1306,8 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
     }
 
+    categorySavingRef.current = true
     setCategorySaving(true)
-
     setCategoryFormError(false)
 
     try {
@@ -1343,19 +1339,11 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
       setCategoryDialogOpen(false)
 
     } catch (error) {
-
-      const detail = apiErrorMessage(error)
-
-      helper.error(error, detail || undefined)
-
       setCategoryFormError(true)
-
-      setCategoryFormErrorMessage(detail || strings.CATEGORY_SAVE_ERROR)
-
+      setCategoryFormErrorMessage(apiErrorMessage(error) || strings.CATEGORY_SAVE_ERROR)
     } finally {
-
+      categorySavingRef.current = false
       setCategorySaving(false)
-
     }
 
   }
@@ -1391,16 +1379,9 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
       setDeleteError(false)
 
     } catch (error) {
-
-      const detail = apiErrorMessage(error)
-
-      helper.error(error, detail || undefined)
-
-      setCategoryFormError(true)
-
-      setCategoryFormErrorMessage(detail || strings.CATEGORY_DELETE_ERROR)
-
-      setCategoryDeleteTarget(null)
+      // Keep the delete dialog open with the reason: the error must
+      // be seen where the operator tapped (track B).
+      setCompletionFeedback({ severity: 'warning', message: apiErrorMessage(error) || strings.CATEGORY_DELETE_ERROR })
 
     } finally {
       deleteBusyRef.current = false
@@ -1436,7 +1417,7 @@ return
 
       setDeleteError(false)
     } catch (error) {
-      helper.error(error)
+      setCompletionFeedback({ severity: 'warning', message: apiErrorMessage(error) || strings.DELETE_ERROR })
     } finally {
       deleteBusyRef.current = false
       setDeleteBusy(false)
@@ -1463,6 +1444,7 @@ return
     }
     setSelected(null)
     setReceiptFile(null)
+    expenseKeyRef.current = globalThis.crypto.randomUUID()
     setForm({
       ...emptyForm(),
       car: input.car,
@@ -1500,6 +1482,7 @@ return
   }
 
   const handleCompleteService = async () => {
+    if (completeSavingRef.current) return
     if (!completeTarget?._id) {
       return
     }
@@ -1538,8 +1521,8 @@ return
       return
     }
 
+    completeSavingRef.current = true
     setCompleteSaving(true)
-
     setCompleteError(false)
 
     try {
@@ -1586,6 +1569,7 @@ return
             mileage: odometerKm,
             vendor: completeForm.vendor.trim(),
             note: completeForm.note.trim(),
+            idempotencyKey: `schedule-complete:${completeTarget._id}`,
           })
           setExpenses((rows) => [created, ...rows])
           if (completeForm.paidHow !== 'unpaid') {
@@ -1594,15 +1578,15 @@ return
                 date: completeForm.serviceDate ? new Date(`${completeForm.serviceDate}T12:00:00`) : new Date(),
                 amount: cost,
                 method: completeForm.paidHow === 'cash' ? bookcarsTypes.RentalPaymentMethod.Cash : bookcarsTypes.RentalPaymentMethod.BankTransfer,
-                idempotencyKey: globalThis.crypto.randomUUID(),
+                idempotencyKey: `expense-create-payment:schedule-complete:${completeTarget._id}`,
               })
               setExpenses((rows) => rows.map((row) => row._id === created._id ? expense : row))
-            } catch (paymentError) {
+            } catch {
               setCompletionFeedback({ severity: 'warning', message: strings.COMPLETE_PAYMENT_FAILED })
               openPayment(created)
             }
           }
-        } catch (expenseError) {
+        } catch {
           setCompletionFeedback({ severity: 'warning', message: strings.COMPLETE_EXPENSE_FAILED })
           setSelected(null)
           setReceiptFile(null)
@@ -1625,12 +1609,10 @@ return
       // work order, do not open an expense form the operator must
       // cancel. A real bill is added with Add expense, linked there.
     } catch (error) {
-      const detail = apiErrorMessage(error)
-
-      setCompleteErrorMessage(detail || strings.COMPLETE_SERVICE_ERROR)
-
+      setCompleteErrorMessage(apiErrorMessage(error) || strings.COMPLETE_SERVICE_ERROR)
       setCompleteError(true)
     } finally {
+      completeSavingRef.current = false
       setCompleteSaving(false)
     }
   }
@@ -1675,7 +1657,7 @@ return
 
       setDeleteError(false)
     } catch (error) {
-      helper.error(error)
+      setCompletionFeedback({ severity: 'warning', message: apiErrorMessage(error) || strings.DELETE_ERROR })
     } finally {
       deleteBusyRef.current = false
       setDeleteBusy(false)
@@ -1708,7 +1690,7 @@ return '—'
   const openWorkOrderNew = () => {
     setSelectedWorkOrder(null)
 
-    setWorkOrderForm(emptyWorkOrderForm(cars[0]?._id || ''))
+    setWorkOrderForm(emptyWorkOrderForm(''))
 
     setWorkOrderFormError(false)
 
@@ -1757,6 +1739,7 @@ return '—'
 
 
   const handleWorkOrderSave = async () => {
+    if (workOrderSavingRef.current) return
     const odometer = workOrderForm.odometer.trim() ? Number(workOrderForm.odometer) : undefined
 
     const failWorkOrderValidation = (message: string) => {
@@ -1796,8 +1779,8 @@ return '—'
       return
     }
 
+    workOrderSavingRef.current = true
     setWorkOrderSaving(true)
-
     setWorkOrderFormError(false)
 
     const payload: bookcarsTypes.UpsertMaintenanceWorkOrderPayload = {
@@ -1854,14 +1837,10 @@ return '—'
         })
       }
     } catch (error) {
-      const detail = apiErrorMessage(error)
-
-      helper.error(error, detail || undefined)
-
       setWorkOrderFormError(true)
-
-      setWorkOrderFormErrorMessage(detail)
+      setWorkOrderFormErrorMessage(apiErrorMessage(error))
     } finally {
+      workOrderSavingRef.current = false
       setWorkOrderSaving(false)
     }
   }
@@ -1893,7 +1872,7 @@ return
 
       setDeleteError(false)
     } catch (error) {
-      helper.error(error)
+      setCompletionFeedback({ severity: 'warning', message: apiErrorMessage(error) || strings.DELETE_ERROR })
     } finally {
       deleteBusyRef.current = false
       setDeleteBusy(false)
@@ -1951,49 +1930,6 @@ return
     void checkPaymentCashSession(expense)
   }
 
-
-  // GH-24 — link one unlinked expense payment into its open session
-  // (cash → current open cash session, bank → current open bank
-  // session). Never auto-picks a session: the button is disabled when
-  // none is open. After a successful link the list is reloaded.
-  const handleLinkPayment = async (payment: bookcarsTypes.MaintenanceExpensePayment) => {
-    const expenseId = typeof payment.expense === 'string' ? payment.expense : payment.expense?._id || ''
-    if (!payment._id || !expenseId) {
-      return
-    }
-    const supplierId = typeof payment.supplier === 'string' ? payment.supplier : payment.supplier?._id || ''
-    const isBank = payment.method !== bookcarsTypes.RentalPaymentMethod.Cash
-    const account = isBank ? bookcarsTypes.CashAccountType.Bank : bookcarsTypes.CashAccountType.Cash
-    const session = openSessions[`${supplierId}:${account}`]
-    if (!session?._id) {
-      setLinkError(strings.NO_SESSION_OPEN)
-      return
-    }
-    if (linkingRef.current) {
-      return
-    }
-    linkingRef.current = true
-    setLinkingId(payment._id)
-    setLinkError('')
-    setLinkSuccess(false)
-    try {
-      if (isBank) {
-        await MaintenanceExpenseService.linkExpenseBankSession(expenseId, payment._id, session._id)
-      } else {
-        await MaintenanceExpenseService.linkExpenseCashSession(expenseId, payment._id, session._id)
-      }
-      setLinkSuccess(true)
-      await loadUnlinkedPayments()
-    } catch (error) {
-      setLinkError(strings.EXPENSE_PAYMENT_LINK_ERROR)
-      helper.error(error)
-      // Refresh after a refusal so a stale row cannot be tapped again.
-      await loadUnlinkedPayments()
-    } finally {
-      linkingRef.current = false
-      setLinkingId('')
-    }
-  }
 
   const handlePaymentSave = async () => {
     if (!paymentTarget?._id || paymentSavingRef.current) {
@@ -2057,9 +1993,6 @@ return
       const detail = apiErrorMessage(error)
       const code = (error as { response?: { data?: { code?: unknown } } })?.response?.data?.code
       const refusal = typeof code === 'string' ? code : detail
-
-      helper.error(error, detail || undefined)
-
       // Refresh after a refusal: the row on screen may be stale
       // (already paid / partially paid elsewhere, session closed), and
       // a stale dialog must not invite the same tap again.
@@ -2141,9 +2074,7 @@ return
       setReverseReason('')
       await loadUnlinkedPayments()
     } catch (error) {
-      const detail = apiErrorMessage(error)
-      helper.error(error, detail || undefined)
-      setReverseError(detail.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, '') || strings.REVERSE_ERROR)
+      setReverseError(apiErrorMessage(error) || strings.REVERSE_ERROR)
     } finally {
       reverseBusyRef.current = false
       setReverseBusy(false)
@@ -2209,11 +2140,16 @@ return
 
           </div>
 
-          <Button variant="contained" startIcon={<AddRoundedIcon />} className="agency-maintenance__action" onClick={openNew} disabled={!canManageExpenses}>
-
-            {strings.ADD}
-
-          </Button>
+          {canManageExpenses && (
+            <span className="agency-maintenance__top-actions">
+              <Button variant="contained" startIcon={<AddRoundedIcon />} className="agency-maintenance__action" onClick={openNew}>
+                {strings.ADD}
+              </Button>
+              <Button variant="outlined" startIcon={<AddRoundedIcon />} className="agency-maintenance__action agency-maintenance__action--ghost" onClick={openScheduleNew} disabled={cars.length === 0}>
+                {strings.ADD_SCHEDULE}
+              </Button>
+            </span>
+          )}
 
         </div>
 
@@ -2229,9 +2165,10 @@ return
         <section className="agency-maintenance__panel" aria-label={strings.DUE_NOW}>
           <div className="agency-maintenance__section-heading">
             <Typography component="h2">{strings.DUE_NOW}</Typography>
-            <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openScheduleNew} disabled={cars.length === 0 || !canManageExpenses}>{strings.ADD_SCHEDULE}</Button>
           </div>
-          {(() => {
+          {loading ? (
+            <div className="agency-maintenance__skeletons" aria-busy="true" aria-live="polite" aria-label={strings.LOADING}><Skeleton height={52} /><Skeleton height={52} /></div>
+          ) : loadError ? null : (() => {
             const dueSchedules = schedules
               .filter((schedule) => schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Overdue || schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Due)
               .sort((a, b) => {
@@ -2241,37 +2178,51 @@ return
                 const bt = b.nextDueDate ? new Date(b.nextDueDate).getTime() : Infinity
                 return at - bt
               })
-            if (dueSchedules.length === 0) {
-              return <div className="agency-maintenance__empty">{strings.DUE_NOW_EMPTY}</div>
+            const billsToPay = canReadExpenses ? expenses.filter((expense) => paymentRemainingOf(expense) > 0) : []
+            if (dueSchedules.length === 0 && billsToPay.length === 0) {
+              return <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.DUE_NOW_EMPTY}</div>
             }
-            return dueSchedules.map((schedule) => (
+            return (<>
+              {dueSchedules.length > 0 && <Typography component="h3" className="agency-maintenance__door-sub">{strings.WORK_DUE} · {dueSchedules.length}</Typography>}
+              {dueSchedules.map((schedule) => (
               <div className="agency-maintenance__schedule-row" key={schedule._id}>
                 <div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</span></div>
-                <span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${schedule.kmUntilDue} km` : ''}</span>
+                <span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? <> · <bdi dir="ltr">{new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km</bdi></> : ''}</span>
                 <span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}</span>
                 {canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" variant="contained" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button></span>}
               </div>
-            ))
+              ))}
+              {billsToPay.length > 0 && <Typography component="h3" className="agency-maintenance__door-sub">{strings.BILLS_TO_PAY} · {billsToPay.length}</Typography>}
+              {billsToPay.map((expense) => (
+                <div className="agency-maintenance__schedule-row" key={expense._id}>
+                  <div><strong>{typeLabel(expense.type)}</strong><span><bdi dir="ltr">{carName(expense)}</bdi></span></div>
+                  <span>{formatDate(expense.date)}</span>
+                  <span className="agency-maintenance__status agency-maintenance__status--due">{formatAmount(paymentRemainingOf(expense))}</span>
+                  {canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" variant="contained" onClick={() => openPayment(expense)}>{strings.RECORD_PAYMENT}</Button></span>}
+                </div>
+              ))}
+            </>)
           })()}
+          {canManageExpenses && unlinkedPayments.length > 0 && (
+            <Alert severity="warning" className="agency-maintenance__alert agency-maintenance__alert--inline" action={<Button color="inherit" size="small" component="a" href="/caisse">{strings.FIX_IN_CASH_JOURNAL}</Button>}>
+              {strings.UNLINKED_ALERT.replace('{count}', String(unlinkedPayments.length))}
+            </Alert>
+          )}
         </section>
 
         {canReadReports && <RecurringObligations cars={cars} canManage={canManageExpenses} />}
 
 
         {canReadExpenses && (<>
-        <div className="agency-maintenance__summary">
-
-          <Card><CardContent><span className="agency-maintenance__summary-icon"><BuildRoundedIcon /></span><small>{strings.TOTAL}</small><strong>{loading ? '—' : formatAmount(total)}</strong></CardContent></Card>
-
-          <Card><CardContent><span className="agency-maintenance__summary-icon agency-maintenance__summary-icon--blue"><ReceiptLongRoundedIcon /></span><small>{strings.RECORDS}</small><strong>{loading ? '—' : expenses.length}</strong></CardContent></Card>
-
-          <Card><CardContent><span className="agency-maintenance__summary-icon"><CalendarMonthRoundedIcon /></span><small>{strings.SCHEDULES}</small><strong>{loading ? '—' : schedules.length}</strong></CardContent></Card>
-
-        </div>
-
-
-        <section className="agency-maintenance__panel">
-
+        <section className="agency-maintenance__panel" aria-label={strings.REPAIRS_HISTORY}>
+          <div className="agency-maintenance__section-heading">
+            <Typography component="h2">{strings.REPAIRS_HISTORY}</Typography>
+            <span className="agency-maintenance__chips" role="group" aria-label={strings.REPAIRS_HISTORY}>
+              <Chip label={strings.FILTER_ALL} color={billFilter === 'all' ? 'primary' : 'default'} variant={billFilter === 'all' ? 'filled' : 'outlined'} onClick={() => setBillFilter('all')} />
+              <Chip label={`${strings.FILTER_TO_PAY} · ${expenses.filter((expense) => paymentRemainingOf(expense) > 0).length}`} color={billFilter === 'toPay' ? 'primary' : 'default'} variant={billFilter === 'toPay' ? 'filled' : 'outlined'} onClick={() => setBillFilter('toPay')} />
+              <Chip label={strings.FILTER_PAID} color={billFilter === 'paid' ? 'primary' : 'default'} variant={billFilter === 'paid' ? 'filled' : 'outlined'} onClick={() => setBillFilter('paid')} />
+            </span>
+          </div>
           <div className="agency-maintenance__toolbar">
 
             <TextField size="small" placeholder={strings.SEARCH} slotProps={{ htmlInput: { 'aria-label': strings.SEARCH } }} value={keyword} onChange={(event) => setKeyword(event.target.value)} />
@@ -2302,14 +2253,13 @@ return
 
           </div>
 
+          {!loading && !loadError && expenses.length > 0 && <div className="agency-maintenance__count">{strings.SHOWING_COUNT.replace('{shown}', String(filtered.length)).replace('{total}', String(expenses.length))}</div>}
           {loading ? (
-
-            <div className="agency-maintenance__empty">…</div>
-
-          ) : filtered.length === 0 ? (
-
-            <div className="agency-maintenance__empty"><BuildRoundedIcon /><p>{strings.EMPTY}</p></div>
-
+            <div className="agency-maintenance__skeletons" aria-busy="true" aria-live="polite" aria-label={strings.LOADING}><Skeleton height={52} /><Skeleton height={52} /><Skeleton height={52} /></div>
+          ) : loadError && expenses.length === 0 ? null : filtered.length === 0 ? (
+            expenses.length === 0
+              ? <div className="agency-maintenance__empty"><BuildRoundedIcon /><p>{strings.EMPTY}</p></div>
+              : <div className="agency-maintenance__empty"><p>{strings.SEARCH_EMPTY}</p><Button size="small" onClick={() => { setKeyword(''); setTypeFilter(''); setCategoryFilter(''); setBillFilter('all') }}>{strings.CLEAR_FILTERS}</Button></div>
           ) : filtered.map((expense) => (
 
             <div className="agency-maintenance__row" key={expense._id}>
@@ -2327,17 +2277,8 @@ return
               <span>{expense.vendor || expense.note || '—'}</span>
 
               {canManageExpenses && <span className="agency-maintenance__actions">
-
-                <Button size="small" aria-label={strings.RECORD_PAYMENT} disabled={paymentRemainingOf(expense) <= 0} title={paymentRemainingOf(expense) <= 0 ? strings.PAYMENT_ALREADY_PAID : undefined} onClick={() => openPayment(expense)}>{strings.RECORD_PAYMENT}</Button>
-
-                <Button size="small" aria-label={strings.EXPENSE_PAYMENTS} onClick={() => openPayments(expense)}>{strings.EXPENSE_PAYMENTS}</Button>
-
-                <Button size="small" aria-label={strings.HISTORY} onClick={() => openHistory(expense)}>{strings.HISTORY}</Button>
-
-                <Button size="small" aria-label={strings.EDIT} onClick={() => openEdit(expense)}><EditRoundedIcon /></Button>
-
-                <Button size="small" color="error" aria-label={strings.DELETE} disabled={(expense.paidAmount ?? 0) > 0} title={(expense.paidAmount ?? 0) > 0 ? strings.DELETE_BLOCKED_PAID : undefined} onClick={() => { setDeleteTarget(expense); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button>
-
+                {paymentRemainingOf(expense) > 0 && <Button size="small" variant="contained" onClick={() => openPayment(expense)}>{strings.RECORD_PAYMENT}</Button>}
+                <IconButton size="small" aria-label={strings.ACTIONS} onClick={(event) => setRowMenu({ anchor: event.currentTarget, expense })}><MoreVertRoundedIcon /></IconButton>
               </span>}
 
             </div>
@@ -2346,86 +2287,68 @@ return
 
         </section>
 
-        {unlinkedPayments.length > 0 && <section className="agency-maintenance__panel" aria-label={strings.UNLINKED_PAYMENTS}>
-          <div className="agency-maintenance__section-heading">
-            <Typography component="h2">{strings.UNLINKED_PAYMENTS}</Typography>
-          </div>
-          {linkError && <Alert severity="error" className="agency-maintenance__alert">{linkError}</Alert>}
-          {linkSuccess && <Alert severity="success" className="agency-maintenance__alert">{strings.EXPENSE_PAYMENT_LINKED}</Alert>}
-          {unlinkedPayments.length === 0 ? <div className="agency-maintenance__empty">{strings.UNLINKED_PAYMENTS_NONE}</div> : unlinkedPayments.map((payment) => {
-            const supplierId = typeof payment.supplier === 'string' ? payment.supplier : payment.supplier?._id || ''
-            const isBank = payment.method !== bookcarsTypes.RentalPaymentMethod.Cash
-            const account = isBank ? bookcarsTypes.CashAccountType.Bank : bookcarsTypes.CashAccountType.Cash
-            const session = openSessions[`${supplierId}:${account}`]
-            const noSession = sessionsLoaded && !session
-            const vendor = typeof payment.expense === 'string' ? '' : payment.expense?.vendor || ''
-            return (
-              <div className="agency-maintenance__schedule-row" key={payment._id}>
-                <div><strong>{formatAmount(payment.amount)}</strong><span>{formatDate(payment.date)}{vendor ? ` — ${vendor}` : ''}</span></div>
-                <span>{paymentMethodLabel(payment.method)}</span>
-                <span>{noSession ? strings.NO_SESSION_OPEN : ''}</span>
-                {canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" disabled={!sessionsLoaded || !session || linkingId === payment._id} onClick={() => handleLinkPayment(payment)}>{strings.LINK_SESSION}</Button></span>}
-              </div>
-            )
-          })}
-        </section>}
         </>)}
 
-        <section className="agency-maintenance__panel" aria-label={strings.SCHEDULES}>
-
-          <div className="agency-maintenance__section-heading">
-
-            <Typography component="h2">{strings.SCHEDULES}</Typography>
-
-            <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openScheduleNew} disabled={cars.length === 0 || !canManageExpenses}>{strings.ADD_SCHEDULE}</Button>
-
-          </div>
+        <Accordion className="agency-maintenance__panel agency-maintenance__door-collapse" disableGutters elevation={0}>
+          <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
+            <Typography component="h2">{strings.ALL_RECURRENT_SETUP} · {schedules.filter((schedule) => schedule.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed).length}</Typography>
+          </AccordionSummary>
+          <AccordionDetails className="agency-maintenance__collapse-body">
 
           {(() => {
             // Active alarms only (fullproc C): completed history grew
             // this list forever and hid the live alarms. The next
             // alarm created on completion is what the operator checks.
             const activeSchedules = schedules.filter((schedule) => schedule.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed)
+            if (loading) {
+              return <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div>
+            }
             if (activeSchedules.length === 0) {
-              return <div className="agency-maintenance__empty">{strings.NO_SCHEDULES}</div>
+              return <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_SCHEDULES}</div>
             }
             return activeSchedules.map((schedule) => {
               const dueKm = schedule.effectiveNextDueMileage ?? schedule.nextDueMileage
-              return <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{dueKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(dueKm)} km` : ''}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${schedule.kmUntilDue} km` : ''}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button><Button size="small" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button><Button size="small" color="error" aria-label={strings.DELETE} disabled={!canDeleteSchedule} title={!canDeleteSchedule ? strings.SCHEDULE_DELETE_OWNER_ONLY : undefined} onClick={() => { setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>
+              return <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{dueKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(dueKm)} km` : ''}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km` : ''}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button><Button size="small" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button>{canDeleteSchedule && <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button>}</span>}</div>
             })
           })()}
-        </section>
+          </AccordionDetails>
+        </Accordion>
 
         {canReadExpenses && (<>
-        <section className="agency-maintenance__panel" aria-label={strings.WORK_ORDERS}>
+        <Accordion className="agency-maintenance__panel agency-maintenance__door-collapse" disableGutters elevation={0}>
+          <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
+            <Typography component="h2">{strings.WORK_ORDERS} · {workOrders.length}</Typography>
+          </AccordionSummary>
+          <AccordionDetails className="agency-maintenance__collapse-body">
+          <p className="agency-maintenance__hint">{strings.GARAGE_JOBS_HINT}</p>
+
+          {canManageExpenses && <div className="agency-maintenance__collapse-actions">
+            <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openWorkOrderNew} disabled={cars.length === 0}>{strings.ADD_WORK_ORDER}</Button>
+          </div>}
+
+          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : workOrders.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => <div className="agency-maintenance__schedule-row" key={workOrder._id}><div><strong>{workOrder.title}</strong><span>{workOrderCarName(workOrder)}</span></div><span>{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</span><span className={`agency-maintenance__status agency-maintenance__status--${workOrder.status}`}>{workOrderStatusLabel(workOrder.status)}</span>{workOrder.stale && (<span className="agency-maintenance__status agency-maintenance__status--overdue">{strings.STALE}</span>)}<span>{strings.LINKED_EXPENSES}: {workOrder.expenseCount || 0} · {formatAmount(workOrder.expenseTotal || 0)}</span>{canManageExpenses && <span className="agency-maintenance__actions">{workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled && <Button size="small" variant="contained" onClick={() => openWorkOrderEdit(workOrder, true)}>{strings.COMPLETE_JOB}</Button>}<Button size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} onClick={() => { setWorkOrderDeleteTarget(workOrder); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
+
+          </AccordionDetails>
+        </Accordion>
+        <Accordion className="agency-maintenance__panel agency-maintenance__door-collapse" disableGutters elevation={0}>
+          <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
+            <Typography component="h2">{strings.CLASSIFICATION_TOTALS} · {categories.length}</Typography>
+          </AccordionSummary>
+          <AccordionDetails className="agency-maintenance__collapse-body">
+        <section aria-label={strings.CATEGORIES}>
 
           <div className="agency-maintenance__section-heading">
 
-            <Typography component="h2">{strings.WORK_ORDERS}</Typography>
-
-            <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openWorkOrderNew} disabled={cars.length === 0 || !canManageExpenses}>{strings.ADD_WORK_ORDER}</Button>
-
-          </div>
-
-          {workOrders.length === 0 ? <div className="agency-maintenance__empty">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => <div className="agency-maintenance__schedule-row" key={workOrder._id}><div><strong>{workOrder.title}</strong><span>{workOrderCarName(workOrder)}</span></div><span>{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</span><span className={`agency-maintenance__status agency-maintenance__status--${workOrder.status}`}>{workOrderStatusLabel(workOrder.status)}</span>{workOrder.stale && (<span className="agency-maintenance__status agency-maintenance__status--overdue">{strings.STALE}</span>)}<span>{strings.LINKED_EXPENSES}: {workOrder.expenseCount || 0} · {formatAmount(workOrder.expenseTotal || 0)}</span>{canManageExpenses && <span className="agency-maintenance__actions">{workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled && <Button size="small" variant="contained" onClick={() => openWorkOrderEdit(workOrder, true)}>{strings.COMPLETED}</Button>}<Button size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} onClick={() => { setWorkOrderDeleteTarget(workOrder); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
-
-        </section>
-
-        <section className="agency-maintenance__panel" aria-label={strings.CATEGORIES}>
-
-          <div className="agency-maintenance__section-heading">
-
-            <Typography component="h2">{strings.CATEGORIES}<HelpIcon text={strings.HELP_CATEGORY} /></Typography>
-
-            <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openCategoryNew} disabled={!canManageExpenses}>{strings.ADD_CATEGORY}</Button>
+            <Typography component="h3">{strings.CATEGORIES}<HelpIcon text={strings.HELP_CATEGORY} /></Typography>
+            {canManageExpenses && <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openCategoryNew}>{strings.ADD_CATEGORY}</Button>}
 
           </div>
 
-          {categories.length === 0 ? <div className="agency-maintenance__empty">{strings.NO_CATEGORIES}</div> : categories.map((category) => <div className="agency-maintenance__schedule-row" key={category._id} style={{ opacity: category.active ? 1 : 0.5 }}><div><span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: category.color || '#9e9e9e', marginRight: 8 }} /><strong>{category.name}</strong></div>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openCategoryEdit(category)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setCategoryDeleteTarget(category); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
+          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : categories.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_CATEGORIES}</div> : categories.map((category) => <div className="agency-maintenance__schedule-row" key={category._id} style={{ opacity: category.active ? 1 : 0.5 }}><div><span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: category.color || '#9e9e9e', marginInlineEnd: 8 }} /><strong>{category.name}</strong></div>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openCategoryEdit(category)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setCategoryDeleteTarget(category); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
 
         </section>
 
-        {(report?.categories.length || report?.byCategory?.length) ? <section className="agency-maintenance__panel" aria-label={strings.CATEGORY_REPORT}>
+        {(report?.categories.length || report?.byCategory?.length) ? <section aria-label={strings.CATEGORY_REPORT}>
 
           <div className="agency-maintenance__section-heading"><Typography component="h2">{strings.CATEGORY_REPORT}</Typography><strong>{report ? formatAmount(report.total) : '—'}</strong></div>
 
@@ -2433,32 +2356,48 @@ return
           {report?.byCategory?.length ? (<><div className="agency-maintenance__section-heading"><Typography component="h3">{strings.BY_CATEGORY}<HelpIcon text={strings.HELP_REPORT} /></Typography></div>{report.byCategory.map((row) => <div className="agency-maintenance__report-row" key={row.category || 'none'}><span>{row.name || strings.UNCATEGORISED}</span><span>{row.count} - {row.receipts} {strings.RECEIPTS} - {strings.PAID} {formatAmount(row.paidTotal ?? 0)}{row.untracked ? ` (${row.untracked} ${strings.UNPAID})` : ''}</span><strong>{formatAmount(row.total)}</strong></div>)}</>) : null}
 
         </section> : null}
+          </AccordionDetails>
+        </Accordion>
         </>)}
-
-        <MaintenanceGuide />
+        <Accordion className="agency-maintenance__panel agency-maintenance__door-collapse" disableGutters elevation={0}>
+          <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
+            <Typography component="h2">{strings.GUIDE_TITLE}</Typography>
+          </AccordionSummary>
+          <AccordionDetails className="agency-maintenance__collapse-body">
+            <MaintenanceGuide />
+          </AccordionDetails>
+        </Accordion>
 
       </div>
 
       )}
 
 
+      <Menu anchorEl={rowMenu?.anchor || null} open={!!rowMenu} onClose={() => setRowMenu(null)}>
+        <MenuItem onClick={() => { if (rowMenu) void openPayments(rowMenu.expense); setRowMenu(null) }}>{strings.EXPENSE_PAYMENTS}</MenuItem>
+        <MenuItem onClick={() => { if (rowMenu) void openHistory(rowMenu.expense); setRowMenu(null) }}>{strings.HISTORY}</MenuItem>
+        <MenuItem onClick={() => { if (rowMenu) openEdit(rowMenu.expense); setRowMenu(null) }}>{strings.EDIT}</MenuItem>
+        <MenuItem disabled={(rowMenu?.expense.paidAmount ?? 0) > 0} onClick={() => { if (rowMenu) { setDeleteTarget(rowMenu.expense); setDeleteReason(''); setDeleteError(false) } setRowMenu(null) }}>
+          {strings.DELETE}{(rowMenu?.expense.paidAmount ?? 0) > 0 ? ` — ${strings.DELETE_BLOCKED_PAID}` : ''}
+        </MenuItem>
+      </Menu>
       <Dialog open={dialogOpen} onClose={() => !saving && setDialogOpen(false)} fullWidth maxWidth="sm">
 
-        <DialogTitle>{selected ? strings.EDIT : strings.NEW}</DialogTitle>
+        <DialogTitle>{selected ? strings.EDIT_BILL_TITLE.replace('{identity}', expenseIdentity(selected)) : strings.NEW}</DialogTitle>
 
         <DialogContent className="agency-maintenance__form">
 
           {formError && <Alert severity="error">{formErrorMessage || strings.SAVE_ERROR}</Alert>}
 
-          <TextField select fullWidth label={strings.VEHICLE} value={form.car} onChange={setField('car')}>
-
-            <MenuItem value="">{strings.GENERAL_EXPENSE}</MenuItem>
+          <TextField select fullWidth required label={strings.VEHICLE} value={form.car} onChange={setField('car')}>
+            <MenuItem value="" disabled>{strings.CHOOSE_CAR_OR_AGENCY}</MenuItem>
+            <MenuItem value="agency">{strings.GENERAL_EXPENSE}</MenuItem>
 
             {cars.map((car) => <MenuItem value={car._id} key={car._id}>{car.name}{car.licensePlate ? ` · ${car.licensePlate}` : ''}</MenuItem>)}
 
           </TextField>
 
-          {isAdmin && !selected && !form.car && (
+          {isAdmin && !selected && form.car === 'agency' && (
             <TextField select fullWidth required label={strings.AGENCY} value={adminSupplier} onChange={(event) => { setAdminSupplier(event.target.value); setForm((current) => ({ ...current, category: '', workOrder: '' })) }}>
               {suppliers.map((supplier) => <MenuItem value={supplier._id} key={supplier._id}>{supplier.fullName || supplier.email}</MenuItem>)}
             </TextField>
@@ -2467,14 +2406,12 @@ return
           <div className="agency-maintenance__form-grid">
 
             <TextField select fullWidth required label={strings.TYPE} value={form.type} onChange={setField('type')}>
-
-              {Object.values(bookcarsTypes.MaintenanceExpenseType).map((type) => <MenuItem value={type} key={type}>{typeLabel(type)}</MenuItem>)}
-
+              {[...new Set([form.type, ...NEW_BILL_TYPES])].filter((type) => type === form.type || selected || !PAPER_TYPES.includes(type)).map((type) => <MenuItem value={type} key={type}>{typeLabel(type)}</MenuItem>)}
             </TextField>
 
             <TextField fullWidth required type="date" label={strings.DATE} value={form.date} onChange={setField('date')} InputLabelProps={{ shrink: true }} />
 
-            <TextField fullWidth required type="number" label={strings.AMOUNT} value={form.amount} onChange={setField('amount')} inputProps={{ min: 0.01, step: 0.01, max: MAX_MONEY_AMOUNT }} />
+            <TextField fullWidth required type="number" label={strings.AMOUNT} value={form.amount} onChange={setField('amount')} inputProps={{ min: 0.01, step: 0.01, max: MAX_MONEY_AMOUNT, inputMode: 'decimal', dir: 'ltr' }} />
 
             <TextField select fullWidth label={strings.CATEGORY} value={form.category} onChange={setField('category')}>
 
@@ -2494,12 +2431,12 @@ return
 
             {selected && <Typography variant="body2">{strings.PAYMENT_STATUS}: {paymentStatusLabel(paymentStatusOf(selected))} · {strings.PAID}: {formatAmount(selected.paidAmount ?? 0)}</Typography>}
 
-            <TextField fullWidth type="number" label={strings.MILEAGE} value={form.mileage} onChange={setField('mileage')} inputProps={{ min: 0, step: 1 }} />
+            <TextField fullWidth type="number" label={strings.MILEAGE} value={form.mileage} onChange={setField('mileage')} inputProps={{ min: 0, step: 1, inputMode: 'numeric', dir: 'ltr' }} />
 
           </div>
 
+          {!selected && <Alert severity="info">{strings.PAPERS_REDIRECT_HINT}</Alert>}
           <TextField fullWidth label={strings.VENDOR} value={form.vendor} onChange={setField('vendor')} inputProps={{ maxLength: 160 }} />
-
           {!selected && (
             <TextField select fullWidth label={strings.PAID_HOW} value={form.paidHow} onChange={(event) => setForm((current) => ({ ...current, paidHow: event.target.value as 'unpaid' | 'cash' | 'bank' }))}>
               <MenuItem value="unpaid">{strings.NOT_PAID_YET}</MenuItem>
@@ -2516,11 +2453,11 @@ return
 
         </DialogContent>
 
-        <DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions">
 
           <Button onClick={() => setDialogOpen(false)} disabled={saving}>{strings.CANCEL}</Button>
 
-          <Button variant="contained" onClick={handleSave} disabled={saving || (isAdmin && !selected && !form.car && !adminSupplier)}>{strings.SAVE}</Button>
+          <Button variant="contained" onClick={handleSave} disabled={saving || !form.car || (isAdmin && !selected && form.car === 'agency' && !adminSupplier)}>{strings.SAVE}</Button>
 
         </DialogActions>
 
@@ -2551,11 +2488,11 @@ return
 
         </DialogContent>
 
-        <DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions">
 
           <Button onClick={() => setCategoryDialogOpen(false)} disabled={categorySaving}>{strings.CANCEL}</Button>
 
-          <Button variant="contained" onClick={handleCategorySave} disabled={categorySaving}>{strings.SAVE}</Button>
+          <Button variant="contained" onClick={handleCategorySave} disabled={categorySaving}>{strings.SAVE_SCHEDULE}</Button>
 
         </DialogActions>
 
@@ -2566,13 +2503,13 @@ return
 
         <DialogTitle>{strings.DELETE}</DialogTitle>
 
-        <DialogContent>{strings.DELETE_CATEGORY_CONFIRM}<TextField fullWidth required label={strings.DELETE_REASON} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} error={deleteError} helperText={deleteError ? strings.DELETE_REASON_REQUIRED : ''} inputProps={{ maxLength: 1000 }} sx={{ mt: 2 }} /></DialogContent>
+        <DialogContent><Typography>{categoryDeleteTarget?.name}</Typography>{strings.DELETE_CATEGORY_CONFIRM}<TextField fullWidth required label={strings.DELETE_REASON} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} error={deleteError} helperText={deleteError ? strings.DELETE_REASON_REQUIRED : ''} inputProps={{ maxLength: 1000 }} sx={{ mt: 2 }} /></DialogContent>
 
-        <DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions">
 
           <Button onClick={() => setCategoryDeleteTarget(null)}>{strings.CANCEL}</Button>
 
-          <Button color="error" variant="contained" onClick={handleCategoryDelete} disabled={deleteBusy}>{strings.DELETE}</Button>
+          <Button color="error" variant="contained" onClick={handleCategoryDelete} disabled={deleteBusy || deleteReason.trim().length < 3}>{strings.DELETE}</Button>
 
         </DialogActions>
 
@@ -2599,10 +2536,9 @@ return
             })
           }}>
 
+            <MenuItem value="" disabled>{strings.CHOOSE_VEHICLE}</MenuItem>
             {cars.map((car) => <MenuItem value={car._id} key={car._id}>{car.name}{car.licensePlate ? ` · ${car.licensePlate}` : ''}</MenuItem>)}
-
           </TextField>
-
           <TextField fullWidth required label={strings.SCHEDULE_TITLE} value={scheduleForm.title} onChange={(event) => setScheduleForm((current) => ({ ...current, title: event.target.value }))} inputProps={{ maxLength: 200 }} />
 
           <div className="agency-maintenance__form-grid">
@@ -2622,7 +2558,7 @@ return
                 noise here and let the same service exist twice under
                 two categories. Existing category is preserved. */}
 
-            <TextField fullWidth required={!scheduleForm.intervalKm} type="date" label={strings.NEXT_DUE} value={scheduleForm.nextDueDate} onChange={(event) => { setScheduleDueTouched((current) => ({ ...current, date: true })); setScheduleForm((current) => ({ ...current, nextDueDate: event.target.value })) }} InputLabelProps={{ shrink: true }} />
+            <TextField fullWidth required={!(Number(scheduleForm.intervalKm) > 0)} type="date" label={strings.NEXT_DUE} value={scheduleForm.nextDueDate} onChange={(event) => { setScheduleDueTouched((current) => ({ ...current, date: true })); setScheduleForm((current) => ({ ...current, nextDueDate: event.target.value })) }} InputLabelProps={{ shrink: true }} />
 
             <TextField fullWidth type="number" label={strings.INTERVAL_DAYS} value={scheduleForm.intervalDays} onChange={(event) => {
               const value = event.target.value
@@ -2630,13 +2566,11 @@ return
               setScheduleForm((current) => ({
                 ...current,
                 intervalDays: value,
-                nextDueDate: scheduleDueTouched.date
+                nextDueDate: scheduleDueTouched.date || !(Number.isFinite(days) && days > 0)
                   ? current.nextDueDate
-                  : Number.isFinite(days) && days > 0
-                    ? new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
-                    : '',
+                  : new Date(Date.now() + days * 86400000).toISOString().slice(0, 10),
               }))
-            }} inputProps={{ min: 1, step: 1 }} />
+            }} inputProps={{ min: 1, step: 1, inputMode: 'numeric', dir: 'ltr' }} />
 
             <TextField fullWidth type="number" label={strings.INTERVAL_KM} value={scheduleForm.intervalKm} onChange={(event) => {
               const value = event.target.value
@@ -2653,9 +2587,9 @@ return
                       : '',
                 }
               })
-            }} inputProps={{ min: 1, step: 1 }} />
+            }} inputProps={{ min: 1, step: 1, inputMode: 'numeric', dir: 'ltr' }} />
 
-            <TextField fullWidth type="number" label={strings.NEXT_MILEAGE} value={scheduleForm.nextDueMileage} onChange={(event) => { setScheduleDueTouched((current) => ({ ...current, km: true })); setScheduleForm((current) => ({ ...current, nextDueMileage: event.target.value })) }} inputProps={{ min: 0, step: 1 }} />
+            <TextField fullWidth type="number" label={strings.NEXT_MILEAGE} value={scheduleForm.nextDueMileage} onChange={(event) => { setScheduleDueTouched((current) => ({ ...current, km: true })); setScheduleForm((current) => ({ ...current, nextDueMileage: event.target.value })) }} inputProps={{ min: 0, step: 1, inputMode: 'numeric', dir: 'ltr' }} />
 
             <div>
 
@@ -2663,7 +2597,6 @@ return
 
               <Typography variant="caption" color="textSecondary">{strings.STATUS_DERIVED_HINT}</Typography>
 
-              <FormControlLabel control={<Checkbox checked={scheduleForm.status === bookcarsTypes.MaintenanceScheduleStatus.Completed} onChange={(event) => setScheduleForm((current) => ({ ...current, status: event.target.checked ? bookcarsTypes.MaintenanceScheduleStatus.Completed : bookcarsTypes.MaintenanceScheduleStatus.Upcoming }))} />} label={strings.COMPLETED} />
 
             </div>
 
@@ -2683,7 +2616,7 @@ return
 
         </DialogContent>
 
-        <DialogActions><Button onClick={() => setScheduleDialogOpen(false)} disabled={scheduleSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handleScheduleSave} disabled={scheduleSaving || cars.length === 0}>{strings.SAVE_SCHEDULE}</Button></DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions"><Button onClick={() => setScheduleDialogOpen(false)} disabled={scheduleSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handleScheduleSave} disabled={scheduleSaving || cars.length === 0}>{strings.SAVE_SCHEDULE}</Button></DialogActions>
 
       </Dialog>
 
@@ -2694,17 +2627,18 @@ return
 
         <DialogContent>
 
+          <Typography>{deleteTarget ? expenseIdentity(deleteTarget) : ''}</Typography>
           <Typography>{strings.DELETE_CONFIRM}</Typography>
 
           <TextField fullWidth required label={strings.DELETE_REASON} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} error={deleteError} helperText={deleteError ? strings.DELETE_REASON_REQUIRED : ''} inputProps={{ maxLength: 1000 }} sx={{ mt: 2 }} />
 
         </DialogContent>
 
-        <DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions">
 
           <Button onClick={() => setDeleteTarget(null)}>{strings.CANCEL}</Button>
 
-          <Button color="error" variant="contained" onClick={handleDelete} disabled={deleteBusy}>{strings.DELETE}</Button>
+          <Button color="error" variant="contained" onClick={handleDelete} disabled={deleteBusy || deleteReason.trim().length < 3}>{strings.DELETE}</Button>
 
         </DialogActions>
 
@@ -2715,13 +2649,13 @@ return
 
         <DialogTitle>{strings.DELETE}</DialogTitle>
 
-        <DialogContent>{strings.DELETE_SCHEDULE_CONFIRM}<TextField fullWidth required label={strings.DELETE_REASON} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} error={deleteError} helperText={deleteError ? strings.DELETE_REASON_REQUIRED : ''} inputProps={{ maxLength: 1000 }} sx={{ mt: 2 }} /></DialogContent>
+        <DialogContent><Typography>{scheduleDeleteTarget ? `${scheduleDeleteTarget.title} · ${scheduleCarLabel(scheduleDeleteTarget)}` : ''}</Typography>{strings.DELETE_SCHEDULE_CONFIRM}<TextField fullWidth required label={strings.DELETE_REASON} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} error={deleteError} helperText={deleteError ? strings.DELETE_REASON_REQUIRED : ''} inputProps={{ maxLength: 1000 }} sx={{ mt: 2 }} /></DialogContent>
 
-        <DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions">
 
           <Button onClick={() => setScheduleDeleteTarget(null)}>{strings.CANCEL}</Button>
 
-          <Button color="error" variant="contained" onClick={handleScheduleDelete} disabled={deleteBusy}>{strings.DELETE}</Button>
+          <Button color="error" variant="contained" onClick={handleScheduleDelete} disabled={deleteBusy || deleteReason.trim().length < 3}>{strings.DELETE}</Button>
 
         </DialogActions>
 
@@ -2740,7 +2674,7 @@ return
 
           <TextField fullWidth required type="date" label={strings.SERVICE_DATE} value={completeForm.serviceDate} onChange={(event) => setCompleteForm((current) => ({ ...current, serviceDate: event.target.value }))} InputLabelProps={{ shrink: true }} />
 
-          <TextField fullWidth required={!!completeTarget?.intervalKm} type="number" label={strings.MILEAGE} value={completeForm.odometerKm} onChange={(event) => setCompleteForm((current) => ({ ...current, odometerKm: event.target.value }))} inputProps={{ min: 0, step: 1 }} />
+          <TextField fullWidth required={!!completeTarget?.intervalKm} type="number" label={strings.MILEAGE} value={completeForm.odometerKm} onChange={(event) => setCompleteForm((current) => ({ ...current, odometerKm: event.target.value }))} inputProps={{ min: 0, step: 1, inputMode: 'numeric', dir: 'ltr' }} />
 
           <TextField select fullWidth label={strings.WORK_ORDER} value={completeForm.workOrderId} onChange={(event) => setCompleteForm((current) => ({ ...current, workOrderId: event.target.value }))}>
 
@@ -2751,7 +2685,7 @@ return
           </TextField>
 
           <div className="agency-maintenance__form-grid">
-            <TextField fullWidth type="number" label={strings.COMPLETE_COST} value={completeForm.cost} onChange={(event) => setCompleteForm((current) => ({ ...current, cost: event.target.value }))} inputProps={{ min: 0.01, step: 0.01, max: MAX_MONEY_AMOUNT }} helperText={strings.COMPLETE_COST_HINT} />
+            <TextField fullWidth type="number" label={strings.COMPLETE_COST} value={completeForm.cost} onChange={(event) => setCompleteForm((current) => ({ ...current, cost: event.target.value, paidHow: event.target.value.trim() === '' ? 'unpaid' : current.paidHow }))} inputProps={{ min: 0.01, step: 0.01, max: MAX_MONEY_AMOUNT, inputMode: 'decimal', dir: 'ltr' }} helperText={strings.COMPLETE_COST_HINT} />
             <TextField select fullWidth label={strings.PAID_HOW} value={completeForm.paidHow} onChange={(event) => setCompleteForm((current) => ({ ...current, paidHow: event.target.value as 'unpaid' | 'cash' | 'bank' }))} disabled={completeForm.cost.trim() === ''}>
               <MenuItem value="unpaid">{strings.NOT_PAID_YET}</MenuItem>
               <MenuItem value="cash">{strings.PAID_CASH}</MenuItem>
@@ -2761,15 +2695,20 @@ return
 
           <TextField fullWidth label={strings.VENDOR} value={completeForm.vendor} onChange={(event) => setCompleteForm((current) => ({ ...current, vendor: event.target.value }))} inputProps={{ maxLength: 160 }} />
 
-          {completeForm.paidHow === 'cash' && completeCashSession === 'none' && <Alert severity="warning">{strings.PAYMENT_NO_CASH_SESSION}</Alert>}
+          {completeForm.cost.trim() !== '' && completeForm.paidHow === 'cash' && completeCashSession === 'none' && <Alert severity="warning">{strings.PAYMENT_NO_CASH_SESSION}</Alert>}
 
-          <Typography variant="body2">{strings.NEXT_AUTO}{completeTarget?.intervalDays ? ` · ${completeTarget.intervalDays}d` : ''}{completeTarget?.intervalKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(completeTarget.intervalKm)} km` : ''}</Typography>
+          <Typography variant="body2">{strings.NEXT_AUTO}{completeTarget?.intervalDays ? ` · ${completeTarget.intervalDays} ${strings.DAYS_UNIT}` : ''}{completeTarget?.intervalKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(completeTarget.intervalKm)} km` : ''}{(() => {
+            const parts: string[] = []
+            if (completeTarget?.intervalDays && completeForm.serviceDate) parts.push(formatDate(new Date(new Date(`${completeForm.serviceDate}T12:00:00`).getTime() + completeTarget.intervalDays * 86400000)))
+            if (completeTarget?.intervalKm && completeForm.odometerKm.trim() !== '' && Number.isFinite(Number(completeForm.odometerKm))) parts.push(`${new Intl.NumberFormat(uiLocale()).format(Number(completeForm.odometerKm) + completeTarget.intervalKm)} km`)
+            return parts.length ? ` — ${strings.NEXT_DUE}: ${parts.join(' · ')}` : ''
+          })()}</Typography>
 
           <TextField fullWidth multiline minRows={3} label={strings.NOTE} value={completeForm.note} onChange={(event) => setCompleteForm((current) => ({ ...current, note: event.target.value }))} inputProps={{ maxLength: 1000 }} />
 
         </DialogContent>
 
-        <DialogActions><Button onClick={() => setCompleteTarget(null)} disabled={completeSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handleCompleteService} disabled={completeSaving || (completeForm.paidHow === 'cash' && completeCashSession === 'none')}>{strings.COMPLETE_SERVICE}</Button></DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions"><Button onClick={() => setCompleteTarget(null)} disabled={completeSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handleCompleteService} disabled={completeSaving || (completeForm.cost.trim() !== '' && completeForm.paidHow === 'cash' && completeCashSession === 'none')}>{strings.COMPLETE_SERVICE}</Button></DialogActions>
 
       </Dialog>
 
@@ -2783,9 +2722,8 @@ return
           {workOrderFormError && <Alert severity="error">{workOrderFormErrorMessage || strings.WORK_ORDER_SAVE_ERROR}</Alert>}
 
           <TextField select fullWidth required label={strings.VEHICLE} value={workOrderForm.car} onChange={(event) => setWorkOrderForm((current) => ({ ...current, car: event.target.value }))}>
-
+            <MenuItem value="" disabled>{strings.CHOOSE_VEHICLE}</MenuItem>
             {cars.map((car) => <MenuItem value={car._id} key={car._id}>{car.name}{car.licensePlate ? ` · ${car.licensePlate}` : ''}</MenuItem>)}
-
           </TextField>
 
           <TextField fullWidth required label={strings.WORK_ORDER_TITLE} value={workOrderForm.title} onChange={(event) => setWorkOrderForm((current) => ({ ...current, title: event.target.value }))} inputProps={{ maxLength: 200 }} />
@@ -2803,7 +2741,7 @@ return
 
           <div className="agency-maintenance__form-grid">
 
-            <TextField select fullWidth required label={strings.TYPE} value={workOrderForm.type} onChange={(event) => setWorkOrderForm((current) => ({ ...current, type: event.target.value as bookcarsTypes.MaintenanceExpenseType }))}>{Object.values(bookcarsTypes.MaintenanceExpenseType).map((type) => <MenuItem value={type} key={type}>{typeLabel(type)}</MenuItem>)}</TextField>
+            <TextField select fullWidth required label={strings.TYPE} value={workOrderForm.type} onChange={(event) => { const type = event.target.value as bookcarsTypes.MaintenanceExpenseType; setWorkOrderForm((current) => ({ ...current, type, title: !current.title.trim() || current.title === typeLabel(current.type) ? typeLabel(type) : current.title })) }}>{[...new Set([workOrderForm.type, ...SCHEDULE_TYPES])].filter((type) => type === workOrderForm.type || selectedWorkOrder || !PAPER_TYPES.includes(type)).map((type) => <MenuItem value={type} key={type}>{typeLabel(type)}</MenuItem>)}</TextField>
 
             <TextField select fullWidth required label={strings.STATUS} value={workOrderForm.status} onChange={(event) => setWorkOrderForm((current) => ({ ...current, status: event.target.value as bookcarsTypes.WorkOrderStatus }))}>
 
@@ -2821,7 +2759,7 @@ return
 
             <TextField fullWidth required type="date" label={strings.END} value={workOrderForm.scheduledEnd} onChange={(event) => setWorkOrderForm((current) => ({ ...current, scheduledEnd: event.target.value }))} InputLabelProps={{ shrink: true }} />
 
-            <TextField fullWidth type="number" label={strings.MILEAGE} value={workOrderForm.odometer} onChange={(event) => setWorkOrderForm((current) => ({ ...current, odometer: event.target.value }))} inputProps={{ min: 0, step: 1 }} />
+            <TextField fullWidth type="number" label={strings.MILEAGE} value={workOrderForm.odometer} onChange={(event) => setWorkOrderForm((current) => ({ ...current, odometer: event.target.value }))} inputProps={{ min: 0, step: 1, inputMode: 'numeric', dir: 'ltr' }} />
 
           </div>
 
@@ -2831,7 +2769,7 @@ return
 
         </DialogContent>
 
-        <DialogActions><Button onClick={() => setWorkOrderDialogOpen(false)} disabled={workOrderSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handleWorkOrderSave} disabled={workOrderSaving || cars.length === 0}>{strings.SAVE_WORK_ORDER}</Button></DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions"><Button onClick={() => setWorkOrderDialogOpen(false)} disabled={workOrderSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handleWorkOrderSave} disabled={workOrderSaving || cars.length === 0}>{strings.SAVE_WORK_ORDER}</Button></DialogActions>
 
       </Dialog>
 
@@ -2840,13 +2778,13 @@ return
 
         <DialogTitle>{strings.DELETE}</DialogTitle>
 
-        <DialogContent>{strings.DELETE_WORK_ORDER_CONFIRM}<TextField fullWidth required label={strings.DELETE_REASON} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} error={deleteError} helperText={deleteError ? strings.DELETE_REASON_REQUIRED : ''} inputProps={{ maxLength: 1000 }} sx={{ mt: 2 }} /></DialogContent>
+        <DialogContent><Typography>{workOrderDeleteTarget ? `${workOrderDeleteTarget.title} · ${workOrderCarName(workOrderDeleteTarget)}` : ''}</Typography>{strings.DELETE_WORK_ORDER_CONFIRM}<TextField fullWidth required label={strings.DELETE_REASON} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} error={deleteError} helperText={deleteError ? strings.DELETE_REASON_REQUIRED : ''} inputProps={{ maxLength: 1000 }} sx={{ mt: 2 }} /></DialogContent>
 
-        <DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions">
 
           <Button onClick={() => setWorkOrderDeleteTarget(null)}>{strings.CANCEL}</Button>
 
-          <Button color="error" variant="contained" onClick={handleWorkOrderDelete} disabled={deleteBusy}>{strings.DELETE}</Button>
+          <Button color="error" variant="contained" onClick={handleWorkOrderDelete} disabled={deleteBusy || deleteReason.trim().length < 3}>{strings.DELETE}</Button>
 
         </DialogActions>
 
@@ -2855,7 +2793,7 @@ return
 
       <Dialog open={!!paymentTarget} onClose={() => !paymentSaving && setPaymentTarget(null)} fullWidth maxWidth="sm">
 
-        <DialogTitle>{strings.RECORD_PAYMENT}</DialogTitle>
+        <DialogTitle>{paymentTarget ? strings.PAY_BILL_TITLE.replace('{identity}', expenseIdentity(paymentTarget)) : strings.RECORD_PAYMENT}</DialogTitle>
 
         <DialogContent className="agency-maintenance__form">
 
@@ -2906,14 +2844,14 @@ return
 
         </DialogContent>
 
-        <DialogActions><Button onClick={() => setPaymentTarget(null)} disabled={paymentSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handlePaymentSave} disabled={paymentSaving || !paymentTarget || paymentRemainingOf(paymentTarget) <= 0 || (paymentForm.method === bookcarsTypes.RentalPaymentMethod.Cash && paymentCashSession === 'none')}>{strings.SAVE}</Button></DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions"><Button onClick={() => setPaymentTarget(null)} disabled={paymentSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handlePaymentSave} disabled={paymentSaving || !paymentTarget || paymentRemainingOf(paymentTarget) <= 0 || (paymentForm.method === bookcarsTypes.RentalPaymentMethod.Cash && paymentCashSession === 'none')}>{strings.RECORD_PAYMENT}</Button></DialogActions>
 
       </Dialog>
 
 
       <Dialog open={!!paymentsTarget} onClose={() => !reverseBusy && setPaymentsTarget(null)} fullWidth maxWidth="sm">
 
-        <DialogTitle>{strings.EXPENSE_PAYMENTS}</DialogTitle>
+        <DialogTitle>{paymentsTarget ? strings.PAYMENTS_MADE_TITLE.replace('{identity}', expenseIdentity(paymentsTarget)) : strings.EXPENSE_PAYMENTS}</DialogTitle>
 
         <DialogContent className="agency-maintenance__form">
 
@@ -2923,8 +2861,8 @@ return
             <div key={payment._id} className="agency-maintenance__report-row">
               <span>{formatDate(payment.date)} · {paymentMethodLabel(payment.method)}{payment.reference ? ` · ${payment.reference}` : ''}</span>
               <span><strong>{formatAmount(payment.amount)}</strong>{payment.reversedAt ? ` · ${strings.REVERSED}` : ''}</span>
-              {!payment.reversedAt && canManageExpenses && (
-                <Button size="small" color="error" disabled={reverseBusy || !canReversePayment} title={!canReversePayment ? strings.REVERSE_OWNER_ONLY : undefined} onClick={() => {
+              {!payment.reversedAt && canManageExpenses && canReversePayment && (
+                <Button size="small" color="error" disabled={reverseBusy} onClick={() => {
                   setReverseTarget(payment)
                   setReverseReason('')
                   setReverseError('')
@@ -2942,14 +2880,14 @@ return
 
         </DialogContent>
 
-        <DialogActions><Button onClick={() => setPaymentsTarget(null)} disabled={reverseBusy}>{strings.CANCEL}</Button></DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions"><Button onClick={() => setPaymentsTarget(null)} disabled={reverseBusy}>{strings.CANCEL}</Button></DialogActions>
 
       </Dialog>
 
 
       <Dialog open={!!historyTarget} onClose={() => setHistoryTarget(null)} fullWidth maxWidth="sm">
 
-        <DialogTitle>{strings.HISTORY}</DialogTitle>
+        <DialogTitle>{historyTarget ? strings.HISTORY_TITLE.replace('{identity}', expenseIdentity(historyTarget)) : strings.HISTORY}</DialogTitle>
 
         <DialogContent>
 
@@ -2969,7 +2907,7 @@ return
 
         </DialogContent>
 
-        <DialogActions><Button onClick={() => setHistoryTarget(null)}>{strings.CANCEL}</Button></DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions"><Button onClick={() => setHistoryTarget(null)}>{strings.CANCEL}</Button></DialogActions>
 
       </Dialog>
 

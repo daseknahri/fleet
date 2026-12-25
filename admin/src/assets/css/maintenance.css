@@ -150,3 +150,40 @@
   }
   .agency-maintenance__schedule-row .agency-maintenance__actions .MuiButton-root { min-height: 36px; }
 }
+
+/* Maint simplify 25 Dec 2026 — three doors, collapse, 390px/AR */
+.agency-maintenance__panel { margin-bottom: 16px; }
+.agency-maintenance__top-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.agency-maintenance__action--ghost.MuiButton-root { background: #fff !important; color: #146c5a; box-shadow: none; border: 1px solid #cfe3dc; }
+.agency-maintenance__door-sub { margin: 0; padding: 12px 16px 4px; font-size: .9rem; font-weight: 750; color: #35413f; }
+.agency-maintenance__chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.agency-maintenance__chips .MuiChip-root { min-height: 44px; }
+.agency-maintenance__count { padding: 8px 16px 0; color: var(--ga-muted, #697674); font-size: .85rem; }
+.agency-maintenance__skeletons { display: grid; gap: 8px; padding: 16px; }
+.agency-maintenance__empty--line { min-height: 0; padding: 16px; }
+.agency-maintenance__alert--inline { margin: 12px 16px 16px; }
+.agency-maintenance__hint { margin: 0; color: var(--ga-ink-2, #586563); font-size: .92rem; line-height: 1.55; overflow-wrap: anywhere; }
+.agency-maintenance__door-collapse { overflow: hidden; }
+.agency-maintenance__door-collapse > .MuiAccordionSummary-root { min-height: 56px; padding: 0 16px; }
+.agency-maintenance__door-collapse > .MuiAccordionSummary-root h2, .agency-maintenance__door-collapse > .MuiAccordionSummary-root h3 { margin: 0; font-size: 17px; font-weight: 750; color: #1d2a2b; overflow-wrap: anywhere; }
+.agency-maintenance__collapse-body { padding: 0 !important; }
+.agency-maintenance__collapse-body > .agency-maintenance__hint { padding: 12px 16px 0; }
+.agency-maintenance__collapse-actions { display: flex; justify-content: flex-end; padding: 12px 16px 0; }
+.agency-maintenance__door-collapse--inner { border: 1px solid #e7eceb; border-radius: 12px; margin-top: 16px; }
+.agency-maintenance__recurring-body { padding: 0 16px 16px; display: grid; gap: 12px; }
+.agency-maintenance__recurring-body h3 { margin: 4px 0 0; }
+.agency-maintenance__recurring-toolbar { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+.agency-maintenance__recurring-card { margin-bottom: 8px; }
+.agency-maintenance__recurring-card-body { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
+.agency-maintenance__cashflow-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.agency-maintenance__actions .MuiButton-root, .agency-maintenance__actions .MuiIconButton-root { min-width: 44px; min-height: 44px; }
+.agency-maintenance__schedule-row .agency-maintenance__actions .MuiButton-root { min-height: 44px; }
+.agency-maintenance__dialog-actions { position: sticky; bottom: 0; background: var(--ga-surface, #fff); padding-bottom: env(safe-area-inset-bottom); z-index: 1; }
+@media (max-width: 600px) {
+  .agency-maintenance__top-actions { width: 100%; }
+  .agency-maintenance__top-actions .agency-maintenance__action.MuiButton-root { flex: 1 1 auto; width: auto; }
+  .agency-maintenance__recurring-body { padding-inline: 14px; }
+  .agency-maintenance__cashflow-grid { grid-template-columns: 1fr 1fr; }
+  .agency-maintenance__pay-action.MuiButton-root { flex: 1 1 100%; min-height: 48px; }
+  .agency-maintenance__door-collapse > .MuiAccordionSummary-root { padding-inline: 14px; }
+}
