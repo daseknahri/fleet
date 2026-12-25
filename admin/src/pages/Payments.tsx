@@ -128,7 +128,7 @@ const Payments = () => {
   // R10-B-03 — the retry-confirmation condition (R4-02 / R3-01),
   // shared by the overflow menu and the row: a Void hold's
   // outstandingBalance is NOT gated on <= 0.
-  const canRetryConfirmation = (row: ReceivableRow) => (row.outstandingBalance <= 0 && row.lifecycle === bookcarsTypes.ContractLifecycle.Draft && row.status === bookcarsTypes.BookingStatus.Pending)
+  const canRetryConfirmation = (row: ReceivableRow) => (row.outstandingBalance <= 0 && row.lifecycle === bookcarsTypes.ContractLifecycle.Draft && [bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved, bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull].includes(row.status as bookcarsTypes.BookingStatus))
     || (row.lifecycle === bookcarsTypes.ContractLifecycle.Draft && row.status === bookcarsTypes.BookingStatus.Void)
   const hasSecondaryActions = (row: ReceivableRow) => row.actions.canConfirm || row.actions.canCancel || row.actions.canMarkNoShow || canRetryConfirmation(row)
   const closeActionsMenu = () => { setActionsMenuAnchor(null); setActionsMenuRow(null) }

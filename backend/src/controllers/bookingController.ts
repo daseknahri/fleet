@@ -46,6 +46,7 @@ import ContractInspection from '../models/ContractInspection'
 import * as bookingAmendmentController from './bookingAmendmentController'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
+import { approvalRequiredWithAggregate, maskMoneyForRole } from '../utils/moneyMasking'
 import { defaultPaymentDueBy, flagWhatsAppClaimsRefundOwed, getPendingWireRefundAmount, getPurposeRemaining, getRentDebitsSince, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
 import { clampDeposit } from '../utils/depositDefaults'
 import { applyOwnerControlOverride, autoDamageChargeReason, AUTO_DAMAGE_CHARGE_REASON_PREFIX, buildInsuranceSnapshot, damageChargePlan, damageLiability } from '../utils/ownerControls'
@@ -471,7 +472,17 @@ export const create = async (req: Request, res: Response) => {
     // server total minus an explicit discount (amount + reason above).
     // Charging less without those fields is impossible, and a stale
     // client-side total can never silently become the contract price.
-    if (discountAmount > 0 && approvalRequiredFor(discountAmount, 'MAD')) {
+    // Full-SAAS 2026-12-24 (Track C): anti-splitting — repeated
+    // just-under-threshold discounts in one agency-day aggregate.
+    const discountDayStart = new Date(); discountDayStart.setUTCHours(0, 0, 0, 0)
+    const priorDiscountsToday = discountAmount > 0
+      ? await Booking.aggregate([
+        { $match: { supplier: new mongoose.Types.ObjectId(supplierId), createdAt: { $gte: discountDayStart }, deletedAt: null } },
+        { $project: { discount: { $max: [0, { $subtract: [{ $ifNull: ['$originalPrice', '$price'] }, '$price'] }] } } },
+        { $group: { _id: null, total: { $sum: '$discount' } } },
+      ]).then((rows) => Number(rows[0]?.total || 0)).catch(() => 0)
+      : 0
+    if (discountAmount > 0 && approvalRequiredWithAggregate(discountAmount, priorDiscountsToday, 10000)) {
       const gate = await findLatestApproval(supplierId, 'booking', carId)
       if (!gate || gate.status !== bookcarsTypes.ApprovalDecision.Approved || (gate.amount || 0) < discountAmount) {
         // No booking exists yet to anchor an approval subject to; the
@@ -542,6 +553,13 @@ export const create = async (req: Request, res: Response) => {
     // caller-set; the rest default or are stamped by their flows.
     const booking = new Booking({
       status: bookingInput.status,
+      // Full-SAAS 2026-12-24 (Track B, reversible default): a staff-
+      // entered reservation IS the staff confirmation (WhatsApp/phone/
+      // walk-in), so it is born Confirmed and reserves the car —
+      // Pending+Draft reserved nothing and the website could sell the
+      // car underneath. Website bookings still wait for staff confirm.
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      paymentDueBy: defaultPaymentDueBy(fromDate),
       channel: bookingInput.channel || bookcarsTypes.BookingChannel.WhatsApp,
       depositMethod: bookingInput.depositMethod,
       insurance: insuranceSnapshot(vehicle as never, bookingInput),
@@ -4639,6 +4657,12 @@ export const getBooking = async (req: Request, res: Response) => {
         }
       }
 
+      // Full-SAAS 2026-12-24 (Track C): Mechanic reads bookings for
+      // inspections, never money. Server-side field removal.
+      if (staffContext?.role === bookcarsTypes.AgencyRole.Mechanic) {
+        res.json(maskMoneyForRole(booking as unknown as Record<string, unknown>, staffContext.role))
+        return
+      }
       res.json(booking)
       return
     }
@@ -8779,6 +8803,11 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
       }
       replacement = new Booking({
         status: bookcarsTypes.BookingStatus.Pending,
+        // Full-SAAS 2026-12-24 (Track B): replacement is born
+        // Confirmed so it reserves the car immediately — a Draft
+        // replacement could be sold underneath at the roadside.
+        lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+        paymentDueBy: defaultPaymentDueBy(fromDate),
         channel: booking.channel,
         // No depositMethod copy: no deposit has been collected on the
         // replacement yet, so stamping the old method would falsify
@@ -8852,6 +8881,80 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
         await Booking.deleteOne({ _id: replacement._id }).catch(() => undefined)
       }
       throw closeErr
+    }
+    // Full-SAAS 2026-12-24 (Track B, reversible default — Electri
+    // ruling flagged): carry the held deposit to the replacement so
+    // the client is never asked for a second deposit at the roadside.
+    // Debit leg on the original + credit leg on the replacement, both
+    // method Other (no drawer/bank movement — the cash never moved).
+    // Carry is capped at the replacement deposit; any excess stays
+    // held on the original for settlement, any shortfall is the
+    // replacement's normal depositDue. Unused prepaid rent becomes
+    // client credit (pro-rata elapsed share), never silently kept.
+    if (replacement) {
+      try {
+        const RentalPayment = (await import('../models/RentalPayment')).default
+        const legs = await RentalPayment.find({
+          booking: booking._id,
+          status: bookcarsTypes.RentalPaymentStatus.Posted,
+          purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Deposit, bookcarsTypes.RentalPaymentPurpose.Rent, null] },
+        }).select('amount direction purpose').lean()
+        const signed = (purpose: string | null) => legs
+          .filter((l) => (l.purpose || bookcarsTypes.RentalPaymentPurpose.Rent) === purpose)
+          .reduce((sum, l) => sum + (l.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -1 : 1) * Number(l.amount || 0), 0)
+        const heldDeposit = Math.max(0, Math.round(signed(bookcarsTypes.RentalPaymentPurpose.Deposit) * 100) / 100)
+        const replacementDeposit = Number(replacement.financialSnapshot?.depositAmount || 0)
+        const carry = Math.min(heldDeposit, replacementDeposit)
+        const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+        if (carry > 0) {
+          await postRentalPayment({
+            bookingId: booking._id, supplierId: booking.supplier, date: new Date(), amount: carry, currency,
+            method: bookcarsTypes.RentalPaymentMethod.Other, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+            direction: bookcarsTypes.RentalPaymentDirection.Debit,
+            idempotencyKey: `breakdown-carry-out-${booking._id.toString()}-${replacement._id.toString()}`,
+            actorId: scope.sessionUser._id, note: 'Breakdown: deposit carried to replacement contract (no cash movement)',
+          })
+          await postRentalPayment({
+            bookingId: replacement._id, supplierId: booking.supplier, date: new Date(), amount: carry, currency,
+            method: bookcarsTypes.RentalPaymentMethod.Other, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
+            direction: bookcarsTypes.RentalPaymentDirection.Credit,
+            idempotencyKey: `breakdown-carry-in-${booking._id.toString()}-${replacement._id.toString()}`,
+            actorId: scope.sessionUser._id, note: 'Breakdown: deposit carried from original contract (no second deposit)',
+          })
+          replacement.depositMethod = booking.depositMethod
+        }
+        const paidRent = Math.max(0, signed(bookcarsTypes.RentalPaymentPurpose.Rent))
+        const rentalTotal = Number(booking.financialSnapshot?.rentalTotal || booking.price || 0)
+        const totalMs = Math.max(1, new Date(booking.to).getTime() - new Date(booking.from).getTime())
+        const elapsedShare = Math.min(1, Math.max(0, (Date.now() - new Date(booking.from).getTime()) / totalMs))
+        const unusedRent = Math.max(0, Math.round((paidRent - rentalTotal * elapsedShare) * 100) / 100)
+        if (unusedRent > 0) {
+          const ClientCredit = (await import('../models/ClientCredit')).default
+          await ClientCredit.updateOne(
+            { idempotencyKey: `breakdown-rent-credit-${booking._id.toString()}-${replacement._id.toString()}` },
+            {
+              $setOnInsert: {
+                supplier: booking.supplier, client: booking.driver, kind: 'grant', amount: unusedRent, currency,
+                sourceBooking: booking._id, appliedBooking: replacement._id,
+                reason: 'Breakdown: unused prepaid rent (pro-rata) as client credit',
+                recordedBy: scope.sessionUser._id,
+                idempotencyKey: `breakdown-rent-credit-${booking._id.toString()}-${replacement._id.toString()}`,
+              },
+            },
+            { upsert: true },
+          )
+        }
+        const carryRecord = { carryOverDeposit: carry, carryOverRentCredit: unusedRent, carryOverMethod: booking.depositMethod || 'other' }
+        booking.breakdown = { ...booking.breakdown, ...carryRecord }
+        replacement.breakdown = { ...replacement.breakdown, ...carryRecord }
+        await booking.save()
+        await replacement.save()
+      } catch (carryErr) {
+        // Carry failure must not strand the client: replacement stands,
+        // held money stays on the original, error is loud in logs and
+        // the settle flow remains available.
+        logger.error('[booking.breakdownBooking] deposit carry-over failed', carryErr)
+      }
     }
     res.json({ booking, replacement: replacement || null })
   } catch (err) {

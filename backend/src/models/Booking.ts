@@ -76,6 +76,11 @@ const bookingSchema = new Schema<env.Booking>(
       settlementStatus: { type: String, enum: ['held', 'settled'] },
       settledAt: { type: Date },
       settledBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      // Full-SAAS 2026-12-24 (Track B): deposit/rent carried to the
+      // replacement, so held money is never re-collected or lost.
+      carryOverDeposit: { type: Number, min: 0 },
+      carryOverRentCredit: { type: Number, min: 0 },
+      carryOverMethod: { type: String, maxlength: 32 },
     },
     insurance: {
       type: { type: String, enum: Object.values(bookcarsTypes.CarInsuranceType) },

@@ -933,7 +933,10 @@ export const overdue = async (req: Request, res: Response) => {
         // (Draft/Confirmed, unpaid, pickup passed, not already marked).
         actions: {
           canTakePayment: receivable.outstandingBalance > 0,
-          canConfirm: lifecycle === bookcarsTypes.ContractLifecycle.Draft && status === bookcarsTypes.BookingStatus.Pending,
+          // Full-SAAS 2026-12-24 (Track B): a paid website booking
+          // (Deposit/Paid/PaidInFull, lifecycle Draft) is confirmable
+          // by staff — mirrors confirmReservation's own guard.
+          canConfirm: lifecycle === bookcarsTypes.ContractLifecycle.Draft && status !== bookcarsTypes.BookingStatus.Cancelled && status !== bookcarsTypes.BookingStatus.Void,
           canCancel: lifecycle === bookcarsTypes.ContractLifecycle.Draft || lifecycle === bookcarsTypes.ContractLifecycle.Confirmed,
           canMarkNoShow: (lifecycle === bookcarsTypes.ContractLifecycle.Draft || lifecycle === bookcarsTypes.ContractLifecycle.Confirmed)
             && status === bookcarsTypes.BookingStatus.Pending && !!from && from.getTime() <= now.getTime() && !noShowAt,

@@ -1133,7 +1133,7 @@ const UpdateBooking = () => {
                   <span className="booking-next-bar__label">{strings.NEXT_ACTION}</span>
                   {nextAction === 'confirm' ? (
                     <>
-                      <Button variant="contained" className="btn-primary booking-next-bar__primary" size="small" onClick={handleConfirmReservation} disabled={confirmBusy || readOnlyInspection || !canConfirmReservation || ![bookcarsTypes.BookingStatus.Pending, bookcarsTypes.BookingStatus.Reserved].includes(booking.status)}>
+                      <Button variant="contained" className="btn-primary booking-next-bar__primary" size="small" onClick={handleConfirmReservation} disabled={confirmBusy || readOnlyInspection || !canConfirmReservation || [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)}>
                         {strings.CONFIRM_RESERVATION}
                       </Button>
                       {!canConfirmReservation && (
