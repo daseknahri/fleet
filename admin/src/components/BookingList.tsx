@@ -42,6 +42,7 @@ import * as helper from '@/utils/helper'
 import * as langHelper from '@/utils/langHelper'
 import * as BookingService from '@/services/BookingService'
 import StatusList from './StatusList'
+import SupplierLogo from '@/components/SupplierLogo'
 import BookingStatus from './BookingStatus'
 
 import { formatDateTime as formatAgencyDateTime, formatPlannedDateTime, formatAmount, isolateBidi } from '@/utils/format'
@@ -518,7 +519,7 @@ const BookingList = ({
         minWidth: 138,
         renderCell: ({ row, value }: GridRenderCellParams<bookcarsTypes.Booking, string>) => (
           <Link href={`/supplier?c=${(row.supplier as bookcarsTypes.User)._id}`} className="cell-supplier">
-            <img src={bookcarsHelper.joinURL(env.CDN_USERS, (row.supplier as bookcarsTypes.User).avatar)} alt={value} />
+            <SupplierLogo name={value} avatar={(row.supplier as bookcarsTypes.User).avatar} />
             <span className="cell-supplier-name">{value}</span>
           </Link>
         ),

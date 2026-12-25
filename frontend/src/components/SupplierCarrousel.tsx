@@ -1,7 +1,6 @@
 import React from 'react'
 import * as bookcarsTypes from ':bookcars-types'
-import * as bookcarsHelper from ':bookcars-helper'
-import SafeImage from '@/components/SafeImage'
+import SupplierLogo from '@/components/SupplierLogo'
 import env from '@/config/env.config'
 import Slick from '@/components/Slick'
 
@@ -34,7 +33,7 @@ const SupplierCarrousel = ({ suppliers }: SupplierCarrouselProps) => (
       suppliers.map((supplier) => (
         <div key={supplier._id}>
           <div key={supplier._id} className="supplier-container">
-            <SafeImage src={bookcarsHelper.joinURL(env.CDN_USERS, supplier.avatar)} alt={supplier.fullName} title={supplier.fullName} />
+            <SupplierLogo name={supplier.fullName} avatar={supplier.avatar} title={supplier.fullName} />
           </div>
         </div>
       ))

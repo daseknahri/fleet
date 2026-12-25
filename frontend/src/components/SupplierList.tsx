@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import * as bookcarsTypes from ':bookcars-types'
-import * as bookcarsHelper from ':bookcars-helper'
-import SafeImage from '@/components/SafeImage'
-import env from '@/config/env.config'
+import SupplierLogo from '@/components/SupplierLogo'
 import * as SupplierService from '@/services/SupplierService'
 import { strings as commonStrings } from '@/lang/common'
 import Progress from '@/components/Progress'
@@ -36,7 +34,7 @@ const SupplierList = () => {
         suppliers.map((supplier) => (
           <div key={supplier._id} className="supplier" title={supplier.fullName}>
             <div className="img">
-              <SafeImage src={bookcarsHelper.joinURL(env.CDN_USERS, supplier.avatar)} alt={supplier.fullName} />
+              <SupplierLogo name={supplier.fullName} avatar={supplier.avatar} />
             </div>
             <div className="name">{supplier.fullName}</div>
             {(supplier.location || supplier.city || supplier.phone) && (

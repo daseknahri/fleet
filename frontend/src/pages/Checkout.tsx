@@ -37,7 +37,7 @@ import { createSchema, FormFields } from '@/models/CheckoutForm'
 import CarList from '@/components/CarList'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
-import SafeImage from '@/components/SafeImage'
+import SupplierLogo from '@/components/SupplierLogo'
 import env from '@/config/env.config'
 import * as BookingService from '@/services/BookingService'
 import { strings as commonStrings } from '@/lang/common'
@@ -770,7 +770,7 @@ const Checkout = () => {
                             <span className="checkout-detail-title">{commonStrings.SUPPLIER}</span>
                             <div className="checkout-detail-value">
                               <div className="car-supplier">
-                                <SafeImage src={bookcarsHelper.joinURL(env.CDN_USERS, car.supplier.avatar)} alt={car.supplier.fullName} style={{ height: env.SUPPLIER_IMAGE_HEIGHT }} />
+                                <SupplierLogo name={car.supplier.fullName} avatar={car.supplier.avatar} style={{ height: env.SUPPLIER_IMAGE_HEIGHT }} />
                                 <span className="car-supplier-name">{car.supplier.fullName}</span>
                               </div>
                             </div>

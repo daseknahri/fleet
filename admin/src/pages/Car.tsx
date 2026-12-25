@@ -34,6 +34,7 @@ import Backdrop from '@/components/SimpleBackdrop'
 import NoMatch from './NoMatch'
 import Error from './Error'
 import Avatar from '@/components/Avatar'
+import SupplierLogo from '@/components/SupplierLogo'
 import BookingList from '@/components/BookingList'
 import * as helper from '@/utils/helper'
 
@@ -215,7 +216,7 @@ const Car = () => {
                 />
                 <div className="car-supplier">
                   <span className="car-supplier-logo">
-                    <img src={bookcarsHelper.joinURL(env.CDN_USERS, car.supplier.avatar)} alt={car.supplier.fullName} />
+                    <SupplierLogo name={car.supplier.fullName} avatar={car.supplier.avatar} />
                   </span>
                   <span className="car-supplier-info">{car.supplier.fullName}</span>
                 </div>
