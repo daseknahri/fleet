@@ -31,3 +31,17 @@ export const normalizeWhatsAppNumber = (raw: unknown): { ok: true, value: string
   }
   return { ok: true, value: `+${digits}` }
 }
+
+// Opfix27 B - WhatsApp twin of phoneChangeAllowed (clientAttention):
+// a new/changed WhatsApp number must normalise, but an unchanged
+// already-saved unusable value stays allowed so the record remains
+// editable. Empty/absent is always allowed here.
+export const whatsappChangeAllowed = (
+  next?: string | null,
+  existing?: string | null,
+): boolean => {
+  if (next === undefined || next === null || !next.trim()) {
+    return true
+  }
+  return normalizeWhatsAppNumber(next).ok || next.trim() === existing?.trim()
+}

@@ -35,7 +35,8 @@ import ContractInspection from '../models/ContractInspection'
 import AgentSettlement from '../models/AgentSettlement'
 import CashSession from '../models/CashSession'
 import { supportsTransactions } from '../utils/ledger'
-import { normalizeWhatsAppNumber } from '../utils/whatsappNumber'
+import { normalizeWhatsAppNumber, whatsappChangeAllowed } from '../utils/whatsappNumber'
+import { phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
 import { isSeedSupplier } from '../utils/seedGuard'
 import { isSupplierPubliclyListed } from '../utils/publicSupplier'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
@@ -190,8 +191,20 @@ export const update = async (req: Request, res: Response) => {
         res.status(400).send(`Invalid ${invalidNumeric[0]}`)
         return
       }
+      // Opfix27 B - agency phone truth: a changed number must be
+      // plausible (9-15 digits); the unchanged saved implausible
+      // number stays editable. Previously only the model validator
+      // ran (short numbers passed, truly invalid ones 500'd).
+      if (phone !== undefined && phone !== null && phone !== ''
+        && (typeof phone !== 'string' || phone.trim().length > 32
+          || !phoneChangeAllowed(phone, supplier.phone))) {
+        res.status(400).send(INVALID_PHONE_MESSAGE)
+        return
+      }
       supplier.fullName = fullName
-      supplier.phone = phone
+      supplier.phone = typeof phone === 'string' && phone.trim() === supplier.phone?.trim()
+        ? supplier.phone
+        : phone
       supplier.location = location
       supplier.bio = bio
       supplier.payLater = payLater
@@ -202,11 +215,12 @@ export const update = async (req: Request, res: Response) => {
       // unusable is refused here instead of at the customer.
       if (whatsappNumber !== undefined) {
         const normalized = normalizeWhatsAppNumber(whatsappNumber)
-        if (!normalized.ok) {
+        if (!normalized.ok && !whatsappChangeAllowed(whatsappNumber, supplier.whatsappNumber)) {
           res.status(400).send('Invalid WhatsApp number: use international format (e.g. +212612345678) or a Moroccan local number (06...)')
           return
         }
-        supplier.whatsappNumber = normalized.value
+        // Unchanged legacy value: keep the stored string exactly.
+        supplier.whatsappNumber = normalized.ok ? normalized.value : supplier.whatsappNumber
       }
       supplier.licenseRequired = licenseRequired
       // R30: absent = leave unchanged (older admin forms do not send

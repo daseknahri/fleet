@@ -8,6 +8,7 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
+import { phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
 import * as env from '../config/env.config'
 import { assertJournalOutPossible, postJournalOut, JournalOutError } from '../utils/journalOut'
 import {
@@ -71,7 +72,7 @@ interface AgentInputResult {
   notes?: string
 }
 
-const validateAgentInput = (body: Record<string, unknown>, partial: boolean): { value: AgentInputResult } | { error: string } => {
+const validateAgentInput = (body: Record<string, unknown>, partial: boolean, existingPhone?: string): { value: AgentInputResult } | { error: string } => {
   const value: AgentInputResult = {}
   if (!partial || body.name !== undefined) {
     const name = cleanText(body.name, 200)
@@ -81,7 +82,13 @@ const validateAgentInput = (body: Record<string, unknown>, partial: boolean): { 
     value.name = name
   }
   if (body.phone !== undefined) {
-    value.phone = cleanText(body.phone, 50)
+    // Opfix27 B - agent phone follows the plausible rule; an
+    // unchanged saved implausible number stays editable.
+    const phone = cleanText(body.phone, 50)
+    if (phone && !phoneChangeAllowed(phone, existingPhone)) {
+      return { error: INVALID_PHONE_MESSAGE }
+    }
+    value.phone = phone
   }
   if (body.type !== undefined) {
     if (!Object.values(bookcarsTypes.AgentType).includes(body.type as bookcarsTypes.AgentType)) {
@@ -190,7 +197,7 @@ export const update = async (req: Request, res: Response) => {
     const agent = await Agent.findOne({ _id: req.params.id, ...scope(req) })
     if (!agent) { res.sendStatus(404); return }
     await logAdminResourceAccess(req, (agent.supplier as { _id?: unknown } | undefined)?._id?.toString() || agent.supplier?.toString(), 'agent:access')
-    const validated = validateAgentInput((req.body || {}) as Record<string, unknown>, true)
+    const validated = validateAgentInput((req.body || {}) as Record<string, unknown>, true, agent.phone)
     if ('error' in validated) { res.status(400).send(validated.error); return }
     // Cross-field rule on partial updates: a percent commission above 100
     // is refused against the EFFECTIVE mode/value pair, not just the delta.

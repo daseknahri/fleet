@@ -1,6 +1,7 @@
 import validator from 'validator'
 import { Schema, model } from 'mongoose'
 import * as env from '../config/env.config'
+import { isPhoneSaveAllowed } from '../utils/clientAttention'
 
 const additionalDriverSchema = new Schema<env.AdditionalDriver>(
   {
@@ -21,16 +22,13 @@ const additionalDriverSchema = new Schema<env.AdditionalDriver>(
     phone: {
       type: String,
       validate: {
-        validator: (value: string) => {
-          // Check if value is empty then return false.
-          if (!value) {
-            return false
-          }
-
-          // If value is empty will not validate for mobile phone.
-          return validator.isMobilePhone(value)
+        // Opfix27 B - required + plausible 9-15 digits for new/changed
+        // numbers; untouched legacy value stays editable.
+        validator: function (this: unknown, value: string) {
+          const doc = this as { isNew?: boolean, isModified?: (path: string) => boolean }
+          return !!value?.trim() && isPhoneSaveAllowed(value, doc.isNew ?? false, doc.isModified ? doc.isModified('phone') : true)
         },
-        message: '{VALUE} is not valid',
+        message: 'phone is not valid (9 to 15 digits required)',
       },
       trim: true,
     },

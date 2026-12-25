@@ -10,7 +10,7 @@ import {
   Button,
   Paper
 } from '@mui/material'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
@@ -26,7 +26,8 @@ import Avatar from '@/components/Avatar'
 import * as helper from '@/utils/helper'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import BankDetailsForm from '@/components/BankDetailsForm'
-import { schema, FormFields } from '@/models/SettingsForm'
+import { makeSchema, FormFields } from '@/models/SettingsForm'
+import { isPlausiblePhone } from '@/utils/clientWarnings'
 import SettingForm from '@/components/SettingForm'
 import SectionGuide from '@/components/SectionGuide'
 import { strings as sectionStrings } from '@/lang/section-help'
@@ -53,10 +54,11 @@ const Settings = () => {
   const isSupplier = user?.type === bookcarsTypes.UserType.Supplier
   const agencyPermissions = useAgencyPermissions()
 
-  const { register, handleSubmit, formState: { errors, isSubmitting }, clearErrors, setValue } = useForm<FormFields>({
-    resolver: zodResolver(schema),
+  const { register, handleSubmit, control, formState: { errors, isSubmitting }, clearErrors, setValue } = useForm<FormFields>({
+    resolver: zodResolver(makeSchema(user?.phone)),
     mode: 'onSubmit'
   })
+  const phone = useWatch({ control, name: 'phone' })
 
 
   const handleEmailNotificationsChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -294,7 +296,9 @@ const Settings = () => {
                     }
                   }}
                 />
-                <FormHelperText>{errors.phone?.message || ''}</FormHelperText>
+                <FormHelperText>{errors.phone?.message || (phone && user?.phone === phone && !isPlausiblePhone(phone)
+                  ? commonStrings.PHONE_EXISTING_INVALID
+                  : '')}</FormHelperText>
               </FormControl>
               <FormControl fullWidth margin="dense">
                 <InputLabel htmlFor="settings-location">{commonStrings.LOCATION}</InputLabel>

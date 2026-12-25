@@ -30,6 +30,7 @@ import { strings as agentStrings } from '@/lang/agents'
 import { strings as maintenanceStrings } from '@/lang/maintenance'
 import { strings as teamStrings } from '@/lang/team'
 import * as helper from '@/utils/helper'
+import { isPlausiblePhone } from '@/utils/clientWarnings'
 import * as langHelper from '@/utils/langHelper'
 import * as UserService from '@/services/UserService'
 import * as CarService from '@/services/CarService'
@@ -924,6 +925,11 @@ const QuickCreate = () => {
   }
 
   const submitAgent = async () => {
+    // Opfix27 B - agent phone must be plausible (same rule as API).
+    if (agentPhone.trim() && !isPlausiblePhone(agentPhone)) {
+      setAgentActionError(commonStrings.PHONE_NOT_VALID)
+      return
+    }
     // The Agents dialog's payload, verbatim. One alignment: the page
     // sends `supplier: supplierScope`, which is undefined for a platform
     // admin — and the backend refuses an admin create without a supplier
@@ -1453,7 +1459,7 @@ const QuickCreate = () => {
             </FormControl>
           )}
           <TextField label={agentStrings.NAME} value={agentName} onChange={(e) => setAgentName(e.target.value)} required fullWidth />
-          <TextField label={agentStrings.PHONE} value={agentPhone} onChange={(e) => setAgentPhone(e.target.value)} fullWidth />
+          <TextField label={agentStrings.PHONE} value={agentPhone} onChange={(e) => setAgentPhone(e.target.value)} fullWidth error={!!agentPhone.trim() && !isPlausiblePhone(agentPhone)} helperText={agentPhone.trim() && !isPlausiblePhone(agentPhone) ? commonStrings.PHONE_NOT_VALID : ''} />
           <FormControl fullWidth>
             <InputLabel>{agentStrings.TYPE}</InputLabel>
             <Select label={agentStrings.TYPE} value={agentType} onChange={(e) => setAgentType(e.target.value as bookcarsTypes.AgentType)}>
