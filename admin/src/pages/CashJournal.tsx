@@ -404,15 +404,29 @@ const CashJournal = () => {
     setSaving(true)
     setDialogError('')
     try {
-      await CashService.createMovement(session._id, {
+      const movementKey = movementIdempotencyKey || `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      const createAttempt = (confirmDuplicate = false) => CashService.createMovement(session._id || '', {
         date: movementDateRef.current,
         direction: movementDirection,
         amount: Number(movementAmount),
         source: bookcarsTypes.CashMovementSource.Manual,
-        idempotencyKey: movementIdempotencyKey || `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        idempotencyKey: movementKey,
         reference: movementReference,
         note: movementNote,
+        ...(confirmDuplicate ? { confirmDuplicate: true } : {}),
       }, supplierScope)
+      try {
+        await createAttempt()
+      } catch (attemptError) {
+        const detail = helper.getErrorMessage(attemptError, '')
+        const code = (attemptError as { response?: { data?: { code?: unknown } } })?.response?.data?.code
+        if ((code === 'NATURAL_DUPLICATE_SUSPECTED' || detail.includes('NATURAL_DUPLICATE_SUSPECTED'))
+          && globalThis.confirm(detail.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, ''))) {
+          await createAttempt(true)
+        } else {
+          throw attemptError
+        }
+      }
       const recordedAmount = Number(movementAmount)
       setMovementAmount('')
       setMovementReference('')

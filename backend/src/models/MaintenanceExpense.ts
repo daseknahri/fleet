@@ -33,8 +33,9 @@ const maintenanceExpenseSchema = new Schema<env.MaintenanceExpense>(
       min: 0.01,
     },
     // GA-PAR-16: amount already paid toward this expense (same minor
-    // units as amount). Absent/null = untracked/legacy; the derived
-    // payment status is computed in payloads, never stored.
+    // units as amount). Absent/null = untracked/legacy (reads as 0
+    // paid everywhere, surfaced as untracked only); new expenses are
+    // created with 0. Derived status is computed, never stored.
     paidAmount: {
       type: Number,
       min: 0,
@@ -65,6 +66,10 @@ const maintenanceExpenseSchema = new Schema<env.MaintenanceExpense>(
     recurringKey: { type: String, trim: true, maxlength: 80 },
     recurringPeriod: { type: String, trim: true, maxlength: 20 },
     recurringObligation: { type: Schema.Types.ObjectId, ref: 'RecurringObligation', index: true },
+    // 25 Dec 2026 (maint money/dup): plain-create idempotency key,
+    // stored supplier-namespaced + hashed by the controller. Sparse
+    // unique index below: legacy/recurring rows (absent) unaffected.
+    idempotencyKey: { type: String, trim: true, maxlength: 200 },
   },
   {
     timestamps: true,
@@ -83,6 +88,11 @@ maintenanceExpenseSchema.index(
     name: 'recurring_period_unique',
     partialFilterExpression: { recurringKey: { $type: 'string' }, recurringPeriod: { $type: 'string' } },
   },
+)
+
+maintenanceExpenseSchema.index(
+  { idempotencyKey: 1 },
+  { unique: true, sparse: true, name: 'expense_idempotency_unique' },
 )
 
 const MaintenanceExpense = model<env.MaintenanceExpense>('MaintenanceExpense', maintenanceExpenseSchema)

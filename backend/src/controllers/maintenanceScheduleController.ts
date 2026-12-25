@@ -143,9 +143,29 @@ export const list = async (req: Request, res: Response) => {
     const presented = rows.map(present)
     res.json(validStatus ? presented.filter((row) => row.status === validStatus) : presented)
   } catch (err) {
- logger.error('[maintenanceSchedule.list]', err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.list]', err); res.status(500).send(i18n.t('ERROR'))
 }
 }
+
+/**
+ * 25 Dec 2026 (maint money/dup): schedule money-types refused via
+ * API. Loan/insurance/vignette/rent/salaries are money, paid in
+ * Monthly payments — a schedule of those types completed with a
+ * cost double-counts them (the admin type list already excludes
+ * them; the shared enum still allowed them server-side). Visite
+ * stays: it is work (its fee is the monthly payment). Update only
+ * refuses changing INTO a money type, so a legacy money schedule
+ * can still be edited/completed and wound down.
+ */
+export const SCHEDULE_MONEY_TYPES: readonly bookcarsTypes.MaintenanceExpenseType[] = [
+  bookcarsTypes.MaintenanceExpenseType.Insurance,
+  bookcarsTypes.MaintenanceExpenseType.Vignette,
+  bookcarsTypes.MaintenanceExpenseType.LoanPayment,
+  bookcarsTypes.MaintenanceExpenseType.Rent,
+  bookcarsTypes.MaintenanceExpenseType.Salaries,
+]
+const scheduleMoneyTypeRefusal = (type: bookcarsTypes.MaintenanceExpenseType): string =>
+  `SCHEDULE_MONEY_TYPE: ${type} is paid in Monthly payments, not as a maintenance schedule. Add it there so it is not counted twice.`
 
 export const create = async (req: Request, res: Response) => {
   try {
@@ -153,11 +173,14 @@ export const create = async (req: Request, res: Response) => {
     const payload = normalizeMaintenanceSchedulePayload(req.body as bookcarsTypes.UpsertMaintenanceSchedulePayload)
     const supplierId = agencySupplierId(req) || (user?.type === bookcarsTypes.UserType.Admin ? req.body?.supplier : undefined)
     if (!user || !payload || (!mongoose.isValidObjectId(supplierId) && user.type !== bookcarsTypes.UserType.Admin)) {
- res.status(400).send('Invalid maintenance schedule'); return 
+ res.status(400).send('Invalid maintenance schedule'); return
+}
+    if (SCHEDULE_MONEY_TYPES.includes(payload.type)) {
+ res.status(400).send(scheduleMoneyTypeRefusal(payload.type)); return
 }
     const car = await carInScope(payload.car, supplierId, user.type === bookcarsTypes.UserType.Admin)
     if (!car) {
- res.status(404).send('Vehicle not found'); return 
+ res.status(404).send('Vehicle not found'); return
 }
     // Wave 2.11 fix — the admin reached this car without a selector;
     // audit the access with the car's agency.
@@ -204,24 +227,27 @@ export const create = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color' }])
     res.status(201).json(present(row))
   } catch (err) {
- logger.error('[maintenanceSchedule.create]', err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.create]', err); res.status(500).send(i18n.t('ERROR'))
 }
 }
 
 export const update = async (req: Request, res: Response) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
- res.status(400).send('Invalid maintenance schedule'); return 
+ res.status(400).send('Invalid maintenance schedule'); return
 }
     const payload = normalizeMaintenanceSchedulePayload(req.body as bookcarsTypes.UpsertMaintenanceSchedulePayload)
     const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) })
     if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:access')
     if (!row || !payload) {
- res.status(row ? 400 : 404).send(row ? 'Invalid maintenance schedule' : 'Not found'); return 
+ res.status(row ? 400 : 404).send(row ? 'Invalid maintenance schedule' : 'Not found'); return
+}
+    if (SCHEDULE_MONEY_TYPES.includes(payload.type) && payload.type !== row.type) {
+ res.status(400).send(scheduleMoneyTypeRefusal(payload.type)); return
 }
     const car = await carInScope(payload.car, row.supplier.toString(), req.user?.type === bookcarsTypes.UserType.Admin)
     if (!car || car.supplier.toString() !== row.supplier.toString()) {
- res.status(400).send('Vehicle must belong to the schedule agency'); return 
+ res.status(400).send('Vehicle must belong to the schedule agency'); return
 }
     // Next pass - the category must belong to the schedule's agency.
     if (payload.category) {
@@ -285,7 +311,7 @@ export const update = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color' }])
     res.json(present(row))
   } catch (err) {
- logger.error('[maintenanceSchedule.update]', err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.update]', err); res.status(500).send(i18n.t('ERROR'))
 }
 }
 
@@ -322,7 +348,7 @@ const runInTransaction = async <T>(fn: (session?: mongoose.ClientSession) => Pro
 export const completeService = async (req: Request, res: Response) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
- res.status(400).send('Invalid maintenance schedule'); return 
+ res.status(400).send('Invalid maintenance schedule'); return
 }
     const body = req.body as bookcarsTypes.CompleteServicePayload
     const workOrderId = typeof body.workOrderId === 'string' && mongoose.isValidObjectId(body.workOrderId) ? body.workOrderId : undefined
@@ -332,19 +358,19 @@ export const completeService = async (req: Request, res: Response) => {
     if (Number.isNaN(serviceDate.getTime())
       || (odometerKm !== undefined && (!Number.isFinite(odometerKm) || odometerKm < 0))
       || note === null || note.length > 1000) {
- res.status(400).send('Invalid service record'); return 
+ res.status(400).send('Invalid service record'); return
 }
 
     const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) })
     if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:access')
     if (!row) {
- res.status(404).send('Not found'); return 
+ res.status(404).send('Not found'); return
 }
     if (row.status === bookcarsTypes.MaintenanceScheduleStatus.Completed) {
- res.status(409).send('Schedule already completed'); return 
+ res.status(409).send('Schedule already completed'); return
 }
     if (row.intervalKm && odometerKm === undefined) {
- res.status(400).send('Odometer reading is required for this schedule'); return 
+ res.status(400).send('Odometer reading is required for this schedule'); return
 }
 
     const result = await runInTransaction(async (session): Promise<
@@ -408,18 +434,18 @@ export const completeService = async (req: Request, res: Response) => {
     })
 
     if (result.error) {
- res.status(result.error).send(result.message); return 
+ res.status(result.error).send(result.message); return
 }
     res.json({ schedule: present(result.schedule), nextSchedule: result.nextSchedule ? present(result.nextSchedule) : null })
   } catch (err) {
- logger.error('[maintenanceSchedule.completeService]', err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.completeService]', err); res.status(500).send(i18n.t('ERROR'))
 }
 }
 
 export const remove = async (req: Request, res: Response) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
- res.status(400).send('Invalid maintenance schedule'); return 
+ res.status(400).send('Invalid maintenance schedule'); return
 }
     // GH-09 — mirror the expense remove() pattern (F7 / W3 M-7): a
     // hard delete requires a recorded reason (at least 3 characters)
@@ -447,7 +473,7 @@ export const remove = async (req: Request, res: Response) => {
     const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier car title type status nextDueDate nextDueMileage')
     if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:remove')
     if (!row) {
- res.sendStatus(404); return 
+ res.sendStatus(404); return
 }
     await MaintenanceScheduleAudit.create({
       supplier: row.supplier,
@@ -469,6 +495,6 @@ export const remove = async (req: Request, res: Response) => {
     await MaintenanceSchedule.deleteOne({ _id: row._id })
     res.sendStatus(200)
   } catch (err) {
- logger.error('[maintenanceSchedule.remove]', err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error('[maintenanceSchedule.remove]', err); res.status(500).send(i18n.t('ERROR'))
 }
 }

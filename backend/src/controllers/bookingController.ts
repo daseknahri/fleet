@@ -9592,6 +9592,36 @@ const settleDamageLocked = async (req: Request, res: Response) => {
       return
     }
     const released = (req.body || {}).released === true
+    // 25 Dec 2026 (maint money/dup, Track E P2): recordDamage creates
+    // the auto charge APPROVED, but release only cancelled Pending
+    // ones — the approved charge survived an explicit release and
+    // completion kept it from the deposit. Release now cancels the
+    // unsettled auto charge (Pending or Approved) when no charge
+    // money has moved; if a Charge/ChargeCash payment already
+    // exists, release is refused plainly and nothing changes.
+    const autoCharges = released
+      ? await ContractCharge.find({
+        booking: booking._id,
+        supplier: booking.supplier,
+        type: bookcarsTypes.ContractChargeType.Damage,
+        status: { $in: [bookcarsTypes.ApprovalDecision.Pending, bookcarsTypes.ApprovalDecision.Approved] },
+        $or: [{ settledAt: { $exists: false } }, { settledAt: null }],
+        reason: { $regex: `^${AUTO_DAMAGE_CHARGE_REASON_PREFIX.replace(/[()]/g, '\\$&')}` },
+      })
+      : []
+    if (released && autoCharges.length > 0) {
+      const chargeMoneyMoved = await RentalPayment.exists({
+        booking: booking._id,
+        supplier: booking.supplier,
+        status: bookcarsTypes.RentalPaymentStatus.Posted,
+        direction: bookcarsTypes.RentalPaymentDirection.Credit,
+        purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Charge, bookcarsTypes.RentalPaymentPurpose.ChargeCash] },
+      })
+      if (chargeMoneyMoved) {
+        res.status(409).send(`DAMAGE_RELEASE_CHARGE_PAID: Money was already recorded toward a charge on this contract (charge ${autoCharges[0]._id.toString()}), so the damage hold cannot simply be released. Settle or refund that charge first — nothing was changed.`)
+        return
+      }
+    }
     booking.damage = {
       ...booking.damage,
       depositHoldStatus: released ? 'released' : 'settled',
@@ -9600,18 +9630,7 @@ const settleDamageLocked = async (req: Request, res: Response) => {
     }
     await booking.save()
     if (released) {
-      // Releasing the hold cancels the still-pending automatic damage
-      // charge, so completion can return the deposit. An already
-      // approved charge is a money decision and is NOT cancelled
-      // here - it must be settled/refunded separately.
-      const pendingAutoCharges = await ContractCharge.find({
-        booking: booking._id,
-        supplier: booking.supplier,
-        type: bookcarsTypes.ContractChargeType.Damage,
-        status: bookcarsTypes.ApprovalDecision.Pending,
-        reason: { $regex: `^${AUTO_DAMAGE_CHARGE_REASON_PREFIX.replace(/[()]/g, '\\$&')}` },
-      })
-      for (const charge of pendingAutoCharges) {
+      for (const charge of autoCharges) {
         charge.status = bookcarsTypes.ApprovalDecision.Rejected
         charge.decidedBy = scope.sessionUser._id
         charge.decidedAt = new Date()

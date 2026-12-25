@@ -278,7 +278,7 @@ describe('financing arrears — recorded expenses + reminder dedupe', () => {
     await databaseHelper.close()
   })
 
-  it('recorded paid sum: legacy amount counts, partial paidAmount counts, other types/cars do not', async () => {
+  it('recorded paid sum: legacy null paidAmount counts 0 (25 Dec maint money/dup), partial paidAmount counts, other types do not', async () => {
     await MaintenanceExpense.create({
       supplier: supplier._id, car: arrearsCar._id, date: new Date(),
       type: bookcarsTypes.MaintenanceExpenseType.LoanPayment, amount: 1000,
@@ -296,8 +296,11 @@ describe('financing arrears — recorded expenses + reminder dedupe', () => {
       type: bookcarsTypes.MaintenanceExpenseType.LoanPayment, amount: 555,
     } as any)
     const paidByCar = await getFinancingPaidByCar([arrearsCar._id, cashCar._id])
-    expect(paidByCar.get(arrearsCar._id.toString())).toBe(1500)
-    expect(paidByCar.get(cashCar._id.toString())).toBe(555)
+    // 25 Dec 2026: an untracked (null paidAmount) bill is NOT paid —
+    // only the tracked 500 covers the loan. Legacy null rows surface
+    // as untracked in cash-flow/reports until backfilled by decision.
+    expect(paidByCar.get(arrearsCar._id.toString())).toBe(500)
+    expect(paidByCar.get(cashCar._id.toString()) ?? 0).toBe(0)
   })
 
   it('overdue credit reminder fires once per week, cash car never, recording payment stops it', async () => {
@@ -312,7 +315,10 @@ describe('financing arrears — recorded expenses + reminder dedupe', () => {
     const now = new Date()
     await runAutoReminderPass(now, { force: true })
     const first = await creditDeliveries(arrearsCar._id.toString())
+    // Paid 500 of 2000 due (legacy untracked 1000 no longer covers
+    // an instalment): one aggregated arrears delivery of 1500.
     expect(first).toHaveLength(1)
+    expect(first[0].body).toContain('1500')
     expect(first[0].dedupeKey).toContain(':overdue:')
     expect(await creditDeliveries(cashCar._id.toString())).toHaveLength(0)
 
@@ -320,10 +326,15 @@ describe('financing arrears — recorded expenses + reminder dedupe', () => {
     await runAutoReminderPass(now, { force: true })
     expect(await creditDeliveries(arrearsCar._id.toString())).toHaveLength(1)
 
-    // Record the missing 500: arrears cleared, next due is weeks
-    // away, so the same week's pass sends nothing more.
+    // Record the missing money (partial 500->1000 and the legacy
+    // untracked bill tracked as paid 1000): arrears cleared, next
+    // due is weeks away, so the same week's pass sends nothing more.
     await MaintenanceExpense.updateOne(
       { supplier: supplier._id, car: arrearsCar._id, type: bookcarsTypes.MaintenanceExpenseType.LoanPayment, paidAmount: 500 },
+      { paidAmount: 1000 },
+    )
+    await MaintenanceExpense.updateOne(
+      { supplier: supplier._id, car: arrearsCar._id, type: bookcarsTypes.MaintenanceExpenseType.LoanPayment, paidAmount: null },
       { paidAmount: 1000 },
     )
     await runAutoReminderPass(now, { force: true })

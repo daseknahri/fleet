@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { Request, Response } from 'express'
 import { sendApiError } from '../utils/apiError'
 import path from 'node:path'
@@ -12,6 +13,7 @@ import MaintenanceCategory from '../models/MaintenanceCategory'
 import MaintenanceExpenseAudit from '../models/MaintenanceExpenseAudit'
 import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
+import RecurringObligation from '../models/RecurringObligation'
 import CashMovement from '../models/CashMovement'
 import CashSession from '../models/CashSession'
 import { linkExpensePaymentToBank, linkExpensePaymentToCash, recomputeExpensePaid, reverseExpensePaymentMovement } from '../utils/expensePayment'
@@ -72,6 +74,9 @@ export const withPaymentState = (expense: unknown): Record<string, unknown> => {
     ? (expense as { toObject: () => Record<string, unknown> }).toObject()
     : { ...(expense as Record<string, unknown>) })
   const paidAmount = obj.paidAmount === undefined || obj.paidAmount === null ? null : Number(obj.paidAmount)
+  // The stored idempotency key is a supplier-namespaced hash; it is
+  // an internal dedupe token, never part of the API payload.
+  delete obj.idempotencyKey
   return {
     ...obj,
     car: obj.car === undefined ? null : obj.car,
@@ -161,6 +166,45 @@ const rejectDeclaredPaidAmount = (req: Request, res: Response): boolean => {
     return true
   }
   return false
+}
+
+/**
+ * 25 Dec 2026 (maint money/dup P0) — plain expense-create
+ * idempotency. The key is supplier-namespaced + hashed before
+ * storage (the unique index is global; a raw key reused by another
+ * agency must never replay that agency's expense). Accepted as the
+ * `idempotencyKey` body field or the `Idempotency-Key` header.
+ * Optional for one release (older clients still create, unkeyed);
+ * the admin UI sends a stable fingerprint key per form attempt and
+ * schedule-complete sends `schedule-complete:<scheduleId>`.
+ */
+export const expenseStoredKey = (supplier: string, idempotencyKey: string): string =>
+  `exp:${supplier}:${createHash('sha256').update(idempotencyKey).digest('hex')}`
+
+const readExpenseIdempotencyKey = (req: Request): string | null | undefined => {
+  const header = req.headers['idempotency-key']
+  const raw = typeof req.body?.idempotencyKey === 'string' && req.body.idempotencyKey.trim()
+    ? req.body.idempotencyKey.trim()
+    : (typeof header === 'string' && header.trim() ? header.trim() : '')
+  if (!raw) return undefined
+  return raw.length >= 8 && raw.length <= 200 ? raw : null
+}
+
+export const DUPLICATE_RECORDED_MESSAGE = 'Already recorded — nothing recorded twice.'
+
+/**
+ * Cross-door papers warning (soft): a paper type recorded as a plain
+ * expense on a car whose same paper is tracked in Monthly payments
+ * (active obligation, or derived loan from financing) would count
+ * the same instalment twice. Returns the obligation kind when the
+ * warning applies. Visite stays a work type in schedules, but its
+ * fee is a Monthly-payments paper, so it warns here too.
+ */
+const PAPER_KIND_BY_EXPENSE_TYPE: Partial<Record<bookcarsTypes.MaintenanceExpenseType, bookcarsTypes.RecurringObligationKind>> = {
+  [bookcarsTypes.MaintenanceExpenseType.LoanPayment]: bookcarsTypes.RecurringObligationKind.Loan,
+  [bookcarsTypes.MaintenanceExpenseType.Insurance]: bookcarsTypes.RecurringObligationKind.Insurance,
+  [bookcarsTypes.MaintenanceExpenseType.Vignette]: bookcarsTypes.RecurringObligationKind.Vignette,
+  [bookcarsTypes.MaintenanceExpenseType.VisiteTechnique]: bookcarsTypes.RecurringObligationKind.Visite,
 }
 
 /** F7 / W3 M-7 — one audit row per expense change (append-only). */
@@ -332,8 +376,11 @@ export const create = async (req: Request, res: Response) => {
     }
     const payload = normalizeMaintenanceExpensePayload(req.body as bookcarsTypes.UpsertMaintenanceExpensePayload)
     const supplierId = agencySupplierId(req)
-    if (!user || !payload || (!supplierId && user.type !== bookcarsTypes.UserType.Admin)) {
-      res.status(400).send('Invalid maintenance expense')
+    const idempotencyKey = readExpenseIdempotencyKey(req)
+    if (!user || !payload || idempotencyKey === null || (!supplierId && user.type !== bookcarsTypes.UserType.Admin)) {
+      res.status(400).send(idempotencyKey === null
+        ? 'An idempotency key (8-200 characters) is required when one is sent'
+        : 'Invalid maintenance expense')
       return
     }
 
@@ -384,15 +431,99 @@ export const create = async (req: Request, res: Response) => {
       }
     }
 
+    // 25 Dec 2026 (maint money/dup P0) — idempotent replay: same
+    // key + same payload returns the existing expense (200,
+    // duplicate:true, plain message for the UI); same key +
+    // different payload is a plain 409 mismatch. Checked before
+    // the receipt move and before the cross-door warning, so a
+    // retry of an already-confirmed recording never re-warns or
+    // orphans a second receipt file.
+    const storedKey = idempotencyKey ? expenseStoredKey(expenseSupplier, idempotencyKey) : undefined
+    const sameCreatePayload = (existing: InstanceType<typeof MaintenanceExpense>): boolean =>
+      existing.supplier.toString() === expenseSupplier
+      && String(existing.car || '') === String(car ? car._id : '')
+      && String(existing.workOrder || '') === String(payload.workOrder || '')
+      && String(existing.category || '') === String(payload.category || '')
+      && existing.type === payload.type
+      && Math.abs(Number(existing.amount) - payload.amount) <= 0.005
+      && new Date(existing.date).getTime() === payload.date.getTime()
+      && String(existing.vendor || '') === payload.vendor
+    const sendExisting = async (existing: InstanceType<typeof MaintenanceExpense>): Promise<void> => {
+      await existing.populate([
+        { path: 'car', select: 'name licensePlate' },
+        { path: 'supplier', select: 'fullName' },
+        { path: 'workOrder', select: 'title status' },
+        { path: 'category', select: 'name color' },
+      ])
+      res.status(200).json({ ...withPaymentState(existing), duplicate: true, message: DUPLICATE_RECORDED_MESSAGE })
+    }
+    if (storedKey) {
+      const existing = await MaintenanceExpense.findOne({ idempotencyKey: storedKey })
+      if (existing) {
+        if (!sameCreatePayload(existing)) {
+          res.status(409).send(`EXPENSE_IDEMPOTENCY_MISMATCH: ${DUPLICATE_RECORDED_MESSAGE} This key was already used for a different expense; reload the list before retrying.`)
+          return
+        }
+        await sendExisting(existing)
+        return
+      }
+    }
+
+    // Cross-door papers soft warning: this car's paper is tracked
+    // in Monthly payments; recording it here too would count the
+    // same instalment twice. Confirming (confirmDuplicate:true,
+    // same idempotency key) records a genuine one-off.
+    const paperKind = PAPER_KIND_BY_EXPENSE_TYPE[payload.type]
+    if (paperKind && car && req.body?.confirmDuplicate !== true) {
+      const [obligation, carDoc] = await Promise.all([
+        RecurringObligation.findOne({
+          supplier: expenseSupplier, car: car._id, kind: paperKind, active: true,
+        }).select('_id').lean(),
+        paperKind === bookcarsTypes.RecurringObligationKind.Loan
+          ? Car.findById(car._id).select('financing').lean()
+          : Promise.resolve(null),
+      ])
+      const financing = (carDoc as { financing?: { type?: string, instalmentAmount?: number } } | null)?.financing
+      const derivedLoan = paperKind === bookcarsTypes.RecurringObligationKind.Loan
+        && !!financing?.type
+        && financing.type !== bookcarsTypes.CarFinancingType.Cash
+        && Number(financing.instalmentAmount || 0) > 0
+      if (obligation || derivedLoan) {
+        res.status(409).send(`NATURAL_DUPLICATE_SUSPECTED: This car's ${payload.type} is paid in Monthly payments. Recording it here too would count it twice. Record a second, separate expense only if this is a different bill.`)
+        return
+      }
+    }
+
     const receipt = await moveReceiptIntoPrivateStorage(payload.receipt, expenseSupplier)
     const expense = new MaintenanceExpense({
       ...payload,
       car: car ? car._id : undefined,
-      paidAmount: payload.paidAmount === undefined ? undefined : payload.paidAmount,
+      // P0: a new bill is unpaid (0), never null/untracked. Null
+      // used to read as fully paid in cash-flow + financing.
+      paidAmount: 0,
       ...(receipt ? { receipt } : {}),
+      ...(storedKey ? { idempotencyKey: storedKey } : {}),
       supplier: expenseSupplier,
     })
-    await expense.save()
+    try {
+      await expense.save()
+    } catch (err) {
+      // Concurrent double-tap: both passed the replay lookup, the
+      // loser's save hits the sparse unique index. That is a replay
+      // (or a payload mismatch), never a 500.
+      if (storedKey && isDuplicateKeyError(err)) {
+        const raced = await MaintenanceExpense.findOne({ idempotencyKey: storedKey })
+        if (raced) {
+          if (!sameCreatePayload(raced)) {
+            res.status(409).send(`EXPENSE_IDEMPOTENCY_MISMATCH: ${DUPLICATE_RECORDED_MESSAGE} This key was already used for a different expense; reload the list before retrying.`)
+            return
+          }
+          await sendExisting(raced)
+          return
+        }
+      }
+      throw err
+    }
     // F7 / W3 M-7 — the creation itself is audited.
     await recordAudit(expenseSupplier, expense._id, bookcarsTypes.MaintenanceExpenseAuditAction.Created, new mongoose.Types.ObjectId(user._id), undefined, [
       { field: 'date', after: changeValue(expense.date) },
@@ -520,14 +651,16 @@ export const update = async (req: Request, res: Response) => {
     expense.type = payload.type
     expense.amount = payload.amount
     // GA-PAR-16: paidAmount omitted = leave unchanged (so legacy
-    // clients that never send it cannot silently wipe the state);
-    // explicit null clears it back to untracked.
+    // clients that never send it cannot silently wipe the state).
+    // 25 Dec 2026: explicit null no longer re-creates an untracked
+    // null (which read as paid in cash-flow/financing); with no
+    // payment records it settles to 0 = unpaid, the create default.
     // F7 / W3 M-2: once payment records exist, paidAmount is the SUM
-    // of those records — an update must never wipe it back to null.
+    // of those records — an update must never wipe it.
     if (payload.paidAmount !== undefined) {
       const hasPayments = await MaintenanceExpensePayment.exists({ expense: expense._id })
       if (!hasPayments) {
-        expense.paidAmount = payload.paidAmount
+        expense.paidAmount = payload.paidAmount ?? 0
       }
     }
     if (payload.workOrder !== undefined) {
@@ -690,7 +823,7 @@ const recordPaymentLocked = async (req: Request, res: Response) => {
         .populate('supplier', 'fullName')
         .populate('workOrder', 'title status')
         .populate('category', 'name color')
-      res.status(200).json({ payment: existing, expense: replayExpense ? withPaymentState(replayExpense) : null })
+      res.status(200).json({ payment: existing, expense: replayExpense ? withPaymentState(replayExpense) : null, duplicate: true, message: DUPLICATE_RECORDED_MESSAGE })
     }
     if (idempotencyKey !== '') {
       const existing = await MaintenanceExpensePayment.findOne({ idempotencyKey })
@@ -700,6 +833,31 @@ const recordPaymentLocked = async (req: Request, res: Response) => {
           return
         }
         await sendReplay(existing)
+        return
+      }
+    }
+    // 25 Dec 2026 (maint money/dup) — natural-duplicate soft
+    // warning: a NEW-key payment with the same amount + method on
+    // the same calendar day as a live payment on this expense looks
+    // like the same tap recorded twice (two staff, lost response).
+    // Partial payments stay possible: confirming resends with
+    // confirmDuplicate:true and the SAME idempotency key. A
+    // different amount/method/day records directly, and recurring
+    // period payments never pass through here (their deterministic
+    // key + period cap already guard them).
+    if (req.body?.confirmDuplicate !== true) {
+      const dayStart = new Date(date); dayStart.setHours(0, 0, 0, 0)
+      const dayEnd = new Date(dayStart); dayEnd.setDate(dayEnd.getDate() + 1)
+      const suspected = await MaintenanceExpensePayment.findOne({
+        expense: expense._id,
+        amount: { $gte: amount - 0.005, $lte: amount + 0.005 },
+        method,
+        date: { $gte: dayStart, $lt: dayEnd },
+        reversedAt: null,
+        ...(idempotencyKey !== '' ? { idempotencyKey: { $ne: idempotencyKey } } : {}),
+      }).select('_id').lean()
+      if (suspected) {
+        res.status(409).send(`NATURAL_DUPLICATE_SUSPECTED: A payment of ${amount} by ${method} was already recorded today for this expense. Record a second one only if this is a separate partial payment.`)
         return
       }
     }

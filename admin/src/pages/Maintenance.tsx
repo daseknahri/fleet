@@ -691,6 +691,13 @@ const Maintenance = () => {
   // Stable idempotency key per payment attempt: same payload replays,
   // an edited payload gets a fresh key (never a mismatch 409).
   const paymentKeyRef = useRef<{ fingerprint: string, key: string }>({ fingerprint: '', key: '' })
+  // 25 Dec 2026 (maint money/dup): expense create + complete-service
+  // get the same protection — synchronous locks (state alone let a
+  // double-tap fire two creates, the cash-session await widened the
+  // window) and a stable fingerprint key per expense form attempt.
+  const expenseSavingRef = useRef(false)
+  const completeSavingRef = useRef(false)
+  const expenseKeyRef = useRef<{ fingerprint: string, key: string }>({ fingerprint: '', key: '' })
 
   // GH-24 — expense payments posted unlinked, and the open session each
   // row could link into (keyed supplier:account). The Link button posts
@@ -960,6 +967,9 @@ const Maintenance = () => {
 
 
   const handleSave = async () => {
+    if (expenseSavingRef.current) {
+      return
+    }
     const amount = Number(form.amount)
 
     const mileage = form.mileage.trim() ? Number(form.mileage) : undefined
@@ -995,6 +1005,7 @@ const Maintenance = () => {
     }
 
 
+    expenseSavingRef.current = true
     // Cash paid now needs an open cash session: say so before the
     // expense exists, not after (same rule as complete-service).
     // Platform admin naming a car is checked after creation instead
@@ -1003,6 +1014,7 @@ const Maintenance = () => {
       try {
         const session = await CashService.current(bookcarsTypes.CashAccountType.Cash, isAdmin ? adminSupplier : undefined)
         if (!session) {
+          expenseSavingRef.current = false
           setFormError(true)
           setFormErrorMessage(strings.PAYMENT_NO_CASH_SESSION)
           return
@@ -1056,9 +1068,35 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
         setExpenses((rows) => rows.map((row) => row._id === selected._id ? updated : row))
       } else {
-        const created = await MaintenanceExpenseService.create(payload)
-
-        setExpenses((rows) => [created, ...rows])
+        // Stable fingerprint key: same form payload replays the
+        // existing expense, an edited payload gets a fresh key.
+        const fingerprint = JSON.stringify({ ...payload, date: form.date, paidHow: form.paidHow, receipt: undefined })
+        if (expenseKeyRef.current.fingerprint !== fingerprint || !expenseKeyRef.current.key) {
+          expenseKeyRef.current = { fingerprint, key: globalThis.crypto.randomUUID() }
+        }
+        const expenseKey = expenseKeyRef.current.key
+        const createExpense = (confirmDuplicate = false) => MaintenanceExpenseService.create({
+          ...payload,
+          idempotencyKey: expenseKey,
+          ...(confirmDuplicate ? { confirmDuplicate: true } : {}),
+        })
+        let created: bookcarsTypes.MaintenanceExpense
+        try {
+          created = await createExpense()
+        } catch (createError) {
+          const detail = apiErrorMessage(createError)
+          const code = (createError as { response?: { data?: { code?: unknown } } })?.response?.data?.code
+          if ((code === 'NATURAL_DUPLICATE_SUSPECTED' || detail.includes('NATURAL_DUPLICATE_SUSPECTED'))
+            && globalThis.confirm(detail.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, ''))) {
+            created = await createExpense(true)
+          } else {
+            throw createError
+          }
+        }
+        if (created.duplicate) {
+          helper.info(strings.ALREADY_RECORDED)
+        }
+        setExpenses((rows) => (rows.some((row) => row._id === created._id) ? rows : [created, ...rows]))
 
         // Paid in the same form: one payment through the existing
         // flow, so the cash/bank journal counts it exactly once. If
@@ -1070,10 +1108,13 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
               date: new Date(`${form.date}T12:00:00`),
               amount,
               method: form.paidHow === 'cash' ? bookcarsTypes.RentalPaymentMethod.Cash : bookcarsTypes.RentalPaymentMethod.BankTransfer,
-              idempotencyKey: globalThis.crypto.randomUUID(),
+              // Derived, never fresh: a retry of the whole form
+              // replays this payment instead of paying twice.
+              idempotencyKey: `expense-create-payment:${expenseKey}`,
             })
             setExpenses((rows) => rows.map((row) => row._id === created._id ? expense : row))
           } catch {
+            expenseKeyRef.current = { fingerprint: '', key: '' }
             setCompletionFeedback({ severity: 'warning', message: strings.EXPENSE_PAYMENT_FAILED })
             setDialogOpen(false)
             setReceiptFile(null)
@@ -1083,6 +1124,7 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
         }
       }
 
+      expenseKeyRef.current = { fingerprint: '', key: '' }
       setDialogOpen(false)
 
       setReceiptFile(null)
@@ -1095,6 +1137,7 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
       setFormErrorMessage(detail)
     } finally {
+      expenseSavingRef.current = false
       setSaving(false)
     }
   }
@@ -1500,7 +1543,7 @@ return
   }
 
   const handleCompleteService = async () => {
-    if (!completeTarget?._id) {
+    if (!completeTarget?._id || completeSavingRef.current) {
       return
     }
 
@@ -1538,6 +1581,7 @@ return
       return
     }
 
+    completeSavingRef.current = true
     setCompleteSaving(true)
 
     setCompleteError(false)
@@ -1576,6 +1620,9 @@ return
       // asking the operator to complete the service again.
       if (cost !== undefined) {
         try {
+          // Deterministic key: one cost bill per completed schedule.
+          // A retry replays it; a genuinely second bill goes through
+          // Add expense with its own key.
           const created = await MaintenanceExpenseService.create({
             car: completedCar || undefined,
             workOrder: completedWorkOrderId || null,
@@ -1586,15 +1633,19 @@ return
             mileage: odometerKm,
             vendor: completeForm.vendor.trim(),
             note: completeForm.note.trim(),
+            idempotencyKey: `schedule-complete:${completeTarget._id}`,
           })
-          setExpenses((rows) => [created, ...rows])
+          if (created.duplicate) {
+            helper.info(strings.ALREADY_RECORDED)
+          }
+          setExpenses((rows) => (rows.some((row) => row._id === created._id) ? rows : [created, ...rows]))
           if (completeForm.paidHow !== 'unpaid') {
             try {
               const { expense } = await MaintenanceExpenseService.recordPayment(created._id || '', {
                 date: completeForm.serviceDate ? new Date(`${completeForm.serviceDate}T12:00:00`) : new Date(),
                 amount: cost,
                 method: completeForm.paidHow === 'cash' ? bookcarsTypes.RentalPaymentMethod.Cash : bookcarsTypes.RentalPaymentMethod.BankTransfer,
-                idempotencyKey: globalThis.crypto.randomUUID(),
+                idempotencyKey: `expense-create-payment:schedule-complete:${completeTarget._id}`,
               })
               setExpenses((rows) => rows.map((row) => row._id === created._id ? expense : row))
             } catch (paymentError) {
@@ -1631,6 +1682,7 @@ return
 
       setCompleteError(true)
     } finally {
+      completeSavingRef.current = false
       setCompleteSaving(false)
     }
   }
@@ -2045,10 +2097,24 @@ return
     setPaymentErrorMessage('')
 
     try {
-      const { expense } = await MaintenanceExpenseService.recordPayment(paymentTarget._id, {
+      const recordAttempt = (confirmDuplicate = false) => MaintenanceExpenseService.recordPayment(paymentTarget._id || '', {
         ...payload,
         idempotencyKey: paymentKeyRef.current.key,
+        ...(confirmDuplicate ? { confirmDuplicate: true } : {}),
       })
+      let expense: bookcarsTypes.MaintenanceExpense
+      try {
+        expense = (await recordAttempt()).expense
+      } catch (attemptError) {
+        const detail = apiErrorMessage(attemptError)
+        const code = (attemptError as { response?: { data?: { code?: unknown } } })?.response?.data?.code
+        if ((code === 'NATURAL_DUPLICATE_SUSPECTED' || detail.includes('NATURAL_DUPLICATE_SUSPECTED'))
+          && globalThis.confirm(detail.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, ''))) {
+          expense = (await recordAttempt(true)).expense
+        } else {
+          throw attemptError
+        }
+      }
 
       setExpenses((rows) => rows.map((row) => row._id === paymentTarget._id ? expense : row))
 

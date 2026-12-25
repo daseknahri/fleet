@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Paper, TextField, Typography } from '@mui/material'
 import { strings } from '@/lang/client-credit'
 import * as ClientCreditService from '@/services/ClientCreditService'
@@ -23,6 +23,11 @@ const ClientCreditPanel = ({ bookingId, clientId, supplierId, onApplied }: Props
   const [currency, setCurrency] = useState('MAD')
   const [amount, setAmount] = useState('')
   const [busy, setBusy] = useState(false)
+  // Synchronous lock + stable fingerprint key per attempt (same
+  // payload replays, edited amount gets a fresh key, reset after
+  // success so a genuine second partial still records).
+  const busyRef = useRef(false)
+  const applyKeyRef = useRef<{ fingerprint: string, key: string }>({ fingerprint: '', key: '' })
 
   const load = useCallback(async () => {
     if (!clientId) return
@@ -42,16 +47,23 @@ const ClientCreditPanel = ({ bookingId, clientId, supplierId, onApplied }: Props
 
   const apply = async () => {
     const value = Number(amount)
-    if (!Number.isFinite(value) || value <= 0) return
+    if (!Number.isFinite(value) || value <= 0 || busyRef.current) return
+    const fingerprint = JSON.stringify({ bookingId, amount: value })
+    if (applyKeyRef.current.fingerprint !== fingerprint || !applyKeyRef.current.key) {
+      applyKeyRef.current = { fingerprint, key: globalThis.crypto.randomUUID() }
+    }
+    busyRef.current = true
     setBusy(true)
     try {
-      await ClientCreditService.applyClientCredit(bookingId, value, supplierId)
-      helper.info(strings.APPLIED)
+      const result = await ClientCreditService.applyClientCredit(bookingId, value, applyKeyRef.current.key, supplierId)
+      applyKeyRef.current = { fingerprint: '', key: '' }
+      helper.info(result.duplicate ? strings.ALREADY_RECORDED : strings.APPLIED)
       await load()
       onApplied?.()
     } catch (err) {
       helper.error(err)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }

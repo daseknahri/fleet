@@ -198,6 +198,10 @@ const QuickCreate = () => {
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
   const [kind, setKind] = useState<QuickKind | null>(null)
   const [saving, setSaving] = useState(false)
+  // 25 Dec 2026 (maint money/dup): synchronous expense lock + stable
+  // fingerprint key per attempt (state alone double-created).
+  const expenseSavingRef = useRef(false)
+  const expenseKeyRef = useRef<{ fingerprint: string, key: string }>({ fingerprint: '', key: '' })
 
   useEffect(() => {
     const language = langHelper.getLanguage()
@@ -854,6 +858,9 @@ const QuickCreate = () => {
   }, [kind, isAdmin, user?._id])
 
   const submitExpense = async () => {
+    if (expenseSavingRef.current) {
+      return
+    }
     // The Maintenance dialog's own checks, verbatim.
     const amount = Number(expenseAmount)
     const mileage = expenseMileage.trim() ? Number(expenseMileage) : undefined
@@ -866,6 +873,7 @@ const QuickCreate = () => {
       return
     }
 
+    expenseSavingRef.current = true
     setSaving(true)
     setExpenseFormError(false)
     try {
@@ -883,7 +891,32 @@ const QuickCreate = () => {
         note: expenseNote.trim(),
         receipt,
       }
-      const created = await MaintenanceExpenseService.create(payload)
+      const fingerprint = JSON.stringify({ ...payload, date: expenseDate, receipt: undefined })
+      if (expenseKeyRef.current.fingerprint !== fingerprint || !expenseKeyRef.current.key) {
+        expenseKeyRef.current = { fingerprint, key: globalThis.crypto.randomUUID() }
+      }
+      const createExpense = (confirmDuplicate = false) => MaintenanceExpenseService.create({
+        ...payload,
+        idempotencyKey: expenseKeyRef.current.key,
+        ...(confirmDuplicate ? { confirmDuplicate: true } : {}),
+      })
+      let created: bookcarsTypes.MaintenanceExpense
+      try {
+        created = await createExpense()
+      } catch (createError) {
+        const detail = apiErrorMessage(createError)
+        const code = (createError as { response?: { data?: { code?: unknown } } })?.response?.data?.code
+        if ((code === 'NATURAL_DUPLICATE_SUSPECTED' || detail.includes('NATURAL_DUPLICATE_SUSPECTED'))
+          && globalThis.confirm(detail.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, ''))) {
+          created = await createExpense(true)
+        } else {
+          throw createError
+        }
+      }
+      if (created.duplicate) {
+        helper.info(maintenanceStrings.ALREADY_RECORDED)
+      }
+      expenseKeyRef.current = { fingerprint: '', key: '' }
       if (created && created._id) {
         resetExpense()
         closeAll()
@@ -897,6 +930,7 @@ const QuickCreate = () => {
       setExpenseFormError(true)
       setExpenseFormErrorMessage(detail)
     } finally {
+      expenseSavingRef.current = false
       setSaving(false)
     }
   }

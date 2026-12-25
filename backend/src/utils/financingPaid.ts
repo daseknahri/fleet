@@ -8,10 +8,17 @@ import MaintenanceExpense from '../models/MaintenanceExpense'
  * The owner records each real instalment as a MaintenanceExpense of
  * type LoanPayment on the car (the car-form help says so). The sum
  * that counts as paid toward the loan is, per expense, `paidAmount`
- * when payment records exist (the server-maintained sum of
- * MaintenanceExpensePayment rows; 0 = recorded as a bill, nothing
- * paid yet) and the expense `amount` when paidAmount is absent/null
- * (legacy/untracked: recording the expense was the payment record).
+ * (the server-maintained sum of MaintenanceExpensePayment rows;
+ * 0 = recorded as a bill, nothing paid yet).
+ *
+ * 25 Dec 2026 (maint money/dup P0): absent/null paidAmount reads as
+ * 0 paid here, exactly like reports and cash-flow. It used to read
+ * as the full amount ("legacy: recording was paying"), so a plain
+ * unpaid loan bill created in Maintenance (paidAmount was null)
+ * marked the instalment covered with no cash leaving. Legacy null
+ * rows are surfaced as untracked in cash-flow/reports until the
+ * operator backfills them by recording the real payment; they never
+ * silently cover a loan month.
  * The down payment must not be recorded as a Loan payment expense —
  * it is the prepaid part, already in financing.downPayment.
  *
@@ -40,7 +47,7 @@ export const getFinancingPaidByCar = async (
     {
       $group: {
         _id: '$car',
-        total: { $sum: { $ifNull: ['$paidAmount', '$amount'] } },
+        total: { $sum: { $ifNull: ['$paidAmount', 0] } },
       },
     },
   ])
