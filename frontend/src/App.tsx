@@ -11,6 +11,7 @@ import { initHistats } from '@/utils/histats'
 import ScrollToTop from '@/components/ScrollToTop'
 import NProgressIndicator from '@/components/NProgressIndicator'
 import ErrorBoundary from '@/components/ErrorBoundary'
+import OfflineBanner from '@/components/OfflineBanner'
 
 if (env.GOOGLE_ANALYTICS_ENABLED) {
   initGA()
@@ -65,6 +66,7 @@ const AppLayout = () => {
           <NotificationProvider refreshKey={refreshKey}>
             <RecaptchaProvider>
               <PayPalProvider>
+                <OfflineBanner />
                 <ScrollToTop />
                 <div className="app">
                   <Suspense fallback={<NProgressIndicator />}>
@@ -85,8 +87,8 @@ const router = createBrowserRouter([
   // GA-PAR-12: the public signing page stands alone, outside the app
   // layout — no header/footer, no outbound links, no external
   // resources — so the capability token in its URL cannot leak.
-  { path: '/sign/:token', element: <Suspense fallback={<NProgressIndicator />}><SignContract /></Suspense> },
-  { path: '/inspect/:token', element: <Suspense fallback={<NProgressIndicator />}><InspectUpload /></Suspense> },
+  { path: '/sign/:token', element: <Suspense fallback={<NProgressIndicator />}><OfflineBanner /><SignContract /></Suspense> },
+  { path: '/inspect/:token', element: <Suspense fallback={<NProgressIndicator />}><OfflineBanner /><InspectUpload /></Suspense> },
   {
     path: '/',
     element: <AppLayout />,

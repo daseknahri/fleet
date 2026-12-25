@@ -56,14 +56,16 @@ export const buildTodayQueue = <T extends TodayBookingLike>(bookings: T[], now =
 
 /** Evening closing checklist state, derived from figures already on screen. */
 export const closingChecklist = (input: {
-  cashSessionOpen: boolean
-  unlinkedCount: number
+  cashSessionOpen: boolean | null
+  unlinkedCount: number | null
   receivablesToday: number
   tomorrowPickups: number
   depositsHeldCount: number
 }) => ([
-  { key: 'countDrawer', done: !input.cashSessionOpen },
-  { key: 'linkUnlinked', done: input.unlinkedCount === 0, count: input.unlinkedCount },
+  // null = not loaded / not readable for this role: unknown, never
+  // rendered as done (truthful closing, Fullproc-D).
+  { key: 'countDrawer', done: input.cashSessionOpen === null ? null : !input.cashSessionOpen },
+  { key: 'linkUnlinked', done: input.unlinkedCount === null ? null : input.unlinkedCount === 0, count: input.unlinkedCount ?? undefined },
   { key: 'receivables', done: input.receivablesToday === 0, count: input.receivablesToday },
   { key: 'depositsHeld', done: true, count: input.depositsHeldCount },
   { key: 'tomorrow', done: true, count: input.tomorrowPickups },

@@ -46,7 +46,9 @@ export const globalSearch = async (req: Request, res: Response) => {
     }
 
     const empty: bookcarsTypes.GlobalSearchResult = { bookings: [], cars: [], clients: [] }
-    if (!keyword) {
+    // Fullproc-D: a 1-char keyword is a regex scan, never a useful
+    // search (admin UI already requires 2) - answer empty, no dump.
+    if (keyword.length < 2) {
       res.json(empty)
       return
     }
@@ -93,7 +95,28 @@ export const globalSearch = async (req: Request, res: Response) => {
           supplier: { $in: suppliers },
           deletedAt: null,
           expireAt: null,
-          fullName: { $regex: pattern, $options: options },
+          // Fullproc-D: operators search the phone fragment they
+          // have from WhatsApp, not only the client name.
+          $or: [
+            { fullName: { $regex: pattern, $options: options } },
+            { phone: { $regex: pattern, $options: options } },
+            { whatsappNumber: { $regex: pattern, $options: options } },
+          ],
+        })
+        .select('_id')
+        .limit(100)
+        .lean()
+      // Fullproc-D: plate / car-name fragment finds its contracts too
+      // (counter reality: "the 208 ending 15, who has it?"). Scoped to
+      // the same suppliers, capped like the driver lookup.
+      const matchedCars = await Car
+        .find({
+          supplier: { $in: suppliers },
+          deletedAt: null,
+          $or: [
+            { name: { $regex: pattern, $options: options } },
+            { licensePlate: { $regex: pattern, $options: options } },
+          ],
         })
         .select('_id')
         .limit(100)
@@ -110,6 +133,7 @@ export const globalSearch = async (req: Request, res: Response) => {
               $or: [
                 { reference: { $regex: pattern, $options: options } },
                 { driver: { $in: drivers.map((d) => d._id) } },
+                { car: { $in: matchedCars.map((c) => c._id) } },
               ],
             },
           ],

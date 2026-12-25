@@ -32,9 +32,9 @@ routes.route(routeNames.trash).post(authJwt.verifyToken, agencyAuth.requireAgenc
 routes.route(routeNames.restore).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.restoreBookings)
 routes.route(routeNames.getTrashed).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.getTrashedBookings)
 routes.route(routeNames.trashWarning).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.getBookingTrashWarning)
-routes.route(routeNames.deleteTempBooking).delete(bookingController.deleteTempBooking)
+routes.route(routeNames.deleteTempBooking).delete(checkoutRateLimiter, bookingController.deleteTempBooking)
 routes.route(routeNames.getBooking).get(authJwt.verifyTokenOptional, bookingController.getBooking)
-routes.route(routeNames.getBookingId).get(bookingController.getBookingId)
+routes.route(routeNames.getBookingId).get(checkoutRateLimiter, bookingController.getBookingId)
 routes.route(routeNames.guestBookingLookup).post(checkoutRateLimiter, bookingController.lookupGuestBooking)
 
 // PS-03 (D4) — post-reservation rating: guest endpoint, rate-limited

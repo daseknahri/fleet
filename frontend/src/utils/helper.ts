@@ -37,11 +37,24 @@ export const error = (err?: unknown, message?: string) => {
   const code = (err as { code?: string })?.code
   if (!message && (code === 'ECONNABORTED' || code === 'ETIMEDOUT')) {
     toast.error(commonStrings.TIMEOUT_CHECK || commonStrings.GENERIC_ERROR)
-  } else if (message) {
-    toast.error(message)
-  } else {
-    toast.error(commonStrings.GENERIC_ERROR)
+    return
   }
+  if (message) {
+    toast.error(message)
+    return
+  }
+  // Fullproc-D: surface the server's own refusal (localized by the
+  // backend) instead of always the generic toast - the customer
+  // could not tell WHY checkout/upload was refused. Machine-code
+  // prefixes are stripped, text capped (admin helper parity).
+  const data = (err as { response?: { data?: unknown } })?.response?.data
+  const raw = typeof data === 'string'
+    ? data
+    : data && typeof data === 'object' && typeof (data as { message?: unknown }).message === 'string'
+      ? (data as { message: string }).message
+      : ''
+  const text = raw.trim().replace(/^[A-Z][A-Z0-9_]{2,}: /, '')
+  toast.error(text ? (text.length > 400 ? `${text.slice(0, 400)}.` : text) : commonStrings.GENERIC_ERROR)
 }
 
 /**
