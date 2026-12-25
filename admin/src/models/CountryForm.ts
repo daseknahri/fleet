@@ -4,7 +4,8 @@ import { supplierSchema } from '@/models/common'
 
 const countryNameSchema = z.object({
   language: z.string(),
-  name: z.string().min(1, commonStrings.REQUIRED)
+  // E2E-A: whitespace-only name refused.
+  name: z.string().refine((val) => val.trim().length > 0, { message: commonStrings.REQUIRED })
 })
 
 

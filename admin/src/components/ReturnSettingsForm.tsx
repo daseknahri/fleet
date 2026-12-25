@@ -8,6 +8,7 @@ import { strings as commonStrings } from '@/lang/common'
 import { strings as deliveryStrings } from '@/lang/delivery'
 import * as AgencyReturnSettingsService from '@/services/AgencyReturnSettingsService'
 import * as helper from '@/utils/helper'
+import { returnRatesValid } from '@/utils/formValidation'
 
 interface Props {
   supplierId: string
@@ -57,6 +58,11 @@ const ReturnSettingsForm = ({ supplierId }: Props) => {
   }, [supplierId])
 
   const save = async () => {
+    // E2E-A: negative/NaN/huge rates refuse here, not at the API.
+    if (!returnRatesValid(Object.values(form))) {
+      helper.error(commonStrings.FIELD_NOT_VALID)
+      return
+    }
     if (proofMode === bookcarsTypes.InspectionProofMode.None && proofNoneReason.trim().length < 3) {
       helper.error(strings.PROOF_NONE_REASON_REQUIRED)
       return

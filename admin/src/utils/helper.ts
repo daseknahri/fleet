@@ -7,6 +7,7 @@ import { strings } from '@/lang/cars'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import env from '@/config/env.config'
 import * as UserService from '@/services/UserService'
+import { sanitizeApiErrorText } from '@/utils/formValidation'
 
 /**
  * Get language.
@@ -43,14 +44,15 @@ export const getErrorMessage = (err: unknown, fallback = commonStrings.GENERIC_E
   const data = response?.data
   // Backend refusals often carry a machine code prefix
   // ("ELIGIBILITY_WARNING: ..."); never show it raw to the operator.
-  const stripCode = (text: string) => text.trim().replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, '')
+  // E2E-A: HTML error pages (proxy 502) and machine codes never
+  // reach the operator raw.
   if (typeof data === 'string' && data.trim()) {
-    return stripCode(data)
+    return sanitizeApiErrorText(data, fallback)
   }
   if (data && typeof data === 'object' && 'message' in data) {
     const message = (data as { message?: unknown }).message
     if (typeof message === 'string' && message.trim()) {
-      return stripCode(message)
+      return sanitizeApiErrorText(message, fallback)
     }
   }
   return fallback

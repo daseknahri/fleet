@@ -8,6 +8,7 @@ import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { formatAmount as formatSharedAmount, MAX_MONEY_AMOUNT } from '@/utils/format'
+import * as helper from '@/utils/helper'
 
 interface Props {
   open: boolean
@@ -78,7 +79,7 @@ const RecordPaymentDialog = ({ open, bookingId, bookingReference, initialAmount,
 
   const save = async () => {
     const value = Number(amount)
-    if (!Number.isFinite(value) || value <= 0 || (remaining !== null && value > remaining + 0.005)) {
+    if (!date || !Number.isFinite(value) || value <= 0 || value > MAX_MONEY_AMOUNT || (remaining !== null && value > remaining + 0.005)) {
       setError(feedbackStrings.AMOUNT_INVALID.replace('{remaining}', remaining !== null ? formatAmount(remaining) : '—'))
       return
     }
@@ -112,10 +113,10 @@ const RecordPaymentDialog = ({ open, bookingId, bookingReference, initialAmount,
         return
       }
       const code = (err as { code?: string })?.code
-      const data = (err as { response?: { data?: unknown } })?.response?.data
+      // E2E-A: sanitized shared error text (no raw HTML/code).
       setError(code === 'ECONNABORTED' || code === 'ETIMEDOUT'
         ? feedbackStrings.TIMEOUT_CHECK
-        : typeof data === 'string' && data.trim() ? data.trim() : (data && typeof data === 'object' && typeof (data as { message?: unknown }).message === 'string' ? (data as { message: string }).message : strings.SAVE_ERROR))
+        : helper.getErrorMessage(err, strings.SAVE_ERROR))
     } finally {
       savingRef.current = false
       setSaving(false)

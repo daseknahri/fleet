@@ -9,6 +9,8 @@ import * as SupplierService from '@/services/SupplierService'
 import * as AgencyMembershipService from '@/services/AgencyMembershipService'
 import Layout from '@/components/Layout'
 import * as helper from '@/utils/helper'
+import { teamMemberFormValid } from '@/utils/formValidation'
+import env from '@/config/env.config'
 import * as UserService from '@/services/UserService'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { strings } from '@/lang/team'
@@ -154,7 +156,9 @@ const Team = () => {
   }, [selectedAgencyId, isAdmin, isAgencyOwner, isManager, agencyPermissions?.loaded, isRtl, loadMemberships, userKnown])
 
   const handleCreate = async () => {
-    if (!form.email || !form.fullName || !form.password || !form.role) {
+    // E2E-A: whitespace name, invalid email and short password
+    // refuse here (the dialog is not a native form submit).
+    if (!teamMemberFormValid(form, env.PASSWORD_MIN_LENGTH)) {
       setFormError(true)
       return
     }

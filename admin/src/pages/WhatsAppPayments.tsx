@@ -26,6 +26,7 @@ import { strings as commonStrings } from '@/lang/common'
 import * as helper from '@/utils/helper'
 import * as RentalPaymentService from '@/services/RentalPaymentService'
 import { formatAmount, formatDate, formatDateTime } from '@/utils/format'
+import { isMoneyValue } from '@/utils/formValidation'
 
 import '@/assets/css/dashboard.css'
 import '@/assets/css/whatsapp-payments.css'
@@ -98,7 +99,7 @@ const WhatsAppPayments = () => {
     try {
       if (decision === 'confirm') {
         const corrected = receivedAmount.trim() ? Number(receivedAmount) : undefined
-        if (corrected !== undefined && (!Number.isFinite(corrected) || corrected <= 0)) {
+        if (corrected !== undefined && !isMoneyValue(receivedAmount)) {
           helper.error(undefined, strings.RECEIVED_AMOUNT)
           return
         }

@@ -8,7 +8,8 @@ import { isPlausiblePhone, isAcceptableWhatsAppNumber } from '@/utils/clientWarn
 // stays allowed so the agency record remains editable; the page
 // warns about it instead of locking every other field.
 export const makeSchema = (existingPhone?: string, existingWhatsappNumber?: string) => z.object({
-    fullName: z.string(),
+    // E2E-A: whitespace-only agency name refused.
+    fullName: z.string().refine((val) => val.trim().length > 0, { message: commonStrings.FIELD_NOT_VALID }),
     email: z.string().email({ message: commonStrings.EMAIL_NOT_VALID }),
     phone: z.string().refine((val) => !val || isPlausiblePhone(val) || val === existingPhone, { message: commonStrings.PHONE_NOT_VALID }).optional(),
     location: z.string().optional(),

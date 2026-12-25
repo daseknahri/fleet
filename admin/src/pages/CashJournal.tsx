@@ -23,6 +23,7 @@ import { strings as feedbackStrings } from '@/lang/action-feedback'
 
 import '@/assets/css/cash-journal.css'
 import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, agencyDateInputBoundsMs, MAX_MONEY_AMOUNT } from '@/utils/format'
+import { cashBalanceValid, isMoneyValue } from '@/utils/formValidation'
 
 interface JournalRow {
   id: string
@@ -355,7 +356,7 @@ const CashJournal = () => {
     if (savingRef.current) {
       return
     }
-    if (!transferFrom || !transferTo || !(Number(transferAmount) > 0)) {
+    if (!transferFrom || !transferTo || transferFrom === transferTo || !isMoneyValue(transferAmount)) {
       setDialogError(strings.TRANSFER_ERROR)
       return
     }
@@ -395,7 +396,7 @@ const CashJournal = () => {
       setDialogError(strings.AGENCY_REQUIRED)
       return
     }
-    if (!(Number(movementAmount) > 0)) {
+    if (!isMoneyValue(movementAmount)) {
       setDialogError(strings.AMOUNT_INVALID)
       return
     }
@@ -444,6 +445,11 @@ const CashJournal = () => {
         // F6 / W3 C-1 — a blank opening chains from the previous counted
         // close (the server defaults it); a value that differs from the
         // chain needs a recorded reason. The server enforces both.
+        // E2E-A: a negative/huge opening balance refuses here.
+        if (openingBalance.trim() !== '' && !cashBalanceValid(openingBalance)) {
+          setDialogError(strings.AMOUNT_INVALID)
+          return
+        }
         const entered = openingBalance.trim() === '' ? undefined : Number(openingBalance)
         if (previousCloseBalance !== null && entered !== undefined && entered !== previousCloseBalance && openingDifferenceReason.trim().length < 3) {
           setDialogError(strings.OPENING_DIFFERENCE_REASON_REQUIRED)
@@ -458,7 +464,7 @@ const CashJournal = () => {
         // F6 / W3 C-4 — pending entries are carried only with a reason,
         // and any discrepancy needs an approved reason (tolerance is
         // ZERO). The server re-checks both against the live session.
-        if (countedBalance.trim() === '' || !Number.isFinite(Number(countedBalance))) {
+        if (!cashBalanceValid(countedBalance)) {
           setDialogError(strings.COUNTED_REQUIRED)
           return
         }

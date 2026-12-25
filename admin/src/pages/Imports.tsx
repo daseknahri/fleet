@@ -13,6 +13,7 @@ import type { AgencyPermissionName } from '@/context/AgencyPermissionContext'
 import * as ImportService from '@/services/ImportService'
 import { strings } from '@/lang/imports'
 import * as helper from '@/utils/helper'
+import { isImportFileValid } from '@/utils/formValidation'
 import { strings as blStrings } from '@/lang/booking-list'
 import SupplierSelectList from '@/components/SupplierSelectList'
 import { useUserContext, UserContextType } from '@/context/UserContext'
@@ -127,7 +128,20 @@ const Imports = () => {
                   type="file"
                   accept=".xlsx"
                   hidden
-                  onChange={(e) => { setFile(e.target.files?.[0] || null); reset() }}
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0] || null
+                    // E2E-A: type/size checked here; clearing the
+                    // input lets the same file be re-picked after
+                    // a reset (otherwise onChange never refires).
+                    e.target.value = ''
+                    if (picked && !isImportFileValid(picked.name, picked.size)) {
+                      setFile(null)
+                      setActionError(strings.FILE_REQUIRED)
+                      return
+                    }
+                    setFile(picked)
+                    reset()
+                  }}
                 />
               </Button>
               {file && <Chip label={file.name} />}

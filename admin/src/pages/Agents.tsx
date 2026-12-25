@@ -21,6 +21,7 @@ import { useUserContext, UserContextType } from '@/context/UserContext'
 
 import '@/assets/css/agents.css'
 import { formatAmount as formatSharedAmount, formatDateTime as formatAgencyDateTime } from '@/utils/format'
+import { isCommissionValueValid } from '@/utils/formValidation'
 
 type Agent = bookcarsTypes.Agent
 
@@ -167,6 +168,12 @@ const Agents = () => {
     && fPhone.trim() === editingAgent?.phone?.trim()
 
   const handleSave = () => {
+    // E2E-A: percent commission above 100 / whitespace-as-0 refused here.
+    if (!isCommissionValueValid(fMode, fValue)) {
+      setActionError(commonStrings.FIELD_NOT_VALID)
+      helper.error(undefined, commonStrings.FIELD_NOT_VALID)
+      return
+    }
     if (agentPhoneInvalid) {
       setActionError(commonStrings.PHONE_NOT_VALID)
       return
@@ -433,7 +440,7 @@ const Agents = () => {
             <Button
               variant="contained"
               onClick={handleSave}
-              disabled={busy || (isAdmin && !editId && !pickedSupplier) || !fName.trim() || fValue === '' || !Number.isFinite(Number(fValue)) || Number(fValue) < 0}
+              disabled={busy || (isAdmin && !editId && !pickedSupplier) || !fName.trim() || !isCommissionValueValid(fMode, fValue)}
             >
               {strings.SAVE}
             </Button>

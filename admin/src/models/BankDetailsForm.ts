@@ -27,8 +27,9 @@ const isValidIban = (value: string): boolean => {
 const isValidSwiftBic = (value: string): boolean => /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(value.replace(/\s+/g, '').toUpperCase())
 
 export const schema = z.object({
-    accountHolder: z.string(),
-    bankName: z.string(),
+    // E2E-A: holder/bank are required in the UI; whitespace is not a name.
+    accountHolder: z.string().refine((val) => val.trim().length > 0, { message: commonStrings.FIELD_NOT_VALID }),
+    bankName: z.string().refine((val) => val.trim().length > 0, { message: commonStrings.FIELD_NOT_VALID }),
     iban: z.string().refine((val) => !val || isValidIban(val), { message: commonStrings.FIELD_NOT_VALID }),
     swiftBic: z.string().refine((val) => !val || isValidSwiftBic(val), { message: commonStrings.FIELD_NOT_VALID }),
     showBankDetailsPage: z.boolean(),
