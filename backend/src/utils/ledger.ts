@@ -15,7 +15,7 @@ import ContractCharge from '../models/ContractCharge'
 import { linkPostedRentPaymentToInvoice, recomputeInvoicePayment } from './invoicePayment'
 import { BookingConflictError, saveBookingWithAvailability } from './bookingReservationHelper'
 import { getContractReceivable, getSupplierVatRatePercent, syncBookingPaidInFull } from './contractReceivable'
-import { postedMatch, postedStatusOr } from './postedStatus'
+import { isPostedStatus, postedMatch, postedStatusOr } from './postedStatus'
 import { vatAmountMinor } from './fiscal'
 import * as logger from './logger'
 import { defaultPaymentDueBy } from './paymentDue'
@@ -335,8 +335,12 @@ export const linkLedgerCashPayment = async (
   if (payment.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
     return null
   }
+  // 25 Dec 2026 (cash409) — isPostedStatus, not status === Posted: the
+  // journal lists legacy missing/null-status rows as unlinked and the
+  // link endpoint accepts them, so the util refusing them made every
+  // Link tap a guaranteed 409 (the 22 Dec fix stopped at the controller).
   if (payment.method !== bookcarsTypes.RentalPaymentMethod.Cash
-    || payment.status !== bookcarsTypes.RentalPaymentStatus.Posted) {
+    || !isPostedStatus(payment.status)) {
     return null
   }
   const existingQuery = CashMovement.findOne({ rentalPayment: payment._id })
@@ -373,7 +377,10 @@ export const linkLedgerCashPayment = async (
     logger.error(`[ledger.linkLedgerCashPayment] No open cash session for supplier ${payment.supplier.toString()}; cash payment ${payment._id.toString()} posted unlinked`)
     return null
   }
-  if (cashSession.currency !== payment.currency) {
+  // Legacy rows may carry no currency; the journal lists them for the
+  // viewed session and the movement takes the session currency, so a
+  // missing currency is not a mismatch (only a different one is).
+  if (payment.currency && cashSession.currency !== payment.currency) {
     logger.error(`[ledger.linkLedgerCashPayment] Cash session currency ${cashSession.currency} does not match payment currency ${payment.currency}; cash payment ${payment._id.toString()} posted unlinked`)
     return null
   }
@@ -382,7 +389,13 @@ export const linkLedgerCashPayment = async (
   // belong in today's drawer: leave it unlinked for repair instead
   // of silently rewriting the session's expected balance.
   const linkDate = sessionLinkDate(payment)
-  if (linkDate && cashSession.openedAt
+  // 25 Dec 2026 (cash409) — the date guard is for AUTO-linking at posting
+  // time only. A named targetSessionId is the operator's explicit repair
+  // link into the viewed session (linkCashSession): payments posted days
+  // earlier while no session was open are exactly what that repair path
+  // exists for, and refusing them left the row listed forever with every
+  // Link tap 409ing. The expense-payment link has no date guard at all.
+  if (!targetSessionId && linkDate && cashSession.openedAt
     && new Date(linkDate).getTime() < new Date(cashSession.openedAt).getTime() - 24 * 60 * 60 * 1000) {
     logger.error(`[ledger.linkLedgerCashPayment] Cash payment ${payment._id.toString()} is dated before the open session opened; posted unlinked for repair`)
     return null
@@ -438,8 +451,9 @@ export const linkLedgerBankPayment = async (
   if (payment.purpose === bookcarsTypes.RentalPaymentPurpose.Charge) {
     return null
   }
+  // cash409 — legacy missing/null status links too (see cash above).
   if (payment.method !== bookcarsTypes.RentalPaymentMethod.BankTransfer
-    || payment.status !== bookcarsTypes.RentalPaymentStatus.Posted) {
+    || !isPostedStatus(payment.status)) {
     return null
   }
   const existingQuery = CashMovement.findOne({ rentalPayment: payment._id })
@@ -479,12 +493,14 @@ export const linkLedgerBankPayment = async (
   // Wave D B26 — same session-window rule as the cash link above,
   // on the settle date (R16 P2-6).
   const linkDate = sessionLinkDate(payment)
-  if (linkDate && bankSession.openedAt
+  // cash409 — explicit named-session repair link bypasses the auto-link
+  // date guard (see cash above).
+  if (!targetSessionId && linkDate && bankSession.openedAt
     && new Date(linkDate).getTime() < new Date(bankSession.openedAt).getTime() - 24 * 60 * 60 * 1000) {
     logger.error(`[ledger.linkLedgerBankPayment] Bank payment ${payment._id.toString()} is dated before the open session opened; posted unlinked for repair`)
     return null
   }
-  if (bankSession.currency !== payment.currency) {
+  if (payment.currency && bankSession.currency !== payment.currency) {
     logger.error(`[ledger.linkLedgerBankPayment] Bank session currency ${bankSession.currency} does not match payment currency ${payment.currency}; bank payment ${payment._id.toString()} posted unlinked`)
     return null
   }
