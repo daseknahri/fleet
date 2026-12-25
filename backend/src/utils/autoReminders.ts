@@ -11,6 +11,7 @@ import ReturnAlert from '../models/ReturnAlert'
 import User from '../models/User'
 import { getContractReceivable, isOverdue } from './contractReceivable'
 import { getPendingWireRefundAmount, getRentDebitsSince } from './ledger'
+import { effectivePaymentDueBy } from './paymentDue'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { resolveScheduleDue } from './maintenanceSchedule'
@@ -605,9 +606,13 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     // staff queue (no auto-release, no auto-no-show) — it stays on
     // the confirmed-unpaid list until a human decides, and this
     // daily nag is the queue's voice.
-    const paymentDueBy = (booking as { paymentDueBy?: Date | string | null }).paymentDueBy
-      ? new Date((booking as { paymentDueBy: Date | string }).paymentDueBy)
-      : undefined
+    // Opfix27 A - nag/pastDue read the effective due: an old
+    // confirm-instant stamp is not past due before pickup.
+    const paymentDueBy = effectivePaymentDueBy(
+      (booking as { paymentDueBy?: Date | string | null }).paymentDueBy,
+      booking.from,
+      ((booking as { paymentDueOverride?: { count?: number } }).paymentDueOverride?.count || 0) > 0,
+    )
     counts.confirmedUnpaid += await fanoutEvent(supplierId, recipients, owner, {
       templateKey: 'auto.confirmedUnpaid',
       kind: 'confirmedUnpaid',
@@ -709,9 +714,22 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
     supplier: supplierId,
     lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
     status: bookcarsTypes.BookingStatus.Pending,
-    paymentDueBy: { $gt: now, $lte: new Date(now.getTime() + 48 * 60 * 60 * 1000) },
+    // Opfix27 A - also fetch old confirm-instant stamps already past
+    // whose pickup (the effective due) falls in the window; the
+    // effective filter below decides, explicit overrides stay past.
+    $or: [
+      { paymentDueBy: { $gt: now, $lte: new Date(now.getTime() + 48 * 60 * 60 * 1000) } },
+      { paymentDueBy: { $lte: now }, from: { $gt: now, $lte: new Date(now.getTime() + 48 * 60 * 60 * 1000) } },
+    ],
   }).populate('car', 'name licensePlate').populate('driver', 'fullName email language enableEmailNotifications').lean()
   for (const booking of deadlineApproaching) {
+    const effectiveDue = effectivePaymentDueBy(
+      booking.paymentDueBy, booking.from, (booking.paymentDueOverride?.count || 0) > 0,
+    )
+    if (!effectiveDue || effectiveDue.getTime() <= now.getTime()
+      || effectiveDue.getTime() > now.getTime() + 48 * 60 * 60 * 1000) {
+      continue
+    }
     const receivable = await getContractReceivable(booking as Pick<env.Booking, '_id' | 'price' | 'financialSnapshot' | 'to' | 'lifecycle'>)
     if (receivable.outstandingBalance <= 0) {
       continue
@@ -721,17 +739,17 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
       kind: 'paymentDue',
       subjectType: 'booking',
       subjectId: String(booking._id),
-      dedupeKey: `payment-due:${booking._id}:${dateKey(booking.paymentDueBy as Date)}`,
+      dedupeKey: `payment-due:${booking._id}:${dateKey(effectiveDue)}`,
       vars: {
         date: dateKey(booking.from),
-        deadline: dateKey(booking.paymentDueBy as Date),
+        deadline: dateKey(effectiveDue),
         car: carLabel(booking.car as { name?: string, licensePlate?: string } | undefined),
         driver: driverName(booking as { driver?: { fullName?: string } | string | null }),
         amount: receivable.outstandingBalance,
         currency: receivable.currency,
       },
     }
-    counts.paymentDue += await fanoutEvent(supplierId, recipients, owner, deadlineEvent) + (await emailCustomer(supplierId, owner, booking.driver, deadlineEvent, `payment-due-customer:${booking._id}:${dateKey(booking.paymentDueBy as Date)}`) ? 1 : 0)
+    counts.paymentDue += await fanoutEvent(supplierId, recipients, owner, deadlineEvent) + (await emailCustomer(supplierId, owner, booking.driver, deadlineEvent, `payment-due-customer:${booking._id}:${dateKey(effectiveDue)}`) ? 1 : 0)
   }
 
   // -- Missed pickup (GH-03 / GH-14 / Wave 3.2): the pickup day

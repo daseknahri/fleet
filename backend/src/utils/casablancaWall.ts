@@ -65,3 +65,42 @@ export const wallDaysBetween = (from: Date | string, to: Date | string): number 
   const toMs = Date.UTC(toWall.year, toWall.month - 1, toWall.day, toWall.hour, toWall.minute, toWall.second)
   return Math.ceil((toMs - fromMs) / 86400000)
 }
+
+/**
+ * Opfix27 A - a planned endpoint at exactly 00:00 Casablanca wall time
+ * is a date-only placeholder whose hour was never chosen (admin Create
+ * already refused it, opfix26 B; API/storefront creation did not).
+ * Creation paths refuse it with BOOKING_TIME_UNCONFIRMED unless the
+ * caller explicitly confirms 00:00 is the real agreed time
+ * (confirmMidnightTimes: true), so a legitimate midnight handover
+ * stays possible but never happens by placeholder accident. On edit,
+ * an endpoint unchanged from the stored instant is exempt - fixing
+ * other fields on an existing midnight booking is never trapped;
+ * moving an endpoint to a NEW midnight needs the confirmation.
+ */
+export const isCasablancaMidnight = (value: Date | string | undefined | null): boolean => {
+  if (!value) return false
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return false
+  const p = casablancaWallParts(date)
+  return p.hour % 24 === 0 && p.minute === 0 && p.second === 0
+}
+
+export interface MidnightGuardInput {
+  from: Date | string
+  to: Date | string
+  confirmed?: boolean
+  previousFrom?: Date | string | null
+  previousTo?: Date | string | null
+}
+
+export const unconfirmedMidnightError = (input: MidnightGuardInput): string | null => {
+  const sameInstant = (a: Date | string, b?: Date | string | null) => (
+    !!b && new Date(a).getTime() === new Date(b).getTime()
+  )
+  const pickup = isCasablancaMidnight(input.from) && !sameInstant(input.from, input.previousFrom)
+  const ret = isCasablancaMidnight(input.to) && !sameInstant(input.to, input.previousTo)
+  if ((!pickup && !ret) || input.confirmed === true) return null
+  const which = pickup && ret ? 'pickup and return' : pickup ? 'pickup' : 'return'
+  return `BOOKING_TIME_UNCONFIRMED: The ${which} time is 00:00, which usually means no time was chosen. Set the real ${which} time, or resend with confirmMidnightTimes: true if 00:00 is the real agreed time.`
+}

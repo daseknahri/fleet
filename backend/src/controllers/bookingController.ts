@@ -34,7 +34,7 @@ import { strictPage, strictSize } from '../utils/pagination'
 import { BookingConflictError, checkBookingAvailability, findBookingConflictForRestore, hasPastPickup, notTemporaryBookingFilter, overlaps, reservesCar, saveBookingWithAvailability, saveBookingsWithAvailability, validateBookingWindow, withCarLock } from '../utils/bookingReservationHelper'
 import { eligibilityWarnings, uncoveredEligibilityWarnings } from '../utils/contractLifecycle'
 export { eligibilityWarnings }
-import { bookingDateOverlapClauses, casablancaDayBounds, casablancaTodayStart, parseDateRange, wallDay } from '../utils/casablancaDate'
+import { bookingDateOverlapClauses, casablancaDayBounds, casablancaTodayStart, parseDateRange, unconfirmedMidnightError, wallDay } from '../utils/casablancaDate'
 import { applyRestore, applyTrash, isInProgressLifecycle, isValidTrashReason, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
 import BankDetails from '../models/BankDetails'
@@ -47,7 +47,7 @@ import * as bookingAmendmentController from './bookingAmendmentController'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import AgentSettlement from '../models/AgentSettlement'
 import { approvalRequiredWithAggregate, maskMoneyForRole } from '../utils/moneyMasking'
-import { defaultPaymentDueBy, flagWhatsAppClaimsRefundOwed, getPendingWireRefundAmount, getPurposeRemaining, getRentDebitsSince, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
+import { defaultPaymentDueBy, effectivePaymentDueBy, flagWhatsAppClaimsRefundOwed, getPendingWireRefundAmount, getPurposeRemaining, getRentDebitsSince, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
 import { clampDeposit } from '../utils/depositDefaults'
 import { applyOwnerControlOverride, autoDamageChargeReason, AUTO_DAMAGE_CHARGE_REASON_PREFIX, buildInsuranceSnapshot, damageChargePlan, damageLiability } from '../utils/ownerControls'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
@@ -390,6 +390,17 @@ export const create = async (req: Request, res: Response) => {
     const toDate = new Date(bookingInput.to)
     if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime()) || fromDate >= toDate) {
       res.status(400).send('Invalid rental dates')
+      return
+    }
+    // Opfix27 A - date-only midnight placeholder refused at the API
+    // too (admin Create already refused it); a real agreed 00:00
+    // needs confirmMidnightTimes: true.
+    const createMidnightError = unconfirmedMidnightError({
+      from: fromDate, to: toDate,
+      confirmed: (body as { confirmMidnightTimes?: unknown }).confirmMidnightTimes === true,
+    })
+    if (createMidnightError) {
+      res.status(400).send(createMidnightError)
       return
     }
     // GH-16 — same past-pickup rule as checkout/amend. A staff-created
@@ -2303,6 +2314,18 @@ export const checkout = async (req: Request, res: Response) => {
       res.status(400).send('Invalid rental dates')
       return
     }
+    // Opfix27 A - a date-only storefront link lands at 00:00; the
+    // customer must confirm that is the real agreed time (checkout
+    // checkbox) instead of the placeholder silently becoming the
+    // contract hour.
+    const checkoutMidnightError = unconfirmedMidnightError({
+      from: fromDate, to: toDate,
+      confirmed: (body as { confirmMidnightTimes?: unknown }).confirmMidnightTimes === true,
+    })
+    if (checkoutMidnightError) {
+      res.status(400).send(checkoutMidnightError)
+      return
+    }
     // GH-16 — a pickup date in the past is refused at checkout, same rule
     // as the amend path (AMENDMENT_PAST_FROM): "today" is the start of the
     // current Africa/Casablanca wall day (R3-07), so a pickup later today is allowed. A checkout is a
@@ -3095,6 +3118,18 @@ export const update = async (req: Request, res: Response) => {
       const toDate = new Date(body.booking.to)
       if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime()) || fromDate >= toDate) {
         res.status(400).send('Invalid rental dates')
+        return
+      }
+      // Opfix27 A - moving an endpoint to a NEW midnight placeholder
+      // needs confirmMidnightTimes; an unchanged stored midnight
+      // never traps other-field edits.
+      const updateMidnightError = unconfirmedMidnightError({
+        from: fromDate, to: toDate,
+        previousFrom: booking.from, previousTo: booking.to,
+        confirmed: (body as { confirmMidnightTimes?: unknown }).confirmMidnightTimes === true,
+      })
+      if (updateMidnightError) {
+        res.status(400).send(updateMidnightError)
         return
       }
       // GH-16 — same past-pickup rule as amend: only when `from` actually
@@ -7826,7 +7861,11 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
       // for a human to decide (staff queue — no auto-release, no
       // auto-no-show). It is also exposed as paymentDueBy on the row
       // so the watchlist can render/sort it directly.
-      const paymentDueBy = row.paymentDueBy ? new Date(row.paymentDueBy) : undefined
+      // Opfix27 A - watchlist renders/sorts the effective due (old
+      // confirm-instant stamps derive to pickup); stored row intact.
+      const paymentDueBy = effectivePaymentDueBy(
+        row.paymentDueBy, row.from, (row.paymentDueOverride?.count || 0) > 0,
+      )
       const confirmBy = legacyReserved
         ? new Date(new Date((row as { createdAt?: Date }).createdAt || Date.now()).getTime() + env.PAY_LATER_HOLD_EXPIRE_AT * 1000)
         : paymentDueBy
@@ -8829,7 +8868,7 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
       return
     }
     if (booking.breakdown?.closedAt) { res.status(409).send('BREAKDOWN_ALREADY_CLOSED: This booking was already closed for breakdown.'); return }
-    const body = (req.body || {}) as { reason?: unknown, eligibilityOverride?: { reason?: unknown }, replacement?: { car?: unknown, from?: unknown, to?: unknown, pickupLocation?: unknown, dropOffLocation?: unknown } }
+    const body = (req.body || {}) as { reason?: unknown, confirmMidnightTimes?: unknown, eligibilityOverride?: { reason?: unknown }, replacement?: { car?: unknown, from?: unknown, to?: unknown, pickupLocation?: unknown, dropOffLocation?: unknown } }
     const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 1000) : undefined
     let replacement: env.Booking | undefined
     if (body.replacement) {
@@ -8859,6 +8898,16 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
       // car that just broke down.
       if (carId === booking.car.toString()) {
         res.status(400).send('BREAKDOWN_REPLACEMENT_INVALID: The replacement cannot be the broken-down car itself.')
+        return
+      }
+      // Opfix27 A - the replacement is a new booking: a midnight
+      // placeholder endpoint (often inherited from the broken
+      // contract's return) needs the explicit confirmation.
+      const replacementMidnightError = unconfirmedMidnightError({
+        from: fromDate, to: toDate, confirmed: body.confirmMidnightTimes === true,
+      })
+      if (replacementMidnightError) {
+        res.status(400).send(replacementMidnightError)
         return
       }
       if (fromDate.getTime() < Date.now() - 24 * 60 * 60 * 1000) {

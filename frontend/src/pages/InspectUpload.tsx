@@ -6,6 +6,7 @@ import * as InspectionUploadService from '@/services/InspectionUploadService'
 import { strings } from '@/lang/inspect-upload'
 import * as langHelper from '@/utils/langHelper'
 import { classifyInspectError } from '@/utils/inspectUploadError'
+import { inspectUploadVisibility } from '@/utils/inspectUploadProof'
 
 import '@/assets/css/inspect-upload.css'
 
@@ -155,10 +156,10 @@ const InspectUpload = () => {
   // nothing. Absent mode (older link) defaults to video, the
   // standing default since 24 Dec 2026.
   const proofMode = summary.proofMode || bookcarsTypes.InspectionProofMode.VideoOnly
-  const showPhotos = proofMode !== bookcarsTypes.InspectionProofMode.VideoOnly
-    && proofMode !== bookcarsTypes.InspectionProofMode.None
-  const showVideo = proofMode !== bookcarsTypes.InspectionProofMode.PhotosOnly
-    && proofMode !== bookcarsTypes.InspectionProofMode.None
+  // Opfix27 A - slots, inputs and title all follow the mode: no
+  // guided photos under video-only, no video under photos-only,
+  // neither (with a clear message) under none.
+  const { showPhotos, showVideo, titleKind } = inspectUploadVisibility(summary.proofMode)
   const required = SLOTS.filter(({ slot }) => slot !== bookcarsTypes.InspectionPhotoSlot.Extra)
   const doneCount = required.filter(({ slot }) => slotsDone.includes(slot)).length
   const allDone = (!showPhotos || doneCount === required.length) && (!showVideo || videoCount > 0)
@@ -168,7 +169,9 @@ const InspectUpload = () => {
     <div dir={dir} className="inspect-upload">
       <Paper className="inspect-card">
         <Typography variant="h5">
-          {summary.type === bookcarsTypes.InspectionType.Return ? strings.TITLE_RETURN : strings.TITLE_HANDOVER}
+          {summary.type === bookcarsTypes.InspectionType.Return
+            ? (titleKind === 'video' ? strings.TITLE_RETURN_VIDEO : titleKind === 'photos' ? strings.TITLE_RETURN : strings.TITLE_RETURN_PROOF)
+            : (titleKind === 'video' ? strings.TITLE_HANDOVER_VIDEO : titleKind === 'photos' ? strings.TITLE_HANDOVER : strings.TITLE_HANDOVER_PROOF)}
         </Typography>
         <Typography variant="subtitle1">{summary.carName}{summary.reference ? ` · ${strings.REFERENCE} ${summary.reference}` : ''}</Typography>
         {proofMode !== bookcarsTypes.InspectionProofMode.None && (
@@ -192,6 +195,12 @@ const InspectUpload = () => {
         {proofMode === bookcarsTypes.InspectionProofMode.None && (
           <Alert severity="info">{`${strings.PROOF_NONE_TITLE} — ${strings.PROOF_NONE_TEXT}`}</Alert>
         )}
+        {proofMode === bookcarsTypes.InspectionProofMode.VideoOnly && slotsDone.length > 0 && (
+          <Alert severity="info">{strings.PHOTOS_KEPT_NOTE}</Alert>
+        )}
+        {proofMode === bookcarsTypes.InspectionProofMode.PhotosOnly && videoCount > 0 && (
+          <Alert severity="info">{strings.VIDEO_KEPT_NOTE}</Alert>
+        )}
         {error && (
           <Alert
             severity="error"
@@ -206,6 +215,7 @@ const InspectUpload = () => {
         )}
         {allDone && <Alert severity="success">{strings.ALL_DONE}</Alert>}
 
+        {showPhotos && (
         <input
           ref={photoInput}
           hidden
@@ -218,6 +228,7 @@ const InspectUpload = () => {
             e.target.value = ''
           }}
         />
+        )}
         {showPhotos && SLOTS.map(({ slot, label }, index) => {
           const done = slotsDone.includes(slot)
           return (

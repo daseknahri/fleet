@@ -1,7 +1,7 @@
 import * as env from '../config/env.config'
 import { casablancaWallParts } from './casablancaWall'
 
-export { CASABLANCA_TIMEZONE, wallDay } from './casablancaWall'
+export { CASABLANCA_TIMEZONE, wallDay, isCasablancaMidnight, unconfirmedMidnightError } from './casablancaWall'
 
 /** R3-07 / R5-07 — the start of the current Africa/Casablanca wall day,
  *  as a UTC instant: TRUE local midnight (00:00 on the Casablanca wall

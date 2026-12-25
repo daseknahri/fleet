@@ -107,6 +107,9 @@ const CreateBooking = () => {
   const [collectionLeg, setCollectionLeg] = useState<DeliveryLegForm>(emptyLeg())
   const [discountAmount, setDiscountAmount] = useState('')
   const [discountReason, setDiscountReason] = useState('')
+  // Opfix27 A - explicit confirmation that a 00:00 endpoint is the
+  // real agreed time (backend BOOKING_TIME_UNCONFIRMED otherwise).
+  const [midnightConfirmed, setMidnightConfirmed] = useState(false)
 
   const {
     register,
@@ -301,7 +304,7 @@ const CreateBooking = () => {
     // count from it is provisional at best. Existing bookings stay
     // editable in UpdateBooking (hints only) so other fixes are
     // never trapped behind a time correction.
-    if (plannedTimesUnconfirmed(data.from, data.to)) {
+    if (plannedTimesUnconfirmed(data.from, data.to) && !midnightConfirmed) {
       setSubmitError(isAgencyMidnight(data.from) ? blStrings.PICKUP_TIME_HINT : blStrings.RETURN_TIME_HINT)
       return
     }
@@ -415,6 +418,9 @@ const CreateBooking = () => {
         : { booking, additionalDriver: _additionalDriver }
       // Eligibility override retry: attach the Owner/Manager reason;
       // the backend re-checks the role and stamps who/when + warnings.
+      if (plannedTimesUnconfirmed(data.from, data.to) && midnightConfirmed) {
+        payload.confirmMidnightTimes = true
+      }
       if (eligibilityConflict) {
         if (!canOverlapException || eligibilityReason.trim().length < 3 || eligibilityReason.trim().length > 1000) {
           helper.error(undefined, strings.ELIGIBILITY_REASON)
@@ -663,6 +669,7 @@ const CreateBooking = () => {
                 onChange={(date) => {
                   setValue('from', (date || undefined) as never)
                   setOverlapWarning(false)
+                  setMidnightConfirmed(false)
 
                   // Keep a sane return at the same time instead of
                   // clearing it (re-picking landed at 00:00).
@@ -693,6 +700,7 @@ const CreateBooking = () => {
                 onChange={(date) => {
                   setValue('to', (date || undefined) as never)
                   setOverlapWarning(false)
+                  setMidnightConfirmed(false)
                 }}
                 onError={(err: DateTimeValidationError) => {
                   if (err) {
@@ -707,6 +715,13 @@ const CreateBooking = () => {
             </FormControl>
 
             </div>
+            {plannedTimesUnconfirmed(from, to) && (
+              <FormControlLabel
+                control={<Switch checked={midnightConfirmed} onChange={(e) => setMidnightConfirmed(e.target.checked)} />}
+                label={blStrings.MIDNIGHT_CONFIRM}
+                sx={{ minHeight: 44 }}
+              />
+            )}
             <p className="form-help">{strings.DATES_HELP}</p>
 
             {carObj && (

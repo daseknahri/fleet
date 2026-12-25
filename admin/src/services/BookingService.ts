@@ -412,7 +412,7 @@ export const revokeSigningLink = (id: string): Promise<number> =>
 
 // User rulings 18 Dec 2026: breakdown close+link, held-money settle,
 // no-show staff call + alert queue.
-export const breakdown = (id: string, data: { reason?: string, replacement?: { car: string, from: Date, to: Date, pickupLocation?: string, dropOffLocation?: string } }): Promise<{ booking: bookcarsTypes.Booking, replacement: bookcarsTypes.Booking | null }> =>
+export const breakdown = (id: string, data: { reason?: string, confirmMidnightTimes?: boolean, replacement?: { car: string, from: Date, to: Date, pickupLocation?: string, dropOffLocation?: string } }): Promise<{ booking: bookcarsTypes.Booking, replacement: bookcarsTypes.Booking | null }> =>
   axiosInstance.post(`/api/bookings/${id}/breakdown`, data, { withCredentials: true }).then((res) => res.data)
 
 export const settleBreakdown = (id: string): Promise<bookcarsTypes.Booking> =>
