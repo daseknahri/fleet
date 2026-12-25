@@ -54,6 +54,16 @@ routes.route(routeNames.ackReturnAlert).post(authJwt.verifyToken, agencyAuth.req
 routes.route(routeNames.snoozeReturnAlert).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.snoozeReturnAlert)
 routes.route(routeNames.contactLogReturnAlert).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.contactLogReturnAlert)
 routes.route(routeNames.contactLogBooking).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), returnAlertController.contactLogBooking)
+// E2E lane C 25 Dec 2026 — the two situation settles MUST precede
+// getBookings for the same reason as the return alerts above:
+// /api/bookings/:page/:size/:language otherwise swallows
+// /api/bookings/:id/damage/settle and /api/bookings/:id/breakdown/settle
+// (both three segments), so the admin damage/breakdown settle buttons
+// always answered 400 INVALID_PAGE_OR_SIZE and a damage contract
+// could never be completed. Permissions unchanged (RecordPayments;
+// the controllers restrict settles to Owner/Manager/Accountant).
+routes.route(routeNames.settleBreakdown).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordPayments), bookingController.settleBreakdown)
+routes.route(routeNames.settleDamage).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordPayments), bookingController.settleDamage)
 routes.route(routeNames.getBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings, { allowPlatformAdminAll: true }), bookingController.getBookings)
 routes.route(routeNames.getCalendarBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), calendarController.getCalendarBookings)
 routes.route(routeNames.hasBookings).get(authJwt.verifyToken, bookingController.hasBookings)
@@ -93,11 +103,9 @@ routes.route(routeNames.declareWhatsAppPayment).post(authJwt.verifyTokenOptional
 // not ManageBookings — the controller restricts settles to
 // Owner/Manager/Accountant.
 routes.route(routeNames.breakdown).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.breakdownBooking)
-routes.route(routeNames.settleBreakdown).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordPayments), bookingController.settleBreakdown)
 routes.route(routeNames.noShowCall).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.noShowCall)
 routes.route(routeNames.getNoShowQueue).get(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), bookingController.getNoShowQueue)
 routes.route(routeNames.recordDamage).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.recordDamage)
-routes.route(routeNames.settleDamage).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordPayments), bookingController.settleDamage)
 // Owner controls (19 Dec 2026): ManageBookings route, controller restricts to Owner/Manager.
 routes.route(routeNames.ownerControls).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageBookings), bookingController.updateOwnerControls)
 
