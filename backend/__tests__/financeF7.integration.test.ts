@@ -1147,9 +1147,6 @@ describe('R8-24 — collectionRatePct is computed over the live universe only', 
     )
     const after = await get(freshToken, '/api/rental-payments/collections-summary')
     expect(after.status).toBe(200)
-    // The trashed rent stays in `collected` (§2.5) and `remaining` is
-    // unchanged; the rate is live-only (0 collected live over 500),
-    // not 1000/500 = 200% as the pre-fix maths read it.
     expect(after.body.contractAmount).toBe(500)
     // OpFix25 A: trashed rent leaves headline collected (was 1000
     // under GA-PAR-22 2.5) and is reported as trashedCollected.
