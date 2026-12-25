@@ -14,11 +14,14 @@ export const getClientCredit = (clientId: string, supplierId?: string) => axiosI
   })
   .then((res) => res.data as ClientCreditBalance)
 
-export const applyClientCredit = (bookingId: string, amount: number, supplierId?: string) => axiosInstance
+// 25 Dec 2026 (maint money/dup): the caller owns a stable
+// fingerprint key per attempt — a Date.now() key per tap defeated
+// the server dedupe and double-applied on double-tap/retry.
+export const applyClientCredit = (bookingId: string, amount: number, idempotencyKey: string, supplierId?: string) => axiosInstance
   .post('/api/client-credits/apply', {
     booking: bookingId,
     amount,
-    idempotencyKey: `ui-credit-apply-${bookingId}-${Date.now()}`,
+    idempotencyKey,
     ...(supplierId ? { supplier: supplierId } : {}),
   }, { withCredentials: true })
-  .then((res) => res.data as { applied: number, currency: string, balance: number })
+  .then((res) => res.data as { applied: number, currency: string, balance: number, duplicate?: boolean })

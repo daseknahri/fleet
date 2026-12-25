@@ -531,6 +531,31 @@ export const createMovement = async (req: Request, res: Response) => {
         return
       }
     }
+    // 25 Dec 2026 (maint money/dup) — natural-duplicate soft
+    // warning for manual movements: same session + direction +
+    // amount on the same calendar day as an existing manual
+    // movement (new key) looks like a double recording — including
+    // the cross-door case where a paper/bill was already paid in
+    // Maintenance and is typed again here. Confirming resends with
+    // confirmDuplicate:true and the SAME idempotency key; a
+    // different amount/direction/day records directly.
+    if (source === bookcarsTypes.CashMovementSource.Manual && req.body?.confirmDuplicate !== true) {
+      const dayStart = new Date(date); dayStart.setHours(0, 0, 0, 0)
+      const dayEnd = new Date(dayStart); dayEnd.setDate(dayEnd.getDate() + 1)
+      const suspected = await CashMovement.findOne({
+        supplier: supplierId,
+        session: session._id,
+        direction,
+        amount: { $gte: amount - 0.005, $lte: amount + 0.005 },
+        source: bookcarsTypes.CashMovementSource.Manual,
+        date: { $gte: dayStart, $lt: dayEnd },
+        ...(idempotencyKey ? { idempotencyKey: { $ne: idempotencyKey } } : {}),
+      }).select('_id').lean()
+      if (suspected) {
+        res.status(409).send(`NATURAL_DUPLICATE_SUSPECTED: A manual movement of ${amount} ${session.currency} in this direction was already recorded today in this session. Record a second one only if this is separate money — garage bills and car papers belong in Maintenance, not here.`)
+        return
+      }
+    }
     // Owner decision 1.5: counter-agent entries are recorded pending and
     // do not count toward the session balance until confirmed.
     // R15-B13 — a manual Out at/above the 10,000 MAD threshold is

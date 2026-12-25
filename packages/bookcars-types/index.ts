@@ -3088,6 +3088,9 @@ export interface CreateCashMovementPayload {
   idempotencyKey?: string
   reference?: string
   note?: string
+  // Soft natural-duplicate warning bypass (same session/direction/
+  // amount/day already recorded; confirm a genuine second one).
+  confirmDuplicate?: boolean
 }
 
 export interface CloseCashSessionPayload {
@@ -3207,7 +3210,14 @@ export interface MaintenanceExpense {
   // GA-PAR-16: null = untracked/legacy (no payment state recorded).
   // F7 / W3 M-2: once payment records exist, paidAmount is the SUM of
   // those records, recomputed server-side — never typed in by hand.
+  // 25 Dec 2026 (maint money/dup): new expenses are created with
+  // paidAmount 0 (unpaid), never null; a legacy null reads as 0 paid
+  // everywhere (cash-flow, financing, reports) and is surfaced only
+  // as an untracked count/amount until backfilled.
   paidAmount?: number | null
+  // 25 Dec 2026 (maint money/dup): set only on an idempotent replay
+  // response (200) — "Already recorded — nothing recorded twice."
+  duplicate?: boolean
   // GA-PAR-16: derived by the backend in every payload, never stored.
   paymentStatus?: MaintenanceExpensePaymentStatus
   mileage?: number
@@ -3303,7 +3313,14 @@ export interface CashFlowSummary {
   chargeIncome: number
   depositsExcluded: number
   outs: { loan: number, insurance: number, maintenance: number, other: number, total: number }
+  // Legacy untracked bills (paidAmount null) in the month: amount +
+  // count, reported for visibility only — NOT included in outs/net
+  // (null reads as 0 paid; see MaintenanceExpense.paidAmount).
   untrackedOuts: number
+  untrackedCount?: number
+  // Rent refunded in the month (posted rent debits, positive), so
+  // income = rentIncome (net of refunds) + chargeIncome is auditable.
+  rentRefunded?: number
   net: number
   dueUnpaidTotal: number
   dueUnpaidCount: number
@@ -3335,12 +3352,15 @@ export interface UpsertMaintenanceExpensePayload {
   vendor?: string
   note?: string
   receipt?: string | null
-  // 25 Dec 2026 (maint simplify, track E P0-1) - stable key per form
-  // opening, sent on create so a double-tap / retry-after-timeout
-  // replays the same bill instead of creating a second one. The
-  // backend dedupe lands in the parallel backend track; sending the
-  // key is harmless until then.
+  // 25 Dec 2026 (maint money/dup): stable per form attempt (8-200
+  // chars, or the Idempotency-Key header). A replay returns the
+  // existing expense (200, duplicate:true); the same key with a
+  // different payload is a plain 409 mismatch. Schedule-complete
+  // uses the deterministic key `schedule-complete:<scheduleId>`.
   idempotencyKey?: string
+  // Soft natural-duplicate warning bypass: resend with true after
+  // the operator confirms a second, genuinely separate recording.
+  confirmDuplicate?: boolean
 }
 
 /**
@@ -3390,6 +3410,8 @@ export interface CreateMaintenanceExpensePaymentPayload {
   // Wave 2.10 — stable per attempt: a double-tap / retry replays the
   // original payment instead of recording (or 409ing) a second one.
   idempotencyKey?: string
+  // Soft natural-duplicate warning bypass (see expense payload).
+  confirmDuplicate?: boolean
 }
 
 /**

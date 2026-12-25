@@ -185,6 +185,10 @@ const QuickCreate = () => {
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
   const [kind, setKind] = useState<QuickKind | null>(null)
   const [saving, setSaving] = useState(false)
+  // 25 Dec 2026 (maint money/dup): synchronous expense lock + stable
+  // fingerprint key per attempt (state alone double-created).
+  const expenseSavingRef = useRef(false)
+  const expenseKeyRef = useRef<{ fingerprint: string, key: string }>({ fingerprint: '', key: '' })
 
   useEffect(() => {
     const language = langHelper.getLanguage()
@@ -799,13 +803,11 @@ const QuickCreate = () => {
   // Same Paid-how as the Maintenance bill form (track B): the quick
   // door must not silently create an unpaid bill.
   const [expensePaidHow, setExpensePaidHow] = useState<'unpaid' | 'cash' | 'bank'>('unpaid')
-  const expenseSavingRef = useRef(false)
-  const expenseKeyRef = useRef('')
   const [expenseFormError, setExpenseFormError] = useState(false)
   const [expenseFormErrorMessage, setExpenseFormErrorMessage] = useState('')
 
   const resetExpense = () => {
-    expenseKeyRef.current = globalThis.crypto.randomUUID()
+    expenseKeyRef.current = { fingerprint: '', key: '' }
     setExpensePaidHow('unpaid')
     setExpenseCar('')
     setExpenseDate(new Date().toISOString().slice(0, 10))
@@ -848,7 +850,9 @@ const QuickCreate = () => {
   }, [kind, isAdmin, user?._id])
 
   const submitExpense = async () => {
-    if (expenseSavingRef.current) return
+    if (expenseSavingRef.current) {
+      return
+    }
     // The Maintenance dialog's own checks, verbatim.
     const amount = Number(expenseAmount)
     const mileage = expenseMileage.trim() ? Number(expenseMileage) : undefined
@@ -866,7 +870,7 @@ const QuickCreate = () => {
       setExpenseFormErrorMessage('')
       return
     }
-    if (!expenseKeyRef.current) expenseKeyRef.current = globalThis.crypto.randomUUID()
+
     expenseSavingRef.current = true
     setSaving(true)
     setExpenseFormError(false)
@@ -884,25 +888,52 @@ const QuickCreate = () => {
         vendor: expenseVendor.trim(),
         note: expenseNote.trim(),
         receipt,
-        idempotencyKey: expenseKeyRef.current,
       }
-      const created = await MaintenanceExpenseService.create(payload)
+      const fingerprint = JSON.stringify({ ...payload, date: expenseDate, paidHow: expensePaidHow, receipt: undefined })
+      if (expenseKeyRef.current.fingerprint !== fingerprint || !expenseKeyRef.current.key) {
+        expenseKeyRef.current = { fingerprint, key: globalThis.crypto.randomUUID() }
+      }
+      const expenseKey = expenseKeyRef.current.key
+      const createExpense = (confirmDuplicate = false) => MaintenanceExpenseService.create({
+        ...payload,
+        idempotencyKey: expenseKey,
+        ...(confirmDuplicate ? { confirmDuplicate: true } : {}),
+      })
+      let created: bookcarsTypes.MaintenanceExpense
+      try {
+        created = await createExpense()
+      } catch (createError) {
+        const detail = apiErrorMessage(createError)
+        const code = (createError as { response?: { data?: { code?: unknown } } })?.response?.data?.code
+        if ((code === 'NATURAL_DUPLICATE_SUSPECTED' || detail.includes('NATURAL_DUPLICATE_SUSPECTED'))
+          && globalThis.confirm(detail.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, ''))) {
+          created = await createExpense(true)
+        } else {
+          throw createError
+        }
+      }
+      if (created.duplicate) {
+        helper.info(maintenanceStrings.ALREADY_RECORDED)
+      }
       if (created?._id && expensePaidHow !== 'unpaid') {
         try {
           await MaintenanceExpenseService.recordPayment(created._id, {
             date: new Date(`${expenseDate}T12:00:00`),
             amount,
             method: expensePaidHow === 'cash' ? bookcarsTypes.RentalPaymentMethod.Cash : bookcarsTypes.RentalPaymentMethod.BankTransfer,
-            idempotencyKey: `expense-create-payment:${expenseKeyRef.current}`,
+            // Derived, never fresh: a retry replays this payment.
+            idempotencyKey: `expense-create-payment:${expenseKey}`,
           })
         } catch {
           // Bill kept unpaid; Maintenance opens the pay form there.
+          expenseKeyRef.current = { fingerprint: '', key: '' }
           resetExpense()
           closeAll()
           navigate('/maintenance')
           return
         }
       }
+      expenseKeyRef.current = { fingerprint: '', key: '' }
       if (created && created._id) {
         resetExpense()
         closeAll()

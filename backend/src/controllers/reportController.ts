@@ -325,7 +325,12 @@ const build = async (req: Request) => {
   // Invoice totals: an invoice belongs to its booking, trashed or
   // not, whatever the rental window — exclude by booking, not date.
   const trashedInvoiceBookingIds = (await Booking.find({ supplier, deletedAt: { $ne: null } }).select('_id').lean()).map((b) => b._id)
-  const paymentAggregate = (ids: mongoose.Types.ObjectId[]) => RentalPayment.aggregate([{ $match: { supplier, booking: { $in: ids }, status: types.RentalPaymentStatus.Posted, currency: env.BASE_CURRENCY.toUpperCase(), source: { $ne: types.RentalPaymentSource.Adjustment } } }, { $group: { _id: '$purpose', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } }, refunded: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, '$amount', 0] } } } }])
+  // 25 Dec 2026 (maint money/dup P0): Adjustment CREDITS (credit
+  // apply / carry-in) stay excluded (already counted when collected);
+  // Adjustment rent/chargeCash DEBITS are real refunds and count, or
+  // revenue + rentRefunded miss them while the builder counts them.
+  // Deposit debits stay out (carry-out is not money out).
+  const paymentAggregate = (ids: mongoose.Types.ObjectId[]) => RentalPayment.aggregate([{ $match: { supplier, booking: { $in: ids }, status: types.RentalPaymentStatus.Posted, currency: env.BASE_CURRENCY.toUpperCase(), $or: [{ source: { $ne: types.RentalPaymentSource.Adjustment } }, { source: types.RentalPaymentSource.Adjustment, direction: types.RentalPaymentDirection.Debit, purpose: { $in: [types.RentalPaymentPurpose.Rent, types.RentalPaymentPurpose.ChargeCash] } }] } }, { $group: { _id: '$purpose', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } }, refunded: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, '$amount', 0] } } } }])
   const [payments, trashedPayments, expenses, liveCars, invoices, agentSettled, creditRefunded] = await Promise.all([
     // Full-proc B: summary figures are base-currency. Foreign legs
     // never sum 1:1 into MAD, and Adjustment legs (client-credit

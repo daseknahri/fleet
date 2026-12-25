@@ -6,7 +6,7 @@ import Booking from '../models/Booking'
 import ClientCredit from '../models/ClientCredit'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
 import { clientCreditBalance, creditSpendable } from '../utils/clientCredit'
 import { getPurposeRemaining, postRentalPayment, LedgerError } from '../utils/ledger'
 import { assertJournalOutPossible, postJournalOut, JournalOutError } from '../utils/journalOut'
@@ -52,6 +52,26 @@ const creditStoredKey = (supplier: string, idempotencyKey: string): string =>
   `cc:${supplier}:${createHash('sha256').update(idempotencyKey).digest('hex')}`
 const creditKeyForms = (supplier: string, idempotencyKey: string): string[] =>
   [idempotencyKey, creditStoredKey(supplier, idempotencyKey)]
+
+/**
+ * 25 Dec 2026 (maint money/dup P1) — the idempotency key is
+ * REQUIRED (8-200 chars) on apply and refund. The old Date.now()
+ * defaults (here and in the admin service) minted a fresh key per
+ * tap, defeating the debit-first dedupe: a double-tap applied the
+ * credit twice. The UI now sends a stable fingerprint key per
+ * attempt (same payload = same key, reset after success, so a
+ * genuine second partial still records).
+ */
+const readCreditIdempotencyKey = (req: Request): string | null => {
+  const raw = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey.trim() : ''
+  return raw.length >= 8 && raw.length <= 200 ? raw : null
+}
+
+/** Existing debit for this key, if any (duplicate-check before caps). */
+const findCreditDebit = (supplier: string, idempotencyKey: string) => ClientCredit.findOne({
+  supplier,
+  idempotencyKey: { $in: creditKeyForms(supplier, idempotencyKey) },
+}).lean()
 
 const recordedBy = (req: Request): string | undefined => (req.user?._id && mongoose.isValidObjectId(req.user._id) ? String(req.user._id) : undefined)
 
@@ -128,9 +148,14 @@ export const applyClientCredit = async (req: Request, res: Response) => {
     const supplier = supplierFor(req)
     const bookingId = req.body?.booking
     const requested = strictCreditAmount(req.body?.amount)
+    const idempotencyKey = readCreditIdempotencyKey(req)
     if (!supplier || !mongoose.isValidObjectId(supplier) || !mongoose.isValidObjectId(bookingId)
       || !Number.isFinite(requested) || requested <= 0 || exceedsMoneyCeiling(requested)) {
       res.status(400).send('Invalid client credit apply: booking and a positive amount are required')
+      return
+    }
+    if (!idempotencyKey) {
+      res.status(400).send('An idempotency key (8-200 characters) is required for client credit apply')
       return
     }
     const booking = await Booking.findOne({ _id: bookingId, supplier })
@@ -148,6 +173,32 @@ export const applyClientCredit = async (req: Request, res: Response) => {
       return
     }
     const currency = (booking.financialSnapshot?.baseCurrency || 'MAD').toUpperCase()
+    // Duplicate-check BEFORE the balance/rent caps: a same-key retry
+    // after success used to recompute amount from the reduced
+    // balance and 409 (EMPTY/NO_RENT_DUE/mismatch) instead of
+    // answering duplicate:true. The applied amount may be below the
+    // requested amount when a cap bit, so same = existing <= asked.
+    const priorDebit = await findCreditDebit(supplier, idempotencyKey)
+    if (priorDebit) {
+      const same = priorDebit.kind === 'apply'
+        && priorDebit.client.toString() === String(booking.driver)
+        && String(priorDebit.appliedBooking || '') === String(bookingId)
+        && (priorDebit.currency || 'MAD').toUpperCase() === currency
+        && Number(priorDebit.amount) <= requested + 0.005
+      if (!same) {
+        res.status(409).send('CLIENT_CREDIT_IDEMPOTENCY_MISMATCH: This idempotency key was already used for a different client-credit operation.')
+        return
+      }
+      const currentEntries = await ClientCredit.find({ supplier, client: booking.driver }).lean()
+      res.json({
+        applied: priorDebit.amount,
+        currency,
+        balance: clientCreditBalance(currentEntries as never, currency),
+        duplicate: true,
+        message: 'Already recorded — nothing recorded twice.',
+      })
+      return
+    }
     const entries = await ClientCredit.find({ supplier, client: booking.driver }).lean()
     const balance = clientCreditBalance(entries as never, currency)
     // Cap by the rent still owed: applying more than the remaining rent
@@ -160,9 +211,6 @@ export const applyClientCredit = async (req: Request, res: Response) => {
         : 'CLIENT_CREDIT_NO_RENT_DUE: This contract has no rent left to pay with credit.')
       return
     }
-    const idempotencyKey = typeof req.body?.idempotencyKey === 'string' && req.body.idempotencyKey
-      ? req.body.idempotencyKey.slice(0, 200)
-      : `client-credit-apply-${bookingId}-${Date.now()}`
     const debit = await debitCredit({
       supplier, client: String(booking.driver), kind: 'apply', amount, currency,
       appliedBooking: bookingId, reason: 'Applied to contract rent',
@@ -174,7 +222,7 @@ export const applyClientCredit = async (req: Request, res: Response) => {
     }
     if (debit === 'duplicate') {
       const existing = await ClientCredit.findOne({ supplier, idempotencyKey: { $in: creditKeyForms(supplier, idempotencyKey) } }).lean()
-      res.json({ applied: existing?.amount ?? amount, currency, balance, duplicate: true })
+      res.json({ applied: existing?.amount ?? amount, currency, balance, duplicate: true, message: 'Already recorded — nothing recorded twice.' })
       return
     }
     if (debit === 'insufficient') {
@@ -220,9 +268,14 @@ export const refundClientCredit = async (req: Request, res: Response) => {
     const client = req.body?.client
     const requested = strictCreditAmount(req.body?.amount)
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : ''
+    const idempotencyKey = readCreditIdempotencyKey(req)
     if (!supplier || !mongoose.isValidObjectId(supplier) || !mongoose.isValidObjectId(client)
       || !Number.isFinite(requested) || requested <= 0 || exceedsMoneyCeiling(requested) || reason.length < 3) {
       res.status(400).send('Invalid client credit refund: client, positive amount and a reason (3+ characters) are required')
+      return
+    }
+    if (!idempotencyKey) {
+      res.status(400).send('An idempotency key (8-200 characters) is required for client credit refund')
       return
     }
     const currency = typeof req.body?.currency === 'string' && req.body.currency ? req.body.currency.toUpperCase() : 'MAD'
@@ -238,6 +291,29 @@ export const refundClientCredit = async (req: Request, res: Response) => {
       res.status(400).send('Invalid client credit refund method')
       return
     }
+    // Duplicate-check BEFORE the journal pre-flight and balance cap:
+    // a same-key retry answers duplicate:true even if the cash
+    // session has since closed or the balance is now empty.
+    const priorDebit = await findCreditDebit(supplier, idempotencyKey)
+    if (priorDebit) {
+      const same = priorDebit.kind === 'refund'
+        && priorDebit.client.toString() === String(client)
+        && (priorDebit.currency || 'MAD').toUpperCase() === currency
+        && Number(priorDebit.amount) <= requested + 0.005
+      if (!same) {
+        res.status(409).send('CLIENT_CREDIT_IDEMPOTENCY_MISMATCH: This idempotency key was already used for a different client-credit operation.')
+        return
+      }
+      const currentEntries = await ClientCredit.find({ supplier, client }).lean()
+      res.json({
+        refunded: priorDebit.amount,
+        currency,
+        balance: clientCreditBalance(currentEntries as never, currency),
+        duplicate: true,
+        message: 'Already recorded — nothing recorded twice.',
+      })
+      return
+    }
     try {
       await assertJournalOutPossible({ supplier, currency, method })
     } catch (err) {
@@ -251,9 +327,6 @@ export const refundClientCredit = async (req: Request, res: Response) => {
       res.status(409).send('CLIENT_CREDIT_EMPTY: This client has no credit balance to refund.')
       return
     }
-    const idempotencyKey = typeof req.body?.idempotencyKey === 'string' && req.body.idempotencyKey
-      ? req.body.idempotencyKey.slice(0, 200)
-      : `client-credit-refund-${client}-${Date.now()}`
     const debit = await debitCredit({
       supplier, client, kind: 'refund', amount, currency,
       reason: reason.slice(0, 1000), actor: recordedBy(req), idempotencyKey,
@@ -264,7 +337,7 @@ export const refundClientCredit = async (req: Request, res: Response) => {
     }
     if (debit === 'duplicate') {
       const existing = await ClientCredit.findOne({ supplier, idempotencyKey: { $in: creditKeyForms(supplier, idempotencyKey) } }).lean()
-      res.json({ refunded: existing?.amount ?? amount, currency, balance, duplicate: true })
+      res.json({ refunded: existing?.amount ?? amount, currency, balance, duplicate: true, message: 'Already recorded — nothing recorded twice.' })
       return
     }
     if (debit === 'insufficient') {
@@ -272,14 +345,25 @@ export const refundClientCredit = async (req: Request, res: Response) => {
       return
     }
     let journalLinked = false
+    let journalPending = false
+    // 25 Dec 2026 (maint money/dup): a recorder without ManageCash
+    // (Counter) records the refund, but the journal Out stays
+    // pending until ManageCash confirms it — like Counter manual
+    // movements and debit entries. The credit balance is debited
+    // now (the claim is recorded); the drawer moves on confirm.
+    const movementStatus = hasAgencyPermission(req.agency, AgencyPermission.ManageCash)
+      ? 'confirmed' as const
+      : 'pending' as const
     try {
       const journal = await postJournalOut({
         supplier, amount, currency, method,
         note: `Client credit refund: ${reason.slice(0, 900)}`,
         idempotencyKey: `credit-refund-${idempotencyKey}`,
         actor: recordedBy(req),
+        status: movementStatus,
       })
       journalLinked = journal.linked
+      journalPending = journal.status === 'pending'
     } catch (journalErr) {
       // Roll the debit back: balance must never drop without the
       // money-out trace the drawer/bank reconciliation reads.
@@ -287,7 +371,7 @@ export const refundClientCredit = async (req: Request, res: Response) => {
       if (journalErr instanceof JournalOutError) { res.status(409).send(journalErr.message); return }
       throw journalErr
     }
-    res.json({ refunded: amount, currency, balance: Math.max(0, r2(balance - amount)), journalLinked })
+    res.json({ refunded: amount, currency, balance: Math.max(0, r2(balance - amount)), journalLinked, journalPending })
   } catch (err) {
     logger.error('[clientCredit.refund]', err)
     res.status(500).send(i18n.t('ERROR'))

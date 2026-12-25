@@ -43,6 +43,11 @@ export interface JournalOutInput {
   reference?: string
   idempotencyKey: string
   actor?: mongoose.Types.ObjectId | string
+  // 25 Dec 2026 (maint money/dup): 'pending' for recorders without
+  // ManageCash (Counter credit refund) — the Out is recorded but
+  // does not move the drawer until ManageCash confirms it, exactly
+  // like a Counter manual movement / Mechanic expense payment.
+  status?: 'confirmed' | 'pending'
 }
 
 const accountFor = (method: string): bookcarsTypes.CashAccountType => (
@@ -65,14 +70,14 @@ export const assertJournalOutPossible = async (input: Pick<JournalOutInput, 'sup
   }
 }
 
-export const postJournalOut = async (input: JournalOutInput): Promise<{ linked: boolean, movementId?: string }> => {
+export const postJournalOut = async (input: JournalOutInput): Promise<{ linked: boolean, movementId?: string, status?: 'confirmed' | 'pending' }> => {
   const storedKey = journalOutStoredKey(String(input.supplier), input.idempotencyKey)
   // Legacy rows (pre-namespacing) still match, but only within the
   // same supplier - never another agency's movement.
   const existing = await CashMovement.findOne({
     $or: [{ idempotencyKey: storedKey }, { idempotencyKey: input.idempotencyKey, supplier: input.supplier }],
-  }).select('_id').lean()
-  if (existing) return { linked: true, movementId: existing._id.toString() }
+  }).select('_id status').lean()
+  if (existing) return { linked: true, movementId: existing._id.toString(), status: existing.status === 'pending' ? 'pending' : 'confirmed' }
   const account = accountFor(input.method)
   const session = await CashSession.findOne({
     supplier: input.supplier,
@@ -96,19 +101,19 @@ export const postJournalOut = async (input: JournalOutInput): Promise<{ linked: 
       direction: bookcarsTypes.CashMovementDirection.Out,
       amount: input.amount,
       source: bookcarsTypes.CashMovementSource.Adjustment,
-      status: 'confirmed',
+      status: input.status || 'confirmed',
       idempotencyKey: storedKey,
       reference: input.reference,
       note: input.note.slice(0, 1000),
       actor: input.actor,
     })
-    return { linked: true, movementId: movement._id.toString() }
+    return { linked: true, movementId: movement._id.toString(), status: input.status || 'confirmed' }
   } catch (err) {
     if ((err as { code?: number })?.code === 11000) {
       const raced = await CashMovement.findOne({
         $or: [{ idempotencyKey: storedKey }, { idempotencyKey: input.idempotencyKey, supplier: input.supplier }],
-      }).select('_id').lean()
-      if (raced) return { linked: true, movementId: raced._id.toString() }
+      }).select('_id status').lean()
+      if (raced) return { linked: true, movementId: raced._id.toString(), status: raced.status === 'pending' ? 'pending' : 'confirmed' }
     }
     throw err
   }

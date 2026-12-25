@@ -257,8 +257,14 @@ export const create = async (req: Request, res: Response) => {
     }
     // F6 / W3 P-8 — a manual debit / standalone refund entry is ledger
     // only (no provider refund — the money was never taken through a
-    // provider here): accountant-or-above, a recorded reason, source
-    // forced to Adjustment. Counter agents record credits pending only.
+    // provider here): accountant-or-above, a recorded reason.
+    // Counter agents record credits pending only.
+    // 25 Dec 2026 (maint money/dup P0): the source is Manual, not
+    // Adjustment. Adjustment means reclassified money already counted
+    // (credit apply, breakdown carry) and summaries exclude its
+    // credits; forcing real refunds into Adjustment made them vanish
+    // from cash-flow/report income while the drawer dropped. Legacy
+    // Adjustment rent debits still count in both summaries.
     // P0 2026-12-18 — purpose Charge is deposit-kept reclassification,
     // created only by deposit settlement. New money toward a charge is
     // ChargeCash (drawer-linked); a manual Charge credit double-collected.
@@ -342,9 +348,9 @@ export const create = async (req: Request, res: Response) => {
       status: pendingEntry ? bookcarsTypes.RentalPaymentStatus.Pending : undefined,
       purpose: payload.purpose || bookcarsTypes.RentalPaymentPurpose.Rent,
       direction,
-      // A debit is an adjustment, never a manual collection: the source
-      // is forced, not operator-chosen.
-      source: direction === bookcarsTypes.RentalPaymentDirection.Debit ? bookcarsTypes.RentalPaymentSource.Adjustment : undefined,
+      // A debit is a manual refund, never an Adjustment reclass:
+      // the source is forced Manual, not operator-chosen.
+      source: direction === bookcarsTypes.RentalPaymentDirection.Debit ? bookcarsTypes.RentalPaymentSource.Manual : undefined,
       idempotencyKey,
       providerReference,
       actorId: user._id,

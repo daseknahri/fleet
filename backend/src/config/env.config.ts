@@ -2050,6 +2050,10 @@ export interface MaintenanceExpense extends Document {
   recurringKey?: string
   recurringPeriod?: string
   recurringObligation?: Types.ObjectId | null
+  // 25 Dec 2026 (maint money/dup): supplier-namespaced hashed
+  // idempotency key for plain expense create (unique sparse index).
+  // Absent on legacy rows and on recurring-period expenses.
+  idempotencyKey?: string
 }
 
 /** 25 Dec 2026 (Track B) — a stored recurring obligation (insurance

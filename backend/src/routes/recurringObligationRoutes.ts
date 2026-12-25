@@ -13,7 +13,11 @@ const routes = express.Router()
 routes.get(routeNames.due, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports, { allowPlatformAdminAll: true }), recurringObligationController.due)
 routes.get(routeNames.cashflow, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports, { allowPlatformAdminAll: true }), recurringObligationController.cashflow)
 routes.get(routeNames.list, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadExpenses, { allowPlatformAdminAll: true }), recurringObligationController.list)
-routes.post(routeNames.recordPayment, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), recurringObligationController.recordPayment)
+// 25 Dec 2026 (maint money/dup): recording a Monthly payment also
+// needs ReadReports — the Mechanic holds ManageExpenses but cannot
+// see due/cash-flow (no UI door), yet could API-pay an assurance
+// and mark the period paid. Owner/Manager/Accountant unchanged.
+routes.post(routeNames.recordPayment, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports), recurringObligationController.recordPayment)
 routes.post(routeNames.create, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), recurringObligationController.create)
 routes.put(routeNames.update, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), recurringObligationController.update)
 routes.delete(routeNames.delete, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), recurringObligationController.remove)

@@ -10,6 +10,7 @@ const strings = new LocalizedStrings({
     AMOUNT: 'Montant à appliquer',
     APPLY: 'Appliquer au loyer',
     APPLIED: 'Crédit appliqué au loyer.',
+    ALREADY_RECORDED: 'Déjà enregistré — rien n’a été enregistré deux fois.',
     EMPTY: 'Aucun crédit disponible pour ce client.',
   },
   en: {
@@ -18,6 +19,7 @@ const strings = new LocalizedStrings({
     AMOUNT: 'Amount to apply',
     APPLY: 'Apply to rent',
     APPLIED: 'Credit applied to rent.',
+    ALREADY_RECORDED: 'Already recorded — nothing recorded twice.',
     EMPTY: 'No credit available for this client.',
   },
   ar: {
@@ -26,6 +28,7 @@ const strings = new LocalizedStrings({
     AMOUNT: 'المبلغ المراد تطبيقه',
     APPLY: 'تطبيق على الكراء',
     APPLIED: 'تم تطبيق الرصيد على الكراء.',
+    ALREADY_RECORDED: 'مسجل من قبل — لم يُسجل شيء مرتين.',
     EMPTY: 'لا يوجد رصيد متاح لهذا العميل.',
   },
   es: {
@@ -34,6 +37,7 @@ const strings = new LocalizedStrings({
     AMOUNT: 'Importe a aplicar',
     APPLY: 'Aplicar al alquiler',
     APPLIED: 'Crédito aplicado al alquiler.',
+    ALREADY_RECORDED: 'Ya registrado: nada se registró dos veces.',
     EMPTY: 'Sin crédito disponible para este cliente.',
   },
 })

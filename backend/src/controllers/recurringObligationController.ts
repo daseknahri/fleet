@@ -645,18 +645,32 @@ export const cashflow = async (req: Request, res: Response) => {
       ? { supplier: new mongoose.Types.ObjectId(scope.supplier as string) }
       : {}
     const [incomeRows, paymentRows, untrackedRows, dueItems, agentRows, creditRefundRows] = await Promise.all([
-      RentalPayment.aggregate<{ _id: string, total: number }>([
+      RentalPayment.aggregate<{ _id: string, total: number, refunded: number }>([
         {
           $match: {
             ...supplierFilter,
             date: { $gte: range.start, $lt: range.end },
             status: bookcarsTypes.RentalPaymentStatus.Posted,
             // Full-proc B: the summary is in base currency — foreign
-            // legs must never sum 1:1 into MAD, and Adjustment legs
-            // (client-credit apply, breakdown carry) are reclassified
-            // money already counted when first collected.
+            // legs must never sum 1:1 into MAD, and Adjustment
+            // CREDITS (client-credit apply, breakdown carry-in) are
+            // reclassified money already counted when first collected.
+            // 25 Dec 2026 (maint money/dup P0): Adjustment rent /
+            // chargeCash DEBITS are real refunds (manual refund,
+            // overpaid-refund-done) and must count, or a refund
+            // vanishes from income while the drawer drops. Deposit
+            // debits stay excluded (breakdown carry-out is not money
+            // out; deposits are never income), and the reversal pair
+            // is Reversed, never Posted, so it cannot double-count.
             currency: env.BASE_CURRENCY.toUpperCase(),
-            source: { $ne: bookcarsTypes.RentalPaymentSource.Adjustment },
+            $or: [
+              { source: { $ne: bookcarsTypes.RentalPaymentSource.Adjustment } },
+              {
+                source: bookcarsTypes.RentalPaymentSource.Adjustment,
+                direction: bookcarsTypes.RentalPaymentDirection.Debit,
+                purpose: { $in: [bookcarsTypes.RentalPaymentPurpose.Rent, bookcarsTypes.RentalPaymentPurpose.ChargeCash] },
+              },
+            ],
           },
         },
         {
@@ -668,6 +682,15 @@ export const cashflow = async (req: Request, res: Response) => {
                   { $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] },
                   { $multiply: ['$amount', -1] },
                   '$amount',
+                ],
+              },
+            },
+            refunded: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] },
+                  '$amount',
+                  0,
                 ],
               },
             },
@@ -693,12 +716,15 @@ export const cashflow = async (req: Request, res: Response) => {
         { $unwind: '$expenseDoc' },
         { $group: { _id: '$expenseDoc.type', total: { $sum: '$amount' } } },
       ]),
-      // Legacy untracked expenses (no payment records, paidAmount
-      // absent) count as paid on their date — the same reading
-      // financingPaid uses for loan instalments. Once a payment is
-      // recorded paidAmount is set and only the payment counts, so
-      // nothing is ever counted twice.
-      MaintenanceExpense.aggregate<{ _id: string, total: number }>([
+      // 25 Dec 2026 (maint money/dup P0): legacy untracked expenses
+      // (paidAmount absent/null) read as 0 paid — the same reading
+      // as reports and financingPaid. They used to count as fully
+      // paid outs here, so an unpaid oil bill cut the month net by
+      // its full amount with no cash leaving. The amount + count
+      // are surfaced (untrackedOuts/untrackedCount) for backfill
+      // visibility only; they never enter outs or net. New plain
+      // expenses are created paidAmount:0, so this set only shrinks.
+      MaintenanceExpense.aggregate<{ _id: null, total: number, count: number }>([
         {
           $match: {
             ...supplierFilter,
@@ -706,7 +732,7 @@ export const cashflow = async (req: Request, res: Response) => {
             $expr: { $eq: [{ $ifNull: ['$paidAmount', null] }, null] },
           },
         },
-        { $group: { _id: '$type', total: { $sum: '$amount' } } },
+        { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } },
       ]),
       buildDueItems(req, month),
       // Full-proc B: agent settlements and client-credit refunds are
@@ -726,14 +752,12 @@ export const cashflow = async (req: Request, res: Response) => {
     const chargeIncome = purposeTotal(bookcarsTypes.RentalPaymentPurpose.ChargeCash)
     const depositsExcluded = purposeTotal(bookcarsTypes.RentalPaymentPurpose.Deposit)
     const outs = emptyOuts()
-    let untrackedOuts = 0
     for (const row of paymentRows) {
       outs[cashFlowGroupForExpenseType(row._id)] = round2(outs[cashFlowGroupForExpenseType(row._id)] + Number(row.total || 0))
     }
-    for (const row of untrackedRows) {
-      outs[cashFlowGroupForExpenseType(row._id)] = round2(outs[cashFlowGroupForExpenseType(row._id)] + Number(row.total || 0))
-      untrackedOuts = round2(untrackedOuts + Number(row.total || 0))
-    }
+    const untrackedOuts = round2(Number(untrackedRows[0]?.total || 0))
+    const untrackedCount = Number(untrackedRows[0]?.count || 0)
+    const rentRefunded = round2(Number(incomeRows.find((row) => row._id === bookcarsTypes.RentalPaymentPurpose.Rent)?.refunded || 0))
     outs.other = round2(outs.other + Number(agentRows[0]?.total || 0) + Number(creditRefundRows[0]?.total || 0))
     const outsTotal = round2(outs.loan + outs.insurance + outs.maintenance + outs.other)
     const income = round2(rentIncome + chargeIncome)
@@ -747,6 +771,8 @@ export const cashflow = async (req: Request, res: Response) => {
       depositsExcluded,
       outs: { ...outs, total: outsTotal },
       untrackedOuts,
+      untrackedCount,
+      rentRefunded,
       net: round2(income - outsTotal),
       dueUnpaidTotal: round2(dueUnpaid.reduce((s, i) => s + i.remainingAmount, 0)),
       dueUnpaidCount: dueUnpaid.length,

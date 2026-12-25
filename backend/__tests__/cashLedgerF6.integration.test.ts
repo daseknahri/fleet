@@ -705,7 +705,8 @@ describe('F6 / W3 P-8 — manual debit and pending entry edit / delete', () => {
     })
     expect(debit.status).toBe(201)
     expect(debit.body.direction).toBe('debit')
-    expect(debit.body.source).toBe('adjustment')
+    // 25 Dec 2026: manual debit/refund is Manual source so cash-flow/reports count it (was Adjustment, vanished).
+    expect(debit.body.source).toBe('manual')
     expect(debit.body.status).toBe('posted')
     const j = await journal(session._id)
     const out = j.rows.find((row) => row.rentalPayment === debit.body._id)
