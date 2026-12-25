@@ -13,6 +13,11 @@ export const getLanguage = () => {
   if (language === '' || !env.LANGUAGES.includes(language)) {
     language = UserService.getLanguage()
   }
+  if (!env.LANGUAGES.includes(language)) {
+    language = env.LANGUAGES.includes(env.DEFAULT_LANGUAGE)
+      ? env.DEFAULT_LANGUAGE
+      : (env.LANGUAGES[0] || env.DEFAULT_LANGUAGE)
+  }
 
   return language
 }

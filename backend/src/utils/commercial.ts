@@ -60,6 +60,12 @@ const clampInt = (raw: string | undefined, fallback: number, min: number, max: n
 }
 
 const clampAmount = (raw: string | undefined, fallback: number): number => {
+  // A set-but-blank env var (empty Coolify value) is "not
+  // configured", never a real 0 price: Number('') is 0 and used to
+  // turn the founding monthly amount into 0 on every surface.
+  if (raw === undefined || raw.trim() === '') {
+    return fallback
+  }
   const value = Number(raw)
   if (!Number.isFinite(value) || value < 0 || value > 1000000) {
     return fallback

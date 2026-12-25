@@ -62,17 +62,18 @@ describe('contract lifecycle operations', () => {
   // GA5 - a handover is the departure record: it needs the readings.
   // Next pass - BOTH legs are proof: at least one photo each (a slotted
   // photo counts), and the return leg needs its odometer too.
-  // F-08 — a missing photo is PHOTO_REQUIRED, every other failure INVALID.
+  // F-08 — missing proof names its reason (VIDEO_REQUIRED under the
+  // 24 Dec video-default ruling), every other failure INVALID.
   test('handover requires odometer, fuel and a photo; return requires odometer and a photo', () => {
     expect(validateInspectionFields({}, bookcarsTypes.InspectionType.Handover)).toEqual({ ok: false, reason: 'INVALID' })
     expect(validateInspectionFields({ odometer: 100 }, bookcarsTypes.InspectionType.Handover)).toEqual({ ok: false, reason: 'INVALID' })
     expect(validateInspectionFields({ fuelLevel: 80 }, bookcarsTypes.InspectionType.Handover)).toEqual({ ok: false, reason: 'INVALID' })
-    expect(validateInspectionFields({ odometer: 0, fuelLevel: 0 }, bookcarsTypes.InspectionType.Handover)).toEqual({ ok: false, reason: 'PHOTO_REQUIRED' })
+    expect(validateInspectionFields({ odometer: 0, fuelLevel: 0 }, bookcarsTypes.InspectionType.Handover)).toEqual({ ok: false, reason: 'VIDEO_REQUIRED' })
     expect(validateInspectionFields({ odometer: 0, fuelLevel: 0, photoFiles: ['handover.jpg'] }, bookcarsTypes.InspectionType.Handover).ok).toBe(true)
     expect(validateInspectionFields({ odometer: 100, fuelLevel: 80, photos: [{ slot: bookcarsTypes.InspectionPhotoSlot.Front, file: 'front.jpg' }] }, bookcarsTypes.InspectionType.Handover).ok).toBe(true)
     expect(validateInspectionFields({}, bookcarsTypes.InspectionType.Return)).toEqual({ ok: false, reason: 'INVALID' })
     expect(validateInspectionFields({ photoFiles: ['return.jpg'] }, bookcarsTypes.InspectionType.Return)).toEqual({ ok: false, reason: 'INVALID' })
-    expect(validateInspectionFields({ odometer: 100 }, bookcarsTypes.InspectionType.Return)).toEqual({ ok: false, reason: 'PHOTO_REQUIRED' })
+    expect(validateInspectionFields({ odometer: 100 }, bookcarsTypes.InspectionType.Return)).toEqual({ ok: false, reason: 'VIDEO_REQUIRED' })
     expect(validateInspectionFields({ odometer: 100, photoFiles: ['return.jpg'] }, bookcarsTypes.InspectionType.Return).ok).toBe(true)
     expect(validateInspectionFields({ odometer: 0, photoFiles: ['return.jpg'] }, bookcarsTypes.InspectionType.Return).ok).toBe(true)
     expect(validateInspectionFields({}).ok).toBe(true)

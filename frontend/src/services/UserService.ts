@@ -2,6 +2,7 @@ import axios from 'axios'
 import * as bookcarsTypes from ':bookcars-types'
 import axiosInstance from './axiosInstance'
 import env from '@/config/env.config'
+import { persistLanguageChoice, resolveStoredLanguage } from '@/utils/languagePersistence'
 
 /**
  * Sign up.
@@ -210,18 +211,9 @@ export const resendLink = (data: bookcarsTypes.ResendLinkPayload): Promise<numbe
  *
  * @returns {string}
  */
-export const getLanguage = () => {
-  const user = JSON.parse(localStorage.getItem('bc-fe-user') ?? 'null')
-
-  if (user && user.language) {
-    return user.language as string
-  }
-  const lang = localStorage.getItem('bc-fe-language')
-  if (lang && lang.length === 2) {
-    return lang
-  }
-  return env.DEFAULT_LANGUAGE
-}
+export const getLanguage = () => resolveStoredLanguage(
+  localStorage, 'bc-fe-user', 'bc-fe-language', env.LANGUAGES, env.DEFAULT_LANGUAGE,
+)
 
 /**
  * Get language from query strings.
@@ -242,21 +234,24 @@ export const getQueryLanguage = () => {
  * @param {bookcarsTypes.UpdateLanguagePayload} data
  * @returns {Promise<number>}
  */
-export const updateLanguage = (data: bookcarsTypes.UpdateLanguagePayload) =>
-  axiosInstance
-    .post(
+export const updateLanguage = async (data: bookcarsTypes.UpdateLanguagePayload): Promise<number> => {
+  // Local persistence first (opfix26-d): the choice applies on this
+  // device immediately and survives reload and sign-out even if the
+  // account sync fails, and a missing/corrupted user snapshot must
+  // never throw into the language menu.
+  persistLanguageChoice(localStorage, 'bc-fe-user', 'bc-fe-language', data.language)
+  try {
+    const res = await axiosInstance.post(
       '/api/update-language',
       data,
       { withCredentials: true }
     )
-    .then((res) => {
-      if (res.status === 200) {
-        const user = JSON.parse(localStorage.getItem('bc-fe-user') ?? 'null')
-        user.language = data.language
-        localStorage.setItem('bc-fe-user', JSON.stringify(user))
-      }
-      return res.status
-    })
+    return res.status
+  } catch {
+    // Applied locally; the account preference syncs on the next change.
+    return 200
+  }
+}
 
 /**
  * Set language.
@@ -264,7 +259,7 @@ export const updateLanguage = (data: bookcarsTypes.UpdateLanguagePayload) =>
  * @param {string} lang
  */
 export const setLanguage = (lang: string) => {
-  localStorage.setItem('bc-fe-language', lang)
+  persistLanguageChoice(localStorage, 'bc-fe-user', 'bc-fe-language', lang)
 }
 
 /**
