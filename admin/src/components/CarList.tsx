@@ -449,7 +449,7 @@ const CarList = ({
               return (
                 <article key={car._id}>
                   <div className="car">
-                    <img src={bookcarsHelper.joinURL(env.CDN_CARS, car.image)} alt={car.name} className="car-img" />
+                    <img src={bookcarsHelper.joinURL(env.CDN_CARS, car.image)} alt={car.name?.trim() ? car.name : strings.UNNAMED_CAR} className="car-img" />
                     <div className="car-footer">
                       <div className="car-footer-row1">
                         <div className="rating">
@@ -477,14 +477,20 @@ const CarList = ({
                           </div>
                         )}
                       </div>
-                      {!hideSupplier && (
+                      {!hideSupplier && (car.supplierMissing ? (
+                        // Opfix27 C: orphan live car - label it, never
+                        // link to an agency that no longer exists.
+                        <div className="supplier-badge">
+                          <span className="supplier-badge-info">{strings.SUPPLIER_MISSING}</span>
+                        </div>
+                      ) : (
                         <SupplierBadge supplier={car.supplier} />
-                      )}
+                      ))}
                     </div>
                   </div>
                   <div className="car-info">
                     <div className="car-info-header">
-                      <div className="name"><h2>{car.name}</h2></div>
+                      <div className="name"><h2>{car.name?.trim() ? car.name : strings.UNNAMED_CAR}</h2></div>
                       {!hidePrice && <div className="price">{`${bookcarsHelper.formatPrice(car.dailyPrice, commonStrings.CURRENCY, language as string)}${commonStrings.DAILY}`}</div>}
                     </div>
                     {car.licensePlate && <div className="license-plate">{car.licensePlate}</div>}

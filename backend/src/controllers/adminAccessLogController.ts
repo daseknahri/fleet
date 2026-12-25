@@ -6,6 +6,7 @@ import AdminAccessLog from '../models/AdminAccessLog'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
+import { accessLogRowKey } from '../utils/accessLogDedupe'
 
 /**
  * GH-07 — read the platform-admin cross-agency access audit log.
@@ -18,7 +19,12 @@ import { parsePagination, pagedResponse, paginationSkip } from '../utils/paginat
  * substring (e.g. 'car:' or 'agency:readExpenses'). Newest first;
  * actor/agency populated with fullName + email. Pagination follows
  * the finance-list convention: no page/size params returns the full
- * filtered array, with them a PagedResult { rows, total, page, size }.
+ * filtered array, with them a PagedResult { rows, total, page, size }
+ * plus `boundary` (Opfix27 C): the repeat-collapse keys of the rows
+ * immediately before/after the page, so the UI can label a repeat
+ * group split across the page boundary as continuing instead of
+ * showing two apparently separate groups. Bounded: two extra
+ * single-row queries, never a full-log scan.
  */
 export const list = async (req: Request, res: Response) => {
   try {
@@ -49,16 +55,42 @@ export const list = async (req: Request, res: Response) => {
       filter.action = { $regex: escapeStringRegexp(req.query.action), $options: 'i' }
     }
     const query = AdminAccessLog.find(filter)
-      .sort({ createdAt: -1 })
+      // Opfix27 C: _id tiebreak - page boundaries (and the boundary
+      // neighbours below) must be deterministic for equal timestamps.
+      .sort({ createdAt: -1, _id: -1 })
       .populate('actor', 'fullName email')
       .populate('agency', 'fullName email')
     if (!parsed.pagination) {
       res.json(await query)
       return
     }
-    const total = await AdminAccessLog.countDocuments(filter)
-    const rows = await query.skip(paginationSkip(parsed.pagination)).limit(parsed.pagination.size)
-    res.json(pagedResponse(rows, total, parsed.pagination))
+    const skip = paginationSkip(parsed.pagination)
+    const [total, rows, prevRow, nextRow] = await Promise.all([
+      AdminAccessLog.countDocuments(filter),
+      query.skip(skip).limit(parsed.pagination.size),
+      skip > 0
+        ? AdminAccessLog.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip - 1).limit(1)
+          .select('actor agency action method path').lean()
+        : Promise.resolve([]),
+      AdminAccessLog.find(filter).sort({ createdAt: -1, _id: -1 })
+        .skip(skip + parsed.pagination.size).limit(1)
+        .select('actor agency action method path').lean(),
+    ])
+    const boundaryKey = (found: Array<{
+      actor?: unknown, agency?: unknown, action?: unknown, method?: unknown, path?: unknown,
+    }>) => (found.length > 0
+      ? accessLogRowKey({
+        actor: found[0].actor ? String(found[0].actor) : null,
+        agency: found[0].agency ? String(found[0].agency) : null,
+        action: String(found[0].action || ''),
+        method: found[0].method ? String(found[0].method) : undefined,
+        path: found[0].path ? String(found[0].path) : undefined,
+      })
+      : null)
+    res.json({
+      ...pagedResponse(rows, total, parsed.pagination),
+      boundary: { prevKey: boundaryKey(prevRow), nextKey: boundaryKey(nextRow) },
+    })
   } catch (err) {
     logger.error(`[adminAccessLog.list] ${i18n.t('ERROR')}`, err)
     res.status(500).send(i18n.t('ERROR'))

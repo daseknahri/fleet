@@ -17,7 +17,9 @@ import * as AdminAccessLogService from '@/services/AdminAccessLogService'
 import type { AdminAccessLogRow } from '@/services/AdminAccessLogService'
 import {
   collapseAccessLogRows, accessLogLabelKey, humanizeAccessPath, humanizeAccessAction,
+  accessLogBoundaryContinuation,
 } from '@/utils/accessLogLabels'
+import type { AdminAccessLogBoundary } from '@/services/AdminAccessLogService'
 
 const uiLocale = () => {
   const language = UserService.getLanguage()
@@ -44,6 +46,8 @@ const AdminAccessLog = () => {
   const [user, setUser] = useState<bookcarsTypes.User>()
   const denied = !!user && !helper.admin(user)
   const [rows, setRows] = useState<AdminAccessLogRow[]>([])
+  // Opfix27 C: boundary neighbours' collapse keys from the server.
+  const [boundary, setBoundary] = useState<AdminAccessLogBoundary | null>(null)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(0)
   const [size] = useState(env.PAGE_SIZE)
@@ -68,6 +72,7 @@ const AdminAccessLog = () => {
       })
       const list = Array.isArray(data) ? data : data.rows || []
       setRows(list)
+      setBoundary(Array.isArray(data) ? null : data.boundary || null)
       setTotal(Array.isArray(data) ? list.length : data.total || 0)
     } catch (err) {
       setLoadError(true)
@@ -104,6 +109,9 @@ const AdminAccessLog = () => {
   // Opfix26 C - consecutive identical polling rows collapse into one
   // row with a repeat count (audit rows themselves are untouched).
   const collapsedRows = collapseAccessLogRows(rows)
+  // Opfix27 C: a repeat group split by the page boundary is labelled
+  // as continuing on the neighbouring page, not as a separate group.
+  const continuation = accessLogBoundaryContinuation(collapsedRows, boundary)
   const pathLabel = (path?: string) => {
     const key = accessLogLabelKey(path)
     return key ? (strings as unknown as Record<string, string>)[key] : humanizeAccessPath(path)
@@ -172,14 +180,21 @@ const AdminAccessLog = () => {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {collapsedRows.map((row) => (
+                  {collapsedRows.map((row, index) => {
+                    const continuesFromPrev = index === 0 && continuation.firstContinuesFromPrev
+                    const continuesOnNext = index === collapsedRows.length - 1 && continuation.lastContinuesToNext
+                    return (
                     <TableRow key={row._id}>
                       <TableCell>
                         {formatDate(row.createdAt)}
-                        {row.repeats > 1 && (
+                        {(row.repeats > 1 || continuesFromPrev || continuesOnNext) && (
                           <div>
                             <small title={`${formatDate(row.firstAt)} - ${formatDate(row.createdAt)}`}>
-                              {strings.REPEATS.replace('{count}', String(row.repeats))}
+                              {[
+                                row.repeats > 1 ? strings.REPEATS.replace('{count}', String(row.repeats)) : '',
+                                continuesFromPrev ? strings.CONTINUES_FROM_PREV : '',
+                                continuesOnNext ? strings.CONTINUES_ON_NEXT : '',
+                              ].filter(Boolean).join(' · ')}
                             </small>
                           </div>
                         )}
@@ -196,7 +211,8 @@ const AdminAccessLog = () => {
                         {row.path && <div><small>{row.path}</small></div>}
                       </TableCell>
                     </TableRow>
-                  ))}
+                    )
+                  })}
                 </TableBody>
               </Table>
               <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', marginTop: 2 }}>

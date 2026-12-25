@@ -2286,6 +2286,15 @@ export interface Car {
   service?: CarService
   /** GA-PAR-22: trash / restore (see backend models/Car.ts). */
   deletedAt?: Date | null
+  // Opfix27 C: attached by getCars/getCar (never stored). True when
+  // the car's supplier user no longer exists - the row carries a
+  // placeholder supplier ({ _id: orphan id, fullName: '' }) and the
+  // admin list labels it instead of hiding the live car.
+  supplierMissing?: boolean
+  // Opfix27 C: attached by getCars/getCar (never stored). True when
+  // the car has neither name nor license plate, so the admin list
+  // shows a placeholder label instead of a blank card.
+  identityMissing?: boolean
   deletedBy?: string | User
   deletedByName?: string
   deleteReason?: string

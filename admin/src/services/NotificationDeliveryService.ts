@@ -5,7 +5,8 @@ import axiosInstance from './axiosInstance'
  * F8 / W5 N3 — notification delivery log: every send attempt (in-app,
  * email, push), one row per recipient per channel, newest first.
  * The list is unpaginated (no page/size params) so the response is
- * the plain filtered array.
+ * the plain filtered array. `status` accepts a comma list
+ * (e.g. 'failed,queued,sending'); use listPaged for a bounded page.
  */
 export const list = (
   supplier?: string,
@@ -32,5 +33,25 @@ export const retry = (id: string): Promise<bookcarsTypes.NotificationDelivery> =
       `/api/notification-deliveries/${encodeURIComponent(id)}/retry`,
       {},
       { withCredentials: true },
+    )
+    .then((res) => res.data)
+
+/**
+ * Opfix27 C - one bounded page of the delivery log plus the exact
+ * total ({ rows, total, page, size }), so the Notifications
+ * delivery-problems section fetches the latest 20 problems instead
+ * of every failed/queued/sending row.
+ */
+export const listPaged = (
+  supplier: string | undefined,
+  filters: { status?: string, channel?: string, templateKey?: string, page: number, size: number },
+): Promise<bookcarsTypes.PagedResult<bookcarsTypes.NotificationDelivery>> =>
+  axiosInstance
+    .get(
+      '/api/notification-deliveries',
+      {
+        withCredentials: true,
+        params: { ...(supplier ? { supplier } : {}), ...filters },
+      },
     )
     .then((res) => res.data)
