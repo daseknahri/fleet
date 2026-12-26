@@ -188,6 +188,17 @@ const UpdateCar = () => {
   const franchiseReducedInvalid = franchiseApplies && Number(franchiseWatch) > 0 && franchiseReducedWatch !== '' && Number(franchiseReducedWatch) >= Number(franchiseWatch)
   const technicalInspectionExpiryDate = useWatch({ control, name: 'technicalInspectionExpiryDate' })
   const vignetteExpiryDate = useWatch({ control, name: 'vignetteExpiryDate' })
+
+  // 26 Dec 2026 compact papers: one row per paper owns its date.
+  const handlePaperExpiryChange = (kind: bookcarsTypes.CarDocumentKind, date: Date | null) => {
+    if (kind === bookcarsTypes.CarDocumentKind.Insurance) {
+      setValue('insuranceExpiryDate', date)
+    } else if (kind === bookcarsTypes.CarDocumentKind.TechnicalInspection) {
+      setValue('technicalInspectionExpiryDate', date)
+    } else if (kind === bookcarsTypes.CarDocumentKind.Vignette) {
+      setValue('vignetteExpiryDate', date)
+    }
+  }
   // Scorecard #17: garage block.
   const garageSince = useWatch({ control, name: 'garageSince' })
   const garageExpectedBack = useWatch({ control, name: 'garageExpectedBack' })
@@ -1147,47 +1158,27 @@ const UpdateCar = () => {
             )}
             </>)}
 
-            {/* GA-PAR-08: document expiry dates */}
+            {/* 26 Dec 2026 compact papers: ONE documents block.
+                Each paper is one row (label + expiry date + its own
+                upload, filed files inline) inside CarMedia; the long
+                help lives behind the (?) icon, not as paragraphs. */}
             <div className="info">
               <InfoIcon />
               <span>{strings.DOCUMENTS_HEADING}</span>
+              <HelpIcon text={`${strings.DOCUMENTS_HELP} ${helpStrings.CAR_C30}`} />
             </div>
-            <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.DOCUMENTS_HELP}</p>
-
-            <FormControl fullWidth margin="dense">
-              <DatePicker
-                label={strings.INSURANCE_EXPIRY}
-                value={insuranceExpiryDate || undefined}
-                variant="standard"
-                onChange={(date) => setValue('insuranceExpiryDate', date)}
-                language={(user && user.language) || env.DEFAULT_LANGUAGE}
+            {car && (
+              <CarMedia
+                car={car}
+                section="documents"
+                expiries={{
+                  insurance: insuranceExpiryDate || null,
+                  technicalInspection: technicalInspectionExpiryDate || null,
+                  vignette: vignetteExpiryDate || null,
+                }}
+                onExpiryChange={handlePaperExpiryChange}
               />
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
-              <DatePicker
-                label={strings.TECHNICAL_INSPECTION_EXPIRY}
-                value={technicalInspectionExpiryDate || undefined}
-                variant="standard"
-                onChange={(date) => setValue('technicalInspectionExpiryDate', date)}
-                language={(user && user.language) || env.DEFAULT_LANGUAGE}
-              />
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
-              <DatePicker
-                label={strings.VIGNETTE_EXPIRY}
-                value={vignetteExpiryDate || undefined}
-                variant="standard"
-                onChange={(date) => setValue('vignetteExpiryDate', date)}
-                language={(user && user.language) || env.DEFAULT_LANGUAGE}
-              />
-            </FormControl>
-
-            {/* Filed papers in the same section: upload/list here,
-                dates above — one place for insurance/inspection/
-                vignette (upload syncs the date, date syncs file). */}
-            {car && <CarMedia car={car} section="documents" />}
+            )}
 
             {/* F5b (W2-19): insurance policy data — provider + policy
                 number live next to the insurance expiry date above. */}
@@ -1213,8 +1204,11 @@ const UpdateCar = () => {
             {/* Owner controls (19 Dec 2026): per-car insurance type +
                 franchise + rachat price, editable by Owner/Manager.
                 Starting values are research defaults, never locked. */}
-            <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.INSURANCE_CONTROLS_HELP}</p>
-            <p className="form-help">{helpStrings.CAR_C21}</p>
+            <details className="car-help-details">
+              <summary>{strings.INSURANCE_HELP_TITLE}</summary>
+              <p>{strings.INSURANCE_CONTROLS_HELP}</p>
+              <p>{helpStrings.CAR_C21}</p>
+            </details>
             <FormControl fullWidth margin="dense">
               <InputLabel id="insurance-type-label">{strings.INSURANCE_TYPE}</InputLabel>
               <Select

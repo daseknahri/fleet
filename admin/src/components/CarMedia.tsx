@@ -1,11 +1,6 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import {
   IconButton,
-  List,
-  ListItem,
-  ListItemText,
-  MenuItem,
-  Select,
   TextField,
   Typography,
 } from '@mui/material'
@@ -17,8 +12,6 @@ import {
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import { strings as commonStrings } from '@/lang/common'
-import { strings as helpStrings } from '@/lang/help-texts'
-import HelpIcon from '@/components/HelpIcon'
 import { strings } from '@/lang/create-car'
 import * as CarService from '@/services/CarService'
 import * as helper from '@/utils/helper'
@@ -26,14 +19,26 @@ import env from '@/config/env.config'
 
 import '@/assets/css/car-media.css'
 
+/** Expiry dates of the three dated papers, owned by the car form
+ * (one date per paper, in the same row as its upload — 26 Dec 2026
+ * compact documents: no second expiry field in the upload row). */
+export interface CarPaperExpiries {
+  insurance?: Date | null
+  technicalInspection?: Date | null
+  vignette?: Date | null
+}
+
 interface CarMediaProps {
   car: bookcarsTypes.Car
   className?: string
   onChange?: (car: bookcarsTypes.Car) => void
   /** 22 Dec 2026 documents merge: 'gallery' = photos only (top of
    * UpdateCar), 'documents' = filed papers only (inside the one
-   * Documents section, under the expiry dates), 'all' = both. */
+   * Documents section), 'all' = both. */
   section?: 'all' | 'gallery' | 'documents'
+  /** Form-owned paper expiry dates for the documents rows. */
+  expiries?: CarPaperExpiries
+  onExpiryChange?: (kind: bookcarsTypes.CarDocumentKind, date: Date | null) => void
 }
 
 /** F5b (W2-14): localised labels — raw enum values are never rendered. */
@@ -52,6 +57,200 @@ export const carDocumentKindLabel = (kind?: string): string => {
 
 const CAR_GALLERY_MAX_IMAGES = 8
 
+const DATED_KINDS = [
+  bookcarsTypes.CarDocumentKind.Insurance,
+  bookcarsTypes.CarDocumentKind.TechnicalInspection,
+  bookcarsTypes.CarDocumentKind.Vignette,
+]
+
+/** Local yyyy-mm-dd for a native date input (no UTC day shift). */
+const paperDateValue = (date?: Date | string | null): string => {
+  if (!date) {
+    return ''
+  }
+  const d = date instanceof Date ? date : new Date(date)
+  if (Number.isNaN(d.getTime())) {
+    return ''
+  }
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+const parsePaperDate = (value: string): Date | null => {
+  if (!value) {
+    return null
+  }
+  const date = new Date(`${value}T10:00:00`)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+interface CarPaperRowsProps {
+  expiries: CarPaperExpiries
+  onExpiryChange: (kind: bookcarsTypes.CarDocumentKind, date: Date | null) => void
+  documents?: bookcarsTypes.CarDocument[]
+  uploading?: boolean
+  /** CreateCar: the car does not exist yet, uploads unlock after
+   * the first save (the page shows that one small hint). */
+  uploadDisabled?: boolean
+  idPrefix: string
+  onUpload?: (kind: bookcarsTypes.CarDocumentKind, file: File, expiryDate?: string) => void
+  onView?: (doc: bookcarsTypes.CarDocument) => void
+  onDelete?: (doc: bookcarsTypes.CarDocument) => void
+}
+
+/**
+ * 26 Dec 2026 compact documents (screenshot: expiry dates, then the
+ * same papers again as an upload list, then long help). One row per
+ * paper: label + expiry date + its own upload button; filed files
+ * sit inline under their paper with view/delete. The Other row
+ * keeps an optional expiry for its upload. Shared by UpdateCar
+ * (through CarMedia, uploads live) and CreateCar (dates only until
+ * first save), so both forms show the same one documents block.
+ */
+export const CarPaperRows = ({
+  expiries,
+  onExpiryChange,
+  documents = [],
+  uploading = false,
+  uploadDisabled = false,
+  idPrefix,
+  onUpload,
+  onView,
+  onDelete,
+}: CarPaperRowsProps) => {
+  const [otherExpiry, setOtherExpiry] = useState('')
+  const inputsRef = useRef<Record<string, HTMLInputElement | null>>({})
+
+  const rows: Array<{
+    kind: bookcarsTypes.CarDocumentKind
+    expiryLabel: string
+    value: string
+    onDateChange: (value: string) => void
+  }> = [
+    {
+      kind: bookcarsTypes.CarDocumentKind.Insurance,
+      expiryLabel: strings.INSURANCE_EXPIRY,
+      value: paperDateValue(expiries.insurance),
+      onDateChange: (value) => onExpiryChange(bookcarsTypes.CarDocumentKind.Insurance, parsePaperDate(value)),
+    },
+    {
+      kind: bookcarsTypes.CarDocumentKind.TechnicalInspection,
+      expiryLabel: strings.TECHNICAL_INSPECTION_EXPIRY,
+      value: paperDateValue(expiries.technicalInspection),
+      onDateChange: (value) => onExpiryChange(bookcarsTypes.CarDocumentKind.TechnicalInspection, parsePaperDate(value)),
+    },
+    {
+      kind: bookcarsTypes.CarDocumentKind.Vignette,
+      expiryLabel: strings.VIGNETTE_EXPIRY,
+      value: paperDateValue(expiries.vignette),
+      onDateChange: (value) => onExpiryChange(bookcarsTypes.CarDocumentKind.Vignette, parsePaperDate(value)),
+    },
+    {
+      kind: bookcarsTypes.CarDocumentKind.Other,
+      expiryLabel: strings.CAR_DOCUMENT_EXPIRY,
+      value: otherExpiry,
+      onDateChange: setOtherExpiry,
+    },
+  ]
+
+  const docsFor = (kind: bookcarsTypes.CarDocumentKind): bookcarsTypes.CarDocument[] => (
+    kind === bookcarsTypes.CarDocumentKind.Other
+      ? documents.filter((doc) => !DATED_KINDS.includes(doc.kind as bookcarsTypes.CarDocumentKind))
+      : documents.filter((doc) => doc.kind === kind)
+  )
+
+  const handleUploadClick = (kind: bookcarsTypes.CarDocumentKind) => {
+    const upload = inputsRef.current[kind]
+    if (!upload) {
+      return
+    }
+    upload.value = ''
+    setTimeout(() => {
+      upload.click()
+    }, 0)
+  }
+
+  return (
+    <div className="car-paper-rows">
+      {rows.map((row) => {
+        const label = carDocumentKindLabel(row.kind)
+        const uploadLabel = `${commonStrings.UPLOAD_DOCUMENT} — ${label}`
+        return (
+          <div key={row.kind} className="car-paper-block">
+            <div className="car-paper-row">
+              <span className="car-paper-label">{label}</span>
+              <TextField
+                size="small"
+                type="date"
+                variant="standard"
+                value={row.value}
+                onChange={(e) => row.onDateChange(e.target.value)}
+                className="car-paper-date"
+                slotProps={{ htmlInput: { 'aria-label': row.expiryLabel, dir: 'ltr' } }}
+              />
+              <IconButton
+                size="small"
+                className="car-paper-upload"
+                aria-label={uploadLabel}
+                title={uploadLabel}
+                disabled={uploading || uploadDisabled || !onUpload}
+                onClick={() => handleUploadClick(row.kind)}
+              >
+                <UploadIcon className="icon" />
+              </IconButton>
+              <input
+                id={`${idPrefix}-${row.kind}`}
+                ref={(el) => {
+                  inputsRef.current[row.kind] = el
+                }}
+                type="file"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file && onUpload) {
+                    onUpload(row.kind, file, row.value || undefined)
+                  }
+                }}
+              />
+            </div>
+            {docsFor(row.kind).map((doc) => {
+              const name = doc.originalName || doc.file
+              const docExpiry = paperDateValue(doc.expiryDate)
+              return (
+                <div key={doc.file} className="car-paper-doc">
+                  <span className="car-paper-doc-name" title={name}>{name}</span>
+                  {docExpiry && docExpiry !== row.value && (
+                    <span className="car-paper-doc-expiry" dir="ltr">{docExpiry}</span>
+                  )}
+                  {onView && (
+                    <IconButton
+                      size="small"
+                      className="car-paper-doc-action"
+                      aria-label={`${commonStrings.VIEW_DOCUMENT} — ${name}`}
+                      onClick={() => onView(doc)}
+                    >
+                      <ViewIcon className="icon" />
+                    </IconButton>
+                  )}
+                  {onDelete && (
+                    <IconButton
+                      size="small"
+                      className="car-paper-doc-action"
+                      aria-label={`${commonStrings.DELETE} — ${name}`}
+                      onClick={() => onDelete(doc)}
+                    >
+                      <DeleteIcon className="icon" />
+                    </IconButton>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 /**
  * F5b (W2-14): gallery + car documents for one car, managed from
  * UpdateCar (the car must exist first, so CreateCar has no gallery).
@@ -60,16 +259,44 @@ const CAR_GALLERY_MAX_IMAGES = 8
  * privately stored (insurance, technical inspection, vignette, other)
  * and downloaded through the authenticated document route.
  */
-const CarMedia = ({ car, className, onChange, section = 'all' }: CarMediaProps) => {
+const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpiryChange }: CarMediaProps) => {
   const [images, setImages] = useState<string[]>(car.images || [])
   const [documents, setDocuments] = useState<bookcarsTypes.CarDocument[]>(car.documents || [])
-  const [kind, setKind] = useState<string>(bookcarsTypes.CarDocumentKind.Insurance)
-  const [expiryDate, setExpiryDate] = useState<string>('')
   const [uploading, setUploading] = useState(false)
+  // Fallback when the form does not own the dates: seed from the car
+  // and report changes through onChange like the gallery does.
+  const [localExpiries, setLocalExpiries] = useState<CarPaperExpiries>({
+    insurance: car.insuranceExpiryDate ? new Date(car.insuranceExpiryDate) : null,
+    technicalInspection: car.technicalInspectionExpiryDate ? new Date(car.technicalInspectionExpiryDate) : null,
+    vignette: car.vignetteExpiryDate ? new Date(car.vignetteExpiryDate) : null,
+  })
 
   const galleryInputId = `upload-car-image-${car._id}`
-  const documentInputId = `upload-car-document-${car._id}`
   const galleryFull = images.length >= CAR_GALLERY_MAX_IMAGES
+
+  const handleExpiryChange = (kind: bookcarsTypes.CarDocumentKind, date: Date | null) => {
+    if (onExpiryChange) {
+      onExpiryChange(kind, date)
+      return
+    }
+    const next = { ...localExpiries }
+    if (kind === bookcarsTypes.CarDocumentKind.Insurance) {
+      next.insurance = date
+    } else if (kind === bookcarsTypes.CarDocumentKind.TechnicalInspection) {
+      next.technicalInspection = date
+    } else if (kind === bookcarsTypes.CarDocumentKind.Vignette) {
+      next.vignette = date
+    }
+    setLocalExpiries(next)
+    if (onChange) {
+      onChange({
+        ...car,
+        insuranceExpiryDate: next.insurance || undefined,
+        technicalInspectionExpiryDate: next.technicalInspection || undefined,
+        vignetteExpiryDate: next.vignette || undefined,
+      })
+    }
+  }
 
   const handleGalleryUploadClick = () => {
     const upload = document.getElementById(galleryInputId) as HTMLInputElement
@@ -120,27 +347,21 @@ const CarMedia = ({ car, className, onChange, section = 'all' }: CarMediaProps) 
     }
   }
 
-  const handleDocumentUploadClick = () => {
-    const upload = document.getElementById(documentInputId) as HTMLInputElement
-    upload.value = ''
-    setTimeout(() => {
-      upload.click()
-    }, 0)
-  }
-
-  const handleDocumentChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0) {
-      return
-    }
-    const file = e.target.files[0]
+  // Per-kind upload: the row's date is the document expiry, and a
+  // renewed paper returned by the server syncs the form date, so
+  // saving the form can never revert the renewal (one date, one row).
+  const handleDocumentUpload = async (kind: bookcarsTypes.CarDocumentKind, file: File, expiryDate?: string) => {
     try {
       setUploading(true)
-      const res = await CarService.uploadCarDocument(car._id!, file, kind, expiryDate || undefined)
+      const res = await CarService.uploadCarDocument(car._id!, file, kind, expiryDate)
       if (res.status === 200 && res.data) {
         const _documents = [...documents, res.data]
         setDocuments(_documents)
         if (onChange) {
           onChange({ ...car, documents: _documents })
+        }
+        if (DATED_KINDS.includes(kind) && res.data.expiryDate) {
+          handleExpiryChange(kind, new Date(res.data.expiryDate))
         }
       } else {
         helper.error()
@@ -169,6 +390,11 @@ const CarMedia = ({ car, className, onChange, section = 'all' }: CarMediaProps) 
     }
   }
 
+  const handleDocumentView = (doc: bookcarsTypes.CarDocument) => {
+    const url = `${env.API_HOST.replace(/\/$/, '')}/api/car-document/${car._id}/${encodeURIComponent(doc.file)}`
+    void helper.openAuthenticatedDocument(url)
+  }
+
   return (
     <div className={`car-media ${className || ''}`}>
       {section !== 'documents' && (<>
@@ -194,67 +420,18 @@ const CarMedia = ({ car, className, onChange, section = 'all' }: CarMediaProps) 
       </div>
       <input id={galleryInputId} type="file" accept="image/*" hidden onChange={handleGalleryChange} />
       </>)}
-      {section !== 'gallery' && (<>
-
-      <Typography variant="subtitle2" className="car-media-title">{strings.CAR_DOCUMENTS_HEADING}<HelpIcon text={helpStrings.CAR_C30} /></Typography>
-      {documents.length === 0 && (
-        <Typography variant="body2" className="car-media-empty">—</Typography>
-      )}
-      <List dense disablePadding>
-        {documents.map((doc) => (
-          <ListItem key={doc.file} disableGutters className="car-media-item">
-            <ListItemText
-              primary={doc.originalName || doc.file}
-              secondary={doc.expiryDate
-                ? `${carDocumentKindLabel(doc.kind)} · ${new Date(doc.expiryDate).toISOString().slice(0, 10)}`
-                : carDocumentKindLabel(doc.kind)}
-            />
-            <IconButton
-              size="small"
-              aria-label={commonStrings.VIEW_DOCUMENT}
-              onClick={() => {
-                const url = `${env.API_HOST.replace(/\/$/, '')}/api/car-document/${car._id}/${encodeURIComponent(doc.file)}`
-                void helper.openAuthenticatedDocument(url)
-              }}
-            >
-              <ViewIcon className="icon" />
-            </IconButton>
-            <IconButton size="small" onClick={() => handleDocumentDelete(doc)}>
-              <DeleteIcon className="icon" />
-            </IconButton>
-          </ListItem>
-        ))}
-      </List>
-      <div className="car-media-upload">
-        <Select
-          size="small"
-          variant="standard"
-          value={kind}
-          onChange={(e) => setKind(e.target.value)}
-          className="car-media-kind"
-        >
-          <MenuItem value={bookcarsTypes.CarDocumentKind.Insurance}>{strings.CAR_DOCUMENT_KIND_INSURANCE}</MenuItem>
-          <MenuItem value={bookcarsTypes.CarDocumentKind.TechnicalInspection}>{strings.CAR_DOCUMENT_KIND_TECHNICAL_INSPECTION}</MenuItem>
-          <MenuItem value={bookcarsTypes.CarDocumentKind.Vignette}>{strings.CAR_DOCUMENT_KIND_VIGNETTE}</MenuItem>
-          <MenuItem value={bookcarsTypes.CarDocumentKind.Other}>{strings.CAR_DOCUMENT_KIND_OTHER}</MenuItem>
-        </Select>
-        <TextField
-          size="small"
-          type="date"
-          variant="standard"
-          label={strings.CAR_DOCUMENT_EXPIRY}
-          InputLabelProps={{ shrink: true }}
-          value={expiryDate}
-          onChange={(e) => setExpiryDate(e.target.value)}
-          className="car-media-expiry"
+      {section !== 'gallery' && (
+        <CarPaperRows
+          expiries={expiries || localExpiries}
+          onExpiryChange={handleExpiryChange}
+          documents={documents}
+          uploading={uploading}
+          idPrefix={`upload-car-document-${car._id}`}
+          onUpload={(kind, file, expiryDate) => void handleDocumentUpload(kind, file, expiryDate)}
+          onView={handleDocumentView}
+          onDelete={(doc) => void handleDocumentDelete(doc)}
         />
-        <IconButton size="small" onClick={handleDocumentUploadClick} disabled={uploading} title={commonStrings.UPLOAD_DOCUMENT}>
-          <UploadIcon className="icon" />
-        </IconButton>
-        <span className="car-media-upload-label">{commonStrings.UPLOAD_DOCUMENT}</span>
-      </div>
-      <input id={documentInputId} type="file" hidden onChange={handleDocumentChange} />
-      </>)}
+      )}
     </div>
   )
 }

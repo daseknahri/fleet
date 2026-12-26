@@ -133,6 +133,7 @@
     "__tests__/heavy20261226b.test.ts",
     "__tests__/maintAudit20261226b.integration.test.ts",
     "__tests__/uiCompact20261226.test.ts",
+    "__tests__/carDocsCompact20261226.test.ts",
     "__tests__/trash500Sweep20261226.integration.test.ts",
     "dist",
     "node_modules"

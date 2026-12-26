@@ -25,7 +25,10 @@ describe('car documents one section (22 Dec 2026)', () => {
   test('UpdateCar: gallery at top, documents inside expiry section', () => {
     const ui = read('admin/src/pages/UpdateCar.tsx')
     expect(ui).toContain('<CarMedia car={car} section="gallery" />')
-    expect(ui).toContain('<CarMedia car={car} section="documents" />')
+    // 26 Dec 2026 compact rows: documents CarMedia now also receives
+    // the form expiry dates (one row per paper, no duplicate fields).
+    expect(ui).toContain('section="documents"')
+    expect(ui).toContain('onExpiryChange={handlePaperExpiryChange}')
     const dates = ui.indexOf('strings.DOCUMENTS_HEADING')
     const files = ui.indexOf('section="documents"')
     expect(dates).toBeGreaterThan(-1)

@@ -35,14 +35,9 @@ div.car-media .car-media-thumb img {
 div.car-media .car-media-thumb-delete {
   position: absolute;
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
   background: rgba(255, 255, 255, 0.8);
   padding: 2px;
-}
-
-div.car-media .car-media-item {
-  padding-top: 2px;
-  padding-bottom: 2px;
 }
 
 div.car-media .car-media-upload {
@@ -58,10 +53,88 @@ div.car-media .car-media-upload-label {
   font-size: 0.85rem;
 }
 
-div.car-media .car-media-kind {
-  min-width: 140px;
+/* 26 Dec 2026 compact papers: one row per paper
+   (label + expiry date + its own upload), filed files inline
+   under their paper. Logical properties keep Arabic RTL clean:
+   the label starts, the upload ends, dates stay LTR digits. */
+.car-paper-rows {
+  margin-top: 2px;
 }
 
-div.car-media .car-media-expiry {
-  width: 150px;
+.car-paper-block {
+  border-bottom: 1px solid rgb(0 0 0 / 8%);
+  padding: 2px 0;
+}
+
+.car-paper-block:last-child {
+  border-bottom: 0;
+}
+
+.car-paper-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+}
+
+.car-paper-label {
+  flex: 0 1 118px;
+  min-width: 76px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: start;
+  overflow-wrap: break-word;
+}
+
+.car-paper-date {
+  flex: 1 1 132px;
+  min-width: 0;
+}
+
+.car-paper-date input {
+  font-size: 0.92rem;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.car-paper-upload {
+  flex: 0 0 auto;
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.car-paper-doc {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 12px;
+  min-height: 32px;
+  font-size: 0.82rem;
+  color: #444;
+}
+
+.car-paper-doc-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+  unicode-bidi: plaintext;
+}
+
+.car-paper-doc-expiry {
+  flex: 0 0 auto;
+  color: #5f6b68;
+  unicode-bidi: isolate;
+}
+
+.car-paper-doc-action {
+  flex: 0 0 auto;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 6px;
 }
