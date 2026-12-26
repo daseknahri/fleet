@@ -81,7 +81,7 @@ import * as UserService from '@/services/UserService'
 import { strings as feedbackStrings } from '@/lang/action-feedback'
 import { strings as helpStrings } from '@/lang/help-texts'
 import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, uiLocale, MAX_MONEY_AMOUNT } from '@/utils/format'
-import { dateRangeValid, isMoneyValue } from '@/utils/formValidation'
+import { dateRangeValid, isIntervalValue, isMoneyValue, isOdometerValue, parseStrictNumber } from '@/utils/formValidation'
 
 import * as helper from '@/utils/helper'
 
@@ -993,9 +993,9 @@ const Maintenance = () => {
     if (expenseSavingRef.current) {
       return
     }
-    const amount = Number(form.amount)
+    const amount = parseStrictNumber(form.amount) ?? Number.NaN
 
-    const mileage = form.mileage.trim() ? Number(form.mileage) : undefined
+    const mileage = form.mileage.trim() ? (parseStrictNumber(form.mileage) ?? Number.NaN) : undefined
 
     if (!form.car) {
       setFormError(true)
@@ -1008,7 +1008,7 @@ const Maintenance = () => {
       return
     }
     if (!form.date || !isMoneyValue(form.amount)
-      || (mileage !== undefined && (!Number.isFinite(mileage) || mileage < 0))) {
+      || !isOdometerValue(form.mileage, true)) {
       setFormError(true)
       setFormErrorMessage('')
       return
@@ -1218,11 +1218,11 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
   const handleScheduleSave = async () => {
     if (scheduleSavingRef.current) return
-    const intervalDays = scheduleForm.intervalDays.trim() ? Number(scheduleForm.intervalDays) : undefined
+    const intervalDays = scheduleForm.intervalDays.trim() ? (parseStrictNumber(scheduleForm.intervalDays) ?? Number.NaN) : undefined
 
-    const intervalKm = scheduleForm.intervalKm.trim() ? Number(scheduleForm.intervalKm) : undefined
+    const intervalKm = scheduleForm.intervalKm.trim() ? (parseStrictNumber(scheduleForm.intervalKm) ?? Number.NaN) : undefined
 
-    const nextDueMileage = scheduleForm.nextDueMileage.trim() ? Number(scheduleForm.nextDueMileage) : undefined
+    const nextDueMileage = scheduleForm.nextDueMileage.trim() ? (parseStrictNumber(scheduleForm.nextDueMileage) ?? Number.NaN) : undefined
 
     const failScheduleValidation = (message: string) => {
       setScheduleFormError(true)
@@ -1258,19 +1258,19 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
       return
     }
 
-    if (intervalDays !== undefined && (!Number.isInteger(intervalDays) || intervalDays < 1)) {
+    if (scheduleForm.intervalDays.trim() && !isIntervalValue(scheduleForm.intervalDays, 3650)) {
       failScheduleValidation(`${strings.SCHEDULE_INVALID_FIELD}${strings.INTERVAL_DAYS}`)
 
       return
     }
 
-    if (intervalKm !== undefined && (!Number.isInteger(intervalKm) || intervalKm < 1)) {
+    if (scheduleForm.intervalKm.trim() && !isIntervalValue(scheduleForm.intervalKm, 1_000_000)) {
       failScheduleValidation(`${strings.SCHEDULE_INVALID_FIELD}${strings.INTERVAL_KM}`)
 
       return
     }
 
-    if (nextDueMileage !== undefined && (!Number.isFinite(nextDueMileage) || nextDueMileage < 0)) {
+    if (!isOdometerValue(scheduleForm.nextDueMileage, true)) {
       failScheduleValidation(`${strings.SCHEDULE_INVALID_FIELD}${strings.NEXT_MILEAGE}`)
 
       return
@@ -1561,7 +1561,7 @@ return
       return
     }
 
-    const odometerKm = completeForm.odometerKm.trim() === '' ? undefined : Number(completeForm.odometerKm)
+    const odometerKm = completeForm.odometerKm.trim() === '' ? undefined : (parseStrictNumber(completeForm.odometerKm) ?? Number.NaN)
     if (completeTarget.intervalKm && odometerKm === undefined) {
       setCompleteErrorMessage(strings.ODOMETER_REQUIRED)
 
@@ -1570,7 +1570,7 @@ return
       return
     }
 
-    if (odometerKm !== undefined && (!Number.isFinite(odometerKm) || odometerKm < 0)) {
+    if (!isOdometerValue(completeForm.odometerKm, true)) {
       setCompleteErrorMessage(`${strings.SCHEDULE_INVALID_FIELD}${strings.MILEAGE}`)
 
       setCompleteError(true)
@@ -1578,8 +1578,8 @@ return
       return
     }
 
-    const cost = completeForm.cost.trim() === '' ? undefined : Number(completeForm.cost)
-    if (cost !== undefined && (!Number.isFinite(cost) || cost <= 0 || cost > MAX_MONEY_AMOUNT)) {
+    const cost = completeForm.cost.trim() === '' ? undefined : (parseStrictNumber(completeForm.cost) ?? Number.NaN)
+    if (completeForm.cost.trim() !== '' && !isMoneyValue(completeForm.cost)) {
       setCompleteErrorMessage(`${strings.SCHEDULE_INVALID_FIELD}${strings.AMOUNT}`)
 
       setCompleteError(true)
@@ -1823,7 +1823,7 @@ return '—'
 
   const handleWorkOrderSave = async () => {
     if (workOrderSavingRef.current) return
-    const odometer = workOrderForm.odometer.trim() ? Number(workOrderForm.odometer) : undefined
+    const odometer = workOrderForm.odometer.trim() ? (parseStrictNumber(workOrderForm.odometer) ?? Number.NaN) : undefined
 
     const failWorkOrderValidation = (message: string) => {
       setWorkOrderFormError(true)
@@ -1856,7 +1856,7 @@ return '—'
       return
     }
 
-    if (odometer !== undefined && (!Number.isFinite(odometer) || odometer < 0)) {
+    if (!isOdometerValue(workOrderForm.odometer, true)) {
       failWorkOrderValidation(`${strings.WORK_ORDER_INVALID_FIELD}${strings.MILEAGE}`)
 
       return
@@ -2019,7 +2019,7 @@ return
       return
     }
 
-    const amount = Number(paymentForm.amount)
+    const amount = parseStrictNumber(paymentForm.amount) ?? Number.NaN
     const remaining = paymentRemainingOf(paymentTarget)
 
     if (remaining <= 0) {
@@ -2028,7 +2028,7 @@ return
       return
     }
 
-    if (!paymentForm.date || !Number.isFinite(amount) || amount <= 0) {
+    if (!paymentForm.date || !isMoneyValue(paymentForm.amount)) {
       setPaymentError(true)
       setPaymentErrorMessage('')
       return

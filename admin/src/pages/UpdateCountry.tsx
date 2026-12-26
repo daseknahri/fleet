@@ -100,10 +100,19 @@ const UpdateCountry = () => {
         return
       }
 
+      // Harden 26 Dec 2026 - a country keeps at least one name
+      // (same rule as create); clearing one language is allowed and
+      // is not sent to validate (the API 400s empty names and the
+      // rejection used to toast instead of saving).
+      if (!data.names.some((name) => name.name && name.name.trim().length > 0)) {
+        setFormError('names.0.name', { type: 'manual', message: commonStrings.REQUIRED })
+        setFocus('names.0.name')
+        return
+      }
       let isValid = true
       const validationPromises = data.names.map((name, index) => {
-        // Only validate if the name has changed
-        if (name.name !== originalNames[index].name) {
+        // Only validate if the name has changed and is filled
+        if (name.name !== originalNames[index].name && name.name && name.name.trim()) {
           return CountryService.validate(name).then((status) => {
             if (status !== 200) {
               setFormError(`names.${index}.name`, {
@@ -114,6 +123,17 @@ const UpdateCountry = () => {
               isValid = false
             }
             return status === 200
+          }).catch((err: { response?: { status?: number } }) => {
+            if (err?.response?.status === 400) {
+              setFormError(`names.${index}.name`, {
+                type: 'manual',
+                message: clStrings.INVALID_COUNTRY
+              })
+              setFocus(`names.${index}.name`)
+              isValid = false
+              return false
+            }
+            throw err
           })
         }
         return Promise.resolve(true)

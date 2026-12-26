@@ -30,12 +30,16 @@ import { strings as maintenanceStrings } from '@/lang/maintenance'
 import { strings as teamStrings } from '@/lang/team'
 import * as helper from '@/utils/helper'
 import { isPlausiblePhone } from '@/utils/clientWarnings'
+import { isCommissionValueValid, isMoneyValue, isNonBlank, isOdometerValue, parseStrictNumber, teamMemberFormValid } from '@/utils/formValidation'
+import { isAgencyMidnight, plannedTimesUnconfirmed } from '@/utils/bookingTruth'
+import env from '@/config/env.config'
 import * as langHelper from '@/utils/langHelper'
 import * as UserService from '@/services/UserService'
 import * as CarService from '@/services/CarService'
 import * as BookingService from '@/services/BookingService'
 import * as AgentService from '@/services/AgentService'
 import * as MaintenanceExpenseService from '@/services/MaintenanceExpenseService'
+import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryService'
 import * as AgencyMembershipService from '@/services/AgencyMembershipService'
 import * as SupplierService from '@/services/SupplierService'
 import { useUserContext, UserContextType } from '@/context/UserContext'
@@ -150,7 +154,6 @@ const expenseTypeLabel = (type: bookcarsTypes.MaintenanceExpenseType) => {
   }
 }
 
-const numberRegex = /^\d+(\.\d+)?$/
 
 const QuickCreate = () => {
   const navigate = useNavigate()
@@ -293,10 +296,10 @@ const QuickCreate = () => {
     if (carLocations.length === 0) {
       errors.locations = commonStrings.REQUIRED
     }
-    if (!carDailyPrice || !numberRegex.test(carDailyPrice)) {
+    if (!isMoneyValue(carDailyPrice, true)) {
       errors.dailyPrice = commonStrings.FIELD_NOT_VALID
     }
-    if (!carDeposit || !numberRegex.test(carDeposit)) {
+    if (!isMoneyValue(carDeposit, true)) {
       errors.deposit = commonStrings.FIELD_NOT_VALID
     }
     if (!carType) {
@@ -590,6 +593,10 @@ const QuickCreate = () => {
   // days + the list below the pickers; the submit guard reads it).
   const [bookingReservedPeriods, setBookingReservedPeriods] = useState<bookcarsTypes.CarReservedPeriod[]>([])
   const [bookingErrors, setBookingErrors] = useState<Record<string, string>>({})
+  // Harden 26 Dec 2026 - the quick booking door had no midnight
+  // confirm: picking 00:00 hit the server BOOKING_TIME_UNCONFIRMED
+  // refusal as a generic toast. Same switch as CreateBooking.
+  const [bookingMidnightConfirmed, setBookingMidnightConfirmed] = useState(false)
 
   const resetBooking = () => {
     setBookingSupplier(undefined)
@@ -608,6 +615,7 @@ const QuickCreate = () => {
     setBookingMinDate(undefined)
     setBookingReservedPeriods([])
     setBookingErrors({})
+    setBookingMidnightConfirmed(false)
   }
 
   useEffect(() => {
@@ -705,6 +713,9 @@ const QuickCreate = () => {
     if (!bookingStatus) {
       errors.status = commonStrings.REQUIRED
     }
+    if (plannedTimesUnconfirmed(bookingFrom, bookingTo) && !bookingMidnightConfirmed) {
+      errors.from = isAgencyMidnight(bookingFrom) ? blStrings.PICKUP_TIME_HINT : blStrings.RETURN_TIME_HINT
+    }
     setBookingErrors(errors)
     if (Object.keys(errors).length > 0) {
       return
@@ -765,6 +776,9 @@ const QuickCreate = () => {
       const created = await BookingService.create({
         booking,
         additionalDriver: undefined,
+        ...(plannedTimesUnconfirmed(bookingFrom, bookingTo) && bookingMidnightConfirmed
+          ? { confirmMidnightTimes: true }
+          : {}),
         ...(bookingEligibilityConflict
           ? { eligibilityOverride: { reason: bookingEligibilityReason.trim() } }
           : {}),
@@ -795,6 +809,15 @@ const QuickCreate = () => {
   const [expenseCar, setExpenseCar] = useState('')
   const [expenseDate, setExpenseDate] = useState(new Date().toISOString().slice(0, 10))
   const [expenseType, setExpenseType] = useState<bookcarsTypes.MaintenanceExpenseType>(bookcarsTypes.MaintenanceExpenseType.Maintenance)
+  // Harden 26 Dec 2026 - one owner-managed category list (25 Dec
+  // merge): the quick door still offered the old fixed Type list, so
+  // renamed/custom categories were missing and archived ones were
+  // still offered. Agency users pick from their active categories;
+  // a platform admin keeps the type door (the category list endpoint
+  // is cross-agency for admins, and the server now refuses an
+  // archived system category on the legacy type path).
+  const [expenseCategories, setExpenseCategories] = useState<bookcarsTypes.MaintenanceCategory[]>([])
+  const [expenseCategory, setExpenseCategory] = useState('')
   const [expenseAmount, setExpenseAmount] = useState('')
   const [expenseMileage, setExpenseMileage] = useState('')
   const [expenseVendor, setExpenseVendor] = useState('')
@@ -812,6 +835,7 @@ const QuickCreate = () => {
     setExpenseCar('')
     setExpenseDate(new Date().toISOString().slice(0, 10))
     setExpenseType(bookcarsTypes.MaintenanceExpenseType.Maintenance)
+    setExpenseCategory('')
     setExpenseAmount('')
     setExpenseMileage('')
     setExpenseVendor('')
@@ -844,6 +868,31 @@ const QuickCreate = () => {
       }
     }
     void loadCars()
+    if (!isAdmin) {
+      MaintenanceCategoryService.list()
+        .then((rows) => {
+          if (cancelled) {
+            return
+          }
+          const paperKeys = [
+            bookcarsTypes.MaintenanceExpenseType.Insurance,
+            bookcarsTypes.MaintenanceExpenseType.Vignette,
+            bookcarsTypes.MaintenanceExpenseType.LoanPayment,
+            bookcarsTypes.MaintenanceExpenseType.Rent,
+            bookcarsTypes.MaintenanceExpenseType.Salaries,
+          ]
+          const usable = (rows || []).filter((row) => row.active && !(row.systemKey && paperKeys.includes(row.systemKey)))
+          setExpenseCategories(usable)
+          setExpenseCategory((current) => (usable.some((row) => row._id === current)
+            ? current
+            : usable.find((row) => row.systemKey === bookcarsTypes.MaintenanceExpenseType.Maintenance)?._id || usable[0]?._id || ''))
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setExpenseCategories([])
+          }
+        })
+    }
     return () => {
       cancelled = true
     }
@@ -853,9 +902,10 @@ const QuickCreate = () => {
     if (expenseSavingRef.current) {
       return
     }
-    // The Maintenance dialog's own checks, verbatim.
-    const amount = Number(expenseAmount)
-    const mileage = expenseMileage.trim() ? Number(expenseMileage) : undefined
+    // Harden 26 Dec 2026 - strict guards (formValidation): exponent /
+    // hex / huge amounts and mileages refuse here, not as money.
+    const amount = parseStrictNumber(expenseAmount) ?? Number.NaN
+    const mileage = expenseMileage.trim() ? (parseStrictNumber(expenseMileage) ?? Number.NaN) : undefined
     // No paidAmount field: the server rejects a declared paid amount
     // on create (payments go through the payment endpoint) — offering
     // the field was a guaranteed 400 (form-error sweep 23 Dec).
@@ -864,8 +914,9 @@ const QuickCreate = () => {
       setExpenseFormErrorMessage(maintenanceStrings.CHOOSE_CAR_OR_AGENCY)
       return
     }
-    if (!expenseDate || !Number.isFinite(amount) || amount <= 0
-      || (mileage !== undefined && (!Number.isFinite(mileage) || mileage < 0))) {
+    if (!expenseDate || !isMoneyValue(expenseAmount)
+      || !isOdometerValue(expenseMileage, true)
+      || (expenseCategories.length > 0 && !expenseCategory)) {
       setExpenseFormError(true)
       setExpenseFormErrorMessage('')
       return
@@ -879,10 +930,12 @@ const QuickCreate = () => {
       if (expenseReceiptFile) {
         receipt = (await MaintenanceExpenseService.uploadReceipt(expenseReceiptFile)).filename
       }
+      const chosenCategory = expenseCategories.find((row) => row._id === expenseCategory)
       const payload: bookcarsTypes.UpsertMaintenanceExpensePayload = {
         car: expenseCar === 'agency' ? undefined : expenseCar || undefined,
         date: new Date(`${expenseDate}T12:00:00`),
-        type: expenseType,
+        category: chosenCategory?._id,
+        type: chosenCategory ? (chosenCategory.systemKey || bookcarsTypes.MaintenanceExpenseType.Other) : expenseType,
         amount,
         mileage,
         vendor: expenseVendor.trim(),
@@ -973,6 +1026,12 @@ const QuickCreate = () => {
   }
 
   const submitAgent = async () => {
+    // Harden 26 Dec 2026 - same commission guard as the Agents page:
+    // percent over 100 / exponent / whitespace refuse here.
+    if (!isNonBlank(agentName) || !isCommissionValueValid(agentMode, agentValue)) {
+      setAgentActionError(agentStrings.ACTION_ERROR)
+      return
+    }
     // Opfix27 B - agent phone must be plausible (same rule as API).
     if (agentPhone.trim() && !isPlausiblePhone(agentPhone)) {
       setAgentActionError(commonStrings.PHONE_NOT_VALID)
@@ -991,7 +1050,7 @@ const QuickCreate = () => {
       phone: agentPhone.trim() || undefined,
       type: agentType,
       commissionMode: agentMode,
-      commissionValue: Number(agentValue),
+      commissionValue: parseStrictNumber(agentValue) ?? 0,
       active: agentActive,
       notes: agentNotes.trim() || undefined,
     }
@@ -1031,8 +1090,13 @@ const QuickCreate = () => {
   }
 
   const submitInvite = async () => {
-    // The Team dialog's own checks, verbatim.
-    if (!inviteEmail || !inviteFullName || !invitePassword || !inviteRole) {
+    // Harden 26 Dec 2026 - same guard as the Team dialog
+    // (teamMemberFormValid): whitespace name, bad email and a
+    // too-short password refuse here, not as a server toast.
+    if (!teamMemberFormValid(
+      { fullName: inviteFullName, email: inviteEmail, password: invitePassword, role: inviteRole },
+      env.PASSWORD_MIN_LENGTH,
+    )) {
       setInviteFormError(true)
       return
     }
@@ -1381,6 +1445,7 @@ const QuickCreate = () => {
               required
               shouldDisableDate={bookingShouldDisableDate}
               onChange={(date) => {
+                setBookingMidnightConfirmed(false)
                 setBookingFrom(date || undefined)
                 if (date && (!bookingTo || date >= bookingTo)) {
                   setBookingTo(plusOneDaySameTime(date))
@@ -1402,6 +1467,7 @@ const QuickCreate = () => {
               required
               shouldDisableDate={bookingShouldDisableDate}
               onChange={(date) => {
+                setBookingMidnightConfirmed(false)
                 setBookingTo(date || undefined)
               }}
               onError={(err: DateTimeValidationError) => {
@@ -1411,6 +1477,12 @@ const QuickCreate = () => {
             />
             {bookingErrors.to && <FormHelperText error>{bookingErrors.to}</FormHelperText>}
           </FormControl>
+          {plannedTimesUnconfirmed(bookingFrom, bookingTo) && (
+            <FormControlLabel
+              control={<Switch checked={bookingMidnightConfirmed} onChange={(e) => setBookingMidnightConfirmed(e.target.checked)} />}
+              label={blStrings.MIDNIGHT_CONFIRM}
+            />
+          )}
           {bookingCar && bookingReservedPeriods.length > 0 && (
             <div style={{ margin: '8px 0 4px', padding: '10px 12px', border: '1px solid #e0e0e0', borderRadius: 4, background: '#fafafa' }}>
               <div style={{ fontWeight: 600, marginBottom: 4 }}>{createBookingStrings.RESERVED_PERIODS_TITLE}</div>
@@ -1476,11 +1548,21 @@ const QuickCreate = () => {
             <MenuItem value="agency">{maintenanceStrings.GENERAL_EXPENSE}</MenuItem>
             {expenseCars.map((car) => <MenuItem value={car._id} key={car._id}>{car.name}{car.licensePlate ? ` · ${car.licensePlate}` : ''}</MenuItem>)}
           </TextField>
-          <TextField select fullWidth required label={maintenanceStrings.TYPE} value={expenseType} onChange={(e) => setExpenseType(e.target.value as bookcarsTypes.MaintenanceExpenseType)}>
-            {Object.values(bookcarsTypes.MaintenanceExpenseType)
-              .filter((type) => ![bookcarsTypes.MaintenanceExpenseType.Insurance, bookcarsTypes.MaintenanceExpenseType.Vignette, bookcarsTypes.MaintenanceExpenseType.LoanPayment, bookcarsTypes.MaintenanceExpenseType.Rent, bookcarsTypes.MaintenanceExpenseType.Salaries].includes(type))
-              .map((type) => <MenuItem value={type} key={type}>{expenseTypeLabel(type)}</MenuItem>)}
-          </TextField>
+          {expenseCategories.length > 0 ? (
+            <TextField select fullWidth required label={maintenanceStrings.CATEGORY} value={expenseCategory} onChange={(e) => setExpenseCategory(e.target.value)}>
+              {expenseCategories.map((category) => (
+                <MenuItem value={category._id} key={category._id}>
+                  {category.systemKey && category.name === category.systemKey ? expenseTypeLabel(category.systemKey) : category.name}
+                </MenuItem>
+              ))}
+            </TextField>
+          ) : (
+            <TextField select fullWidth required label={maintenanceStrings.TYPE} value={expenseType} onChange={(e) => setExpenseType(e.target.value as bookcarsTypes.MaintenanceExpenseType)}>
+              {Object.values(bookcarsTypes.MaintenanceExpenseType)
+                .filter((type) => ![bookcarsTypes.MaintenanceExpenseType.Insurance, bookcarsTypes.MaintenanceExpenseType.Vignette, bookcarsTypes.MaintenanceExpenseType.LoanPayment, bookcarsTypes.MaintenanceExpenseType.Rent, bookcarsTypes.MaintenanceExpenseType.Salaries].includes(type))
+                .map((type) => <MenuItem value={type} key={type}>{expenseTypeLabel(type)}</MenuItem>)}
+            </TextField>
+          )}
           <TextField fullWidth required type="date" label={maintenanceStrings.DATE} value={expenseDate} onChange={(e) => setExpenseDate(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField fullWidth required type="number" label={maintenanceStrings.AMOUNT} value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} inputProps={{ min: 0.01, step: 0.01, inputMode: 'decimal', dir: 'ltr' }} />
           <TextField fullWidth type="number" label={maintenanceStrings.MILEAGE} value={expenseMileage} onChange={(e) => setExpenseMileage(e.target.value)} inputProps={{ min: 0, step: 1 }} />
@@ -1550,7 +1632,7 @@ const QuickCreate = () => {
           <Button
             variant="contained"
             onClick={submitAgent}
-            disabled={saving || !agentName.trim() || agentValue === '' || !Number.isFinite(Number(agentValue)) || Number(agentValue) < 0}
+            disabled={saving || !agentName.trim() || !isCommissionValueValid(agentMode, agentValue)}
           >
             {agentStrings.SAVE}
           </Button>

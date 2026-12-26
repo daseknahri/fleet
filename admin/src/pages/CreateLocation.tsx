@@ -116,9 +116,15 @@ const CreateLocation = () => {
         setFocus('names.0.name')
         return
       }
+      // Harden 26 Dec 2026 (P1) - see CreateCountry: empty
+      // languages are skipped (the API 400s them and the rejection
+      // blocked creation); a 400 on a filled name is a field error.
       let isValid = true
-      const validationPromises = data.names.map((name, index) =>
-        LocationService.validate({ language: name.language, name: name.name }).then((status) => {
+      const validationPromises = data.names.map((name, index) => {
+        if (!name.name || !name.name.trim()) {
+          return Promise.resolve(true)
+        }
+        return LocationService.validate({ language: name.language, name: name.name }).then((status) => {
           if (status !== 200) {
             setError(`names.${index}.name`, {
               type: 'manual',
@@ -128,8 +134,19 @@ const CreateLocation = () => {
             isValid = false
           }
           return status === 200
+        }).catch((err: { response?: { status?: number } }) => {
+          if (err?.response?.status === 400) {
+            setError(`names.${index}.name`, {
+              type: 'manual',
+              message: strings.INVALID_LOCATION
+            })
+            setFocus(`names.${index}.name`)
+            isValid = false
+            return false
+          }
+          throw err
         })
-      )
+      })
 
       await Promise.all(validationPromises)
 

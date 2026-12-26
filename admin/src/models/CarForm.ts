@@ -8,6 +8,15 @@ import { supplierSchema, optionSchema } from '@/models/common'
 
 const numberRegex = /^\d+(\.\d+)?$/
 
+// Harden 26 Dec 2026 - money fields carried no ceiling: a typed
+// 999999999 daily price / deposit / franchise passed zod and only
+// failed (or worse, stored) server-side. Same 10M ceiling as
+// formValidation.MAX_FORM_MONEY_AMOUNT; purchase price gets 100M.
+const MAX_CAR_MONEY = 10_000_000
+const moneyField = (val: string, required = false, max = MAX_CAR_MONEY): boolean => (
+  val === '' ? !required : numberRegex.test(val) && Number(val) <= max
+)
+
 const dateBasedPriceSchema = z.object({
   _id: z.string().optional(),
   startDate: z.date().nullable(),
@@ -15,7 +24,7 @@ const dateBasedPriceSchema = z.object({
   // E2E-A: Number('')/Number(' ')/Number('-5') all passed the old
   // isNaN check - a date price must be a real non-negative amount.
   dailyPrice: z.string()
-    .refine((val) => /^\d+(\.\d+)?$/.test(val.trim()), { message: commonStrings.REQUIRED }),
+    .refine((val) => /^\d+(\.\d+)?$/.test(val.trim()) && Number(val) <= MAX_CAR_MONEY, { message: commonStrings.REQUIRED }),
 })
 
 export type DateBasedPrice = z.infer<typeof dateBasedPriceSchema>
@@ -44,14 +53,14 @@ export const schema = z.object({
       { message: strings.YEAR_NOT_VALID }
     )
     .optional(),
-  odometerKm: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  odometerKm: z.string().refine((val) => !val || (numberRegex.test(val) && Number(val) <= 9_999_999), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   insuranceProvider: z.string().optional(),
   insurancePolicyNumber: z.string().optional(),
   // Owner controls (19 Dec 2026): per-car insurance/franchise, editable.
   insuranceType: z.string().optional(),
-  franchiseAmount: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  franchiseReducedAmount: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  franchiseBuybackDailyRate: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  franchiseAmount: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  franchiseReducedAmount: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  franchiseBuybackDailyRate: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   supplier: supplierSchema.optional(),
   minimumAge: z.string()
     // F5b (W2-22): the minimum age is required server-side — an empty
@@ -70,19 +79,19 @@ export const schema = z.object({
   locations: z.array(optionSchema),
   // F5b (W2-22): the daily price is required server-side — an empty
   // value used to pass zod and fail server-side generic.
-  dailyPrice: z.string().refine((val) => !!val && numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }),
-  discountedDailyPrice: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  hourlyPrice: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }),
-  discountedHourlyPrice: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  biWeeklyPrice: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  discountedBiWeeklyPrice: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  weeklyPrice: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  discountedWeeklyPrice: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  monthlyPrice: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  discountedMonthlyPrice: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  dailyPrice: z.string().refine((val) => moneyField(val, true), { message: commonStrings.FIELD_NOT_VALID }),
+  discountedDailyPrice: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  hourlyPrice: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }),
+  discountedHourlyPrice: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  biWeeklyPrice: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  discountedBiWeeklyPrice: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  weeklyPrice: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  discountedWeeklyPrice: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  monthlyPrice: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  discountedMonthlyPrice: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   // F5b (W2-22): the deposit is required server-side — an empty value
   // used to pass zod and fail server-side generic.
-  deposit: z.string().refine((val) => !!val && numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }),
+  deposit: z.string().refine((val) => moneyField(val, true), { message: commonStrings.FIELD_NOT_VALID }),
   available: z.boolean(),
   fullyBooked: z.boolean(),
   comingSoon: z.boolean(),
@@ -96,30 +105,30 @@ export const schema = z.object({
   seats: z.string().refine((val) => /^\d+$/.test(val.trim()) && Number(val) >= 1 && Number(val) <= 99, { message: commonStrings.FIELD_NOT_VALID }),
   doors: z.string().refine((val) => /^\d+$/.test(val.trim()) && Number(val) >= 1 && Number(val) <= 99, { message: commonStrings.FIELD_NOT_VALID }),
   aircon: z.boolean(),
-  mileage: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  mileage: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   fuelPolicy: z.string(),
-  cancellation: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  amendments: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  theftProtection: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  collisionDamageWaiver: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  fullInsurance: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  additionalDriver: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  cancellation: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  amendments: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  theftProtection: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  collisionDamageWaiver: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  fullInsurance: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  additionalDriver: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   range: z.string(),
   multimedia: z.array(z.enum([...bookcarsHelper.getAllMultimedias()] as [string, ...string[]])).optional(),
   rating: z.string().refine((val) => !val || (/^\d+(\.\d+)?$/.test(val.trim()) && Number(val) >= 0 && Number(val) <= 5), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  co2: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  tankCapacityLitres: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  co2: z.string().refine((val) => !val || (numberRegex.test(val) && Number(val) <= 1000), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  tankCapacityLitres: z.string().refine((val) => !val || (numberRegex.test(val) && Number(val) <= 1000), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   // GA-PAR-08: financing block (flat form fields, assembled into the
   // financing sub-object at payload time) + document expiry dates.
   financingType: z.string().optional(),
-  financingPurchasePrice: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  financingPurchasePrice: z.string().refine((val) => moneyField(val, false, 100_000_000), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   financingLender: z.string().optional(),
-  financingInstalmentAmount: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  financingDownPayment: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
-  financingDurationMonths: z.string().refine((val) => !val || /^\d+$/.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  financingInstalmentAmount: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  financingDownPayment: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  financingDurationMonths: z.string().refine((val) => !val || (/^\d+$/.test(val) && Number(val) >= 1 && Number(val) <= 600), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   financingFirstDueDate: z.date().optional().nullable(),
   financingNextDueDate: z.date().optional().nullable(),
-  financingRemainingAmount: z.string().refine((val) => !val || numberRegex.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  financingRemainingAmount: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   financingAutoDebit: z.boolean().optional(),
   insuranceExpiryDate: z.date().optional().nullable(),
   technicalInspectionExpiryDate: z.date().optional().nullable(),

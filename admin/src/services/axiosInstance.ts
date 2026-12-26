@@ -1,6 +1,7 @@
 import axios from 'axios'
 import env from '@/config/env.config'
 import { networkRetryDelayMs } from '@/utils/networkRetry'
+import { shouldEndSessionOn401 } from '@/utils/sessionExpiry'
 
 // R15 (B3) — a hung request on a throttled VPS must resolve: 30s,
 // then the caller shows the localized check-before-retrying message.
@@ -46,6 +47,22 @@ axiosInstance.interceptors.request.use((config) => {
 type NetworkRetryConfig = import('axios').InternalAxiosRequestConfig & { __gaNetworkRetryCount?: number }
 
 axiosInstance.interceptors.response.use(undefined, async (error: unknown) => {
+  // Harden 26 Dec 2026 - a 401 mid-action ends the dead session and
+  // lands on sign-in instead of stranding the operator (see
+  // utils/sessionExpiry). The rejection still propagates so callers
+  // stop their spinners; navigation happens once because the stored
+  // user is cleared first.
+  try {
+    const status = (error as { response?: { status?: number } } | null)?.response?.status
+    const url = (error as { config?: { url?: string } } | null)?.config?.url
+    const hasStoredUser = typeof localStorage !== 'undefined' && !!localStorage.getItem('bc-be-user')
+    if (typeof window !== 'undefined' && shouldEndSessionOn401(status, url, window.location.pathname, hasStoredUser)) {
+      localStorage.removeItem('bc-be-user')
+      window.location.assign('/sign-in')
+    }
+  } catch {
+    // Session-expiry redirect is best-effort; never mask the error.
+  }
   const config = (error as { config?: NetworkRetryConfig } | null)?.config
   const attempt = config?.__gaNetworkRetryCount ?? 0
   const delay = config ? networkRetryDelayMs(error, attempt) : null

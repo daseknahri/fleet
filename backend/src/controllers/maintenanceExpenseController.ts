@@ -443,7 +443,7 @@ export const create = async (req: Request, res: Response) => {
       type: payload.type,
     })
     if (!classification) {
-      res.status(400).send('Category not found for this expense')
+      res.status(400).send('CATEGORY_NOT_AVAILABLE: This category is archived or does not belong to this agency. Choose an active category.')
       return
     }
 
@@ -627,7 +627,7 @@ export const update = async (req: Request, res: Response) => {
         currentCategoryId,
       })
     if (!classification) {
-      res.status(400).send('Category not found for this expense')
+      res.status(400).send('CATEGORY_NOT_AVAILABLE: This category is archived or does not belong to this agency. Choose an active category.')
       return
     }
 

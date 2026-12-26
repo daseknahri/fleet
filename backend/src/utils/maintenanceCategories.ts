@@ -97,7 +97,11 @@ export interface ResolvedClassification {
  *   (editing an old bill must not force a reclassification).
  *   type = its systemKey, else the supplied type, else 'other'.
  * - no categoryId but a type (legacy client / QuickCreate /
- *   schedule-complete): map to that type's system category.
+ *   schedule-complete): map to that type's system category. An
+ *   archived system category is refused for a new assignment
+ *   (harden 26 Dec 2026: archiving must close every door, not
+ *   only the categoryId one), unless it is the expense's current
+ *   category (editing an old bill).
  * - neither: the Other system category (never uncategorised).
  *
  * Returns null when the category does not belong to the agency or
@@ -130,6 +134,9 @@ export const resolveExpenseClassification = async (input: {
   const systemRows = await ensureSystemCategories(supplierId)
   const systemRow = systemRows.find((row) => row.systemKey === wantedType)
   if (!systemRow) {
+    return null
+  }
+  if (!systemRow.active && systemRow._id.toString() !== (currentCategoryId || '')) {
     return null
   }
   return { categoryId: systemRow._id.toString(), type: wantedType }

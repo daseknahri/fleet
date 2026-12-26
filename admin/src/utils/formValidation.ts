@@ -14,6 +14,8 @@
 
 export const MAX_FORM_MONEY_AMOUNT = 10_000_000
 
+export const MAX_ODOMETER_KM = 9_999_999
+
 /**
  * Strict decimal parse for form strings. Returns null for empty /
  * whitespace-only / hex / exponent / Infinity / comma-decimal /
@@ -113,8 +115,27 @@ export const cashBalanceValid = (value: string): boolean => isMoneyValue(value, 
 export const inspectionReadingsValid = (odometer: string, fuelLevel: string): boolean => {
   const odo = parseStrictNumber(odometer)
   const fuel = parseStrictNumber(fuelLevel)
-  return odo !== null && odo >= 0 && odo <= 9_999_999
+  return odo !== null && odo >= 0 && odo <= MAX_ODOMETER_KM
     && fuel !== null && fuel >= 0 && fuel <= 100
+}
+
+/**
+ * Odometer / mileage reading: strict decimal (exponent and hex
+ * refused), 0 to the 7-digit odometer ceiling. Empty is valid only
+ * when the field is optional (allowEmpty).
+ */
+export const isOdometerValue = (value: string, allowEmpty = false): boolean => {
+  if (value.trim() === '') {
+    return allowEmpty
+  }
+  const parsed = parseStrictNumber(value)
+  return parsed !== null && parsed >= 0 && parsed <= MAX_ODOMETER_KM
+}
+
+/** Schedule interval: strict whole number, 1 to max (days or km). */
+export const isIntervalValue = (value: string, max: number): boolean => {
+  const parsed = parseStrictNumber(value)
+  return parsed !== null && Number.isInteger(parsed) && parsed >= 1 && parsed <= max
 }
 
 /**

@@ -79,9 +79,18 @@ const CreateCountry = () => {
         setFocus('names.0.name')
         return
       }
+      // Harden 26 Dec 2026 (P1) - only filled languages are
+      // validated. Validating every language sent the empty ones to
+      // the API, which 400s 'Invalid name or language'; axios
+      // rejected, Promise.all rejected, and a country named in one
+      // language could never be created. A 400 on a filled name is
+      // the field error below, not a server toast.
       let isValid = true
-      const validationPromises = data.names.map((name, index) =>
-        CountryService.validate(name).then((status) => {
+      const validationPromises = data.names.map((name, index) => {
+        if (!name.name || !name.name.trim()) {
+          return Promise.resolve(true)
+        }
+        return CountryService.validate(name).then((status) => {
           if (status !== 200) {
             setError(`names.${index}.name`, {
               type: 'manual',
@@ -91,8 +100,19 @@ const CreateCountry = () => {
             isValid = false
           }
           return status === 200
+        }).catch((err: { response?: { status?: number } }) => {
+          if (err?.response?.status === 400) {
+            setError(`names.${index}.name`, {
+              type: 'manual',
+              message: strings.INVALID_COUNTRY
+            })
+            setFocus(`names.${index}.name`)
+            isValid = false
+            return false
+          }
+          throw err
         })
-      )
+      })
 
       await Promise.all(validationPromises)
 

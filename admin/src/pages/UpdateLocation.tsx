@@ -128,8 +128,19 @@ const UpdateLocation = () => {
       }
       let isValid = true
       const validationPromises = data.names.map(async (name, index) => {
-        if (name.name !== originalNames[index].name) {
-          const status = await LocationService.validate({ language: name.language, name: name.name })
+        // Harden 26 Dec 2026 - clearing a language is allowed (at
+        // least one name is required above); empty names are not
+        // sent to validate, and a 400 is the field error, not a toast.
+        if (name.name !== originalNames[index].name && name.name && name.name.trim()) {
+          let status: number
+          try {
+            status = await LocationService.validate({ language: name.language, name: name.name })
+          } catch (err) {
+            if ((err as { response?: { status?: number } })?.response?.status !== 400) {
+              throw err
+            }
+            status = 400
+          }
 
           if (status !== 200) {
             setError(`names.${index}.name`, {

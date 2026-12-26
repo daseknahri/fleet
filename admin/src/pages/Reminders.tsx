@@ -122,6 +122,7 @@ const Reminders = () => {
 
   // F8 / W5 N3 — delivery log (one row per recipient per channel).
   const [deliveries, setDeliveries] = useState<bookcarsTypes.NotificationDelivery[]>([])
+  const [deliveriesTotal, setDeliveriesTotal] = useState(0)
   const [deliveriesLoading, setDeliveriesLoading] = useState(false)
   const [deliveryStatus, setDeliveryStatus] = useState('')
   const [deliveryError, setDeliveryError] = useState(false)
@@ -143,16 +144,21 @@ const Reminders = () => {
     setDeliveriesLoading(true)
     setDeliveryError(false)
     try {
-      setDeliveries(await NotificationDeliveryService.list(
+      // Harden 26 Dec 2026 - bounded page (latest 50 + exact total)
+      // instead of the unpaginated list: the log already held 2,317
+      // rows (R10-NEW-05) and grows with every send.
+      const page = await NotificationDeliveryService.listPaged(
         supplierScope,
-        status ? { status } : undefined,
-      ))
-      const failedPush = await NotificationDeliveryService.list(
-        supplierScope,
-        { channel: 'push', status: 'failed' },
+        { ...(status ? { status } : {}), page: 1, size: 50 },
       )
-      setPushFailedCount(failedPush.length)
-      setPushLastFailedAt(failedPush.length > 0 ? String(failedPush[0]?.createdAt || '') : '')
+      setDeliveries(page.rows)
+      setDeliveriesTotal(page.total)
+      const failedPush = await NotificationDeliveryService.listPaged(
+        supplierScope,
+        { channel: 'push', status: 'failed', page: 1, size: 1 },
+      )
+      setPushFailedCount(failedPush.total)
+      setPushLastFailedAt(failedPush.rows.length > 0 ? String(failedPush.rows[0]?.createdAt || '') : '')
     } catch {
       setDeliveryError(true)
     } finally {
@@ -383,6 +389,9 @@ const Reminders = () => {
             <div>
               <Typography variant="h5" className="agency-reminders__title">{strings.DELIVERY_LOG}</Typography>
               <Typography className="agency-reminders__subtitle">{strings.DELIVERY_SUBTITLE}</Typography>
+            {deliveriesTotal > deliveries.length && (
+              <Typography className="agency-reminders__subtitle">{deliveries.length} / {deliveriesTotal}</Typography>
+            )}
               <Typography className="agency-reminders__subtitle">
                 {pushFailedCount === 0 ? strings.PUSH_HEALTH_OK : strings.PUSH_HEALTH_FAILED.replace('{count}', String(pushFailedCount)).replace('{date}', pushLastFailedAt ? formatDate(pushLastFailedAt) : '—')}
               </Typography>

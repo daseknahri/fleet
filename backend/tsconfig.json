@@ -129,6 +129,7 @@
     "__tests__/e2eD20261225.test.ts",
     "__tests__/e2eCJourneys20261225.integration.test.ts",
     "__tests__/consoleNetwork20261225.test.ts",
+    "__tests__/harden20261226.test.ts",
     "dist",
     "node_modules"
   ],
