@@ -201,6 +201,37 @@ export const AddMaintenanceTypeDialog = ({
     onClose()
   }
 
+  // 26 Dec audit - an archived duplicate cannot be selected as-is
+  // (the server refuses archived types for new assignment): Use
+  // reactivates it first, then selects it. This dialog only opens
+  // for Owner/Manager, who may manage types.
+  const useDuplicate = async () => {
+    if (!duplicate || savingRef.current) {
+      return
+    }
+    if (duplicate.active || !duplicate._id) {
+      setName('')
+      onUseExisting(duplicate)
+      return
+    }
+    savingRef.current = true
+    setSaving(true)
+    setError('')
+    try {
+      const updated = await MaintenanceCategoryService.update(duplicate._id, {
+        name: duplicate.name,
+        active: true,
+      })
+      setName('')
+      onUseExisting(updated)
+    } catch (err) {
+      setError(helper.getErrorMessage(err, strings.CATEGORY_SAVE_ERROR))
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
   const save = async () => {
     if (savingRef.current || !name.trim() || duplicate) {
       return
@@ -246,10 +277,7 @@ export const AddMaintenanceTypeDialog = ({
                 color="inherit"
                 size="small"
                 className="agency-maintenance__recurring-action"
-                onClick={() => {
-                  setName('')
-                  onUseExisting(duplicate)
-                }}
+                onClick={() => void useDuplicate()}
               >
                 {strings.USE_EXISTING_TYPE.replace(
                   '{name}',
@@ -261,7 +289,7 @@ export const AddMaintenanceTypeDialog = ({
             {strings.TYPE_EXISTS.replace(
               '{name}',
               categoryDisplayLabel(duplicate, systemLabel),
-            )}
+            )}{duplicate.active ? '' : ` — ${strings.CATEGORY_ARCHIVED}`}
           </Alert>
         )}
       </DialogContent>
@@ -336,8 +364,14 @@ export const ManageMaintenanceTypesDialog = ({
     setSaving(true)
     setError('')
     try {
+      // 26 Dec audit - saving an unrenamed system type (e.g. only
+      // toggling Active) must not store the localised label as its
+      // name: that freezes the language for every other reader.
+      const unchangedSystemLabel = editing.systemKey
+        && editing.name === editing.systemKey
+        && editName.trim() === categoryDisplayLabel(editing, systemLabel)
       await MaintenanceCategoryService.update(editing._id, {
-        name: editName.trim(),
+        name: unchangedSystemLabel ? editing.name : editName.trim(),
         active: editActive,
       })
       setEditing(null)

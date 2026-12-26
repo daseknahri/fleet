@@ -1408,14 +1408,21 @@ return
 return
 }
 
-    // Duplicate guard: never create a twin of an existing type.
-    if (!selectedCategory
-      && findDuplicateType(categories, categoryForm.name, typeLabel)) {
+    // Duplicate guard: never create (or rename into) a twin.
+    const duplicateType = findDuplicateType(
+      categories.filter((row) => row._id !== selectedCategory?._id),
+      categoryForm.name,
+      typeLabel,
+    )
+    if (duplicateType
+      && !(selectedCategory?.systemKey
+        && selectedCategory.name === selectedCategory.systemKey
+        && categoryForm.name.trim() === categoryLabel(selectedCategory))) {
       setCategoryFormError(true)
 
       setCategoryFormErrorMessage(strings.TYPE_EXISTS.replace(
         '{name}',
-        categoryLabel(findDuplicateType(categories, categoryForm.name, typeLabel) as bookcarsTypes.MaintenanceCategory),
+        categoryLabel(duplicateType),
       ))
 
       return
@@ -1434,9 +1441,14 @@ return
     setCategoryFormError(false)
 
     try {
+      // 26 Dec audit - unrenamed system type: keep the system-key
+      // name so the label stays localised (see Manage types dialog).
+      const unchangedSystemLabel = selectedCategory?.systemKey
+        && selectedCategory.name === selectedCategory.systemKey
+        && categoryForm.name.trim() === categoryLabel(selectedCategory)
       const payload: bookcarsTypes.UpsertMaintenanceCategoryPayload = {
 
-        name: categoryForm.name.trim(),
+        name: unchangedSystemLabel ? selectedCategory.name : categoryForm.name.trim(),
 
         color: categoryForm.color.trim() || undefined,
 
@@ -2692,16 +2704,34 @@ return null
                     size="small"
                     className="agency-maintenance__recurring-action"
                     onClick={() => {
-                      setForm((current) => ({ ...current, category: duplicate._id || '' }))
-                      setCategoryForExpenseForm(false)
-                      setCategoryDialogOpen(false)
+                      // 26 Dec audit - archived duplicate: reactivate
+                      // first, selecting it as-is would be refused.
+                      void (async () => {
+                        try {
+                          const usable = duplicate.active || !duplicate._id
+                            ? duplicate
+                            : await MaintenanceCategoryService.update(duplicate._id, {
+                              name: duplicate.name,
+                              active: true,
+                            })
+                          if (!duplicate.active) {
+                            setCategories((rows) => rows.map((row) => (row._id === usable._id ? usable : row)))
+                          }
+                          setForm((current) => ({ ...current, category: usable._id || '' }))
+                          setCategoryForExpenseForm(false)
+                          setCategoryDialogOpen(false)
+                        } catch (error) {
+                          setCategoryFormError(true)
+                          setCategoryFormErrorMessage(apiErrorMessage(error) || strings.CATEGORY_SAVE_ERROR)
+                        }
+                      })()
                     }}
                   >
                     {strings.USE_EXISTING_TYPE.replace('{name}', categoryLabel(duplicate))}
                   </Button>
                 ) : undefined}
               >
-                {strings.TYPE_EXISTS.replace('{name}', categoryLabel(duplicate))}
+                {strings.TYPE_EXISTS.replace('{name}', categoryLabel(duplicate))}{duplicate.active ? '' : ` — ${strings.CATEGORY_ARCHIVED}`}
               </Alert>
             )
           })()}

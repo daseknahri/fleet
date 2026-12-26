@@ -13,6 +13,7 @@ import MaintenanceCategory from '../models/MaintenanceCategory'
 import MaintenanceExpenseAudit from '../models/MaintenanceExpenseAudit'
 import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
+import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import RecurringObligation from '../models/RecurringObligation'
 import CashMovement from '../models/CashMovement'
 import CashSession from '../models/CashSession'
@@ -425,11 +426,32 @@ export const create = async (req: Request, res: Response) => {
 
     // F7 / W3 M-5 — the linked work order must belong to the expense's
     // agency and, when the expense has a car, to that same car.
+    let linkedWorkOrderCategory: string | null = null
     if (payload.workOrder) {
       const workOrder = await getWorkOrderInScope(payload.workOrder, expenseSupplier, car ? car._id.toString() : null)
       if (!workOrder) {
         res.status(400).send('Work order not found for this expense')
         return
+      }
+      const linked = await MaintenanceWorkOrder.findById(payload.workOrder).select('category').lean()
+      linkedWorkOrderCategory = linked?.category ? linked.category.toString() : null
+    }
+    // 26 Dec audit - archiving a type must not strand existing work:
+    // the cost bill of a job/alarm already typed with that category
+    // keeps it (same allowance as editing an old bill). A genuinely
+    // new assignment of an archived type is still refused.
+    let archivedAllowance: string | null = null
+    if (payload.category && linkedWorkOrderCategory === payload.category) {
+      archivedAllowance = payload.category
+    } else if (payload.category && idempotencyKey?.startsWith('schedule-complete:')) {
+      const scheduleId = idempotencyKey.slice('schedule-complete:'.length)
+      if (mongoose.isValidObjectId(scheduleId)) {
+        const schedule = await MaintenanceSchedule.findOne({
+          _id: scheduleId, supplier: expenseSupplier,
+        }).select('category').lean()
+        if (schedule?.category && schedule.category.toString() === payload.category) {
+          archivedAllowance = payload.category
+        }
       }
     }
 
@@ -441,6 +463,7 @@ export const create = async (req: Request, res: Response) => {
       supplierId: expenseSupplier,
       categoryId: payload.category,
       type: payload.type,
+      currentCategoryId: archivedAllowance,
     })
     if (!classification) {
       res.status(400).send('CATEGORY_NOT_AVAILABLE: This category is archived or does not belong to this agency. Choose an active category.')
@@ -490,22 +513,45 @@ export const create = async (req: Request, res: Response) => {
     // same instalment twice. Confirming (confirmDuplicate:true,
     // same idempotency key) records a genuine one-off.
     const paperKind = PAPER_KIND_BY_EXPENSE_TYPE[classification.type]
-    if (paperKind && car && req.body?.confirmDuplicate !== true) {
-      const [obligation, carDoc] = await Promise.all([
-        RecurringObligation.findOne({
-          supplier: expenseSupplier, car: car._id, kind: paperKind, active: true,
-        }).select('_id').lean(),
-        paperKind === bookcarsTypes.RecurringObligationKind.Loan
-          ? Car.findById(car._id).select('financing').lean()
-          : Promise.resolve(null),
-      ])
-      const financing = (carDoc as { financing?: { type?: string, instalmentAmount?: number } } | null)?.financing
-      const derivedLoan = paperKind === bookcarsTypes.RecurringObligationKind.Loan
-        && !!financing?.type
-        && financing.type !== bookcarsTypes.CarFinancingType.Cash
-        && Number(financing.instalmentAmount || 0) > 0
-      if (obligation || derivedLoan) {
-        res.status(409).send(`NATURAL_DUPLICATE_SUSPECTED: This car's ${classification.type} is paid in Papers & recurring money. Recording it here too would count it twice. Record a second, separate expense only if this is a different bill.`)
+    if (req.body?.confirmDuplicate !== true) {
+      // 26 Dec audit - the warning keys on the ONE category identity,
+      // not only the four paper kinds: a GPS / rent / accounting bill
+      // beside an active recurrent payment of the same type counts
+      // twice exactly like assurance does. Legacy kind-only
+      // obligations (no category yet) keep the kind check, and a
+      // derived loan from car financing still warns.
+      const categoryObligation = await RecurringObligation.findOne({
+        supplier: expenseSupplier,
+        category: classification.categoryId,
+        active: true,
+        ...(car
+          ? { $or: [{ car: car._id }, { car: null }, { car: { $exists: false } }] }
+          : { $or: [{ car: null }, { car: { $exists: false } }] }),
+      }).select('_id').lean()
+      let legacyObligation: { _id: mongoose.Types.ObjectId } | null = null
+      let derivedLoan = false
+      if (!categoryObligation && paperKind && car) {
+        const [obligation, carDoc] = await Promise.all([
+          RecurringObligation.findOne({
+            supplier: expenseSupplier, car: car._id, kind: paperKind, active: true,
+          }).select('_id').lean(),
+          paperKind === bookcarsTypes.RecurringObligationKind.Loan
+            ? Car.findById(car._id).select('financing').lean()
+            : Promise.resolve(null),
+        ])
+        legacyObligation = obligation
+        const financing = (carDoc as { financing?: { type?: string, instalmentAmount?: number } } | null)?.financing
+        derivedLoan = paperKind === bookcarsTypes.RecurringObligationKind.Loan
+          && !!financing?.type
+          && financing.type !== bookcarsTypes.CarFinancingType.Cash
+          && Number(financing.instalmentAmount || 0) > 0
+      }
+      if (categoryObligation || legacyObligation || derivedLoan) {
+        const typeName = classification.categoryName
+          && classification.categoryName !== classification.systemKey
+          ? classification.categoryName
+          : classification.type
+        res.status(409).send(`NATURAL_DUPLICATE_SUSPECTED: ${typeName} is paid in Papers & recurring money. Recording it here too would count it twice. Record a second, separate expense only if this is a different bill.`)
         return
       }
     }

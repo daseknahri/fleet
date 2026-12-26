@@ -706,11 +706,25 @@ export const recordPayment = async (req: Request, res: Response) => {
         }
         throw err
       }
-    } else if (amount > expense.amount - alreadyPaid + 0.005) {
-      // Actual amount grew (e.g. premium increase): raise the bill so
-      // the payment never exceeds it (expense overpay cap).
-      expense.amount = round2(alreadyPaid + amount)
-      await expense.save()
+    } else {
+      // 26 Dec audit - a period expense recorded before the one-list
+      // merge (category-less) gains the obligation's type on top-up,
+      // so GPS money stops reporting as Other. Convergence only:
+      // amount/date/car are untouched.
+      if (!expense.category && def.categoryId) {
+        expense.category = new mongoose.Types.ObjectId(def.categoryId)
+        if (expense.type === bookcarsTypes.MaintenanceExpenseType.Other
+          && def.categorySystemKey) {
+          expense.type = def.categorySystemKey
+        }
+        await expense.save()
+      }
+      if (amount > expense.amount - alreadyPaid + 0.005) {
+        // Actual amount grew (e.g. premium increase): raise the bill so
+        // the payment never exceeds it (expense overpay cap).
+        expense.amount = round2(alreadyPaid + amount)
+        await expense.save()
+      }
     }
     const payment = new MaintenanceExpensePayment({
       supplier: def.supplier,

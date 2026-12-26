@@ -54,7 +54,7 @@ const normalize = (payload: bookcarsTypes.UpsertMaintenanceCategoryPayload) => {
     || (payload.active !== undefined && typeof payload.active !== 'boolean')) {
     return null
   }
-  const name = payload.name.trim()
+  const name = payload.name.trim().replace(/\s+/g, ' ')
   // null = leave the colour unchanged (only name + active are ever cleared).
   const color = payload.color === null || payload.color === undefined ? undefined : payload.color.trim()
   const active = payload.active
@@ -66,14 +66,23 @@ const normalize = (payload: bookcarsTypes.UpsertMaintenanceCategoryPayload) => {
 
 const present = (row: env.MaintenanceCategory) => (row.toObject ? row.toObject() : row)
 
+// Same folding as the admin duplicate guard (utils/maintenanceTypes):
+// case/space-insensitive, Arabic ة/ه and ى/ي folded, so an API client
+// cannot twin "GPS tracker" / "GPS  tracker" or صيانة / صيانه.
+const foldTypeName = (name: string): string => name
+  .trim()
+  .toLocaleLowerCase()
+  .replace(/\s+/g, ' ')
+  .replace(/ة/g, 'ه')
+  .replace(/ى/g, 'ي')
+
 const duplicateName = async (supplierId: string, name: string, excludeId?: string) => {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const existing = await MaintenanceCategory.findOne({
+  const wanted = foldTypeName(name)
+  const rows = await MaintenanceCategory.find({
     supplier: new mongoose.Types.ObjectId(supplierId),
-    name: { $regex: `^${escaped}$`, $options: 'i' },
     ...(excludeId ? { _id: { $ne: new mongoose.Types.ObjectId(excludeId) } } : {}),
-  })
-  return !!existing
+  }).select('name').lean()
+  return rows.some((row) => foldTypeName(row.name || '') === wanted)
 }
 
 export const list = async (req: Request, res: Response) => {

@@ -33,6 +33,7 @@ import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissi
 import { formatAmount, formatDate } from '@/utils/format'
 import { isMoneyValue } from '@/utils/formValidation'
 import { strings } from '@/lang/recurring-obligations'
+import { strings as maintenanceStrings } from '@/lang/maintenance'
 import * as helper from '@/utils/helper'
 
 /**
@@ -75,19 +76,36 @@ const kindLabel = (kind: bookcarsTypes.RecurringObligationKind): string => {
   }
 }
 
-// System type label for the one owner list (papers door). The
-// category's stored name wins once the owner renames a default.
+// System type label for the one owner list. The category's stored
+// name wins once the owner renames a default. Full maintenance
+// labels (26 Dec audit): Manage types from this door lists every
+// system type, and rent/salaries/accounting obligations must not
+// read "Other" just because their kind mirror is other.
 const systemTypeLabel = (key: bookcarsTypes.MaintenanceExpenseType): string => {
   switch (key) {
+    case bookcarsTypes.MaintenanceExpenseType.Maintenance: return maintenanceStrings.MAINTENANCE
+    case bookcarsTypes.MaintenanceExpenseType.Repair: return maintenanceStrings.REPAIR
+    case bookcarsTypes.MaintenanceExpenseType.Cleaning: return maintenanceStrings.CLEANING
+    case bookcarsTypes.MaintenanceExpenseType.Fuel: return maintenanceStrings.FUEL
     case bookcarsTypes.MaintenanceExpenseType.Insurance: return strings.KIND_INSURANCE
+    case bookcarsTypes.MaintenanceExpenseType.Oil: return maintenanceStrings.OIL
+    case bookcarsTypes.MaintenanceExpenseType.Tyres: return maintenanceStrings.TYRES
+    case bookcarsTypes.MaintenanceExpenseType.Battery: return maintenanceStrings.BATTERY
     case bookcarsTypes.MaintenanceExpenseType.Vignette: return strings.KIND_VIGNETTE
     case bookcarsTypes.MaintenanceExpenseType.VisiteTechnique: return strings.KIND_VISITE
+    case bookcarsTypes.MaintenanceExpenseType.AdBlue: return maintenanceStrings.ADBLUE
+    case bookcarsTypes.MaintenanceExpenseType.Fines: return maintenanceStrings.FINES
     case bookcarsTypes.MaintenanceExpenseType.LoanPayment: return strings.KIND_LOAN
     case bookcarsTypes.MaintenanceExpenseType.Rent: return strings.KIND_RENT
     case bookcarsTypes.MaintenanceExpenseType.Salaries: return strings.KIND_SALARIES
+    case bookcarsTypes.MaintenanceExpenseType.Agents: return strings.KIND_AGENTS
     case bookcarsTypes.MaintenanceExpenseType.Accounting: return strings.KIND_ACCOUNTING
     case bookcarsTypes.MaintenanceExpenseType.BankFees: return strings.KIND_BANK_FEES
-    case bookcarsTypes.MaintenanceExpenseType.Agents: return strings.KIND_AGENTS
+    case bookcarsTypes.MaintenanceExpenseType.Bodywork: return maintenanceStrings.BODYWORK
+    case bookcarsTypes.MaintenanceExpenseType.Glass: return maintenanceStrings.GLASS
+    case bookcarsTypes.MaintenanceExpenseType.Electrical: return maintenanceStrings.ELECTRICAL
+    case bookcarsTypes.MaintenanceExpenseType.AirConditioning: return maintenanceStrings.AIR_CONDITIONING
+    case bookcarsTypes.MaintenanceExpenseType.Exhaust: return maintenanceStrings.EXHAUST
     default: return strings.KIND_OTHER
   }
 }
@@ -131,7 +149,9 @@ const typeLabelOf = (input: {
 }): string => (
   input.categoryName && input.categoryName !== input.categorySystemKey
     ? input.categoryName
-    : kindLabel(input.kind)
+    : input.categorySystemKey
+      ? systemTypeLabel(input.categorySystemKey)
+      : kindLabel(input.kind)
 )
 
 const frequencyMonthsOf = (frequency: bookcarsTypes.RecurringFrequency, customMonths?: number): number | null => {

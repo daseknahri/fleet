@@ -87,6 +87,8 @@ export const backfillExpenseCategories = async (supplierId: string): Promise<num
 export interface ResolvedClassification {
   categoryId: string
   type: bookcarsTypes.MaintenanceExpenseType
+  categoryName?: string
+  systemKey?: bookcarsTypes.MaintenanceExpenseType
 }
 
 /**
@@ -128,6 +130,8 @@ export const resolveExpenseClassification = async (input: {
     return {
       categoryId: category._id.toString(),
       type: category.systemKey || type || bookcarsTypes.MaintenanceExpenseType.Other,
+      categoryName: category.name,
+      systemKey: category.systemKey,
     }
   }
   const wantedType = type || bookcarsTypes.MaintenanceExpenseType.Other
@@ -139,7 +143,12 @@ export const resolveExpenseClassification = async (input: {
   if (!systemRow.active && systemRow._id.toString() !== (currentCategoryId || '')) {
     return null
   }
-  return { categoryId: systemRow._id.toString(), type: wantedType }
+  return {
+    categoryId: systemRow._id.toString(),
+    type: wantedType,
+    categoryName: systemRow.name,
+    systemKey: wantedType,
+  }
 }
 
 /**
@@ -156,6 +165,12 @@ export const SCHEDULE_MONEY_TYPES: readonly bookcarsTypes.MaintenanceExpenseType
   bookcarsTypes.MaintenanceExpenseType.LoanPayment,
   bookcarsTypes.MaintenanceExpenseType.Rent,
   bookcarsTypes.MaintenanceExpenseType.Salaries,
+  // Papers usual types too (26 Dec audit): accounting / bank fees /
+  // agents are recurrent money, a schedule or garage job of those
+  // types completed with a cost would double-count Papers.
+  bookcarsTypes.MaintenanceExpenseType.Agents,
+  bookcarsTypes.MaintenanceExpenseType.Accounting,
+  bookcarsTypes.MaintenanceExpenseType.BankFees,
 ]
 
 /**
