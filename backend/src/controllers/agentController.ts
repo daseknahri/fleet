@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -135,7 +136,7 @@ export const list = async (req: Request, res: Response) => {
     }))
     res.json(enriched)
   } catch (err) {
-    logger.error('[agent.list]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[agent.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -145,7 +146,7 @@ export const kpis = async (req: Request, res: Response) => {
       || (req.user?.type === bookcarsTypes.UserType.Admin && typeof req.query.supplier === 'string' && mongoose.isValidObjectId(req.query.supplier) ? req.query.supplier : undefined)
     res.json(await getAgentKpis(supplierId))
   } catch (err) {
-    logger.error('[agent.kpis]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[agent.kpis]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -162,7 +163,7 @@ export const getOne = async (req: Request, res: Response) => {
       .lean()
     res.json({ ...agent, due: figures.due, rentalBrought: figures.rentalBrought, settlements })
   } catch (err) {
-    logger.error('[agent.getOne]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[agent.getOne]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -187,7 +188,7 @@ export const create = async (req: Request, res: Response) => {
     const figures = await getAgentFigures(agent.supplier, agent._id)
     res.status(201).json({ ...agent.toObject(), due: figures.due, rentalBrought: figures.rentalBrought })
   } catch (err) {
-    logger.error('[agent.create]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[agent.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -211,7 +212,7 @@ export const update = async (req: Request, res: Response) => {
     const figures = await getAgentFigures(agent.supplier, agent._id)
     res.json({ ...agent.toObject(), due: figures.due, rentalBrought: figures.rentalBrought })
   } catch (err) {
-    logger.error('[agent.update]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[agent.update]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -235,7 +236,7 @@ export const remove = async (req: Request, res: Response) => {
     if (!deleted.deletedCount) { res.sendStatus(404); return }
     res.sendStatus(200)
   } catch (err) {
-    logger.error('[agent.remove]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[agent.remove]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -351,6 +352,6 @@ export const settle = async (req: Request, res: Response) => {
     }
     res.status(outcome.status).json(outcome.body)
   } catch (err) {
-    logger.error('[agent.settle]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[agent.settle]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

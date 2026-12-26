@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response, NextFunction } from 'express'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -147,7 +148,7 @@ export const getStatus = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[commercial.getStatus] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -232,7 +233,7 @@ export const upsertSubscription = async (req: Request, res: Response) => {
     res.json(serializeSubscription(doc))
   } catch (err) {
     logger.error(`[commercial.upsertSubscription] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -283,7 +284,7 @@ export const transitionSubscription = async (req: Request, res: Response) => {
     res.json(serializeSubscription(doc))
   } catch (err) {
     logger.error(`[commercial.transitionSubscription] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -374,7 +375,7 @@ export const issueInvoice = async (req: Request, res: Response) => {
       }
     }
     logger.error(`[commercial.issueInvoice] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -570,7 +571,7 @@ export const recordPayment = async (req: Request, res: Response) => {
       }
     }
     logger.error(`[commercial.recordPayment] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -634,7 +635,7 @@ export const runDunning = async (req: Request, res: Response) => {
     res.json({ notified, stage: derived.dunningStage, status: derived.status, daysOverdue: derived.daysOverdue })
   } catch (err) {
     logger.error(`[commercial.runDunning] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -740,6 +741,6 @@ export const getPreflight = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[commercial.getPreflight] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

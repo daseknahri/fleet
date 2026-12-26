@@ -43,6 +43,21 @@ const resolveApiHost = (): string => {
   return `https://api.${domain}`
 }
 
+// Heavy 26 Dec 2026 (round b) - same missing-build-arg class as the
+// API-host fix above: String(undefined) baked the literal
+// "undefined" into every CDN image URL. Derive the public media
+// path from the API host instead (backend serves /cdn/bookcars/*);
+// a correctly set build arg still wins. Temp folders are not
+// served publicly, so their fallback is the public folder - a
+// just-uploaded preview may miss, but never points at "undefined".
+const resolveCdn = (raw: string | undefined, folder: string): string => {
+  const value = String(raw || '').trim()
+  if (value && value !== 'undefined' && value !== 'null') {
+    return value.replace(/\/$/, '')
+  }
+  return `${resolveApiHost()}/cdn/bookcars/${folder}`
+}
+
 const env = {
   // Wave D (B13) — live getter: rotation/resize updates layout reads
   // instead of freezing the boot-time width.
@@ -62,12 +77,12 @@ const env = {
   CARS_PAGE_SIZE: Number.parseInt(String(import.meta.env.VITE_BC_CARS_PAGE_SIZE), 10) || 15,
   BOOKINGS_PAGE_SIZE: Number.parseInt(String(import.meta.env.VITE_BC_BOOKINGS_PAGE_SIZE), 10) || 20,
   BOOKINGS_MOBILE_PAGE_SIZE: Number.parseInt(String(import.meta.env.VITE_BC_BOOKINGS_MOBILE_PAGE_SIZE), 10) || 10,
-  CDN_USERS: String(import.meta.env.VITE_BC_CDN_USERS),
-  CDN_TEMP_USERS: String(import.meta.env.VITE_BC_CDN_TEMP_USERS),
-  CDN_CARS: String(import.meta.env.VITE_BC_CDN_CARS),
-  CDN_TEMP_CARS: String(import.meta.env.VITE_BC_CDN_TEMP_CARS),
-  CDN_LOCATIONS: String(import.meta.env.VITE_BC_CDN_LOCATIONS),
-  CDN_TEMP_LOCATIONS: String(import.meta.env.VITE_BC_CDN_TEMP_LOCATIONS),
+  CDN_USERS: resolveCdn(import.meta.env.VITE_BC_CDN_USERS, 'users'),
+  CDN_TEMP_USERS: resolveCdn(import.meta.env.VITE_BC_CDN_TEMP_USERS, 'users'),
+  CDN_CARS: resolveCdn(import.meta.env.VITE_BC_CDN_CARS, 'cars'),
+  CDN_TEMP_CARS: resolveCdn(import.meta.env.VITE_BC_CDN_TEMP_CARS, 'cars'),
+  CDN_LOCATIONS: resolveCdn(import.meta.env.VITE_BC_CDN_LOCATIONS, 'locations'),
+  CDN_TEMP_LOCATIONS: resolveCdn(import.meta.env.VITE_BC_CDN_TEMP_LOCATIONS, 'locations'),
   PAGE_OFFSET: 200,
   INFINITE_SCROLL_OFFSET: 40,
   SUPPLIER_IMAGE_WIDTH: Number.parseInt(String(import.meta.env.VITE_BC_SUPPLIER_IMAGE_WIDTH), 10) || 60,
@@ -91,7 +106,7 @@ const env = {
   DEPOSIT_FILTER_VALUE_3: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_3), 10),
   CONTACT_EMAIL: String(import.meta.env.VITE_BC_CONTACT_EMAIL || ''),
   RECAPTCHA_ENABLED: (import.meta.env.VITE_BC_RECAPTCHA_ENABLED && import.meta.env.VITE_BC_RECAPTCHA_ENABLED.toLowerCase()) === 'true',
-  RECAPTCHA_SITE_KEY: String(import.meta.env.VITE_BC_RECAPTCHA_SITE_KEY),
+  RECAPTCHA_SITE_KEY: String(import.meta.env.VITE_BC_RECAPTCHA_SITE_KEY || ''),
   PASSWORD_MIN_LENGTH: 6,
 }
 

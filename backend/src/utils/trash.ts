@@ -18,7 +18,16 @@ import * as bookcarsTypes from ':bookcars-types'
  * `deletedAt` / `deletedBy` / `deleteReason` and appends exactly one
  * `trashHistory` row; restore clears exactly those three fields and
  * appends exactly one `trashHistory` row. Nothing else changes.
- * Trash/restore persist with a plain `save()` / `updateOne` — never
+ * Trash/restore persist with persistTrash/persistRestore below
+ * (a conditional updateOne writing ONLY the trash fields) — never
+ * a document save(): save() re-validates the whole row, so a
+ * legacy row missing a now-required field (prod 26 Dec 2026: the
+ * refilled Peugeot 208 had no doors/aircon/gearbox) could never
+ * be trashed or restored — it 500'd on validation of fields the
+ * operator was not touching. Retiring a broken row must not
+ * require repairing it first. The conditional filter also makes
+ * a concurrent double-trash/restore a no-op instead of a second
+ * history row. Never
  * through `saveBookingWithAvailability` (its `reservesCar` check
  * would re-run overlap logic against a status trash deliberately
  * leaves alone).
@@ -44,6 +53,7 @@ export const normalizeTrashReason = (reason: unknown): string | undefined => {
 
 /** Structural shape shared by the three trashable documents. */
 export interface TrashableDocument {
+  _id?: mongoose.Types.ObjectId
   deletedAt?: Date | null
   deletedBy?: mongoose.Types.ObjectId
   deleteReason?: string
@@ -109,6 +119,60 @@ export const applyRestore = (
     action: 'restored',
     reason: reason?.trim() || '',
   })
+}
+
+/** Minimal model shape persistTrash/persistRestore need. */
+export interface TrashPersistModel {
+  updateOne: (
+    filter: Record<string, unknown>,
+    update: Record<string, unknown>,
+  ) => Promise<{ matchedCount: number }>
+}
+
+/**
+ * Persist an applyTrash() mutation writing only the trash fields.
+ * Returns false when the row was already trashed (or gone) — the
+ * caller answers its already-trashed refusal instead of writing a
+ * second history row.
+ */
+export const persistTrash = async (
+  model: TrashPersistModel,
+  doc: TrashableDocument,
+): Promise<boolean> => {
+  const row = doc.trashHistory?.[doc.trashHistory.length - 1]
+  const result = await model.updateOne(
+    { _id: doc._id, deletedAt: null },
+    {
+      $set: {
+        deletedAt: doc.deletedAt,
+        deletedBy: doc.deletedBy,
+        deleteReason: doc.deleteReason,
+      },
+      $push: { trashHistory: row },
+    },
+  )
+  return result.matchedCount === 1
+}
+
+/**
+ * Persist an applyRestore() mutation writing only the trash
+ * fields. Returns false when the row was not trashed (or gone).
+ * Unique indexes (live plate, live email) still fire on the
+ * update, so the callers' E11000 -> 409 mapping is unchanged.
+ */
+export const persistRestore = async (
+  model: TrashPersistModel,
+  doc: TrashableDocument,
+): Promise<boolean> => {
+  const row = doc.trashHistory?.[doc.trashHistory.length - 1]
+  const result = await model.updateOne(
+    { _id: doc._id, deletedAt: { $type: 'date' } },
+    {
+      $unset: { deletedAt: '', deletedBy: '', deleteReason: '' },
+      $push: { trashHistory: row },
+    },
+  )
+  return result.matchedCount === 1
 }
 
 /**

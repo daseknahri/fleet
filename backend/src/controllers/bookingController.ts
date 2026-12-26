@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import mongoose from 'mongoose'
 import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto'
 import escapeStringRegexp from 'escape-string-regexp'
@@ -36,7 +37,7 @@ import { BookingConflictError, checkBookingAvailability, findBookingConflictForR
 import { eligibilityWarnings, uncoveredEligibilityWarnings } from '../utils/contractLifecycle'
 export { eligibilityWarnings }
 import { bookingDateOverlapClauses, casablancaDayBounds, casablancaTodayStart, parseDateRange, unconfirmedMidnightError, wallDay } from '../utils/casablancaDate'
-import { applyRestore, applyTrash, isInProgressLifecycle, isValidTrashReason, trashedMessage } from '../utils/trash'
+import { applyRestore, applyTrash, isInProgressLifecycle, isValidTrashReason, persistRestore, persistTrash, trashedMessage } from '../utils/trash'
 import RentalPayment from '../models/RentalPayment'
 import BankDetails from '../models/BankDetails'
 import Invoice from '../models/Invoice'
@@ -707,7 +708,7 @@ export const create = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.create] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -1496,7 +1497,7 @@ export const confirmPaymentIntent = async (req: Request, res: Response) => {
         return
       }
     }
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -1747,7 +1748,7 @@ export const createPayBalanceIntent = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[booking.createPayBalanceIntent] ${i18n.t('ERROR')}`, err instanceof Error ? err.message : 'Unknown error')
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -2208,7 +2209,7 @@ export const confirmPayBalance = async (req: Request, res: Response) => {
         return
       }
     }
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -3912,7 +3913,7 @@ export const update = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.update] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -4183,7 +4184,7 @@ export const updateStatus = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.updateStatus] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -4316,7 +4317,7 @@ export const deleteBookings = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[booking.deleteBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -4389,7 +4390,7 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[booking.deleteTempBooking] ${i18n.t('ERROR')} booking ${bookingId}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -4812,7 +4813,7 @@ export const getBooking = async (req: Request, res: Response) => {
     res.sendStatus(404)
   } catch (err) {
     logger.error(`[booking.getBooking] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -5005,7 +5006,7 @@ export const declareWhatsAppPayment = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.declareWhatsAppPayment] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -5032,7 +5033,7 @@ export const getBookingId = async (req: Request, res: Response) => {
     res.json(booking?._id.toString())
   } catch (err) {
     logger.error(`[booking.getBookingId] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -5165,7 +5166,7 @@ export const submitRating = async (req: Request, res: Response) => {
       return
     }
     logger.error('[booking.submitRating]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -5200,7 +5201,7 @@ export const getRating = async (req: Request, res: Response) => {
     res.json({ stars: rating.stars, comment: rating.comment || null, createdAt: rating.createdAt })
   } catch (err) {
     logger.error('[booking.getRating]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -5603,7 +5604,7 @@ export const getBookings = async (req: Request, res: Response) => {
     res.json(data)
   } catch (err) {
     logger.error(`[booking.getBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -5647,7 +5648,7 @@ export const hasBookings = async (req: Request, res: Response) => {
     res.sendStatus(count === 1 ? 200 : 204)
   } catch (err) {
     logger.error(`[booking.hasBookings] ${i18n.t('ERROR')} ${driver}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 /**
@@ -5782,7 +5783,7 @@ export const cancelBooking = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[booking.cancelBooking] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -6586,7 +6587,7 @@ export const cancelBookingStaff = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[booking.cancelBookingStaff] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -6670,7 +6671,7 @@ export const getCancelRequests = async (req: Request, res: Response) => {
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
     logger.error(`[booking.getCancelRequests] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -6784,7 +6785,7 @@ export const decideCancelRequest = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[booking.decideCancelRequest] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -6991,7 +6992,7 @@ export const markManualRefundDone = async (req: Request, res: Response) => {
     res.json(await populateBookingForDetail(booking._id))
   } catch (err) {
     logger.error(`[booking.markManualRefundDone] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -7123,7 +7124,7 @@ export const requestAmend = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[booking.requestAmend] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -7210,7 +7211,7 @@ export const getAmendRequests = async (req: Request, res: Response) => {
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
     logger.error(`[booking.getAmendRequests] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -7342,7 +7343,7 @@ export const decideAmendRequest = async (req: Request, res: Response) => {
     res.json(amendMessage)
   } catch (err) {
     logger.error(`[booking.decideAmendRequest] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -7384,7 +7385,7 @@ export const getRefundPlan = async (req: Request, res: Response) => {
     res.json(plan)
   } catch (err) {
     logger.error(`[booking.getRefundPlan] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -7482,7 +7483,7 @@ export const resendConfirmation = async (req: Request, res: Response) => {
     res.json({ sent: true })
   } catch (err) {
     logger.error('[booking.resendConfirmation]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -7755,7 +7756,7 @@ export const confirmReservation = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.confirmReservation] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -7811,7 +7812,7 @@ export const refreshPaymentStatus = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.refreshPaymentStatus] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -7932,7 +7933,7 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
     res.json([{ resultData: pageRows, pageInfo: [{ totalRecords }] }])
   } catch (err) {
     logger.error(`[booking.getConfirmedUnpaid] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -8239,7 +8240,7 @@ export const markNoShow = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.markNoShow] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -8354,7 +8355,7 @@ export const getOverdueBookings = async (req: Request, res: Response) => {
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
     logger.error(`[booking.getOverdueBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -8458,12 +8459,15 @@ export const trashBookings = async (req: Request, res: Response) => {
 
     for (const booking of bookings) {
       applyTrash(booking, sessionUser._id.toString(), reason as string, flags.get(booking._id.toString()))
-      await booking.save()
+      if (!(await persistTrash(Booking, booking))) {
+        res.status(409).send(`TRASHED: Booking ${booking._id.toString()} is already trashed.`)
+        return
+      }
     }
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[booking.trashBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -8656,13 +8660,16 @@ export const restoreBookings = async (req: Request, res: Response) => {
 
     for (const booking of bookings) {
       applyRestore(booking, sessionUser._id.toString(), typeof reason === 'string' ? reason : undefined)
-      await booking.save()
+      if (!(await persistRestore(Booking, booking))) {
+        res.status(409).send(`NOT_TRASHED: Booking ${booking._id.toString()} is not trashed.`)
+        return
+      }
     }
     res.sendStatus(200)
     })
   } catch (err) {
     logger.error(`[booking.restoreBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -8780,7 +8787,7 @@ export const getTrashedBookings = async (req: Request, res: Response) => {
     res.json([{ resultData, pageInfo: [{ totalRecords }] }])
   } catch (err) {
     logger.error(`[booking.getTrashedBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -8861,7 +8868,7 @@ export const getBookingTrashWarning = async (req: Request, res: Response) => {
     res.json(warning)
   } catch (err) {
     logger.error(`[booking.getBookingTrashWarning] ${i18n.t('ERROR')} ${id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -9173,7 +9180,7 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
   } catch (err) {
     if (err instanceof BookingConflictError) { res.status(409).send(err.message); return }
     logger.error(`[booking.breakdownBooking] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -9222,7 +9229,7 @@ const settleBreakdownLocked = async (req: Request, res: Response) => {
     res.json(booking)
   } catch (err) {
     logger.error(`[booking.settleBreakdown] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -9297,7 +9304,7 @@ const noShowCallLocked = async (req: Request, res: Response) => {
       res.status(409).send(err.message); return
     }
     logger.error(`[booking.noShowCall] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -9454,7 +9461,7 @@ export const getNoShowQueue = async (req: Request, res: Response) => {
     }))
   } catch (err) {
     logger.error('[booking.getNoShowQueue]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -9569,7 +9576,7 @@ const recordDamageLocked = async (req: Request, res: Response) => {
     res.json(booking)
   } catch (err) {
     logger.error(`[booking.recordDamage] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -9653,7 +9660,7 @@ const settleDamageLocked = async (req: Request, res: Response) => {
     res.json(booking)
   } catch (err) {
     logger.error(`[booking.settleDamage] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -9769,7 +9776,7 @@ const updateOwnerControlsLocked = async (req: Request, res: Response) => {
     res.json({ booking, warnings: result.warnings })
   } catch (err) {
     logger.error(`[booking.updateOwnerControls] ${i18n.t('ERROR')} ${req.params.id}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 

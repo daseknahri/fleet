@@ -19,7 +19,7 @@ import { getContractReceivable } from './contractReceivable'
 import { flagWhatsAppClaimsRefundOwed } from './ledger'
 import { voidDraftInvoicesForBooking } from './invoiceCreation'
 import { postedStatusOr } from './postedStatus'
-import { applyTrash } from './trash'
+import { applyTrash, persistTrash } from './trash'
 import { stampOrphanGuestExpiry } from './orphanGuest'
 import { reconcilePayPalOrder, reconcileStripeIntent, reconcileStripeSession } from './checkoutReconciliation'
 import type { CheckoutReconcileOutcome } from './checkoutReconciliation'
@@ -750,7 +750,9 @@ export const runCheckoutSweep = async (now: Date = new Date()): Promise<Checkout
           continue
         }
         applyTrash(doc, doc.supplier, 'Abandoned admin draft: untouched for 7 days (auto-trash)')
-        await doc.save()
+        if (!(await persistTrash(Booking, doc))) {
+          continue
+        }
         summary.abandonedDraftsTrashed += 1
         logger.info(`[checkoutSweeper] Abandoned admin draft ${draft._id} trashed (untouched for ${env.ADMIN_DRAFT_EXPIRE_AT / 86400} days)`)
       } catch (err) {

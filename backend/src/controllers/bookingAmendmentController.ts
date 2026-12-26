@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import mongoose from 'mongoose'
 import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
@@ -843,7 +844,7 @@ export const amend = async (req: Request, res: Response) => {
       return
     }
     logger.error(`[booking.amend] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 

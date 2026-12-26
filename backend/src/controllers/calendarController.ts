@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -158,6 +159,6 @@ export const getCalendarBookings = async (req: Request, res: Response) => {
     res.json(result)
   } catch (err) {
     logger.error(`[calendar.getCalendarBookings] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
@@ -59,7 +60,7 @@ export const getSettings = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[setting.getSettings] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -91,7 +92,7 @@ export const getConnections = async (req: Request, res: Response) => {
     } satisfies bookcarsTypes.SettingsConnections)
   } catch (err) {
     logger.error(`[setting.getConnections] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -161,6 +162,6 @@ export const updateSettings = async (req: Request, res: Response) => {
     res.sendStatus(204)
   } catch (err) {
     logger.error(`[setting.updateSettings] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

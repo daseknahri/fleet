@@ -256,10 +256,18 @@ export const setLanguage = (lang: string) => {
  *
  * @returns {bookcarsTypes.User|null}
  */
-export const getCurrentUser = (): bookcarsTypes.User | null => {
-  const user = JSON.parse(localStorage.getItem('bc-be-user') ?? 'null')
-  return user
+// Heavy 26 Dec 2026 (round b) - a corrupted stored-user value must
+// sign out cleanly, not crash every page on JSON.parse.
+const parseStoredUser = (key: string): bookcarsTypes.User | null => {
+  try {
+    const user = JSON.parse(localStorage.getItem(key) ?? 'null') as bookcarsTypes.User | null
+    return user && typeof user === 'object' ? user : null
+  } catch {
+    return null
+  }
 }
+
+export const getCurrentUser = (): bookcarsTypes.User | null => parseStoredUser('bc-be-user')
 
 /**
  * Get User by ID.

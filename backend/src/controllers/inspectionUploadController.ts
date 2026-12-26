@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import path from 'node:path'
@@ -113,7 +114,7 @@ export const issueInspectionUploadLink = async (req: Request, res: Response) => 
     res.json(response)
   } catch (err) {
     logger.error('[inspectionUpload.issue]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -125,7 +126,7 @@ export const revokeInspectionUploadLink = async (req: Request, res: Response) =>
     res.json({ revoked: true })
   } catch (err) {
     logger.error('[inspectionUpload.revoke]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -299,6 +300,6 @@ export const listPendingInspectionMedia = async (req: Request, res: Response) =>
     })))
   } catch (err) {
     logger.error('[inspectionUpload.pending]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

@@ -48,3 +48,21 @@ export const classifyHttpError = (err: unknown): { status: number, kind: HttpErr
   }
   return { status: 500, kind: 'server' }
 }
+
+/**
+ * Heavy 26 Dec 2026 (round b) - one catch-all answer for controllers.
+ * Before this, 289 controller catches sent a blind 500 for client
+ * faults too (Mongoose ValidationError/CastError from a bad field,
+ * duplicate-key race), so the operator saw "server error" for his
+ * own input and the frontend 400/409 branches never fired. The body
+ * is the caller's unchanged localized ERROR text (never internals);
+ * only the status is now truthful. A true fault stays 500.
+ */
+export const sendCaughtError = (
+  res: { status: (status: number) => { send: (body: string) => unknown } },
+  err: unknown,
+  body: string,
+) => {
+  const { status } = classifyHttpError(err)
+  res.status(status).send(body)
+}

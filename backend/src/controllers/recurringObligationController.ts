@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -295,7 +296,7 @@ export const list = async (req: Request, res: Response) => {
     res.json(rows)
   } catch (err) {
     logger.error(`[recurringObligation.list] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -447,7 +448,7 @@ export const create = async (req: Request, res: Response) => {
     res.status(201).json(row)
   } catch (err) {
     logger.error(`[recurringObligation.create] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -539,7 +540,7 @@ export const update = async (req: Request, res: Response) => {
     res.json(row)
   } catch (err) {
     logger.error(`[recurringObligation.update] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -560,7 +561,7 @@ export const remove = async (req: Request, res: Response) => {
     res.json(row)
   } catch (err) {
     logger.error(`[recurringObligation.remove] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -574,7 +575,7 @@ export const due = async (req: Request, res: Response) => {
     res.json({ month, items: await buildDueItems(req, month) })
   } catch (err) {
     logger.error(`[recurringObligation.due] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -764,7 +765,7 @@ export const recordPayment = async (req: Request, res: Response) => {
     res.status(201).json({ payment, expense: updated, period, remainingAfter: round2(Math.max(0, remaining - amount)) })
   } catch (err) {
     logger.error(`[recurringObligation.recordPayment] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -916,6 +917,6 @@ export const cashflow = async (req: Request, res: Response) => {
     res.json(summary)
   } catch (err) {
     logger.error(`[recurringObligation.cashflow] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

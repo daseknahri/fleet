@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import Stripe from 'stripe'
@@ -704,7 +705,7 @@ export const checkCheckoutSession = async (req: Request, res: Response) => {
         return
       }
     }
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 

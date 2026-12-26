@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -196,7 +197,7 @@ export const list = async (req: Request, res: Response) => {
     const reminders = await populateReminder(Reminder.find(scope(req)).sort({ nextDueAt: 1, createdAt: -1 })).lean()
     res.json(reminders)
   } catch (err) {
-    logger.error('[reminder.list]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[reminder.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -208,7 +209,7 @@ export const getOne = async (req: Request, res: Response) => {
     await logAdminResourceAccess(req, (reminder as { supplier?: { _id?: unknown } }).supplier?._id?.toString() || (reminder as { supplier?: unknown }).supplier?.toString(), 'reminder:access')
     res.json(reminder)
   } catch (err) {
-    logger.error('[reminder.getOne]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[reminder.getOne]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -221,7 +222,7 @@ export const firings = async (req: Request, res: Response) => {
     const rows = await ReminderFiring.find({ reminder: req.params.id }).sort({ firedAt: -1 }).lean()
     res.json(rows)
   } catch (err) {
-    logger.error('[reminder.firings]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[reminder.firings]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -253,7 +254,7 @@ export const create = async (req: Request, res: Response) => {
     const populated = await populateReminder(Reminder.findById(reminder._id)).lean()
     res.status(201).json(populated)
   } catch (err) {
-    logger.error('[reminder.create]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[reminder.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -302,7 +303,7 @@ export const update = async (req: Request, res: Response) => {
     const populated = await populateReminder(Reminder.findById(reminder._id)).lean()
     res.json(populated)
   } catch (err) {
-    logger.error('[reminder.update]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[reminder.update]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -317,6 +318,6 @@ export const remove = async (req: Request, res: Response) => {
     await ReminderFiring.deleteMany({ reminder: req.params.id })
     res.sendStatus(200)
   } catch (err) {
-    logger.error('[reminder.remove]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[reminder.remove]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

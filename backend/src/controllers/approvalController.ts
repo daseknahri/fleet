@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -178,7 +179,7 @@ export const list = async (req: Request, res: Response) => {
     const rows = await Approval.find(query).sort({ createdAt: -1 }).lean()
     res.json(await withSubjectUrls(await withNames(rows)))
   } catch (err) {
-    logger.error('[approval.list]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[approval.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 export const create = async (req: Request, res: Response) => {
@@ -251,7 +252,7 @@ export const create = async (req: Request, res: Response) => {
     if ((err as { code?: number })?.code === 11000) {
       res.status(409).send('A pending approval already exists for this subject'); return
     }
- logger.error('[approval.create]', err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error('[approval.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
 }
 export const decide = async (req: Request, res: Response) => {
@@ -447,6 +448,6 @@ res.status(400).send('SELF_APPROVAL_REASON: Approving your own request as owner 
     }
     res.json((await withSubjectUrls(await withNames([approval.toObject()])))[0])
   } catch (err) {
- logger.error('[approval.decide]', err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error('[approval.decide]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
 }

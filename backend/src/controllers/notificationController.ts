@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import mongoose from 'mongoose'
 import { Request, Response } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
@@ -125,7 +126,7 @@ export const notificationCounter = async (req: Request, res: Response) => {
     res.json(cnt)
   } catch (err) {
     logger.error(`[notification.notificationCounter] ${i18n.t('ERROR')} ${userId}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -195,7 +196,7 @@ export const getNotifications = async (req: Request, res: Response) => {
     res.json(notifications)
   } catch (err) {
     logger.error(`[notification.getNotifications] ${i18n.t('ERROR')} ${_userId}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -247,7 +248,7 @@ export const markAsRead = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[notification.markAsRead] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -299,7 +300,7 @@ export const markAsUnRead = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[notification.markAsUnRead] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -349,6 +350,6 @@ export const deleteNotifications = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[notification.deleteNotifications] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

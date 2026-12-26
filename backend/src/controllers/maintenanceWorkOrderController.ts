@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -178,7 +179,7 @@ export const list = async (req: Request, res: Response) => {
       return { ...obj, expenseTotal: total ? Number(total.total.toFixed(2)) : 0, expenseCount: total ? total.count : 0, stale, daysStale: stale ? workOrderStaleDays(row.scheduledStart) : 0 }
     }))
   } catch (err) {
- logger.error(`[workOrder.list] ${i18n.t('ERROR')}`, err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error(`[workOrder.list] ${i18n.t('ERROR')}`, err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
 }
 
@@ -222,7 +223,7 @@ export const create = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name systemKey active' }])
     res.status(201).json(presentWithCompletion(row, completion))
   } catch (err) {
- logger.error(`[workOrder.create] ${i18n.t('ERROR')}`, err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error(`[workOrder.create] ${i18n.t('ERROR')}`, err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
 }
 
@@ -277,7 +278,7 @@ export const update = async (req: Request, res: Response) => {
     await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name systemKey active' }])
     res.json(presentWithCompletion(row, completion))
   } catch (err) {
- logger.error(`[workOrder.update] ${i18n.t('ERROR')}`, err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error(`[workOrder.update] ${i18n.t('ERROR')}`, err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
 }
 
@@ -322,7 +323,7 @@ export const remove = async (req: Request, res: Response) => {
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[workOrder.remove] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
