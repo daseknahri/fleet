@@ -26,8 +26,8 @@ import { strings } from '@/lang/recurring-obligations'
 import * as helper from '@/utils/helper'
 
 /**
- * 25 Dec 2026 (Track B) — monthly car payment + assurance + other
- * recurring costs, inside the Maintenance & expenses tab:
+ * 25 Dec 2026 (Track B) — car instalment (monthly) + assurance/vignette/visite
+ * (usually yearly) + other recurring costs, inside the Maintenance & expenses tab:
  * due/upcoming list (loan derived from car financing, stored
  * obligations, insurance-expiry hints), one-tap Record payment
  * (server creates expense + payment through the existing flow, so
@@ -37,12 +37,12 @@ import * as helper from '@/utils/helper'
 
 interface Props {
   cars: bookcarsTypes.Car[]
-  // Platform admin only: agencies an agency-level monthly payment
+  // Platform admin only: agencies an agency-level recurring payment
   // (no car) can belong to. Empty for agency users.
   suppliers?: bookcarsTypes.User[]
   canManage: boolean
   // 25 Dec 2026 (simplify) - compact = due list + Record payment
-  // only (Cash Journal: car papers / monthly payments where the
+  // only (Cash Journal: car papers / recurring payments where the
   // money is counted). Full panel keeps obligations + cash flow.
   compact?: boolean
   onPaid?: () => void
@@ -65,14 +65,55 @@ const kindLabel = (kind: bookcarsTypes.RecurringObligationKind): string => {
   }
 }
 
-const frequencyLabel = (frequency: bookcarsTypes.RecurringFrequency): string => {
+const frequencyMonthsOf = (frequency: bookcarsTypes.RecurringFrequency, customMonths?: number): number | null => {
+  switch (frequency) {
+    case bookcarsTypes.RecurringFrequency.Monthly: return 1
+    case bookcarsTypes.RecurringFrequency.Quarterly: return 3
+    case bookcarsTypes.RecurringFrequency.Semiannual: return 6
+    case bookcarsTypes.RecurringFrequency.Annual: return 12
+    case bookcarsTypes.RecurringFrequency.Custom:
+      return Number.isInteger(customMonths) && (customMonths as number) >= 1 && (customMonths as number) <= 60
+        ? customMonths as number
+        : null
+    default: return null
+  }
+}
+
+const frequencyLabel = (frequency: bookcarsTypes.RecurringFrequency, customMonths?: number): string => {
   switch (frequency) {
     case bookcarsTypes.RecurringFrequency.Quarterly: return strings.FREQ_QUARTERLY
     case bookcarsTypes.RecurringFrequency.Semiannual: return strings.FREQ_SEMIANNUAL
     case bookcarsTypes.RecurringFrequency.Annual: return strings.FREQ_ANNUAL
+    case bookcarsTypes.RecurringFrequency.Custom:
+      return customMonths
+        ? strings.FREQ_EVERY_MONTHS.replace('{count}', String(customMonths))
+        : strings.FREQ_CUSTOM
     default: return strings.FREQ_MONTHLY
   }
 }
+
+/** Next due preview, same clamp rule as the backend: anchored day,
+ * month-end clamps (31 Jan + 1 month = 28 Feb, + 12 = 31 Jan). */
+const nextDuePreview = (firstDueDate: string, frequency: bookcarsTypes.RecurringFrequency | '', customMonths: string): Date | null => {
+  if (!firstDueDate || !frequency) return null
+  const step = frequencyMonthsOf(frequency, Number(customMonths))
+  if (!step) return null
+  const anchor = new Date(`${firstDueDate}T12:00:00`)
+  if (Number.isNaN(anchor.getTime())) return null
+  const d = new Date(anchor.getFullYear(), anchor.getMonth(), 1)
+  d.setMonth(d.getMonth() + step)
+  const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
+  d.setDate(Math.min(anchor.getDate(), lastDay))
+  return d
+}
+
+// Papers are usually yearly - suggested, never forced: prefill only
+// when the operator has not chosen a frequency yet.
+const YEARLY_SUGGESTED_KINDS = [
+  bookcarsTypes.RecurringObligationKind.Insurance,
+  bookcarsTypes.RecurringObligationKind.Vignette,
+  bookcarsTypes.RecurringObligationKind.Visite,
+]
 
 const statusLabel = (status: bookcarsTypes.RecurringDueItem['status']): string => {
   switch (status) {
@@ -94,6 +135,7 @@ interface ObligationForm {
   title: string
   amount: string
   frequency: bookcarsTypes.RecurringFrequency | ''
+  frequencyMonths: string
   firstDueDate: string
   vendor: string
 }
@@ -104,6 +146,7 @@ const emptyForm = (): ObligationForm => ({
   title: '',
   amount: '',
   frequency: '',
+  frequencyMonths: '',
   firstDueDate: '',
   vendor: '',
 })
@@ -235,6 +278,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
       title: obligation.title,
       amount: String(obligation.amount),
       frequency: obligation.frequency,
+      frequencyMonths: obligation.frequencyMonths ? String(obligation.frequencyMonths) : '',
       firstDueDate: new Date(obligation.firstDueDate).toISOString().slice(0, 10),
       vendor: obligation.vendor || '',
     })
@@ -244,11 +288,16 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
   const saveForm = async () => {
     if (savingRef.current) return
     const amount = Number(form.amount)
+    const customMonths = form.frequency === bookcarsTypes.RecurringFrequency.Custom
+      ? frequencyMonthsOf(form.frequency, Number(form.frequencyMonths))
+      : null
     const missing = !form.kind ? strings.FIELD_KIND
       : form.kind && CAR_KINDS.includes(form.kind) && !form.car ? strings.FIELD_CAR
-        : !isMoneyValue(form.amount) ? strings.FIELD_AMOUNT
-          : !form.frequency ? strings.FIELD_FREQUENCY
-            : !form.firstDueDate ? strings.FIELD_FIRST_DUE : ''
+        : form.kind === bookcarsTypes.RecurringObligationKind.Other && !form.title.trim() ? strings.FIELD_TITLE
+          : !isMoneyValue(form.amount) ? strings.FIELD_AMOUNT
+            : !form.frequency ? strings.FIELD_FREQUENCY
+              : form.frequency === bookcarsTypes.RecurringFrequency.Custom && !customMonths ? strings.FIELD_FREQUENCY_MONTHS
+                : !form.firstDueDate ? strings.FIELD_FIRST_DUE : ''
     if (missing || !form.kind || !form.frequency) {
       setNotice({ severity: 'error', text: `${strings.REQUIRED_FIELD}${missing}` })
       return
@@ -262,6 +311,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
       title: form.title.trim() || `${kindLabel(form.kind)}${car ? ` ${car.name}` : ''}`,
       amount,
       frequency: form.frequency,
+      frequencyMonths: customMonths || undefined,
       firstDueDate: new Date(`${form.firstDueDate}T12:00:00`),
       vendor: form.vendor.trim() || undefined,
       active: true,
@@ -339,8 +389,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
               {item.car?.licensePlate ? <> (<bdi dir="ltr">{item.car.licensePlate}</bdi>)</> : ''}
               <div>
                 {strings.DUE_ON.replace('{date}', formatDate(item.dueDate))}
-                {' · '}{strings.PERIOD.replace('{period}', item.period)}
-                {' · '}{frequencyLabel(item.frequency)}
+                {' · '}{frequencyLabel(item.frequency, item.frequencyMonths)}
                 {item.vendor ? ` · ${item.vendor}` : ''}
               </div>
               <div>
@@ -354,6 +403,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
             </div>
             {canManage && item.needsAmount && (
               <Button
+                className="agency-maintenance__pay-action"
                 variant="outlined"
                 onClick={() => openNew({
                   supplier: item.supplier,
@@ -392,7 +442,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
           onChange={(event) => setMonth(event.target.value || currentMonth())}
         />
         {canManage && (
-          <Button variant="outlined" startIcon={<AddRoundedIcon />} onClick={() => openNew()}>
+          <Button className="agency-maintenance__recurring-action" variant="outlined" startIcon={<AddRoundedIcon />} onClick={() => openNew()}>
             {strings.ADD}
           </Button>
         )}
@@ -409,14 +459,14 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
                   <div>
                     {kindLabel(obligation.kind)}
                     {' · '}{formatAmount(obligation.amount)}
-                    {' · '}{frequencyLabel(obligation.frequency)}
+                    {' · '}{frequencyLabel(obligation.frequency, obligation.frequencyMonths)}
                     {obligation.vendor ? ` · ${obligation.vendor}` : ''}
                   </div>
                 </div>
                 {canManage && (
                   <span>
-                    <Button size="small" onClick={() => openEdit(obligation)}>{strings.EDIT}</Button>
-                    <Button size="small" color="error" onClick={() => setStopTarget(obligation)}>{strings.DEACTIVATE}</Button>
+                    <Button className="agency-maintenance__recurring-action" onClick={() => openEdit(obligation)}>{strings.EDIT}</Button>
+                    <Button className="agency-maintenance__recurring-action" color="error" onClick={() => setStopTarget(obligation)}>{strings.DEACTIVATE}</Button>
                   </span>
                 )}
               </CardContent>
@@ -476,6 +526,10 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
             setForm({
               ...form,
               kind,
+              // Suggested yearly for papers, only if unchosen.
+              frequency: !form.frequency && YEARLY_SUGGESTED_KINDS.includes(kind)
+                ? bookcarsTypes.RecurringFrequency.Annual
+                : form.frequency,
               title: titleTouchedRef.current ? form.title : `${kindLabel(kind)}${car ? ` ${car.name}` : ''}`,
             })
           }}>
@@ -515,9 +569,36 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
               <MenuItem key={frequency} value={frequency}>{frequencyLabel(frequency)}</MenuItem>
             ))}
           </TextField>
+          {!!form.kind && YEARLY_SUGGESTED_KINDS.includes(form.kind) && (
+            <p className="agency-maintenance__hint">{strings.FREQ_SUGGESTED_YEARLY}</p>
+          )}
+          {form.kind === bookcarsTypes.RecurringObligationKind.Other && (
+            <p className="agency-maintenance__hint">{strings.OTHER_HELP}</p>
+          )}
+          {form.frequency === bookcarsTypes.RecurringFrequency.Custom && (
+            <>
+              <TextField
+                required
+                label={strings.FIELD_FREQUENCY_MONTHS}
+                type="number"
+                value={form.frequencyMonths}
+                onChange={(e) => setForm({ ...form, frequencyMonths: e.target.value })}
+                slotProps={{ htmlInput: { min: 1, max: 60, step: 1, inputMode: 'numeric', dir: 'ltr' } }}
+              />
+              <p className="agency-maintenance__hint">{strings.FREQ_CUSTOM_HELP}</p>
+            </>
+          )}
           <TextField required label={strings.FIELD_FIRST_DUE} type="date" value={form.firstDueDate} onChange={(e) => setForm({ ...form, firstDueDate: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
-          {form.firstDueDate && form.frequency && <Alert severity="info">{strings.NEXT_AFTER.replace('{date}', formatDate(new Date(`${form.firstDueDate}T12:00:00`))).replace('{frequency}', frequencyLabel(form.frequency))}</Alert>}
-          <TextField label={strings.FIELD_TITLE} value={form.title} onChange={(e) => { titleTouchedRef.current = true; setForm({ ...form, title: e.target.value }) }} />
+          {(() => {
+            const next = nextDuePreview(form.firstDueDate, form.frequency, form.frequencyMonths)
+            return next && form.frequency ? (
+              <Alert severity="info">{strings.NEXT_AFTER
+                .replace('{date}', formatDate(new Date(`${form.firstDueDate}T12:00:00`)))
+                .replace('{next}', formatDate(next))
+                .replace('{frequency}', frequencyLabel(form.frequency, Number(form.frequencyMonths) || undefined))}</Alert>
+            ) : null
+          })()}
+          <TextField required={form.kind === bookcarsTypes.RecurringObligationKind.Other} label={strings.FIELD_TITLE} value={form.title} onChange={(e) => { titleTouchedRef.current = true; setForm({ ...form, title: e.target.value }) }} />
           <TextField label={strings.FIELD_VENDOR} value={form.vendor} onChange={(e) => setForm({ ...form, vendor: e.target.value })} />
         </DialogContent>
         <DialogActions className="agency-maintenance__dialog-actions">

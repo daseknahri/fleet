@@ -564,6 +564,10 @@ export enum RecurringFrequency {
   Quarterly = 'quarterly',
   Semiannual = 'semiannual',
   Annual = 'annual',
+  // Owner-chosen interval: frequencyMonths (1-60) carries the step,
+  // e.g. every 2 months for a parking subscription, every 24 for a
+  // biennial paper. Named frequencies ignore frequencyMonths.
+  Custom = 'custom',
 }
 
 export enum WorkOrderStatus {
@@ -3244,6 +3248,8 @@ export interface RecurringObligation {
   title: string
   amount: number
   frequency: RecurringFrequency
+  /** Step in months when frequency is Custom (1-60); absent otherwise. */
+  frequencyMonths?: number
   /** First due date; later dues derive from it (month-end clamps). */
   firstDueDate: Date
   /** Optional last due date (e.g. end of a lease); absent = open-ended. */
@@ -3264,6 +3270,7 @@ export interface UpsertRecurringObligationPayload {
   title: string
   amount: number
   frequency: RecurringFrequency
+  frequencyMonths?: number
   firstDueDate: Date | string
   endDate?: Date | string | null
   vendor?: string
@@ -3283,6 +3290,7 @@ export interface RecurringDueItem {
   car?: { _id: string, name: string, licensePlate?: string } | null
   vendor?: string
   frequency: RecurringFrequency
+  frequencyMonths?: number
   dueDate: Date
   period: string
   /** Full amount for the period (0 when needsAmount). */

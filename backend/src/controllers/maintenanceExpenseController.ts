@@ -194,7 +194,7 @@ export const DUPLICATE_RECORDED_MESSAGE = 'Already recorded — nothing recorded
 
 /**
  * Cross-door papers warning (soft): a paper type recorded as a plain
- * expense on a car whose same paper is tracked in Monthly payments
+ * expense on a car whose same paper is tracked in Papers & recurring money
  * (active obligation, or derived loan from financing) would count
  * the same instalment twice. Returns the obligation kind when the
  * warning applies. Visite stays a work type in schedules, but its
@@ -470,7 +470,7 @@ export const create = async (req: Request, res: Response) => {
     }
 
     // Cross-door papers soft warning: this car's paper is tracked
-    // in Monthly payments; recording it here too would count the
+    // in Papers & recurring money; recording it here too would count the
     // same instalment twice. Confirming (confirmDuplicate:true,
     // same idempotency key) records a genuine one-off.
     const paperKind = PAPER_KIND_BY_EXPENSE_TYPE[payload.type]
@@ -489,7 +489,7 @@ export const create = async (req: Request, res: Response) => {
         && financing.type !== bookcarsTypes.CarFinancingType.Cash
         && Number(financing.instalmentAmount || 0) > 0
       if (obligation || derivedLoan) {
-        res.status(409).send(`NATURAL_DUPLICATE_SUSPECTED: This car's ${payload.type} is paid in Monthly payments. Recording it here too would count it twice. Record a second, separate expense only if this is a different bill.`)
+        res.status(409).send(`NATURAL_DUPLICATE_SUSPECTED: This car's ${payload.type} is paid in Papers & recurring money. Recording it here too would count it twice. Record a second, separate expense only if this is a different bill.`)
         return
       }
     }

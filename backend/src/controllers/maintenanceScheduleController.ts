@@ -150,10 +150,10 @@ export const list = async (req: Request, res: Response) => {
 /**
  * 25 Dec 2026 (maint money/dup): schedule money-types refused via
  * API. Loan/insurance/vignette/rent/salaries are money, paid in
- * Monthly payments — a schedule of those types completed with a
+ * Papers & recurring money — a schedule of those types completed with a
  * cost double-counts them (the admin type list already excludes
  * them; the shared enum still allowed them server-side). Visite
- * stays: it is work (its fee is the monthly payment). Update only
+ * stays: it is work (its fee is the recurring payment). Update only
  * refuses changing INTO a money type, so a legacy money schedule
  * can still be edited/completed and wound down.
  */
@@ -165,7 +165,7 @@ export const SCHEDULE_MONEY_TYPES: readonly bookcarsTypes.MaintenanceExpenseType
   bookcarsTypes.MaintenanceExpenseType.Salaries,
 ]
 const scheduleMoneyTypeRefusal = (type: bookcarsTypes.MaintenanceExpenseType): string =>
-  `SCHEDULE_MONEY_TYPE: ${type} is paid in Monthly payments, not as a maintenance schedule. Add it there so it is not counted twice.`
+  `SCHEDULE_MONEY_TYPE: ${type} is paid in Papers & recurring money, not as a maintenance schedule. Add it there so it is not counted twice.`
 
 export const create = async (req: Request, res: Response) => {
   try {

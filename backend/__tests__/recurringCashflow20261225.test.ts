@@ -3,6 +3,8 @@ import {
   cashFlowGroupForExpenseType,
   dueStatusFor,
   expenseTypeForKind,
+  frequencyMonthsFor,
+  nextDueDate,
   isOccurrence,
   loanCoveredForOccurrence,
   monthRange,
@@ -10,6 +12,7 @@ import {
   periodKeyFor,
 } from '../src/utils/recurringObligations'
 import { localizeErrorMessage } from '../src/utils/errorLocalization'
+import { normalizeRecurringObligationPayload } from '../src/controllers/recurringObligationController'
 
 // 25 Dec 2026 Track B — monthly car payment + assurance + other
 // recurring costs: pure period/occurrence/group rules. DB behaviour
@@ -40,6 +43,33 @@ describe('recurring periods', () => {
     const loan = occurrencesBetween(at(2026, 1, 5), F.Monthly, at(2026, 1, 1), at(2027, 12, 31), { maxCount: 12 })
     expect(loan).toHaveLength(12)
     expect(loan[11].period).toBe('2026-12')
+  })
+
+  it('custom every-N-months: step, next due, distinct periods, duplicate guard', () => {
+    expect(frequencyMonthsFor(F.Custom, 2)).toBe(2)
+    expect(frequencyMonthsFor(F.Custom, 24)).toBe(24)
+    expect(frequencyMonthsFor(F.Custom, 0)).toBeNull()
+    expect(frequencyMonthsFor(F.Custom, 61)).toBeNull()
+    expect(frequencyMonthsFor(F.Custom, 1.5)).toBeNull()
+    expect(frequencyMonthsFor(F.Custom)).toBeNull()
+    expect(frequencyMonthsFor(F.Annual, 2)).toBe(12)
+    // Yearly assurance: next due is 12 months later, not next month.
+    const yearlyNext = nextDueDate(at(2026, 9, 10), F.Annual)
+    expect([yearlyNext?.getFullYear(), (yearlyNext?.getMonth() ?? 0) + 1]).toEqual([2027, 9])
+    const occ = occurrencesBetween(at(2026, 1, 31), F.Custom, at(2026, 1, 1), at(2027, 12, 31), { frequencyMonths: 2 })
+    expect(occ.map((o) => o.period)).toEqual(
+      ['2026-01', '2026-03', '2026-05', '2026-07', '2026-09', '2026-11', '2027-01', '2027-03', '2027-05', '2027-07', '2027-09', '2027-11'],
+    )
+    expect(new Set(occ.map((o) => o.period)).size).toBe(occ.length)
+    // Month-end clamp from anchor, no drift: 31 Jan +2m = 31 Mar.
+    expect(occ[1].dueDate.getDate()).toBe(31)
+    const biennial = occurrencesBetween(at(2026, 6, 15), F.Custom, at(2026, 1, 1), at(2030, 12, 31), { frequencyMonths: 24 })
+    expect(biennial.map((o) => o.period)).toEqual(['2026-06', '2028-06', '2030-06'])
+    expect(isOccurrence(at(2026, 1, 31), F.Custom, at(2026, 3, 31), '2026-03', { frequencyMonths: 2 })).toBe(true)
+    expect(isOccurrence(at(2026, 1, 31), F.Custom, at(2026, 2, 28), '2026-02', { frequencyMonths: 2 })).toBe(false)
+    expect(isOccurrence(at(2026, 1, 31), F.Custom, at(2026, 3, 31), '2026-02', { frequencyMonths: 2 })).toBe(false)
+    // Invalid custom step yields no occurrences, never monthly fallback.
+    expect(occurrencesBetween(at(2026, 1, 5), F.Custom, at(2026, 1, 1), at(2026, 12, 31), {})).toEqual([])
   })
 
   it('isOccurrence rejects a wrong day and a wrong period', () => {
@@ -97,5 +127,25 @@ describe('recurring money rules', () => {
       expect(localized.specific).toBe(true)
       expect(localized.message).not.toContain('already recorded')
     }
+  })
+})
+
+
+describe('recurring frequency payload', () => {
+  const base = {
+    kind: bookcarsTypes.RecurringObligationKind.Insurance,
+    title: 'Assurance Peugeot 208',
+    amount: 5400,
+    firstDueDate: '2026-09-10T12:00:00.000Z',
+  }
+  it('yearly assurance accepted; custom needs a valid step', () => {
+    expect(normalizeRecurringObligationPayload({ ...base, frequency: F.Annual })?.frequency).toBe(F.Annual)
+    expect(normalizeRecurringObligationPayload({ ...base, frequency: F.Custom, frequencyMonths: 24 })?.frequencyMonths).toBe(24)
+    expect(normalizeRecurringObligationPayload({ ...base, frequency: F.Custom })).toBeNull()
+    expect(normalizeRecurringObligationPayload({ ...base, frequency: F.Custom, frequencyMonths: 0 })).toBeNull()
+    expect(normalizeRecurringObligationPayload({ ...base, frequency: F.Custom, frequencyMonths: 61 })).toBeNull()
+    expect(normalizeRecurringObligationPayload({ ...base, frequency: F.Custom, frequencyMonths: 2.5 })).toBeNull()
+    // A named frequency must not smuggle a custom step.
+    expect(normalizeRecurringObligationPayload({ ...base, frequency: F.Annual, frequencyMonths: 2 })).toBeNull()
   })
 })

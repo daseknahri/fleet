@@ -2066,6 +2066,7 @@ export interface RecurringObligation extends Document {
   title: string
   amount: number
   frequency: bookcarsTypes.RecurringFrequency
+  frequencyMonths?: number
   firstDueDate: Date
   endDate?: Date | null
   vendor?: string

@@ -21,6 +21,8 @@ const schema = new Schema<env.RecurringObligation>(
     title: { type: String, required: true, trim: true, maxlength: 200 },
     amount: { type: Number, required: true, min: 0.01 },
     frequency: { type: String, required: true, enum: Object.values(bookcarsTypes.RecurringFrequency) },
+    // Step in months for frequency=custom only (1-60).
+    frequencyMonths: { type: Number, min: 1, max: 60 },
     firstDueDate: { type: Date, required: true, index: true },
     endDate: { type: Date },
     vendor: { type: String, trim: true, maxlength: 160 },
