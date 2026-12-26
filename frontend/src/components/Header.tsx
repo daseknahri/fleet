@@ -349,7 +349,7 @@ const Header = ({
   return (
     (!hidden && (
       <div style={classes.grow} className="header">
-        <AppBar position="relative" sx={{ bgcolor: '#fff', boxShadow: 'none', borderBottom: '1px solid #ddd' }}>
+        <AppBar position="relative" sx={{ bgcolor: '#0A0A0A', color: '#fff', boxShadow: 'none', borderBottom: '2px solid #C9A227' }}>
           <Toolbar className="toolbar">
             {isLoaded && (
               <>
@@ -357,7 +357,7 @@ const Header = ({
                   <MenuIcon />
                 </IconButton>
 
-                <Button onClick={() => navigate('/')} className="logo">{env.WEBSITE_NAME}</Button>
+                <Button onClick={() => navigate('/')} className="logo" aria-label="ZHO Luxury Car"><img className="zho-logo" src="/zho-logo.png" alt="" width={40} height={40} /><span>{env.WEBSITE_NAME}</span></Button>
 
                 {!isMobile && headerTitle && <div className="header-title" style={{ fontSize: 18, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{headerTitle}</div>}
               </>

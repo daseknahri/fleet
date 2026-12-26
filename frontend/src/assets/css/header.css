@@ -114,3 +114,14 @@
 .header .MuiIconButton-root {
   padding: 10px;
 }
+
+/* ZHO Luxury Car header (26 Dec 2026): black bar, gold wordmark. */
+.header .btn { color: #fff !important; }
+.header .btn:hover { background-color: rgb(201 162 39 / 18%) !important; }
+.header .logo { color: #C9A227; font-weight: 700; letter-spacing: .04em; gap: 10px; }
+.header .logo img.zho-logo { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; }
+.header .header-title { color: #fff; }
+@media only screen and (width <=960px) {
+  .header .logo { font-size: 15px; padding-inline: 4px; }
+  .header .logo img.zho-logo { width: 34px; height: 34px; }
+}

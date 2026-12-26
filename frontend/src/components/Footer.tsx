@@ -5,6 +5,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import { strings } from '@/lang/footer'
 import NewsletterForm from '@/components/NewsletterForm'
 import env from '@/config/env.config'
+import brand from '@/config/brand'
 import { useSetting } from '@/context/SettingContext'
 
 import Stripe from '@/assets/img/stripe.png'
@@ -34,7 +35,8 @@ const Footer = () => {
 
   return (
     <div className="footer">
-      <div className="header">{env.WEBSITE_NAME}</div>
+      <div className="header"><img className="zho-logo" src={brand.logoSrc} alt="" width={48} height={48} /><span>{env.WEBSITE_NAME}</span></div>
+      <div className="footer-tagline">{brand.taglineFr} · Tanger</div>
       <section className="main">
         <div className="main-section">
           <div className="title">{strings.CORPORATE}</div>
@@ -45,6 +47,18 @@ const Footer = () => {
             <li><Link href="/tos" underline="hover" color="inherit" onClick={go('/tos')}>{strings.TOS}</Link></li>
             <li><Link href="/for-agencies" underline="hover" color="inherit" onClick={go('/for-agencies')}>{strings.FOR_AGENCIES}</Link></li>
             <li><Link href="/saas-terms" underline="hover" color="inherit" onClick={go('/saas-terms')}>{strings.SAAS_TERMS}</Link></li>
+          </ul>
+        </div>
+        <div className="main-section">
+          <div className="title">Contact</div>
+          <p className="footer-address">{brand.address}</p>
+          <ul className="links">
+            <li><Link href={brand.phoneHref} underline="hover" color="inherit">{brand.phoneDisplay}</Link></li>
+            <li><Link href={brand.whatsappHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">WhatsApp</Link></li>
+            <li><Link href={`mailto:${brand.email}`} underline="hover" color="inherit">{brand.email}</Link></li>
+            <li><Link href={brand.mapsHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">Google Maps</Link></li>
+            <li><Link href={brand.youtubeHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">YouTube @ZhoLuxurycar</Link></li>
+            <li><Link href={brand.facebookHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">Facebook</Link></li>
           </ul>
         </div>
         <div className="main-section">

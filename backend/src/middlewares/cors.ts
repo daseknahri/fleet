@@ -2,10 +2,44 @@ import cors from 'cors'
 import * as helper from '../utils/helper'
 import * as env from '../config/env.config'
 
+/**
+ * Parse BC_CORS_EXTRA_ORIGINS: comma-separated exact origins.
+ * Entries must be a bare http(s) origin (scheme + host[:port], no
+ * path/query/wildcard); anything else is dropped, never widened.
+ * Trailing slashes are trimmed to match the whitelist comparison.
+ */
+export const parseExtraOrigins = (raw: string | undefined): string[] => {
+  if (!raw) {
+    return []
+  }
+  const origins: string[] = []
+  for (const part of raw.split(',')) {
+    const origin = helper.trimEnd(part.trim(), '/')
+    if (!origin || origin.includes('*')) {
+      continue
+    }
+    try {
+      const url = new URL(origin)
+      if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.pathname !== '/' || url.search || url.hash) {
+        continue
+      }
+      if (!origins.includes(origin)) {
+        origins.push(origin)
+      }
+    } catch {
+      // Not a URL - dropped, exact-match whitelist stays closed.
+    }
+  }
+  return origins
+}
+
 const whitelist = [
   helper.trimEnd(env.ADMIN_HOST, '/'),
   helper.trimEnd(env.FRONTEND_HOST, '/'),
+  ...parseExtraOrigins(env.CORS_EXTRA_ORIGINS),
 ]
+
+export const isOriginAllowed = (origin: string | undefined): boolean => !origin || whitelist.indexOf(helper.trimEnd(origin, '/')) !== -1
 
 /**
  * CORS configuration.
@@ -14,7 +48,7 @@ const whitelist = [
  */
 const CORS_CONFIG: cors.CorsOptions = {
   origin(origin, callback) {
-    if (!origin || whitelist.indexOf(helper.trimEnd(origin, '/')) !== -1) {
+    if (isOriginAllowed(origin)) {
       callback(null, true)
     } else {
       // Unreachable in practice: the guard below denies foreign origins
@@ -41,7 +75,7 @@ export default () => {
     // 500 and polluted error monitoring). Requests without an Origin
     // header (API clients, tests) are unaffected.
     const origin = req.headers.origin
-    if (origin && whitelist.indexOf(helper.trimEnd(origin, '/')) === -1) {
+    if (origin && !isOriginAllowed(origin)) {
       res.sendStatus(403)
       return
     }

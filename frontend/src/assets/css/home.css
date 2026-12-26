@@ -544,3 +544,35 @@ div.home div.customer-care div.customer-care-img img {
   font-size: 0.95em;
   color: #555;
 }
+
+
+/* ZHO Luxury Car hero (26 Dec 2026): banner carries wordmark+tagline,
+   so the H1 sits as a compact gold line under a dark gradient. */
+div.home div.home-content { min-height: 520px; justify-content: flex-end; padding: 48px 0 36px; box-sizing: border-box; }
+div.home div.home-content .video img.zho-banner { width: 100%; height: 100%; object-fit: cover; object-position: 50% 42%; display: block; }
+div.home div.home-content::after { background: linear-gradient(180deg, rgb(10 10 10 / 8%) 40%, rgb(10 10 10 / 78%) 100%); opacity: 1; }
+h1.home-title { color: #E8C766; letter-spacing: .06em; text-transform: uppercase; text-shadow: 0 2px 14px rgb(0 0 0 / 65%); }
+div.home div.home-cover { text-shadow: 0 1px 10px rgb(0 0 0 / 70%); margin-top: 8px; }
+.zho-hero-actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 20px; padding: 0 16px; z-index: 2; }
+.zho-hero-actions .MuiButton-root { min-height: 48px; padding-inline: 22px; border-radius: 999px; font-weight: 700; }
+.zho-hero-actions .zho-call-btn { color: #fff; border: 2px solid #C9A227; background: rgb(10 10 10 / 55%); }
+.zho-hero-actions .zho-call-btn:hover { background: rgb(201 162 39 / 25%); border-color: #E8C766; }
+div.home .home-trust { background: #0A0A0A; color: #f5f0e1; border-block: 1px solid #C9A227; }
+@media only screen and (width <=960px) {
+  div.home div.home-content { min-height: 440px; padding-bottom: 28px; }
+  div.home div.home-content .video img.zho-banner { object-position: 38% 42%; }
+  .zho-hero-actions .MuiButton-root { width: 100%; max-width: 360px; }
+}
+
+/* ZHO hero eye fix (26 Dec 2026): banner already carries wordmark +
+   tagline, so H1/cover are screen-reader only (no duplicate text
+   over the artwork); buttons clear the overlapping search card. */
+div.home div.home-content { min-height: 560px; padding-bottom: 96px; }
+h1.home-title, div.home div.home-cover {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+@media only screen and (width <=960px) {
+  div.home div.home-content { min-height: 500px; padding-bottom: 84px; justify-content: flex-end !important; }
+  div.home div.home-content .video img.zho-banner { object-position: 50% 42%; }
+}

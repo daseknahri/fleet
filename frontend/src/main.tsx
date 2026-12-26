@@ -251,20 +251,23 @@ const theme = createTheme(
       // R19 — same tokens as the admin system (ga_ui_ux_standards):
       // green primary, ink text, paper background. White on #0b6b4f
       // is 6.50:1; muted #4c5a54 on white is 7.25:1.
+      // ZHO Luxury Car brand (26 Dec 2026): gold primary on black
+      // text (white on #C9A227 fails contrast; #0A0A0A on gold is
+      // ~7:1), ink text, warm paper background.
       primary: {
-        main: '#0b6b4f',
-        dark: '#084f3a',
-        contrastText: '#ffffff',
+        main: '#C9A227',
+        dark: '#8a6d14',
+        contrastText: '#0A0A0A',
       },
       text: {
-        primary: '#16211d',
-        secondary: '#4c5a54',
+        primary: '#1A1A1A',
+        secondary: '#4d4d4d',
       },
       background: {
-        default: '#f6f7f5',
+        default: '#faf8f2',
         paper: '#ffffff',
       },
-      divider: '#dde4df',
+      divider: '#e5ddc8',
     },
     shape: {
       borderRadius: 10,

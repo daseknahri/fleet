@@ -10,3 +10,10 @@ div.contact {
 div.contact .form {
   margin: 40px 0 80px;
 }
+
+/* ZHO Luxury Car contact card (26 Dec 2026) */
+.zho-contact-card { background: #0A0A0A; color: #f5f0e1; border: 1px solid #C9A227; border-radius: 16px; padding: 28px 24px; margin: 24px auto 8px; max-width: 720px; text-align: center; box-sizing: border-box; }
+.zho-contact-card img { border-radius: 50%; object-fit: cover; }
+.zho-contact-card h1 { color: #C9A227; letter-spacing: .05em; margin: 12px 0 4px; font-size: 28px; }
+.zho-contact-card .zho-contact-tagline { color: #E8C766; margin-top: 0; }
+.zho-contact-card a { color: #E8C766; display: inline-flex; align-items: center; min-height: 44px; }

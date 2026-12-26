@@ -157,3 +157,17 @@ div.footer section.copyright {
     padding: 12px 10%;
   }
 }
+
+/* ZHO Luxury Car footer (26 Dec 2026): black / gold. */
+div.footer { background: #0A0A0A; color: #f5f0e1; border-top: 2px solid #C9A227; }
+div.footer div.header { color: #C9A227; letter-spacing: .04em; display: flex; align-items: center; gap: 12px; }
+div.footer div.header img.zho-logo { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
+div.footer .footer-tagline { color: #E8C766; margin: 6px 0 18px; font-size: 14px; }
+div.footer div.main-section div.title { color: #C9A227; text-transform: uppercase; letter-spacing: .08em; }
+div.footer ul.links li a, div.footer div.footer-contact a { color: #f5f0e1; }
+div.footer ul.links li a:hover, div.footer div.footer-contact a:hover { color: #E8C766; }
+div.footer div.footer-contact .icon { color: #C9A227; }
+div.footer .footer-address { line-height: 1.6; margin: 10px 0; max-width: 320px; }
+@media only screen and (width <=960px) {
+  div.footer section.main { flex-direction: column; padding-bottom: 24px; }
+}

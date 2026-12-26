@@ -511,6 +511,17 @@ export const ADMIN_HOST = __env__('BC_ADMIN_HOST', true)
 export const FRONTEND_HOST = __env__('BC_FRONTEND_HOST', true)
 
 /**
+ * Extra exact CORS origins, comma-separated (26 Dec 2026, ZHO front).
+ * Lets a second storefront host (zholuxurycar.ibnbatoutaweb.com) call
+ * this API without switching BC_FRONTEND_HOST (which also drives
+ * emailed links). Exact match only - no wildcards. Empty = old
+ * behaviour (admin + frontend hosts only).
+ *
+ * @type {string}
+ */
+export const CORS_EXTRA_ORIGINS = __env__('BC_CORS_EXTRA_ORIGINS', false, '')
+
+/**
  * Public base URL of this API, used to build links emailed to users
  * (e.g. the confirm-email link). Optional on purpose (H-006): when it is
  * not configured, no emailed API link is generated at all — the code fails

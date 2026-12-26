@@ -25,6 +25,7 @@ import L from 'leaflet'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
 import env from '@/config/env.config'
+import brand from '@/config/brand'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as carsStrings } from '@/lang/cars'
 import { strings } from '@/lang/home'
@@ -61,12 +62,7 @@ const Home = () => {
   const [locations, setLocations] = useState<bookcarsTypes.Location[]>([])
   const [ranges, setRanges] = useState([bookcarsTypes.CarRange.Mini, bookcarsTypes.CarRange.Midi])
   const [openRangeSearchFormDialog, setOpenRangeSearchFormDialog] = useState(false)
-  const [videoLoaded, setVideoLoaded] = useState(false)
 
-  // R13-FE-09: honour reduced-motion - the hero video never autoplays
-  // (and the IntersectionObserver below never starts it) when the OS
-  // asks for reduced motion; the cover.webp poster shows instead.
-  const prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
   // UX-02 / UX-04 — the live fleet summary behind the homepage's
   // fleet-size and mileage claims (one source of truth, never a
@@ -84,7 +80,7 @@ const Home = () => {
   const mapCentre = useMemo(() => {
     const points = (locations || []).filter((l) => l.latitude && l.longitude)
     if (points.length === 0) {
-      return { position: new L.LatLng(33.5731, -7.5898), zoom: 6 }
+      return { position: new L.LatLng(35.7595, -5.8340), zoom: 12 } // Tanger, ZHO base (Salima)
     }
     const lat = points.reduce((sum, l) => sum + Number(l.latitude), 0) / points.length
     const lng = points.reduce((sum, l) => sum + Number(l.longitude), 0) / points.length
@@ -95,24 +91,6 @@ const Home = () => {
     setTabValue(newValue)
   }
 
-  const handleIntersection = (entries: IntersectionObserverEntry[]) => {
-    entries.forEach((entry) => {
-      const video = entry.target as HTMLVideoElement
-      // R13-FE-09: reduced-motion users never get the hero video
-      // started, not even by scrolling it into view - without this
-      // guard the observer would defeat autoPlay={false} below.
-      if (prefersReducedMotion) {
-        video.pause()
-        return
-      }
-      if (entry.isIntersecting) {
-        video.muted = true
-        video.play()
-      } else {
-        video.pause()
-      }
-    })
-  }
 
   const onLoad = async () => {
     if (!env.HIDE_SUPPLIERS) {
@@ -137,12 +115,6 @@ const Home = () => {
       setFleetSummary(_fleetSummary)
     } catch {
       // Fleet claims stay in their loading state; the page still works.
-    }
-
-    const observer = new IntersectionObserver(handleIntersection)
-    const video = document.getElementById('cover') as HTMLVideoElement
-    if (video) {
-      observer.observe(video)
     }
   }
 
@@ -192,29 +164,15 @@ const Home = () => {
         <div className="home-content">
 
           <div className="video">
-            <video
-              id="cover"
-              muted={!env.isSafari}
-              autoPlay={!env.isSafari && !prefersReducedMotion}
-              loop
-              playsInline
-              disablePictureInPicture
-              preload="metadata"
-              poster="cover.webp"
-              onLoadedData={async () => {
-                setVideoLoaded(true)
-              }}
-            >
-              <source src="cover.mp4" type="video/mp4" />
-              <track kind="captions" />
-            </video>
-            {!videoLoaded && (
-              <div className="video-background" />
-            )}
+            <img className="zho-banner" src={brand.bannerSrc} alt="ZHO Luxury Car - Location de Voitures de Luxe au Maroc, Tanger" />
           </div>
 
           <h1 className="home-title">{strings.TITLE}</h1>
           <div className="home-cover">{coverText}</div>
+          <div className="zho-hero-actions">
+            <Button variant="contained" className="btn-primary" href={brand.whatsappHref} target="_blank" rel="noopener noreferrer">WhatsApp {brand.phoneDisplay}</Button>
+            <Button variant="outlined" className="zho-call-btn" href={brand.phoneHref}>{language === 'en' ? 'Call us' : 'Nous appeler'}</Button>
+          </div>
           {/* <div className="home-subtitle">{strings.SUBTITLE}</div> */}
 
         </div>
@@ -225,7 +183,7 @@ const Home = () => {
           </div>
         </div>
         <div className="home-trust">
-          <span>{fleetTemplate(strings.TRUST_STRIP, strings.TRUST_STRIP_ONE)}</span>
+          <span>{fleetCount === 0 ? (language === 'en' ? brand.emptyFleetEn : brand.emptyFleetFr) : fleetTemplate(strings.TRUST_STRIP, strings.TRUST_STRIP_ONE)}</span>
         </div>
 
         <div className="why">
@@ -260,10 +218,11 @@ const Home = () => {
               </div>
               <div className="why-text-wrapper">
                 <span className="why-title">{strings.WHY_FLEET_TITLE}</span>
-                <span className="why-text">{fleetTemplate(strings.WHY_FLEET, strings.WHY_FLEET_ONE)}</span>
+                <span className="why-text">{fleetCount === 0 ? (language === 'en' ? brand.emptyFleetEn : brand.emptyFleetFr) : fleetTemplate(strings.WHY_FLEET, strings.WHY_FLEET_ONE)}</span>
               </div>
             </div>
 
+            {fleetCount !== 0 && (
             <div className="why-box">
               <div className="why-icon-wrapper">
                 <Speed className="why-icon" />
@@ -273,6 +232,7 @@ const Home = () => {
                 <span className="why-text">{mileageUnlimited ? strings.WHY_MILEAGE : strings.WHY_MILEAGE_LIMITED.replace('{mileage}', mileageText)}</span>
               </div>
             </div>
+            )}
 
           </div>
         </div>
@@ -289,7 +249,7 @@ const Home = () => {
               </div>
               <div className="services-text-wrapper">
                 <span className="services-title">{strings.SERVICES_FLEET_TITLE}</span>
-                <span className="services-text">{fleetTemplate(strings.SERVICES_FLEET, strings.SERVICES_FLEET_ONE)}</span>
+                <span className="services-text">{fleetCount === 0 ? (language === 'en' ? brand.emptyFleetEn : brand.emptyFleetFr) : fleetTemplate(strings.SERVICES_FLEET, strings.SERVICES_FLEET_ONE)}</span>
               </div>
             </div>
 
@@ -398,6 +358,7 @@ const Home = () => {
           </div>
         )}
 
+        {fleetCount !== 0 && (
         <div className="car-size">
           <h2>{strings.CAR_SIZE_TITLE}</h2>
           <p>{strings.CAR_SIZE_TEXT}</p>
@@ -530,6 +491,7 @@ const Home = () => {
             {strings.SEARCH_FOR_CAR}
           </Button> */}
         </div>
+        )}
         <div className="faq">
           <FaqList />
         </div>

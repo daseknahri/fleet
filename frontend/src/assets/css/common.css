@@ -461,3 +461,19 @@ textarea:focus-visible,
 .MuiPickersSectionList-root {
   padding-block: 11px;
 }
+
+/* ZHO Luxury Car brand tokens (26 Dec 2026) - black #0A0A0A / gold #C9A227.
+   Overrides the R18/R19 green tokens above; body stays light for
+   readability, header/footer/hero carry the black. */
+:root {
+  --ga-ink: #1A1A1A;
+  --ga-bg: #faf8f2;
+  --ga-primary: #C9A227;
+  --ga-primary-dark: #7a5f10;
+  --ga-header: #0A0A0A;
+  --ga-border: #e5ddc8;
+  --ga-muted: #4d4d4d;
+  --ga-faint: #5f5a4d;
+  --ga-tint: #f5ecd2;
+}
+.btn-primary, .btn-checkout, .btn-book { color: #0A0A0A !important; font-weight: 600; }
