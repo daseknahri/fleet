@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -36,7 +37,7 @@ export const getAgencyReturnSettings = async (req: Request, res: Response) => {
     res.json(settings || null)
   } catch (err) {
     logger.error('[agencyReturnSettings.get]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -110,6 +111,6 @@ export const updateAgencyReturnSettings = async (req: Request, res: Response) =>
     res.json(doc)
   } catch (err) {
     logger.error('[agencyReturnSettings.update]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

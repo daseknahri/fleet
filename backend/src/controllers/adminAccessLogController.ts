@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import mongoose from 'mongoose'
 import { sendApiError } from '../utils/apiError'
 import { Request, Response } from 'express'
@@ -93,6 +94,6 @@ export const list = async (req: Request, res: Response) => {
     })
   } catch (err) {
     logger.error(`[adminAccessLog.list] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

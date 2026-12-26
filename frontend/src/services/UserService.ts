@@ -267,10 +267,18 @@ export const setLanguage = (lang: string) => {
  *
  * @returns {bookcarsTypes.User | null}
  */
-export const getCurrentUser = (): bookcarsTypes.User | null => {
-  const user = JSON.parse(localStorage.getItem('bc-fe-user') ?? 'null') as bookcarsTypes.User | null
-  return user
+// Heavy 26 Dec 2026 (round b) - a corrupted stored-user value must
+// sign out cleanly, not crash every page on JSON.parse.
+const parseStoredUser = (key: string): bookcarsTypes.User | null => {
+  try {
+    const user = JSON.parse(localStorage.getItem(key) ?? 'null') as bookcarsTypes.User | null
+    return user && typeof user === 'object' ? user : null
+  } catch {
+    return null
+  }
 }
+
+export const getCurrentUser = (): bookcarsTypes.User | null => parseStoredUser('bc-fe-user')
 
 /**
  * Get User by ID.
@@ -520,9 +528,12 @@ export const setStayConnected = (value: boolean) => {
  * @param {string} id
  * @returns {boolean}
  */
-export const getStayConnected = () => {
-  const value = JSON.parse(localStorage.getItem('bc-fe-stay-connected') || 'false')
-  return value as boolean
+export const getStayConnected = (): boolean => {
+  try {
+    return JSON.parse(localStorage.getItem('bc-fe-stay-connected') || 'false') === true
+  } catch {
+    return false
+  }
 }
 
 /**

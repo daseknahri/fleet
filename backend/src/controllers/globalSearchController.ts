@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import mongoose from 'mongoose'
 import escapeStringRegexp from 'escape-string-regexp'
 import { Request, Response } from 'express'
@@ -218,6 +219,6 @@ export const globalSearch = async (req: Request, res: Response) => {
     res.json(result)
   } catch (err) {
     logger.error(`[globalSearch] ${i18n.t('ERROR')}`, { body: req.body, err })
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

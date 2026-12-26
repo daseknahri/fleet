@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import * as env from '../config/env.config'
 import i18n from '../lang/i18n'
@@ -107,7 +108,7 @@ export const createPayPalOrder = async (req: Request, res: Response) => {
     res.json(orderId)
   } catch (err) {
     logger.error(`[paypal.createPayPalOrder] ${i18n.t('ERROR')}`, err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -401,6 +402,6 @@ export const checkPayPalOrder = async (req: Request, res: Response) => {
         return
       }
     }
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

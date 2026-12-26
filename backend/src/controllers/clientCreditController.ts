@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { createHash } from 'crypto'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
@@ -40,7 +41,7 @@ export const getClientCredit = async (req: Request, res: Response) => {
     res.json({ client, currency, balance: clientCreditBalance(entries as never, currency), entries })
   } catch (err) {
     logger.error('[clientCredit.get]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -258,7 +259,7 @@ export const applyClientCredit = async (req: Request, res: Response) => {
     res.json({ applied: amount, currency, balance: Math.max(0, r2(balance - amount)) })
   } catch (err) {
     logger.error('[clientCredit.apply]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -374,6 +375,6 @@ export const refundClientCredit = async (req: Request, res: Response) => {
     res.json({ refunded: amount, currency, balance: Math.max(0, r2(balance - amount)), journalLinked, journalPending })
   } catch (err) {
     logger.error('[clientCredit.refund]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

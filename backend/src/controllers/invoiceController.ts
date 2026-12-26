@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import { sendApiError } from '../utils/apiError'
 import mongoose from 'mongoose'
@@ -194,7 +195,7 @@ export const list = async (req: Request, res: Response) => {
     const rows = await Promise.all(invoices.map((item) => withReceivedTruth(item as unknown as env.Invoice)))
     res.json(pagedResponse(rows, total, parsed.pagination))
 } catch (err) {
- logger.error('[invoice.list]', err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error('[invoice.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
 }
 
@@ -258,7 +259,7 @@ export const create = async (req: Request, res: Response) => {
     await invoice.populate(populate)
     res.status(201).json(await withReceivedTruth(invoice as unknown as env.Invoice))
   } catch (err) {
- logger.error('[invoice.create]', err); res.status(500).send(i18n.t('ERROR'))
+ logger.error('[invoice.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
 }
 
@@ -544,7 +545,7 @@ export const issue = async (req: Request, res: Response) => {
     }
     res.json({ ...fresh.toJSON(), heldRentAmount: await heldRentFor(fresh), heldRentPayments: await heldRentDetailsFor(fresh) })
   } catch (err) {
- logger.error('[invoice.issue]', err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error('[invoice.issue]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
 }
 
@@ -617,7 +618,7 @@ export const voidInvoice = async (req: Request, res: Response) => {
     }
     res.json(voided)
   } catch (err) {
- logger.error('[invoice.void]', err); res.status(500).send(i18n.t('ERROR')) 
+ logger.error('[invoice.void]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
 }
 
@@ -658,7 +659,7 @@ export const voidDraftInvoice = async (req: Request, res: Response) => {
     }
     res.json(voidedDraft)
   } catch (err) {
- logger.error('[invoice.voidDraft]', err); res.status(500).send(i18n.t('ERROR'))
+ logger.error('[invoice.voidDraft]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
 }
 
@@ -759,7 +760,7 @@ export const recordPayment = async (req: Request, res: Response) => {
     res.json({ ...updated.toJSON(), heldRentAmount: await heldRentFor(updated), heldRentPayments: await heldRentDetailsFor(updated) })
   } catch (err) {
     logger.error('[invoice.recordPayment]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -813,7 +814,7 @@ export const unlinkPayment = async (req: Request, res: Response) => {
     res.json(updated)
   } catch (err) {
     logger.error('[invoice.unlinkPayment]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -860,7 +861,7 @@ export const recordDelivery = async (req: Request, res: Response) => {
     res.json(delivered)
   } catch (err) {
     logger.error('[invoice.recordDelivery]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -910,7 +911,7 @@ const sendInvoicePdf = async (res: Response, invoice: env.Invoice) => {
       .set('Content-Disposition', `attachment; filename="invoice-${invoice.number || invoice._id}.pdf"`)
       .send(buffer)
   } catch (err) {
-    logger.error('[invoice.sendInvoicePdf]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[invoice.sendInvoicePdf]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -923,7 +924,7 @@ export const getInvoicePdf = async (req: Request, res: Response) => {
     }
     await sendInvoicePdf(res, invoice)
   } catch (err) {
-    logger.error('[invoice.getInvoicePdf]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[invoice.getInvoicePdf]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -949,7 +950,7 @@ export const getCustomerInvoiceByBooking = async (req: Request, res: Response) =
     if (!invoice) { res.sendStatus(204); return }
     res.json({ id: invoice._id, number: invoice.number, status: invoice.status, total: invoice.total, currency: invoice.currency, issuedAt: invoice.issuedAt })
   } catch (err) {
-    logger.error('[invoice.getCustomerInvoiceByBooking]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[invoice.getCustomerInvoiceByBooking]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -969,6 +970,6 @@ export const getCustomerInvoicePdf = async (req: Request, res: Response) => {
     if (!booking || booking.driver?.toString() !== req.user?._id?.toString()) { res.status(403).send('Forbidden'); return }
     await sendInvoicePdf(res, invoice)
   } catch (err) {
-    logger.error('[invoice.getCustomerInvoicePdf]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[invoice.getCustomerInvoicePdf]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

@@ -95,6 +95,21 @@ const resolveApiHost = (): string => {
   return `https://api.${domain}`
 }
 
+// Heavy 26 Dec 2026 (round b) - same missing-build-arg class as the
+// API-host fix above: String(undefined) baked the literal
+// "undefined" into every CDN image URL. Derive the public media
+// path from the API host instead (backend serves /cdn/bookcars/*);
+// a correctly set build arg still wins. Temp folders are not
+// served publicly, so their fallback is the public folder - a
+// just-uploaded preview may miss, but never points at "undefined".
+const resolveCdn = (raw: string | undefined, folder: string): string => {
+  const value = String(raw || '').trim()
+  if (value && value !== 'undefined' && value !== 'null') {
+    return value.replace(/\/$/, '')
+  }
+  return `${resolveApiHost()}/cdn/bookcars/${folder}`
+}
+
 const env = {
   // B-F-15: live viewport flag — read on every access instead of once at
   // module load, so resize/rotate across the 960px breakpoint is picked
@@ -119,9 +134,9 @@ const env = {
   CARS_PAGE_SIZE: Number.parseInt(String(import.meta.env.VITE_BC_CARS_PAGE_SIZE), 10) || 15,
   BOOKINGS_PAGE_SIZE: Number.parseInt(String(import.meta.env.VITE_BC_BOOKINGS_PAGE_SIZE), 10) || 20,
   BOOKINGS_MOBILE_PAGE_SIZE: Number.parseInt(String(import.meta.env.VITE_BC_BOOKINGS_MOBILE_PAGE_SIZE), 10) || 10,
-  CDN_USERS: String(import.meta.env.VITE_BC_CDN_USERS),
-  CDN_CARS: String(import.meta.env.VITE_BC_CDN_CARS),
-  CDN_LOCATIONS: String(import.meta.env.VITE_BC_CDN_LOCATIONS),
+  CDN_USERS: resolveCdn(import.meta.env.VITE_BC_CDN_USERS, 'users'),
+  CDN_CARS: resolveCdn(import.meta.env.VITE_BC_CDN_CARS, 'cars'),
+  CDN_LOCATIONS: resolveCdn(import.meta.env.VITE_BC_CDN_LOCATIONS, 'locations'),
   PAGE_OFFSET: 200,
   INFINITE_SCROLL_OFFSET: 40,
   SUPPLIER_IMAGE_WIDTH: Number.parseInt(String(import.meta.env.VITE_BC_SUPPLIER_IMAGE_WIDTH), 10) || 60,
@@ -131,7 +146,7 @@ const env = {
   CAR_OPTION_IMAGE_HEIGHT: 85,
   SELECTED_CAR_OPTION_IMAGE_HEIGHT: 30,
   RECAPTCHA_ENABLED: (import.meta.env.VITE_BC_RECAPTCHA_ENABLED && import.meta.env.VITE_BC_RECAPTCHA_ENABLED.toLowerCase()) === 'true',
-  RECAPTCHA_SITE_KEY: String(import.meta.env.VITE_BC_RECAPTCHA_SITE_KEY),
+  RECAPTCHA_SITE_KEY: String(import.meta.env.VITE_BC_RECAPTCHA_SITE_KEY || ''),
   MINIMUM_AGE: Number.parseInt(String(import.meta.env.VITE_BC_MINIMUM_AGE), 10) || 21,
   /**
    * PAGINATION_MODE: CLASSIC or INFINITE_SCROLL

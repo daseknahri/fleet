@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import { sendApiError } from '../utils/apiError'
 import mongoose from 'mongoose'
@@ -86,7 +87,7 @@ export const list = async (req: Request, res: Response) => {
     res.json(rows)
   } catch (err) {
     logger.error('[notificationDelivery.list]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -164,6 +165,6 @@ export const retry = async (req: Request, res: Response) => {
     res.json(updated)
   } catch (err) {
     logger.error('[notificationDelivery.retry]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

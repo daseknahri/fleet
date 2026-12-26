@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -236,7 +237,7 @@ export const list = async (req: Request, res: Response) => {
   try {
     res.json(await Quote.find(scope(req)).sort({ createdAt: -1 }).populate(populate))
   } catch (err) {
-    logger.error('[quote.list]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[quote.list]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -248,7 +249,7 @@ export const getOne = async (req: Request, res: Response) => {
     await logAdminResourceAccess(req, (quote.supplier as { _id?: unknown } | undefined)?._id?.toString() || quote.supplier?.toString(), 'quote:access')
     res.json(quote)
   } catch (err) {
-    logger.error('[quote.getOne]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[quote.getOne]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -319,7 +320,7 @@ export const create = async (req: Request, res: Response) => {
     await quote.populate(populate)
     res.status(201).json(quote)
   } catch (err) {
-    logger.error('[quote.create]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[quote.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -396,7 +397,7 @@ export const update = async (req: Request, res: Response) => {
     await quote.populate(populate)
     res.json(quote)
   } catch (err) {
-    logger.error('[quote.update]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[quote.update]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -437,7 +438,7 @@ export const transition = async (req: Request, res: Response) => {
     await moved.populate(populate)
     res.json(moved)
   } catch (err) {
-    logger.error('[quote.transition]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[quote.transition]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -613,7 +614,7 @@ export const convert = async (req: Request, res: Response) => {
     await finishConversion(invoice, 201)
   } catch (err) {
     logger.error('[quote.convert]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -667,6 +668,6 @@ export const getQuotePdf = async (req: Request, res: Response) => {
       .set('Content-Disposition', `attachment; filename="quote-${quote.number || quote._id}.pdf"`)
       .send(buffer)
   } catch (err) {
-    logger.error('[quote.getQuotePdf]', err); res.status(500).send(i18n.t('ERROR'))
+    logger.error('[quote.getQuotePdf]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }

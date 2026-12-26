@@ -1,3 +1,4 @@
+import { sendCaughtError } from '../utils/httpError'
 import { Request, Response } from 'express'
 import mongoose from 'mongoose'
 import path from 'node:path'
@@ -333,7 +334,7 @@ export const issueSigningLink = async (req: Request, res: Response) => {
     res.json(response)
   } catch (err) {
     logger.error('[signing.issueSigningLink]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -353,7 +354,7 @@ export const revokeSigningLink = async (req: Request, res: Response) => {
     res.json({ revoked: true })
   } catch (err) {
     logger.error('[signing.revokeSigningLink]', err)
-    res.status(500).send(i18n.t('ERROR'))
+    sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
 
@@ -438,7 +439,7 @@ export const getSigningSummary = async (req: Request, res: Response) => {
   } catch (err) {
     logger.error('[signing.getSigningSummary]', err)
     if (!res.headersSent) {
-      res.status(500).send(i18n.t('ERROR'))
+      sendCaughtError(res, err, i18n.t('ERROR'))
     }
   }
 }
@@ -510,7 +511,7 @@ export const signBooking = async (req: Request, res: Response) => {
     }
     if (!res.headersSent) {
       hardenPublicResponse(res)
-      res.status(500).send(i18n.t('ERROR'))
+      sendCaughtError(res, err, i18n.t('ERROR'))
     }
   }
 }
