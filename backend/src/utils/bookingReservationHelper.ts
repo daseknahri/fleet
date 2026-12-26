@@ -420,7 +420,7 @@ export const checkBookingAvailability = async (
   // stay at transition time (finalize/update/confirm), per the a-note
   // design - a staff draft is creatable over a downtime window.
   if (!options.bookingConflictsOnly) {
-    const car = await Car.findById(carId).select('_id operationalStatus deletedAt insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
+    const car = await Car.findById(carId).select('_id operationalStatus deletedAt insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate gpsExpiryDate documents').lean()
     if (!car || car.deletedAt
       || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Maintenance
       || car.operationalStatus === bookcarsTypes.CarOperationalStatus.Stopped) {
@@ -458,7 +458,8 @@ export const checkBookingAvailability = async (
     // outright (same never-bypassed rule as overdue maintenance: no
     // overlap exception applies). Checked after the maintenance legs
     // so an overdue service still reports first.
-    const expiredDoc = expiredDocumentOf(car)
+    // Adjusted C: expiring during the rental blocks as well.
+    const expiredDoc = expiredDocumentOf(car, { from: booking.from, to: booking.to })
     if (expiredDoc) {
       throw new ExpiredDocumentError(expiredDoc.label, expiredDoc.date)
     }

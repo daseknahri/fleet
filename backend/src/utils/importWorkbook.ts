@@ -28,6 +28,7 @@ import MaintenanceExpense from '../models/MaintenanceExpense'
 import { exceedsMoneyCeiling } from './moneyCeiling'
 import { isPlausiblePhone } from './clientAttention'
 import { normalizeDigits } from './digits'
+import { syncCarPaperObligations } from './carPaperObligations'
 
 /**
  * GA-PAR-15 — Excel (.xlsx) imports for cars, clients and bookings
@@ -914,8 +915,11 @@ const createCarFromImport = async (candidate: CarCandidate, supplierId: string):
       insuranceExpiryDate: normalizeDocumentDate(payload.insuranceExpiryDate as string | undefined),
       technicalInspectionExpiryDate: normalizeDocumentDate(payload.technicalInspectionExpiryDate as string | undefined),
       vignetteExpiryDate: normalizeDocumentDate(payload.vignetteExpiryDate as string | undefined),
+      gpsExpiryDate: normalizeDocumentDate(payload.gpsExpiryDate as string | undefined),
     })
     await car.save()
+    // Adjusted C: imported paper amounts/expiries sync obligations.
+    await syncCarPaperObligations(car)
     return car._id.toString()
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Car could not be created'

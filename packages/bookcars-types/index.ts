@@ -43,6 +43,9 @@ export enum CarDocumentKind {
   Insurance = 'insurance',
   TechnicalInspection = 'technicalInspection',
   Vignette = 'vignette',
+  // 26 Dec 2026 adjusted C: GPS is a car paper like the others
+  // (expiry + amount on the car, yearly recurrent obligation).
+  Gps = 'gps',
   Other = 'other',
 }
 
@@ -1851,6 +1854,14 @@ export interface CreateCarPayload {
   insuranceExpiryDate?: Date | string | null
   technicalInspectionExpiryDate?: Date | string | null
   vignetteExpiryDate?: Date | string | null
+  // 26 Dec 2026 adjusted C: paper amounts + GPS expiry on the car.
+  // Amount + expiry together auto-create/update the yearly recurrent
+  // obligation for that paper (backend sync, idempotent).
+  insuranceAmount?: number | null
+  vignetteAmount?: number | null
+  technicalInspectionAmount?: number | null
+  gpsAmount?: number | null
+  gpsExpiryDate?: Date | string | null
   // Scorecard #17: garage block (all optional); null clears it on update.
   garage?: CarGaragePayload | null
   // Scorecard #18: service state (all optional); null clears it on update.
@@ -2291,6 +2302,11 @@ export interface Car {
   insuranceExpiryDate?: Date
   technicalInspectionExpiryDate?: Date
   vignetteExpiryDate?: Date
+  insuranceAmount?: number
+  vignetteAmount?: number
+  technicalInspectionAmount?: number
+  gpsAmount?: number
+  gpsExpiryDate?: Date
   // Scorecard #17: garage block (all optional, informational only — see
   // CarGarage above; never drives booking behaviour).
   garage?: CarGarage
@@ -3288,6 +3304,10 @@ export interface RecurringObligation {
   vendor?: string
   note?: string
   active: boolean
+  // 26 Dec 2026 adjusted C: set when the row is auto-managed from
+  // the car ('car:insurance' | 'car:vignette' | 'car:visite' |
+  // 'car:gps' | 'car:loan'); absent = manual (agency or car).
+  autoSource?: string
   createdAt?: Date
   updatedAt?: Date
 }

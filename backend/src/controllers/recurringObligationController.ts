@@ -41,15 +41,15 @@ import i18n from '../lang/i18n'
  * recurring costs in cash flow.
  *
  * One loop, no parallel money system:
- * - The monthly car payment derives from Car.financing (instalment,
- *   first due date, duration, lender) — never duplicated into a
- *   second record. A stored loan obligation for the same car
- *   suppresses the derived one (operator chose manual tracking).
- * - Assurance / vignette / tax / rent / other are stored
- *   RecurringObligation rows (per car or agency-level). A car whose
- *   insurance expiry is known but which has no premium obligation
- *   yet surfaces as a "needs amount" hint — the app never invents a
- *   premium.
+ * - Adjusted C: papers/GPS/credit entered on the car auto-create/
+ *   update their stored row (utils/carPaperObligations). A legacy
+ *   car never re-saved since still derives its loan from
+ *   Car.financing here; the stored row suppresses the derived one.
+ * - Tax / rent / other manual obligations stay manual (per car or
+ *   agency-level, expense tab). A car whose paper expiry is known
+ *   but which has no amount yet surfaces as a "needs amount" hint
+ *   — the app never invents a premium. Paying a due is money only
+ *   (method chosen at pay time); it never forces a paper upload.
  * - Recording a payment creates ONE MaintenanceExpense for the
  *   period (unique supplier+recurringKey+recurringPeriod) plus a
  *   MaintenanceExpensePayment through the existing expense-payment
@@ -176,7 +176,7 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
       .select('recurringKey recurringPeriod amount paidAmount').lean()
     : []
   const expenseByPeriod = new Map(periodExpenses.map((e) => [`${e.recurringKey}|${e.recurringPeriod}`, e]))
-  const loanCarIds = defs.filter((d) => d.source === 'financing' && d.carId).map((d) => d.carId as string)
+  const loanCarIds = defs.filter((d) => d.kind === bookcarsTypes.RecurringObligationKind.Loan && d.carId).map((d) => d.carId as string)
   const financingPaid = await getFinancingPaidByCar(loanCarIds)
   const now = new Date()
   // Overdue lookback: unpaid occurrences from the last 24 months plus
@@ -193,7 +193,10 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
     for (const occ of occurrences) {
       const expense = expenseByPeriod.get(`${def.key}|${occ.period}`)
       const expensePaid = expense ? Number(expense.paidAmount || 0) : 0
-      const covered = def.source === 'financing' && def.carId
+      // Adjusted C: a stored loan row inherits the legacy recorded
+      // instalments' coverage, so converting derived -> stored
+      // never shows a paid instalment due again.
+      const covered = def.kind === bookcarsTypes.RecurringObligationKind.Loan && def.carId
         ? loanCoveredForOccurrence(occ.index, def.amount, financingPaid.get(def.carId) || 0)
         : 0
       const paidAmount = round2(Math.max(expensePaid, covered))
@@ -234,22 +237,28 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
   // never edited from the money panel.
   const paperKinds: Array<{
     kind: bookcarsTypes.RecurringObligationKind
-    field: 'insuranceExpiryDate' | 'vignetteExpiryDate' | 'technicalInspectionExpiryDate'
+    field: 'insuranceExpiryDate' | 'vignetteExpiryDate' | 'technicalInspectionExpiryDate' | 'gpsExpiryDate'
     keyPrefix: string
+    title?: string
   }> = [
     { kind: bookcarsTypes.RecurringObligationKind.Insurance, field: 'insuranceExpiryDate', keyPrefix: 'insurance-hint' },
     { kind: bookcarsTypes.RecurringObligationKind.Vignette, field: 'vignetteExpiryDate', keyPrefix: 'vignette-hint' },
     { kind: bookcarsTypes.RecurringObligationKind.Visite, field: 'technicalInspectionExpiryDate', keyPrefix: 'visite-hint' },
+    // GPS kind mirror is 'other' (owner category); covered-check
+    // below keys on the auto row title for this one.
+    { kind: bookcarsTypes.RecurringObligationKind.Other, field: 'gpsExpiryDate', keyPrefix: 'gps-hint', title: 'GPS' },
   ]
   const cars = await Car.find({
     ...scope,
     deletedAt: null,
     $or: paperKinds.map((paper) => ({ [paper.field]: { $ne: null } })),
   })
-    .select('name licensePlate supplier insuranceProvider insuranceExpiryDate vignetteExpiryDate technicalInspectionExpiryDate').lean()
+    .select('name licensePlate supplier insuranceProvider insuranceExpiryDate vignetteExpiryDate technicalInspectionExpiryDate gpsExpiryDate').lean()
   for (const paper of paperKinds) {
     const coveredCars = new Set(
-      defs.filter((d) => d.kind === paper.kind && d.carId).map((d) => d.carId),
+      defs.filter((d) => d.carId && (paper.title
+        ? d.title === paper.title
+        : d.kind === paper.kind)).map((d) => d.carId),
     )
     for (const car of cars) {
       const expiryRaw = car[paper.field]
@@ -265,7 +274,7 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
       items.push({
         key: `${paper.keyPrefix}:${car._id.toString()}`,
         kind: paper.kind,
-        title: car.name,
+        title: paper.title || car.name,
         supplier: car.supplier.toString(),
         car: { _id: car._id.toString(), name: car.name, licensePlate: car.licensePlate },
         vendor: paper.kind === bookcarsTypes.RecurringObligationKind.Insurance ? car.insuranceProvider : undefined,
@@ -627,7 +636,7 @@ export const recordPayment = async (req: Request, res: Response) => {
       alreadyPaid = round2(payments.filter((p) => !p.reversedAt).reduce((s, p) => s + Number(p.amount || 0), 0))
     }
     let covered = alreadyPaid
-    if (def.source === 'financing' && def.carId) {
+    if (def.kind === bookcarsTypes.RecurringObligationKind.Loan && def.carId) {
       const occurrences = occurrencesBetween(def.anchor, def.frequency, dayStart(dueDate), dayStart(dueDate), { maxCount: def.maxCount, frequencyMonths: def.frequencyMonths })
       const paidByCar = await getFinancingPaidByCar([def.carId])
       const legacyCovered = occurrences.length

@@ -8571,7 +8571,7 @@ export const restoreBookings = async (req: Request, res: Response) => {
         res.status(409).send(`RESTORE_PAST_PICKUP: Booking ${booking._id.toString()} cannot be restored: its pickup date is in the past. Create a new booking instead.`)
         return
       }
-      const car = await Car.findById(booking.car).select('_id deletedAt operationalStatus insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
+      const car = await Car.findById(booking.car).select('_id deletedAt operationalStatus insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate gpsExpiryDate documents').lean()
       if (!car || car.deletedAt) {
         res.status(409).send(`CAR_TRASHED: The car of booking ${booking._id.toString()} is trashed or no longer exists. Restore the car first.`)
         return
@@ -8589,7 +8589,7 @@ export const restoreBookings = async (req: Request, res: Response) => {
         res.status(409).send(`CAR_NOT_BOOKABLE: The car of booking ${booking._id.toString()} is stopped and cannot be restored to a live booking.`)
         return
       }
-      const expiredDoc = expiredDocumentOf(car)
+      const expiredDoc = expiredDocumentOf(car, { from: booking.from, to: booking.to })
       if (expiredDoc) {
         res.status(409).send(`EXPIRED_DOCUMENT_BLOCKS_RESTORE: Booking ${booking._id.toString()} cannot be restored: the car has an expired document (${expiredDoc.label}: expired ${expiredDoc.date.toISOString().slice(0, 10)}) and cannot be booked until it is renewed.`)
         return

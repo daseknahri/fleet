@@ -2087,6 +2087,7 @@ export interface RecurringObligation extends Document {
   vendor?: string
   note?: string
   active: boolean
+  autoSource?: string
 }
 
 /** F7 / W3 M-2 — one append-only payment record against an expense. */
@@ -2358,6 +2359,11 @@ export interface Car extends Omit<Document, 'model'> {
   insuranceExpiryDate?: Date
   technicalInspectionExpiryDate?: Date
   vignetteExpiryDate?: Date
+  insuranceAmount?: number
+  vignetteAmount?: number
+  technicalInspectionAmount?: number
+  gpsAmount?: number
+  gpsExpiryDate?: Date
   // Scorecard #17: garage block (all optional, informational only).
   garage?: CarGarage
   // Scorecard #18: service state (all optional, informational only).

@@ -5,10 +5,12 @@ import * as env from '../config/env.config'
 /**
  * 25 Dec 2026 (Track B) — a stored recurring money obligation:
  * insurance premium (assurance), vignette, tax, rent, other fixed
- * costs, per car or agency-level (car absent). The monthly car
- * payment is deliberately NOT stored here — it derives from the
- * car's financing block (instalment + first due + duration), so the
- * amount lives in exactly one place. Paying an obligation creates a
+ * costs, per car or agency-level (car absent). 26 Dec 2026
+ * adjusted C: papers/GPS/credit entered on the car auto-create/
+ * update their row here (autoSource 'car:*', idempotent sync in
+ * utils/carPaperObligations); the car fields stay the source of
+ * truth and a legacy derived loan is suppressed once its stored
+ * row exists. Paying an obligation creates a
  * MaintenanceExpense + MaintenanceExpensePayment for that period
  * (see recurringObligationController.recordPayment), never a direct
  * journal movement of its own.
@@ -34,11 +36,19 @@ const schema = new Schema<env.RecurringObligation>(
     vendor: { type: String, trim: true, maxlength: 160 },
     note: { type: String, trim: true, maxlength: 1000 },
     active: { type: Boolean, required: true, default: true, index: true },
+    // 26 Dec 2026 adjusted C: 'car:<identity>' when auto-managed
+    // from the car detail (papers/GPS/credit); absent = manual.
+    autoSource: { type: String, trim: true, maxlength: 40, index: true },
   },
   { timestamps: true, strict: true, collection: 'RecurringObligation' },
 )
 
 schema.index({ supplier: 1, active: 1, firstDueDate: 1 })
 schema.index({ supplier: 1, car: 1, kind: 1 })
+// One auto row per car identity - the sync's idempotency backstop.
+schema.index(
+  { supplier: 1, car: 1, autoSource: 1 },
+  { unique: true, partialFilterExpression: { autoSource: { $type: 'string' } }, name: 'obligation_auto_source_unique' },
+)
 
 export default model<env.RecurringObligation>('RecurringObligation', schema)

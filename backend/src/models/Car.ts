@@ -360,6 +360,16 @@ const carSchema = new Schema<env.Car>(
     vignetteExpiryDate: {
       type: Date,
     },
+    // 26 Dec 2026 adjusted C: paper amounts + GPS paper. Amount +
+    // expiry on the car auto-create/update that paper's yearly
+    // recurrent obligation (utils/carPaperObligations).
+    insuranceAmount: { type: Number, min: 0 },
+    vignetteAmount: { type: Number, min: 0 },
+    technicalInspectionAmount: { type: Number, min: 0 },
+    gpsAmount: { type: Number, min: 0 },
+    gpsExpiryDate: {
+      type: Date,
+    },
     // F5b (W2-14): privately stored car documents (insurance,
     // technical inspection, vignette, other) — mirrors the client
     // `clientDocuments` sub-documents. The files live in the private

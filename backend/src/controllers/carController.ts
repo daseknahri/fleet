@@ -44,6 +44,7 @@ import Rating from '../models/Rating'
 import Quote from '../models/Quote'
 import RecurringObligation from '../models/RecurringObligation'
 import { resolveStoredFilePath } from '../utils/storedFile'
+import { syncCarPaperObligations } from '../utils/carPaperObligations'
 
 const canManageAgency = (user: { _id: mongoose.Types.ObjectId | string, type?: bookcarsTypes.UserType } | undefined, supplierId: string) =>
   !!user && (user.type === bookcarsTypes.UserType.Admin || (user.type === bookcarsTypes.UserType.Supplier && user._id.toString() === supplierId))
@@ -73,7 +74,10 @@ export const validateLocationsForSupplier = async (locations: string[], supplier
 // second line of defence (the PAR-06 tank-capacity precedent).
 const FINANCING_AMOUNT_FIELDS = ['purchasePrice', 'instalmentAmount', 'downPayment', 'durationMonths', 'remainingAmount'] as const
 const FINANCING_DATE_FIELDS = ['firstDueDate', 'nextDueDate'] as const
-const CAR_DOCUMENT_DATE_FIELDS = ['insuranceExpiryDate', 'technicalInspectionExpiryDate', 'vignetteExpiryDate'] as const
+const CAR_DOCUMENT_DATE_FIELDS = ['insuranceExpiryDate', 'technicalInspectionExpiryDate', 'vignetteExpiryDate', 'gpsExpiryDate'] as const
+// Adjusted C: paper amounts on the car (amount + expiry sync the
+// yearly recurrent obligation for that paper).
+const CAR_PAPER_AMOUNT_FIELDS = ['insuranceAmount', 'vignetteAmount', 'technicalInspectionAmount', 'gpsAmount'] as const
 
 const isClearValue = (value: unknown) => value === undefined || value === null || value === ''
 
@@ -92,10 +96,28 @@ export const invalidFinancingOrDocumentField = (payload: {
   insuranceExpiryDate?: unknown
   technicalInspectionExpiryDate?: unknown
   vignetteExpiryDate?: unknown
+  gpsExpiryDate?: unknown
+  insuranceAmount?: unknown
+  vignetteAmount?: unknown
+  technicalInspectionAmount?: unknown
+  gpsAmount?: unknown
 }): string | null => {
   for (const field of CAR_DOCUMENT_DATE_FIELDS) {
     const value = payload[field]
     if (!isClearValue(value) && !isValidDateValue(value)) {
+      return field
+    }
+  }
+  for (const field of CAR_PAPER_AMOUNT_FIELDS) {
+    const value = payload[field]
+    if (isClearValue(value)) {
+      continue
+    }
+    if (typeof value === 'boolean' || typeof value === 'object') {
+      return field
+    }
+    const amount = Number(value)
+    if (!Number.isFinite(amount) || amount < 0 || exceedsMoneyCeiling(amount, env.BASE_CURRENCY)) {
       return field
     }
   }
@@ -179,10 +201,20 @@ export const normalizeDocumentDate = (value: Date | string | null | undefined): 
 // fact for the known kinds. Updating the car date syncs filed docs
 // of that kind; uploading a renewed doc updates the car date. This
 // stops an old vignette file blocking after renewal (and vice versa).
-export const CAR_DOCUMENT_KIND_FIELDS: Record<string, 'insuranceExpiryDate' | 'technicalInspectionExpiryDate' | 'vignetteExpiryDate'> = {
+export const CAR_DOCUMENT_KIND_FIELDS: Record<string, 'insuranceExpiryDate' | 'technicalInspectionExpiryDate' | 'vignetteExpiryDate' | 'gpsExpiryDate'> = {
   [bookcarsTypes.CarDocumentKind.Insurance]: 'insuranceExpiryDate',
   [bookcarsTypes.CarDocumentKind.TechnicalInspection]: 'technicalInspectionExpiryDate',
   [bookcarsTypes.CarDocumentKind.Vignette]: 'vignetteExpiryDate',
+  [bookcarsTypes.CarDocumentKind.Gps]: 'gpsExpiryDate',
+}
+
+// Adjusted C: paper kind -> its amount field on the car, so a manual
+// file replace in car detail may carry the new amount with it.
+export const CAR_DOCUMENT_KIND_AMOUNT_FIELDS: Record<string, 'insuranceAmount' | 'vignetteAmount' | 'technicalInspectionAmount' | 'gpsAmount'> = {
+  [bookcarsTypes.CarDocumentKind.Insurance]: 'insuranceAmount',
+  [bookcarsTypes.CarDocumentKind.TechnicalInspection]: 'technicalInspectionAmount',
+  [bookcarsTypes.CarDocumentKind.Vignette]: 'vignetteAmount',
+  [bookcarsTypes.CarDocumentKind.Gps]: 'gpsAmount',
 }
 
 // Scorecard #17: garage block validation + normalisation, following the
@@ -846,6 +878,11 @@ export const create = async (req: Request, res: Response) => {
       insuranceExpiryDate: normalizeDocumentDate(body.insuranceExpiryDate),
       technicalInspectionExpiryDate: normalizeDocumentDate(body.technicalInspectionExpiryDate),
       vignetteExpiryDate: normalizeDocumentDate(body.vignetteExpiryDate),
+      insuranceAmount: isClearValue(body.insuranceAmount) ? undefined : Number(body.insuranceAmount),
+      vignetteAmount: isClearValue(body.vignetteAmount) ? undefined : Number(body.vignetteAmount),
+      technicalInspectionAmount: isClearValue(body.technicalInspectionAmount) ? undefined : Number(body.technicalInspectionAmount),
+      gpsAmount: isClearValue(body.gpsAmount) ? undefined : Number(body.gpsAmount),
+      gpsExpiryDate: normalizeDocumentDate(body.gpsExpiryDate),
       // Scorecard #17: garage block (absent when nothing is set).
       garage: normalizeGarage(body.garage),
       // Scorecard #18: service state (absent when nothing is set).
@@ -908,6 +945,10 @@ export const create = async (req: Request, res: Response) => {
       throw new Error(`Image ${safeImage} not found`)
     }
     // --------- image ---------
+
+    // Adjusted C: papers + credit entered at create auto-create
+    // their recurrent obligations (idempotent sync).
+    await syncCarPaperObligations(car)
 
     // notify admin if the car was created by a supplier
     if (body.loggedUser) {
@@ -1171,6 +1212,11 @@ export const update = async (req: Request, res: Response) => {
         insuranceExpiryDate,
         technicalInspectionExpiryDate,
         vignetteExpiryDate,
+        insuranceAmount,
+        vignetteAmount,
+        technicalInspectionAmount,
+        gpsAmount,
+        gpsExpiryDate,
         garage,
         service,
         isDateBasedPrice,
@@ -1425,9 +1471,25 @@ export const update = async (req: Request, res: Response) => {
       if (vignetteExpiryDate !== undefined) {
         car.vignetteExpiryDate = normalizeDocumentDate(vignetteExpiryDate)
       }
+      if (gpsExpiryDate !== undefined) {
+        car.gpsExpiryDate = normalizeDocumentDate(gpsExpiryDate)
+      }
+      // Adjusted C: paper amounts, same absent/clear discipline.
+      for (const [field, value] of [
+        ['insuranceAmount', insuranceAmount],
+        ['vignetteAmount', vignetteAmount],
+        ['technicalInspectionAmount', technicalInspectionAmount],
+        ['gpsAmount', gpsAmount],
+      ] as const) {
+        if (value !== undefined) {
+          car[field] = isClearValue(value) ? undefined : Number(value)
+        }
+      }
       // Sync filed docs of each edited kind to the car-level date.
       for (const [kind, field] of Object.entries(CAR_DOCUMENT_KIND_FIELDS)) {
-        const payload = { insuranceExpiryDate, technicalInspectionExpiryDate, vignetteExpiryDate }[field]
+        const payload = {
+          insuranceExpiryDate, technicalInspectionExpiryDate, vignetteExpiryDate, gpsExpiryDate,
+        }[field]
         if (payload !== undefined && Array.isArray(car.documents)) {
           for (const doc of car.documents) {
             if (doc.kind === kind) {
@@ -1573,6 +1635,11 @@ export const update = async (req: Request, res: Response) => {
       }
 
       await car.save()
+
+      // Adjusted C: expiry/amount/credit edits in car detail sync
+      // the linked recurrent obligations (next due moves with the
+      // paper expiry; cleared fields deactivate the auto row).
+      await syncCarPaperObligations(car)
 
       res.json(car)
       return
@@ -2360,6 +2427,20 @@ export const uploadCarDocument = async (req: Request, res: Response) => {
       }
       expiryDate = parsed
     }
+    // Adjusted C: the paper file is replaced manually in car detail
+    // (delete old, add new) - no expiry is forced on upload and
+    // paying a due never forces an upload. An amount may ride along
+    // with the new paper; expiry/amount then sync the obligation.
+    const rawAmount = req.body?.amount
+    let paperAmount: number | undefined
+    if (rawAmount !== undefined && rawAmount !== null && rawAmount !== '') {
+      paperAmount = Number(rawAmount)
+      if (!Number.isFinite(paperAmount) || paperAmount < 0
+        || exceedsMoneyCeiling(paperAmount, env.BASE_CURRENCY)) {
+        res.status(400).send('Invalid amount')
+        return
+      }
+    }
 
     await asyncFs.mkdir(env.CDN_CAR_DOCUMENTS, { recursive: true })
     const filename = `cardoc_${car._id.toString()}_${nanoid(12)}${ext}`
@@ -2383,6 +2464,11 @@ export const uploadCarDocument = async (req: Request, res: Response) => {
       }
     }
 
+    const amountField = CAR_DOCUMENT_KIND_AMOUNT_FIELDS[kind]
+    if (amountField && paperAmount !== undefined) {
+      car[amountField] = paperAmount
+    }
+
     const document: bookcarsTypes.CarDocument = {
       kind,
       file: filename,
@@ -2392,6 +2478,9 @@ export const uploadCarDocument = async (req: Request, res: Response) => {
     }
     car.documents = [...(car.documents || []), document]
     await car.save()
+    if (kindField || amountField) {
+      await syncCarPaperObligations(car)
+    }
     res.json(document)
   } catch (err) {
     logger.error(`[car.uploadCarDocument] ${i18n.t('ERROR')} ${id}`, err)
@@ -3701,6 +3790,8 @@ export const trashCar = async (req: Request, res: Response) => {
       res.status(409).send(`TRASHED: Car ${car._id.toString()} is already trashed.`)
       return
     }
+    // Adjusted C: a trashed car's auto obligations stop showing due.
+    await syncCarPaperObligations(car)
     res.sendStatus(200)
   } catch (err) {
     logger.error(`[car.trashCar] ${i18n.t('ERROR')} ${id}`, err)
@@ -3799,6 +3890,8 @@ export const restoreCar = async (req: Request, res: Response) => {
       res.status(409).send(`NOT_TRASHED: Car ${car._id.toString()} is not trashed.`)
       return
     }
+    // Adjusted C: restored car re-syncs its auto obligations.
+    await syncCarPaperObligations(car)
     res.sendStatus(200)
   } catch (err) {
     // F5b (F5a QA observation b): the exact-match plate-clash check

@@ -521,7 +521,7 @@ const createInspection = async (req: Request, res: Response, type: bookcarsTypes
           // expired document (insurance / technical inspection /
           // vignette / filed document), same gate as the maintenance
           // re-check above.
-          const expiredDoc = await findExpiredDocument(booking!.supplier, booking!.car, session)
+          const expiredDoc = await findExpiredDocument(booking!.supplier, booking!.car, session, { from: booking!.from, to: booking!.to })
           if (expiredDoc) {
             throw new Error(`EXPIRED_DOCUMENT_BLOCKS_HANDOVER: Expired document "${expiredDoc.label}" (expired ${expiredDoc.date.toISOString().slice(0, 10)}) blocks handover. Renew the document first.`)
           }

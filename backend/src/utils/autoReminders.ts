@@ -829,7 +829,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
   // -- Expiry: car document dates within 30 days + open maintenance
   // schedules due (F7 merged date+mileage status). ---------------------
   const cars = await Car.find({ supplier: supplierId, deletedAt: null })
-    .select('name licensePlate insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents financing').lean()
+    .select('name licensePlate insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate gpsExpiryDate documents financing').lean()
   // 22 Dec arrears: recorded Loan payment totals per financed car,
   // one aggregate for the pass. Missing car = 0 recorded, so past
   // instalments remind as overdue until recorded (auto-debit cars
@@ -854,6 +854,8 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
       ['Insurance', car.insuranceExpiryDate],
       ['Technical inspection', car.technicalInspectionExpiryDate],
       ['Vignette', car.vignetteExpiryDate],
+      // Adjusted C: GPS paper joins the 30-day advance warning.
+      ['GPS', car.gpsExpiryDate],
     ]
     for (const [label, value] of fields) {
       if (!value) continue
@@ -907,6 +909,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
         insurance: car.insuranceExpiryDate,
         technicalInspection: car.technicalInspectionExpiryDate,
         vignette: car.vignetteExpiryDate,
+        gps: car.gpsExpiryDate,
       }
       if (doc.kind && doc.kind in carLevelByKind && carLevelByKind[doc.kind]) continue
       const date = new Date(doc.expiryDate)

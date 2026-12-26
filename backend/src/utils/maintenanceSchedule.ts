@@ -213,25 +213,33 @@ export const expiredDocumentOf = (car: {
   insuranceExpiryDate?: Date | string | null,
   technicalInspectionExpiryDate?: Date | string | null,
   vignetteExpiryDate?: Date | string | null,
+  gpsExpiryDate?: Date | string | null,
   documents?: Array<{ kind?: string, expiryDate?: Date | string | null }> | null,
-} | null | undefined): ExpiredDocument | null => {
+} | null | undefined, window?: { from?: Date | string | null, to?: Date | string | null }): ExpiredDocument | null => {
   if (!car) {
     return null
   }
   // R8-47 (D11) — wall-day comparison: the expiry day is the last
   // valid day, so a document expiring today is not expired yet.
+  // 26 Dec 2026 adjusted C: with a rental window, a paper expiring
+  // DURING the rental blocks too - the car must stay legal until
+  // the return day (return ON the expiry day is still legal).
   const todayWallDay = wallDay(new Date())
+  const returnWallDay = window?.to ? wallDay(new Date(window.to)) : null
+  const blocks = (date: Date): boolean => wallDay(date) < todayWallDay
+    || (returnWallDay !== null && wallDay(date) < returnWallDay)
   const fields: [string, Date | string | null | undefined][] = [
     ['Insurance', car.insuranceExpiryDate],
     ['Technical inspection', car.technicalInspectionExpiryDate],
     ['Vignette', car.vignetteExpiryDate],
+    ['GPS', car.gpsExpiryDate],
   ]
   for (const [label, value] of fields) {
     if (!value) {
       continue
     }
     const date = new Date(value)
-    if (wallDay(date) < todayWallDay) {
+    if (blocks(date)) {
       return { label, date }
     }
   }
@@ -245,11 +253,13 @@ export const expiredDocumentOf = (car: {
     insurance: car.insuranceExpiryDate,
     technicalInspection: car.technicalInspectionExpiryDate,
     vignette: car.vignetteExpiryDate,
+    gps: car.gpsExpiryDate,
   }
   const kindLabels: Record<string, string> = {
     insurance: 'Insurance',
     technicalInspection: 'Technical inspection',
     vignette: 'Vignette',
+    gps: 'GPS',
   }
   for (const doc of car.documents || []) {
     if (!doc?.expiryDate) {
@@ -259,7 +269,7 @@ export const expiredDocumentOf = (car: {
       continue
     }
     const date = new Date(doc.expiryDate)
-    if (wallDay(date) < todayWallDay) {
+    if (blocks(date)) {
       const label = doc.kind
         ? (kindLabels[doc.kind] || `${doc.kind} document`)
         : 'Document'
@@ -273,13 +283,14 @@ export const findExpiredDocument = async (
   supplier: mongoose.Types.ObjectId | string,
   carId: mongoose.Types.ObjectId | string,
   dbSession?: mongoose.ClientSession,
+  window?: { from?: Date | string | null, to?: Date | string | null },
 ): Promise<ExpiredDocument | null> => {
   const query = Car.findOne({ _id: new mongoose.Types.ObjectId(carId), supplier })
-    .select('insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate documents').lean()
+    .select('insuranceExpiryDate technicalInspectionExpiryDate vignetteExpiryDate gpsExpiryDate documents').lean()
   if (dbSession) {
     query.session(dbSession)
   }
-  return expiredDocumentOf(await query)
+  return expiredDocumentOf(await query, window)
 }
 
 /**
