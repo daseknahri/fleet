@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Button,
@@ -238,6 +238,13 @@ export const AddMaintenanceTypeDialog = ({
   const [superCategory, setSuperCategory] = useState<bookcarsTypes.CarExpenseSuperCategory>(
     defaultSuperCategory || bookcarsTypes.CarExpenseSuperCategory.Others,
   )
+  // The dialog stays mounted: each open starts from the group the
+  // operator asked from, not the previous add's group.
+  useEffect(() => {
+    if (open) {
+      setSuperCategory(defaultSuperCategory || bookcarsTypes.CarExpenseSuperCategory.Others)
+    }
+  }, [open, defaultSuperCategory])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const savingRef = useRef(false)

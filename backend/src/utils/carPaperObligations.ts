@@ -338,6 +338,7 @@ export const syncCarPaperObligations = async (car: {
         // anchor forward past the last recorded period only.
         const lastRecorded = new Date(Math.max(...recorded.map((d) => d.getTime())))
         const renewalMove = identity !== 'loan'
+          && unpaidRecorded.length === 0
           && spec.frequency === row.frequency
           && spec.firstDueDate.getTime() > lastRecorded.getTime()
           && spec.firstDueDate.getTime() > new Date(row.firstDueDate).getTime()
@@ -445,14 +446,12 @@ export const syncCarPaperObligations = async (car: {
     const periodAt = (index: number) => periodKeyFor(
       addMonthsClamped(anchor, index), bookcarsTypes.RecurringFrequency.Monthly,
     )
-    // Repair partial bills adopted by the old amount-blind code:
-    // a period bill below the instalment reads as fully paid.
-    for (const row of keyed) {
-      if (instalment > 0 && Number(row.amount || 0) < instalment) {
-        row.amount = instalment
-        await row.save()
-      }
-    }
+    // Re-audit cf4585f4: a keyed period bill below the instalment
+    // is NOT repaired up. It may be a top-up bill recorded after
+    // legacy cover (amount = remainder, paid in full) or a bill
+    // from before an instalment rise; raising it invents arrears
+    // for a period that was already settled. Amount edits are
+    // never retroactive, here included.
     const byPeriod = new Map(keyed.map((row) => [row.recurringPeriod as string, row]))
     let index = 0
     const periodExpense = () => byPeriod.get(periodAt(index))
@@ -485,7 +484,7 @@ export const syncCarPaperObligations = async (car: {
         )
         target.paidAmount = round2(Number(target.paidAmount || 0) + Number(expense.paidAmount || 0))
         target.amount = Math.max(
-          Number(target.amount || 0), instalment, Number(target.paidAmount || 0),
+          Number(target.amount || 0), Number(target.paidAmount || 0),
         )
         target.note = [target.note, 'legacy partial instalment merged at adoption']
           .filter(Boolean).join(' — ').slice(0, 1000)

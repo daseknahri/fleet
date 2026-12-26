@@ -222,6 +222,15 @@ const isPaperItem = (item: bookcarsTypes.RecurringDueItem): boolean => (
   item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper
 )
 
+// Only the three car papers carry a car expiry to renew at pay.
+// Tax / owner Paper types are Paper for grouping and chips, but
+// the backend refuses a new expiry for them.
+const isCarPaperItem = (item: bookcarsTypes.RecurringDueItem): boolean => (
+  item.kind === bookcarsTypes.RecurringObligationKind.Insurance
+  || item.kind === bookcarsTypes.RecurringObligationKind.Vignette
+  || item.kind === bookcarsTypes.RecurringObligationKind.Visite
+)
+
 const suggestedNewExpiry = (item: bookcarsTypes.RecurringDueItem): string => {
   const due = new Date(item.dueDate)
   if (Number.isNaN(due.getTime())) {
@@ -341,7 +350,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
     setPayDate(new Date().toISOString().slice(0, 10))
     setPayMethod(defaultMethod || bookcarsTypes.RentalPaymentMethod.Cash)
     setPayReference('')
-    setPayNewExpiry(isPaperItem(item) ? suggestedNewExpiry(item) : '')
+    setPayNewExpiry(isCarPaperItem(item) ? suggestedNewExpiry(item) : '')
   }
 
   const confirmPay = async () => {
@@ -352,7 +361,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
     // E2E-A: strict money, a real date, and never above the
     // remaining amount for the period.
     const remaining = payTarget.remainingAmount ?? payTarget.amount
-    if (!isMoneyValue(payAmount) || !payDate || (isPaperItem(payTarget) && !payNewExpiry)) {
+    if (!isMoneyValue(payAmount) || !payDate || (isCarPaperItem(payTarget) && !payNewExpiry)) {
       setNotice({ severity: 'error', text: strings.SAVE_ERROR })
       return
     }
@@ -382,7 +391,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
         method: payMethod,
         date: new Date(`${payDate}T12:00:00`),
         reference: payReference.trim() || undefined,
-        ...(isPaperItem(payTarget) && payNewExpiry
+        ...(isCarPaperItem(payTarget) && payNewExpiry
           ? { newExpiryDate: new Date(`${payNewExpiry}T12:00:00`) }
           : {}),
       })
@@ -691,7 +700,7 @@ return
             <p className="agency-maintenance__hint">{strings.REMAINING.replace('{amount}', formatAmount(payTarget.remainingAmount))} · {typeLabelOf(payTarget)}{payTarget.car?.licensePlate ? <> · <bdi dir="ltr">{payTarget.car.licensePlate}</bdi></> : ''}</p>
           )}
           <TextField label={strings.AMOUNT} type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} slotProps={{ htmlInput: { min: 0, step: '0.01', inputMode: 'decimal', dir: 'ltr' } }} />
-          {payTarget && isPaperItem(payTarget) && (
+          {payTarget && isCarPaperItem(payTarget) && (
             <>
               <TextField
                 required

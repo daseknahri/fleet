@@ -435,31 +435,40 @@ export const create = async (req: Request, res: Response) => {
     // F7 / W3 M-5 — the linked work order must belong to the expense's
     // agency and, when the expense has a car, to that same car.
     let linkedWorkOrderCategory: string | null = null
+    let oilWorkOrderLinked = false
     if (payload.workOrder) {
       const workOrder = await getWorkOrderInScope(payload.workOrder, expenseSupplier, car ? car._id.toString() : null)
       if (!workOrder) {
         res.status(400).send('Work order not found for this expense')
         return
       }
-      const linked = await MaintenanceWorkOrder.findById(payload.workOrder).select('category').lean()
+      const linked = await MaintenanceWorkOrder.findById(payload.workOrder).select('category type').lean()
       linkedWorkOrderCategory = linked?.category ? linked.category.toString() : null
+      oilWorkOrderLinked = linked?.type === bookcarsTypes.MaintenanceExpenseType.Oil
     }
     // 26 Dec audit - archiving a type must not strand existing work:
     // the cost bill of a job/alarm already typed with that category
     // keeps it (same allowance as editing an old bill). A genuinely
     // new assignment of an archived type is still refused.
     let archivedAllowance: string | null = null
+    let oilScheduleLinked = false
     if (payload.category && linkedWorkOrderCategory === payload.category) {
       archivedAllowance = payload.category
-    } else if (payload.category && idempotencyKey?.startsWith('schedule-complete:')) {
+    } else if (idempotencyKey?.startsWith('schedule-complete:')) {
       const scheduleId = idempotencyKey.slice('schedule-complete:'.length)
       if (mongoose.isValidObjectId(scheduleId)) {
         const schedule = await MaintenanceSchedule.findOne({
           _id: scheduleId, supplier: expenseSupplier,
-        }).select('category').lean()
-        if (schedule?.category && schedule.category.toString() === payload.category) {
+        }).select('category car type').lean()
+        if (payload.category && schedule?.category
+          && schedule.category.toString() === payload.category) {
           archivedAllowance = payload.category
         }
+        // Re-audit cf4585f4: the prefix alone proved nothing; the
+        // schedule must be this car's oil schedule.
+        oilScheduleLinked = !!schedule
+          && schedule.type === bookcarsTypes.MaintenanceExpenseType.Oil
+          && !!car && schedule.car.toString() === car._id.toString()
       }
     }
 
@@ -481,8 +490,7 @@ export const create = async (req: Request, res: Response) => {
     // oil schedule (or its work order) creates the expense once.
     // A hand-typed oil expense beside it double-counts the service
     // and never rolls the next due forward.
-    const oilLinked = !!payload.workOrder
-      || (idempotencyKey?.startsWith('schedule-complete:') ?? false)
+    const oilLinked = oilWorkOrderLinked || oilScheduleLinked
     if (car && classification.type === bookcarsTypes.MaintenanceExpenseType.Oil && !oilLinked) {
       res.status(409).send('OIL_IN_MAINTENANCE: Oil is done in Maintenance (complete the oil schedule), where it creates its expense once and sets the next due.')
       return
@@ -669,12 +677,18 @@ export const update = async (req: Request, res: Response) => {
     // agency and, when the expense ends up with a car, to that car.
     // (payload.car omitted clears the car, so the effective car is
     // payload.car or none.)
+    let oilWorkOrderLinked = false
     if (payload.workOrder) {
       const workOrder = await getWorkOrderInScope(payload.workOrder, expense.supplier.toString(), car ? car._id.toString() : null)
       if (!workOrder) {
         res.status(400).send('Work order not found for this expense')
         return
       }
+      const linked = await MaintenanceWorkOrder.findById(payload.workOrder).select('type').lean()
+      oilWorkOrderLinked = linked?.type === bookcarsTypes.MaintenanceExpenseType.Oil
+    } else if (expense.workOrder) {
+      const linked = await MaintenanceWorkOrder.findById(expense.workOrder).select('type').lean()
+      oilWorkOrderLinked = linked?.type === bookcarsTypes.MaintenanceExpenseType.Oil
     }
 
     // Merge: resolve the ONE classification. Neither category nor
@@ -698,7 +712,7 @@ export const update = async (req: Request, res: Response) => {
     // creating one (existing oil bills stay editable as they are).
     if (car && classification.type === bookcarsTypes.MaintenanceExpenseType.Oil
       && expense.type !== bookcarsTypes.MaintenanceExpenseType.Oil
-      && !payload.workOrder && !expense.workOrder) {
+      && !oilWorkOrderLinked) {
       res.status(409).send('OIL_IN_MAINTENANCE: Oil is done in Maintenance (complete the oil schedule), where it creates its expense once and sets the next due.')
       return
     }
