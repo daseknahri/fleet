@@ -20,6 +20,7 @@ import {
   dueStatusFor,
   emptyOuts,
   expenseTypeForKind,
+  frequencyMonthsFor,
   isOccurrence,
   isOnePerCarKind,
   loanCoveredForOccurrence,
@@ -67,6 +68,7 @@ interface ObligationDef {
   vendor?: string
   amount: number
   frequency: bookcarsTypes.RecurringFrequency
+  frequencyMonths?: number
   anchor: Date
   endDate?: Date | null
   maxCount?: number
@@ -107,6 +109,7 @@ const buildDefs = async (req: Request): Promise<ObligationDef[]> => {
       vendor: o.vendor,
       amount: o.amount,
       frequency: o.frequency,
+      frequencyMonths: o.frequencyMonths,
       anchor: new Date(o.firstDueDate),
       endDate: o.endDate ? new Date(o.endDate) : null,
       source: 'obligation' as const,
@@ -174,6 +177,7 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
     const occurrences = occurrencesBetween(def.anchor, def.frequency, from, to, {
       maxCount: def.maxCount,
       endDate: def.endDate,
+      frequencyMonths: def.frequencyMonths,
     })
     for (const occ of occurrences) {
       const expense = expenseByPeriod.get(`${def.key}|${occ.period}`)
@@ -195,6 +199,7 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
         car: def.carId ? { _id: def.carId, name: def.carName || '', licensePlate: def.licensePlate } : null,
         vendor: def.vendor,
         frequency: def.frequency,
+        frequencyMonths: def.frequencyMonths,
         dueDate: occ.dueDate,
         period: occ.period,
         amount: def.amount,
@@ -252,7 +257,7 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
         vendor: paper.kind === bookcarsTypes.RecurringObligationKind.Insurance ? car.insuranceProvider : undefined,
         frequency: bookcarsTypes.RecurringFrequency.Annual,
         dueDate: expiry,
-        period: periodKeyFor(expiry, bookcarsTypes.RecurringFrequency.Monthly),
+        period: periodKeyFor(expiry, bookcarsTypes.RecurringFrequency.Annual),
         amount: 0,
         paidAmount: 0,
         remainingAmount: 0,
@@ -304,6 +309,11 @@ export const normalizeRecurringObligationPayload = (payload: bookcarsTypes.Upser
     || (payload.active !== undefined && typeof payload.active !== 'boolean')
     || !Object.values(bookcarsTypes.RecurringObligationKind).includes(payload.kind)
     || !Object.values(bookcarsTypes.RecurringFrequency).includes(payload.frequency)
+    // Custom step must be a whole 1-60 months; a named frequency
+    // must not smuggle a step that later reads as custom.
+    || frequencyMonthsFor(payload.frequency, payload.frequencyMonths) === null
+    || (payload.frequency !== bookcarsTypes.RecurringFrequency.Custom
+      && payload.frequencyMonths !== undefined && payload.frequencyMonths !== null)
     || !Number.isFinite(amount) || amount <= 0 || exceedsMoneyCeiling(amount, env.BASE_CURRENCY)
     || Number.isNaN(firstDueDate.getTime())
     || (endDate !== null && (Number.isNaN(endDate.getTime()) || endDate < firstDueDate))
@@ -317,6 +327,9 @@ export const normalizeRecurringObligationPayload = (payload: bookcarsTypes.Upser
     title,
     amount,
     frequency: payload.frequency,
+    frequencyMonths: payload.frequency === bookcarsTypes.RecurringFrequency.Custom
+      ? payload.frequencyMonths
+      : undefined,
     firstDueDate,
     endDate,
     vendor: vendor || undefined,
@@ -376,7 +389,7 @@ export const create = async (req: Request, res: Response) => {
     // show due twice and could be paid twice. Loan keeps B's code.
     if (await duplicatePaperObligation(supplier, payload)) {
       res.status(409).send(payload.kind === bookcarsTypes.RecurringObligationKind.Loan
-        ? 'RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second monthly payment.'
+        ? 'RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second recurring payment.'
         : 'RECURRING_DUPLICATE_KIND: This vehicle already has an active obligation of this kind. Edit that one instead of adding a second - two would show due twice.')
       return
     }
@@ -417,6 +430,7 @@ export const update = async (req: Request, res: Response) => {
     // need a new obligation (deactivate this one first).
     const structureChanged = payload.kind !== row.kind
       || payload.frequency !== row.frequency
+      || (payload.frequencyMonths ?? null) !== (row.frequencyMonths ?? null)
       || String(payload.car || '') !== String(row.car || '')
       || payload.firstDueDate.getTime() !== new Date(row.firstDueDate).getTime()
     if (structureChanged) {
@@ -433,11 +447,11 @@ export const update = async (req: Request, res: Response) => {
     // show due twice and could be paid twice. Loan keeps B's code.
     if (await duplicatePaperObligation(supplier, payload, row._id.toString())) {
       res.status(409).send(payload.kind === bookcarsTypes.RecurringObligationKind.Loan
-        ? 'RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second monthly payment.'
+        ? 'RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second recurring payment.'
         : 'RECURRING_DUPLICATE_KIND: This vehicle already has an active obligation of this kind. Edit that one instead of adding a second - two would show due twice.')
       return
     }
-    Object.assign(row, { ...payload, car: payload.car || undefined, endDate: payload.endDate || undefined })
+    Object.assign(row, { ...payload, car: payload.car || undefined, frequencyMonths: payload.frequencyMonths || undefined, endDate: payload.endDate || undefined })
     await row.save()
     await row.populate('car', 'name licensePlate')
     res.json(row)
@@ -515,7 +529,7 @@ export const recordPayment = async (req: Request, res: Response) => {
       res.status(404).send('RECURRING_NOT_FOUND: This obligation no longer exists. Reload the list.')
       return
     }
-    if (!isOccurrence(def.anchor, def.frequency, dueDate, period, { maxCount: def.maxCount, endDate: def.endDate })) {
+    if (!isOccurrence(def.anchor, def.frequency, dueDate, period, { maxCount: def.maxCount, endDate: def.endDate, frequencyMonths: def.frequencyMonths })) {
       res.status(400).send('RECURRING_INVALID_PERIOD: This due date is not a period of this obligation. Reload the list.')
       return
     }
@@ -531,7 +545,7 @@ export const recordPayment = async (req: Request, res: Response) => {
     }
     let covered = alreadyPaid
     if (def.source === 'financing' && def.carId) {
-      const occurrences = occurrencesBetween(def.anchor, def.frequency, dayStart(dueDate), dayStart(dueDate), { maxCount: def.maxCount })
+      const occurrences = occurrencesBetween(def.anchor, def.frequency, dayStart(dueDate), dayStart(dueDate), { maxCount: def.maxCount, frequencyMonths: def.frequencyMonths })
       const paidByCar = await getFinancingPaidByCar([def.carId])
       const legacyCovered = occurrences.length
         ? loanCoveredForOccurrence(occurrences[0].index, def.amount, paidByCar.get(def.carId) || 0)

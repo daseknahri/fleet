@@ -10,11 +10,30 @@ import * as bookcarsTypes from ':bookcars-types'
  * 31 Jan -> 28 Feb -> 31 Mar, each date derived from the anchor).
  */
 
-export const FREQUENCY_MONTHS: Record<bookcarsTypes.RecurringFrequency, number> = {
+export const FREQUENCY_MONTHS: Partial<Record<bookcarsTypes.RecurringFrequency, number>> = {
   [bookcarsTypes.RecurringFrequency.Monthly]: 1,
   [bookcarsTypes.RecurringFrequency.Quarterly]: 3,
   [bookcarsTypes.RecurringFrequency.Semiannual]: 6,
   [bookcarsTypes.RecurringFrequency.Annual]: 12,
+}
+
+export const MAX_FREQUENCY_MONTHS = 60
+
+/** Step in months for a frequency. Custom carries its own step
+ * (owner-chosen, 1-60); an invalid custom step returns null so
+ * callers refuse instead of silently assuming monthly - the exact
+ * confusion behind 'why is assurance monthly?'. */
+export const frequencyMonthsFor = (
+  frequency: bookcarsTypes.RecurringFrequency,
+  frequencyMonths?: number | null,
+): number | null => {
+  if (frequency === bookcarsTypes.RecurringFrequency.Custom) {
+    return Number.isInteger(frequencyMonths) && (frequencyMonths as number) >= 1
+      && (frequencyMonths as number) <= MAX_FREQUENCY_MONTHS
+      ? frequencyMonths as number
+      : null
+  }
+  return FREQUENCY_MONTHS[frequency] ?? null
 }
 
 export const round2 = (n: number): number => Math.round(n * 100) / 100
@@ -29,11 +48,27 @@ export const addMonthsClamped = (anchor: Date, months: number): Date => {
   return d
 }
 
+/** Next due date after `dueDate` for this frequency (month-end
+ * clamps from the anchor day: 31 Jan yearly -> 31 Jan, monthly ->
+ * 28 Feb then 31 Mar when derived from the anchor). Null when a
+ * custom step is invalid. */
+export const nextDueDate = (
+  dueDate: Date,
+  frequency: bookcarsTypes.RecurringFrequency,
+  frequencyMonths?: number | null,
+): Date | null => {
+  const step = frequencyMonthsFor(frequency, frequencyMonths)
+  return step ? addMonthsClamped(dayStart(dueDate), step) : null
+}
+
 /**
  * The period a due date pays. Monthly '2026-12', quarterly '2026-Q4',
- * semiannual '2026-H2', annual '2026'. One expense per key+period is
- * the duplicate guard, so the period must be stable for a given
- * occurrence and distinct between occurrences.
+ * semiannual '2026-H2', annual '2026', custom '2026-12' (the due
+ * month - distinct for any step >= 1 month, including every 24
+ * months). One expense per key+period is the duplicate guard, so
+ * the period must be stable for a given occurrence and distinct
+ * between occurrences. Existing named-frequency keys are unchanged,
+ * so already-paid periods stay blocked after this change.
  */
 export const periodKeyFor = (dueDate: Date, frequency: bookcarsTypes.RecurringFrequency): string => {
   const y = dueDate.getFullYear()
@@ -66,9 +101,12 @@ export const occurrencesBetween = (
   frequency: bookcarsTypes.RecurringFrequency,
   from: Date,
   to: Date,
-  options?: { maxCount?: number, endDate?: Date | null },
+  options?: { maxCount?: number, endDate?: Date | null, frequencyMonths?: number | null },
 ): Occurrence[] => {
-  const step = FREQUENCY_MONTHS[frequency]
+  const step = frequencyMonthsFor(frequency, options?.frequencyMonths)
+  if (!step) {
+    return []
+  }
   const start = dayStart(anchor)
   const lo = dayStart(from)
   const hi = dayStart(to)
@@ -101,7 +139,7 @@ export const isOccurrence = (
   frequency: bookcarsTypes.RecurringFrequency,
   dueDate: Date,
   period: string,
-  options?: { maxCount?: number, endDate?: Date | null },
+  options?: { maxCount?: number, endDate?: Date | null, frequencyMonths?: number | null },
 ): boolean => {
   const day = dayStart(dueDate)
   const found = occurrencesBetween(anchor, frequency, day, day, options)
