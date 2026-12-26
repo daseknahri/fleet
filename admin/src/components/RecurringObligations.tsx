@@ -483,7 +483,6 @@ return
       </div>
       <p className="agency-maintenance__door-help">{strings.DOOR_HELP}</p>
       <div className="agency-maintenance__recurring-body">
-      {!compact && <p className="agency-maintenance__hint">{strings.SUBTITLE}</p>}
       {loadError && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load()}>{strings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
       {notice && !payTarget && !formOpen && !stopTarget && <Alert severity={notice.severity} onClose={() => setNotice(null)}>{notice.text}</Alert>}
       <Typography component="h3">{strings.DUE_TITLE}</Typography>
@@ -536,7 +535,7 @@ return
             )}
             {canManage && !item.needsAmount && item.status !== 'paid' && (
               <Button variant="contained" className="agency-maintenance__pay-action" onClick={() => openPay(item)}>
-                {strings.RECORD_PAYMENT} {typeLabelOf(item)}{item.car?.licensePlate ? ` · ${item.car.licensePlate}` : ''}
+                {strings.RECORD_PAYMENT} {typeLabelOf(item)}{item.car?.licensePlate ? <> · <bdi dir="ltr">{item.car.licensePlate}</bdi></> : ''}
               </Button>
             )}
           </CardContent>
@@ -617,7 +616,7 @@ return
         <DialogContent className="agency-maintenance__form">
           {notice && notice.severity === 'error' && <Alert severity="error" onClose={() => setNotice(null)}>{notice.text}</Alert>}
           {payTarget && payTarget.remainingAmount > 0 && (
-            <p className="agency-maintenance__hint">{strings.REMAINING.replace('{amount}', formatAmount(payTarget.remainingAmount))} · {typeLabelOf(payTarget)}{payTarget.car?.licensePlate ? ` · ${payTarget.car.licensePlate}` : ''}</p>
+            <p className="agency-maintenance__hint">{strings.REMAINING.replace('{amount}', formatAmount(payTarget.remainingAmount))} · {typeLabelOf(payTarget)}{payTarget.car?.licensePlate ? <> · <bdi dir="ltr">{payTarget.car.licensePlate}</bdi></> : ''}</p>
           )}
           <TextField label={strings.AMOUNT} type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} slotProps={{ htmlInput: { min: 0, step: '0.01', inputMode: 'decimal', dir: 'ltr' } }} />
           <TextField label={strings.DATE} type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
