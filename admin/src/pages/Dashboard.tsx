@@ -900,6 +900,9 @@ const Dashboard = () => {
     tomorrowPickups: tomorrowQueue.tomorrowPickups.length,
     depositsHeldCount: liveBookings.filter((b) => !isCompleted(b) && (postedByPurpose.deposit.get(b._id || '') || 0) > 0.005).length,
   }), [cashBlock.status, openCashSessions, paymentDeadlines, tomorrowQueue, liveBookings, postedByPurpose])
+  // UI compact 2026-12-26: summary count for the collapsed
+  // evening-closing line. Unknown (null) is never counted as done.
+  const closingDone = closingItems.filter((item) => item.done === true).length
 
   const closedCashSessions = useMemo(() => cashBlock.sessions
     .filter((s) => s.status === bookcarsTypes.CashSessionStatus.Closed)
@@ -1511,7 +1514,7 @@ const Dashboard = () => {
 
         {/* R15 — action queue FIRST: counts with deep links, payment
             deadlines, then departures/returns. KPIs below. */}
-        <Card className="agency-dashboard__panel">
+        <Card className="agency-dashboard__panel agency-dashboard__action-panel">
           <CardContent>
             <div className="agency-dashboard__panel-heading">
               <Typography component="h2" className="agency-dashboard__panel-title">{strings.ACTION_QUEUE}<HelpIcon text={helpStrings.DASH_HELP_QUEUE} /></Typography>
@@ -1519,7 +1522,7 @@ const Dashboard = () => {
                 <span className="agency-dashboard__inline-error">{strings.QUEUE_LOAD_ERROR} <Button size="small" onClick={() => void loadQueue(supplierIdsRef.current)}>{strings.RETRY}</Button></span>
               )}
             </div>
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap className="agency-dashboard__queue-actions">
               {(queue.status === 'loading' || (queue.approvals ?? 0) > 0) && (
                 <Button className={queue.approvals ? undefined : 'agency-dashboard__queue-zero'} variant={queue.approvals ? 'contained' : 'outlined'} color={queue.approvals ? 'warning' : 'inherit'} onClick={() => navigate('/approbations')}>{`${strings.PENDING_APPROVALS}: ${queue.status === 'loading' ? '…' : queue.approvals ?? '—'}`}</Button>
               )}
@@ -1548,7 +1551,7 @@ const Dashboard = () => {
             {queue.status === 'ready' && !queue.approvals && !queue.cancels && !queue.amends && !queue.refunds && !queue.whatsapp && !queue.customers && awaitingList.length === 0 && (
               <Typography color="text.secondary">{helpStrings.NO_DECISIONS_TODAY}</Typography>
             )}
-            <Typography component="h3" className="agency-dashboard__panel-title" sx={{ mt: 2 }}>{`${strings.PAYMENT_DEADLINES} (${bookingsBlock.status === 'ready' ? paymentDeadlines.length : '…'})`}</Typography>
+            <Typography component="h3" className="agency-dashboard__panel-title agency-dashboard__panel-subtitle" sx={{ mt: 1.25 }}>{`${strings.PAYMENT_DEADLINES} (${bookingsBlock.status === 'ready' ? paymentDeadlines.length : '…'})`}</Typography>
             {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
               paymentDeadlines.length === 0
                 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_PAYMENT_DEADLINES}</Typography></div>
@@ -1563,33 +1566,43 @@ const Dashboard = () => {
             ))}
             {awaitingList.length > 0 && (
               <>
-                <Typography component="h3" className="agency-dashboard__panel-title" sx={{ mt: 2 }}>{`${strings.AWAITING_CONFIRMATION} (${awaitingList.length}${bookingsBlock.partial ? '+' : ''})`}</Typography>
+                <Typography component="h3" className="agency-dashboard__panel-title agency-dashboard__panel-subtitle" sx={{ mt: 1.25 }}>{`${strings.AWAITING_CONFIRMATION} (${awaitingList.length}${bookingsBlock.partial ? '+' : ''})`}</Typography>
                 <div className="agency-dashboard__booking-list">
                   {awaitingList.slice(0, 10).map((booking) => bookingRow(booking, 'from', strings.DEPARTURE, strings.AWAITING_CONFIRMATION, 'warning'))}
                 </div>
               </>
             )}
             {bookingsBlock.status === 'ready' && (
-              <Typography color="text.secondary" sx={{ mt: 2 }}>
+              <Typography color="text.secondary" className="agency-dashboard__tomorrow-preview" sx={{ mt: 1 }}>
                 {strings.TOMORROW_PREVIEW.replace('{pickups}', String(tomorrowQueue.tomorrowPickups.length)).replace('{returns}', String(tomorrowQueue.tomorrowReturns.length))}
               </Typography>
             )}
-            <Typography component="h3" className="agency-dashboard__panel-title" sx={{ mt: 2 }}>{strings.CLOSING_TITLE}</Typography>
-            <Stack spacing={0.5}>
-              {closingItems.map((item) => {
-                const label = item.key === 'countDrawer' ? strings.CLOSING_COUNT_DRAWER
-                  : item.key === 'linkUnlinked' ? strings.CLOSING_LINK_UNLINKED
-                    : item.key === 'receivables' ? strings.CLOSING_RECEIVABLES.replace('{count}', String(item.count ?? 0))
-                      : item.key === 'depositsHeld' ? strings.CLOSING_DEPOSITS_HELD.replace('{count}', String(item.count ?? 0))
-                        : strings.CLOSING_TOMORROW.replace('{count}', String(item.count ?? 0))
-                const target = item.key === 'receivables' ? '/payments' : item.key === 'tomorrow' ? '/bookings' : '/caisse'
-                return (
-                  <Button key={item.key} variant="text" sx={{ justifyContent: 'flex-start', minHeight: 44, textAlign: 'start' }} onClick={() => navigate(target)}>
-                    {(item.done === null ? '[?] ' : item.done ? '[x] ' : '[ ] ') + label + (item.done === null ? ' - ' + strings.CLOSING_UNKNOWN : '')}
-                  </Button>
-                )
-              })}
-            </Stack>
+            {/* UI compact 2026-12-26: evening closing is one small
+                collapsed line by default; every item, count and
+                deep link stays inside, one tap away. */}
+            <details className="agency-dashboard__closing">
+              <summary className="agency-dashboard__closing-summary">
+                <span>{strings.CLOSING_TITLE}</span>
+                <span className="agency-dashboard__closing-count" dir="ltr">{`${closingDone}/${closingItems.length}`}</span>
+              </summary>
+              <Stack spacing={0.25} className="agency-dashboard__closing-items">
+                {closingItems.map((item) => {
+                  const label = item.key === 'countDrawer' ? strings.CLOSING_COUNT_DRAWER
+                    : item.key === 'linkUnlinked' ? strings.CLOSING_LINK_UNLINKED
+                      : item.key === 'receivables' ? strings.CLOSING_RECEIVABLES.replace('{count}', String(item.count ?? 0))
+                        : item.key === 'depositsHeld' ? strings.CLOSING_DEPOSITS_HELD.replace('{count}', String(item.count ?? 0))
+                          : strings.CLOSING_TOMORROW.replace('{count}', String(item.count ?? 0))
+                  const target = item.key === 'receivables' ? '/payments' : item.key === 'tomorrow' ? '/bookings' : '/caisse'
+                  const mark = item.done === null ? '?' : item.done ? '\u2713' : '\u25cb'
+                  return (
+                    <Button key={item.key} variant="text" className={`agency-dashboard__closing-item${item.done ? ' agency-dashboard__closing-item--done' : ''}`} onClick={() => navigate(target)}>
+                      <span aria-hidden="true" className="agency-dashboard__closing-mark">{mark}</span>
+                      <span>{label + (item.done === null ? ' - ' + strings.CLOSING_UNKNOWN : '')}</span>
+                    </Button>
+                  )
+                })}
+              </Stack>
+            </details>
           </CardContent>
         </Card>
 

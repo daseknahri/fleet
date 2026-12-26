@@ -131,6 +131,7 @@
     "__tests__/consoleNetwork20261225.test.ts",
     "__tests__/harden20261226.test.ts",
     "__tests__/maintAudit20261226b.integration.test.ts",
+    "__tests__/uiCompact20261226.test.ts",
     "dist",
     "node_modules"
   ],
