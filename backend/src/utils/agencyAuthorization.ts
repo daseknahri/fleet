@@ -103,6 +103,11 @@ export enum AgencyPermission {
   ManagePrivateDocuments = 'managePrivateDocuments',
   ReadExpenses = 'readExpenses',
   ManageExpenses = 'manageExpenses',
+  // 25 Dec 2026 (maint type/category merge) - the category list is
+  // owner-controlled: only Owner/Manager create, rename or archive
+  // categories. Accountant/Mechanic keep ManageExpenses (they record
+  // bills) but cannot reshape the classification.
+  ManageExpenseCategories = 'manageExpenseCategories',
   ReadPayments = 'readPayments',
   RecordPayments = 'recordPayments',
   ReadCash = 'readCash',
@@ -161,6 +166,7 @@ export const rolePermissions: Record<bookcarsTypes.AgencyRole, readonly AgencyPe
     AgencyPermission.ManagePrivateDocuments,
     AgencyPermission.ReadExpenses,
     AgencyPermission.ManageExpenses,
+    AgencyPermission.ManageExpenseCategories,
     AgencyPermission.ReadPayments,
     // R10-C12 — Manager records payments (the senior operational
     // role; the exclusion looked like an oversight, and the grant

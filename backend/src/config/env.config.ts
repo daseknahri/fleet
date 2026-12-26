@@ -2022,6 +2022,8 @@ export interface MaintenanceCategory extends Document {
   name: string
   color?: string
   active: boolean
+  // 25 Dec 2026 (merge) - set only on seeded system defaults.
+  systemKey?: bookcarsTypes.MaintenanceExpenseType
 }
 
 export interface MaintenanceExpense extends Document {

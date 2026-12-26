@@ -25,6 +25,7 @@ export const AgencyPermission = {
   ManagePrivateDocuments: 'managePrivateDocuments',
   ReadExpenses: 'readExpenses',
   ManageExpenses: 'manageExpenses',
+  ManageExpenseCategories: 'manageExpenseCategories',
   ReadPayments: 'readPayments',
   RecordPayments: 'recordPayments',
   ReadCash: 'readCash',

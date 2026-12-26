@@ -89,15 +89,17 @@ describe('Next pass - maintenance categories', () => {
     expect(expense.status).toBe(201); expect(expense.body.category?.name).toBe('Moteur'); ids.expenses.push(expense.body._id)
     const foreignExpense = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Repair, amount: 10, category: otherCat.body._id })
     expect(foreignExpense.status).toBe(400)
+    // Merge (25 Dec): category:null re-resolves from the type - an
+    // expense is never uncategorised in the one-list world.
     const cleared = await request(app).put(`/api/maintenance-expenses/${expense.body._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Repair, amount: 450, category: null })
-    expect(cleared.status).toBe(200); expect(cleared.body.category).toBeNull()
+    expect(cleared.status).toBe(200); expect(cleared.body.category?.systemKey).toBe('repair')
     const schedule = await request(app).post('/api/maintenance-schedules').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), type: bookcarsTypes.MaintenanceExpenseType.Maintenance, title: 'Vidange', nextDueDate: new Date(Date.now() + 86400000).toISOString(), intervalDays: 90, category: cat.body._id })
     expect(schedule.status).toBe(201); expect(schedule.body.category?.name).toBe('Moteur'); ids.schedules.push(schedule.body._id)
     const foreignSchedule = await request(app).post('/api/maintenance-schedules').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), type: bookcarsTypes.MaintenanceExpenseType.Maintenance, title: 'Freins', nextDueDate: new Date(Date.now() + 86400000).toISOString(), intervalDays: 90, category: otherCat.body._id })
     expect(foreignSchedule.status).toBe(400)
   })
 
-  it('reports expenses by category, with an uncategorised bucket', async () => {
+  it('reports expenses by category (legacy type-only rows mapped to system categories)', async () => {
     const cat = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenC).send({ name: 'Carrosserie' })
     expect(cat.status).toBe(201); ids.categories.push(cat.body._id)
     const inCat = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenC).send({ car: carC._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Bodywork, amount: 111.11, category: cat.body._id })
@@ -108,7 +110,8 @@ describe('Next pass - maintenance categories', () => {
     expect(report.status).toBe(200)
     expect(report.body.byCategory).toEqual(expect.arrayContaining([
       expect.objectContaining({ category: cat.body._id, name: 'Carrosserie', total: 111.11, count: 1 }),
-      expect.objectContaining({ category: null, name: null, total: 222.22, count: 1 }),
+      // Merge: the type-only Fuel bill lands in the Fuel system category.
+      expect.objectContaining({ systemKey: 'fuel', total: 222.22, count: 1 }),
     ]))
   })
 

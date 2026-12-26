@@ -377,7 +377,6 @@ const PAPER_TYPES = [
   bookcarsTypes.MaintenanceExpenseType.Rent,
   bookcarsTypes.MaintenanceExpenseType.Salaries,
 ]
-const NEW_BILL_TYPES = Object.values(bookcarsTypes.MaintenanceExpenseType).filter((type) => !PAPER_TYPES.includes(type))
 const typeLabel = (type: bookcarsTypes.MaintenanceExpenseType) => {
   switch (type) {
     case bookcarsTypes.MaintenanceExpenseType.Maintenance: return strings.MAINTENANCE
@@ -406,6 +405,30 @@ const typeLabel = (type: bookcarsTypes.MaintenanceExpenseType) => {
     default: return strings.OTHER
   }
 }
+
+// 25 Dec 2026 (merge) - ONE category list. A system default shows
+// its localised label until the owner renames it (stored name stops
+// equalling the key); a custom category shows its own name.
+const categoryLabel = (category: bookcarsTypes.MaintenanceCategory) => (
+  category.systemKey && category.name === category.systemKey
+    ? typeLabel(category.systemKey)
+    : category.name
+)
+const expenseCategoryLabel = (expense: bookcarsTypes.MaintenanceExpense, categories: bookcarsTypes.MaintenanceCategory[]) => {
+  const category = !expense.category
+    ? undefined
+    : typeof expense.category === 'string'
+      ? categories.find((row) => row._id === expense.category)
+      : expense.category
+  // Legacy row not yet backfilled: its type IS its category label.
+  return category ? categoryLabel(category) : typeLabel(expense.type)
+}
+const SYSTEM_CATEGORY_ORDER = Object.values(bookcarsTypes.MaintenanceExpenseType)
+const sortCategories = (rows: bookcarsTypes.MaintenanceCategory[]) => [...rows].sort((a, b) => {
+  const aOrder = a.systemKey ? SYSTEM_CATEGORY_ORDER.indexOf(a.systemKey) : SYSTEM_CATEGORY_ORDER.length
+  const bOrder = b.systemKey ? SYSTEM_CATEGORY_ORDER.indexOf(b.systemKey) : SYSTEM_CATEGORY_ORDER.length
+  return aOrder - bOrder || categoryLabel(a).localeCompare(categoryLabel(b))
+})
 
 // GA-PAR-16: derived payment status — mirrors the backend rule
 // (paidAmount >= amount = paid; 0 < paidAmount < amount = partial;
@@ -453,7 +476,7 @@ return strings.GENERAL_EXPENSE
 
 
 // Identity line for money/delete dialogs: type · car plate · amount.
-const expenseIdentity = (expense: bookcarsTypes.MaintenanceExpense) => `${typeLabel(expense.type)} · ${carName(expense)} · ${formatSharedAmount(expense.amount)}`
+const expenseIdentity = (expense: bookcarsTypes.MaintenanceExpense, categories: bookcarsTypes.MaintenanceCategory[] = []) => `${expenseCategoryLabel(expense, categories)} · ${carName(expense)} · ${formatSharedAmount(expense.amount)}`
 const scheduleCarLabel = (schedule: bookcarsTypes.MaintenanceSchedule) => (!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`)
 const formatDate = (date: Date) => formatAgencyDate(date)
 
@@ -493,6 +516,8 @@ const Maintenance = () => {
   // Eye batch 24 Dec: mutation gates fail CLOSED while permissions
   // load (backend enforces anyway; never offer a dead/403 action).
   const canManageExpenses = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageExpenses)
+  // Merge: the category list is owner-controlled (Owner/Manager).
+  const canManageCategories = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageExpenseCategories)
   // Reversing an expense payment moves cash/bank money: the server
   // only allows Owner/Manager/Accountant (= ManageCash) - mirror it
   // instead of showing Reverse to every ManageExpenses role.
@@ -543,6 +568,8 @@ const Maintenance = () => {
   const [categoryFormErrorMessage, setCategoryFormErrorMessage] = useState('')
 
   const [categoryDeleteTarget, setCategoryDeleteTarget] = useState<bookcarsTypes.MaintenanceCategory | null>(null)
+  // Creating a category from inside the bill form selects it there.
+  const [categoryForExpenseForm, setCategoryForExpenseForm] = useState(false)
 
   // Next pass - item 3: a platform admin names the agency a new
   // category belongs to (an agency user always works in their own).
@@ -575,7 +602,6 @@ const Maintenance = () => {
 
   const [keyword, setKeyword] = useState('')
 
-  const [typeFilter, setTypeFilter] = useState('')
   const [billFilter, setBillFilter] = useState<'all' | 'toPay' | 'paid'>('all')
   const [rowMenu, setRowMenu] = useState<{ anchor: HTMLElement, expense: bookcarsTypes.MaintenanceExpense } | null>(null)
 
@@ -892,19 +918,18 @@ const Maintenance = () => {
     const query = keyword.trim().toLocaleLowerCase()
 
     return expenses.filter((expense) => {
-      const matchesType = !typeFilter || expense.type === typeFilter
-
       const categoryId = !expense.category ? '' : typeof expense.category === 'string' ? expense.category : expense.category._id || ''
-
-      const matchesCategory = !categoryFilter || (categoryFilter === 'none' ? !categoryId : categoryId === categoryFilter)
-
-      const categoryName = !expense.category ? '' : typeof expense.category === 'string' ? (categories.find((category) => category._id === expense.category)?.name || '') : expense.category.name || ''
-
-      const matchesQuery = !query || `${carName(expense)} ${expense.vendor || ''} ${expense.note || ''} ${categoryName} ${typeLabel(expense.type)} ${expense.amount} ${paymentStatusLabel(paymentStatusOf(expense))}`.toLocaleLowerCase().includes(query)
+      // Legacy uncategorised rows match their system category too.
+      const filterCategory = categories.find((category) => category._id === categoryFilter)
+      const matchesCategory = !categoryFilter
+        || (categoryFilter === 'none' ? !categoryId : categoryId === categoryFilter
+          || (!categoryId && !!filterCategory?.systemKey && expense.type === filterCategory.systemKey))
+      const categoryName = expenseCategoryLabel(expense, categories)
+      const matchesQuery = !query || `${carName(expense)} ${expense.vendor || ''} ${expense.note || ''} ${categoryName} ${expense.amount} ${paymentStatusLabel(paymentStatusOf(expense))}`.toLocaleLowerCase().includes(query)
       const matchesBill = billFilter === 'all' || (billFilter === 'toPay' ? paymentRemainingOf(expense) > 0 : paymentRemainingOf(expense) <= 0)
-      return matchesType && matchesCategory && matchesQuery && matchesBill
+      return matchesCategory && matchesQuery && matchesBill
     })
-  }, [expenses, keyword, typeFilter, categoryFilter, categories, billFilter])
+  }, [expenses, keyword, categoryFilter, categories, billFilter])
 
 
 
@@ -912,7 +937,8 @@ const Maintenance = () => {
     setSelected(null)
     setReceiptFile(null)
     expenseKeyRef.current = { fingerprint: '', key: '' }
-    setForm({ ...emptyForm(), car: '' })
+    const defaultCategory = categories.find((category) => category.systemKey === bookcarsTypes.MaintenanceExpenseType.Maintenance && category.active)
+    setForm({ ...emptyForm(), car: '', category: defaultCategory?._id || '' })
 
     setFormError(false)
 
@@ -932,7 +958,10 @@ const Maintenance = () => {
       car: (typeof expense.car === 'string' ? expense.car : expense.car?._id || '') || 'agency',
       workOrder: !expense.workOrder ? '' : typeof expense.workOrder === 'string' ? expense.workOrder : expense.workOrder._id || '',
 
-      category: !expense.category ? '' : typeof expense.category === 'string' ? expense.category : expense.category._id || '',
+      // Legacy row without a category: preselect its system category.
+      category: (!expense.category
+        ? categories.find((category) => category.systemKey === expense.type)?._id || ''
+        : typeof expense.category === 'string' ? expense.category : expense.category._id || ''),
 
       date: new Date(expense.date).toISOString().slice(0, 10),
 
@@ -973,6 +1002,11 @@ const Maintenance = () => {
       setFormErrorMessage(strings.CHOOSE_CAR_OR_AGENCY)
       return
     }
+    if (!form.category) {
+      setFormError(true)
+      setFormErrorMessage(strings.CHOOSE_CATEGORY)
+      return
+    }
     if (!form.date || !isMoneyValue(form.amount)
       || (mileage !== undefined && (!Number.isFinite(mileage) || mileage < 0))) {
       setFormError(true)
@@ -993,7 +1027,7 @@ const Maintenance = () => {
       const selectedCarId = typeof selected.car === 'string' ? selected.car : selected.car?._id || ''
       const moneyFieldChanged = Math.abs(amount - selected.amount) > 0.005
         || (form.car === 'agency' ? '' : form.car) !== selectedCarId
-        || form.type !== selected.type
+        || form.category !== (!selected.category ? '' : typeof selected.category === 'string' ? selected.category : selected.category._id || '')
         || form.date !== new Date(selected.date).toISOString().slice(0, 10)
       if (moneyFieldChanged && form.reason.trim().length < 3) {
         setFormError(true)
@@ -1039,11 +1073,9 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
         workOrder: form.workOrder || null,
 
-        category: form.category || null,
+        category: form.category,
 
         date: new Date(`${form.date}T12:00:00`),
-
-        type: form.type,
 
         amount,
 
@@ -1296,7 +1328,9 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
   // Next pass - item 3: the agency's own categories (create / edit /
   // deactivate / delete). A platform admin names the agency in the
   // dialog; an agency user always works in their own agency.
-  const openCategoryNew = () => {
+  const openCategoryNew = (forExpenseForm = false) => {
+
+    setCategoryForExpenseForm(forExpenseForm)
 
     setSelectedCategory(null)
 
@@ -1313,9 +1347,12 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
   const openCategoryEdit = (category: bookcarsTypes.MaintenanceCategory) => {
 
+    setCategoryForExpenseForm(false)
+
     setSelectedCategory(category)
 
-    setCategoryForm({ name: category.name, color: category.color || '', active: category.active })
+    // System default not yet renamed: edit its visible label.
+    setCategoryForm({ name: categoryLabel(category), color: category.color || '', active: category.active })
 
     setCategoryFormError(false)
 
@@ -1365,10 +1402,14 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
         const created = await MaintenanceCategoryService.create(payload)
 
-        setCategories((rows) => [...rows, created].sort((a, b) => a.name.localeCompare(b.name)))
+        setCategories((rows) => sortCategories([...rows, created]))
+        if (categoryForExpenseForm && created._id) {
+          setForm((current) => ({ ...current, category: created._id || '' }))
+        }
 
       }
 
+      setCategoryForExpenseForm(false)
       setCategoryDialogOpen(false)
 
     } catch (error) {
@@ -1633,6 +1674,9 @@ return
             ...emptyForm(),
             car: completedCar,
             workOrder: completedWorkOrderId,
+            category: (!completeTarget.category
+              ? categories.find((category) => category.systemKey === completedType)?._id || ''
+              : typeof completeTarget.category === 'string' ? completeTarget.category : completeTarget.category._id || ''),
             type: completedType,
             amount: String(cost),
             vendor: completeForm.vendor.trim(),
@@ -2248,7 +2292,7 @@ return
               {billsToPay.length > 0 && <Typography component="h3" className="agency-maintenance__door-sub">{strings.BILLS_TO_PAY} · {billsToPay.length}</Typography>}
               {billsToPay.map((expense) => (
                 <div className="agency-maintenance__schedule-row" key={expense._id}>
-                  <div><strong>{typeLabel(expense.type)}</strong><span><bdi dir="ltr">{carName(expense)}</bdi></span></div>
+                  <div><strong>{expenseCategoryLabel(expense, categories)}</strong><span><bdi dir="ltr">{carName(expense)}</bdi></span></div>
                   <span>{formatDate(expense.date)}</span>
                   <span className="agency-maintenance__status agency-maintenance__status--due">{formatAmount(paymentRemainingOf(expense))}</span>
                   {canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" variant="contained" onClick={() => openPayment(expense)}>{strings.RECORD_PAYMENT}</Button></span>}
@@ -2280,21 +2324,11 @@ return
 
             <TextField size="small" placeholder={strings.SEARCH} slotProps={{ htmlInput: { 'aria-label': strings.SEARCH } }} value={keyword} onChange={(event) => setKeyword(event.target.value)} />
 
-            <TextField size="small" select label={strings.TYPE} value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
-
-              <MenuItem value="">{strings.ALL_TYPES}</MenuItem>
-
-              {Object.values(bookcarsTypes.MaintenanceExpenseType).map((type) => <MenuItem value={type} key={type}>{typeLabel(type)}</MenuItem>)}
-
-            </TextField>
-
             <TextField size="small" select label={strings.CATEGORY} value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
 
               <MenuItem value="">{strings.ALL_CATEGORIES}</MenuItem>
 
-              <MenuItem value="none">{strings.NO_CATEGORY}</MenuItem>
-
-              {categories.filter((category) => category.active).map((category) => <MenuItem value={category._id} key={category._id}>{category.name}</MenuItem>)}
+              {sortCategories(categories).map((category) => <MenuItem value={category._id} key={category._id}>{categoryLabel(category)}{category.active ? '' : ` — ${strings.CATEGORY_ARCHIVED}`}</MenuItem>)}
 
             </TextField>
 
@@ -2302,7 +2336,7 @@ return
 
           <div className="agency-maintenance__table-head">
 
-            <span>{strings.DATE}</span><span>{strings.TYPE}</span><span>{strings.VEHICLE}</span><span>{strings.AMOUNT}</span><span>{strings.MILEAGE}</span><span>{strings.VENDOR}</span><span>{strings.ACTIONS}</span>
+            <span>{strings.DATE}</span><span>{strings.CATEGORY}</span><span>{strings.VEHICLE}</span><span>{strings.AMOUNT}</span><span>{strings.MILEAGE}</span><span>{strings.VENDOR}</span><span>{strings.ACTIONS}</span>
 
           </div>
 
@@ -2312,14 +2346,14 @@ return
           ) : loadError && expenses.length === 0 ? null : filtered.length === 0 ? (
             expenses.length === 0
               ? <div className="agency-maintenance__empty"><BuildRoundedIcon /><p>{strings.EMPTY}</p></div>
-              : <div className="agency-maintenance__empty"><p>{strings.SEARCH_EMPTY}</p><Button size="small" onClick={() => { setKeyword(''); setTypeFilter(''); setCategoryFilter(''); setBillFilter('all') }}>{strings.CLEAR_FILTERS}</Button></div>
+              : <div className="agency-maintenance__empty"><p>{strings.SEARCH_EMPTY}</p><Button size="small" onClick={() => { setKeyword(''); setCategoryFilter(''); setBillFilter('all') }}>{strings.CLEAR_FILTERS}</Button></div>
           ) : filtered.map((expense) => (
 
             <div className="agency-maintenance__row" key={expense._id}>
 
               <span className="agency-maintenance__date">{formatDate(expense.date)}</span>
 
-              <span><span className="agency-maintenance__type">{typeLabel(expense.type)}</span>{expense.category && <span className="agency-maintenance__type"> — {typeof expense.category === 'string' ? (categories.find((category) => category._id === expense.category)?.name || strings.NO_CATEGORY) : expense.category.name}</span>}</span>
+              <span><span className="agency-maintenance__type">{expenseCategoryLabel(expense, categories)}</span></span>
 
               <strong className="agency-maintenance__vehicle">{carName(expense)}</strong>
 
@@ -2393,20 +2427,19 @@ return
           <div className="agency-maintenance__section-heading">
 
             <Typography component="h3">{strings.CATEGORIES}<HelpIcon text={strings.HELP_CATEGORY} /></Typography>
-            {canManageExpenses && <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openCategoryNew}>{strings.ADD_CATEGORY}</Button>}
+            {canManageCategories && <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={() => openCategoryNew()}>{strings.ADD_CATEGORY}</Button>}
 
           </div>
 
-          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : categories.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_CATEGORIES}</div> : categories.map((category) => <div className="agency-maintenance__schedule-row" key={category._id} style={{ opacity: category.active ? 1 : 0.5 }}><div><span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: category.color || '#9e9e9e', marginInlineEnd: 8 }} /><strong>{category.name}</strong></div>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openCategoryEdit(category)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setCategoryDeleteTarget(category); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
+          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : categories.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_CATEGORIES}</div> : sortCategories(categories).map((category) => <div className="agency-maintenance__schedule-row" key={category._id} style={{ opacity: category.active ? 1 : 0.5 }}><div><span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: category.color || '#9e9e9e', marginInlineEnd: 8 }} /><strong>{categoryLabel(category)}</strong>{category.active ? null : <span>{strings.CATEGORY_ARCHIVED}</span>}</div>{canManageCategories && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openCategoryEdit(category)}><EditRoundedIcon /></Button>{!category.systemKey && <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setCategoryDeleteTarget(category); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button>}</span>}</div>)}
 
         </section>
 
-        {(report?.categories.length || report?.byCategory?.length) ? <section aria-label={strings.CATEGORY_REPORT}>
+        {report?.byCategory?.length ? <section aria-label={strings.CATEGORY_REPORT}>
 
-          <div className="agency-maintenance__section-heading"><Typography component="h2">{strings.CATEGORY_REPORT}</Typography><strong>{report ? formatAmount(report.total) : '—'}</strong></div>
+          <div className="agency-maintenance__section-heading"><Typography component="h2">{strings.CATEGORY_REPORT}<HelpIcon text={strings.HELP_REPORT} /></Typography><strong>{formatAmount(report.total)}</strong></div>
 
-          {report?.categories.length ? report.categories.map((row) => <div className="agency-maintenance__report-row" key={row.category}><span>{typeLabel(row.category as bookcarsTypes.MaintenanceExpenseType)}</span><span>{row.count} · {row.receipts} {strings.RECEIPTS} · {strings.PAID} {formatAmount(row.paidTotal ?? 0)}{row.untracked ? ` (${row.untracked} ${strings.UNPAID})` : ''}</span><strong>{formatAmount(row.total)}</strong></div>) : <div className="agency-maintenance__empty">{strings.NO_REPORT}</div>}
-          {report?.byCategory?.length ? (<><div className="agency-maintenance__section-heading"><Typography component="h3">{strings.BY_CATEGORY}<HelpIcon text={strings.HELP_REPORT} /></Typography></div>{report.byCategory.map((row) => <div className="agency-maintenance__report-row" key={row.category || 'none'}><span>{row.name || strings.UNCATEGORISED}</span><span>{row.count} - {row.receipts} {strings.RECEIPTS} - {strings.PAID} {formatAmount(row.paidTotal ?? 0)}{row.untracked ? ` (${row.untracked} ${strings.UNPAID})` : ''}</span><strong>{formatAmount(row.total)}</strong></div>)}</>) : null}
+          {report.byCategory.map((row) => <div className="agency-maintenance__report-row" key={row.category || 'none'}><span>{row.systemKey && row.name === row.systemKey ? typeLabel(row.systemKey as bookcarsTypes.MaintenanceExpenseType) : row.name || strings.UNCATEGORISED}</span><span>{row.count} · {row.receipts} {strings.RECEIPTS} · {strings.PAID} {formatAmount(row.paidTotal ?? 0)}{row.untracked ? ` (${row.untracked} ${strings.UNPAID})` : ''}</span><strong>{formatAmount(row.total)}</strong></div>)}
 
         </section> : null}
           </AccordionDetails>
@@ -2436,7 +2469,7 @@ return
       </Menu>
       <Dialog open={dialogOpen} onClose={() => !saving && setDialogOpen(false)} fullWidth maxWidth="sm">
 
-        <DialogTitle>{selected ? strings.EDIT_BILL_TITLE.replace('{identity}', expenseIdentity(selected)) : strings.NEW}</DialogTitle>
+        <DialogTitle>{selected ? strings.EDIT_BILL_TITLE.replace('{identity}', expenseIdentity(selected, categories)) : strings.NEW}</DialogTitle>
 
         <DialogContent className="agency-maintenance__form">
 
@@ -2458,21 +2491,26 @@ return
 
           <div className="agency-maintenance__form-grid">
 
-            <TextField select fullWidth required label={strings.TYPE} value={form.type} onChange={setField('type')}>
-              {[...new Set([form.type, ...NEW_BILL_TYPES])].filter((type) => type === form.type || selected || !PAPER_TYPES.includes(type)).map((type) => <MenuItem value={type} key={type}>{typeLabel(type)}</MenuItem>)}
+            <TextField select fullWidth required label={strings.CATEGORY} value={form.category} onChange={(event) => {
+              if (event.target.value === '__new_category__') {
+                openCategoryNew(true)
+                return
+              }
+              setForm((current) => ({ ...current, category: event.target.value }))
+            }}>
+
+              <MenuItem value="" disabled>{strings.CHOOSE_CATEGORY}</MenuItem>
+
+              {sortCategories(categories.filter((category) => (category.active || category._id === form.category)
+                && (selected || category._id === form.category || !category.systemKey || !PAPER_TYPES.includes(category.systemKey)))).map((category) => <MenuItem value={category._id} key={category._id}>{categoryLabel(category)}{category.active ? '' : ` — ${strings.CATEGORY_ARCHIVED}`}</MenuItem>)}
+
+              {canManageCategories && <MenuItem value="__new_category__">+ {strings.ADD_CATEGORY}</MenuItem>}
+
             </TextField>
 
             <TextField fullWidth required type="date" label={strings.DATE} value={form.date} onChange={setField('date')} InputLabelProps={{ shrink: true }} />
 
             <TextField fullWidth required type="number" label={strings.AMOUNT} value={form.amount} onChange={setField('amount')} inputProps={{ min: 0.01, step: 0.01, max: MAX_MONEY_AMOUNT, inputMode: 'decimal', dir: 'ltr' }} />
-
-            <TextField select fullWidth label={strings.CATEGORY} value={form.category} onChange={setField('category')}>
-
-              <MenuItem value="">{strings.NO_CATEGORY}</MenuItem>
-
-              {categories.filter((category) => category.active).map((category) => <MenuItem value={category._id} key={category._id}>{category.name}</MenuItem>)}
-
-            </TextField>
 
             <TextField select fullWidth label={strings.WORK_ORDER} value={form.workOrder} onChange={setField('workOrder')}>
 
@@ -2510,7 +2548,7 @@ return
 
           <Button onClick={() => setDialogOpen(false)} disabled={saving}>{strings.CANCEL}</Button>
 
-          <Button variant="contained" onClick={handleSave} disabled={saving || !form.car || (isAdmin && !selected && form.car === 'agency' && !adminSupplier)}>{strings.SAVE}</Button>
+          <Button variant="contained" onClick={handleSave} disabled={saving || !form.car || !form.category || (isAdmin && !selected && form.car === 'agency' && !adminSupplier)}>{strings.SAVE}</Button>
 
         </DialogActions>
 
@@ -2535,7 +2573,7 @@ return
 
           <TextField fullWidth required label={strings.CATEGORY_NAME} value={categoryForm.name} onChange={(event) => setCategoryForm((current) => ({ ...current, name: event.target.value }))} inputProps={{ maxLength: 100 }} />
 
-          <TextField fullWidth label={strings.CATEGORY_COLOR} value={categoryForm.color} onChange={(event) => setCategoryForm((current) => ({ ...current, color: event.target.value }))} inputProps={{ maxLength: 7 }} placeholder="#2e7d32" />
+          {selectedCategory?.systemKey && <Alert severity="info">{strings.CATEGORY_SYSTEM_HINT}</Alert>}
 
           {selectedCategory && <FormControlLabel control={<Checkbox checked={categoryForm.active} onChange={(event) => setCategoryForm((current) => ({ ...current, active: event.target.checked }))} />} label={strings.ACTIVE} />}
 
@@ -2556,7 +2594,7 @@ return
 
         <DialogTitle>{strings.DELETE}</DialogTitle>
 
-        <DialogContent><Typography>{categoryDeleteTarget?.name}</Typography>{strings.DELETE_CATEGORY_CONFIRM}<TextField fullWidth required label={strings.DELETE_REASON} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} error={deleteError} helperText={deleteError ? strings.DELETE_REASON_REQUIRED : ''} inputProps={{ maxLength: 1000 }} sx={{ mt: 2 }} /></DialogContent>
+        <DialogContent><Typography>{categoryDeleteTarget ? categoryLabel(categoryDeleteTarget) : ''}</Typography>{strings.DELETE_CATEGORY_CONFIRM}<TextField fullWidth required label={strings.DELETE_REASON} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} error={deleteError} helperText={deleteError ? strings.DELETE_REASON_REQUIRED : ''} inputProps={{ maxLength: 1000 }} sx={{ mt: 2 }} /></DialogContent>
 
         <DialogActions className="agency-maintenance__dialog-actions">
 
@@ -2680,7 +2718,7 @@ return
 
         <DialogContent>
 
-          <Typography>{deleteTarget ? expenseIdentity(deleteTarget) : ''}</Typography>
+          <Typography>{deleteTarget ? expenseIdentity(deleteTarget, categories) : ''}</Typography>
           <Typography>{strings.DELETE_CONFIRM}</Typography>
 
           <TextField fullWidth required label={strings.DELETE_REASON} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} error={deleteError} helperText={deleteError ? strings.DELETE_REASON_REQUIRED : ''} inputProps={{ maxLength: 1000 }} sx={{ mt: 2 }} />
@@ -2846,7 +2884,7 @@ return
 
       <Dialog open={!!paymentTarget} onClose={() => !paymentSaving && setPaymentTarget(null)} fullWidth maxWidth="sm">
 
-        <DialogTitle>{paymentTarget ? strings.PAY_BILL_TITLE.replace('{identity}', expenseIdentity(paymentTarget)) : strings.RECORD_PAYMENT}</DialogTitle>
+        <DialogTitle>{paymentTarget ? strings.PAY_BILL_TITLE.replace('{identity}', expenseIdentity(paymentTarget, categories)) : strings.RECORD_PAYMENT}</DialogTitle>
 
         <DialogContent className="agency-maintenance__form">
 
@@ -2904,7 +2942,7 @@ return
 
       <Dialog open={!!paymentsTarget} onClose={() => !reverseBusy && setPaymentsTarget(null)} fullWidth maxWidth="sm">
 
-        <DialogTitle>{paymentsTarget ? strings.PAYMENTS_MADE_TITLE.replace('{identity}', expenseIdentity(paymentsTarget)) : strings.EXPENSE_PAYMENTS}</DialogTitle>
+        <DialogTitle>{paymentsTarget ? strings.PAYMENTS_MADE_TITLE.replace('{identity}', expenseIdentity(paymentsTarget, categories)) : strings.EXPENSE_PAYMENTS}</DialogTitle>
 
         <DialogContent className="agency-maintenance__form">
 
@@ -2940,7 +2978,7 @@ return
 
       <Dialog open={!!historyTarget} onClose={() => setHistoryTarget(null)} fullWidth maxWidth="sm">
 
-        <DialogTitle>{historyTarget ? strings.HISTORY_TITLE.replace('{identity}', expenseIdentity(historyTarget)) : strings.HISTORY}</DialogTitle>
+        <DialogTitle>{historyTarget ? strings.HISTORY_TITLE.replace('{identity}', expenseIdentity(historyTarget, categories)) : strings.HISTORY}</DialogTitle>
 
         <DialogContent>
 

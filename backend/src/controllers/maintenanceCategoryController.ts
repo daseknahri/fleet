@@ -9,17 +9,23 @@ import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { backfillExpenseCategories } from '../utils/maintenanceCategories'
 
 /**
- * Next pass - agency-created maintenance categories (the goal is the
- * expenses: the agency groups its maintenance costs its own way, beyond
- * the fixed MaintenanceExpenseType enum). Same scope rules as the
+ * 25 Dec 2026 (maint type/category merge) - the ONE owner-managed
+ * classification list. System defaults (systemKey = old expense
+ * type) are seeded per agency on list, legacy uncategorised
+ * expenses are backfilled type -> system category, and custom
+ * categories (Freins, Vidange...) live in the same list.
+ * Create/rename/archive/delete are Owner/Manager only
+ * (ManageExpenseCategories route gate); system defaults can be
+ * renamed or archived, never deleted. Same scope rules as the
  * expense controller: a supplier sees only its own categories; a
- * platform admin reads all (allowPlatformAdminAll) but creates only
+ * platform admin reads all (allowPlatformAdminAll) but writes only
  * inside an agency context. Names are unique per agency
- * (case-insensitive check + unique index backstop). Deleting is refused
- * while any expense or schedule references the category - deactivate
- * it instead.
+ * (case-insensitive check + unique index backstop). Deleting a
+ * custom category is refused while any expense or schedule
+ * references it - archive it instead.
  */
 // R15 (P2-3) — an admin agency selector is honoured: with a
 // selector the scope is that agency only; without one (platform
@@ -83,6 +89,14 @@ export const list = async (req: Request, res: Response) => {
     if (req.query.active === 'false') {
       filter.active = false
     }
+    // Merge migration, lazy + idempotent: seed this agency's system
+    // defaults and map its legacy uncategorised expenses onto them.
+    // A platform-wide admin list (no selector) seeds nothing - there
+    // is no single agency to seed.
+    const scopedSupplier = agencySupplierId(req)
+    if (scopedSupplier) {
+      await backfillExpenseCategories(scopedSupplier)
+    }
     const rows = await MaintenanceCategory.find(filter).sort({ name: 1 })
     res.json(rows.map(present))
   } catch (err) {
@@ -94,6 +108,11 @@ export const list = async (req: Request, res: Response) => {
 export const create = async (req: Request, res: Response) => {
   try {
     const user = req.user
+    // systemKey is server-owned (seeded defaults only).
+    if ((req.body as { systemKey?: unknown })?.systemKey !== undefined) {
+      res.status(400).send('Invalid maintenance category')
+      return
+    }
     const payload = normalize(req.body as bookcarsTypes.UpsertMaintenanceCategoryPayload)
     const supplierId = agencySupplierId(req)
     if (!user || !payload || !supplierId) {
@@ -121,6 +140,10 @@ export const create = async (req: Request, res: Response) => {
 export const update = async (req: Request, res: Response) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
+      res.status(400).send('Invalid maintenance category')
+      return
+    }
+    if ((req.body as { systemKey?: unknown })?.systemKey !== undefined) {
       res.status(400).send('Invalid maintenance category')
       return
     }
@@ -181,6 +204,10 @@ export const remove = async (req: Request, res: Response) => {
     const row = await MaintenanceCategory.findOne({ _id: req.params.id, ...getScope(req) })
     if (!row) {
       res.status(404).send('Not found')
+      return
+    }
+    if (row.systemKey) {
+      res.status(409).send('This is a default category. Archive it instead of deleting it.')
       return
     }
     const [expenseCount, scheduleCount] = await Promise.all([

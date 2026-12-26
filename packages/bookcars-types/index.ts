@@ -3175,13 +3175,23 @@ export interface UpsertMaintenanceWorkOrderPayload {
   schedule?: string | null
 }
 
-/** Next pass - an agency-created maintenance category. */
+/**
+ * 25 Dec 2026 (maint type/category merge) - ONE owner-managed list.
+ * The old fixed expense "type" dropdown and the agency "category"
+ * list were the same thing twice. A category with a systemKey is a
+ * system default seeded per agency from MaintenanceExpenseType (its
+ * stored name is the key; the UI shows the localised label until the
+ * owner renames it). A category without a systemKey is custom
+ * (Freins, Vidange...). Owner/Manager create, rename and archive
+ * (active=false); system defaults are never deleted, only archived.
+ */
 export interface MaintenanceCategory {
   _id?: string
   supplier: string | User
   name: string
   color?: string
   active: boolean
+  systemKey?: MaintenanceExpenseType
   createdAt?: Date
   updatedAt?: Date
 }
@@ -3202,9 +3212,14 @@ export interface MaintenanceExpense {
   car?: string | Car | null
   // F7 / W3 M-5 — the work order this expense belongs to, if any.
   workOrder?: string | MaintenanceWorkOrder | null
-  // Next pass - the agency-created category, if any (null = uncategorised).
+  // 25 Dec 2026 (merge) - the one classification. Legacy rows may
+  // still be uncategorised until the lazy backfill maps type ->
+  // system category; every write now sets it.
   category?: string | MaintenanceCategory | null
   date: Date
+  // Legacy mirror of the category's systemKey (custom category =
+  // 'other' unless a type was supplied). Kept so reports, cash-flow
+  // grouping, paper-duplicate warnings and old clients keep working.
   type: MaintenanceExpenseType
   amount: number
   // GA-PAR-16: null = untracked/legacy (no payment state recorded).
@@ -3342,12 +3357,17 @@ export interface UpsertMaintenanceExpensePayload {
   // create; null = unlink; an id must exist, belong to the expense's
   // agency, and (when the expense has a car) to that same car.
   workOrder?: string | null
-  // Next pass - omit = leave unchanged on update / uncategorised on
-  // create; null = uncategorised; an id must exist and belong to the
+  // 25 Dec 2026 (merge) - send category (the one list). Omit on
+  // update = leave unchanged; null = re-resolve from type (or the
+  // Other system category). An id must exist and belong to the
   // expense's agency.
   category?: string | null
   date: Date | string
-  type: MaintenanceExpenseType
+  // Legacy clients may still send type alone: the server maps it to
+  // that type's system category. When category is sent, type is
+  // derived from it and any sent value is only a fallback for a
+  // custom category.
+  type?: MaintenanceExpenseType
   amount: number
   // GA-PAR-16: omit = leave unchanged on update / untracked on create;
   // null = untracked; a number must satisfy 0 <= paidAmount <= amount.

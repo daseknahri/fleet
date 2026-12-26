@@ -1,4 +1,5 @@
 import { Schema, model } from 'mongoose'
+import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../config/env.config'
 
 const maintenanceCategorySchema = new Schema<env.MaintenanceCategory>(
@@ -24,6 +25,12 @@ const maintenanceCategorySchema = new Schema<env.MaintenanceCategory>(
       type: Boolean,
       default: true,
     },
+    // 25 Dec 2026 (merge) - seeded system defaults carry the old
+    // expense-type key; custom categories leave it absent.
+    systemKey: {
+      type: String,
+      enum: Object.values(bookcarsTypes.MaintenanceExpenseType),
+    },
   },
   {
     timestamps: true,
@@ -34,6 +41,11 @@ const maintenanceCategorySchema = new Schema<env.MaintenanceCategory>(
 
 // Names are unique per agency (the controller also checks case-insensitively).
 maintenanceCategorySchema.index({ supplier: 1, name: 1 }, { unique: true })
+// One system default per type per agency (custom rows have no key).
+maintenanceCategorySchema.index(
+  { supplier: 1, systemKey: 1 },
+  { unique: true, partialFilterExpression: { systemKey: { $type: 'string' } }, name: 'category_system_key_unique' },
+)
 
 const MaintenanceCategory = model<env.MaintenanceCategory>('MaintenanceCategory', maintenanceCategorySchema)
 

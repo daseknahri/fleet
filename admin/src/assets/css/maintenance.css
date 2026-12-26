@@ -187,3 +187,18 @@
   .agency-maintenance__pay-action.MuiButton-root { flex: 1 1 100%; min-height: 48px; }
   .agency-maintenance__door-collapse > .MuiAccordionSummary-root { padding-inline: 14px; }
 }
+
+/* 25 Dec 2026 (maint type/category merge) - one category control:
+   44px targets, no iOS focus zoom, long custom names wrap at 390px. */
+.agency-maintenance__toolbar .MuiInputBase-root { min-height: 44px; }
+.agency-maintenance__dialog-actions .MuiButton-root { min-height: 44px; }
+@media (max-width: 600px) {
+  .agency-maintenance__toolbar .MuiInputBase-root {
+    font-size: 16px;
+  }
+
+  .agency-maintenance__type {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

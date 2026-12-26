@@ -25,6 +25,7 @@ import * as helper from '../utils/helper'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { expenseAlreadyPaid, isBankLikeExpenseMethod, isExpenseAmountBelowPaid, isExpenseOverpay } from '../utils/expensePaymentCap'
+import { backfillExpenseCategories, resolveExpenseClassification } from '../utils/maintenanceCategories'
 
 const getScope = (req: Request): Record<string, unknown> => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
@@ -137,7 +138,9 @@ export const normalizeMaintenanceExpensePayload = (payload: bookcarsTypes.Upsert
     || (workOrder !== undefined && workOrder !== null && !mongoose.isValidObjectId(workOrder))
     || (category !== undefined && category !== null && !mongoose.isValidObjectId(category))
     || Number.isNaN(date.getTime())
-    || !Object.values(bookcarsTypes.MaintenanceExpenseType).includes(payload.type)
+    // Merge: category is the classification; type is optional and
+    // only validated when a legacy client still sends it.
+    || (payload.type !== undefined && !Object.values(bookcarsTypes.MaintenanceExpenseType).includes(payload.type))
     || !Number.isFinite(amount)
     || amount <= 0
     || exceedsMoneyCeiling(amount, env.BASE_CURRENCY)
@@ -234,9 +237,6 @@ const changeValue = (value: unknown): string | number | null => {
 
 /** F7 / W3 M-5 — the work order must exist, belong to the agency, and
  * (when the expense has a car) to that same car. */
-// Next pass - the category must belong to the expense's agency.
-const getCategoryInScope = async (categoryId: string, supplierId: string) => MaintenanceCategory.findOne({ _id: categoryId, supplier: supplierId })
-
 const getWorkOrderInScope = async (workOrderId: string, supplierId: string, carId?: string | null) => {
   const workOrder = await MaintenanceWorkOrder.findOne({ _id: workOrderId, supplier: supplierId }).select('_id car supplier')
   if (!workOrder) {
@@ -327,7 +327,18 @@ export const list = async (req: Request, res: Response) => {
         res.status(400).send('Invalid category filter')
         return
       } else {
-        filter.category = req.query.category
+        // Merge: a system category also matches legacy rows not yet
+        // backfilled (no category, type = the system key), so the
+        // filter never hides spend during the migration.
+        const categoryRow = await MaintenanceCategory.findById(req.query.category).select('systemKey').lean()
+        if (categoryRow?.systemKey) {
+          filter.$or = [
+            { category: req.query.category },
+            { type: categoryRow.systemKey, $or: [{ category: null }, { category: { $exists: false } }] },
+          ]
+        } else {
+          filter.category = req.query.category
+        }
       }
     }
     const from = typeof req.query.from === 'string' && req.query.from ? new Date(req.query.from) : null
@@ -345,7 +356,7 @@ export const list = async (req: Request, res: Response) => {
         .populate('car', 'name licensePlate')
         .populate('supplier', 'fullName')
         .populate('workOrder', 'title status')
-        .populate('category', 'name color')
+        .populate('category', 'name color systemKey active')
 
       res.json(expenses.map((expense) => withPaymentState(expense)))
       return
@@ -358,7 +369,7 @@ export const list = async (req: Request, res: Response) => {
       .populate('car', 'name licensePlate')
       .populate('supplier', 'fullName')
       .populate('workOrder', 'title status')
-      .populate('category', 'name color')
+      .populate('category', 'name color systemKey active')
 
     res.json(pagedResponse(expenses.map((expense) => withPaymentState(expense)), total, parsed.pagination))
   } catch (err) {
@@ -422,13 +433,18 @@ export const create = async (req: Request, res: Response) => {
       }
     }
 
-    // Next pass - the category must belong to the expense's agency.
-    if (payload.category) {
-      const category = await getCategoryInScope(payload.category, expenseSupplier)
-      if (!category) {
-        res.status(400).send('Category not found for this expense')
-        return
-      }
+    // Merge: resolve the ONE classification. A sent category must
+    // belong to the agency and be active; a legacy type-only payload
+    // maps to that type's system category; neither = Other. The
+    // stored type is the derived legacy mirror.
+    const classification = await resolveExpenseClassification({
+      supplierId: expenseSupplier,
+      categoryId: payload.category,
+      type: payload.type,
+    })
+    if (!classification) {
+      res.status(400).send('Category not found for this expense')
+      return
     }
 
     // 25 Dec 2026 (maint money/dup P0) — idempotent replay: same
@@ -443,8 +459,8 @@ export const create = async (req: Request, res: Response) => {
       existing.supplier.toString() === expenseSupplier
       && String(existing.car || '') === String(car ? car._id : '')
       && String(existing.workOrder || '') === String(payload.workOrder || '')
-      && String(existing.category || '') === String(payload.category || '')
-      && existing.type === payload.type
+      && String(existing.category || '') === classification.categoryId
+      && existing.type === classification.type
       && Math.abs(Number(existing.amount) - payload.amount) <= 0.005
       && new Date(existing.date).getTime() === payload.date.getTime()
       && String(existing.vendor || '') === payload.vendor
@@ -453,7 +469,7 @@ export const create = async (req: Request, res: Response) => {
         { path: 'car', select: 'name licensePlate' },
         { path: 'supplier', select: 'fullName' },
         { path: 'workOrder', select: 'title status' },
-        { path: 'category', select: 'name color' },
+        { path: 'category', select: 'name color systemKey active' },
       ])
       res.status(200).json({ ...withPaymentState(existing), duplicate: true, message: DUPLICATE_RECORDED_MESSAGE })
     }
@@ -473,7 +489,7 @@ export const create = async (req: Request, res: Response) => {
     // in Monthly payments; recording it here too would count the
     // same instalment twice. Confirming (confirmDuplicate:true,
     // same idempotency key) records a genuine one-off.
-    const paperKind = PAPER_KIND_BY_EXPENSE_TYPE[payload.type]
+    const paperKind = PAPER_KIND_BY_EXPENSE_TYPE[classification.type]
     if (paperKind && car && req.body?.confirmDuplicate !== true) {
       const [obligation, carDoc] = await Promise.all([
         RecurringObligation.findOne({
@@ -489,7 +505,7 @@ export const create = async (req: Request, res: Response) => {
         && financing.type !== bookcarsTypes.CarFinancingType.Cash
         && Number(financing.instalmentAmount || 0) > 0
       if (obligation || derivedLoan) {
-        res.status(409).send(`NATURAL_DUPLICATE_SUSPECTED: This car's ${payload.type} is paid in Monthly payments. Recording it here too would count it twice. Record a second, separate expense only if this is a different bill.`)
+        res.status(409).send(`NATURAL_DUPLICATE_SUSPECTED: This car's ${classification.type} is paid in Monthly payments. Recording it here too would count it twice. Record a second, separate expense only if this is a different bill.`)
         return
       }
     }
@@ -497,6 +513,8 @@ export const create = async (req: Request, res: Response) => {
     const receipt = await moveReceiptIntoPrivateStorage(payload.receipt, expenseSupplier)
     const expense = new MaintenanceExpense({
       ...payload,
+      category: classification.categoryId,
+      type: classification.type,
       car: car ? car._id : undefined,
       // P0: a new bill is unpaid (0), never null/untracked. Null
       // used to read as fully paid in cash-flow + financing.
@@ -537,7 +555,7 @@ export const create = async (req: Request, res: Response) => {
       { path: 'car', select: 'name licensePlate' },
       { path: 'supplier', select: 'fullName' },
       { path: 'workOrder', select: 'title status' },
-      { path: 'category', select: 'name color' },
+      { path: 'category', select: 'name color systemKey active' },
     ])
     res.status(201).json(withPaymentState(expense))
   } catch (err) {
@@ -595,13 +613,22 @@ export const update = async (req: Request, res: Response) => {
       }
     }
 
-    // Next pass - the category must belong to the expense's agency.
-    if (payload.category) {
-      const category = await getCategoryInScope(payload.category, expense.supplier.toString())
-      if (!category) {
-        res.status(400).send('Category not found for this expense')
-        return
-      }
+    // Merge: resolve the ONE classification. Neither category nor
+    // type sent = keep the current one (a legacy uncategorised row
+    // is mapped from its type on this write). An archived category
+    // may be kept, never newly assigned.
+    const currentCategoryId = expense.category ? expense.category.toString() : null
+    const classification = payload.category === undefined && payload.type === undefined && currentCategoryId
+      ? { categoryId: currentCategoryId, type: expense.type }
+      : await resolveExpenseClassification({
+        supplierId: expense.supplier.toString(),
+        categoryId: payload.category,
+        type: payload.type || (payload.category === undefined ? expense.type : undefined),
+        currentCategoryId,
+      })
+    if (!classification) {
+      res.status(400).send('Category not found for this expense')
+      return
     }
 
     // 24 Dec 2026 (Track B) — money integrity on edit. The amount can
@@ -623,7 +650,8 @@ export const update = async (req: Request, res: Response) => {
     const hasLivePayments = (recordedAgg[0]?.count || 0) > 0 || (expense.paidAmount || 0) > 0
     const moneyFieldChanged = Math.abs(payload.amount - expense.amount) > 0.005
       || (car ? car._id.toString() : null) !== (expense.car ? expense.car.toString() : null)
-      || payload.type !== expense.type
+      || classification.type !== expense.type
+      || classification.categoryId !== (expense.category ? expense.category.toString() : null)
       || payload.date.toISOString().slice(0, 10) !== new Date(expense.date).toISOString().slice(0, 10)
     if (hasLivePayments && moneyFieldChanged && reason.length < 3) {
       res.status(400).send('EXPENSE_EDIT_REASON_REQUIRED: This expense has payments. Give a reason (at least 3 characters) to change its amount, vehicle, type or date.')
@@ -648,7 +676,7 @@ export const update = async (req: Request, res: Response) => {
     const receipt = await moveReceiptIntoPrivateStorage(payload.receipt, expense.supplier.toString())
     expense.car = car ? car._id : null as unknown as typeof expense.car
     expense.date = payload.date
-    expense.type = payload.type
+    expense.type = classification.type
     expense.amount = payload.amount
     // GA-PAR-16: paidAmount omitted = leave unchanged (so legacy
     // clients that never send it cannot silently wipe the state).
@@ -666,9 +694,7 @@ export const update = async (req: Request, res: Response) => {
     if (payload.workOrder !== undefined) {
       expense.workOrder = payload.workOrder ? new mongoose.Types.ObjectId(payload.workOrder) : null as unknown as typeof expense.workOrder
     }
-    if (payload.category !== undefined) {
-      expense.category = payload.category ? new mongoose.Types.ObjectId(payload.category) : null as unknown as typeof expense.category
-    }
+    expense.category = new mongoose.Types.ObjectId(classification.categoryId) as unknown as typeof expense.category
     expense.mileage = payload.mileage
     expense.vendor = payload.vendor
     expense.note = payload.note
@@ -702,7 +728,7 @@ await removePrivateReceipt(previousReceipt)
       { path: 'car', select: 'name licensePlate' },
       { path: 'supplier', select: 'fullName' },
       { path: 'workOrder', select: 'title status' },
-      { path: 'category', select: 'name color' },
+      { path: 'category', select: 'name color systemKey active' },
     ])
     res.json(withPaymentState(expense))
   } catch (err) {
@@ -822,7 +848,7 @@ const recordPaymentLocked = async (req: Request, res: Response) => {
         .populate('car', 'name licensePlate')
         .populate('supplier', 'fullName')
         .populate('workOrder', 'title status')
-        .populate('category', 'name color')
+        .populate('category', 'name color systemKey active')
       res.status(200).json({ payment: existing, expense: replayExpense ? withPaymentState(replayExpense) : null, duplicate: true, message: DUPLICATE_RECORDED_MESSAGE })
     }
     if (idempotencyKey !== '') {
@@ -942,7 +968,7 @@ const recordPaymentLocked = async (req: Request, res: Response) => {
       .populate('car', 'name licensePlate')
       .populate('supplier', 'fullName')
       .populate('workOrder', 'title status')
-      .populate('category', 'name color')
+      .populate('category', 'name color systemKey active')
     res.status(201).json({ payment, expense: updated ? withPaymentState(updated) : null })
   } catch (err) {
     logger.error(`[maintenanceExpense.recordPayment] ${i18n.t('ERROR')}`, err)
@@ -1158,7 +1184,7 @@ export const reversePayment = async (req: Request, res: Response) => {
         .populate('car', 'name licensePlate')
         .populate('supplier', 'fullName')
         .populate('workOrder', 'title status')
-        .populate('category', 'name color')
+        .populate('category', 'name color systemKey active')
       res.status(200).json({ payment, expense: updated ? withPaymentState(updated) : null, movement })
     }
     if (payment.reversedAt) {
@@ -1328,6 +1354,11 @@ export const report = async (req: Request, res: Response) => {
  res.status(400).send('Invalid report range'); return 
 }
     const supplier = agencySupplierId(req)
+    // Merge migration: map legacy type-only rows onto their system
+    // category before grouping, so byCategory is complete.
+    if (supplier) {
+      await backfillExpenseCategories(supplier)
+    }
     const match: Record<string, unknown> = {
       date: { $gte: from, $lte: to },
       ...(supplier ? { supplier: new mongoose.Types.ObjectId(supplier) } : {}),
@@ -1355,7 +1386,7 @@ match.car = new mongoose.Types.ObjectId(String(req.query.car))
       { $lookup: { from: 'MaintenanceCategory', localField: '_id', foreignField: '_id', as: 'categoryDoc' } },
       { $sort: { total: -1, _id: 1 } },
     ])
-    const byCategory = byCategoryRows.map((row) => ({ category: row._id ? row._id.toString() : null, name: (row.categoryDoc as Array<{ name?: string }> | undefined)?.[0]?.name ?? null, count: row.count, total: Number(Number(row.total).toFixed(2)), paidTotal: Number(Number(row.paidTotal || 0).toFixed(2)), untracked: row.untracked, receipts: row.receipts }))
+    const byCategory = byCategoryRows.map((row) => ({ category: row._id ? row._id.toString() : null, name: (row.categoryDoc as Array<{ name?: string }> | undefined)?.[0]?.name ?? null, systemKey: (row.categoryDoc as Array<{ systemKey?: string }> | undefined)?.[0]?.systemKey ?? null, count: row.count, total: Number(Number(row.total).toFixed(2)), paidTotal: Number(Number(row.paidTotal || 0).toFixed(2)), untracked: row.untracked, receipts: row.receipts }))
     const categories = rows.map((row) => ({ category: row._id, count: row.count, total: Number(Number(row.total).toFixed(2)), paidTotal: Number(Number(row.paidTotal || 0).toFixed(2)), untracked: row.untracked, receipts: row.receipts }))
     res.json({ currency: env.BASE_CURRENCY.toUpperCase(), from, to, total: Number(categories.reduce((sum, row) => sum + row.total, 0).toFixed(2)), paidTotal: Number(categories.reduce((sum, row) => sum + row.paidTotal, 0).toFixed(2)), untrackedCount: categories.reduce((sum, row) => sum + row.untracked, 0), categories, byCategory })
   } catch (err) {
