@@ -7,6 +7,10 @@ const schema = new Schema<env.MaintenanceWorkOrder>({
   car: { type: Schema.Types.ObjectId, required: true, ref: 'Car', index: true },
   title: { type: String, required: true, trim: true, maxlength: 200 },
   type: { type: String, required: true, enum: Object.values(bookcarsTypes.MaintenanceExpenseType) },
+  // 26 Dec 2026 (recurrent types) - the owner's type from the ONE
+  // MaintenanceCategory list; type is its derived mirror (systemKey,
+  // else 'other'). Completion matches car + category first.
+  category: { type: Schema.Types.ObjectId, ref: 'MaintenanceCategory', index: true },
   status: { type: String, required: true, enum: Object.values(bookcarsTypes.WorkOrderStatus), default: bookcarsTypes.WorkOrderStatus.Scheduled, index: true },
   scheduledStart: { type: Date, required: true, index: true },
   scheduledEnd: { type: Date, required: true, index: true },

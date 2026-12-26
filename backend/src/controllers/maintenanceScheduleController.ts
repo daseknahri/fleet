@@ -5,12 +5,14 @@ import * as env from '../config/env.config'
 import Car from '../models/Car'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
 import MaintenanceScheduleAudit from '../models/MaintenanceScheduleAudit'
-import MaintenanceCategory from '../models/MaintenanceCategory'
 import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
 import { completeScheduleAndRollForward, CompletableSchedule, resolveScheduleDue, rollForwardSchedule, updateCarOdometerKm } from '../utils/maintenanceSchedule'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { resolveWorkClassification, SCHEDULE_MONEY_TYPES } from '../utils/maintenanceCategories'
+
+export { SCHEDULE_MONEY_TYPES }
 
 // R15 (P2-3) — an admin agency selector is honoured: with a
 // selector the scope is that agency only; without one (platform
@@ -75,7 +77,11 @@ export const normalizeMaintenanceSchedulePayload = (input: bookcarsTypes.UpsertM
   const lastMileage = strictNumber(input.lastServiceMileage)
   const nextMileage = strictNumber(input.nextDueMileage)
   if (!mongoose.isValidObjectId(input.car) || !title || title.length > 200
-    || !Object.values(bookcarsTypes.MaintenanceExpenseType).includes(input.type)
+    // Type is required in effect, satisfiable via category (the
+    // resolver derives the mirror); a sent type must be a real one.
+    || (input.type !== undefined
+      && !Object.values(bookcarsTypes.MaintenanceExpenseType).includes(input.type))
+    || (input.type === undefined && !category)
     || (lastDate && Number.isNaN(lastDate.getTime()))
     || (requestedDue && Number.isNaN(requestedDue.getTime()))
     || (intervalDays !== undefined && (!Number.isInteger(intervalDays) || intervalDays < 1 || intervalDays > 3650))
@@ -139,7 +145,7 @@ export const list = async (req: Request, res: Response) => {
     const validStatus = Object.values(bookcarsTypes.MaintenanceScheduleStatus).includes(requestedStatus as bookcarsTypes.MaintenanceScheduleStatus)
       ? requestedStatus as bookcarsTypes.MaintenanceScheduleStatus
       : undefined
-    const rows = await MaintenanceSchedule.find(scope(req)).sort({ nextDueDate: 1, createdAt: -1 }).populate('car', 'name licensePlate odometerKm').populate('supplier', 'fullName').populate('category', 'name color')
+    const rows = await MaintenanceSchedule.find(scope(req)).sort({ nextDueDate: 1, createdAt: -1 }).populate('car', 'name licensePlate odometerKm').populate('supplier', 'fullName').populate('category', 'name color systemKey active')
     const presented = rows.map(present)
     res.json(validStatus ? presented.filter((row) => row.status === validStatus) : presented)
   } catch (err) {
@@ -157,13 +163,6 @@ export const list = async (req: Request, res: Response) => {
  * refuses changing INTO a money type, so a legacy money schedule
  * can still be edited/completed and wound down.
  */
-export const SCHEDULE_MONEY_TYPES: readonly bookcarsTypes.MaintenanceExpenseType[] = [
-  bookcarsTypes.MaintenanceExpenseType.Insurance,
-  bookcarsTypes.MaintenanceExpenseType.Vignette,
-  bookcarsTypes.MaintenanceExpenseType.LoanPayment,
-  bookcarsTypes.MaintenanceExpenseType.Rent,
-  bookcarsTypes.MaintenanceExpenseType.Salaries,
-]
 const scheduleMoneyTypeRefusal = (type: bookcarsTypes.MaintenanceExpenseType): string =>
   `SCHEDULE_MONEY_TYPE: ${type} is paid in Papers & recurring money, not as a maintenance schedule. Add it there so it is not counted twice.`
 
@@ -175,25 +174,31 @@ export const create = async (req: Request, res: Response) => {
     if (!user || !payload || (!mongoose.isValidObjectId(supplierId) && user.type !== bookcarsTypes.UserType.Admin)) {
  res.status(400).send('Invalid maintenance schedule'); return
 }
-    if (SCHEDULE_MONEY_TYPES.includes(payload.type)) {
- res.status(400).send(scheduleMoneyTypeRefusal(payload.type)); return
-}
     const car = await carInScope(payload.car, supplierId, user.type === bookcarsTypes.UserType.Admin)
     if (!car) {
  res.status(404).send('Vehicle not found'); return
 }
+    // 26 Dec 2026 - resolve the owner type first (category wins;
+    // legacy type-only converges onto its system category), then
+    // refuse money types however they arrived - a schedule of
+    // assurance/rent completed with a cost double-counts Papers.
+    const classification = await resolveWorkClassification({
+      supplierId: car.supplier.toString(),
+      categoryId: payload.category || null,
+      type: payload.type,
+    })
+    if (!classification) {
+      res.status(400).send('SCHEDULE_TYPE_NOT_FOUND: This type does not belong to your agency, or it is archived. Pick another type or un-archive it in Manage types.')
+      return
+    }
+    if (SCHEDULE_MONEY_TYPES.includes(classification.type)) {
+ res.status(400).send(scheduleMoneyTypeRefusal(classification.type)); return
+}
+    const resolved = { ...payload, type: classification.type, category: classification.categoryId }
     // Wave 2.11 fix — the admin reached this car without a selector;
     // audit the access with the car's agency.
     if (user?.type === bookcarsTypes.UserType.Admin) {
       await logAdminCrossAgencyAccess(req, [car.supplier.toString()], 'maintenance-schedule:create')
-    }
-    // Next pass - the category must belong to the schedule's agency.
-    if (payload.category) {
-      const category = await MaintenanceCategory.findOne({ _id: payload.category, supplier: car.supplier })
-      if (!category) {
-        res.status(400).send('Category not found for this schedule')
-        return
-      }
     }
     // GH-20 - one active schedule per car + type + category: a second
     // live plan for the same service would double-notify and double-block.
@@ -206,15 +211,20 @@ export const create = async (req: Request, res: Response) => {
       : await MaintenanceSchedule.findOne({
         supplier: car.supplier,
         car: car._id,
-        type: payload.type,
-        ...(payload.category ? { category: new mongoose.Types.ObjectId(payload.category) } : { category: { $in: [null, undefined] as unknown as mongoose.Types.ObjectId[] } }),
+        type: resolved.type,
+        // A legacy twin (same type, category still null) collides
+        // with its system category - convergence must not let the
+        // same alarm exist twice under two identities.
+        ...(classification.systemKey
+          ? { $or: [{ category: new mongoose.Types.ObjectId(resolved.category as string) }, { category: { $in: [null, undefined] as unknown as mongoose.Types.ObjectId[] } }] }
+          : { category: new mongoose.Types.ObjectId(resolved.category as string) }),
         status: { $ne: bookcarsTypes.MaintenanceScheduleStatus.Completed },
       }).select('_id').lean()
     if (duplicate) {
       res.status(409).send('An active schedule already exists for this vehicle with the same type and category')
       return
     }
-    const row = await MaintenanceSchedule.create({ ...payload, supplier: car.supplier })
+    const row = await MaintenanceSchedule.create({ ...resolved, supplier: car.supplier })
     if (row.status === bookcarsTypes.MaintenanceScheduleStatus.Completed) {
       // Manual completion at creation rolls the next alarm forward,
       // same idempotent path as every other completion door.
@@ -224,7 +234,7 @@ export const create = async (req: Request, res: Response) => {
         await updateCarOdometerKm(row.car, row.lastServiceMileage)
       }
     }
-    await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color' }])
+    await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color systemKey active' }])
     res.status(201).json(present(row))
   } catch (err) {
  logger.error('[maintenanceSchedule.create]', err); res.status(500).send(i18n.t('ERROR'))
@@ -242,27 +252,41 @@ export const update = async (req: Request, res: Response) => {
     if (!row || !payload) {
  res.status(row ? 400 : 404).send(row ? 'Invalid maintenance schedule' : 'Not found'); return
 }
-    if (SCHEDULE_MONEY_TYPES.includes(payload.type) && payload.type !== row.type) {
- res.status(400).send(scheduleMoneyTypeRefusal(payload.type)); return
-}
     const car = await carInScope(payload.car, row.supplier.toString(), req.user?.type === bookcarsTypes.UserType.Admin)
     if (!car || car.supplier.toString() !== row.supplier.toString()) {
  res.status(400).send('Vehicle must belong to the schedule agency'); return
 }
-    // Next pass - the category must belong to the schedule's agency.
-    if (payload.category) {
-      const category = await MaintenanceCategory.findOne({ _id: payload.category, supplier: row.supplier })
-      if (!category) {
-        res.status(400).send('Category not found for this schedule')
-        return
-      }
+    // 26 Dec 2026 - owner type resolution. Omitting the category
+    // while the type is unchanged keeps the current type (legacy
+    // amount/date edits must not strip a custom type); sending null
+    // re-resolves from type. Archived current type stays editable.
+    const currentCategoryId = row.category ? row.category.toString() : null
+    const keepCurrentType = payload.category === undefined
+      && !!currentCategoryId
+      && (payload.type === undefined || payload.type === row.type)
+    const classification = await resolveWorkClassification({
+      supplierId: row.supplier.toString(),
+      categoryId: keepCurrentType ? currentCategoryId : payload.category || null,
+      type: payload.type,
+      currentCategoryId,
+    })
+    if (!classification) {
+      res.status(400).send('SCHEDULE_TYPE_NOT_FOUND: This type does not belong to your agency, or it is archived. Pick another type or un-archive it in Manage types.')
+      return
     }
+    // Money refusal: changing INTO a money type (by type or by
+    // picking its system category) is refused; a legacy money
+    // schedule keeping its type can still be edited and wound down.
+    if (SCHEDULE_MONEY_TYPES.includes(classification.type) && classification.type !== row.type) {
+ res.status(400).send(scheduleMoneyTypeRefusal(classification.type)); return
+}
+    const resolved = { ...payload, type: classification.type, category: classification.categoryId }
     // GH-20 - same guard as create(): the merged car/type/category
     // (payload wins, row keeps what the payload omits) must not match
     // another active schedule. The row itself is excluded.
     const nextCar = car._id
-    const nextType = payload.type
-    const nextCategory = payload.category !== undefined ? payload.category : (row.category ? row.category.toString() : null)
+    const nextType = resolved.type
+    const nextCategory = resolved.category
     // 24 Dec 2026 - a save that lands on Completed cannot double a
     // live plan (the successor alarm is supposed to be live), so
     // the guard only runs when the result stays active. Without
@@ -275,7 +299,9 @@ export const update = async (req: Request, res: Response) => {
         supplier: row.supplier,
         car: nextCar,
         type: nextType,
-        ...(nextCategory ? { category: new mongoose.Types.ObjectId(nextCategory) } : { category: { $in: [null, undefined] as unknown as mongoose.Types.ObjectId[] } }),
+        ...(classification.systemKey
+          ? { $or: [{ category: new mongoose.Types.ObjectId(nextCategory as string) }, { category: { $in: [null, undefined] as unknown as mongoose.Types.ObjectId[] } }] }
+          : { category: new mongoose.Types.ObjectId(nextCategory as string) }),
         status: { $ne: bookcarsTypes.MaintenanceScheduleStatus.Completed },
       }).select('_id').lean()
     if (duplicate) {
@@ -287,7 +313,7 @@ export const update = async (req: Request, res: Response) => {
     // recorded ones instead of wiping them on every save.
     const previousLastServiceDate = row.lastServiceDate
     const previousLastServiceMileage = row.lastServiceMileage
-    Object.assign(row, payload, { car: car._id })
+    Object.assign(row, resolved, { car: car._id })
     if (payload.lastServiceDate === undefined && previousLastServiceDate) {
       row.lastServiceDate = previousLastServiceDate
     }
@@ -308,7 +334,7 @@ export const update = async (req: Request, res: Response) => {
         await updateCarOdometerKm(row.car, row.lastServiceMileage)
       }
     }
-    await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color' }])
+    await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color systemKey active' }])
     res.json(present(row))
   } catch (err) {
  logger.error('[maintenanceSchedule.update]', err); res.status(500).send(i18n.t('ERROR'))

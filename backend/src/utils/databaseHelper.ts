@@ -38,6 +38,7 @@ import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import Quote from '../models/Quote'
 import MaintenanceCategory from '../models/MaintenanceCategory'
+import RecurringObligation from '../models/RecurringObligation'
 import * as databaseTTLHelper from './databaseTTLHelper'
 import * as databaseLangHelper from './databaseLangHelper'
 import * as settingController from '../controllers/settingController'
@@ -408,6 +409,10 @@ export const models = defineModels([
   AgencyReturnSettings,
   Quote,
   MaintenanceCategory,
+  // 26 Dec 2026 (recurrent types) - registered so initialize() builds
+  // its indexes at boot (supplier/car/kind + category), same reason
+  // as MaintenanceCategory above.
+  RecurringObligation,
 ] as const)
 
 /**

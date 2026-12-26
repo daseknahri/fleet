@@ -1,0 +1,444 @@
+import React, { useMemo, useRef, useState } from 'react'
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  ListSubheader,
+  MenuItem,
+  TextField,
+} from '@mui/material'
+import EditRoundedIcon from '@mui/icons-material/EditRounded'
+import * as bookcarsTypes from ':bookcars-types'
+import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryService'
+import {
+  categoryDisplayLabel,
+  findDuplicateType,
+  normalizeTypeName,
+  type TypeSystemLabel,
+} from '@/utils/maintenanceTypes'
+import { strings } from '@/lang/maintenance'
+import * as helper from '@/utils/helper'
+
+/**
+ * 26 Dec 2026 (recurrent types) - ONE owner type list, one picker.
+ *
+ * Bills, recurrent work and recurrent payments all pick from the
+ * same MaintenanceCategory list. The picker groups it the way the
+ * owner thinks: his own small types first (GPS, Freins...), then
+ * the usual defaults for this door, then "+ Add new type" last
+ * (Owner/Manager only - hidden, not disabled, for staff who pick
+ * from the list). Adding a type stacks a one-field dialog over the
+ * half-filled form and returns with the new type selected; a
+ * duplicate name offers the existing type instead of a twin.
+ * Manage types (rename/archive) is reachable from the same field.
+ */
+
+interface SelectProps {
+  categories: bookcarsTypes.MaintenanceCategory[]
+  /** Encoded value: 'cat:<id>' | a special value | '' (not chosen). */
+  value: string
+  onSelect: (value: string) => void
+  /** System defaults offered for this door, in display order. */
+  usualSystemKeys: bookcarsTypes.MaintenanceExpenseType[]
+  /** Door-specific non-category entries (tax, legacy other...),
+   * shown inside the usual group. */
+  specials?: Array<{ value: string, label: string }>
+  systemLabel: TypeSystemLabel
+  label: string
+  helperText?: string
+  required?: boolean
+  /** Owner/Manager only: shows "+ Add new type" + Manage types. */
+  canManageTypes: boolean
+  onAddType: () => void
+  onManageTypes?: () => void
+}
+
+
+export const MaintenanceTypeSelect = ({
+  categories,
+  value,
+  onSelect,
+  usualSystemKeys,
+  specials,
+  systemLabel,
+  label,
+  helperText,
+  required,
+  canManageTypes,
+  onAddType,
+  onManageTypes,
+}: SelectProps) => {
+  const currentId = value.startsWith('cat:') ? value.slice(4) : ''
+  const visible = (category: bookcarsTypes.MaintenanceCategory) => (
+    category.active || category._id === currentId
+  )
+  const myTypes = categories
+    .filter((category) => !category.systemKey && visible(category))
+    .sort((a, b) => categoryDisplayLabel(a, systemLabel)
+      .localeCompare(categoryDisplayLabel(b, systemLabel)))
+  const usualTypes = usualSystemKeys
+    .map((key) => categories.find((category) => category.systemKey === key))
+    .filter((category): category is bookcarsTypes.MaintenanceCategory => (
+      !!category && visible(category)
+    ))
+  // The current value must always render, even when it is a system
+  // type this door does not usually offer (legacy rows stay editable).
+  const current = categories.find((category) => category._id === currentId)
+  const currentOutsideUsual = current?.systemKey
+    && !usualTypes.some((category) => category._id === current._id)
+    ? current
+    : undefined
+
+  const item = (category: bookcarsTypes.MaintenanceCategory) => (
+    <MenuItem
+      key={category._id}
+      value={`cat:${category._id}`}
+      className="agency-maintenance__type-menu-item"
+    >
+      {categoryDisplayLabel(category, systemLabel)}
+      {category.active ? '' : ` — ${strings.CATEGORY_ARCHIVED}`}
+    </MenuItem>
+  )
+
+  return (
+    <div className="agency-maintenance__type-field">
+      <TextField
+        select
+        fullWidth
+        required={required}
+        label={label}
+        value={value}
+        helperText={helperText}
+        onChange={(event) => {
+          if (event.target.value === '__add_type__') {
+            onAddType()
+            return
+          }
+          onSelect(event.target.value)
+        }}
+      >
+        <MenuItem value="" disabled className="agency-maintenance__type-menu-item">
+          {strings.CHOOSE_CATEGORY}
+        </MenuItem>
+        {myTypes.length > 0 && (
+          <ListSubheader className="agency-maintenance__type-group">{strings.MY_TYPES}</ListSubheader>
+        )}
+        {myTypes.map(item)}
+        {(usualTypes.length > 0 || (specials && specials.length > 0) || currentOutsideUsual) && (
+          <ListSubheader className="agency-maintenance__type-group">{strings.USUAL_TYPES}</ListSubheader>
+        )}
+        {usualTypes.map(item)}
+        {currentOutsideUsual && item(currentOutsideUsual)}
+        {(specials || []).map((special) => (
+          <MenuItem key={special.value} value={special.value} className="agency-maintenance__type-menu-item">
+            {special.label}
+          </MenuItem>
+        ))}
+        {canManageTypes && (
+          <MenuItem value="__add_type__" className="agency-maintenance__type-menu-item agency-maintenance__type-menu-item--add">
+            + {strings.ADD_TYPE}
+          </MenuItem>
+        )}
+      </TextField>
+      {canManageTypes && onManageTypes && (
+        <Button
+          size="small"
+          className="agency-maintenance__manage-types"
+          onClick={onManageTypes}
+        >
+          {strings.MANAGE_TYPES}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+interface AddDialogProps {
+  open: boolean
+  categories: bookcarsTypes.MaintenanceCategory[]
+  systemLabel: TypeSystemLabel
+  /** Example placeholder, e.g. GPS for a payment type. */
+  namePlaceholder?: string
+  /** Platform admin only: agency the new type belongs to. */
+  supplier?: string
+  onClose: () => void
+  onCreated: (category: bookcarsTypes.MaintenanceCategory) => void
+  /** Duplicate name: select the existing type instead of a twin. */
+  onUseExisting: (category: bookcarsTypes.MaintenanceCategory) => void
+}
+
+/** One-field add-type dialog, stacked over the form that asked. */
+export const AddMaintenanceTypeDialog = ({
+  open,
+  categories,
+  systemLabel,
+  namePlaceholder,
+  supplier,
+  onClose,
+  onCreated,
+  onUseExisting,
+}: AddDialogProps) => {
+  const [name, setName] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const savingRef = useRef(false)
+  const duplicate = useMemo(
+    () => findDuplicateType(categories, name, systemLabel),
+    [categories, name, systemLabel],
+  )
+
+  const close = () => {
+    if (savingRef.current) {
+      return
+    }
+    setName('')
+    setError('')
+    onClose()
+  }
+
+  const save = async () => {
+    if (savingRef.current || !name.trim() || duplicate) {
+      return
+    }
+    savingRef.current = true
+    setSaving(true)
+    setError('')
+    try {
+      const created = await MaintenanceCategoryService.create({
+        name: name.trim(),
+        ...(supplier ? { supplier } : {}),
+      })
+      setName('')
+      onCreated(created)
+    } catch (err) {
+      setError(helper.getErrorMessage(err, strings.CATEGORY_SAVE_ERROR))
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onClose={close} fullWidth maxWidth="xs">
+      <DialogTitle>{strings.ADD_TYPE}</DialogTitle>
+      <DialogContent className="agency-maintenance__form">
+        {error && <Alert severity="error">{error}</Alert>}
+        <TextField
+          fullWidth
+          required
+          autoFocus
+          label={strings.CATEGORY_NAME}
+          placeholder={namePlaceholder}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          inputProps={{ maxLength: 100 }}
+        />
+        {duplicate && (
+          <Alert
+            severity="info"
+            action={(
+              <Button
+                color="inherit"
+                size="small"
+                className="agency-maintenance__recurring-action"
+                onClick={() => {
+                  setName('')
+                  onUseExisting(duplicate)
+                }}
+              >
+                {strings.USE_EXISTING_TYPE.replace(
+                  '{name}',
+                  categoryDisplayLabel(duplicate, systemLabel),
+                )}
+              </Button>
+            )}
+          >
+            {strings.TYPE_EXISTS.replace(
+              '{name}',
+              categoryDisplayLabel(duplicate, systemLabel),
+            )}
+          </Alert>
+        )}
+      </DialogContent>
+      <DialogActions className="agency-maintenance__dialog-actions">
+        <Button onClick={close} disabled={saving}>{strings.CANCEL}</Button>
+        <Button
+          variant="contained"
+          onClick={() => void save()}
+          disabled={saving || !name.trim() || !!duplicate}
+        >
+          {strings.SAVE_SCHEDULE}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  )
+}
+
+interface ManageDialogProps {
+  open: boolean
+  categories: bookcarsTypes.MaintenanceCategory[]
+  systemLabel: TypeSystemLabel
+  onClose: () => void
+  /** A type was renamed/archived: parent reloads its list. */
+  onChanged: () => void
+}
+
+/**
+ * Manage types from inside a form: my types first, usual types,
+ * archived last; search filters; rename/archive in place. The
+ * half-filled form underneath is untouched.
+ */
+export const ManageMaintenanceTypesDialog = ({
+  open,
+  categories,
+  systemLabel,
+  onClose,
+  onChanged,
+}: ManageDialogProps) => {
+  const [query, setQuery] = useState('')
+  const [editing, setEditing] = useState<bookcarsTypes.MaintenanceCategory | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editActive, setEditActive] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const savingRef = useRef(false)
+
+  const matches = (category: bookcarsTypes.MaintenanceCategory) => (
+    !query.trim()
+    || normalizeTypeName(categoryDisplayLabel(category, systemLabel))
+      .includes(normalizeTypeName(query))
+  )
+  const byLabel = (
+    a: bookcarsTypes.MaintenanceCategory,
+    b: bookcarsTypes.MaintenanceCategory,
+  ) => categoryDisplayLabel(a, systemLabel).localeCompare(categoryDisplayLabel(b, systemLabel))
+  const myTypes = categories.filter((c) => !c.systemKey && c.active && matches(c)).sort(byLabel)
+  const usualTypes = categories.filter((c) => !!c.systemKey && c.active && matches(c)).sort(byLabel)
+  const archived = categories.filter((c) => !c.active && matches(c)).sort(byLabel)
+
+  const openEdit = (category: bookcarsTypes.MaintenanceCategory) => {
+    setEditing(category)
+    setEditName(categoryDisplayLabel(category, systemLabel))
+    setEditActive(category.active)
+    setError('')
+  }
+
+  const saveEdit = async () => {
+    if (savingRef.current || !editing?._id || !editName.trim()) {
+      return
+    }
+    savingRef.current = true
+    setSaving(true)
+    setError('')
+    try {
+      await MaintenanceCategoryService.update(editing._id, {
+        name: editName.trim(),
+        active: editActive,
+      })
+      setEditing(null)
+      onChanged()
+    } catch (err) {
+      setError(helper.getErrorMessage(err, strings.CATEGORY_SAVE_ERROR))
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
+  const row = (category: bookcarsTypes.MaintenanceCategory) => (
+    <div className="agency-maintenance__type-row" key={category._id}>
+      <span className="agency-maintenance__type-row-name">
+        {categoryDisplayLabel(category, systemLabel)}
+        {category.active ? '' : ` — ${strings.CATEGORY_ARCHIVED}`}
+      </span>
+      <Button
+        size="small"
+        aria-label={strings.EDIT}
+        className="agency-maintenance__recurring-action"
+        onClick={() => openEdit(category)}
+      >
+        <EditRoundedIcon />
+      </Button>
+    </div>
+  )
+
+  return (
+    <Dialog open={open} onClose={() => !saving && onClose()} fullWidth maxWidth="sm">
+      <DialogTitle>{strings.MANAGE_TYPES}</DialogTitle>
+      <DialogContent className="agency-maintenance__form">
+        {error && <Alert severity="error">{error}</Alert>}
+        {editing ? (
+          <>
+            <TextField
+              fullWidth
+              required
+              autoFocus
+              label={strings.CATEGORY_NAME}
+              value={editName}
+              onChange={(event) => setEditName(event.target.value)}
+              inputProps={{ maxLength: 100 }}
+            />
+            {editing.systemKey && <Alert severity="info">{strings.CATEGORY_SYSTEM_HINT}</Alert>}
+            <FormControlLabel
+              control={(
+                <Checkbox
+                  checked={editActive}
+                  onChange={(event) => setEditActive(event.target.checked)}
+                />
+              )}
+              label={strings.ACTIVE}
+            />
+          </>
+        ) : (
+          <>
+            <TextField
+              fullWidth
+              label={strings.SEARCH_TYPES}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {myTypes.length > 0 && (
+              <>
+                <div className="agency-maintenance__type-group-label">{strings.MY_TYPES}</div>
+                {myTypes.map(row)}
+              </>
+            )}
+            {usualTypes.length > 0 && (
+              <>
+                <div className="agency-maintenance__type-group-label">{strings.USUAL_TYPES}</div>
+                {usualTypes.map(row)}
+              </>
+            )}
+            {archived.length > 0 && (
+              <>
+                <div className="agency-maintenance__type-group-label">{strings.CATEGORY_ARCHIVED}</div>
+                {archived.map(row)}
+              </>
+            )}
+          </>
+        )}
+      </DialogContent>
+      <DialogActions className="agency-maintenance__dialog-actions">
+        {editing ? (
+          <>
+            <Button onClick={() => setEditing(null)} disabled={saving}>{strings.CANCEL}</Button>
+            <Button
+              variant="contained"
+              onClick={() => void saveEdit()}
+              disabled={saving || !editName.trim()}
+            >
+              {strings.SAVE_SCHEDULE}
+            </Button>
+          </>
+        ) : (
+          <Button onClick={onClose}>{strings.CANCEL}</Button>
+        )}
+      </DialogActions>
+    </Dialog>
+  )
+}

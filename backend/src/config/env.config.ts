@@ -2065,6 +2065,8 @@ export interface RecurringObligation extends Document {
   supplier: Types.ObjectId
   car?: Types.ObjectId | null
   kind: bookcarsTypes.RecurringObligationKind
+  // 26 Dec 2026 - owner type (MaintenanceCategory); kind is its mirror.
+  category?: Types.ObjectId | null
   title: string
   amount: number
   frequency: bookcarsTypes.RecurringFrequency
@@ -2136,6 +2138,8 @@ export interface MaintenanceWorkOrder extends Document {
   car: Types.ObjectId
   title: string
   type: bookcarsTypes.MaintenanceExpenseType
+  // 26 Dec 2026 - owner type (MaintenanceCategory); type is its mirror.
+  category?: Types.ObjectId | null
   status: bookcarsTypes.WorkOrderStatus
   scheduledStart: Date
   scheduledEnd: Date

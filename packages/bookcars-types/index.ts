@@ -3127,6 +3127,10 @@ export interface MaintenanceWorkOrder {
   car: string | Car
   title: string
   type: MaintenanceExpenseType
+  // 26 Dec 2026 (recurrent types) - the owner's type from the ONE
+  // category list; type above is its derived mirror (systemKey, else
+  // 'other'). Legacy jobs may have no category until edited.
+  category?: string | MaintenanceCategory | null
   status: WorkOrderStatus
   scheduledStart: Date
   scheduledEnd: Date
@@ -3166,7 +3170,14 @@ export interface MaintenanceWorkOrder {
 export interface UpsertMaintenanceWorkOrderPayload {
   car: string
   title: string
-  type: MaintenanceExpenseType
+  // Legacy clients send type alone (server maps it to that type's
+  // system category). New clients send category; type is then
+  // derived server-side and any sent value is only a mirror fallback
+  // for a custom category.
+  type?: MaintenanceExpenseType
+  // 26 Dec 2026 - owner type id. Omit on update = keep the job's
+  // current type when type is unchanged; null = re-resolve from type.
+  category?: string | null
   status?: WorkOrderStatus
   scheduledStart: Date | string
   scheduledEnd: Date | string
@@ -3260,6 +3271,11 @@ export interface RecurringObligation {
   supplier: string | User
   car?: string | Car | null
   kind: RecurringObligationKind
+  // 26 Dec 2026 (recurrent types) - the owner's type from the ONE
+  // category list (GPS yearly = custom category); kind is its
+  // derived mirror (insurance/vignette/visite/loan, else 'other').
+  // Absent on legacy rows and on tax (kind-only, no category).
+  category?: string | MaintenanceCategory | null
   title: string
   amount: number
   frequency: RecurringFrequency
@@ -3281,8 +3297,16 @@ export interface UpsertRecurringObligationPayload {
   // is platform-wide for admin); agency users work in their own.
   supplier?: string
   car?: string | null
-  kind: RecurringObligationKind
-  title: string
+  // Legacy clients send kind alone (server maps paper kinds to their
+  // system category; tax/other stay category-less). New clients send
+  // category; kind is derived server-side (category wins).
+  kind?: RecurringObligationKind
+  // 26 Dec 2026 - owner type id. Omit on update = keep the current
+  // type when kind is unchanged; null = re-resolve from kind.
+  category?: string | null
+  // Optional only when category names the type (server defaults the
+  // title to the category name); otherwise required as before.
+  title?: string
   amount: number
   frequency: RecurringFrequency
   frequencyMonths?: number
@@ -3298,6 +3322,11 @@ export interface RecurringDueItem {
   /** 'loan:<carId>' | 'obl:<id>' | 'insurance-hint:<carId>' */
   key: string
   kind: RecurringObligationKind
+  // 26 Dec 2026 - owner type of a stored obligation, for the label
+  // (GPS shows as GPS, not Other). Absent for loan/hint rows.
+  category?: string | null
+  categoryName?: string
+  categorySystemKey?: MaintenanceExpenseType
   title: string
   // Owning agency: the pay call must name it, or a platform admin
   // (whose due list spans every agency) is refused 'Agency is required'.
@@ -3505,10 +3534,14 @@ export interface MaintenanceSchedule {
 
 export interface UpsertMaintenanceSchedulePayload {
   car: string
-  type: MaintenanceExpenseType
-  // Next pass - omit = leave unchanged on update / uncategorised on
-  // create; null = uncategorised; an id must exist and belong to the
-  // schedule's agency.
+  // Legacy clients send type alone (server maps it to that type's
+  // system category). New clients send category; type is derived
+  // server-side (systemKey, else 'other' / the supplied fallback).
+  type?: MaintenanceExpenseType
+  // 26 Dec 2026 - owner type id. Omit on update = keep the current
+  // type when type is unchanged; null = re-resolve from type. An id
+  // must exist and belong to the schedule's agency; archived types
+  // refuse new assignments.
   category?: string | null
   title: string
   intervalDays?: number

@@ -2,6 +2,7 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import Car from '../models/Car'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
+import MaintenanceCategory from '../models/MaintenanceCategory'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import { casablancaDayBounds, casablancaDayBoundsShifted, wallDay } from './casablancaDate'
 import * as helper from './helper'
@@ -545,6 +546,12 @@ export const completeScheduleForWorkOrder = async (input: {
   supplier: mongoose.Types.ObjectId | string
   car: mongoose.Types.ObjectId | string
   type: bookcarsTypes.MaintenanceExpenseType
+  // 26 Dec 2026 - the job's owner type. Matching order: explicit
+  // link, then same car + category, then legacy same car + type.
+  // Without the category leg, two custom 'other' schedules on one
+  // car (GPS check, headlight polish) would be ambiguous - or
+  // worse, the wrong alarm would close.
+  categoryId?: string | null
   scheduleId?: string | null
   alreadyCompletedScheduleId?: string | null
   serviceDate: Date
@@ -569,12 +576,44 @@ export const completeScheduleForWorkOrder = async (input: {
       return { completedScheduleId: schedule._id.toString(), ambiguous: false }
     }
   } else {
-    const candidates = await MaintenanceSchedule.find({
-      supplier: input.supplier,
-      car: input.car,
-      type: input.type,
-      status: { $ne: bookcarsTypes.MaintenanceScheduleStatus.Completed },
-    }, null, sessionOpt)
+    let candidates = input.categoryId
+      ? await MaintenanceSchedule.find({
+        supplier: input.supplier,
+        car: input.car,
+        category: input.categoryId,
+        status: { $ne: bookcarsTypes.MaintenanceScheduleStatus.Completed },
+      }, null, sessionOpt)
+      : []
+    if (candidates.length === 0) {
+      // Legacy leg: same car + type. A schedule carrying a DIFFERENT
+      // custom category is a different owner type even when the
+      // mirror type matches, so it never closes from here; legacy
+      // category-less rows and same-category rows still match.
+      const byType = await MaintenanceSchedule.find({
+        supplier: input.supplier,
+        car: input.car,
+        type: input.type,
+        status: { $ne: bookcarsTypes.MaintenanceScheduleStatus.Completed },
+      }, null, sessionOpt)
+      // A custom owner type (GPS) must never close a different
+      // custom type's alarm (headlight polish) just because both
+      // mirror to 'other': only category-less legacy rows match it.
+      // A system type keeps the old reading - an oil job closes the
+      // single oil schedule even if that schedule carries a custom
+      // category from before types unified.
+      let categoryIsCustom = false
+      if (input.categoryId) {
+        const category = await MaintenanceCategory.findOne(
+          { _id: input.categoryId, supplier: input.supplier },
+          null,
+          sessionOpt,
+        ).select('systemKey').lean()
+        categoryIsCustom = !!category && !category.systemKey
+      }
+      candidates = categoryIsCustom
+        ? byType.filter((row) => !row.category)
+        : byType
+    }
     if (candidates.length === 0) {
       return { ambiguous: false }
     }

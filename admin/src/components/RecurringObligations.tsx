@@ -20,6 +20,16 @@ import AddRoundedIcon from '@mui/icons-material/AddRounded'
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded'
 import * as bookcarsTypes from ':bookcars-types'
 import * as RecurringObligationService from '@/services/RecurringObligationService'
+import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryService'
+import {
+  AddMaintenanceTypeDialog,
+  MaintenanceTypeSelect,
+  ManageMaintenanceTypesDialog,
+} from '@/components/MaintenanceTypeSelect'
+import {
+  categoryDisplayLabel,
+} from '@/utils/maintenanceTypes'
+import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import { formatAmount, formatDate } from '@/utils/format'
 import { isMoneyValue } from '@/utils/formValidation'
 import { strings } from '@/lang/recurring-obligations'
@@ -65,6 +75,65 @@ const kindLabel = (kind: bookcarsTypes.RecurringObligationKind): string => {
   }
 }
 
+// System type label for the one owner list (papers door). The
+// category's stored name wins once the owner renames a default.
+const systemTypeLabel = (key: bookcarsTypes.MaintenanceExpenseType): string => {
+  switch (key) {
+    case bookcarsTypes.MaintenanceExpenseType.Insurance: return strings.KIND_INSURANCE
+    case bookcarsTypes.MaintenanceExpenseType.Vignette: return strings.KIND_VIGNETTE
+    case bookcarsTypes.MaintenanceExpenseType.VisiteTechnique: return strings.KIND_VISITE
+    case bookcarsTypes.MaintenanceExpenseType.LoanPayment: return strings.KIND_LOAN
+    case bookcarsTypes.MaintenanceExpenseType.Rent: return strings.KIND_RENT
+    case bookcarsTypes.MaintenanceExpenseType.Salaries: return strings.KIND_SALARIES
+    case bookcarsTypes.MaintenanceExpenseType.Accounting: return strings.KIND_ACCOUNTING
+    case bookcarsTypes.MaintenanceExpenseType.BankFees: return strings.KIND_BANK_FEES
+    case bookcarsTypes.MaintenanceExpenseType.Agents: return strings.KIND_AGENTS
+    default: return strings.KIND_OTHER
+  }
+}
+
+// Usual payment types, in the order the owner meets them. Work
+// types (oil, tyres...) are not offered here - this door is money
+// out, no garage job. Custom types (GPS) come first in the picker.
+const PAPER_SYSTEM_KEYS = [
+  bookcarsTypes.MaintenanceExpenseType.Insurance,
+  bookcarsTypes.MaintenanceExpenseType.Vignette,
+  bookcarsTypes.MaintenanceExpenseType.VisiteTechnique,
+  bookcarsTypes.MaintenanceExpenseType.Rent,
+  bookcarsTypes.MaintenanceExpenseType.Salaries,
+  bookcarsTypes.MaintenanceExpenseType.Accounting,
+  bookcarsTypes.MaintenanceExpenseType.BankFees,
+  bookcarsTypes.MaintenanceExpenseType.Agents,
+]
+
+const kindForCategory = (
+  category: bookcarsTypes.MaintenanceCategory,
+): bookcarsTypes.RecurringObligationKind => {
+  switch (category.systemKey) {
+    case bookcarsTypes.MaintenanceExpenseType.Insurance:
+      return bookcarsTypes.RecurringObligationKind.Insurance
+    case bookcarsTypes.MaintenanceExpenseType.Vignette:
+      return bookcarsTypes.RecurringObligationKind.Vignette
+    case bookcarsTypes.MaintenanceExpenseType.VisiteTechnique:
+      return bookcarsTypes.RecurringObligationKind.Visite
+    case bookcarsTypes.MaintenanceExpenseType.LoanPayment:
+      return bookcarsTypes.RecurringObligationKind.Loan
+    default:
+      return bookcarsTypes.RecurringObligationKind.Other
+  }
+}
+
+/** Due/obligation label: the owner's type name (GPS), not Other. */
+const typeLabelOf = (input: {
+  kind: bookcarsTypes.RecurringObligationKind
+  categoryName?: string
+  categorySystemKey?: bookcarsTypes.MaintenanceExpenseType
+}): string => (
+  input.categoryName && input.categoryName !== input.categorySystemKey
+    ? input.categoryName
+    : kindLabel(input.kind)
+)
+
 const frequencyMonthsOf = (frequency: bookcarsTypes.RecurringFrequency, customMonths?: number): number | null => {
   switch (frequency) {
     case bookcarsTypes.RecurringFrequency.Monthly: return 1
@@ -95,11 +164,17 @@ const frequencyLabel = (frequency: bookcarsTypes.RecurringFrequency, customMonth
 /** Next due preview, same clamp rule as the backend: anchored day,
  * month-end clamps (31 Jan + 1 month = 28 Feb, + 12 = 31 Jan). */
 const nextDuePreview = (firstDueDate: string, frequency: bookcarsTypes.RecurringFrequency | '', customMonths: string): Date | null => {
-  if (!firstDueDate || !frequency) return null
+  if (!firstDueDate || !frequency) {
+return null
+}
   const step = frequencyMonthsOf(frequency, Number(customMonths))
-  if (!step) return null
+  if (!step) {
+return null
+}
   const anchor = new Date(`${firstDueDate}T12:00:00`)
-  if (Number.isNaN(anchor.getTime())) return null
+  if (Number.isNaN(anchor.getTime())) {
+return null
+}
   const d = new Date(anchor.getFullYear(), anchor.getMonth(), 1)
   d.setMonth(d.getMonth() + step)
   const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()
@@ -131,6 +206,8 @@ interface ObligationForm {
   // '' = not chosen yet: no hurried Insurance + Monthly + today
   // default creating a wrong due (track B).
   kind: bookcarsTypes.RecurringObligationKind | ''
+  // Owner type id from the one list ('' = tax / legacy other).
+  category: string
   car: string
   title: string
   amount: string
@@ -142,6 +219,7 @@ interface ObligationForm {
 const emptyForm = (): ObligationForm => ({
   supplier: '',
   kind: '',
+  category: '',
   car: '',
   title: '',
   amount: '',
@@ -175,15 +253,26 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
   const [stopTarget, setStopTarget] = useState<bookcarsTypes.RecurringObligation | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [form, setForm] = useState<ObligationForm>(emptyForm())
+  const [categories, setCategories] = useState<bookcarsTypes.MaintenanceCategory[]>([])
+  const [addTypeOpen, setAddTypeOpen] = useState(false)
+  const [manageTypesOpen, setManageTypesOpen] = useState(false)
+  // Owner/Manager add/rename/archive types; staff only pick.
+  const agencyPermissions = useAgencyPermissions()
+  const canManageTypes = !!agencyPermissions?.loaded
+    && agencyPermissions.can(AgencyPermission.ManageExpenseCategories)
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const [dueResult, obligationRows, cashflowResult] = await Promise.all([
+      const [dueResult, obligationRows, cashflowResult, categoryRows] = await Promise.all([
         RecurringObligationService.due(month),
         compact ? Promise.resolve([]) : RecurringObligationService.list(),
         compact ? Promise.resolve(null) : RecurringObligationService.cashflow(month),
+        // The one owner type list; a role without expense read just
+        // gets no picker entries (the due list still works).
+        MaintenanceCategoryService.list().catch(() => []),
       ])
+      setCategories(categoryRows || [])
       setItems(dueResult.items || [])
       setObligations((obligationRows || []).filter((o) => o.active))
       setCashflow(cashflowResult)
@@ -274,6 +363,11 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
       id: obligation._id,
       supplier: typeof obligation.supplier === 'string' ? obligation.supplier : obligation.supplier?._id || '',
       kind: obligation.kind,
+      category: !obligation.category
+        ? ''
+        : typeof obligation.category === 'string'
+          ? obligation.category
+          : obligation.category._id || '',
       car: typeof obligation.car === 'string' ? obligation.car : obligation.car?._id || '',
       title: obligation.title,
       amount: String(obligation.amount),
@@ -286,7 +380,9 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
   }
 
   const saveForm = async () => {
-    if (savingRef.current) return
+    if (savingRef.current) {
+return
+}
     const amount = Number(form.amount)
     const customMonths = form.frequency === bookcarsTypes.RecurringFrequency.Custom
       ? frequencyMonthsOf(form.frequency, Number(form.frequencyMonths))
@@ -307,6 +403,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
     const payload: bookcarsTypes.UpsertRecurringObligationPayload = {
       supplier: carSupplier || form.supplier || (suppliers?.length === 1 ? suppliers[0]._id : undefined),
       kind: form.kind,
+      category: form.category || null,
       car: form.car || null,
       title: form.title.trim() || `${kindLabel(form.kind)}${car ? ` ${car.name}` : ''}`,
       amount,
@@ -373,7 +470,18 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
     <section className="agency-maintenance__panel" aria-label={strings.TITLE}>
       <div className="agency-maintenance__section-heading">
         <Typography component="h2">{strings.TITLE}</Typography>
+        {canManage && (
+          <Button
+            className="agency-maintenance__recurring-action"
+            variant="contained"
+            startIcon={<AddRoundedIcon />}
+            onClick={() => openNew()}
+          >
+            {strings.ADD}
+          </Button>
+        )}
       </div>
+      <p className="agency-maintenance__door-help">{strings.DOOR_HELP}</p>
       <div className="agency-maintenance__recurring-body">
       {!compact && <p className="agency-maintenance__hint">{strings.SUBTITLE}</p>}
       {loadError && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load()}>{strings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
@@ -385,7 +493,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
         <Card key={`${item.key}|${item.period}`} className="agency-maintenance__recurring-card">
           <CardContent className="agency-maintenance__recurring-card-body">
             <div>
-              <strong>{kindLabel(item.kind)} — {item.title}</strong>
+              <strong>{typeLabelOf(item)}{item.title && item.title !== typeLabelOf(item) ? ` — ${item.title}` : ''}</strong>
               {item.car?.licensePlate ? <> (<bdi dir="ltr">{item.car.licensePlate}</bdi>)</> : ''}
               <div>
                 {strings.DUE_ON.replace('{date}', formatDate(item.dueDate))}
@@ -408,6 +516,14 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
                 onClick={() => openNew({
                   supplier: item.supplier,
                   kind: item.kind,
+                  category: categories.find((row) => (
+                    (item.kind === bookcarsTypes.RecurringObligationKind.Insurance
+                      && row.systemKey === bookcarsTypes.MaintenanceExpenseType.Insurance)
+                    || (item.kind === bookcarsTypes.RecurringObligationKind.Vignette
+                      && row.systemKey === bookcarsTypes.MaintenanceExpenseType.Vignette)
+                    || (item.kind === bookcarsTypes.RecurringObligationKind.Visite
+                      && row.systemKey === bookcarsTypes.MaintenanceExpenseType.VisiteTechnique)
+                  ))?._id || '',
                   car: item.car?._id || '',
                   title: `${kindLabel(item.kind)} ${item.title}`,
                   frequency: bookcarsTypes.RecurringFrequency.Annual,
@@ -420,7 +536,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
             )}
             {canManage && !item.needsAmount && item.status !== 'paid' && (
               <Button variant="contained" className="agency-maintenance__pay-action" onClick={() => openPay(item)}>
-                {strings.RECORD_PAYMENT} {kindLabel(item.kind)}{item.car?.licensePlate ? ` · ${item.car.licensePlate}` : ''}
+                {strings.RECORD_PAYMENT} {typeLabelOf(item)}{item.car?.licensePlate ? ` · ${item.car.licensePlate}` : ''}
               </Button>
             )}
           </CardContent>
@@ -441,11 +557,6 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
           value={month}
           onChange={(event) => setMonth(event.target.value || currentMonth())}
         />
-        {canManage && (
-          <Button className="agency-maintenance__recurring-action" variant="outlined" startIcon={<AddRoundedIcon />} onClick={() => openNew()}>
-            {strings.ADD}
-          </Button>
-        )}
       </div>}
 
       {obligations.length > 0 && (
@@ -457,7 +568,15 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
                 <div>
                   <strong>{obligation.title}</strong>
                   <div>
-                    {kindLabel(obligation.kind)}
+                    {typeLabelOf({
+                      kind: obligation.kind,
+                      categoryName: typeof obligation.category === 'object'
+                        ? obligation.category?.name
+                        : undefined,
+                      categorySystemKey: typeof obligation.category === 'object'
+                        ? obligation.category?.systemKey
+                        : undefined,
+                    })}
                     {' · '}{formatAmount(obligation.amount)}
                     {' · '}{frequencyLabel(obligation.frequency, obligation.frequencyMonths)}
                     {obligation.vendor ? ` · ${obligation.vendor}` : ''}
@@ -498,7 +617,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
         <DialogContent className="agency-maintenance__form">
           {notice && notice.severity === 'error' && <Alert severity="error" onClose={() => setNotice(null)}>{notice.text}</Alert>}
           {payTarget && payTarget.remainingAmount > 0 && (
-            <p className="agency-maintenance__hint">{strings.REMAINING.replace('{amount}', formatAmount(payTarget.remainingAmount))} · {kindLabel(payTarget.kind)}{payTarget.car?.licensePlate ? ` · ${payTarget.car.licensePlate}` : ''}</p>
+            <p className="agency-maintenance__hint">{strings.REMAINING.replace('{amount}', formatAmount(payTarget.remainingAmount))} · {typeLabelOf(payTarget)}{payTarget.car?.licensePlate ? ` · ${payTarget.car.licensePlate}` : ''}</p>
           )}
           <TextField label={strings.AMOUNT} type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} slotProps={{ htmlInput: { min: 0, step: '0.01', inputMode: 'decimal', dir: 'ltr' } }} />
           <TextField label={strings.DATE} type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
@@ -520,33 +639,85 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
         <DialogTitle>{form.id ? strings.FORM_TITLE_EDIT : strings.FORM_TITLE_NEW}</DialogTitle>
         <DialogContent className="agency-maintenance__form">
           {notice && notice.severity === 'error' && <Alert severity="error" onClose={() => setNotice(null)}>{notice.text}</Alert>}
-          <TextField select required label={strings.FIELD_KIND} value={form.kind} onChange={(e) => {
-            const kind = e.target.value as bookcarsTypes.RecurringObligationKind
-            const car = cars.find((row) => row._id === form.car)
-            setForm({
-              ...form,
-              kind,
-              // Suggested yearly for papers, only if unchosen.
-              frequency: !form.frequency && YEARLY_SUGGESTED_KINDS.includes(kind)
-                ? bookcarsTypes.RecurringFrequency.Annual
-                : form.frequency,
-              title: titleTouchedRef.current ? form.title : `${kindLabel(kind)}${car ? ` ${car.name}` : ''}`,
-            })
-          }}>
-            <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>
-            {Object.values(bookcarsTypes.RecurringObligationKind)
-              .filter((kind) => form.id || kind !== bookcarsTypes.RecurringObligationKind.Loan)
-              .map((kind) => (
-                <MenuItem key={kind} value={kind}>{kindLabel(kind)}</MenuItem>
-              ))}
-          </TextField>
+          <MaintenanceTypeSelect
+            categories={categories}
+            value={form.category
+              ? `cat:${form.category}`
+              : form.kind
+                ? `kind:${form.kind}`
+                : ''}
+            onSelect={(value) => {
+              const car = cars.find((row) => row._id === form.car)
+              if (value.startsWith('cat:')) {
+                const category = categories.find((row) => row._id === value.slice(4))
+                if (!category) {
+return
+}
+                const kind = kindForCategory(category)
+                const label = categoryDisplayLabel(category, systemTypeLabel)
+                setForm({
+                  ...form,
+                  category: category._id || '',
+                  kind,
+                  frequency: !form.frequency && YEARLY_SUGGESTED_KINDS.includes(kind)
+                    ? bookcarsTypes.RecurringFrequency.Annual
+                    : form.frequency,
+                  title: titleTouchedRef.current ? form.title : `${label}${car ? ` ${car.name}` : ''}`,
+                })
+                return
+              }
+              const kind = value.slice(5) as bookcarsTypes.RecurringObligationKind
+              setForm({
+                ...form,
+                category: '',
+                kind,
+                frequency: !form.frequency && YEARLY_SUGGESTED_KINDS.includes(kind)
+                  ? bookcarsTypes.RecurringFrequency.Annual
+                  : form.frequency,
+                title: titleTouchedRef.current ? form.title : `${kindLabel(kind)}${car ? ` ${car.name}` : ''}`,
+              })
+            }}
+            usualSystemKeys={form.id && form.kind === bookcarsTypes.RecurringObligationKind.Loan
+              ? [...PAPER_SYSTEM_KEYS, bookcarsTypes.MaintenanceExpenseType.LoanPayment]
+              : PAPER_SYSTEM_KEYS}
+            specials={[
+              { value: 'kind:tax', label: strings.KIND_TAX },
+              ...(form.id && form.kind === bookcarsTypes.RecurringObligationKind.Other && !form.category
+                ? [{ value: 'kind:other', label: strings.KIND_OTHER }]
+                : []),
+            ]}
+            systemLabel={systemTypeLabel}
+            label={strings.FIELD_KIND}
+            helperText={strings.PAYMENT_TYPE_HELP}
+            required
+            canManageTypes={canManageTypes}
+            onAddType={() => setAddTypeOpen(true)}
+            onManageTypes={() => setManageTypesOpen(true)}
+          />
+          <TextField
+            required={form.kind === bookcarsTypes.RecurringObligationKind.Other}
+            label={strings.FIELD_TITLE}
+            placeholder={strings.FIELD_TITLE_PLACEHOLDER}
+            value={form.title}
+            onChange={(e) => {
+ titleTouchedRef.current = true; setForm({ ...form, title: e.target.value })
+}}
+          />
           <TextField select required={!!form.kind && CAR_KINDS.includes(form.kind)} label={strings.FIELD_CAR} value={form.car} onChange={(e) => {
             const carId = e.target.value
             const car = cars.find((row) => row._id === carId)
             setForm({
               ...form,
               car: carId,
-              title: titleTouchedRef.current || !form.kind ? form.title : `${kindLabel(form.kind)}${car ? ` ${car.name}` : ''}`,
+              title: titleTouchedRef.current || !form.kind
+                ? form.title
+                : `${form.category
+                  ? categoryDisplayLabel(
+                    categories.find((row) => row._id === form.category)
+                      || { name: kindLabel(form.kind), active: true, supplier: '' },
+                    systemTypeLabel,
+                  )
+                  : kindLabel(form.kind)}${car ? ` ${car.name}` : ''}`,
             })
           }}>
             <MenuItem value="">{strings.NO_CAR}</MenuItem>
@@ -598,7 +769,6 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
                 .replace('{frequency}', frequencyLabel(form.frequency, Number(form.frequencyMonths) || undefined))}</Alert>
             ) : null
           })()}
-          <TextField required={form.kind === bookcarsTypes.RecurringObligationKind.Other} label={strings.FIELD_TITLE} value={form.title} onChange={(e) => { titleTouchedRef.current = true; setForm({ ...form, title: e.target.value }) }} />
           <TextField label={strings.FIELD_VENDOR} value={form.vendor} onChange={(e) => setForm({ ...form, vendor: e.target.value })} />
         </DialogContent>
         <DialogActions className="agency-maintenance__dialog-actions">
@@ -617,6 +787,50 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
           <Button color="error" variant="contained" disabled={saving} onClick={() => void deactivate()}>{strings.DEACTIVATE}</Button>
         </DialogActions>
       </Dialog>
+      <AddMaintenanceTypeDialog
+        open={addTypeOpen}
+        categories={categories}
+        systemLabel={systemTypeLabel}
+        namePlaceholder={strings.FIELD_TITLE_PLACEHOLDER}
+        supplier={form.supplier || undefined}
+        onClose={() => setAddTypeOpen(false)}
+        onCreated={(category) => {
+          setCategories((rows) => [...rows, category])
+          setAddTypeOpen(false)
+          const car = cars.find((row) => row._id === form.car)
+          setForm({
+            ...form,
+            category: category._id || '',
+            kind: bookcarsTypes.RecurringObligationKind.Other,
+            title: titleTouchedRef.current
+              ? form.title
+              : `${category.name}${car ? ` ${car.name}` : ''}`,
+          })
+        }}
+        onUseExisting={(category) => {
+          setAddTypeOpen(false)
+          const car = cars.find((row) => row._id === form.car)
+          setForm({
+            ...form,
+            category: category._id || '',
+            kind: kindForCategory(category),
+            title: titleTouchedRef.current
+              ? form.title
+              : `${categoryDisplayLabel(category, systemTypeLabel)}${car ? ` ${car.name}` : ''}`,
+          })
+        }}
+      />
+      <ManageMaintenanceTypesDialog
+        open={manageTypesOpen}
+        categories={categories}
+        systemLabel={systemTypeLabel}
+        onClose={() => setManageTypesOpen(false)}
+        onChanged={() => {
+          void MaintenanceCategoryService.list()
+            .then((rows) => setCategories(rows || []))
+            .catch(() => undefined)
+        }}
+      />
     </section>
   )
 }

@@ -30,6 +30,7 @@ import {
   round2,
 } from '../utils/recurringObligations'
 import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
+import { resolveRecurringClassification } from '../utils/maintenanceCategories'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
@@ -60,6 +61,11 @@ import i18n from '../lang/i18n'
 interface ObligationDef {
   key: string
   kind: bookcarsTypes.RecurringObligationKind
+  // 26 Dec 2026 - owner type (category) + its system key, so the due
+  // label shows GPS and the paid expense lands in the GPS category.
+  categoryId?: string
+  categoryName?: string
+  categorySystemKey?: bookcarsTypes.MaintenanceExpenseType
   title: string
   supplier: string
   carId?: string
@@ -91,16 +97,20 @@ const isDuplicateKeyError = (err: unknown): boolean => (
 const buildDefs = async (req: Request): Promise<ObligationDef[]> => {
   const scope = getScope(req)
   const [obligations, cars] = await Promise.all([
-    RecurringObligation.find({ ...scope, active: true }).populate('car', 'name licensePlate').lean(),
+    RecurringObligation.find({ ...scope, active: true }).populate('car', 'name licensePlate').populate('category', 'name systemKey active').lean(),
     Car.find({ ...scope, deletedAt: null })
       .select('name licensePlate supplier financing insuranceProvider insuranceExpiryDate')
       .lean(),
   ])
   const defs: ObligationDef[] = obligations.map((o) => {
     const car = o.car as unknown as { _id: mongoose.Types.ObjectId, name?: string, licensePlate?: string } | null
+    const category = o.category as unknown as { _id: mongoose.Types.ObjectId, name?: string, systemKey?: bookcarsTypes.MaintenanceExpenseType } | null
     return {
       key: `obl:${o._id.toString()}`,
       kind: o.kind,
+      categoryId: category?._id?.toString(),
+      categoryName: category?.name,
+      categorySystemKey: category?.systemKey,
       title: o.title,
       supplier: o.supplier.toString(),
       carId: car?._id?.toString(),
@@ -194,6 +204,9 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
       items.push({
         key: def.key,
         kind: def.kind,
+        category: def.categoryId || null,
+        categoryName: def.categoryName,
+        categorySystemKey: def.categorySystemKey,
         title: def.title,
         supplier: def.supplier,
         car: def.carId ? { _id: def.carId, name: def.carName || '', licensePlate: def.licensePlate } : null,
@@ -277,6 +290,7 @@ export const list = async (req: Request, res: Response) => {
     const rows = await RecurringObligation.find(getScope(req))
       .sort({ active: -1, firstDueDate: 1 })
       .populate('car', 'name licensePlate')
+      .populate('category', 'name systemKey active')
       .lean()
     res.json(rows)
   } catch (err) {
@@ -295,6 +309,13 @@ const strictDate = (value: unknown): Date =>
 
 export const normalizeRecurringObligationPayload = (payload: bookcarsTypes.UpsertRecurringObligationPayload) => {
   const title = strictText(payload.title)
+  // 26 Dec 2026 - owner type: undefined = not supplied (keep current
+  // on update), null = re-resolve from kind, id = that category.
+  const category = payload.category === undefined
+    ? undefined
+    : payload.category === null || payload.category === ''
+      ? null
+      : strictText(payload.category)
   const amount = typeof payload.amount === 'number' && Number.isFinite(payload.amount) ? Math.round(payload.amount * 100) / 100 : NaN
   const firstDueDate = strictDate(payload.firstDueDate)
   const endDate = payload.endDate === undefined || payload.endDate === null
@@ -303,11 +324,20 @@ export const normalizeRecurringObligationPayload = (payload: bookcarsTypes.Upser
   const carRaw = payload.car === null || payload.car === undefined ? '' : strictText(payload.car)
   const vendor = strictText(payload.vendor)
   const note = strictText(payload.note)
-  if (!title || title.length > 200
+  if (title === null || title.length > 200
+    // Title may be omitted only when a category names the type (the
+    // controller defaults it to the category name).
+    || (!title && !category)
     || vendor === null || note === null || carRaw === null
+    || (payload.category !== undefined && payload.category !== null && payload.category !== '' && typeof payload.category !== 'string')
+    || (category !== undefined && category !== null && !mongoose.isValidObjectId(category))
     // E2E-B: active:'false' used to become true (!== false).
     || (payload.active !== undefined && typeof payload.active !== 'boolean')
-    || !Object.values(bookcarsTypes.RecurringObligationKind).includes(payload.kind)
+    // Kind is required in effect, satisfiable via category (the
+    // resolver derives the mirror); a sent kind must be a real one.
+    || (payload.kind !== undefined
+      && !Object.values(bookcarsTypes.RecurringObligationKind).includes(payload.kind))
+    || (payload.kind === undefined && !category)
     || !Object.values(bookcarsTypes.RecurringFrequency).includes(payload.frequency)
     // Custom step must be a whole 1-60 months; a named frequency
     // must not smuggle a step that later reads as custom.
@@ -324,7 +354,8 @@ export const normalizeRecurringObligationPayload = (payload: bookcarsTypes.Upser
   return {
     car: carRaw === '' ? undefined : carRaw,
     kind: payload.kind,
-    title,
+    category,
+    title: title as string,
     amount,
     frequency: payload.frequency,
     frequencyMonths: payload.frequency === bookcarsTypes.RecurringFrequency.Custom
@@ -384,17 +415,35 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('Invalid recurring obligation: select a vehicle of your agency, or work inside an agency for an agency-level obligation.')
       return
     }
+    // 26 Dec 2026 - resolve the owner type: category must belong to
+    // this agency and not be archived; kind is its derived mirror.
+    // Legacy kind-only payloads converge onto the system category.
+    const classification = await resolveRecurringClassification({
+      supplierId: supplier,
+      categoryId: payload.category || null,
+      kind: payload.kind,
+    })
+    if (!classification) {
+      res.status(400).send('RECURRING_TYPE_NOT_FOUND: This type does not belong to your agency, or it is archived. Pick another type or un-archive it in Manage types.')
+      return
+    }
+    const resolved = {
+      ...payload,
+      kind: classification.kind,
+      category: classification.categoryId || undefined,
+      title: payload.title || classification.categoryName || classification.kind,
+    }
     // Full-proc B+C reconciled: one active obligation per car per
     // paper kind (loan/insurance/vignette/visite) - a second would
     // show due twice and could be paid twice. Loan keeps B's code.
-    if (await duplicatePaperObligation(supplier, payload)) {
-      res.status(409).send(payload.kind === bookcarsTypes.RecurringObligationKind.Loan
+    if (await duplicatePaperObligation(supplier, resolved)) {
+      res.status(409).send(resolved.kind === bookcarsTypes.RecurringObligationKind.Loan
         ? 'RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second recurring payment.'
         : 'RECURRING_DUPLICATE_KIND: This vehicle already has an active obligation of this kind. Edit that one instead of adding a second - two would show due twice.')
       return
     }
-    const row = await RecurringObligation.create({ ...payload, supplier })
-    await row.populate('car', 'name licensePlate')
+    const row = await RecurringObligation.create({ ...resolved, supplier })
+    await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'category', select: 'name systemKey active' }])
     res.status(201).json(row)
   } catch (err) {
     logger.error(`[recurringObligation.create] ${i18n.t('ERROR')}`, err)
@@ -423,12 +472,45 @@ export const update = async (req: Request, res: Response) => {
       res.status(400).send('Invalid recurring obligation: the vehicle must belong to the same agency.')
       return
     }
+    // 26 Dec 2026 - owner type resolution on update. Omitting the
+    // category while the kind is unchanged keeps the current type
+    // (a legacy client editing the amount must not strip GPS);
+    // sending null re-resolves from kind.
+    const currentCategoryId = row.category ? row.category.toString() : null
+    const keepCurrentType = payload.category === undefined
+      && !!currentCategoryId
+      && (payload.kind === undefined || payload.kind === row.kind)
+    const classification = await resolveRecurringClassification({
+      supplierId: supplier,
+      categoryId: keepCurrentType ? currentCategoryId : payload.category || null,
+      kind: payload.kind,
+      currentCategoryId,
+    })
+    if (!classification) {
+      res.status(400).send('RECURRING_TYPE_NOT_FOUND: This type does not belong to your agency, or it is archived. Pick another type or un-archive it in Manage types.')
+      return
+    }
+    const resolved = {
+      ...payload,
+      kind: classification.kind,
+      category: classification.categoryId || undefined,
+      title: payload.title || classification.categoryName || classification.kind,
+    }
     // Full-proc B: once a period is recorded, changing the anchor,
     // frequency, kind or vehicle orphans the paid period keys and
     // the same month becomes due again under a new key (double
     // pay). Amount/title/vendor stay editable; structure changes
     // need a new obligation (deactivate this one first).
-    const structureChanged = payload.kind !== row.kind
+    // Lazy convergence is not re-typing: a legacy paper obligation
+    // (kind insurance, no category) gaining its system category on
+    // an amount edit must not lock. Any other category change on a
+    // paid obligation would rewrite its history: locked like kind.
+    const categoryConverges = !row.category
+      && resolved.kind === row.kind
+      && !!classification.systemKey
+    const structureChanged = resolved.kind !== row.kind
+      || (!categoryConverges
+        && String(resolved.category || '') !== String(row.category || ''))
       || payload.frequency !== row.frequency
       || (payload.frequencyMonths ?? null) !== (row.frequencyMonths ?? null)
       || String(payload.car || '') !== String(row.car || '')
@@ -445,15 +527,15 @@ export const update = async (req: Request, res: Response) => {
     // Full-proc B+C reconciled: one active obligation per car per
     // paper kind (loan/insurance/vignette/visite) - a second would
     // show due twice and could be paid twice. Loan keeps B's code.
-    if (await duplicatePaperObligation(supplier, payload, row._id.toString())) {
-      res.status(409).send(payload.kind === bookcarsTypes.RecurringObligationKind.Loan
+    if (await duplicatePaperObligation(supplier, resolved, row._id.toString())) {
+      res.status(409).send(resolved.kind === bookcarsTypes.RecurringObligationKind.Loan
         ? 'RECURRING_DUPLICATE_LOAN: This vehicle already has an active loan obligation. Edit that one instead of adding a second recurring payment.'
         : 'RECURRING_DUPLICATE_KIND: This vehicle already has an active obligation of this kind. Edit that one instead of adding a second - two would show due twice.')
       return
     }
-    Object.assign(row, { ...payload, car: payload.car || undefined, frequencyMonths: payload.frequencyMonths || undefined, endDate: payload.endDate || undefined })
+    Object.assign(row, { ...resolved, car: payload.car || undefined, category: resolved.category || undefined, frequencyMonths: payload.frequencyMonths || undefined, endDate: payload.endDate || undefined })
     await row.save()
-    await row.populate('car', 'name licensePlate')
+    await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'category', select: 'name systemKey active' }])
     res.json(row)
   } catch (err) {
     logger.error(`[recurringObligation.update] ${i18n.t('ERROR')}`, err)
@@ -582,11 +664,29 @@ export const recordPayment = async (req: Request, res: Response) => {
     }
     let expense = existing
     if (!expense) {
+      // 26 Dec 2026 - stamp the owner type on the period expense:
+      // GPS money reports as GPS, never Other. A def without a
+      // category (derived loan, legacy paper) resolves its kind's
+      // system category now; an archived one never blocks the
+      // payment - it just stays category-less for the backfill.
+      let expenseCategory = def.categoryId
+      let expenseType = def.categorySystemKey || expenseTypeForKind(def.kind)
+      if (!expenseCategory) {
+        const classification = await resolveRecurringClassification({
+          supplierId: def.supplier,
+          kind: def.kind,
+        }).catch(() => null)
+        if (classification?.categoryId) {
+          expenseCategory = classification.categoryId
+          expenseType = classification.systemKey || expenseType
+        }
+      }
       expense = new MaintenanceExpense({
         supplier: def.supplier,
         car: def.carId || undefined,
         date: dayStart(dueDate),
-        type: expenseTypeForKind(def.kind),
+        type: expenseType,
+        category: expenseCategory || undefined,
         // The bill for this period: at least what remains due, or the
         // actual amount when it changed (premium/instalment changed).
         amount: Math.max(remaining, amount),

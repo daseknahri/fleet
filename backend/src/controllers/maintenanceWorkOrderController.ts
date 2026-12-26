@@ -11,6 +11,7 @@ import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { isWorkOrderStale, staleWorkOrderCutoff, workOrderStaleDays } from '../utils/workOrderStale'
+import { resolveWorkClassification, SCHEDULE_MONEY_TYPES } from '../utils/maintenanceCategories'
 
 // R15 (P2-3) — an admin agency selector is honoured: with a
 // selector the scope is that agency only; without one (platform
@@ -49,19 +50,31 @@ export const normalizeMaintenanceWorkOrderPayload = (input: bookcarsTypes.Upsert
     : input.schedule === null || input.schedule === ''
       ? null
       : strictText(input.schedule)
+  // 26 Dec 2026 - owner type: undefined = not supplied, null =
+  // re-resolve from type, id = that category.
+  const category = input.category === undefined
+    ? undefined
+    : input.category === null || input.category === ''
+      ? null
+      : strictText(input.category)
   const status = input.status || bookcarsTypes.WorkOrderStatus.Scheduled
   if (!mongoose.isValidObjectId(input.car) || !title || title.length > 200
     || vendor === null || note === null
     || (input.schedule !== undefined && input.schedule !== null && input.schedule !== '' && typeof input.schedule !== 'string')
+    || (input.category !== undefined && input.category !== null && input.category !== '' && typeof input.category !== 'string')
+    || (category !== undefined && category !== null && !mongoose.isValidObjectId(category))
     || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start >= end
-    || !Object.values(bookcarsTypes.MaintenanceExpenseType).includes(input.type)
+    // Type required in effect, satisfiable via category.
+    || (input.type !== undefined
+      && !Object.values(bookcarsTypes.MaintenanceExpenseType).includes(input.type))
+    || (input.type === undefined && !category)
     || !Object.values(bookcarsTypes.WorkOrderStatus).includes(status)
     || (odometer !== undefined && (!Number.isFinite(odometer) || odometer < 0))
     || (schedule !== undefined && schedule !== null && !mongoose.isValidObjectId(schedule))
     || vendor.length > 160 || note.length > 1000) {
 return null
 }
-  return { car: input.car, title, type: input.type, status, scheduledStart: start, scheduledEnd: end, odometer, vendor: vendor as string, note: note as string, schedule }
+  return { car: input.car, title, type: input.type, category, status, scheduledStart: start, scheduledEnd: end, odometer, vendor: vendor as string, note: note as string, schedule }
 }
 
 // 24 Dec 2026 - the linked schedule must belong to the same agency
@@ -93,6 +106,7 @@ const closeLoopOnCompletion = async (row: InstanceType<typeof MaintenanceWorkOrd
     supplier: row.supplier,
     car: row.car,
     type: row.type,
+    categoryId: row.category ? row.category.toString() : null,
     scheduleId: row.schedule ? row.schedule.toString() : null,
     alreadyCompletedScheduleId: row.completedSchedule ? row.completedSchedule.toString() : null,
     serviceDate,
@@ -148,7 +162,7 @@ export const list = async (req: Request, res: Response) => {
       const liveCarIds = (await Car.find({ ...scope(req), deletedAt: null }).select('_id').lean()).map((c) => c._id)
       query.car = { $in: liveCarIds }
     }
-    const rows = await MaintenanceWorkOrder.find(query).sort({ scheduledStart: 1, createdAt: -1 }).populate('car', 'name licensePlate').populate('supplier', 'fullName')
+    const rows = await MaintenanceWorkOrder.find(query).sort({ scheduledStart: 1, createdAt: -1 }).populate('car', 'name licensePlate').populate('supplier', 'fullName').populate('category', 'name systemKey active')
     // F7 / W3 M-5 — each work order carries the total amount and count
     // of the expenses linked to it, so the UI can show the cost of a
     // job without a second round-trip.
@@ -183,11 +197,29 @@ export const create = async (req: Request, res: Response) => {
     if (!(await scheduleLinkValid(payload.schedule, car.supplier, car._id))) {
  res.status(400).send('Schedule must belong to the work order vehicle'); return
 }
-    const row = await MaintenanceWorkOrder.create({ ...payload, schedule: payload.schedule || undefined, supplier: car.supplier, completedAt: payload.status === bookcarsTypes.WorkOrderStatus.Completed ? new Date() : undefined })
+    // 26 Dec 2026 - owner type resolution (category wins, legacy
+    // type-only converges). Money types are refused like schedules:
+    // assurance/rent are paid in Papers, a garage job of that type
+    // completed with a cost would double-count them.
+    const classification = await resolveWorkClassification({
+      supplierId: car.supplier.toString(),
+      categoryId: payload.category || null,
+      type: payload.type,
+    })
+    if (!classification) {
+      res.status(400).send('WORK_ORDER_TYPE_NOT_FOUND: This type does not belong to your agency, or it is archived. Pick another type or un-archive it in Manage types.')
+      return
+    }
+    if (SCHEDULE_MONEY_TYPES.includes(classification.type)) {
+      res.status(400).send(`SCHEDULE_MONEY_TYPE: ${classification.type} is paid in Papers & recurring money, not as a garage job. Add it there so it is not counted twice.`)
+      return
+    }
+    const resolved = { ...payload, type: classification.type, category: classification.categoryId || undefined }
+    const row = await MaintenanceWorkOrder.create({ ...resolved, schedule: payload.schedule || undefined, supplier: car.supplier, completedAt: payload.status === bookcarsTypes.WorkOrderStatus.Completed ? new Date() : undefined })
     const completion = payload.status === bookcarsTypes.WorkOrderStatus.Completed
       ? await closeLoopOnCompletion(row)
       : undefined
-    await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }])
+    await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name systemKey active' }])
     res.status(201).json(presentWithCompletion(row, completion))
   } catch (err) {
  logger.error(`[workOrder.create] ${i18n.t('ERROR')}`, err); res.status(500).send(i18n.t('ERROR')) 
@@ -212,8 +244,26 @@ export const update = async (req: Request, res: Response) => {
     if (!(await scheduleLinkValid(payload.schedule, row.supplier, car._id))) {
  res.status(400).send('Schedule must belong to the work order vehicle'); return
 }
+    const currentCategoryId = row.category ? row.category.toString() : null
+    const keepCurrentType = payload.category === undefined
+      && !!currentCategoryId
+      && (payload.type === undefined || payload.type === row.type)
+    const classification = await resolveWorkClassification({
+      supplierId: row.supplier.toString(),
+      categoryId: keepCurrentType ? currentCategoryId : payload.category || null,
+      type: payload.type,
+      currentCategoryId,
+    })
+    if (!classification) {
+      res.status(400).send('WORK_ORDER_TYPE_NOT_FOUND: This type does not belong to your agency, or it is archived. Pick another type or un-archive it in Manage types.')
+      return
+    }
+    if (SCHEDULE_MONEY_TYPES.includes(classification.type) && classification.type !== row.type) {
+      res.status(400).send(`SCHEDULE_MONEY_TYPE: ${classification.type} is paid in Papers & recurring money, not as a garage job. Add it there so it is not counted twice.`)
+      return
+    }
     const wasCompleted = row.status === bookcarsTypes.WorkOrderStatus.Completed
-    row.car = car._id; row.title = payload.title; row.type = payload.type; row.status = payload.status; row.scheduledStart = payload.scheduledStart; row.scheduledEnd = payload.scheduledEnd; row.odometer = payload.odometer; row.vendor = payload.vendor; row.note = payload.note
+    row.car = car._id; row.title = payload.title; row.type = classification.type; row.category = classification.categoryId ? new mongoose.Types.ObjectId(classification.categoryId) : undefined; row.status = payload.status; row.scheduledStart = payload.scheduledStart; row.scheduledEnd = payload.scheduledEnd; row.odometer = payload.odometer; row.vendor = payload.vendor; row.note = payload.note
     if (payload.schedule !== undefined) {
       row.schedule = payload.schedule ? new mongoose.Types.ObjectId(payload.schedule) : null
     }
@@ -224,7 +274,7 @@ export const update = async (req: Request, res: Response) => {
     const completion = !wasCompleted && payload.status === bookcarsTypes.WorkOrderStatus.Completed
       ? await closeLoopOnCompletion(row)
       : undefined
-    await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }])
+    await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name systemKey active' }])
     res.json(presentWithCompletion(row, completion))
   } catch (err) {
  logger.error(`[workOrder.update] ${i18n.t('ERROR')}`, err); res.status(500).send(i18n.t('ERROR')) 

@@ -88,6 +88,14 @@ import * as helper from '@/utils/helper'
 
 import { strings } from '@/lang/maintenance'
 import RecurringObligations from '@/components/RecurringObligations'
+import {
+  AddMaintenanceTypeDialog,
+  MaintenanceTypeSelect,
+  ManageMaintenanceTypesDialog,
+} from '@/components/MaintenanceTypeSelect'
+import {
+  findDuplicateType,
+} from '@/utils/maintenanceTypes'
 import { completionFeedbackForService, completionFeedbackForWorkOrder, CompletionFeedback } from '@/utils/maintenanceCompletion'
 
 
@@ -101,7 +109,6 @@ import '@/assets/css/maintenance.css'
 // Sanitised operator error (track D P0-4): helper strips machine
 // codes / HTML and caps length; raw backend text never reaches a dialog.
 const apiErrorMessage = (error: unknown): string => helper.getErrorMessage(error, '')
-
 
 
 // In-app maintenance guide (24 Dec 2026): the full how-it-works,
@@ -120,6 +127,9 @@ const guideLine = (line: string, key: number) => (
 
 const MaintenanceGuide = () => {
   const sections: Array<[string, string]> = [
+    // 26 Dec 2026 - the user's actual confusion first: recurrent
+    // work (job on the car) vs recurrent payment (money out).
+    [strings.GUIDE_WORK_VS_PAYMENT_TITLE, strings.GUIDE_WORK_VS_PAYMENT_BODY],
     [strings.GUIDE_PAYMENT_VS_TITLE, strings.GUIDE_PAYMENT_VS_BODY],
     [strings.GUIDE_MONTHLY_TITLE, strings.GUIDE_MONTHLY_BODY],
     [strings.GUIDE_PARTS_TITLE, strings.GUIDE_PARTS_BODY],
@@ -133,6 +143,7 @@ const MaintenanceGuide = () => {
 
   return (
     <section className="agency-maintenance__guide" aria-label={strings.GUIDE_TITLE}>
+      <p className="agency-maintenance__guide-intro"><strong>{strings.GUIDE_MEMORY_LINE}</strong></p>
       <p className="agency-maintenance__guide-intro">{strings.GUIDE_INTRO}</p>
       {sections.map(([title, body]) => (
         <Accordion key={title} disableGutters elevation={0} className="agency-maintenance__guide-section">
@@ -193,6 +204,9 @@ interface WorkOrderForm {
   title: string
 
   type: bookcarsTypes.MaintenanceExpenseType
+
+  // 26 Dec 2026 - owner type from the one list ('' = not chosen).
+  category: string
 
   status: bookcarsTypes.WorkOrderStatus
 
@@ -288,6 +302,8 @@ const emptyWorkOrderForm = (car = ''): WorkOrderForm => ({
   title: '',
 
   type: bookcarsTypes.MaintenanceExpenseType.Maintenance,
+
+  category: '',
 
   status: bookcarsTypes.WorkOrderStatus.Scheduled,
 
@@ -424,9 +440,17 @@ const expenseCategoryLabel = (expense: bookcarsTypes.MaintenanceExpense, categor
   return category ? categoryLabel(category) : typeLabel(expense.type)
 }
 const SYSTEM_CATEGORY_ORDER = Object.values(bookcarsTypes.MaintenanceExpenseType)
+// Owner's own small types first (they are the point), then the
+// usual defaults in their fixed order.
 const sortCategories = (rows: bookcarsTypes.MaintenanceCategory[]) => [...rows].sort((a, b) => {
-  const aOrder = a.systemKey ? SYSTEM_CATEGORY_ORDER.indexOf(a.systemKey) : SYSTEM_CATEGORY_ORDER.length
-  const bOrder = b.systemKey ? SYSTEM_CATEGORY_ORDER.indexOf(b.systemKey) : SYSTEM_CATEGORY_ORDER.length
+  if (!a.systemKey && b.systemKey) {
+return -1
+}
+  if (a.systemKey && !b.systemKey) {
+return 1
+}
+  const aOrder = a.systemKey ? SYSTEM_CATEGORY_ORDER.indexOf(a.systemKey) : 0
+  const bOrder = b.systemKey ? SYSTEM_CATEGORY_ORDER.indexOf(b.systemKey) : 0
   return aOrder - bOrder || categoryLabel(a).localeCompare(categoryLabel(b))
 })
 
@@ -471,8 +495,6 @@ return strings.GENERAL_EXPENSE
 
   return `${expense.car.name || '—'}${expense.car.licensePlate ? ` · ${expense.car.licensePlate}` : ''}`
 }
-
-
 
 
 // Identity line for money/delete dialogs: type · car plate · amount.
@@ -570,6 +592,10 @@ const Maintenance = () => {
   const [categoryDeleteTarget, setCategoryDeleteTarget] = useState<bookcarsTypes.MaintenanceCategory | null>(null)
   // Creating a category from inside the bill form selects it there.
   const [categoryForExpenseForm, setCategoryForExpenseForm] = useState(false)
+  // 26 Dec 2026 - add/manage type dialogs stacked over the
+  // recurrent-work / garage-job form, returning to it half-filled.
+  const [typeDialogReturn, setTypeDialogReturn] = useState<'schedule' | 'workOrder' | null>(null)
+  const [manageTypesOpen, setManageTypesOpen] = useState(false)
 
   // Next pass - item 3: a platform admin names the agency a new
   // category belongs to (an agency user always works in their own).
@@ -642,9 +668,13 @@ const Maintenance = () => {
     if (feedback.kind === 'nextDue' && feedback.nextSchedule) {
       const next = feedback.nextSchedule
       const dueParts: string[] = []
-      if (next.nextDueDate) dueParts.push(formatDate(new Date(next.nextDueDate)))
+      if (next.nextDueDate) {
+dueParts.push(formatDate(new Date(next.nextDueDate)))
+}
       const dueKm = next.effectiveNextDueMileage ?? next.nextDueMileage
-      if (dueKm !== undefined && dueKm !== null) dueParts.push(`${new Intl.NumberFormat(uiLocale()).format(dueKm)} km`)
+      if (dueKm !== undefined && dueKm !== null) {
+dueParts.push(`${new Intl.NumberFormat(uiLocale()).format(dueKm)} km`)
+}
       setCompletionFeedback({
         severity: 'success',
         message: dueParts.length
@@ -796,9 +826,7 @@ const Maintenance = () => {
       setSuppliers(allSuppliers)
 
       if (adminUser && allSuppliers.length > 0) {
-
         setAdminSupplier(allSuppliers[0]._id || '')
-
       }
 
       const supplierIds = adminUser
@@ -875,7 +903,9 @@ const Maintenance = () => {
     if (agencyPermissions?.loaded && !permissionsLoadedRef.current) {
       permissionsLoadedRef.current = true
       const user = UserService.getCurrentUser()
-      if (user) void onLoad(user)
+      if (user) {
+void onLoad(user)
+}
     }
   }, [agencyPermissions?.loaded, onLoad])
   // 25 Dec 2026 (simplify) - notification fast button lands here:
@@ -930,7 +960,6 @@ const Maintenance = () => {
       return matchesCategory && matchesQuery && matchesBill
     })
   }, [expenses, keyword, categoryFilter, categories, billFilter])
-
 
 
   const openNew = () => {
@@ -1167,7 +1196,12 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
   const openScheduleNew = () => {
     setSelectedSchedule(null)
 
-    setScheduleForm(emptyScheduleForm(''))
+    const defaultCategory = categories.find((category) => category.systemKey === bookcarsTypes.MaintenanceExpenseType.Maintenance && category.active)
+    setScheduleForm({
+      ...emptyScheduleForm(''),
+      category: defaultCategory?._id || '',
+      title: defaultCategory ? categoryLabel(defaultCategory) : strings.MAINTENANCE,
+    })
     setScheduleDueTouched({ date: false, km: false })
 
     setScheduleFormError(false)
@@ -1189,7 +1223,9 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
       type: schedule.type,
 
-      category: !schedule.category ? '' : typeof schedule.category === 'string' ? schedule.category : schedule.category._id || '',
+      category: !schedule.category
+        ? categories.find((category) => category.systemKey === schedule.type)?._id || ''
+        : typeof schedule.category === 'string' ? schedule.category : schedule.category._id || '',
 
       // GAP-MAINT-P0-1 — a km-only schedule has no due date; the form
       // opens with an empty date instead of crashing on toISOString().
@@ -1217,7 +1253,9 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
 
   const handleScheduleSave = async () => {
-    if (scheduleSavingRef.current) return
+    if (scheduleSavingRef.current) {
+return
+}
     const intervalDays = scheduleForm.intervalDays.trim() ? (parseStrictNumber(scheduleForm.intervalDays) ?? Number.NaN) : undefined
 
     const intervalKm = scheduleForm.intervalKm.trim() ? (parseStrictNumber(scheduleForm.intervalKm) ?? Number.NaN) : undefined
@@ -1238,6 +1276,12 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
 
     if (!scheduleForm.title.trim()) {
       failScheduleValidation(`${strings.SCHEDULE_REQUIRED_FIELD}${strings.SCHEDULE_TITLE}`)
+
+      return
+    }
+
+    if (!scheduleForm.category) {
+      failScheduleValidation(`${strings.SCHEDULE_REQUIRED_FIELD}${strings.TYPE}`)
 
       return
     }
@@ -1329,7 +1373,6 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
   // deactivate / delete). A platform admin names the agency in the
   // dialog; an agency user always works in their own agency.
   const openCategoryNew = (forExpenseForm = false) => {
-
     setCategoryForExpenseForm(forExpenseForm)
 
     setSelectedCategory(null)
@@ -1341,12 +1384,10 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
     setCategoryFormErrorMessage('')
 
     setCategoryDialogOpen(true)
-
   }
 
 
   const openCategoryEdit = (category: bookcarsTypes.MaintenanceCategory) => {
-
     setCategoryForExpenseForm(false)
 
     setSelectedCategory(category)
@@ -1359,21 +1400,33 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
     setCategoryFormErrorMessage('')
 
     setCategoryDialogOpen(true)
-
   }
 
 
   const handleCategorySave = async () => {
-    if (categorySavingRef.current) return
+    if (categorySavingRef.current) {
+return
+}
+
+    // Duplicate guard: never create a twin of an existing type.
+    if (!selectedCategory
+      && findDuplicateType(categories, categoryForm.name, typeLabel)) {
+      setCategoryFormError(true)
+
+      setCategoryFormErrorMessage(strings.TYPE_EXISTS.replace(
+        '{name}',
+        categoryLabel(findDuplicateType(categories, categoryForm.name, typeLabel) as bookcarsTypes.MaintenanceCategory),
+      ))
+
+      return
+    }
 
     if (!categoryForm.name.trim()) {
-
       setCategoryFormError(true)
 
       setCategoryFormErrorMessage(strings.CATEGORY_SAVE_ERROR)
 
       return
-
     }
 
     categorySavingRef.current = true
@@ -1381,7 +1434,6 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
     setCategoryFormError(false)
 
     try {
-
       const payload: bookcarsTypes.UpsertMaintenanceCategoryPayload = {
 
         name: categoryForm.name.trim(),
@@ -1393,25 +1445,20 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
       }
 
       if (selectedCategory?._id) {
-
         const updated = await MaintenanceCategoryService.update(selectedCategory._id, { ...payload, active: categoryForm.active })
 
         setCategories((rows) => rows.map((row) => row._id === selectedCategory._id ? updated : row))
-
       } else {
-
         const created = await MaintenanceCategoryService.create(payload)
 
         setCategories((rows) => sortCategories([...rows, created]))
         if (categoryForExpenseForm && created._id) {
           setForm((current) => ({ ...current, category: created._id || '' }))
         }
-
       }
 
       setCategoryForExpenseForm(false)
       setCategoryDialogOpen(false)
-
     } catch (error) {
       setCategoryFormError(true)
       setCategoryFormErrorMessage(apiErrorMessage(error) || strings.CATEGORY_SAVE_ERROR)
@@ -1419,16 +1466,15 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
       categorySavingRef.current = false
       setCategorySaving(false)
     }
-
   }
 
 
   const handleCategoryDelete = async () => {
-    if (deleteBusyRef.current) return
+    if (deleteBusyRef.current) {
+return
+}
     if (!categoryDeleteTarget?._id) {
-
       return
-
     }
 
     // GH-36 - a hard delete requires a recorded reason (same as expenses).
@@ -1441,7 +1487,6 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
     deleteBusyRef.current = true
     setDeleteBusy(true)
     try {
-
       await MaintenanceCategoryService.remove(categoryDeleteTarget._id, deleteReason.trim())
 
       setCategories((rows) => rows.filter((row) => row._id !== categoryDeleteTarget._id))
@@ -1451,22 +1496,21 @@ receipt = (await MaintenanceExpenseService.uploadReceipt(receiptFile)).filename
       setDeleteReason('')
 
       setDeleteError(false)
-
     } catch (error) {
       // Keep the delete dialog open with the reason: the error must
       // be seen where the operator tapped (track B).
       setCompletionFeedback({ severity: 'warning', message: apiErrorMessage(error) || strings.CATEGORY_DELETE_ERROR })
-
     } finally {
       deleteBusyRef.current = false
       setDeleteBusy(false)
     }
-
   }
 
 
   const handleScheduleDelete = async () => {
-    if (deleteBusyRef.current) return
+    if (deleteBusyRef.current) {
+return
+}
     if (!scheduleDeleteTarget?._id) {
 return
 }
@@ -1506,6 +1550,7 @@ return
     workOrderId: string
     car: string
     type: bookcarsTypes.MaintenanceExpenseType
+    category?: string
     vendor?: string
     mileage?: number
   }) => {
@@ -1524,6 +1569,9 @@ return
       car: input.car,
       workOrder: input.workOrderId,
       type: input.type,
+      category: input.category
+        || categories.find((category) => category.systemKey === input.type)?._id
+        || '',
       vendor: input.vendor || '',
       mileage: input.mileage === undefined ? '' : String(input.mileage),
     })
@@ -1556,7 +1604,9 @@ return
   }
 
   const handleCompleteService = async () => {
-    if (completeSavingRef.current) return
+    if (completeSavingRef.current) {
+return
+}
     if (!completeTarget?._id) {
       return
     }
@@ -1715,7 +1765,9 @@ return
 
 
   const handleDelete = async () => {
-    if (deleteBusyRef.current) return
+    if (deleteBusyRef.current) {
+return
+}
     if (!deleteTarget?._id) {
 return
 }
@@ -1773,7 +1825,12 @@ return '—'
   const openWorkOrderNew = () => {
     setSelectedWorkOrder(null)
 
-    setWorkOrderForm(emptyWorkOrderForm(''))
+    const defaultCategory = categories.find((category) => category.systemKey === bookcarsTypes.MaintenanceExpenseType.Maintenance && category.active)
+    setWorkOrderForm({
+      ...emptyWorkOrderForm(''),
+      category: defaultCategory?._id || '',
+      title: defaultCategory ? categoryLabel(defaultCategory) : '',
+    })
 
     setWorkOrderFormError(false)
 
@@ -1795,6 +1852,10 @@ return '—'
       title: workOrder.title,
 
       type: workOrder.type,
+
+      category: !workOrder.category
+        ? categories.find((category) => category.systemKey === workOrder.type)?._id || ''
+        : typeof workOrder.category === 'string' ? workOrder.category : workOrder.category._id || '',
 
       // Complete button in the row (fullproc C): same form, status
       // already Completed - check dates/odometer, Save closes the
@@ -1822,7 +1883,9 @@ return '—'
 
 
   const handleWorkOrderSave = async () => {
-    if (workOrderSavingRef.current) return
+    if (workOrderSavingRef.current) {
+return
+}
     const odometer = workOrderForm.odometer.trim() ? (parseStrictNumber(workOrderForm.odometer) ?? Number.NaN) : undefined
 
     const failWorkOrderValidation = (message: string) => {
@@ -1839,6 +1902,12 @@ return '—'
 
     if (!workOrderForm.title.trim()) {
       failWorkOrderValidation(`${strings.WORK_ORDER_REQUIRED_FIELD}${strings.WORK_ORDER_TITLE}`)
+
+      return
+    }
+
+    if (!workOrderForm.category) {
+      failWorkOrderValidation(`${strings.WORK_ORDER_REQUIRED_FIELD}${strings.TYPE}`)
 
       return
     }
@@ -1873,6 +1942,8 @@ return '—'
       title: workOrderForm.title.trim(),
 
       type: workOrderForm.type,
+
+      category: workOrderForm.category || null,
 
       status: workOrderForm.status,
 
@@ -1914,7 +1985,8 @@ return '—'
         openExpenseForWorkOrder({
           workOrderId: saved._id,
           car: payload.car,
-          type: payload.type,
+          type: payload.type as bookcarsTypes.MaintenanceExpenseType,
+          category: workOrderForm.category,
           vendor: payload.vendor,
           mileage: payload.odometer,
         })
@@ -1930,7 +2002,9 @@ return '—'
 
 
   const handleWorkOrderDelete = async () => {
-    if (deleteBusyRef.current) return
+    if (deleteBusyRef.current) {
+return
+}
     if (!workOrderDeleteTarget?._id) {
 return
 }
@@ -2235,6 +2309,8 @@ return
 
             <Typography className="agency-maintenance__subtitle">{strings.SUBTITLE}</Typography>
 
+            <p className="agency-maintenance__memory-line">{strings.GUIDE_MEMORY_LINE}</p>
+
           </div>
 
           {canManageExpenses && (
@@ -2256,13 +2332,13 @@ return
         {completionFeedback && <Alert severity={completionFeedback.severity} className="agency-maintenance__alert" aria-live="polite" onClose={() => setCompletionFeedback(null)}>{completionFeedback.message}</Alert>}
 
 
-
         {/* 25 Dec 2026 (simplify) - recurrent work first: what is due
             now, one Complete button, one form, next created auto. */}
         <section className="agency-maintenance__panel" aria-label={strings.DUE_NOW}>
           <div className="agency-maintenance__section-heading">
             <Typography component="h2">{strings.DUE_NOW}</Typography>
           </div>
+          <p className="agency-maintenance__door-help">{strings.DOOR_DUE_HELP}</p>
           {loading ? (
             <div className="agency-maintenance__skeletons" aria-busy="true" aria-live="polite" aria-label={strings.LOADING}><Skeleton height={52} /><Skeleton height={52} /></div>
           ) : loadError ? null : (() => {
@@ -2270,7 +2346,9 @@ return
               .filter((schedule) => schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Overdue || schedule.status === bookcarsTypes.MaintenanceScheduleStatus.Due)
               .sort((a, b) => {
                 const rank = (row: bookcarsTypes.MaintenanceSchedule) => row.status === bookcarsTypes.MaintenanceScheduleStatus.Overdue ? 0 : 1
-                if (rank(a) !== rank(b)) return rank(a) - rank(b)
+                if (rank(a) !== rank(b)) {
+return rank(a) - rank(b)
+}
                 const at = a.nextDueDate ? new Date(a.nextDueDate).getTime() : Infinity
                 const bt = b.nextDueDate ? new Date(b.nextDueDate).getTime() : Infinity
                 return at - bt
@@ -2320,6 +2398,7 @@ return
               <Chip label={strings.FILTER_PAID} color={billFilter === 'paid' ? 'primary' : 'default'} variant={billFilter === 'paid' ? 'filled' : 'outlined'} onClick={() => setBillFilter('paid')} />
             </span>
           </div>
+          <p className="agency-maintenance__door-help">{strings.DOOR_HISTORY_HELP}</p>
           <div className="agency-maintenance__toolbar">
 
             <TextField size="small" placeholder={strings.SEARCH} slotProps={{ htmlInput: { 'aria-label': strings.SEARCH } }} value={keyword} onChange={(event) => setKeyword(event.target.value)} />
@@ -2346,7 +2425,9 @@ return
           ) : loadError && expenses.length === 0 ? null : filtered.length === 0 ? (
             expenses.length === 0
               ? <div className="agency-maintenance__empty"><BuildRoundedIcon /><p>{strings.EMPTY}</p></div>
-              : <div className="agency-maintenance__empty"><p>{strings.SEARCH_EMPTY}</p><Button size="small" onClick={() => { setKeyword(''); setCategoryFilter(''); setBillFilter('all') }}>{strings.CLEAR_FILTERS}</Button></div>
+              : <div className="agency-maintenance__empty"><p>{strings.SEARCH_EMPTY}</p><Button size="small" onClick={() => {
+ setKeyword(''); setCategoryFilter(''); setBillFilter('all')
+}}>{strings.CLEAR_FILTERS}</Button></div>
           ) : filtered.map((expense) => (
 
             <div className="agency-maintenance__row" key={expense._id}>
@@ -2381,6 +2462,12 @@ return
             <Typography component="h2">{strings.ALL_RECURRENT_SETUP} · {schedules.filter((schedule) => schedule.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed).length}</Typography>
           </AccordionSummary>
           <AccordionDetails className="agency-maintenance__collapse-body">
+          <p className="agency-maintenance__door-help">{strings.DOOR_WORK_HELP}</p>
+          {canManageExpenses && (
+            <div className="agency-maintenance__collapse-actions">
+              <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openScheduleNew} disabled={cars.length === 0}>{strings.ADD_SCHEDULE}</Button>
+            </div>
+          )}
 
           {(() => {
             // Active alarms only (fullproc C): completed history grew
@@ -2395,7 +2482,9 @@ return
             }
             return activeSchedules.map((schedule) => {
               const dueKm = schedule.effectiveNextDueMileage ?? schedule.nextDueMileage
-              return <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{dueKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(dueKm)} km` : ''}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km` : ''}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button><Button size="small" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button>{canDeleteSchedule && <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button>}</span>}</div>
+              return <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{dueKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(dueKm)} km` : ''}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km` : ''}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button><Button size="small" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button>{canDeleteSchedule && <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => {
+ setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false)
+}}><DeleteOutlineRoundedIcon /></Button>}</span>}</div>
             })
           })()}
           </AccordionDetails>
@@ -2413,7 +2502,9 @@ return
             <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openWorkOrderNew} disabled={cars.length === 0}>{strings.ADD_WORK_ORDER}</Button>
           </div>}
 
-          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : workOrders.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => <div className="agency-maintenance__schedule-row" key={workOrder._id}><div><strong>{workOrder.title}</strong><span>{workOrderCarName(workOrder)}</span></div><span>{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</span><span className={`agency-maintenance__status agency-maintenance__status--${workOrder.status}`}>{workOrderStatusLabel(workOrder.status)}</span>{workOrder.stale && (<span className="agency-maintenance__status agency-maintenance__status--overdue">{strings.STALE}</span>)}<span>{strings.LINKED_EXPENSES}: {workOrder.expenseCount || 0} · {formatAmount(workOrder.expenseTotal || 0)}</span>{canManageExpenses && <span className="agency-maintenance__actions">{workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled && <Button size="small" variant="contained" onClick={() => openWorkOrderEdit(workOrder, true)}>{strings.COMPLETE_JOB}</Button>}<Button size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} onClick={() => { setWorkOrderDeleteTarget(workOrder); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
+          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : workOrders.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => <div className="agency-maintenance__schedule-row" key={workOrder._id}><div><strong>{workOrder.title}</strong><span>{workOrderCarName(workOrder)}</span></div><span>{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</span><span className={`agency-maintenance__status agency-maintenance__status--${workOrder.status}`}>{workOrderStatusLabel(workOrder.status)}</span>{workOrder.stale && (<span className="agency-maintenance__status agency-maintenance__status--overdue">{strings.STALE}</span>)}<span>{strings.LINKED_EXPENSES}: {workOrder.expenseCount || 0} · {formatAmount(workOrder.expenseTotal || 0)}</span>{canManageExpenses && <span className="agency-maintenance__actions">{workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled && <Button size="small" variant="contained" onClick={() => openWorkOrderEdit(workOrder, true)}>{strings.COMPLETE_JOB}</Button>}<Button size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} onClick={() => {
+ setWorkOrderDeleteTarget(workOrder); setDeleteReason(''); setDeleteError(false)
+}}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
 
           </AccordionDetails>
         </Accordion>
@@ -2431,7 +2522,9 @@ return
 
           </div>
 
-          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : categories.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_CATEGORIES}</div> : sortCategories(categories).map((category) => <div className="agency-maintenance__schedule-row" key={category._id} style={{ opacity: category.active ? 1 : 0.5 }}><div><span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: category.color || '#9e9e9e', marginInlineEnd: 8 }} /><strong>{categoryLabel(category)}</strong>{category.active ? null : <span>{strings.CATEGORY_ARCHIVED}</span>}</div>{canManageCategories && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openCategoryEdit(category)}><EditRoundedIcon /></Button>{!category.systemKey && <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => { setCategoryDeleteTarget(category); setDeleteReason(''); setDeleteError(false) }}><DeleteOutlineRoundedIcon /></Button>}</span>}</div>)}
+          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : categories.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_CATEGORIES}</div> : sortCategories(categories).map((category) => <div className="agency-maintenance__schedule-row" key={category._id} style={{ opacity: category.active ? 1 : 0.5 }}><div><span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: category.color || '#9e9e9e', marginInlineEnd: 8 }} /><strong>{categoryLabel(category)}</strong>{category.active ? null : <span>{strings.CATEGORY_ARCHIVED}</span>}</div>{canManageCategories && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openCategoryEdit(category)}><EditRoundedIcon /></Button>{!category.systemKey && <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => {
+ setCategoryDeleteTarget(category); setDeleteReason(''); setDeleteError(false)
+}}><DeleteOutlineRoundedIcon /></Button>}</span>}</div>)}
 
         </section>
 
@@ -2460,10 +2553,26 @@ return
 
 
       <Menu anchorEl={rowMenu?.anchor || null} open={!!rowMenu} onClose={() => setRowMenu(null)}>
-        <MenuItem onClick={() => { if (rowMenu) void openPayments(rowMenu.expense); setRowMenu(null) }}>{strings.EXPENSE_PAYMENTS}</MenuItem>
-        <MenuItem onClick={() => { if (rowMenu) void openHistory(rowMenu.expense); setRowMenu(null) }}>{strings.HISTORY}</MenuItem>
-        <MenuItem onClick={() => { if (rowMenu) openEdit(rowMenu.expense); setRowMenu(null) }}>{strings.EDIT}</MenuItem>
-        <MenuItem disabled={(rowMenu?.expense.paidAmount ?? 0) > 0} onClick={() => { if (rowMenu) { setDeleteTarget(rowMenu.expense); setDeleteReason(''); setDeleteError(false) } setRowMenu(null) }}>
+        <MenuItem onClick={() => {
+ if (rowMenu) {
+void openPayments(rowMenu.expense)
+} setRowMenu(null)
+}}>{strings.EXPENSE_PAYMENTS}</MenuItem>
+        <MenuItem onClick={() => {
+ if (rowMenu) {
+void openHistory(rowMenu.expense)
+} setRowMenu(null)
+}}>{strings.HISTORY}</MenuItem>
+        <MenuItem onClick={() => {
+ if (rowMenu) {
+openEdit(rowMenu.expense)
+} setRowMenu(null)
+}}>{strings.EDIT}</MenuItem>
+        <MenuItem disabled={(rowMenu?.expense.paidAmount ?? 0) > 0} onClick={() => {
+ if (rowMenu) {
+ setDeleteTarget(rowMenu.expense); setDeleteReason(''); setDeleteError(false)
+} setRowMenu(null)
+}}>
           {strings.DELETE}{(rowMenu?.expense.paidAmount ?? 0) > 0 ? ` — ${strings.DELETE_BLOCKED_PAID}` : ''}
         </MenuItem>
       </Menu>
@@ -2484,29 +2593,35 @@ return
           </TextField>
 
           {isAdmin && !selected && form.car === 'agency' && (
-            <TextField select fullWidth required label={strings.AGENCY} value={adminSupplier} onChange={(event) => { setAdminSupplier(event.target.value); setForm((current) => ({ ...current, category: '', workOrder: '' })) }}>
+            <TextField select fullWidth required label={strings.AGENCY} value={adminSupplier} onChange={(event) => {
+ setAdminSupplier(event.target.value); setForm((current) => ({ ...current, category: '', workOrder: '' }))
+}}>
               {suppliers.map((supplier) => <MenuItem value={supplier._id} key={supplier._id}>{supplier.fullName || supplier.email}</MenuItem>)}
             </TextField>
           )}
 
           <div className="agency-maintenance__form-grid">
 
-            <TextField select fullWidth required label={strings.CATEGORY} value={form.category} onChange={(event) => {
-              if (event.target.value === '__new_category__') {
-                openCategoryNew(true)
-                return
-              }
-              setForm((current) => ({ ...current, category: event.target.value }))
-            }}>
-
-              <MenuItem value="" disabled>{strings.CHOOSE_CATEGORY}</MenuItem>
-
-              {sortCategories(categories.filter((category) => (category.active || category._id === form.category)
-                && (selected || category._id === form.category || !category.systemKey || !PAPER_TYPES.includes(category.systemKey)))).map((category) => <MenuItem value={category._id} key={category._id}>{categoryLabel(category)}{category.active ? '' : ` — ${strings.CATEGORY_ARCHIVED}`}</MenuItem>)}
-
-              {canManageCategories && <MenuItem value="__new_category__">+ {strings.ADD_CATEGORY}</MenuItem>}
-
-            </TextField>
+            <MaintenanceTypeSelect
+              categories={categories.filter((category) => (
+                selected || category._id === form.category
+                || !category.systemKey || !PAPER_TYPES.includes(category.systemKey)
+              ))}
+              value={form.category ? `cat:${form.category}` : ''}
+              onSelect={(value) => setForm((current) => ({
+                ...current,
+                category: value.startsWith('cat:') ? value.slice(4) : '',
+              }))}
+              usualSystemKeys={SYSTEM_CATEGORY_ORDER.filter((key) => (
+                selected || !PAPER_TYPES.includes(key)
+              ))}
+              systemLabel={typeLabel}
+              label={strings.CATEGORY}
+              required
+              canManageTypes={canManageCategories}
+              onAddType={() => openCategoryNew(true)}
+              onManageTypes={() => setManageTypesOpen(true)}
+            />
 
             <TextField fullWidth required type="date" label={strings.DATE} value={form.date} onChange={setField('date')} InputLabelProps={{ shrink: true }} />
 
@@ -2563,6 +2678,34 @@ return
 
           {categoryFormError && <Alert severity="error">{categoryFormErrorMessage || strings.CATEGORY_SAVE_ERROR}</Alert>}
 
+          {!selectedCategory && (() => {
+            const duplicate = findDuplicateType(categories, categoryForm.name, typeLabel)
+            if (!duplicate) {
+return null
+}
+            return (
+              <Alert
+                severity="info"
+                action={categoryForExpenseForm ? (
+                  <Button
+                    color="inherit"
+                    size="small"
+                    className="agency-maintenance__recurring-action"
+                    onClick={() => {
+                      setForm((current) => ({ ...current, category: duplicate._id || '' }))
+                      setCategoryForExpenseForm(false)
+                      setCategoryDialogOpen(false)
+                    }}
+                  >
+                    {strings.USE_EXISTING_TYPE.replace('{name}', categoryLabel(duplicate))}
+                  </Button>
+                ) : undefined}
+              >
+                {strings.TYPE_EXISTS.replace('{name}', categoryLabel(duplicate))}
+              </Alert>
+            )
+          })()}
+
           {isAdmin && (
             <TextField select fullWidth required label={strings.AGENCY} value={adminSupplier} onChange={(event) => setAdminSupplier(event.target.value)}>
 
@@ -2590,6 +2733,65 @@ return
       </Dialog>
 
 
+      <AddMaintenanceTypeDialog
+        open={typeDialogReturn !== null}
+        categories={categories}
+        systemLabel={typeLabel}
+        supplier={isAdmin && adminSupplier ? adminSupplier : undefined}
+        onClose={() => setTypeDialogReturn(null)}
+        onCreated={(category) => {
+          setCategories((rows) => sortCategories([...rows, category]))
+          if (typeDialogReturn === 'schedule') {
+            setScheduleForm((current) => ({
+              ...current,
+              category: category._id || '',
+              type: bookcarsTypes.MaintenanceExpenseType.Other,
+              title: !current.title.trim()
+                || current.title === typeLabel(current.type)
+                ? category.name
+                : current.title,
+            }))
+          } else if (typeDialogReturn === 'workOrder') {
+            setWorkOrderForm((current) => ({
+              ...current,
+              category: category._id || '',
+              type: bookcarsTypes.MaintenanceExpenseType.Other,
+              title: !current.title.trim()
+                || current.title === typeLabel(current.type)
+                ? category.name
+                : current.title,
+            }))
+          }
+          setTypeDialogReturn(null)
+        }}
+        onUseExisting={(category) => {
+          if (typeDialogReturn === 'schedule') {
+            setScheduleForm((current) => ({
+              ...current,
+              category: category._id || '',
+              type: category.systemKey || bookcarsTypes.MaintenanceExpenseType.Other,
+            }))
+          } else if (typeDialogReturn === 'workOrder') {
+            setWorkOrderForm((current) => ({
+              ...current,
+              category: category._id || '',
+              type: category.systemKey || bookcarsTypes.MaintenanceExpenseType.Other,
+            }))
+          }
+          setTypeDialogReturn(null)
+        }}
+      />
+      <ManageMaintenanceTypesDialog
+        open={manageTypesOpen}
+        categories={categories}
+        systemLabel={typeLabel}
+        onClose={() => setManageTypesOpen(false)}
+        onChanged={() => {
+          void MaintenanceCategoryService.list()
+            .then((rows) => setCategories(rows || []))
+            .catch(() => undefined)
+        }}
+      />
       <Dialog open={!!categoryDeleteTarget} onClose={() => setCategoryDeleteTarget(null)} maxWidth="xs" fullWidth>
 
         <DialogTitle>{strings.DELETE}</DialogTitle>
@@ -2630,26 +2832,46 @@ return
             <MenuItem value="" disabled>{strings.CHOOSE_VEHICLE}</MenuItem>
             {cars.map((car) => <MenuItem value={car._id} key={car._id}>{car.name}{car.licensePlate ? ` · ${car.licensePlate}` : ''}</MenuItem>)}
           </TextField>
+          <MaintenanceTypeSelect
+            categories={categories}
+            value={scheduleForm.category ? `cat:${scheduleForm.category}` : ''}
+            onSelect={(value) => {
+              const category = categories.find((row) => row._id === value.slice(4))
+              if (!category) {
+return
+}
+              setScheduleForm((current) => ({
+                ...current,
+                category: category._id || '',
+                type: category.systemKey || bookcarsTypes.MaintenanceExpenseType.Other,
+                // Title follows the type until the operator writes
+                // his own (no more typing "Oil" twice).
+                title: !current.title.trim()
+                  || current.title === typeLabel(current.type)
+                  || current.title === categoryLabel(
+                    categories.find((row) => row._id === current.category)
+                      || { name: current.title, active: true, supplier: '' },
+                  )
+                  ? categoryLabel(category)
+                  : current.title,
+              }))
+            }}
+            usualSystemKeys={SCHEDULE_TYPES}
+            systemLabel={typeLabel}
+            label={strings.TYPE}
+            helperText={strings.WORK_TYPE_HELP}
+            required
+            canManageTypes={canManageCategories}
+            onAddType={() => setTypeDialogReturn('schedule')}
+            onManageTypes={() => setManageTypesOpen(true)}
+          />
           <TextField fullWidth required label={strings.SCHEDULE_TITLE} value={scheduleForm.title} onChange={(event) => setScheduleForm((current) => ({ ...current, title: event.target.value }))} inputProps={{ maxLength: 200 }} />
 
           <div className="agency-maintenance__form-grid">
 
-            <TextField select fullWidth required label={strings.TYPE} value={scheduleForm.type} onChange={(event) => {
-              const type = event.target.value as bookcarsTypes.MaintenanceExpenseType
-              setScheduleForm((current) => ({
-                ...current,
-                type,
-                // Title follows the type until the operator writes
-                // his own (no more typing "Oil" twice).
-                title: !current.title.trim() || current.title === typeLabel(current.type) ? typeLabel(type) : current.title,
-              }))
-            }}>
-              {[...new Set([scheduleForm.type, ...SCHEDULE_TYPES])].map((type) => <MenuItem value={type} key={type}>{typeLabel(type)}</MenuItem>)}</TextField>
-            {/* Category hidden in schedule setup (fullproc C): it was
-                noise here and let the same service exist twice under
-                two categories. Existing category is preserved. */}
-
-            <TextField fullWidth required={!(Number(scheduleForm.intervalKm) > 0)} type="date" label={strings.NEXT_DUE} value={scheduleForm.nextDueDate} onChange={(event) => { setScheduleDueTouched((current) => ({ ...current, date: true })); setScheduleForm((current) => ({ ...current, nextDueDate: event.target.value })) }} InputLabelProps={{ shrink: true }} />
+            <TextField fullWidth required={!(Number(scheduleForm.intervalKm) > 0)} type="date" label={strings.NEXT_DUE} value={scheduleForm.nextDueDate} onChange={(event) => {
+ setScheduleDueTouched((current) => ({ ...current, date: true })); setScheduleForm((current) => ({ ...current, nextDueDate: event.target.value }))
+}} InputLabelProps={{ shrink: true }} />
 
             <TextField fullWidth type="number" label={strings.INTERVAL_DAYS} value={scheduleForm.intervalDays} onChange={(event) => {
               const value = event.target.value
@@ -2680,7 +2902,9 @@ return
               })
             }} inputProps={{ min: 1, step: 1, inputMode: 'numeric', dir: 'ltr' }} />
 
-            <TextField fullWidth type="number" label={strings.NEXT_MILEAGE} value={scheduleForm.nextDueMileage} onChange={(event) => { setScheduleDueTouched((current) => ({ ...current, km: true })); setScheduleForm((current) => ({ ...current, nextDueMileage: event.target.value })) }} inputProps={{ min: 0, step: 1, inputMode: 'numeric', dir: 'ltr' }} />
+            <TextField fullWidth type="number" label={strings.NEXT_MILEAGE} value={scheduleForm.nextDueMileage} onChange={(event) => {
+ setScheduleDueTouched((current) => ({ ...current, km: true })); setScheduleForm((current) => ({ ...current, nextDueMileage: event.target.value }))
+}} inputProps={{ min: 0, step: 1, inputMode: 'numeric', dir: 'ltr' }} />
 
             <div>
 
@@ -2699,7 +2923,9 @@ return
               scheduleForm.nextDueDate ? formatDate(new Date(`${scheduleForm.nextDueDate}T12:00:00`)) : '',
               scheduleForm.nextDueMileage ? `${new Intl.NumberFormat(uiLocale()).format(Number(scheduleForm.nextDueMileage))} km` : '',
             ].filter(Boolean)
-            if (!dueParts.length) return null
+            if (!dueParts.length) {
+return null
+}
             return <Alert severity="info">{strings.SCHEDULE_PREVIEW.replace('{due}', dueParts.join(' · ')).replace('{current}', car?.odometerKm ? new Intl.NumberFormat(uiLocale()).format(car.odometerKm) : '—')}</Alert>
           })()}
 
@@ -2790,8 +3016,12 @@ return
 
           <Typography variant="body2">{strings.NEXT_AUTO}{completeTarget?.intervalDays ? ` · ${completeTarget.intervalDays} ${strings.DAYS_UNIT}` : ''}{completeTarget?.intervalKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(completeTarget.intervalKm)} km` : ''}{(() => {
             const parts: string[] = []
-            if (completeTarget?.intervalDays && completeForm.serviceDate) parts.push(formatDate(new Date(new Date(`${completeForm.serviceDate}T12:00:00`).getTime() + completeTarget.intervalDays * 86400000)))
-            if (completeTarget?.intervalKm && completeForm.odometerKm.trim() !== '' && Number.isFinite(Number(completeForm.odometerKm))) parts.push(`${new Intl.NumberFormat(uiLocale()).format(Number(completeForm.odometerKm) + completeTarget.intervalKm)} km`)
+            if (completeTarget?.intervalDays && completeForm.serviceDate) {
+parts.push(formatDate(new Date(new Date(`${completeForm.serviceDate}T12:00:00`).getTime() + completeTarget.intervalDays * 86400000)))
+}
+            if (completeTarget?.intervalKm && completeForm.odometerKm.trim() !== '' && Number.isFinite(Number(completeForm.odometerKm))) {
+parts.push(`${new Intl.NumberFormat(uiLocale()).format(Number(completeForm.odometerKm) + completeTarget.intervalKm)} km`)
+}
             return parts.length ? ` — ${strings.NEXT_DUE}: ${parts.join(' · ')}` : ''
           })()}</Typography>
 
@@ -2817,6 +3047,38 @@ return
             {cars.map((car) => <MenuItem value={car._id} key={car._id}>{car.name}{car.licensePlate ? ` · ${car.licensePlate}` : ''}</MenuItem>)}
           </TextField>
 
+          <MaintenanceTypeSelect
+            categories={categories}
+            value={workOrderForm.category ? `cat:${workOrderForm.category}` : ''}
+            onSelect={(value) => {
+              const category = categories.find((row) => row._id === value.slice(4))
+              if (!category) {
+return
+}
+              setWorkOrderForm((current) => ({
+                ...current,
+                category: category._id || '',
+                type: category.systemKey || bookcarsTypes.MaintenanceExpenseType.Other,
+                title: !current.title.trim()
+                  || current.title === typeLabel(current.type)
+                  || current.title === categoryLabel(
+                    categories.find((row) => row._id === current.category)
+                      || { name: current.title, active: true, supplier: '' },
+                  )
+                  ? categoryLabel(category)
+                  : current.title,
+              }))
+            }}
+            usualSystemKeys={SCHEDULE_TYPES}
+            systemLabel={typeLabel}
+            label={strings.TYPE}
+            helperText={strings.WORK_TYPE_HELP}
+            required
+            canManageTypes={canManageCategories}
+            onAddType={() => setTypeDialogReturn('workOrder')}
+            onManageTypes={() => setManageTypesOpen(true)}
+          />
+
           <TextField fullWidth required label={strings.WORK_ORDER_TITLE} value={workOrderForm.title} onChange={(event) => setWorkOrderForm((current) => ({ ...current, title: event.target.value }))} inputProps={{ maxLength: 200 }} />
 
           <TextField select fullWidth label={strings.LINKED_SCHEDULE} value={workOrderForm.schedule} onChange={(event) => setWorkOrderForm((current) => ({ ...current, schedule: event.target.value }))}>
@@ -2831,8 +3093,6 @@ return
           </TextField>
 
           <div className="agency-maintenance__form-grid">
-
-            <TextField select fullWidth required label={strings.TYPE} value={workOrderForm.type} onChange={(event) => { const type = event.target.value as bookcarsTypes.MaintenanceExpenseType; setWorkOrderForm((current) => ({ ...current, type, title: !current.title.trim() || current.title === typeLabel(current.type) ? typeLabel(type) : current.title })) }}>{[...new Set([workOrderForm.type, ...SCHEDULE_TYPES])].filter((type) => type === workOrderForm.type || selectedWorkOrder || !PAPER_TYPES.includes(type)).map((type) => <MenuItem value={type} key={type}>{typeLabel(type)}</MenuItem>)}</TextField>
 
             <TextField select fullWidth required label={strings.STATUS} value={workOrderForm.status} onChange={(event) => setWorkOrderForm((current) => ({ ...current, status: event.target.value as bookcarsTypes.WorkOrderStatus }))}>
 

@@ -206,3 +206,23 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* 26 Dec 2026 (recurrent types) - one owner type list, doors that
+   teach work-vs-payment where the choice is made. 390px first:
+   help lines wrap, targets stay 44px, nothing pushes sideways. */
+.agency-maintenance__memory-line { margin: 8px 0 0; color: #35413f; font-size: .95rem; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
+.agency-maintenance__door-help { margin: 0; padding: 12px 16px 0; color: var(--ga-ink-2, #586563); font-size: .92rem; line-height: 1.55; overflow-wrap: anywhere; }
+.agency-maintenance__collapse-body > .agency-maintenance__door-help { padding-top: 12px; }
+.agency-maintenance__section-heading { flex-wrap: wrap; }
+.agency-maintenance__type-field { display: grid; gap: 2px; min-width: 0; }
+.agency-maintenance__manage-types.MuiButton-root { justify-self: start; min-height: 44px; padding-inline: 8px; text-transform: none; font-weight: 650; }
+.agency-maintenance__type-menu-item.MuiMenuItem-root { min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
+.agency-maintenance__type-menu-item--add.MuiMenuItem-root { color: #146c5a; font-weight: 750; border-top: 1px solid #edf1ef; }
+.agency-maintenance__type-group.MuiListSubheader-root { min-height: 36px; line-height: 36px; font-weight: 750; color: #35413f; background: #fafcfb; }
+.agency-maintenance__type-group-label { margin-top: 8px; color: #35413f; font-size: .9rem; font-weight: 750; }
+.agency-maintenance__type-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 4px 0; border-bottom: 1px solid #eff2f1; }
+.agency-maintenance__type-row-name { min-width: 0; overflow-wrap: anywhere; color: #35413f; font-weight: 650; }
+@media (max-width: 600px) {
+  .agency-maintenance__door-help { padding-inline: 14px; }
+  .agency-maintenance__section-heading .agency-maintenance__recurring-action.MuiButton-root { flex: 1 1 auto; }
+}

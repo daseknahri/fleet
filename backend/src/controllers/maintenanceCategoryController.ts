@@ -6,6 +6,8 @@ import MaintenanceCategory from '../models/MaintenanceCategory'
 import MaintenanceCategoryAudit from '../models/MaintenanceCategoryAudit'
 import MaintenanceExpense from '../models/MaintenanceExpense'
 import MaintenanceSchedule from '../models/MaintenanceSchedule'
+import MaintenanceWorkOrder from '../models/MaintenanceWorkOrder'
+import RecurringObligation from '../models/RecurringObligation'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
@@ -210,12 +212,18 @@ export const remove = async (req: Request, res: Response) => {
       res.status(409).send('This is a default category. Archive it instead of deleting it.')
       return
     }
-    const [expenseCount, scheduleCount] = await Promise.all([
+    // 26 Dec 2026 - the one list types bills, recurrent work and
+    // recurrent payments alike, so every referencing door counts:
+    // deleting GPS while a yearly obligation uses it would orphan
+    // the type. Archive instead (history keeps its label).
+    const [expenseCount, scheduleCount, workOrderCount, obligationCount] = await Promise.all([
       MaintenanceExpense.countDocuments({ category: row._id }),
       MaintenanceSchedule.countDocuments({ category: row._id }),
+      MaintenanceWorkOrder.countDocuments({ category: row._id }),
+      RecurringObligation.countDocuments({ category: row._id }),
     ])
-    if (expenseCount + scheduleCount > 0) {
-      res.status(409).send(`Category is in use by ${expenseCount} expense(s) and ${scheduleCount} schedule(s). Deactivate it instead.`)
+    if (expenseCount + scheduleCount + workOrderCount + obligationCount > 0) {
+      res.status(409).send(`Category is in use by ${expenseCount} expense(s), ${scheduleCount} schedule(s), ${workOrderCount} work order(s) and ${obligationCount} recurring payment(s). Deactivate it instead.`)
       return
     }
     await MaintenanceCategoryAudit.create({

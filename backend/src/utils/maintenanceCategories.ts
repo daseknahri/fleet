@@ -141,3 +141,176 @@ export const resolveExpenseClassification = async (input: {
   }
   return { categoryId: systemRow._id.toString(), type: wantedType }
 }
+
+/**
+ * Money/paper types: paid in Papers & recurring money, never
+ * recurrent work. A schedule/garage job of one of these types
+ * completed with a cost would double-count it. Visite is absent on
+ * purpose - taking the car is work, its fee is the payment.
+ * (Defined here so schedule + work-order controllers share it
+ * without a circular import; schedule controller re-exports it.)
+ */
+export const SCHEDULE_MONEY_TYPES: readonly bookcarsTypes.MaintenanceExpenseType[] = [
+  bookcarsTypes.MaintenanceExpenseType.Insurance,
+  bookcarsTypes.MaintenanceExpenseType.Vignette,
+  bookcarsTypes.MaintenanceExpenseType.LoanPayment,
+  bookcarsTypes.MaintenanceExpenseType.Rent,
+  bookcarsTypes.MaintenanceExpenseType.Salaries,
+]
+
+/**
+ * 26 Dec 2026 (recurrent types) - the SAME one owner list now types
+ * recurrent payments and recurrent work, not only bills. No new
+ * collection and no kind/usage field on the category: identity is
+ * the category id, and the fixed enums stay derived mirrors for
+ * money logic (one-per-car paper guard, cash-flow grouping,
+ * schedule money-type refusal), exactly like expense.type.
+ *
+ * - Owner adds "GPS" once (Owner/Manager, ManageExpenseCategories);
+ *   it is then a recurrent-payment type AND a recurrent-work type,
+ *   and money paid under it lands in the GPS expense category.
+ * - System category -> mirror from its systemKey. Custom category
+ *   -> 'other' (a supplied non-'other' work type is kept as the
+ *   mirror fallback, the expense precedent, so a legacy oil
+ *   schedule carrying a custom category still matches its oil job).
+ * - No category but a legacy kind/type (old clients): paper kinds
+ *   and work types map to that kind/type's system category, so new
+ *   and legacy rows converge on one identity. Tax/other obligations
+ *   have no system category and stay category-less (no fake "Tax"
+ *   default is seeded - an owner-created Tax type works as custom).
+ * - A category from another agency, or an archived category for a
+ *   NEW assignment, resolves to null (caller refuses 400). Keeping
+ *   the row's current archived type while editing stays allowed.
+ * - Client-sent kind/type contradicting the category: category
+ *   wins, never a 400 - old admin builds keep working in rollout.
+ */
+
+const KIND_BY_SYSTEM_KEY: Partial<Record<
+  bookcarsTypes.MaintenanceExpenseType,
+  bookcarsTypes.RecurringObligationKind
+>> = {
+  [bookcarsTypes.MaintenanceExpenseType.Insurance]: bookcarsTypes.RecurringObligationKind.Insurance,
+  [bookcarsTypes.MaintenanceExpenseType.Vignette]: bookcarsTypes.RecurringObligationKind.Vignette,
+  [bookcarsTypes.MaintenanceExpenseType.VisiteTechnique]: bookcarsTypes.RecurringObligationKind.Visite,
+  [bookcarsTypes.MaintenanceExpenseType.LoanPayment]: bookcarsTypes.RecurringObligationKind.Loan,
+}
+
+const SYSTEM_KEY_BY_KIND: Partial<Record<
+  bookcarsTypes.RecurringObligationKind,
+  bookcarsTypes.MaintenanceExpenseType
+>> = {
+  [bookcarsTypes.RecurringObligationKind.Insurance]: bookcarsTypes.MaintenanceExpenseType.Insurance,
+  [bookcarsTypes.RecurringObligationKind.Vignette]: bookcarsTypes.MaintenanceExpenseType.Vignette,
+  [bookcarsTypes.RecurringObligationKind.Visite]: bookcarsTypes.MaintenanceExpenseType.VisiteTechnique,
+  [bookcarsTypes.RecurringObligationKind.Loan]: bookcarsTypes.MaintenanceExpenseType.LoanPayment,
+}
+
+export interface ResolvedRecurringClassification {
+  categoryId: string | null
+  kind: bookcarsTypes.RecurringObligationKind
+  categoryName?: string
+  systemKey?: bookcarsTypes.MaintenanceExpenseType
+}
+
+/** Resolve a recurrent payment's type (see block above). */
+export const resolveRecurringClassification = async (input: {
+  supplierId: string
+  categoryId?: string | null
+  kind?: bookcarsTypes.RecurringObligationKind
+  currentCategoryId?: string | null
+}): Promise<ResolvedRecurringClassification | null> => {
+  const { supplierId, categoryId, kind, currentCategoryId } = input
+  if (categoryId) {
+    if (!mongoose.isValidObjectId(categoryId)) {
+      return null
+    }
+    const category = await MaintenanceCategory.findOne({ _id: categoryId, supplier: supplierId })
+    if (!category) {
+      return null
+    }
+    if (!category.active && category._id.toString() !== (currentCategoryId || '')) {
+      return null
+    }
+    return {
+      categoryId: category._id.toString(),
+      kind: (category.systemKey && KIND_BY_SYSTEM_KEY[category.systemKey])
+        || bookcarsTypes.RecurringObligationKind.Other,
+      categoryName: category.name,
+      systemKey: category.systemKey,
+    }
+  }
+  if (!kind) {
+    return null
+  }
+  const systemKey = SYSTEM_KEY_BY_KIND[kind]
+  if (!systemKey) {
+    // tax / other: kind-only, no category (legacy shape preserved).
+    return { categoryId: null, kind }
+  }
+  const systemRows = await ensureSystemCategories(supplierId)
+  const systemRow = systemRows.find((row) => row.systemKey === systemKey)
+  if (!systemRow) {
+    return null
+  }
+  if (!systemRow.active && systemRow._id.toString() !== (currentCategoryId || '')) {
+    return null
+  }
+  return {
+    categoryId: systemRow._id.toString(),
+    kind,
+    categoryName: systemRow.name,
+    systemKey,
+  }
+}
+
+export interface ResolvedWorkClassification {
+  categoryId: string | null
+  type: bookcarsTypes.MaintenanceExpenseType
+  categoryName?: string
+  systemKey?: bookcarsTypes.MaintenanceExpenseType
+}
+
+/** Resolve recurrent work's type - schedule and garage job alike. */
+export const resolveWorkClassification = async (input: {
+  supplierId: string
+  categoryId?: string | null
+  type?: bookcarsTypes.MaintenanceExpenseType
+  currentCategoryId?: string | null
+}): Promise<ResolvedWorkClassification | null> => {
+  const { supplierId, categoryId, type, currentCategoryId } = input
+  if (categoryId) {
+    if (!mongoose.isValidObjectId(categoryId)) {
+      return null
+    }
+    const category = await MaintenanceCategory.findOne({ _id: categoryId, supplier: supplierId })
+    if (!category) {
+      return null
+    }
+    if (!category.active && category._id.toString() !== (currentCategoryId || '')) {
+      return null
+    }
+    return {
+      categoryId: category._id.toString(),
+      type: category.systemKey || type || bookcarsTypes.MaintenanceExpenseType.Other,
+      categoryName: category.name,
+      systemKey: category.systemKey,
+    }
+  }
+  if (!type) {
+    return null
+  }
+  const systemRows = await ensureSystemCategories(supplierId)
+  const systemRow = systemRows.find((row) => row.systemKey === type)
+  if (!systemRow) {
+    return null
+  }
+  if (!systemRow.active && systemRow._id.toString() !== (currentCategoryId || '')) {
+    return null
+  }
+  return {
+    categoryId: systemRow._id.toString(),
+    type,
+    categoryName: systemRow.name,
+    systemKey: type,
+  }
+}

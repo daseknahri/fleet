@@ -18,6 +18,12 @@ const schema = new Schema<env.RecurringObligation>(
     supplier: { type: Schema.Types.ObjectId, required: true, ref: 'User', index: true },
     car: { type: Schema.Types.ObjectId, required: false, ref: 'Car', index: true },
     kind: { type: String, required: true, enum: Object.values(bookcarsTypes.RecurringObligationKind) },
+    // 26 Dec 2026 (recurrent types) - the owner's type: one row of the
+    // ONE MaintenanceCategory list (GPS yearly = a custom category).
+    // kind stays as the derived mirror (system paper kind, else
+    // 'other'); paying stamps this category on the expense so GPS
+    // reports as GPS, not Other. Optional: legacy/tax rows have none.
+    category: { type: Schema.Types.ObjectId, ref: 'MaintenanceCategory', index: true },
     title: { type: String, required: true, trim: true, maxlength: 200 },
     amount: { type: Number, required: true, min: 0.01 },
     frequency: { type: String, required: true, enum: Object.values(bookcarsTypes.RecurringFrequency) },
