@@ -31,18 +31,25 @@ describe('car form paper/credit rows (adjusted C)', () => {
     expect(ui).toContain('uploadCarDocument(car._id!, file, kind, expiryDate)')
   })
 
-  test('amounts upsert the yearly recurrent expense; cleared amount stops it', () => {
+  test('amounts ride the car payload; backend syncs, FE never upserts', () => {
+    // Integrated adjusted C: one door. The backend auto-creates
+    // the yearly recurrent obligations from the car payload; an
+    // FE upsert on top would double them, so it is removed.
     const util = read('admin/src/utils/carPaperObligations.ts')
-    expect(util).toContain('syncCarPaperObligations')
-    expect(util).toContain('RecurringFrequency.Annual')
-    expect(util).toContain('RecurringObligationService.create')
-    expect(util).toContain('RecurringObligationService.update')
-    expect(util).toContain('RecurringObligationService.deactivate')
+    expect(util).toContain('findCarPaperObligation')
+    expect(util).not.toContain('RecurringObligationService.create')
+    expect(util).not.toContain('RecurringObligationService.update')
+    expect(util).not.toContain('RecurringObligationService.deactivate')
     // GPS matches its own obligation, never a paper kind.
     expect(util).toContain('isGps')
+    const backendSync = read('backend/src/utils/carPaperObligations.ts')
+    expect(backendSync).toContain('syncCarPaperObligations')
     for (const page of ['admin/src/pages/CreateCar.tsx', 'admin/src/pages/UpdateCar.tsx']) {
       const ui = read(page)
-      expect(ui).toContain('syncCarPaperObligations({')
+      expect(ui).not.toContain('syncCarPaperObligations({')
+      for (const field of ['insuranceAmount:', 'technicalInspectionAmount:', 'vignetteAmount:', 'gpsAmount:', 'gpsExpiryDate:']) {
+        expect(ui).toContain(field)
+      }
       expect(ui).toContain('onAmountChange={handlePaperAmountChange}')
       expect(ui).toContain('gpsNextDue={gpsNextDueDate || null}')
       // Compact credit/leasing: amount + next due up front, the
@@ -53,8 +60,11 @@ describe('car form paper/credit rows (adjusted C)', () => {
       expect(ui.indexOf('label={strings.NEXT_DUE_DATE}'))
         .toBeLessThan(ui.indexOf('strings.FINANCING_MORE_DETAILS'))
     }
-    // Update loads amounts back from obligations / paperRows.
+    // Update loads amounts back car-first, legacy fallback to
+    // obligations / paperRows.
     const update = read('admin/src/pages/UpdateCar.tsx')
+    expect(update).toContain('_car.insuranceAmount')
+    expect(update).toContain('_car.gpsExpiryDate')
     expect(update).toContain('findCarPaperObligation(obligations, _car._id, kind)')
     expect(update).toContain('_car.paperRows')
   })
@@ -94,10 +104,14 @@ describe('expense dues pay dialog (adjusted C)', () => {
     expect(ui).toContain('uploadCarDocument(car._id!, file, kind, expiryDate)')
   })
 
-  test('expiry edit in car detail syncs next due', () => {
-    const util = read('admin/src/utils/carPaperObligations.ts')
-    expect(util).toContain('Expiry edit in car detail = next due sync')
-    expect(util).toContain('firstDueDate: row.dueDate as Date')
+  test('expiry edit in car detail syncs next due (backend)', () => {
+    // Expiry fields ride the update payload; the backend sync
+    // moves the obligation next due to the edited expiry.
+    const update = read('admin/src/pages/UpdateCar.tsx')
+    expect(update).toContain('insuranceExpiryDate: data.insuranceExpiryDate || null')
+    expect(update).toContain('gpsExpiryDate: data.gpsNextDueDate || null')
+    const backendSync = read('backend/src/utils/carPaperObligations.ts')
+    expect(backendSync).toContain('syncCarPaperObligations')
   })
 
   test('manual bills oil/other maintenance only; agency expense stays', () => {
@@ -120,6 +134,11 @@ describe('expense dues pay dialog (adjusted C)', () => {
     expect(types).toContain('export interface CarPaperRow')
     expect(types).toContain('paperRows?: CarPaperRow[]')
     expect(types).toContain('paperNewExpiryDate?: Date | string')
+    // Union with backend types: amounts + GPS + autoSource kept.
+    expect(types).toContain('insuranceAmount?: number | null')
+    expect(types).toContain('gpsExpiryDate?: Date | string | null')
+    expect(types).toContain('autoSource?: string')
+    expect(types).toContain("Gps = 'gps'")
   })
 
   test('new strings exist in all four languages', () => {

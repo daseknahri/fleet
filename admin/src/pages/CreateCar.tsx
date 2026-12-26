@@ -46,7 +46,6 @@ import MultimediaList from '@/components/MultimediaList'
 import DateBasedPriceEditList from '@/components/DateBasedPriceEditList'
 import DatePicker from '@/components/DatePicker'
 import { CarPaperRows } from '@/components/CarMedia'
-import { syncCarPaperObligations } from '@/utils/carPaperObligations'
 import { UserContextType, useUserContext } from '@/context/UserContext'
 import { Option, Supplier } from '@/models/common'
 import { schema, FormFields, DateBasedPrice } from '@/models/CarForm'
@@ -221,12 +220,6 @@ const CreateCar = () => {
       setValue('gpsAmount', value)
     }
   }
-  const paperAmountRows = (data: FormFields) => ([
-    { kind: bookcarsTypes.RecurringObligationKind.Insurance, label: strings.CAR_DOCUMENT_KIND_INSURANCE, amount: data.insuranceAmount ? Number(data.insuranceAmount) : undefined, dueDate: data.insuranceExpiryDate },
-    { kind: bookcarsTypes.RecurringObligationKind.Visite, label: strings.CAR_DOCUMENT_KIND_TECHNICAL_INSPECTION, amount: data.technicalInspectionAmount ? Number(data.technicalInspectionAmount) : undefined, dueDate: data.technicalInspectionExpiryDate },
-    { kind: bookcarsTypes.RecurringObligationKind.Vignette, label: strings.CAR_DOCUMENT_KIND_VIGNETTE, amount: data.vignetteAmount ? Number(data.vignetteAmount) : undefined, dueDate: data.vignetteExpiryDate },
-    { kind: bookcarsTypes.RecurringObligationKind.Other, label: 'GPS', amount: data.gpsAmount ? Number(data.gpsAmount) : undefined, dueDate: data.gpsNextDueDate },
-  ])
   // Scorecard #17: garage block.
   const garageSince = useWatch({ control, name: 'garageSince' })
   const garageExpectedBack = useWatch({ control, name: 'garageExpectedBack' })
@@ -389,6 +382,14 @@ const CreateCar = () => {
         insuranceExpiryDate: data.insuranceExpiryDate || undefined,
         technicalInspectionExpiryDate: data.technicalInspectionExpiryDate || undefined,
         vignetteExpiryDate: data.vignetteExpiryDate || undefined,
+        // 26 Dec 2026 (adjusted C, integrated): paper/GPS amounts
+        // ride on the car payload; the backend sync auto-creates
+        // the yearly recurrent obligations (one door, no FE upsert).
+        insuranceAmount: data.insuranceAmount ? Number(data.insuranceAmount) : undefined,
+        technicalInspectionAmount: data.technicalInspectionAmount ? Number(data.technicalInspectionAmount) : undefined,
+        vignetteAmount: data.vignetteAmount ? Number(data.vignetteAmount) : undefined,
+        gpsAmount: data.gpsAmount ? Number(data.gpsAmount) : undefined,
+        gpsExpiryDate: data.gpsNextDueDate || undefined,
         // Scorecard #17: garage block — sent only when at least one field
         // is set; empty fields are omitted, never sent as empty strings.
         garage: (data.garageName || data.garageSince || data.garageExpectedBack)
@@ -406,21 +407,9 @@ const CreateCar = () => {
       const car = await CarService.create(payload)
 
       if (car && car._id) {
-        // 26 Dec 2026 (adjusted C): paper/GPS amounts become the
-        // yearly recurrent expenses right away. A sync failure
-        // never loses the car: land on its edit page to retry.
-        try {
-          await syncCarPaperObligations({
-            carId: car._id,
-            carName: data.name,
-            supplier: data.supplier?._id,
-            rows: paperAmountRows(data),
-          })
-          navigate('/cars')
-        } catch (syncErr) {
-          helper.error(syncErr)
-          navigate(`/update-car?cr=${car._id}`)
-        }
+        // Backend already synced the paper/GPS/credit recurrent
+        // obligations from the payload above.
+        navigate('/cars')
       } else {
         helper.error()
       }

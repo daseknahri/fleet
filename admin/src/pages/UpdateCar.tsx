@@ -49,7 +49,7 @@ import CarRangeList from '@/components/CarRangeList'
 import DateBasedPriceEditList from '@/components/DateBasedPriceEditList'
 import DatePicker from '@/components/DatePicker'
 import CarMedia from '@/components/CarMedia'
-import { findCarPaperObligation, syncCarPaperObligations } from '@/utils/carPaperObligations'
+import { findCarPaperObligation } from '@/utils/carPaperObligations'
 import * as RecurringObligationService from '@/services/RecurringObligationService'
 import { Option, Supplier } from '@/models/common'
 import { schema, FormFields, DateBasedPrice } from '@/models/CarForm'
@@ -223,12 +223,6 @@ const UpdateCar = () => {
       setValue('gpsAmount', value)
     }
   }
-  const paperAmountRows = (data: FormFields) => ([
-    { kind: bookcarsTypes.RecurringObligationKind.Insurance, label: strings.CAR_DOCUMENT_KIND_INSURANCE, amount: data.insuranceAmount ? Number(data.insuranceAmount) : undefined, dueDate: data.insuranceExpiryDate },
-    { kind: bookcarsTypes.RecurringObligationKind.Visite, label: strings.CAR_DOCUMENT_KIND_TECHNICAL_INSPECTION, amount: data.technicalInspectionAmount ? Number(data.technicalInspectionAmount) : undefined, dueDate: data.technicalInspectionExpiryDate },
-    { kind: bookcarsTypes.RecurringObligationKind.Vignette, label: strings.CAR_DOCUMENT_KIND_VIGNETTE, amount: data.vignetteAmount ? Number(data.vignetteAmount) : undefined, dueDate: data.vignetteExpiryDate },
-    { kind: bookcarsTypes.RecurringObligationKind.Other, label: 'GPS', amount: data.gpsAmount ? Number(data.gpsAmount) : undefined, dueDate: data.gpsNextDueDate },
-  ])
   // Scorecard #17: garage block.
   const garageSince = useWatch({ control, name: 'garageSince' })
   const garageExpectedBack = useWatch({ control, name: 'garageExpectedBack' })
@@ -410,6 +404,15 @@ const UpdateCar = () => {
         insuranceExpiryDate: data.insuranceExpiryDate || null,
         technicalInspectionExpiryDate: data.technicalInspectionExpiryDate || null,
         vignetteExpiryDate: data.vignetteExpiryDate || null,
+        // 26 Dec 2026 (adjusted C, integrated): amounts ride on
+        // the car payload (null clears); the backend sync updates
+        // / stops the yearly recurrent obligations and an expiry
+        // edit here moves the next due. No FE upsert (one door).
+        insuranceAmount: data.insuranceAmount ? Number(data.insuranceAmount) : null,
+        technicalInspectionAmount: data.technicalInspectionAmount ? Number(data.technicalInspectionAmount) : null,
+        vignetteAmount: data.vignetteAmount ? Number(data.vignetteAmount) : null,
+        gpsAmount: data.gpsAmount ? Number(data.gpsAmount) : null,
+        gpsExpiryDate: data.gpsNextDueDate || null,
         garage: garagePayload,
         comingSoon: data.comingSoon,
         fullyBooked: data.fullyBooked,
@@ -421,14 +424,7 @@ const UpdateCar = () => {
       const status = await CarService.update(payload)
 
       if (status === 200) {
-        // 26 Dec 2026 (adjusted C): paper/GPS amounts upsert the
-        // yearly recurrent expenses (cleared amount stops one).
-        await syncCarPaperObligations({
-          carId: car._id,
-          carName: data.name,
-          supplier: supplier._id,
-          rows: paperAmountRows(data),
-        })
+        // Backend already synced the recurrent obligations.
         helper.info(commonStrings.UPDATED)
       } else {
         helper.error()
@@ -554,13 +550,32 @@ const UpdateCar = () => {
               if (_car.vignetteExpiryDate) {
                 setValue('vignetteExpiryDate', new Date(_car.vignetteExpiryDate))
               }
-              // 26 Dec 2026 (adjusted C): paper/GPS amounts load
-              // back from their recurrent expenses; a paper with
-              // only a last expense (lane A paperRows) prefills
-              // that amount, and saving creates the obligation.
+              // 26 Dec 2026 (adjusted C, integrated): amounts
+              // load back from the car itself (backend source of
+              // truth); legacy cars without them fall back to
+              // their recurrent expense / last paper expense, and
+              // saving adopts that row server-side.
+              if (_car.insuranceAmount != null) {
+                setValue('insuranceAmount', String(_car.insuranceAmount))
+              }
+              if (_car.technicalInspectionAmount != null) {
+                setValue('technicalInspectionAmount', String(_car.technicalInspectionAmount))
+              }
+              if (_car.vignetteAmount != null) {
+                setValue('vignetteAmount', String(_car.vignetteAmount))
+              }
+              if (_car.gpsAmount != null) {
+                setValue('gpsAmount', String(_car.gpsAmount))
+              }
+              if (_car.gpsExpiryDate) {
+                setValue('gpsNextDueDate', new Date(_car.gpsExpiryDate))
+              }
               try {
                 const obligations = await RecurringObligationService.list()
-                const amountOf = (kind: bookcarsTypes.RecurringObligationKind, paperKind: string) => {
+                const amountOf = (kind: bookcarsTypes.RecurringObligationKind, paperKind: string, carAmount?: number) => {
+                  if (carAmount != null) {
+                    return String(carAmount)
+                  }
                   const obligation = findCarPaperObligation(obligations, _car._id, kind)
                   if (obligation) {
                     return String(obligation.amount)
@@ -568,16 +583,21 @@ const UpdateCar = () => {
                   const row = (_car.paperRows || []).find((r) => r.kind === paperKind)
                   return row?.lastExpense?.amount ? String(row.lastExpense.amount) : ''
                 }
-                setValue('insuranceAmount', amountOf(bookcarsTypes.RecurringObligationKind.Insurance, 'insurance'))
-                setValue('technicalInspectionAmount', amountOf(bookcarsTypes.RecurringObligationKind.Visite, 'visite'))
-                setValue('vignetteAmount', amountOf(bookcarsTypes.RecurringObligationKind.Vignette, 'vignette'))
-                const gps = findCarPaperObligation(obligations, _car._id, bookcarsTypes.RecurringObligationKind.Other)
-                if (gps) {
-                  setValue('gpsAmount', String(gps.amount))
-                  setValue('gpsNextDueDate', new Date(gps.firstDueDate))
+                setValue('insuranceAmount', amountOf(bookcarsTypes.RecurringObligationKind.Insurance, 'insurance', _car.insuranceAmount))
+                setValue('technicalInspectionAmount', amountOf(bookcarsTypes.RecurringObligationKind.Visite, 'visite', _car.technicalInspectionAmount))
+                setValue('vignetteAmount', amountOf(bookcarsTypes.RecurringObligationKind.Vignette, 'vignette', _car.vignetteAmount))
+                if (_car.gpsAmount == null) {
+                  const gps = findCarPaperObligation(obligations, _car._id, bookcarsTypes.RecurringObligationKind.Other)
+                  if (gps) {
+                    setValue('gpsAmount', String(gps.amount))
+                    if (!_car.gpsExpiryDate) {
+                      setValue('gpsNextDueDate', new Date(gps.firstDueDate))
+                    }
+                  }
                 }
               } catch {
-                // Amounts stay blank; the car itself still loads.
+                // Car amounts already loaded above; legacy
+                // fallback is best-effort only.
               }
               setValue('insuranceProvider', _car.insuranceProvider || '')
               setValue('insurancePolicyNumber', _car.insurancePolicyNumber || '')
