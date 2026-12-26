@@ -13,7 +13,16 @@ export const isolateLtr = (text: string, language: string): string => (
   language?.startsWith('ar') ? `\u2066${text}\u2069` : text
 )
 
-const formatNumberRaw = (x: number, language: string): string => {
+// Unknown amount (undefined/null/NaN/Infinity/non-number from an
+// optional API field) renders as a dash: never crash the page with
+// undefined.toFixed (update-booking, 26 Dec 2026), never a false 0,
+// never "null MAD" / "NaN MAD".
+const isKnownAmount = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+
+const formatNumberRaw = (x: number | undefined | null, language: string): string => {
+  if (!isKnownAmount(x)) {
+    return '\u2014'
+  }
   const parts: string[] = String(x % 1 !== 0 ? x.toFixed(2) : x).split('.')
   const separator = language === 'en' ? ',' : ' '
   parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, separator)
@@ -21,7 +30,7 @@ const formatNumberRaw = (x: number, language: string): string => {
 }
 
 /** Format a number (bidi-isolated in Arabic, see above). */
-export const formatNumber = (x: number, language: string): string => (
+export const formatNumber = (x: number | undefined | null, language: string): string => (
   isolateLtr(formatNumberRaw(x, language), language)
 )
 
@@ -300,7 +309,10 @@ export const currencyRTL = (currencySymbol: string) => {
  * @param {string} language ISO 639-1 language code
  * @returns {boolean}
  */
-export const formatPrice = (price: number, currency: string, language: string) => {
+export const formatPrice = (price: number | undefined | null, currency: string, language: string) => {
+  if (!isKnownAmount(price)) {
+    return '\u2014'
+  }
   const formatedPrice = formatNumberRaw(price, language)
 
   // Isolate number+currency as ONE token: isolating the number alone
@@ -505,6 +517,9 @@ export const convertPrice = async (amount: number, from: string, to: string): Pr
   }
   const cc = new CurrencyConverter({ from, to, amount })
   const res = await cc.convert()
+  if (!Number.isFinite(res)) {
+    throw new Error(`Currency conversion ${from}->${to} returned no usable rate`)
+  }
   fxRateCache.set(pair, { rate: res / amount, expiresAt: Date.now() + FX_RATE_CACHE_TTL_MS })
   return Number(res.toFixed(2))
 }
@@ -652,8 +667,8 @@ export const distance = (lat1: number, lon1: number, lat2: number, lon2: number,
  * @param {string} language
  * @returns {string}
  */
-export const formatDistance = (d: number, language: string): string => {
-  if (d > 0) {
+export const formatDistance = (d: number | undefined | null, language: string): string => {
+  if (isKnownAmount(d) && d > 0) {
     if (d < 1) {
       d *= 1000
     }

@@ -316,7 +316,7 @@ const Car = ({
             )}
             <div className="car-footer">
               <div className="rating">
-                {car.ratingCount && car.ratingCount > 0 && car.rating && car.rating >= 1 && (
+                {car.ratingCount && car.ratingCount > 0 && typeof car.rating === 'number' && Number.isFinite(car.rating) && car.rating >= 1 && (
                   <>
                     <span className="value">{car.rating.toFixed(1)}</span>
                     <img alt={strings.RATING} src={RatingIcon} />

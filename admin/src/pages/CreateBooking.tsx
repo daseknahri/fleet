@@ -648,7 +648,7 @@ const CreateBooking = () => {
             {carObj?.garage && <FormHelperText error>{helpStrings.GARAGE_CAR_WARNING}</FormHelperText>}
             {carObj && (carObj.deposit !== undefined || carObj.franchiseAmount !== undefined) && (
               <p className="car-money-line" data-testid="create-car-money">
-                {carObj.franchiseAmount !== undefined
+                {carObj.franchiseAmount != null
                   ? strings.CAR_MONEY_LINE
                     .replace('{deposit}', bookcarsHelper.formatPrice(carObj.deposit || 0, commonStrings.CURRENCY, UserService.getLanguage()))
                     .replace('{franchise}', bookcarsHelper.formatPrice(carObj.franchiseAmount, commonStrings.CURRENCY, UserService.getLanguage()))

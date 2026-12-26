@@ -821,9 +821,9 @@ const UpdateBooking = () => {
                 .then((res) => {
                   const allRows = [...(res.rows || []), ...(((res as unknown as { paidInFullRows?: unknown[] }).paidInFullRows || []) as typeof res.rows)]
                   const row = allRows.find((r) => (typeof r.booking === 'string' ? r.booking : r.booking._id) === id) as (typeof res.rows[number] & { paidRent?: number, depositHeld?: number, contractTotal?: number, cashToCollect?: number, chargeCash?: number, overpaidAmount?: number }) | undefined
-                  setCompletedOutstanding(row ? { amount: row.outstandingBalance, currency: row.currency } : { amount: 0, currency: commonStrings.CURRENCY })
+                  setCompletedOutstanding(row ? { amount: Number(row.outstandingBalance || 0), currency: row.currency } : { amount: 0, currency: commonStrings.CURRENCY })
                   setMoneyRow(row ? {
-                    outstanding: row.outstandingBalance,
+                    outstanding: Number(row.outstandingBalance || 0),
                     paidRent: Number(row.paidRent || 0),
                     depositHeld: Number(row.depositHeld || 0),
                     depositDue: Number(row.depositDue || 0),
@@ -1121,7 +1121,7 @@ const UpdateBooking = () => {
           </div>
           {carObj && (carObj.deposit !== undefined || carObj.franchiseAmount !== undefined) && (
             <p className="booking-car-money" data-testid="booking-car-money">
-              {carObj.franchiseAmount !== undefined
+              {carObj.franchiseAmount != null
                 ? strings.CAR_MONEY_LINE
                   .replace('{deposit}', bookcarsHelper.formatPrice(carObj.deposit || 0, commonStrings.CURRENCY, language))
                   .replace('{franchise}', bookcarsHelper.formatPrice(carObj.franchiseAmount, commonStrings.CURRENCY, language))

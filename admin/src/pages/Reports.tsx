@@ -311,7 +311,16 @@ const Reports = () => {
 
   const lang = UserService.getLanguage()
   strings.setLanguage(lang === 'ar' ? 'ar' : lang === 'fr' ? 'fr' : lang === 'es' ? 'es' : 'en')
-  const value = (key: string) => report?.metrics[key] || 0
+  const value = (key: string) => {
+    const metric = Number(report?.metrics[key])
+    return Number.isFinite(metric) ? metric : 0
+  }
+  // Percent from an optional API field: unknown renders as a dash.
+  // A null-only or undefined-only guard lets the other empty value
+  // reach .toFixed and crash the page (26 Dec 2026 sweep).
+  const pct = (amount: number | undefined | null) => (
+    typeof amount === 'number' && Number.isFinite(amount) ? `${amount.toFixed(2)}%` : '\u2014'
+  )
   const money = (n: number) => formatSharedAmount(n, report?.currency || env.CURRENCY)
   const bMoney = (n: number) => formatSharedAmount(n, builderResult?.currency || env.CURRENCY)
   const cards = [['revenueCollected', strings.REVENUE], ['depositsCollected', strings.DEPOSITS], ['receivable', strings.RECEIVABLE], ['expenses', strings.EXPENSES], ['estimatedMargin', strings.MARGIN]]
@@ -368,7 +377,7 @@ const Reports = () => {
               </Box>
             ))}
             <Box sx={{ flex: '1 1 160px', minWidth: 150 }}>
-              <Card><CardContent><Typography color="text.secondary">{strings.UTILIZATION}</Typography><Typography variant="h5" component="h2">{value('utilizationPercent').toFixed(2)}%</Typography><Typography color="text.secondary">{value('bookedVehicleDays')}/{value('fleetCapacityDays')} {strings.RENTED_DAYS} · {strings.UTILIZATION_DEFN}</Typography></CardContent></Card>
+              <Card><CardContent><Typography color="text.secondary">{strings.UTILIZATION}</Typography><Typography variant="h5" component="h2">{pct(value('utilizationPercent'))}</Typography><Typography color="text.secondary">{value('bookedVehicleDays')}/{value('fleetCapacityDays')} {strings.RENTED_DAYS} · {strings.UTILIZATION_DEFN}</Typography></CardContent></Card>
             </Box>
             <Box sx={{ width: '100%' }}>
               <Typography>{strings.CONTRACTS}: {value('contracts')} · {strings.INVOICES}: {value('invoiceCount')} · {strings.PAID_EXPENSES}: {money(value('paidExpenses'))} · {strings.NET_ACCRUED}: {money(value('accruedMargin'))} · {report.timezone} · v{report.metricDictionaryVersion}</Typography>
@@ -466,7 +475,7 @@ const Reports = () => {
                       <TableCell align="right">{bMoney(row.expenses)}</TableCell>
                       <TableCell align="right">{bMoney(row.net)}</TableCell>
                       <TableCell align="right">{row.bookingsCount}</TableCell>
-                      <TableCell align="right">{row.occupancyPct !== undefined ? `${row.occupancyPct.toFixed(2)}%` : '—'}</TableCell>
+                      <TableCell align="right">{pct(row.occupancyPct)}</TableCell>
                     </TableRow>
                     {expandedKey === row.key && (
                       <TableRow>
@@ -497,7 +506,7 @@ const Reports = () => {
                   <TableCell align="right"><strong>{bMoney(builderResult.totals.expenses)}</strong></TableCell>
                   <TableCell align="right"><strong>{bMoney(builderResult.totals.net)}</strong></TableCell>
                   <TableCell align="right"><strong>{builderResult.totals.bookingsCount}</strong></TableCell>
-                  <TableCell align="right"><strong>{builderResult.totals.occupancyPct !== undefined ? `${builderResult.totals.occupancyPct.toFixed(2)}%` : '—'}</strong></TableCell>
+                  <TableCell align="right"><strong>{pct(builderResult.totals.occupancyPct)}</strong></TableCell>
                 </TableRow>
               </TableBody>
             </Table>
@@ -515,7 +524,7 @@ const Reports = () => {
               <Typography variant="h6">{strings.FLEET_TITLE}</Typography>
               <Typography>{strings.FLEET_SUBTITLE}</Typography>
               <Typography sx={{ mt: 1 }}>
-                {strings.FLEET_OCCUPANCY}: <strong>{fleet.fleetOccupancyPct !== null ? `${fleet.fleetOccupancyPct.toFixed(2)}%` : '—'}</strong>
+                {strings.FLEET_OCCUPANCY}: <strong>{pct(fleet.fleetOccupancyPct)}</strong>
                 {' '}({fleet.rentedCarDays}/{fleet.availableCarDays} {strings.RENTED_DAYS}) · {strings.IDLE_CARS}: {fleet.idleCars}/{fleet.fleetSize}{fleet.excludedTrashedCar && fleet.excludedTrashedCar.collected ? ` · ${strings.EXCLUDED_TRASHED_CAR.replace('{amount}', bMoney(fleet.excludedTrashedCar.collected))}` : ''}
               </Typography>
               <TableContainer sx={{ overflowX: 'auto', mt: 1 }}>
@@ -537,7 +546,7 @@ const Reports = () => {
                         <TableCell>{row.carName || strings.DELETED_CAR}</TableCell>
                         <TableCell align="right">{row.bookingsCount}</TableCell>
                         <TableCell align="right">{row.rentedDays}/{fleet.periodDays}</TableCell>
-                        <TableCell align="right">{`${row.occupancyPct.toFixed(2)}%`}</TableCell>
+                        <TableCell align="right">{pct(row.occupancyPct)}</TableCell>
                         <TableCell align="right">{bMoney(row.collected)}</TableCell>
                         <TableCell align="right">{bMoney(row.expenses)}</TableCell>
                         <TableCell align="right">{bMoney(row.net)}</TableCell>
@@ -559,13 +568,13 @@ const Reports = () => {
             {monthly && (
               <Box sx={{ mt: 1 }}>
                 <Typography>
-                  {monthly.month}: {strings.COL_BOOKINGS} {monthly.current.bookings} · {strings.COL_COLLECTED} {bMoney(monthly.current.collected)} · {strings.COL_NET} {bMoney(monthly.current.net)} · {strings.FLEET_OCCUPANCY} {monthly.current.fleetOccupancyPct !== null ? `${monthly.current.fleetOccupancyPct.toFixed(2)}%` : '—'}
+                  {monthly.month}: {strings.COL_BOOKINGS} {monthly.current.bookings} · {strings.COL_COLLECTED} {bMoney(monthly.current.collected)} · {strings.COL_NET} {bMoney(monthly.current.net)} · {strings.FLEET_OCCUPANCY} {pct(monthly.current.fleetOccupancyPct)}
                 </Typography>
                 <Typography>
-                  {strings.VS_PREVIOUS} ({monthly.previousMonth}): {strings.COL_COLLECTED} {monthly.deltas.collected.deltaPct !== null ? `${monthly.deltas.collected.deltaPct.toFixed(2)}%` : '—'} · {strings.COL_BOOKINGS} {monthly.deltas.bookings.deltaPct !== null ? `${monthly.deltas.bookings.deltaPct.toFixed(2)}%` : '—'}
+                  {strings.VS_PREVIOUS} ({monthly.previousMonth}): {strings.COL_COLLECTED} {pct(monthly.deltas.collected.deltaPct)} · {strings.COL_BOOKINGS} {pct(monthly.deltas.bookings.deltaPct)}
                 </Typography>
                 {monthly.topCar && (
-                  <Typography>{strings.TOP_CAR}: {monthly.topCar.carName} — {bMoney(monthly.topCar.collected)} ({`${monthly.topCar.occupancyPct.toFixed(2)}%`})</Typography>
+                  <Typography>{strings.TOP_CAR}: {monthly.topCar.carName} — {bMoney(monthly.topCar.collected)} ({pct(monthly.topCar.occupancyPct)})</Typography>
                 )}
               </Box>
             )}
@@ -575,7 +584,7 @@ const Reports = () => {
               <Typography variant="subtitle1">{strings.PREVIOUS}: {builderResult.comparison.previousFrom.slice(0, 10)} → {builderResult.comparison.previousTo.slice(0, 10)}</Typography>
               {Object.entries(builderResult.comparison.deltas).map(([metric, d]) => (
                 <Typography key={metric}>
-                  {metric}: {strings.PREVIOUS} {metric === 'bookingsCount' ? String(d.previous) : bMoney(d.previous)} · {strings.DELTA} {metric === 'bookingsCount' ? String(d.delta) : bMoney(d.delta)}{d.deltaPct !== null ? ` (${d.deltaPct.toFixed(2)}%)` : ''}
+                  {metric}: {strings.PREVIOUS} {metric === 'bookingsCount' ? String(d.previous) : bMoney(d.previous)} · {strings.DELTA} {metric === 'bookingsCount' ? String(d.delta) : bMoney(d.delta)}{typeof d.deltaPct === 'number' && Number.isFinite(d.deltaPct) ? ` (${pct(d.deltaPct)})` : ''}
                 </Typography>
               ))}
             </Box>

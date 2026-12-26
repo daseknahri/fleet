@@ -453,7 +453,7 @@ const CarList = ({
                     <div className="car-footer">
                       <div className="car-footer-row1">
                         <div className="rating">
-                          {car.rating && car.rating >= 1 && (
+                          {typeof car.rating === 'number' && Number.isFinite(car.rating) && car.rating >= 1 && (
                             <>
                               <span className="value">{car.rating.toFixed(2)}</span>
                               <img alt="Rating" src={RatingIcon} />
