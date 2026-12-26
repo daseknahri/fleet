@@ -1565,7 +1565,7 @@ const QuickCreate = () => {
           )}
           <TextField fullWidth required type="date" label={maintenanceStrings.DATE} value={expenseDate} onChange={(e) => setExpenseDate(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField fullWidth required type="number" label={maintenanceStrings.AMOUNT} value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} inputProps={{ min: 0.01, step: 0.01, inputMode: 'decimal', dir: 'ltr' }} />
-          <TextField fullWidth type="number" label={maintenanceStrings.MILEAGE} value={expenseMileage} onChange={(e) => setExpenseMileage(e.target.value)} inputProps={{ min: 0, step: 1 }} />
+          <TextField fullWidth type="number" label={maintenanceStrings.MILEAGE} value={expenseMileage} onChange={(e) => setExpenseMileage(e.target.value)} inputProps={{ min: 0, step: 1, inputMode: 'numeric', dir: 'ltr' }} />
           <Alert severity="info">{maintenanceStrings.PAPERS_REDIRECT_HINT}</Alert>
           <TextField select fullWidth label={maintenanceStrings.PAID_HOW} value={expensePaidHow} onChange={(e) => setExpensePaidHow(e.target.value as 'unpaid' | 'cash' | 'bank')}>
             <MenuItem value="unpaid">{maintenanceStrings.NOT_PAID_YET}</MenuItem>

@@ -2373,7 +2373,7 @@ return rank(a) - rank(b)
               {dueSchedules.length > 0 && <Typography component="h3" className="agency-maintenance__door-sub">{strings.WORK_DUE} · {dueSchedules.length}</Typography>}
               {dueSchedules.map((schedule) => (
               <div className="agency-maintenance__schedule-row" key={schedule._id}>
-                <div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</span></div>
+                <div><strong>{schedule.title}</strong><span><bdi dir="ltr">{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</bdi></span></div>
                 <span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? <> · <bdi dir="ltr">{new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km</bdi></> : ''}</span>
                 <span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}</span>
                 {canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" variant="contained" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button></span>}
@@ -2413,7 +2413,7 @@ return rank(a) - rank(b)
           <p className="agency-maintenance__door-help">{strings.DOOR_HISTORY_HELP}</p>
           <div className="agency-maintenance__toolbar">
 
-            <TextField size="small" placeholder={strings.SEARCH} slotProps={{ htmlInput: { 'aria-label': strings.SEARCH } }} value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+            <TextField size="small" label={strings.SEARCH} value={keyword} onChange={(event) => setKeyword(event.target.value)} />
 
             <TextField size="small" select label={strings.CATEGORY} value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
 
@@ -2448,7 +2448,7 @@ return rank(a) - rank(b)
 
               <span><span className="agency-maintenance__type">{expenseCategoryLabel(expense, categories)}</span></span>
 
-              <strong className="agency-maintenance__vehicle">{carName(expense)}</strong>
+              <strong className="agency-maintenance__vehicle"><bdi dir="ltr">{carName(expense)}</bdi></strong>
 
               <span><strong>{formatAmount(expense.amount)}</strong>{' '}<span className="agency-maintenance__type">{paymentStatusLabel(paymentStatusOf(expense))}</span></span>
 
@@ -2494,7 +2494,7 @@ return rank(a) - rank(b)
             }
             return activeSchedules.map((schedule) => {
               const dueKm = schedule.effectiveNextDueMileage ?? schedule.nextDueMileage
-              return <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span>{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{dueKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(dueKm)} km` : ''}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km` : ''}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button><Button size="small" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button>{canDeleteSchedule && <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => {
+              return <div className="agency-maintenance__schedule-row" key={schedule._id}><div><strong>{schedule.title}</strong><span><bdi dir="ltr">{!schedule.car || typeof schedule.car === 'string' ? '—' : `${schedule.car.name || '—'}${schedule.car.licensePlate ? ` · ${schedule.car.licensePlate}` : ''}`}</bdi></span></div><span>{schedule.nextDueDate ? formatDate(schedule.nextDueDate) : '—'}{dueKm ? ` · ${new Intl.NumberFormat(uiLocale()).format(dueKm)} km` : ''}</span><span className={`agency-maintenance__status agency-maintenance__status--${schedule.status}`}>{scheduleStatusLabel(schedule.status)}{schedule.dueSoonByMileage && schedule.kmUntilDue !== undefined && schedule.kmUntilDue !== null ? ` · ${new Intl.NumberFormat(uiLocale()).format(schedule.kmUntilDue)} km` : ''}</span>{canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" aria-label={strings.EDIT} onClick={() => openScheduleEdit(schedule)}><EditRoundedIcon /></Button><Button size="small" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button>{canDeleteSchedule && <Button size="small" color="error" aria-label={strings.DELETE} onClick={() => {
  setScheduleDeleteTarget(schedule); setDeleteReason(''); setDeleteError(false)
 }}><DeleteOutlineRoundedIcon /></Button>}</span>}</div>
             })
@@ -2514,7 +2514,7 @@ return rank(a) - rank(b)
             <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={openWorkOrderNew} disabled={cars.length === 0}>{strings.ADD_WORK_ORDER}</Button>
           </div>}
 
-          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : workOrders.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => <div className="agency-maintenance__schedule-row" key={workOrder._id}><div><strong>{workOrder.title}</strong><span>{workOrderCarName(workOrder)}</span></div><span>{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</span><span className={`agency-maintenance__status agency-maintenance__status--${workOrder.status}`}>{workOrderStatusLabel(workOrder.status)}</span>{workOrder.stale && (<span className="agency-maintenance__status agency-maintenance__status--overdue">{strings.STALE}</span>)}<span>{strings.LINKED_EXPENSES}: {workOrder.expenseCount || 0} · {formatAmount(workOrder.expenseTotal || 0)}</span>{canManageExpenses && <span className="agency-maintenance__actions">{workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled && <Button size="small" variant="contained" onClick={() => openWorkOrderEdit(workOrder, true)}>{strings.COMPLETE_JOB}</Button>}<Button size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} onClick={() => {
+          {loading ? <div className="agency-maintenance__skeletons" aria-busy="true" aria-label={strings.LOADING}><Skeleton height={52} /></div> : workOrders.length === 0 ? <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.NO_WORK_ORDERS}</div> : workOrders.map((workOrder) => <div className="agency-maintenance__schedule-row" key={workOrder._id}><div><strong>{workOrder.title}</strong><span><bdi dir="ltr">{workOrderCarName(workOrder)}</bdi></span></div><span><bdi dir="ltr">{formatDate(workOrder.scheduledStart)} → {formatDate(workOrder.scheduledEnd)}</bdi></span><span className={`agency-maintenance__status agency-maintenance__status--${workOrder.status}`}>{workOrderStatusLabel(workOrder.status)}</span>{workOrder.stale && (<span className="agency-maintenance__status agency-maintenance__status--overdue">{strings.STALE}</span>)}<span>{strings.LINKED_EXPENSES}: {workOrder.expenseCount || 0} · {formatAmount(workOrder.expenseTotal || 0)}</span>{canManageExpenses && <span className="agency-maintenance__actions">{workOrder.status !== bookcarsTypes.WorkOrderStatus.Completed && workOrder.status !== bookcarsTypes.WorkOrderStatus.Cancelled && <Button size="small" variant="contained" onClick={() => openWorkOrderEdit(workOrder, true)}>{strings.COMPLETE_JOB}</Button>}<Button size="small" aria-label={strings.EDIT} onClick={() => openWorkOrderEdit(workOrder)}><EditRoundedIcon /></Button><Button size="small" color="error" aria-label={strings.DELETE} disabled={(workOrder.expenseCount || 0) > 0} title={(workOrder.expenseCount || 0) > 0 ? strings.DELETE_BLOCKED_LINKED : undefined} onClick={() => {
  setWorkOrderDeleteTarget(workOrder); setDeleteReason(''); setDeleteError(false)
 }}><DeleteOutlineRoundedIcon /></Button></span>}</div>)}
 
@@ -2544,7 +2544,7 @@ return rank(a) - rank(b)
 
           <div className="agency-maintenance__section-heading"><Typography component="h2">{strings.CATEGORY_REPORT}<HelpIcon text={strings.HELP_REPORT} /></Typography><strong>{formatAmount(report.total)}</strong></div>
 
-          {report.byCategory.map((row) => <div className="agency-maintenance__report-row" key={row.category || 'none'}><span>{row.systemKey && row.name === row.systemKey ? typeLabel(row.systemKey as bookcarsTypes.MaintenanceExpenseType) : row.name || strings.UNCATEGORISED}</span><span>{row.count} · {row.receipts} {strings.RECEIPTS} · {strings.PAID} {formatAmount(row.paidTotal ?? 0)}{row.untracked ? ` (${row.untracked} ${strings.UNPAID})` : ''}</span><strong>{formatAmount(row.total)}</strong></div>)}
+          {report.byCategory.map((row) => <div className="agency-maintenance__report-row agency-maintenance__report-row--total" key={row.category || 'none'}><span>{row.systemKey && row.name === row.systemKey ? typeLabel(row.systemKey as bookcarsTypes.MaintenanceExpenseType) : row.name || strings.UNCATEGORISED}</span><span>{row.count} · {row.receipts} {strings.RECEIPTS} · {strings.PAID} {formatAmount(row.paidTotal ?? 0)}{row.untracked ? ` (${row.untracked} ${strings.UNPAID})` : ''}</span><strong>{formatAmount(row.total)}</strong></div>)}
 
         </section> : null}
           </AccordionDetails>
@@ -3015,7 +3015,7 @@ return null
 
         <DialogContent className="agency-maintenance__form">
 
-          {completeTarget && <Typography variant="body2">{!completeTarget.car || typeof completeTarget.car === 'string' ? '—' : `${completeTarget.car.name || '—'}${completeTarget.car.licensePlate ? ` · ${completeTarget.car.licensePlate}` : ''}`}</Typography>}
+          {completeTarget && <Typography variant="body2"><bdi dir="ltr">{!completeTarget.car || typeof completeTarget.car === 'string' ? '—' : `${completeTarget.car.name || '—'}${completeTarget.car.licensePlate ? ` · ${completeTarget.car.licensePlate}` : ''}`}</bdi></Typography>}
 
           {completeError && <Alert severity="error">{completeErrorMessage || strings.COMPLETE_SERVICE_ERROR}</Alert>}
 
@@ -3102,7 +3102,7 @@ return
             usualSystemKeys={SCHEDULE_TYPES}
             systemLabel={typeLabel}
             label={strings.TYPE}
-            helperText={strings.WORK_TYPE_HELP}
+            helperText={strings.GARAGE_TYPE_HELP}
             required
             canManageTypes={canManageCategories}
             onAddType={() => setTypeDialogReturn('workOrder')}
@@ -3190,7 +3190,7 @@ return
 
             <TextField fullWidth required type="date" label={strings.DATE} value={paymentForm.date} onChange={(event) => setPaymentForm((current) => ({ ...current, date: event.target.value }))} InputLabelProps={{ shrink: true }} />
 
-            <TextField fullWidth required type="number" label={strings.AMOUNT} value={paymentForm.amount} onChange={(event) => setPaymentForm((current) => ({ ...current, amount: event.target.value }))} inputProps={{ min: 0.01, step: 0.01, max: paymentTarget ? paymentRemainingOf(paymentTarget) : MAX_MONEY_AMOUNT }} />
+            <TextField fullWidth required type="number" label={strings.AMOUNT} value={paymentForm.amount} onChange={(event) => setPaymentForm((current) => ({ ...current, amount: event.target.value }))} inputProps={{ min: 0.01, step: 0.01, max: paymentTarget ? paymentRemainingOf(paymentTarget) : MAX_MONEY_AMOUNT, inputMode: 'decimal', dir: 'ltr' }} />
 
             <TextField
               select
