@@ -254,6 +254,7 @@ const CAR_KINDS = [
   bookcarsTypes.RecurringObligationKind.Visite,
 ]
 
+
 const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, defaultMethod }: Props) => {
   const [month, setMonth] = useState(currentMonth())
   const [items, setItems] = useState<bookcarsTypes.RecurringDueItem[]>([])
@@ -332,6 +333,10 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
       setNotice({ severity: 'error', text: strings.REMAINING.replace('{amount}', formatAmount(remaining)) })
       return
     }
+    // 26 Dec 2026 (adjusted C): Pay is money + method only. The
+    // paper itself is separate, in the car detail: delete the old
+    // paper, add the new one, edit its expiry there (that syncs
+    // the next due). Nothing paper-shaped is forced here.
     savingRef.current = true
     setSaving(true)
     try {

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react'
 import {
+  Button,
   IconButton,
   TextField,
   Typography,
@@ -28,6 +29,16 @@ export interface CarPaperExpiries {
   vignette?: Date | null
 }
 
+/** 26 Dec 2026 (adjusted C): amount per paper row (+ GPS). Saving
+ * the car form upserts the yearly recurrent expense from these. */
+export interface CarPaperAmounts {
+  insurance?: string
+  technicalInspection?: string
+  vignette?: string
+  gps?: string
+}
+export type CarPaperAmountKey = keyof CarPaperAmounts
+
 interface CarMediaProps {
   car: bookcarsTypes.Car
   className?: string
@@ -39,6 +50,10 @@ interface CarMediaProps {
   /** Form-owned paper expiry dates for the documents rows. */
   expiries?: CarPaperExpiries
   onExpiryChange?: (kind: bookcarsTypes.CarDocumentKind, date: Date | null) => void
+  amounts?: CarPaperAmounts
+  onAmountChange?: (key: CarPaperAmountKey, value: string) => void
+  gpsNextDue?: Date | null
+  onGpsNextDueChange?: (date: Date | null) => void
 }
 
 /** F5b (W2-14): localised labels — raw enum values are never rendered. */
@@ -86,6 +101,10 @@ const parsePaperDate = (value: string): Date | null => {
 interface CarPaperRowsProps {
   expiries: CarPaperExpiries
   onExpiryChange: (kind: bookcarsTypes.CarDocumentKind, date: Date | null) => void
+  amounts?: CarPaperAmounts
+  onAmountChange?: (key: CarPaperAmountKey, value: string) => void
+  gpsNextDue?: Date | null
+  onGpsNextDueChange?: (date: Date | null) => void
   documents?: bookcarsTypes.CarDocument[]
   uploading?: boolean
   /** CreateCar: the car does not exist yet, uploads unlock after
@@ -109,6 +128,10 @@ interface CarPaperRowsProps {
 export const CarPaperRows = ({
   expiries,
   onExpiryChange,
+  amounts,
+  onAmountChange,
+  gpsNextDue,
+  onGpsNextDueChange,
   documents = [],
   uploading = false,
   uploadDisabled = false,
@@ -125,24 +148,28 @@ export const CarPaperRows = ({
     expiryLabel: string
     value: string
     onDateChange: (value: string) => void
+    amountKey?: CarPaperAmountKey
   }> = [
     {
       kind: bookcarsTypes.CarDocumentKind.Insurance,
       expiryLabel: strings.INSURANCE_EXPIRY,
       value: paperDateValue(expiries.insurance),
       onDateChange: (value) => onExpiryChange(bookcarsTypes.CarDocumentKind.Insurance, parsePaperDate(value)),
+      amountKey: 'insurance',
     },
     {
       kind: bookcarsTypes.CarDocumentKind.TechnicalInspection,
       expiryLabel: strings.TECHNICAL_INSPECTION_EXPIRY,
       value: paperDateValue(expiries.technicalInspection),
       onDateChange: (value) => onExpiryChange(bookcarsTypes.CarDocumentKind.TechnicalInspection, parsePaperDate(value)),
+      amountKey: 'technicalInspection',
     },
     {
       kind: bookcarsTypes.CarDocumentKind.Vignette,
       expiryLabel: strings.VIGNETTE_EXPIRY,
       value: paperDateValue(expiries.vignette),
       onDateChange: (value) => onExpiryChange(bookcarsTypes.CarDocumentKind.Vignette, parsePaperDate(value)),
+      amountKey: 'vignette',
     },
     {
       kind: bookcarsTypes.CarDocumentKind.Other,
@@ -178,6 +205,18 @@ export const CarPaperRows = ({
           <div key={row.kind} className="car-paper-block">
             <div className="car-paper-row">
               <span className="car-paper-label">{label}</span>
+              {row.amountKey && onAmountChange && (
+                <TextField
+                  size="small"
+                  type="number"
+                  variant="standard"
+                  placeholder={strings.PAPER_AMOUNT}
+                  value={amounts?.[row.amountKey] || ''}
+                  onChange={(e) => onAmountChange(row.amountKey as CarPaperAmountKey, e.target.value)}
+                  className="car-paper-amount"
+                  slotProps={{ htmlInput: { 'aria-label': `${strings.PAPER_AMOUNT} — ${label}`, min: 0, step: '0.01', inputMode: 'decimal', dir: 'ltr' } }}
+                />
+              )}
               <TextField
                 size="small"
                 type="date"
@@ -187,16 +226,21 @@ export const CarPaperRows = ({
                 className="car-paper-date"
                 slotProps={{ htmlInput: { 'aria-label': row.expiryLabel, dir: 'ltr' } }}
               />
-              <IconButton
+              {/* Paper is separate + manual (adjusted C): add the
+                  new paper here, delete the old one on its line
+                  below. Pay never forces an upload. */}
+              <Button
                 size="small"
-                className="car-paper-upload"
+                variant="text"
+                className="car-paper-add"
+                startIcon={<UploadIcon className="icon" />}
                 aria-label={uploadLabel}
                 title={uploadLabel}
                 disabled={uploading || uploadDisabled || !onUpload}
                 onClick={() => handleUploadClick(row.kind)}
               >
-                <UploadIcon className="icon" />
-              </IconButton>
+                {strings.PAPER_ADD_NEW}
+              </Button>
               <input
                 id={`${idPrefix}-${row.kind}`}
                 ref={(el) => {
@@ -234,8 +278,9 @@ export const CarPaperRows = ({
                   {onDelete && (
                     <IconButton
                       size="small"
-                      className="car-paper-doc-action"
+                      className="car-paper-doc-action car-paper-delete"
                       aria-label={`${commonStrings.DELETE} — ${name}`}
+                      title={`${commonStrings.DELETE} — ${name}`}
                       onClick={() => onDelete(doc)}
                     >
                       <DeleteIcon className="icon" />
@@ -247,6 +292,33 @@ export const CarPaperRows = ({
           </div>
         )
       })}
+      {onAmountChange && onGpsNextDueChange && (
+        <div className="car-paper-block">
+          <div className="car-paper-row">
+            <span className="car-paper-label">GPS</span>
+            <TextField
+              size="small"
+              type="number"
+              variant="standard"
+              placeholder={strings.PAPER_AMOUNT}
+              value={amounts?.gps || ''}
+              onChange={(e) => onAmountChange('gps', e.target.value)}
+              className="car-paper-amount"
+              slotProps={{ htmlInput: { 'aria-label': `${strings.PAPER_AMOUNT} — GPS`, min: 0, step: '0.01', inputMode: 'decimal', dir: 'ltr' } }}
+            />
+            <TextField
+              size="small"
+              type="date"
+              variant="standard"
+              value={paperDateValue(gpsNextDue)}
+              onChange={(e) => onGpsNextDueChange(parsePaperDate(e.target.value))}
+              className="car-paper-date"
+              slotProps={{ htmlInput: { 'aria-label': strings.GPS_NEXT_DUE, dir: 'ltr' } }}
+            />
+          </div>
+        </div>
+      )}
+      <p className="car-paper-auto-note">{strings.PAPER_AUTO_EXPENSE_NOTE}</p>
     </div>
   )
 }
@@ -259,7 +331,7 @@ export const CarPaperRows = ({
  * privately stored (insurance, technical inspection, vignette, other)
  * and downloaded through the authenticated document route.
  */
-const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpiryChange }: CarMediaProps) => {
+const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpiryChange, amounts, onAmountChange, gpsNextDue, onGpsNextDueChange }: CarMediaProps) => {
   const [images, setImages] = useState<string[]>(car.images || [])
   const [documents, setDocuments] = useState<bookcarsTypes.CarDocument[]>(car.documents || [])
   const [uploading, setUploading] = useState(false)
@@ -424,6 +496,10 @@ const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpir
         <CarPaperRows
           expiries={expiries || localExpiries}
           onExpiryChange={handleExpiryChange}
+          amounts={amounts}
+          onAmountChange={onAmountChange}
+          gpsNextDue={gpsNextDue}
+          onGpsNextDueChange={onGpsNextDueChange}
           documents={documents}
           uploading={uploading}
           idPrefix={`upload-car-document-${car._id}`}

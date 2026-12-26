@@ -49,6 +49,8 @@ import CarRangeList from '@/components/CarRangeList'
 import DateBasedPriceEditList from '@/components/DateBasedPriceEditList'
 import DatePicker from '@/components/DatePicker'
 import CarMedia from '@/components/CarMedia'
+import { findCarPaperObligation, syncCarPaperObligations } from '@/utils/carPaperObligations'
+import * as RecurringObligationService from '@/services/RecurringObligationService'
 import { Option, Supplier } from '@/models/common'
 import { schema, FormFields, DateBasedPrice } from '@/models/CarForm'
 
@@ -147,6 +149,11 @@ const UpdateCar = () => {
       insuranceExpiryDate: null,
       technicalInspectionExpiryDate: null,
       vignetteExpiryDate: null,
+      insuranceAmount: '',
+      technicalInspectionAmount: '',
+      vignetteAmount: '',
+      gpsAmount: '',
+      gpsNextDueDate: null,
       garageName: '',
       garageSince: null,
       garageExpectedBack: null,
@@ -199,6 +206,29 @@ const UpdateCar = () => {
       setValue('vignetteExpiryDate', date)
     }
   }
+  // 26 Dec 2026 (adjusted C): paper/GPS amounts + GPS next due.
+  const insuranceAmount = useWatch({ control, name: 'insuranceAmount' })
+  const technicalInspectionAmount = useWatch({ control, name: 'technicalInspectionAmount' })
+  const vignetteAmount = useWatch({ control, name: 'vignetteAmount' })
+  const gpsAmount = useWatch({ control, name: 'gpsAmount' })
+  const gpsNextDueDate = useWatch({ control, name: 'gpsNextDueDate' })
+  const handlePaperAmountChange = (key: 'insurance' | 'technicalInspection' | 'vignette' | 'gps', value: string) => {
+    if (key === 'insurance') {
+      setValue('insuranceAmount', value)
+    } else if (key === 'technicalInspection') {
+      setValue('technicalInspectionAmount', value)
+    } else if (key === 'vignette') {
+      setValue('vignetteAmount', value)
+    } else {
+      setValue('gpsAmount', value)
+    }
+  }
+  const paperAmountRows = (data: FormFields) => ([
+    { kind: bookcarsTypes.RecurringObligationKind.Insurance, label: strings.CAR_DOCUMENT_KIND_INSURANCE, amount: data.insuranceAmount ? Number(data.insuranceAmount) : undefined, dueDate: data.insuranceExpiryDate },
+    { kind: bookcarsTypes.RecurringObligationKind.Visite, label: strings.CAR_DOCUMENT_KIND_TECHNICAL_INSPECTION, amount: data.technicalInspectionAmount ? Number(data.technicalInspectionAmount) : undefined, dueDate: data.technicalInspectionExpiryDate },
+    { kind: bookcarsTypes.RecurringObligationKind.Vignette, label: strings.CAR_DOCUMENT_KIND_VIGNETTE, amount: data.vignetteAmount ? Number(data.vignetteAmount) : undefined, dueDate: data.vignetteExpiryDate },
+    { kind: bookcarsTypes.RecurringObligationKind.Other, label: 'GPS', amount: data.gpsAmount ? Number(data.gpsAmount) : undefined, dueDate: data.gpsNextDueDate },
+  ])
   // Scorecard #17: garage block.
   const garageSince = useWatch({ control, name: 'garageSince' })
   const garageExpectedBack = useWatch({ control, name: 'garageExpectedBack' })
@@ -391,6 +421,14 @@ const UpdateCar = () => {
       const status = await CarService.update(payload)
 
       if (status === 200) {
+        // 26 Dec 2026 (adjusted C): paper/GPS amounts upsert the
+        // yearly recurrent expenses (cleared amount stops one).
+        await syncCarPaperObligations({
+          carId: car._id,
+          carName: data.name,
+          supplier: supplier._id,
+          rows: paperAmountRows(data),
+        })
         helper.info(commonStrings.UPDATED)
       } else {
         helper.error()
@@ -515,6 +553,31 @@ const UpdateCar = () => {
               }
               if (_car.vignetteExpiryDate) {
                 setValue('vignetteExpiryDate', new Date(_car.vignetteExpiryDate))
+              }
+              // 26 Dec 2026 (adjusted C): paper/GPS amounts load
+              // back from their recurrent expenses; a paper with
+              // only a last expense (lane A paperRows) prefills
+              // that amount, and saving creates the obligation.
+              try {
+                const obligations = await RecurringObligationService.list()
+                const amountOf = (kind: bookcarsTypes.RecurringObligationKind, paperKind: string) => {
+                  const obligation = findCarPaperObligation(obligations, _car._id, kind)
+                  if (obligation) {
+                    return String(obligation.amount)
+                  }
+                  const row = (_car.paperRows || []).find((r) => r.kind === paperKind)
+                  return row?.lastExpense?.amount ? String(row.lastExpense.amount) : ''
+                }
+                setValue('insuranceAmount', amountOf(bookcarsTypes.RecurringObligationKind.Insurance, 'insurance'))
+                setValue('technicalInspectionAmount', amountOf(bookcarsTypes.RecurringObligationKind.Visite, 'visite'))
+                setValue('vignetteAmount', amountOf(bookcarsTypes.RecurringObligationKind.Vignette, 'vignette'))
+                const gps = findCarPaperObligation(obligations, _car._id, bookcarsTypes.RecurringObligationKind.Other)
+                if (gps) {
+                  setValue('gpsAmount', String(gps.amount))
+                  setValue('gpsNextDueDate', new Date(gps.firstDueDate))
+                }
+              } catch {
+                // Amounts stay blank; the car itself still loads.
               }
               setValue('insuranceProvider', _car.insuranceProvider || '')
               setValue('insurancePolicyNumber', _car.insurancePolicyNumber || '')
@@ -1022,11 +1085,6 @@ const UpdateCar = () => {
               <InfoIcon />
               <span>{strings.FINANCING_HEADING}</span><HelpIcon text={helpStrings.CAR_C14} />
             </div>
-            <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.FINANCING_HELP}</p>
-            <FinancingGuide
-              type={financingType || undefined}
-              incomplete={showLoanFields && !(Number(financingInstalmentWatch) > 0 && Number(financingDurationWatch) >= 1 && !!financingFirstDueDate)}
-            />
 
             <FormControl fullWidth margin="dense">
               <InputLabel>{strings.FINANCING_TYPE}</InputLabel>
@@ -1045,6 +1103,39 @@ const UpdateCar = () => {
               </Select>
             </FormControl>
 
+            {/* 26 Dec 2026 (adjusted C) compact credit/leasing:
+                type + amount + next due up front (the due is
+                derived from these, never retyped as an
+                expense); the rest sits in More details. */}
+            {showLoanFields && (<>
+            <FormControl fullWidth margin="dense">
+              <TextField
+                label={`${strings.INSTALMENT_AMOUNT} (${commonStrings.CURRENCY})`}
+                {...register('financingInstalmentAmount')}
+                variant="standard"
+                autoComplete="off"
+                error={!!errors.financingInstalmentAmount}
+                helperText={errors.financingInstalmentAmount?.message || helpStrings.CAR_C16}
+                slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.01 } }}
+              />
+            </FormControl>
+            <FormControl fullWidth margin="dense">
+              <DatePicker
+                label={strings.NEXT_DUE_DATE}
+                value={financingNextDueDate || undefined}
+                variant="standard"
+                onChange={(date) => setValue('financingNextDueDate', date)}
+                language={(user && user.language) || env.DEFAULT_LANGUAGE}
+              />
+            </FormControl>
+            </>)}
+            <details className="car-help-details">
+              <summary>{strings.FINANCING_MORE_DETAILS}</summary>
+            <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.FINANCING_HELP}</p>
+            <FinancingGuide
+              type={financingType || undefined}
+              incomplete={showLoanFields && !(Number(financingInstalmentWatch) > 0 && Number(financingDurationWatch) >= 1 && !!financingFirstDueDate)}
+            />
             <FormControl fullWidth margin="dense">
               <TextField
                 label={`${strings.PURCHASE_PRICE} (${commonStrings.CURRENCY})`}
@@ -1067,17 +1158,6 @@ const UpdateCar = () => {
               />
             </FormControl>
 
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={`${strings.INSTALMENT_AMOUNT} (${commonStrings.CURRENCY})`}
-                {...register('financingInstalmentAmount')}
-                variant="standard"
-                autoComplete="off"
-                error={!!errors.financingInstalmentAmount}
-                helperText={errors.financingInstalmentAmount?.message || helpStrings.CAR_C16}
-                slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.01 } }}
-              />
-            </FormControl>
 
             <FormControl fullWidth margin="dense">
               <TextField
@@ -1113,15 +1193,6 @@ const UpdateCar = () => {
               />
             </FormControl>
 
-            <FormControl fullWidth margin="dense">
-              <DatePicker
-                label={strings.NEXT_DUE_DATE}
-                value={financingNextDueDate || undefined}
-                variant="standard"
-                onChange={(date) => setValue('financingNextDueDate', date)}
-                language={(user && user.language) || env.DEFAULT_LANGUAGE}
-              />
-            </FormControl>
 
             <FormControl fullWidth margin="dense">
               <TextField
@@ -1157,6 +1228,7 @@ const UpdateCar = () => {
               </Alert>
             )}
             </>)}
+            </details>
 
             {/* 26 Dec 2026 compact papers: ONE documents block.
                 Each paper is one row (label + expiry date + its own
@@ -1177,6 +1249,10 @@ const UpdateCar = () => {
                   vignette: vignetteExpiryDate || null,
                 }}
                 onExpiryChange={handlePaperExpiryChange}
+                amounts={{ insurance: insuranceAmount || '', technicalInspection: technicalInspectionAmount || '', vignette: vignetteAmount || '', gps: gpsAmount || '' }}
+                onAmountChange={handlePaperAmountChange}
+                gpsNextDue={gpsNextDueDate || null}
+                onGpsNextDueChange={(date) => setValue('gpsNextDueDate', date)}
               />
             )}
 

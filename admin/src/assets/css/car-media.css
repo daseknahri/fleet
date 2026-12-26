@@ -99,6 +99,12 @@ div.car-media .car-media-upload-label {
   padding-bottom: 4px;
 }
 
+.car-paper-add {
+  flex: 0 0 auto;
+  min-height: 40px;
+  white-space: nowrap;
+}
+
 .car-paper-upload {
   flex: 0 0 auto;
   min-width: 40px;
@@ -137,4 +143,26 @@ div.car-media .car-media-upload-label {
   min-width: 36px;
   min-height: 36px;
   padding: 6px;
+}
+
+/* 26 Dec 2026 (adjusted C): amount sits in the same compact row
+   (label + amount + expiry/next-due + upload); the auto recurrent
+   expense note is one small line under the rows. */
+.car-paper-amount {
+  flex: 0 1 92px;
+  min-width: 64px;
+}
+
+.car-paper-amount input {
+  font-size: 0.92rem;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  text-align: end;
+}
+
+.car-paper-auto-note {
+  font-size: 0.8rem;
+  color: #5f6b68;
+  margin: 6px 0 0;
+  text-align: start;
 }

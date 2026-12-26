@@ -2288,6 +2288,8 @@ export interface Car {
   // dashboard credit queue can show real arrears (financingSchedule's
   // recordedPaidAmount). Absent = not attached by that endpoint.
   financingPaidAmount?: number
+  // 26 Dec 2026 (lane A): agency-only paper rows from getCar.
+  paperRows?: CarPaperRow[]
   insuranceExpiryDate?: Date
   technicalInspectionExpiryDate?: Date
   vignetteExpiryDate?: Date
@@ -3262,6 +3264,8 @@ export interface MaintenanceExpense {
   recurringKey?: string
   recurringPeriod?: string
   recurringObligation?: string | null
+  // 26 Dec 2026 (lane A): new paper expiry carried by the payment.
+  paperNewExpiryDate?: Date | string
   createdAt?: Date
   updatedAt?: Date
 }
@@ -3359,6 +3363,22 @@ export interface RecordRecurringPaymentPayload {
   date?: Date | string
   reference?: string
   note?: string
+  // 26 Dec 2026 (adjusted C, lane A API): paying a paper
+  // (insurance/vignette/visite) carries its NEW expiry date; the
+  // server stores it and moves the car paper row once the period
+  // is fully covered. Refused for non-paper kinds.
+  newExpiryDate?: Date | string
+}
+
+/** 26 Dec 2026 (lane A): one car paper row attached by getCar for
+ * the agency only — expiry, status, last expense, next due. */
+export interface CarPaperRow {
+  kind: 'insurance' | 'vignette' | 'visite'
+  expiryDate?: Date | string
+  status?: string
+  lastExpense?: { _id?: string, date?: Date | string, amount?: number, paidAmount?: number } | null
+  nextDueDate?: Date | string
+  amount?: number
 }
 
 /** Monthly cash-flow summary: rental income in, grouped outs, net.
@@ -3425,6 +3445,9 @@ export interface UpsertMaintenanceExpensePayload {
   // Soft natural-duplicate warning bypass: resend with true after
   // the operator confirms a second, genuinely separate recording.
   confirmDuplicate?: boolean
+  // 26 Dec 2026 (adjusted C, lane A API): a paper-type expense for
+  // a car carries the paper's new expiry; refused otherwise.
+  newExpiryDate?: Date | string
 }
 
 /**
@@ -3476,6 +3499,10 @@ export interface CreateMaintenanceExpensePaymentPayload {
   idempotencyKey?: string
   // Soft natural-duplicate warning bypass (see expense payload).
   confirmDuplicate?: boolean
+  // 26 Dec 2026 (adjusted C, lane A API): paying a paper bill
+  // carries its new expiry date (stored on partial, applied to
+  // the car paper row on full cover).
+  newExpiryDate?: Date | string
 }
 
 /**
