@@ -152,6 +152,26 @@ const verifyTokenOptional = async (req: Request, res: Response, next: NextFuncti
         && !(sessionData.sid && await RevokedSession.exists({ sid: sessionData.sid }))
       ) {
         req.user = { _id: user._id.toString(), type: user.type as bookcarsTypes.UserType }
+        // Fix round 2 (26 Dec 2026): staff carry their agency
+        // context on optional routes too (getCar car detail is
+        // one). Without it a manager read as public: credit/paper
+        // amounts stripped, and a car save then cleared them.
+        // Ambiguous/no membership stays anonymous-agency, never 403
+        // on a public route.
+        if (user.type === bookcarsTypes.UserType.Staff) {
+          const memberships = await AgencyMembership.find({
+            user: user._id,
+            status: bookcarsTypes.AgencyMembershipStatus.Active,
+          }).select('_id supplier role').limit(2).lean()
+          if (hasUniqueActiveMembershipCount(memberships.length)) {
+            const [membership] = memberships
+            req.agency = {
+              supplierId: membership.supplier.toString(),
+              role: membership.role,
+              membershipId: membership._id.toString(),
+            }
+          }
+        }
       }
     }
   } catch (err) {

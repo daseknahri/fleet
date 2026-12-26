@@ -1276,7 +1276,16 @@ export const reversePayment = async (req: Request, res: Response) => {
     payment.reversalReason = reason
     payment.reversalMovement = movement ? movement._id : undefined
     await payment.save()
-    await recomputeExpensePaid(expense._id)
+    const declaredBefore = Number(expense.paidAmount || 0)
+    const recomputedAfterReverse = await recomputeExpensePaid(expense._id)
+    if (declaredBefore > recomputedAfterReverse + Number(payment.amount || 0) + 0.005) {
+      // Fix round 2: declared legacy paid (no payment rows) is not
+      // erased by reversing a later top-up payment.
+      await MaintenanceExpense.updateOne(
+        { _id: expense._id },
+        { $set: { paidAmount: Math.round((declaredBefore - Number(payment.amount || 0)) * 100) / 100 } },
+      )
+    }
     // Reversing the payment that renewed a paper rolls the expiry
     // back to the due date (car blocks again) instead of leaving a
     // paid-for expiry behind unpaid money.
@@ -1291,8 +1300,16 @@ export const reversePayment = async (req: Request, res: Response) => {
             : expense.type === bookcarsTypes.MaintenanceExpenseType.VisiteTechnique
               ? 'technicalInspectionExpiryDate'
               : null
+        // Day granularity: pay stores the expiry at dayStart
+        // while paperNewExpiryDate keeps the raw time, so an exact
+        // timestamp compare never matched and rollback never ran.
+        const sameDay = (a: Date, b: Date) => {
+          const x = new Date(a); x.setHours(0, 0, 0, 0)
+          const y = new Date(b); y.setHours(0, 0, 0, 0)
+          return x.getTime() === y.getTime()
+        }
         if (car && field && car[field]
-          && new Date(car[field] as Date).getTime() === new Date(expense.paperNewExpiryDate).getTime()) {
+          && sameDay(car[field] as Date, expense.paperNewExpiryDate)) {
           car[field] = expense.date
           await car.save()
           await syncCarPaperObligations(car)

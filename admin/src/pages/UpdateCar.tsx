@@ -557,14 +557,30 @@ const UpdateCar = () => {
               if (_car.gpsExpiryDate) {
                 setValue('gpsNextDueDate', new Date(_car.gpsExpiryDate))
               }
-              // Amounts live on the car (backend syncs obligations);
-              // legacy cars fall back to their obligation/paper row.
+              // Amounts live on the car (backend syncs obligations):
+              // load them FIRST, so a failed obligation fetch can
+              // never blank them (saving blanks would clear the
+              // amounts and stop the recurrent expenses). Legacy
+              // cars without car amounts fall back to their
+              // obligation/paper row below.
+              if (_car.insuranceAmount != null) {
+                setValue('insuranceAmount', String(_car.insuranceAmount))
+              }
+              if (_car.technicalInspectionAmount != null) {
+                setValue('technicalInspectionAmount', String(_car.technicalInspectionAmount))
+              }
+              if (_car.vignetteAmount != null) {
+                setValue('vignetteAmount', String(_car.vignetteAmount))
+              }
+              if (_car.gpsAmount != null) {
+                setValue('gpsAmount', String(_car.gpsAmount))
+              }
               try {
                 const obligations = await RecurringObligationService.list()
                 const amountOf = (kind: bookcarsTypes.RecurringObligationKind, paperKind: string, carAmount?: number) => {
-                  if (carAmount) {
-return String(carAmount)
-}
+                  if (carAmount != null) {
+                    return String(carAmount)
+                  }
                   const obligation = findCarPaperObligation(obligations, _car._id, kind)
                   if (obligation) {
                     return String(obligation.amount)
@@ -576,16 +592,15 @@ return String(carAmount)
                 setValue('technicalInspectionAmount', amountOf(bookcarsTypes.RecurringObligationKind.Visite, 'visite', _car.technicalInspectionAmount))
                 setValue('vignetteAmount', amountOf(bookcarsTypes.RecurringObligationKind.Vignette, 'vignette', _car.vignetteAmount))
                 const gps = findCarPaperObligation(obligations, _car._id, bookcarsTypes.RecurringObligationKind.Other)
-                if (_car.gpsAmount) {
-                  setValue('gpsAmount', String(_car.gpsAmount))
-                } else if (gps) {
+                if (_car.gpsAmount == null && gps) {
                   setValue('gpsAmount', String(gps.amount))
                 }
                 if (!_car.gpsExpiryDate && gps) {
                   setValue('gpsNextDueDate', new Date(gps.firstDueDate))
                 }
               } catch {
-                // Amounts stay blank; the car itself still loads.
+                // Car amounts already loaded above; the legacy
+                // fallback is best-effort only.
               }
               setValue('insuranceProvider', _car.insuranceProvider || '')
               setValue('insurancePolicyNumber', _car.insurancePolicyNumber || '')

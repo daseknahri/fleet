@@ -3,6 +3,7 @@ import * as bookcarsTypes from ':bookcars-types'
 import MaintenanceCategory from '../models/MaintenanceCategory'
 import RecurringObligation from '../models/RecurringObligation'
 import MaintenanceExpense from '../models/MaintenanceExpense'
+import MaintenanceExpensePayment from '../models/MaintenanceExpensePayment'
 import { resolveRecurringClassification } from './maintenanceCategories'
 import { addMonthsClamped, dayStart, periodKeyFor, round2 } from './recurringObligations'
 
@@ -232,13 +233,19 @@ export const syncCarPaperObligations = async (car: {
   ]
   const recordedExpenses = await MaintenanceExpense.find({
     supplier: supplierId, recurringKey: { $in: recordedKeys },
-  }).select('recurringKey recurringPeriod date').lean()
+  }).select('recurringKey recurringPeriod date amount paidAmount').lean()
   const recordedPeriods = new Map<string, Date[]>()
+  const unpaidRecordedPeriods = new Map<string, Date[]>()
   for (const expense of recordedExpenses) {
     const key = expense.recurringKey as string
     const list = recordedPeriods.get(key) || []
     list.push(new Date(expense.date))
     recordedPeriods.set(key, list)
+    if (Number(expense.paidAmount || 0) < Number(expense.amount || 0) - 0.005) {
+      const unpaid = unpaidRecordedPeriods.get(key) || []
+      unpaid.push(new Date(expense.date))
+      unpaidRecordedPeriods.set(key, unpaid)
+    }
   }
   const recordedFor = (rowId: string, identity: CarObligationIdentity): Date[] => [
     ...(recordedPeriods.get(`obl:${rowId}`) || []),
@@ -324,6 +331,7 @@ export const syncCarPaperObligations = async (car: {
     }
     if (row) {
       const recorded = recordedFor(row._id.toString(), identity)
+      const unpaidRecorded = unpaidRecordedPeriods.get(`obl:${row._id.toString()}`) || []
       if (recorded.length) {
         // Structure lock (see header): keep the paid periods'
         // anchor/frequency/category; renewal may move a paper
@@ -333,11 +341,22 @@ export const syncCarPaperObligations = async (car: {
           && spec.frequency === row.frequency
           && spec.firstDueDate.getTime() > lastRecorded.getTime()
           && spec.firstDueDate.getTime() > new Date(row.firstDueDate).getTime()
+        // Fix round 2: reversing a paper renewal rolls the car
+        // expiry back to the recorded period's due date; the anchor
+        // must follow it back or the unpaid due vanishes until the
+        // (unpaid) new expiry. Only an exact UNPAID recorded-period
+        // date may move the anchor back: a stale/manual edit back
+        // to a paid period keeps the renewal anchor (structure
+        // lock), so periods stay aligned either way.
+        const rollbackMove = identity !== 'loan'
+          && spec.frequency === row.frequency
+          && spec.firstDueDate.getTime() < new Date(row.firstDueDate).getTime()
+          && unpaidRecorded.some((d) => dayStart(d).getTime() === spec.firstDueDate.getTime())
         fields.frequency = row.frequency
         fields.frequencyMonths = row.frequencyMonths
         fields.kind = row.kind
         fields.category = row.category || fields.category
-        fields.firstDueDate = renewalMove ? spec.firstDueDate : row.firstDueDate
+        fields.firstDueDate = renewalMove || rollbackMove ? spec.firstDueDate : row.firstDueDate
         if (identity === 'loan') {
           fields.endDate = row.endDate || spec.endDate
         }
@@ -410,24 +429,68 @@ export const syncCarPaperObligations = async (car: {
         $or: [{ recurringKey: { $exists: false } }, { recurringKey: null }, { recurringKey: '' }],
       }).sort({ date: 1, createdAt: 1 }),
       MaintenanceExpense.find({ supplier: supplierId, recurringKey: key })
-        .select('recurringPeriod').lean(),
+        .sort({ recurringPeriod: 1 }),
     ])
-    const taken = new Set(keyed.map((row) => row.recurringPeriod))
+    // Fix round 2 (P0): adoption is AMOUNT-aware. Legacy partial
+    // payments recorded as their own bills (1000 + 2000 toward a
+    // 3000 instalment) must land on the SAME period, and a
+    // partial-amount bill must not close a period: the period bill
+    // is the instalment. Allocation follows cumulative paid, the
+    // same reading the derived loan used, so due totals and
+    // arrears do not change shape at adoption. Same-period
+    // partials merge into the period expense (payments moved,
+    // declared paid summed, duplicate bill removed with a note).
+    const instalment = round2(Number(loanRow.amount || 0))
+    const anchor = dayStart(new Date(loanRow.firstDueDate))
+    const periodAt = (index: number) => periodKeyFor(
+      addMonthsClamped(anchor, index), bookcarsTypes.RecurringFrequency.Monthly,
+    )
+    // Repair partial bills adopted by the old amount-blind code:
+    // a period bill below the instalment reads as fully paid.
+    for (const row of keyed) {
+      if (instalment > 0 && Number(row.amount || 0) < instalment) {
+        row.amount = instalment
+        await row.save()
+      }
+    }
+    const byPeriod = new Map(keyed.map((row) => [row.recurringPeriod as string, row]))
     let index = 0
+    const periodExpense = () => byPeriod.get(periodAt(index))
+    const periodFull = () => {
+      const row = periodExpense()
+      return !!row && Number(row.paidAmount || 0) >= Math.max(instalment, Number(row.amount || 0)) - 0.005
+    }
     for (const expense of legacy) {
-      while (index < 600) {
-        const dueDate = addMonthsClamped(dayStart(new Date(loanRow.firstDueDate)), index)
-        const period = periodKeyFor(dueDate, bookcarsTypes.RecurringFrequency.Monthly)
+      while (index < 600 && periodFull()) {
         index += 1
-        if (taken.has(period)) {
-continue
-}
-        taken.add(period)
+      }
+      if (index >= 600) {
+        break
+      }
+      const period = periodAt(index)
+      const target = periodExpense()
+      if (!target) {
         expense.recurringKey = key
         expense.recurringPeriod = period
         expense.recurringObligation = loanRow._id
+        if (instalment > 0 && Number(expense.amount || 0) < instalment) {
+          expense.amount = instalment
+        }
         await expense.save()
-        break
+        byPeriod.set(period, expense)
+      } else {
+        await MaintenanceExpensePayment.updateMany(
+          { expense: expense._id },
+          { $set: { expense: target._id } },
+        )
+        target.paidAmount = round2(Number(target.paidAmount || 0) + Number(expense.paidAmount || 0))
+        target.amount = Math.max(
+          Number(target.amount || 0), instalment, Number(target.paidAmount || 0),
+        )
+        target.note = [target.note, 'legacy partial instalment merged at adoption']
+          .filter(Boolean).join(' — ').slice(0, 1000)
+        await target.save()
+        await MaintenanceExpense.deleteOne({ _id: expense._id })
       }
     }
   }

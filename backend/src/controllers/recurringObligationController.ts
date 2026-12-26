@@ -849,10 +849,16 @@ export const recordPayment = async (req: Request, res: Response) => {
     })
     let alreadyPaid = 0
     let paymentCount = 0
+    let declaredPaid = 0
     if (existing) {
       const payments = await MaintenanceExpensePayment.find({ expense: existing._id }).select('amount reversedAt').lean()
       paymentCount = payments.length
       alreadyPaid = round2(payments.filter((p) => !p.reversedAt).reduce((s, p) => s + Number(p.amount || 0), 0))
+      // Fix round 2: an adopted legacy partial may carry declared
+      // paidAmount with no payment rows. It is real cover (the due
+      // list reads it), so topping up must not demand it again.
+      declaredPaid = round2(Number(existing.paidAmount || 0))
+      alreadyPaid = Math.max(alreadyPaid, declaredPaid)
     }
     // One paid source (see buildDueItems): stored rows read their
     // period expense only; the derived loan reads legacy totals.
@@ -996,7 +1002,15 @@ export const recordPayment = async (req: Request, res: Response) => {
     } else {
       await linkExpensePaymentToCash(payment, undefined, undefined, movementStatus)
     }
-    await recomputeExpensePaid(expense._id)
+    const recomputedPaid = await recomputeExpensePaid(expense._id)
+    if (declaredPaid > 0 && recomputedPaid < declaredPaid + amount - 0.005) {
+      // Preserve the declared legacy part the payment-row sum
+      // cannot see (see alreadyPaid above).
+      await MaintenanceExpense.updateOne(
+        { _id: expense._id },
+        { $set: { paidAmount: round2(declaredPaid + amount) } },
+      )
+    }
     const remainingAfter = round2(Math.max(0, remaining - amount))
     // Paying a paper in full moves the car expiry (unblocks the
     // car) and re-anchors the next due; the paper FILE stays a

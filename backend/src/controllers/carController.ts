@@ -2718,8 +2718,13 @@ export const getCar = async (req: Request, res: Response) => {
       if (!canSeeCarCredit(req) || (!isAgencyCaller && !isAdminCaller)) {
         stripCarCredit(car as unknown as Record<string, unknown>)
       }
-      if (!isAgencyCaller && !isAdminCaller) {
-        // Private papers never leave with the public car payload.
+      const canReadDocuments = isAdminCaller
+        || (isAgencyCaller && (sessionUser?.type === bookcarsTypes.UserType.Supplier
+          || hasAgencyPermission(req.agency, AgencyPermission.ReadPrivateDocuments)))
+      if (!canReadDocuments) {
+        // Private papers never leave with the public car payload,
+        // nor to agency staff without the documents permission
+        // (mechanic/accountant) now that staff carry agency context.
         delete (car as unknown as Record<string, unknown>).documents
       }
       // Paper rows with separate Paid / Paper chips (agency only).
@@ -2752,8 +2757,10 @@ export const getCar = async (req: Request, res: Response) => {
               ? {
                 _id: lastExpense._id.toString(),
                 date: lastExpense.date,
-                amount: lastExpense.amount,
-                paidAmount: lastExpense.paidAmount || 0,
+                // Fix round 2: amounts are Owner/Manager only,
+                // including through the last-expense evidence.
+                amount: canSeeCarCredit(req) ? lastExpense.amount : undefined,
+                paidAmount: canSeeCarCredit(req) ? lastExpense.paidAmount || 0 : undefined,
               }
               : null,
             superCategory: bookcarsHelper.carExpenseSuperCategory({
