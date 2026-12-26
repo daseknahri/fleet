@@ -19,7 +19,7 @@ COPY ./packages /bookcars/packages
 # The lockfile was re-synced for this: easy-currencies 1.10.2 was
 # declared in package.json but missing from the lock, so npm ci
 # refused until the lock was regenerated (--package-lock-only).
-RUN npm ci
+RUN npm ci --fetch-retries=5 --fetch-retry-mintimeout=10000
 # Build at image build time: devDependencies are only guaranteed here,
 # and NODE_ENV=production at runtime would make the packages' `npm i` skip them.
 RUN npm run build
