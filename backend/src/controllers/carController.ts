@@ -2005,7 +2005,7 @@ export const deleteCar = async (req: Request, res: Response) => {
         }
       }
     } else {
-      res.sendStatus(204)
+      res.status(400).send('PURGE_NOT_FOUND: Car was not found.')
       return
     }
     res.sendStatus(200)
@@ -3877,7 +3877,7 @@ export const trashCar = async (req: Request, res: Response) => {
 
     const car = await Car.findById(id)
     if (!car) {
-      res.sendStatus(204)
+      res.status(400).send('TRASH_NOT_FOUND: Car was not found.')
       return
     }
     // begin of security check
@@ -3960,7 +3960,7 @@ export const restoreCar = async (req: Request, res: Response) => {
 
     car = await Car.findById(id)
     if (!car) {
-      res.sendStatus(204)
+      res.status(400).send('RESTORE_NOT_FOUND: Car was not found.')
       return
     }
     // begin of security check

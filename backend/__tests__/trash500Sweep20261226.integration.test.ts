@@ -276,7 +276,11 @@ describe('trash500 - legacy car trash/restore/purge (prod bug)', () => {
     for (const [label, res] of probes) expectNot500(label, res)
     const byLabel = Object.fromEntries(probes)
     expect(byLabel['trash malformed'].status).toBe(400)
-    expect(byLabel['trash missing'].status).toBe(204)
+    // LaneA 26 Dec: missing car is a named 400, not 204 success
+    // (matches users/bookings TRASH/RESTORE/PURGE_NOT_FOUND).
+    expect(byLabel['trash missing'].status).toBe(400)
+    expect(byLabel['restore missing'].status).toBe(400)
+    expect(byLabel['delete missing'].status).toBe(400)
     expect(byLabel['trash no reason'].status).toBe(400)
     expect(byLabel['trash wrong agency'].status).toBe(403)
     expect([401, 403]).toContain(byLabel['trash unauth'].status)

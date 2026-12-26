@@ -1,4 +1,4 @@
-﻿{
+{
   "compilerOptions": {
     /* Visit https://aka.ms/tsconfig to read more about this file */
 
@@ -139,6 +139,8 @@
     "__tests__/carExpenseSuper20261226.integration.test.ts",
     "__tests__/trash500Sweep20261226.integration.test.ts",
     "__tests__/ownerTestLaneC20261226.integration.test.ts",
+    "__tests__/ownerLaneA20261226.integration.test.ts",
+    "__tests__/toFixedUndefined20261226.test.ts",
     "dist",
     "node_modules"
   ],

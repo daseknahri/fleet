@@ -4270,7 +4270,17 @@ export const deleteBookings = async (req: Request, res: Response) => {
     for (const booking of bookings) {
       const [payment, invoice, charge, quote, snapshot, inspection, settlement, credit, media, rating, returnAlert] = await Promise.all([
         RentalPayment.findOne({ booking: booking._id }).select('_id').lean(),
-        Invoice.findOne({ booking: booking._id }).select('_id').lean(),
+        // LaneA 26 Dec: the auto-draft invoice every API booking
+        // carries must not make purge impossible forever. Only a
+        // fiscal invoice (issued, or voided after issue = numbered)
+        // blocks; draft / voided-draft rows cascade below.
+        Invoice.findOne({
+          booking: booking._id,
+          $or: [
+            { status: bookcarsTypes.InvoiceStatus.Issued },
+            { number: { $exists: true, $nin: [null, ''] } },
+          ],
+        }).select('_id').lean(),
         ContractCharge.findOne({ booking: booking._id }).select('_id').lean(),
         Quote.findOne({ booking: booking._id }).select('_id').lean(),
         ContractSnapshot.findOne({ booking: booking._id }).select('_id').lean(),
@@ -4304,11 +4314,18 @@ export const deleteBookings = async (req: Request, res: Response) => {
       }
     }
 
-    // Cascade on purge: ONLY the `_additionalDriver` row (S-1).
-    // Notifications are left (today's behaviour); payments, invoices,
-    // charges, quotes, snapshots, inspections and agent settlements
-    // block the purge above instead of being deleted.
+    // Cascade on purge: the `_additionalDriver` row (S-1) and the
+    // booking's draft / voided-draft invoices (never fiscal history;
+    // issued or numbered invoices blocked the purge above).
+    // Notifications are left (today's behaviour); payments, charges,
+    // quotes, snapshots, inspections and agent settlements block the
+    // purge above instead of being deleted.
     for (const booking of bookings) {
+      await Invoice.deleteMany({
+        booking: booking._id,
+        status: { $ne: bookcarsTypes.InvoiceStatus.Issued },
+        $or: [{ number: { $exists: false } }, { number: { $in: [null, ''] } }],
+      })
       await booking.deleteOne()
       await AdditionalDriver.deleteOne({ _id: booking._additionalDriver })
       logger.info(`[booking.deleteBookings] Purged booking ${booking._id.toString()} by user ${sessionUserId} (reason: ${(reason as string).trim()})`)
