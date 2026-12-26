@@ -133,6 +133,15 @@ export const schema = z.object({
   insuranceExpiryDate: z.date().optional().nullable(),
   technicalInspectionExpiryDate: z.date().optional().nullable(),
   vignetteExpiryDate: z.date().optional().nullable(),
+  // 26 Dec 2026 (adjusted C): paper/GPS amounts in the car form;
+  // saving upserts the yearly recurrent expense (amount + expiry,
+  // GPS amount + next due). Credit/leasing reuses financing
+  // instalment + next due above.
+  insuranceAmount: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  technicalInspectionAmount: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  vignetteAmount: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  gpsAmount: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
+  gpsNextDueDate: z.date().optional().nullable(),
   // Scorecard #17: garage block (flat form fields, assembled into the
   // garage sub-object at payload time). Name 1–200 chars when set
   // (enforced server-side; the form only requires the date order).
@@ -144,6 +153,22 @@ export const schema = z.object({
   isDateBasedPrice: z.boolean(),
   dateBasedPrices: z.array(dateBasedPriceSchema).optional(),
 }).superRefine((data, ctx) => {
+  // 26 Dec 2026 (adjusted C): an amount without its date cannot
+  // become a recurrent expense due — say so on the amount field.
+  const paperDates: Array<[string | undefined, Date | null | undefined, string]> = [
+    [data.insuranceAmount, data.insuranceExpiryDate, 'insuranceAmount'],
+    [data.technicalInspectionAmount, data.technicalInspectionExpiryDate, 'technicalInspectionAmount'],
+    [data.vignetteAmount, data.vignetteExpiryDate, 'vignetteAmount'],
+    [data.gpsAmount, data.gpsNextDueDate, 'gpsAmount'],
+  ]
+  for (const [amount, date, path] of paperDates) {
+    if (amount && Number(amount) > 0 && !date) {
+      ctx.addIssue({ code: 'custom', path: [path], message: strings.PAPER_AMOUNT_NEEDS_EXPIRY })
+    }
+  }
+  if (data.gpsNextDueDate && !(data.gpsAmount && Number(data.gpsAmount) > 0)) {
+    ctx.addIssue({ code: 'custom', path: ['gpsAmount'], message: strings.PAPER_AMOUNT_NEEDS_EXPIRY })
+  }
   // Scorecard #17: expected back must not precede since.
   if (data.garageSince && data.garageExpectedBack && data.garageExpectedBack < data.garageSince) {
     ctx.addIssue({

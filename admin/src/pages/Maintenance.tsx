@@ -386,9 +386,14 @@ const SCHEDULE_TYPES = [
 // Papers / fixed money (track A/B/E): paid in Papers & monthly
 // money, never offered on a NEW bill or garage job (legacy rows keep
 // their label and stay editable). Recording them here too counts twice.
+// 26 Dec 2026 (adjusted C): manual bills are oil/other maintenance
+// only (plus the manual agency expense, no car). Papers, GPS and
+// credit/leasing live in the dues; the visite FEE joins them here
+// (taking the car stays recurrent work in SCHEDULE_TYPES above).
 const PAPER_TYPES = [
   bookcarsTypes.MaintenanceExpenseType.Insurance,
   bookcarsTypes.MaintenanceExpenseType.Vignette,
+  bookcarsTypes.MaintenanceExpenseType.VisiteTechnique,
   bookcarsTypes.MaintenanceExpenseType.LoanPayment,
   bookcarsTypes.MaintenanceExpenseType.Rent,
   bookcarsTypes.MaintenanceExpenseType.Salaries,
@@ -2132,6 +2137,9 @@ return
       return
     }
 
+    // 26 Dec 2026 (adjusted C): Pay is money + method only; the
+    // paper is handled separately in the car detail (delete old,
+    // add new, edit expiry there).
     const payload = {
       date: new Date(`${paymentForm.date}T12:00:00`),
       amount,
@@ -3225,7 +3233,7 @@ return
 
         </DialogContent>
 
-        <DialogActions className="agency-maintenance__dialog-actions"><Button onClick={() => setPaymentTarget(null)} disabled={paymentSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handlePaymentSave} disabled={paymentSaving || !paymentTarget || paymentRemainingOf(paymentTarget) <= 0 || (paymentForm.method === bookcarsTypes.RentalPaymentMethod.Cash && paymentCashSession === 'none')}>{strings.RECORD_PAYMENT}</Button></DialogActions>
+        <DialogActions className="agency-maintenance__dialog-actions"><Button onClick={() => setPaymentTarget(null)} disabled={paymentSaving}>{strings.CANCEL}</Button><Button variant="contained" onClick={handlePaymentSave} disabled={paymentSaving || !paymentTarget || paymentRemainingOf(paymentTarget) <= 0 || (paymentForm.method === bookcarsTypes.RentalPaymentMethod.Cash && paymentCashSession === 'none') }>{strings.RECORD_PAYMENT}</Button></DialogActions>
 
       </Dialog>
 
