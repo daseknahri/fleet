@@ -313,6 +313,7 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
         autoDebit: def.autoDebit,
         expenseId: expense?._id.toString(),
         superCategory: def.superCategory,
+        autoSource: def.autoSource,
         paperFiled: def.paperFiled,
         paperExpiryDate: def.paperExpiryDate,
       })
@@ -834,7 +835,12 @@ export const recordPayment = async (req: Request, res: Response) => {
       bookcarsTypes.RecurringObligationKind.Visite,
     ]
     const newExpiryDate = body?.newExpiryDate ? new Date(body.newExpiryDate) : undefined
-    if (newExpiryDate && (!paperKinds.includes(def.kind)
+    // GPS (Others, alert-only) also carries a car date to renew at
+    // pay: without it a paid GPS keeps its expired date and the
+    // weekly expiry reminder fires forever. Identity is the
+    // autoSource, never the title/category name.
+    const renewsCarDate = paperKinds.includes(def.kind) || def.autoSource === 'car:gps'
+    if (newExpiryDate && (!renewsCarDate
       || Number.isNaN(newExpiryDate.getTime())
       || dayStart(newExpiryDate).getTime() <= dayStart(dueDate).getTime())) {
       res.status(400).send('RECURRING_INVALID_NEW_EXPIRY: The new paper expiry must be after the due date, and only papers carry one.')
@@ -1018,12 +1024,14 @@ export const recordPayment = async (req: Request, res: Response) => {
     const expiryToApply = newExpiryDate
       || (expense.paperNewExpiryDate ? new Date(expense.paperNewExpiryDate) : undefined)
     if (remainingAfter <= 0.005 && expiryToApply && def.carId
-      && paperKinds.includes(def.kind)) {
-      const expiryField = def.kind === bookcarsTypes.RecurringObligationKind.Insurance
-        ? 'insuranceExpiryDate'
-        : def.kind === bookcarsTypes.RecurringObligationKind.Vignette
-          ? 'vignetteExpiryDate'
-          : 'technicalInspectionExpiryDate'
+      && renewsCarDate) {
+      const expiryField = def.autoSource === 'car:gps'
+        ? 'gpsExpiryDate'
+        : def.kind === bookcarsTypes.RecurringObligationKind.Insurance
+          ? 'insuranceExpiryDate'
+          : def.kind === bookcarsTypes.RecurringObligationKind.Vignette
+            ? 'vignetteExpiryDate'
+            : 'technicalInspectionExpiryDate'
       await Car.updateOne(
         { _id: def.carId },
         { $set: { [expiryField]: dayStart(expiryToApply) } },

@@ -222,13 +222,16 @@ const isPaperItem = (item: bookcarsTypes.RecurringDueItem): boolean => (
   item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper
 )
 
-// Only the three car papers carry a car expiry to renew at pay.
-// Tax / owner Paper types are Paper for grouping and chips, but
-// the backend refuses a new expiry for them.
+// Only the three car papers and the GPS auto row carry a car date
+// to renew at pay (GPS is Others/alert-only, but a paid GPS must
+// stop showing expired). Tax / owner Paper types are Paper for
+// grouping and chips, but the backend refuses a new expiry for
+// them. GPS identity is the autoSource, never the title.
 const isCarPaperItem = (item: bookcarsTypes.RecurringDueItem): boolean => (
   item.kind === bookcarsTypes.RecurringObligationKind.Insurance
   || item.kind === bookcarsTypes.RecurringObligationKind.Vignette
   || item.kind === bookcarsTypes.RecurringObligationKind.Visite
+  || item.autoSource === 'car:gps'
 )
 
 const suggestedNewExpiry = (item: bookcarsTypes.RecurringDueItem): string => {

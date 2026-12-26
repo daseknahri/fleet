@@ -1307,13 +1307,22 @@ export const reversePayment = async (req: Request, res: Response) => {
       const updatedExpense = await MaintenanceExpense.findById(expense._id).lean()
       if (updatedExpense && Number(updatedExpense.paidAmount || 0) < Number(updatedExpense.amount || 0) - 0.005) {
         const car = await Car.findById(expense.car)
-        const field = expense.type === bookcarsTypes.MaintenanceExpenseType.Insurance
+        let field: 'insuranceExpiryDate' | 'vignetteExpiryDate' | 'technicalInspectionExpiryDate' | 'gpsExpiryDate' | null = expense.type === bookcarsTypes.MaintenanceExpenseType.Insurance
           ? 'insuranceExpiryDate'
           : expense.type === bookcarsTypes.MaintenanceExpenseType.Vignette
             ? 'vignetteExpiryDate'
             : expense.type === bookcarsTypes.MaintenanceExpenseType.VisiteTechnique
               ? 'technicalInspectionExpiryDate'
               : null
+        // GPS renewal at pay: the expense type is the 'other' mirror,
+        // identity comes from the obligation's autoSource.
+        if (!field && expense.recurringObligation) {
+          const obligation = await RecurringObligation.findById(expense.recurringObligation)
+            .select('autoSource').lean()
+          if (obligation?.autoSource === 'car:gps') {
+            field = 'gpsExpiryDate'
+          }
+        }
         // Day granularity: pay stores the expiry at dayStart
         // while paperNewExpiryDate keeps the raw time, so an exact
         // timestamp compare never matched and rollback never ran.

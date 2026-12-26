@@ -3396,6 +3396,10 @@ export interface RecurringDueItem {
   autoDebit?: boolean
   expenseId?: string
   superCategory?: CarExpenseSuperCategory
+  // Auto row identity ('car:insurance' | 'car:gps' | 'car:loan'...):
+  // the pay dialog renews the car date for papers AND GPS (Others,
+  // alert-only) - identity from autoSource, never the title.
+  autoSource?: string
   // Paper only: the NEW paper file is already in car detail
   // (manual replace done). Separate from paid status on purpose:
   // paying moves the expiry, it never files the paper.
