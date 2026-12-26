@@ -52,6 +52,13 @@ export const getSettings = async (req: Request, res: Response) => {
     const providerEnabled = (flag: unknown, value: string | undefined, placeholder: string) => (typeof flag === 'boolean' ? flag : configured(value, placeholder))
     const flags = env as { STRIPE_ENABLED?: boolean, PAYPAL_ENABLED?: boolean }
     res.json({
+      // Lane C 26 Dec 2026: a missing singleton row must not hand
+      // the storefront/admin undefined numeric settings (NaN hours
+      // in search). Model defaults fill any absent field.
+      minPickupHours: 1,
+      minRentalHours: 1,
+      minPickupDropoffHour: 0,
+      maxPickupDropoffHour: 23,
       ...(settings ? settings.toObject() : {}),
       paymentProviders: {
         stripe: providerEnabled(flags.STRIPE_ENABLED, env.STRIPE_SECRET_KEY, 'STRIPE_SECRET_KEY'),
@@ -127,7 +134,11 @@ export const updateSettings = async (req: Request, res: Response) => {
       res.status(400).send('Invalid settings')
       return
     }
-    const settings = await Setting.findOne({})
+    // Lane C 26 Dec 2026: create the singleton on first save.
+    // The previous shape answered 204 and stored nothing when the
+    // row was absent, so an admin save on a fresh/wiped install
+    // looked successful and was silently lost.
+    const settings = await Setting.findOne({}) || new Setting()
 
     if (settings) {
       // H-026 (hardening Wave 4): assign only the fields the caller actually
@@ -158,8 +169,6 @@ export const updateSettings = async (req: Request, res: Response) => {
       res.json(settings)
       return
     }
-
-    res.sendStatus(204)
   } catch (err) {
     logger.error(`[setting.updateSettings] ${i18n.t('ERROR')}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
