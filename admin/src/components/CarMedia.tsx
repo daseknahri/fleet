@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react'
 import {
-  Button,
   IconButton,
   TextField,
   Typography,
@@ -80,6 +79,27 @@ const DATED_KINDS = [
   bookcarsTypes.CarDocumentKind.Vignette,
 ]
 
+/** 26 Dec 2026: the picker must offer what the server accepts
+ * (PDF/image, 10 MB) and say so plainly instead of a generic
+ * failure after choosing e.g. a HEIC photo or a huge scan. */
+export const CAR_DOCUMENT_ACCEPT = '.jpg,.jpeg,.png,.webp,.gif,.bmp,.tiff,.tif,.pdf,image/*,application/pdf'
+export const CAR_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024
+const CAR_DOCUMENT_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tiff', '.tif', '.pdf']
+
+export const validateCarDocumentFile = (file: File): boolean => {
+  const dot = file.name.lastIndexOf('.')
+  const ext = dot >= 0 ? file.name.slice(dot).toLowerCase() : ''
+  return CAR_DOCUMENT_EXTENSIONS.includes(ext) && file.size > 0 && file.size <= CAR_DOCUMENT_MAX_BYTES
+}
+
+/** A file chosen on the create form, uploaded right after the
+ * car is saved (26 Dec 2026: uploads were hard-disabled there,
+ * so "add file" did nothing on a new car). */
+export interface PendingCarDocument {
+  kind: bookcarsTypes.CarDocumentKind
+  file: File
+}
+
 /** Local yyyy-mm-dd for a native date input (no UTC day shift). */
 const paperDateValue = (date?: Date | string | null): string => {
   if (!date) {
@@ -110,9 +130,9 @@ interface CarPaperRowsProps {
   documents?: bookcarsTypes.CarDocument[]
   paperRows?: bookcarsTypes.CarPaperRow[]
   uploading?: boolean
-  /** CreateCar: the car does not exist yet, uploads unlock after
-   * the first save (the page shows that one small hint). */
-  uploadDisabled?: boolean
+  /** CreateCar: files staged before the first save. */
+  pendingDocuments?: PendingCarDocument[]
+  onDeletePending?: (index: number) => void
   idPrefix: string
   onUpload?: (kind: bookcarsTypes.CarDocumentKind, file: File, expiryDate?: string) => void
   onView?: (doc: bookcarsTypes.CarDocument) => void
@@ -125,8 +145,10 @@ interface CarPaperRowsProps {
  * paper: label + expiry date + its own upload button; filed files
  * sit inline under their paper with view/delete. The Other row
  * keeps an optional expiry for its upload. Shared by UpdateCar
- * (through CarMedia, uploads live) and CreateCar (dates only until
- * first save), so both forms show the same one documents block.
+ * (through CarMedia, uploads live) and CreateCar (files staged,
+ * uploaded right after save), so both forms show the same block.
+ * One line per paper: name + status dot + amount + expiry +
+ * upload icon. Paid/Paper chips live in Due, not here.
  */
 export const CarPaperRows = ({
   expiries,
@@ -138,7 +160,8 @@ export const CarPaperRows = ({
   documents = [],
   paperRows = [],
   uploading = false,
-  uploadDisabled = false,
+  pendingDocuments = [],
+  onDeletePending,
   idPrefix,
   onUpload,
   onView,
@@ -216,22 +239,16 @@ export const CarPaperRows = ({
           <div key={row.kind} className="car-paper-block">
             <div className="car-paper-row">
               <span className="car-paper-label">{label}</span>
-              {DATED_KINDS.includes(row.kind) && (() => {
+              {(() => {
                 const paperRow = paperRowFor(row.kind)
-                const dateMissing = paperRow?.dateMissing || !row.value
-                return (
-                  <span className="car-paper-chips">
-                    <span className={`car-paper-chip ${paperRow?.paid ? 'car-paper-chip--ok' : 'car-paper-chip--warn'}`}>
-                      {paperRow?.paid ? strings.PAPER_PAID : strings.PAPER_NOT_PAID}
-                    </span>
-                    <span className={`car-paper-chip ${paperRow?.paperFiled ? 'car-paper-chip--ok' : 'car-paper-chip--warn'}`}>
-                      {paperRow?.paperFiled ? strings.PAPER_FILED : strings.PAPER_REPLACE}
-                    </span>
-                    {dateMissing && (
-                      <span className="car-paper-chip car-paper-chip--missing">{strings.PAPER_DATE_MISSING}</span>
-                    )}
-                  </span>
-                )
+                const filed = docsFor(row.kind).length > 0
+                  || pendingDocuments.some((pending) => pending.kind === row.kind)
+                  || !!paperRow?.paperFiled
+                const amount = row.amountKey ? amounts?.[row.amountKey] : undefined
+                const state = filed && row.value
+                  ? 'ok'
+                  : (filed || row.value || amount ? 'warn' : 'muted')
+                return <span className={`car-paper-dot car-paper-dot--${state}`} aria-hidden="true" />
               })()}
               {row.amountKey && onAmountChange && (
                 <TextField
@@ -257,30 +274,34 @@ export const CarPaperRows = ({
               {/* Paper is separate + manual (adjusted C): add the
                   new paper here, delete the old one on its line
                   below. Pay never forces an upload. */}
-              <Button
+              <IconButton
                 size="small"
-                variant="text"
                 className="car-paper-add"
-                startIcon={<UploadIcon className="icon" />}
                 aria-label={uploadLabel}
                 title={uploadLabel}
-                disabled={uploading || uploadDisabled || !onUpload}
+                disabled={uploading || !onUpload}
                 onClick={() => handleUploadClick(row.kind)}
               >
-                {strings.PAPER_ADD_NEW}
-              </Button>
+                <UploadIcon className="icon" />
+              </IconButton>
               <input
                 id={`${idPrefix}-${row.kind}`}
                 ref={(el) => {
                   inputsRef.current[row.kind] = el
                 }}
                 type="file"
+                accept={CAR_DOCUMENT_ACCEPT}
                 hidden
                 onChange={(e) => {
                   const file = e.target.files?.[0]
-                  if (file && onUpload) {
-                    onUpload(row.kind, file, row.value || undefined)
+                  if (!file || !onUpload) {
+                    return
                   }
+                  if (!validateCarDocumentFile(file)) {
+                    helper.error(null, strings.PAPER_FILE_INVALID)
+                    return
+                  }
+                  onUpload(row.kind, file, row.value || undefined)
                 }}
               />
             </div>
@@ -317,6 +338,22 @@ export const CarPaperRows = ({
                 </div>
               )
             })}
+            {pendingDocuments.map((pending, index) => (pending.kind === row.kind ? (
+              <div key={`${pending.file.name}-${index}`} className="car-paper-doc">
+                <span className="car-paper-doc-name" title={pending.file.name}>{pending.file.name}</span>
+                {onDeletePending && (
+                  <IconButton
+                    size="small"
+                    className="car-paper-doc-action car-paper-delete"
+                    aria-label={`${commonStrings.DELETE} — ${pending.file.name}`}
+                    title={`${commonStrings.DELETE} — ${pending.file.name}`}
+                    onClick={() => onDeletePending(index)}
+                  >
+                    <DeleteIcon className="icon" />
+                  </IconButton>
+                )}
+              </div>
+            ) : null))}
           </div>
         )
       })}
@@ -324,11 +361,7 @@ export const CarPaperRows = ({
         <div className="car-paper-block">
           <div className="car-paper-row">
             <span className="car-paper-label">GPS</span>
-            {!!amounts?.gps && !gpsNextDue && (
-              <span className="car-paper-chips">
-                <span className="car-paper-chip car-paper-chip--missing">{strings.PAPER_DATE_MISSING}</span>
-              </span>
-            )}
+            <span className={`car-paper-dot car-paper-dot--${amounts?.gps && gpsNextDue ? 'ok' : (amounts?.gps || gpsNextDue ? 'warn' : 'muted')}`} aria-hidden="true" />
             <TextField
               size="small"
               type="number"
@@ -348,10 +381,10 @@ export const CarPaperRows = ({
               className="car-paper-date"
               slotProps={{ htmlInput: { 'aria-label': strings.GPS_NEXT_DUE, dir: 'ltr' } }}
             />
+            <span className="car-paper-add-spacer" aria-hidden="true" />
           </div>
         </div>
       )}
-      <p className="car-paper-auto-note">{strings.PAPER_AUTO_EXPENSE_NOTE}</p>
     </div>
   )
 }

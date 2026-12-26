@@ -45,7 +45,7 @@ import CarRangeList from '@/components/CarRangeList'
 import MultimediaList from '@/components/MultimediaList'
 import DateBasedPriceEditList from '@/components/DateBasedPriceEditList'
 import DatePicker from '@/components/DatePicker'
-import { CarPaperRows } from '@/components/CarMedia'
+import { CarPaperRows, PendingCarDocument } from '@/components/CarMedia'
 import { UserContextType, useUserContext } from '@/context/UserContext'
 import { Option, Supplier } from '@/models/common'
 import { schema, FormFields, DateBasedPrice } from '@/models/CarForm'
@@ -67,6 +67,9 @@ const CreateCar = () => {
   const [imageError, setImageError] = useState(false)
   const [imageSizeError, setImageSizeError] = useState(false)
   const [image, setImage] = useState('')
+  // 26 Dec 2026: paper files chosen before the first save; they
+  // upload automatically right after the car is created.
+  const [pendingDocuments, setPendingDocuments] = useState<PendingCarDocument[]>([])
 
   // Initialize react-hook-form
   const {
@@ -162,7 +165,7 @@ const CreateCar = () => {
   })
 
   // Use watch to track form values
-  useDirtyFormWarning(isDirty)
+  useDirtyFormWarning(isDirty || pendingDocuments.length > 0)
   const isDateBasedPrice = useWatch({ control, name: 'isDateBasedPrice' })
   const dateBasedPrices = useWatch({ control, name: 'dateBasedPrices' })
   const range = useWatch({ control, name: 'range' })
@@ -411,7 +414,42 @@ const CreateCar = () => {
       const car = await CarService.create(payload)
 
       if (car && car._id) {
-        navigate('/cars')
+        // Upload the staged paper files now that the car exists.
+        // A failure never loses the car: land on its edit page,
+        // where the same rows upload live, and say so plainly.
+        const expiryFor = (kind: bookcarsTypes.CarDocumentKind): string | undefined => {
+          const date = kind === bookcarsTypes.CarDocumentKind.Insurance
+            ? data.insuranceExpiryDate
+            : kind === bookcarsTypes.CarDocumentKind.TechnicalInspection
+              ? data.technicalInspectionExpiryDate
+              : kind === bookcarsTypes.CarDocumentKind.Vignette
+                ? data.vignetteExpiryDate
+                : data.otherDocumentExpiryDate
+          if (!date) {
+            return undefined
+          }
+          const d = date instanceof Date ? date : new Date(date)
+          return Number.isNaN(d.getTime())
+            ? undefined
+            : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+        }
+        let failed = 0
+        for (const pending of pendingDocuments) {
+          try {
+            const res = await CarService.uploadCarDocument(car._id, pending.file, pending.kind, expiryFor(pending.kind))
+            if (res.status !== 200) {
+              failed += 1
+            }
+          } catch {
+            failed += 1
+          }
+        }
+        if (failed > 0) {
+          helper.error(null, strings.DOCUMENTS_UPLOAD_FAILED)
+          navigate(`/update-car?cr=${car._id}`)
+        } else {
+          navigate('/cars')
+        }
       } else {
         helper.error()
       }
@@ -1036,8 +1074,8 @@ const CreateCar = () => {
             </details>
 
             {/* 26 Dec 2026 compact papers: same ONE documents block
-                as UpdateCar (one row per paper). Uploads unlock
-                after the first save; dates are set right here. */}
+                as UpdateCar (one row per paper). Files chosen here
+                upload right after save; dates are set right here. */}
             <div className="info">
               <InfoIcon />
               <span>{strings.DOCUMENTS_HEADING}</span>
@@ -1055,7 +1093,9 @@ const CreateCar = () => {
               onAmountChange={handlePaperAmountChange}
               gpsNextDue={gpsNextDueDate || null}
               onGpsNextDueChange={(date) => setValue('gpsNextDueDate', date)}
-              uploadDisabled
+              pendingDocuments={pendingDocuments}
+              onUpload={(kind, file) => setPendingDocuments((prev) => [...prev, { kind, file }])}
+              onDeletePending={(index) => setPendingDocuments((prev) => prev.filter((_, i) => i !== index))}
               idPrefix="create-car-document"
             />
             <p className="car-documents-hint">{strings.DOCUMENTS_AFTER_SAVE}</p>

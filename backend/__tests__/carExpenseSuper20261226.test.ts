@@ -94,8 +94,10 @@ describe('expiry rules', () => {
     const expired = sched.slice(sched.indexOf('expiredDocumentOf'))
     expect(expired).not.toContain("['GPS', car.gpsExpiryDate]")
     const ui = read('admin/src/components/CarMedia.tsx')
-    expect(ui).toContain('PAPER_DATE_MISSING')
-    expect(ui).toContain('car-paper-chip')
+    // 26 Dec 2026 late (screenshot): car form shows a status dot
+    // only; Paid/Paper/date-missing chips live in Due, not here.
+    expect(ui).toContain('car-paper-dot--${state}')
+    expect(ui).not.toContain('car-paper-chip')
   })
 
   test('due inbox shows items 30 days ahead', () => {

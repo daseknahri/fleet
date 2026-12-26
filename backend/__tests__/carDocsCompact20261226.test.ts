@@ -56,7 +56,10 @@ describe('car documents compact rows (26 Dec 2026)', () => {
     expect(update).toContain('expiries={{')
     const create = read('admin/src/pages/CreateCar.tsx')
     expect(create).toContain('<CarPaperRows')
-    expect(create).toContain('uploadDisabled')
+    // 26 Dec 2026 late: files stage on create and upload after
+    // save (uploadDisabled made "add file" do nothing on new cars).
+    expect(create).not.toContain('uploadDisabled')
+    expect(create).toContain('pendingDocuments')
     expect(create).toContain('strings.DOCUMENTS_AFTER_SAVE')
   })
 

@@ -27,7 +27,9 @@ describe('car form paper/credit rows (adjusted C)', () => {
     expect(ui).toContain("amountKey: 'technicalInspection'")
     expect(ui).toContain("amountKey: 'vignette'")
     expect(ui).toContain('strings.GPS_NEXT_DUE')
-    expect(ui).toContain('strings.PAPER_AUTO_EXPENSE_NOTE')
+    // 26 Dec 2026 late: the auto-expense note is collapsed help,
+    // not a paragraph under the rows.
+    expect(ui).not.toContain('strings.PAPER_AUTO_EXPENSE_NOTE')
     // Upload stays per paper kind with the row date.
     expect(ui).toContain('uploadCarDocument(car._id!, file, kind, expiryDate)')
   })
@@ -88,7 +90,9 @@ describe('expense dues pay dialog (adjusted C)', () => {
   test('paper separate in car detail: compact delete old / add new rows', () => {
     const ui = read('admin/src/components/CarMedia.tsx')
     expect(ui).toContain('car-paper-add')
-    expect(ui).toContain('strings.PAPER_ADD_NEW')
+    // 26 Dec 2026 late: upload is an icon button (one line).
+    expect(ui).not.toContain('strings.PAPER_ADD_NEW')
+    expect(ui).toContain('car-paper-add')
     expect(ui).toContain('car-paper-delete')
     expect(ui).toContain('deleteCarDocument')
     expect(ui).toContain('uploadCarDocument(car._id!, file, kind, expiryDate)')

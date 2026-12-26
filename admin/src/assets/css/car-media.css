@@ -74,14 +74,14 @@ div.car-media .car-media-upload-label {
   display: flex;
   flex-direction: row;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
   min-height: 44px;
 }
 
 .car-paper-label {
-  flex: 0 1 118px;
-  min-width: 76px;
+  flex: 1 1 auto;
+  min-width: 56px;
   font-size: 0.88rem;
   font-weight: 500;
   line-height: 1.25;
@@ -90,7 +90,7 @@ div.car-media .car-media-upload-label {
 }
 
 .car-paper-date {
-  flex: 1 1 132px;
+  flex: 0 1 132px;
   min-width: 0;
 }
 
@@ -102,8 +102,72 @@ div.car-media .car-media-upload-label {
 
 .car-paper-add {
   flex: 0 0 auto;
+  min-width: 44px;
   min-height: 44px;
+  padding: 6px;
+}
+
+.car-paper-add-spacer {
+  flex: 0 0 44px;
+}
+
+/* Status dot only (26 Dec 2026): green = paper filed + date set,
+   amber = something missing, grey = nothing yet. The Paid/Paper
+   words live in Due, not as chips cluttering this form. */
+.car-paper-dot {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.car-paper-dot--ok {
+  background: #1e8e3e;
+}
+
+.car-paper-dot--warn {
+  background: #f59e0b;
+}
+
+.car-paper-dot--muted {
+  background: #c4c7c5;
+}
+
+/* Paid/Paper chips: Due list only (RecurringObligations), never
+   the car form rows above. */
+.car-paper-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.car-paper-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
   white-space: nowrap;
+}
+
+.car-paper-chip--ok {
+  background: #e6f4ea;
+  color: #146c2e;
+}
+
+.car-paper-chip--warn {
+  background: #fff4e5;
+  color: #8a4b00;
+}
+
+.car-paper-chip--missing {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
 }
 
 .car-paper-upload {
@@ -150,8 +214,8 @@ div.car-media .car-media-upload-label {
    (label + amount + expiry/next-due + upload); the auto recurrent
    expense note is one small line under the rows. */
 .car-paper-amount {
-  flex: 0 1 92px;
-  min-width: 64px;
+  flex: 0 1 84px;
+  min-width: 56px;
 }
 
 .car-paper-amount input {
@@ -161,48 +225,6 @@ div.car-media .car-media-upload-label {
   text-align: end;
 }
 
-.car-paper-auto-note {
-  font-size: 0.8rem;
-  color: #5f6b68;
-  margin: 6px 0 0;
-  text-align: start;
-}
-
-.car-paper-chips {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-}
-
-.car-paper-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-.car-paper-chip--ok {
-  background: #e6f4ea;
-  color: #146c2e;
-}
-
-.car-paper-chip--warn {
-  background: #fff4e5;
-  color: #8a4b00;
-}
-
-.car-paper-chip--missing {
-  background: #fef3c7;
-  color: #92400e;
-  border: 1px solid #f59e0b;
-}
-
 .car-paper-date input,
 .car-paper-amount input {
   min-height: 44px;
@@ -210,15 +232,15 @@ div.car-media .car-media-upload-label {
 
 @media (max-width: 430px) {
   .car-paper-label {
-    flex-basis: 92px;
-    min-width: 72px;
+    min-width: 52px;
+    font-size: 0.84rem;
   }
 
   .car-paper-amount {
-    flex-basis: 84px;
+    flex-basis: 72px;
   }
 
   .car-paper-date {
-    flex-basis: 138px;
+    flex-basis: 126px;
   }
 }
