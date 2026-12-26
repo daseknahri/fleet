@@ -249,7 +249,9 @@ export const update = async (req: Request, res: Response) => {
 }
     const payload = normalizeMaintenanceSchedulePayload(req.body as bookcarsTypes.UpsertMaintenanceSchedulePayload)
     const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) })
-    if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:access')
+    if (row) {
+await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:access')
+}
     if (!row || !payload) {
  res.status(row ? 400 : 404).send(row ? 'Invalid maintenance schedule' : 'Not found'); return
 }
@@ -389,7 +391,9 @@ export const completeService = async (req: Request, res: Response) => {
 }
 
     const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) })
-    if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:access')
+    if (row) {
+await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:access')
+}
     if (!row) {
  res.status(404).send('Not found'); return
 }
@@ -399,6 +403,17 @@ export const completeService = async (req: Request, res: Response) => {
     if (row.intervalKm && odometerKm === undefined) {
  res.status(400).send('Odometer reading is required for this schedule'); return
 }
+    // Odometer monotonic: a service reading below the car's known
+    // reading (or the last service) is a typo, not a fact - it
+    // would set the next due in the past and re-block the car.
+    if (odometerKm !== undefined) {
+      const carRow = await Car.findById(row.car).select('odometerKm').lean()
+      const floor = Math.max(carRow?.odometerKm || 0, row.lastServiceMileage || 0)
+      if (odometerKm < floor) {
+        res.status(409).send(`ODOMETER_MONOTONIC: The odometer is already ${floor} km; a service at ${odometerKm} km cannot be recorded. Enter the current reading or higher.`)
+        return
+      }
+    }
 
     const result = await runInTransaction(async (session): Promise<
       | { error: 404 | 409, message: string }
@@ -498,7 +513,9 @@ export const remove = async (req: Request, res: Response) => {
       return
     }
     const row = await MaintenanceSchedule.findOne({ _id: req.params.id, ...scope(req) }).select('_id supplier car title type status nextDueDate nextDueMileage')
-    if (row) await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:remove')
+    if (row) {
+await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedule:remove')
+}
     if (!row) {
  res.sendStatus(404); return
 }

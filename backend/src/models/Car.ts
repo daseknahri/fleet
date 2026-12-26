@@ -370,6 +370,10 @@ const carSchema = new Schema<env.Car>(
     gpsExpiryDate: {
       type: Date,
     },
+    // Other paper row expiry, saved like the dated papers.
+    otherDocumentExpiryDate: {
+      type: Date,
+    },
     // F5b (W2-14): privately stored car documents (insurance,
     // technical inspection, vignette, other) — mirrors the client
     // `clientDocuments` sub-documents. The files live in the private

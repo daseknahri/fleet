@@ -62,7 +62,7 @@ describe('car documents compact rows (26 Dec 2026)', () => {
 
   test('compact CSS: small rows, RTL logical properties', () => {
     const css = read('admin/src/assets/css/car-media.css')
-    expect(css).toMatch(/\.car-paper-row \{[^}]*min-height: 40px/)
+    expect(css).toMatch(/\.car-paper-row \{[^}]*min-height: 44px/)
     expect(css).toContain('margin-inline-start: 12px')
     expect(css).toContain('text-align: start')
     expect(css).toContain('unicode-bidi: isolate')

@@ -2,8 +2,9 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import MaintenanceCategory from '../models/MaintenanceCategory'
 import RecurringObligation from '../models/RecurringObligation'
+import MaintenanceExpense from '../models/MaintenanceExpense'
 import { resolveRecurringClassification } from './maintenanceCategories'
-import { addMonthsClamped, dayStart, round2 } from './recurringObligations'
+import { addMonthsClamped, dayStart, periodKeyFor, round2 } from './recurringObligations'
 
 /**
  * 26 Dec 2026 adjusted C — car detail is where papers + credit are
@@ -151,8 +152,18 @@ export const desiredCarObligations = (car: CarPaperFields): DesiredCarObligation
 
 const ALL_IDENTITIES: CarObligationIdentity[] = ['insurance', 'vignette', 'visite', 'gps', 'loan']
 
-/** GPS category: the owner's 'GPS' type, created once if absent. */
-const ensureGpsCategory = async (supplierId: string): Promise<string | null> => {
+/** GPS category: the owner's GPS type, created once if absent.
+ * Identity is the category already linked to a car:gps row when
+ * there is one (renaming it must not spawn a twin); the name
+ * lookup is only the legacy first-adoption path. Its
+ * supercategory is Others by autoSource, never by name. */
+const ensureGpsCategory = async (
+  supplierId: string,
+  linkedCategoryId?: string | null,
+): Promise<string | null> => {
+  if (linkedCategoryId) {
+    return linkedCategoryId
+  }
   const existing = await MaintenanceCategory.findOne({
     supplier: supplierId,
     name: { $regex: /^gps$/i },
@@ -163,6 +174,7 @@ const ensureGpsCategory = async (supplierId: string): Promise<string | null> => 
   try {
     const created = await MaintenanceCategory.create({
       supplier: supplierId, name: 'GPS', active: true,
+      superCategory: bookcarsTypes.CarExpenseSuperCategory.Others,
     } as never)
     return created._id.toString()
   } catch {
@@ -175,57 +187,115 @@ const ensureGpsCategory = async (supplierId: string): Promise<string | null> => 
 
 /**
  * Sync the car's auto obligations to its current paper/credit
- * fields. Idempotent: re-running with the same car updates the same
- * rows in place (never a second row per identity). Returns the
- * active auto rows after the sync.
+ * fields. Idempotent, and money-safe (26 Dec 2026 audit):
+ *
+ * - Structure lock: once a period is recorded, the anchor /
+ *   frequency / kind / category never move under the paid period
+ *   (that orphaned it and showed it due again). The one allowed
+ *   anchor move is a paper renewal: new expiry strictly after the
+ *   last recorded period, same frequency.
+ * - Manual stop: an auto row the operator stopped stays stopped
+ *   while the car fields still say the same amount + date; editing
+ *   either on the car is new intent and reactivates it. Sync never
+ *   resurrects a stopped row on an unrelated car save, and never
+ *   clobbers an amount edited on the obligation (that edit writes
+ *   back to the car field in the obligation controller).
+ * - Adoption: a manual same-kind / GPS-category row is adopted in
+ *   place; extra duplicates for the same car identity are stopped
+ *   so due never shows twice.
+ * - Atomicity: every decision is preflighted, then all writes go
+ *   in ONE bulkWrite. A failure leaves the previous rows intact
+ *   and the same car save can be retried idempotently.
  */
 export const syncCarPaperObligations = async (car: {
   _id: mongoose.Types.ObjectId | string
   supplier: mongoose.Types.ObjectId | string
   deletedAt?: Date | null
-} & CarPaperFields) => {
+} & CarPaperFields, retry = true) => {
   const supplierId = car.supplier.toString()
   const carId = car._id.toString()
   const desired = car.deletedAt ? [] : desiredCarObligations(car)
   const desiredByIdentity = new Map(desired.map((d) => [d.identity, d]))
 
-  // Car moved to another agency (admin update): its auto rows under
-  // the old supplier stop showing due there.
-  await RecurringObligation.updateMany(
-    { car: carId, supplier: { $ne: supplierId }, autoSource: { $type: 'string' }, active: true },
-    { $set: { active: false } },
-  )
   const existing = await RecurringObligation.find({ supplier: supplierId, car: carId })
     .sort({ createdAt: 1 })
-  // GPS manual rows carry kind 'other' + the GPS category; resolve
-  // that category once so a manual GPS row is adopted, not doubled.
+  const linkedGpsCategory = existing.find((r) => r.autoSource === 'car:gps')?.category?.toString()
   const gpsCategoryId = desiredByIdentity.has('gps') || existing.some((r) => r.autoSource === 'car:gps')
-    ? await ensureGpsCategory(supplierId)
+    ? await ensureGpsCategory(supplierId, linkedGpsCategory)
     : null
 
-  const rowFor = (identity: CarObligationIdentity, spec?: DesiredCarObligation) => {
-    const auto = existing.find((r) => r.autoSource === `car:${identity}`)
-    if (auto) {
+  // Recorded periods per row (plus the legacy derived-loan key):
+  // the structure-lock evidence, read before any write.
+  const recordedKeys = [
+    ...existing.map((r) => `obl:${r._id.toString()}`),
+    `loan:${carId}`,
+  ]
+  const recordedExpenses = await MaintenanceExpense.find({
+    supplier: supplierId, recurringKey: { $in: recordedKeys },
+  }).select('recurringKey recurringPeriod date').lean()
+  const recordedPeriods = new Map<string, Date[]>()
+  for (const expense of recordedExpenses) {
+    const key = expense.recurringKey as string
+    const list = recordedPeriods.get(key) || []
+    list.push(new Date(expense.date))
+    recordedPeriods.set(key, list)
+  }
+  const recordedFor = (rowId: string, identity: CarObligationIdentity): Date[] => [
+    ...(recordedPeriods.get(`obl:${rowId}`) || []),
+    ...(identity === 'loan' ? recordedPeriods.get(`loan:${carId}`) || [] : []),
+  ]
+
+  const candidatesFor = (identity: CarObligationIdentity, spec?: DesiredCarObligation) => {
+    const auto = existing.filter((r) => r.autoSource === `car:${identity}`)
+    if (auto.length) {
       return auto
     }
     if (identity === 'gps') {
-      return existing.find((r) => gpsCategoryId && r.category?.toString() === gpsCategoryId)
+      return existing.filter((r) => gpsCategoryId && r.category?.toString() === gpsCategoryId && !r.autoSource)
     }
-    // Adopt a manual same-kind row (one-per-car kinds) in place.
-    return spec ? existing.find((r) => r.kind === spec.kind && !r.autoSource) : undefined
+    return spec ? existing.filter((r) => r.kind === spec.kind && !r.autoSource) : []
   }
 
-  const active: InstanceType<typeof RecurringObligation>[] = []
+  type BulkOp = Record<string, unknown>
+  const ops: BulkOp[] = []
+  const now = new Date()
+  // Car moved to another agency: old-supplier auto rows stop.
+  ops.push({
+    updateMany: {
+      filter: { car: carId, supplier: { $ne: supplierId }, autoSource: { $type: 'string' }, active: true },
+      update: { $set: { active: false, updatedAt: now } },
+    },
+  })
+
   for (const identity of ALL_IDENTITIES) {
     const spec = desiredByIdentity.get(identity)
-    const row = rowFor(identity, spec)
-    if (!spec) {
-      // Cleared on the car: deactivate the auto row only. A manual
-      // row the sync never adopted stays the operator's.
-      if (row && row.autoSource === `car:${identity}` && row.active) {
-        row.active = false
-        await row.save()
+    const candidates = candidatesFor(identity, spec)
+    const row = candidates[0]
+    // Duplicate identities for one car: stop every extra row.
+    for (const extra of candidates.slice(1)) {
+      if (extra.active) {
+        ops.push({
+          updateOne: {
+            filter: { _id: extra._id },
+            update: { $set: { active: false, updatedAt: now } },
+          },
+        })
       }
+    }
+    if (!spec) {
+      if (row && row.autoSource === `car:${identity}` && row.active) {
+        ops.push({
+          updateOne: { filter: { _id: row._id }, update: { $set: { active: false, updatedAt: now } } },
+        })
+      }
+      continue
+    }
+    // Manual stop respected: same amount + same anchor as the
+    // stopped row means this save changed nothing about it.
+    const manualStop = !!row && !row.active && row.autoSource === `car:${identity}`
+      && Math.abs(row.amount - spec.amount) < 0.005
+      && new Date(row.firstDueDate).getTime() === spec.firstDueDate.getTime()
+    if (manualStop) {
       continue
     }
     let categoryId: string | null = null
@@ -237,7 +307,7 @@ export const syncCarPaperObligations = async (car: {
       }).catch(() => null)
       categoryId = classification?.categoryId || row?.category?.toString() || null
     }
-    const fields = {
+    const fields: Record<string, unknown> = {
       supplier: new mongoose.Types.ObjectId(supplierId),
       car: new mongoose.Types.ObjectId(carId),
       kind: spec.kind,
@@ -253,29 +323,113 @@ export const syncCarPaperObligations = async (car: {
       autoSource: spec.autoSource,
     }
     if (row) {
-      Object.assign(row, fields)
-      await row.save()
-      active.push(row)
+      const recorded = recordedFor(row._id.toString(), identity)
+      if (recorded.length) {
+        // Structure lock (see header): keep the paid periods'
+        // anchor/frequency/category; renewal may move a paper
+        // anchor forward past the last recorded period only.
+        const lastRecorded = new Date(Math.max(...recorded.map((d) => d.getTime())))
+        const renewalMove = identity !== 'loan'
+          && spec.frequency === row.frequency
+          && spec.firstDueDate.getTime() > lastRecorded.getTime()
+          && spec.firstDueDate.getTime() > new Date(row.firstDueDate).getTime()
+        fields.frequency = row.frequency
+        fields.frequencyMonths = row.frequencyMonths
+        fields.kind = row.kind
+        fields.category = row.category || fields.category
+        fields.firstDueDate = renewalMove ? spec.firstDueDate : row.firstDueDate
+        if (identity === 'loan') {
+          fields.endDate = row.endDate || spec.endDate
+        }
+      }
+      const setFields = {
+        ...Object.fromEntries(
+          Object.entries(fields).filter(([, value]) => value !== undefined),
+        ),
+        updatedAt: now,
+      }
+      const unsetFields = Object.fromEntries(
+        Object.entries(fields)
+          .filter(([, value]) => value === undefined)
+          .map(([key]) => [key, '']),
+      )
+      ops.push({
+        updateOne: {
+          filter: { _id: row._id },
+          update: {
+            $set: setFields,
+            ...(Object.keys(unsetFields).length ? { $unset: unsetFields } : {}),
+          },
+        },
+      })
     } else {
-      try {
-        active.push(await RecurringObligation.create(fields as never))
-      } catch (err) {
-        // Concurrent sync won the unique autoSource index: update
-        // that row instead of surfacing a duplicate-key 500.
-        if ((err as { code?: number })?.code !== 11000) {
-          throw err
-        }
-        const winner = await RecurringObligation.findOne({
-          supplier: supplierId, car: carId, autoSource: spec.autoSource,
-        })
-        if (!winner) {
-          throw err
-        }
-        Object.assign(winner, fields)
-        await winner.save()
-        active.push(winner)
+      ops.push({
+        insertOne: {
+          document: {
+            ...Object.fromEntries(
+              Object.entries(fields).filter(([, value]) => value !== undefined),
+            ),
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+      })
+    }
+  }
+  if (ops.length) {
+    try {
+      await RecurringObligation.bulkWrite(ops as never, { ordered: true })
+    } catch (err) {
+      // Concurrent sync won the unique autoSource index: the row
+      // exists now; one retry converges on it instead of a 500.
+      if ((err as { code?: number })?.code !== 11000 || !retry) {
+        throw err
+      }
+      return syncCarPaperObligations(car, false)
+    }
+  }
+  const activeRows = await RecurringObligation.find({
+    supplier: supplierId, car: carId, active: true, autoSource: { $type: 'string' },
+  })
+  // Legacy loan conversion (one paid source): instalments recorded
+  // against the derived loan key, or as unkeyed LoanPayment bills,
+  // are adopted onto the stored loan row's periods. Without this,
+  // creating the stored row would show already-paid months due
+  // again. A period that already has its own expense is left alone.
+  const loanRow = activeRows.find((row) => row.autoSource === 'car:loan')
+  if (loanRow && !car.deletedAt) {
+    const key = `obl:${loanRow._id.toString()}`
+    await MaintenanceExpense.updateMany(
+      { supplier: supplierId, car: carId, recurringKey: `loan:${carId}` },
+      { $set: { recurringKey: key, recurringObligation: loanRow._id } },
+    )
+    const [legacy, keyed] = await Promise.all([
+      MaintenanceExpense.find({
+        supplier: supplierId, car: carId,
+        type: bookcarsTypes.MaintenanceExpenseType.LoanPayment,
+        $or: [{ recurringKey: { $exists: false } }, { recurringKey: null }, { recurringKey: '' }],
+      }).sort({ date: 1, createdAt: 1 }),
+      MaintenanceExpense.find({ supplier: supplierId, recurringKey: key })
+        .select('recurringPeriod').lean(),
+    ])
+    const taken = new Set(keyed.map((row) => row.recurringPeriod))
+    let index = 0
+    for (const expense of legacy) {
+      while (index < 600) {
+        const dueDate = addMonthsClamped(dayStart(new Date(loanRow.firstDueDate)), index)
+        const period = periodKeyFor(dueDate, bookcarsTypes.RecurringFrequency.Monthly)
+        index += 1
+        if (taken.has(period)) {
+continue
+}
+        taken.add(period)
+        expense.recurringKey = key
+        expense.recurringPeriod = period
+        expense.recurringObligation = loanRow._id
+        await expense.save()
+        break
       }
     }
   }
-  return active
+  return activeRows
 }

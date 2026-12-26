@@ -29,8 +29,8 @@ import * as helper from '@/utils/helper'
  *
  * Bills, recurrent work and recurrent payments all pick from the
  * same MaintenanceCategory list. The picker groups it the way the
- * owner thinks: his own small types first (GPS, Freins...), then
- * the usual defaults for this door, then "+ Add new type" last
+ * owner thinks: exactly three supercategories — Paper, Credit,
+ * Others — with subcategories under each, then "+ Add new type" last
  * (Owner/Manager only - hidden, not disabled, for staff who pick
  * from the list). Adding a type stacks a one-field dialog over the
  * half-filled form and returns with the new type selected; a
@@ -56,6 +56,40 @@ interface SelectProps {
   canManageTypes: boolean
   onAddType: () => void
   onManageTypes?: () => void
+}
+
+export const superCategoryOfCategory = (
+  category: bookcarsTypes.MaintenanceCategory,
+): bookcarsTypes.CarExpenseSuperCategory => {
+  if (category.superCategory) {
+return category.superCategory
+}
+  switch (category.systemKey) {
+    case bookcarsTypes.MaintenanceExpenseType.Insurance:
+    case bookcarsTypes.MaintenanceExpenseType.Vignette:
+    case bookcarsTypes.MaintenanceExpenseType.VisiteTechnique:
+      return bookcarsTypes.CarExpenseSuperCategory.Paper
+    case bookcarsTypes.MaintenanceExpenseType.LoanPayment:
+      return bookcarsTypes.CarExpenseSuperCategory.Credit
+    default:
+      return bookcarsTypes.CarExpenseSuperCategory.Others
+  }
+}
+
+export const SUPER_CATEGORIES = [
+  bookcarsTypes.CarExpenseSuperCategory.Paper,
+  bookcarsTypes.CarExpenseSuperCategory.Credit,
+  bookcarsTypes.CarExpenseSuperCategory.Others,
+]
+
+export const superCategoryLabel = (
+  superCategory: bookcarsTypes.CarExpenseSuperCategory,
+): string => {
+  switch (superCategory) {
+    case bookcarsTypes.CarExpenseSuperCategory.Paper: return strings.SUPER_PAPER
+    case bookcarsTypes.CarExpenseSuperCategory.Credit: return strings.SUPER_CREDIT
+    default: return strings.SUPER_OTHERS
+  }
 }
 
 
@@ -125,20 +159,35 @@ export const MaintenanceTypeSelect = ({
         <MenuItem value="" disabled className="agency-maintenance__type-menu-item">
           {strings.CHOOSE_CATEGORY}
         </MenuItem>
-        {myTypes.length > 0 && (
-          <ListSubheader className="agency-maintenance__type-group">{strings.MY_TYPES}</ListSubheader>
-        )}
-        {myTypes.map(item)}
-        {(usualTypes.length > 0 || (specials && specials.length > 0) || currentOutsideUsual) && (
-          <ListSubheader className="agency-maintenance__type-group">{strings.USUAL_TYPES}</ListSubheader>
-        )}
-        {usualTypes.map(item)}
-        {currentOutsideUsual && item(currentOutsideUsual)}
-        {(specials || []).map((special) => (
-          <MenuItem key={special.value} value={special.value} className="agency-maintenance__type-menu-item">
-            {special.label}
-          </MenuItem>
-        ))}
+        {SUPER_CATEGORIES.map((superCategory) => {
+          const rows = [
+            ...myTypes.filter((category) => superCategoryOfCategory(category) === superCategory),
+            ...usualTypes.filter((category) => superCategoryOfCategory(category) === superCategory),
+            ...(currentOutsideUsual && superCategoryOfCategory(currentOutsideUsual) === superCategory
+              ? [currentOutsideUsual]
+              : []),
+          ]
+          const groupSpecials = (specials || []).filter((special) => (
+            superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper
+              ? special.value === 'kind:tax'
+              : superCategory === bookcarsTypes.CarExpenseSuperCategory.Others
+                && special.value !== 'kind:tax'
+          ))
+          if (rows.length === 0 && groupSpecials.length === 0) {
+return null
+}
+          return [
+            <ListSubheader key={`super-${superCategory}`} className="agency-maintenance__type-group">
+              {superCategoryLabel(superCategory)}
+            </ListSubheader>,
+            ...rows.map(item),
+            ...groupSpecials.map((special) => (
+              <MenuItem key={special.value} value={special.value} className="agency-maintenance__type-menu-item">
+                {special.label}
+              </MenuItem>
+            )),
+          ]
+        })}
         {canManageTypes && (
           <MenuItem value="__add_type__" className="agency-maintenance__type-menu-item agency-maintenance__type-menu-item--add">
             + {strings.ADD_TYPE}
@@ -166,6 +215,7 @@ interface AddDialogProps {
   namePlaceholder?: string
   /** Platform admin only: agency the new type belongs to. */
   supplier?: string
+  defaultSuperCategory?: bookcarsTypes.CarExpenseSuperCategory
   onClose: () => void
   onCreated: (category: bookcarsTypes.MaintenanceCategory) => void
   /** Duplicate name: select the existing type instead of a twin. */
@@ -179,11 +229,15 @@ export const AddMaintenanceTypeDialog = ({
   systemLabel,
   namePlaceholder,
   supplier,
+  defaultSuperCategory,
   onClose,
   onCreated,
   onUseExisting,
 }: AddDialogProps) => {
   const [name, setName] = useState('')
+  const [superCategory, setSuperCategory] = useState<bookcarsTypes.CarExpenseSuperCategory>(
+    defaultSuperCategory || bookcarsTypes.CarExpenseSuperCategory.Others,
+  )
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const savingRef = useRef(false)
@@ -242,6 +296,7 @@ export const AddMaintenanceTypeDialog = ({
     try {
       const created = await MaintenanceCategoryService.create({
         name: name.trim(),
+        superCategory,
         ...(supplier ? { supplier } : {}),
       })
       setName('')
@@ -269,6 +324,18 @@ export const AddMaintenanceTypeDialog = ({
           onChange={(event) => setName(event.target.value)}
           inputProps={{ maxLength: 100 }}
         />
+        <TextField
+          select
+          fullWidth
+          required
+          label={strings.SUPER_CATEGORY}
+          value={superCategory}
+          onChange={(event) => setSuperCategory(event.target.value as bookcarsTypes.CarExpenseSuperCategory)}
+        >
+          {SUPER_CATEGORIES.map((value) => (
+            <MenuItem key={value} value={value}>{superCategoryLabel(value)}</MenuItem>
+          ))}
+        </TextField>
         {duplicate && (
           <Alert
             severity="info"
@@ -331,6 +398,9 @@ export const ManageMaintenanceTypesDialog = ({
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<bookcarsTypes.MaintenanceCategory | null>(null)
   const [editName, setEditName] = useState('')
+  const [editSuperCategory, setEditSuperCategory] = useState<bookcarsTypes.CarExpenseSuperCategory>(
+    bookcarsTypes.CarExpenseSuperCategory.Others,
+  )
   const [editActive, setEditActive] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -345,13 +415,13 @@ export const ManageMaintenanceTypesDialog = ({
     a: bookcarsTypes.MaintenanceCategory,
     b: bookcarsTypes.MaintenanceCategory,
   ) => categoryDisplayLabel(a, systemLabel).localeCompare(categoryDisplayLabel(b, systemLabel))
-  const myTypes = categories.filter((c) => !c.systemKey && c.active && matches(c)).sort(byLabel)
-  const usualTypes = categories.filter((c) => !!c.systemKey && c.active && matches(c)).sort(byLabel)
+  const activeTypes = categories.filter((c) => c.active && matches(c)).sort(byLabel)
   const archived = categories.filter((c) => !c.active && matches(c)).sort(byLabel)
 
   const openEdit = (category: bookcarsTypes.MaintenanceCategory) => {
     setEditing(category)
     setEditName(categoryDisplayLabel(category, systemLabel))
+    setEditSuperCategory(superCategoryOfCategory(category))
     setEditActive(category.active)
     setError('')
   }
@@ -373,6 +443,8 @@ export const ManageMaintenanceTypesDialog = ({
       await MaintenanceCategoryService.update(editing._id, {
         name: unchangedSystemLabel ? editing.name : editName.trim(),
         active: editActive,
+        // System subcategory group is fixed by systemKey server-side.
+        ...(editing.systemKey ? {} : { superCategory: editSuperCategory }),
       })
       setEditing(null)
       onChanged()
@@ -417,6 +489,19 @@ export const ManageMaintenanceTypesDialog = ({
               onChange={(event) => setEditName(event.target.value)}
               inputProps={{ maxLength: 100 }}
             />
+            <TextField
+              select
+              fullWidth
+              required
+              disabled={!!editing.systemKey}
+              label={strings.SUPER_CATEGORY}
+              value={editSuperCategory}
+              onChange={(event) => setEditSuperCategory(event.target.value as bookcarsTypes.CarExpenseSuperCategory)}
+            >
+              {SUPER_CATEGORIES.map((value) => (
+                <MenuItem key={value} value={value}>{superCategoryLabel(value)}</MenuItem>
+              ))}
+            </TextField>
             {editing.systemKey && <Alert severity="info">{strings.CATEGORY_SYSTEM_HINT}</Alert>}
             <FormControlLabel
               control={(
@@ -436,18 +521,18 @@ export const ManageMaintenanceTypesDialog = ({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            {myTypes.length > 0 && (
-              <>
-                <div className="agency-maintenance__type-group-label">{strings.MY_TYPES}</div>
-                {myTypes.map(row)}
-              </>
-            )}
-            {usualTypes.length > 0 && (
-              <>
-                <div className="agency-maintenance__type-group-label">{strings.USUAL_TYPES}</div>
-                {usualTypes.map(row)}
-              </>
-            )}
+            {SUPER_CATEGORIES.map((superCategory) => {
+              const rows = activeTypes.filter((category) => superCategoryOfCategory(category) === superCategory)
+              if (rows.length === 0) {
+return null
+}
+              return (
+                <React.Fragment key={superCategory}>
+                  <div className="agency-maintenance__type-group-label">{superCategoryLabel(superCategory)}</div>
+                  {rows.map(row)}
+                </React.Fragment>
+              )
+            })}
             {archived.length > 0 && (
               <>
                 <div className="agency-maintenance__type-group-label">{strings.CATEGORY_ARCHIVED}</div>

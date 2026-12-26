@@ -2035,6 +2035,7 @@ export interface MaintenanceCategory extends Document {
   active: boolean
   // 25 Dec 2026 (merge) - set only on seeded system defaults.
   systemKey?: bookcarsTypes.MaintenanceExpenseType
+  superCategory?: bookcarsTypes.CarExpenseSuperCategory
 }
 
 export interface MaintenanceExpense extends Document {
@@ -2063,6 +2064,7 @@ export interface MaintenanceExpense extends Document {
   recurringKey?: string
   recurringPeriod?: string
   recurringObligation?: Types.ObjectId | null
+  paperNewExpiryDate?: Date
   // 25 Dec 2026 (maint money/dup): supplier-namespaced hashed
   // idempotency key for plain expense create (unique sparse index).
   // Absent on legacy rows and on recurring-period expenses.
@@ -2364,6 +2366,7 @@ export interface Car extends Omit<Document, 'model'> {
   technicalInspectionAmount?: number
   gpsAmount?: number
   gpsExpiryDate?: Date
+  otherDocumentExpiryDate?: Date
   // Scorecard #17: garage block (all optional, informational only).
   garage?: CarGarage
   // Scorecard #18: service state (all optional, informational only).

@@ -562,6 +562,19 @@ export enum RecurringObligationKind {
   Other = 'other',
 }
 
+/**
+ * 26 Dec 2026 final model - every car expense sits in exactly one
+ * of three supercategories. Subcategories are the owner Type list
+ * (MaintenanceCategory) under one of them. Derivation is from
+ * autoSource / kind / systemKey only, never from a name, so
+ * renaming GPS cannot move it between groups.
+ */
+export enum CarExpenseSuperCategory {
+  Paper = 'paper',
+  Credit = 'credit',
+  Others = 'others',
+}
+
 export enum RecurringFrequency {
   Monthly = 'monthly',
   Quarterly = 'quarterly',
@@ -1862,6 +1875,9 @@ export interface CreateCarPayload {
   technicalInspectionAmount?: number | null
   gpsAmount?: number | null
   gpsExpiryDate?: Date | string | null
+  // 26 Dec 2026: the Other paper row expiry, saved on the car like
+  // the dated papers (it used to live only in the upload row).
+  otherDocumentExpiryDate?: Date | string | null
   // Scorecard #17: garage block (all optional); null clears it on update.
   garage?: CarGaragePayload | null
   // Scorecard #18: service state (all optional); null clears it on update.
@@ -2309,6 +2325,7 @@ export interface Car {
   technicalInspectionAmount?: number
   gpsAmount?: number
   gpsExpiryDate?: Date
+  otherDocumentExpiryDate?: Date
   // Scorecard #17: garage block (all optional, informational only — see
   // CarGarage above; never drives booking behaviour).
   garage?: CarGarage
@@ -3225,6 +3242,10 @@ export interface MaintenanceCategory {
   color?: string
   active: boolean
   systemKey?: MaintenanceExpenseType
+  // 26 Dec 2026: which of Paper / Credit / Others this subcategory
+  // belongs to. System defaults derive it from systemKey (fixed);
+  // owner subcategories store the owner's choice (default Others).
+  superCategory?: CarExpenseSuperCategory
   createdAt?: Date
   updatedAt?: Date
 }
@@ -3233,6 +3254,7 @@ export interface UpsertMaintenanceCategoryPayload {
   name: string
   color?: string | null
   active?: boolean
+  superCategory?: CarExpenseSuperCategory
   // Platform admin only: the agency the category belongs to (read from
   // req.body.supplier by agencySupplierId). Agency callers never send it.
   supplier?: string
@@ -3312,6 +3334,8 @@ export interface RecurringObligation {
   // the car ('car:insurance' | 'car:vignette' | 'car:visite' |
   // 'car:gps' | 'car:loan'); absent = manual (agency or car).
   autoSource?: string
+  // Derived server-side from autoSource/kind/category, never stored.
+  superCategory?: CarExpenseSuperCategory
   createdAt?: Date
   updatedAt?: Date
 }
@@ -3371,6 +3395,12 @@ export interface RecurringDueItem {
   needsAmount?: boolean
   autoDebit?: boolean
   expenseId?: string
+  superCategory?: CarExpenseSuperCategory
+  // Paper only: the NEW paper file is already in car detail
+  // (manual replace done). Separate from paid status on purpose:
+  // paying moves the expiry, it never files the paper.
+  paperFiled?: boolean
+  paperExpiryDate?: Date | string
 }
 
 export interface RecordRecurringPaymentPayload {
@@ -3383,22 +3413,29 @@ export interface RecordRecurringPaymentPayload {
   date?: Date | string
   reference?: string
   note?: string
-  // 26 Dec 2026 (adjusted C, lane A API): paying a paper
-  // (insurance/vignette/visite) carries its NEW expiry date; the
-  // server stores it and moves the car paper row once the period
-  // is fully covered. Refused for non-paper kinds.
+  // 26 Dec 2026 final: paying a paper asks its NEW expiry
+  // (prefilled +1 year in the UI); once the period is fully paid
+  // the car expiry moves and the car unblocks. The paper FILE is
+  // still replaced manually in car detail (separate chip).
+  // Refused for non-paper kinds.
   newExpiryDate?: Date | string
 }
 
 /** 26 Dec 2026 (lane A): one car paper row attached by getCar for
  * the agency only — expiry, status, last expense, next due. */
 export interface CarPaperRow {
-  kind: 'insurance' | 'vignette' | 'visite'
+  kind: 'insurance' | 'vignette' | 'visite' | 'gps' | 'other'
   expiryDate?: Date | string
   status?: string
   lastExpense?: { _id?: string, date?: Date | string, amount?: number, paidAmount?: number } | null
   nextDueDate?: Date | string
   amount?: number
+  superCategory?: CarExpenseSuperCategory
+  // Two separate truths, shown as two chips: money paid for the
+  // current period, and the paper file replaced in car detail.
+  paid?: boolean
+  paperFiled?: boolean
+  dateMissing?: boolean
 }
 
 /** Monthly cash-flow summary: rental income in, grouped outs, net.

@@ -7,8 +7,9 @@ import { describe, expect, test } from '@jest/globals'
 // car form paper rows = amount + expiry + upload, GPS row =
 // amount + next due, credit/leasing = amount + next due compact,
 // with a note that saving makes the auto recurrent expense.
-// Expense tab: dues pay dialog is money + method only, no forced
-// upload/expiry. The paper is separate in the car detail: manual
+// Expense tab: dues pay dialog is money + method, and for a paper
+// its new expiry (prefilled, final model). The paper FILE is
+// separate in the car detail: manual
 // delete old / add new, and editing its expiry there syncs the
 // next due. Manual agency expense stays; manual bills are
 // oil/other maintenance only.
@@ -31,18 +32,17 @@ describe('car form paper/credit rows (adjusted C)', () => {
     expect(ui).toContain('uploadCarDocument(car._id!, file, kind, expiryDate)')
   })
 
-  test('amounts upsert the yearly recurrent expense; cleared amount stops it', () => {
+  test('amounts ride the car payload; backend owns the sync (one door)', () => {
     const util = read('admin/src/utils/carPaperObligations.ts')
-    expect(util).toContain('syncCarPaperObligations')
-    expect(util).toContain('RecurringFrequency.Annual')
-    expect(util).toContain('RecurringObligationService.create')
-    expect(util).toContain('RecurringObligationService.update')
-    expect(util).toContain('RecurringObligationService.deactivate')
-    // GPS matches its own obligation, never a paper kind.
-    expect(util).toContain('isGps')
+    expect(util).toContain('BACKEND owns')
+    expect(util).not.toContain('RecurringObligationService.create')
+    // GPS identity is autoSource, never its name.
+    expect(util).toContain("obligation.autoSource === 'car:gps'")
     for (const page of ['admin/src/pages/CreateCar.tsx', 'admin/src/pages/UpdateCar.tsx']) {
       const ui = read(page)
-      expect(ui).toContain('syncCarPaperObligations({')
+      expect(ui).not.toContain('syncCarPaperObligations({')
+      expect(ui).toContain('insuranceAmount:')
+      expect(ui).toContain('gpsExpiryDate:')
       expect(ui).toContain('onAmountChange={handlePaperAmountChange}')
       expect(ui).toContain('gpsNextDue={gpsNextDueDate || null}')
       // Compact credit/leasing: amount + next due up front, the
@@ -69,15 +69,15 @@ describe('car form paper/credit rows (adjusted C)', () => {
 })
 
 describe('expense dues pay dialog (adjusted C)', () => {
-  test('pay dialog money + method only, no forced upload/expiry', () => {
+  test('pay dialog money + method + paper new expiry, no forced upload', () => {
     const ui = read('admin/src/components/RecurringObligations.tsx')
     expect(ui).toContain('label={strings.METHOD}')
     expect(ui).toContain('method: payMethod')
     expect(ui).toContain('label={strings.AMOUNT}')
     expect(ui).not.toContain('PAPER_RENEWAL')
-    expect(ui).not.toContain('payNewExpiry')
+    expect(ui).toContain('payNewExpiry')
     expect(ui).not.toContain('uploadCarDocument')
-    expect(ui).not.toContain('newExpiryDate')
+    expect(ui).toContain('newExpiryDate')
     const maint = read('admin/src/pages/Maintenance.tsx')
     expect(maint).toContain('label={strings.PAYMENT_METHOD}')
     expect(maint).not.toContain('PAPER_RENEWAL')
@@ -94,10 +94,10 @@ describe('expense dues pay dialog (adjusted C)', () => {
     expect(ui).toContain('uploadCarDocument(car._id!, file, kind, expiryDate)')
   })
 
-  test('expiry edit in car detail syncs next due', () => {
-    const util = read('admin/src/utils/carPaperObligations.ts')
-    expect(util).toContain('Expiry edit in car detail = next due sync')
-    expect(util).toContain('firstDueDate: row.dueDate as Date')
+  test('expiry edit in car detail syncs next due (backend)', () => {
+    const sync = read('backend/src/utils/carPaperObligations.ts')
+    expect(sync).toContain('syncCarPaperObligations')
+    expect(sync).toContain('renewalMove')
   })
 
   test('manual bills oil/other maintenance only; agency expense stays', () => {

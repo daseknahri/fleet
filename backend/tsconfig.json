@@ -135,6 +135,8 @@
     "__tests__/uiCompact20261226.test.ts",
     "__tests__/carDocsCompact20261226.test.ts",
     "__tests__/carPaperCreditCFe20261226.test.ts",
+    "__tests__/carExpenseSuper20261226.test.ts",
+    "__tests__/carExpenseSuper20261226.integration.test.ts",
     "__tests__/trash500Sweep20261226.integration.test.ts",
     "dist",
     "node_modules"

@@ -30,9 +30,8 @@ import { expiredDocumentOf } from '../src/utils/maintenanceSchedule'
 // at pay time and manual agency obligations still work; a paper
 // renewal is manual in car detail (delete old / add new file, edit
 // expiry there syncs the obligation; pay never forces an upload);
-// expired (incl. expiring during the rental)
-// blocks. 30-day alert already exists (autoReminders horizon30) -
-// GPS joins its field list.
+// expired legal paper (incl. expiring during the rental) blocks;
+// GPS is alert-only and never blocks (final model).
 const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url))
 const IMAGE_PATH = path.join(__dirname, './img/bmw-x1.jpg')
@@ -139,14 +138,14 @@ describe('adjusted C - pure desired obligations + expiry window', () => {
     } as any)).toEqual([])
   })
 
-  it('expired blocks, expiring during rental blocks, return on expiry day passes, GPS counts', () => {
+  it('expired legal paper blocks, expiring during rental blocks, return on expiry day passes, GPS never blocks', () => {
     const expiry = at(5)
     const car = { insuranceExpiryDate: expiry } as any
     expect(expiredDocumentOf(car, { from: at(1), to: at(4) })).toBeNull()
     expect(expiredDocumentOf(car, { from: at(1), to: expiry })).toBeNull()
     expect(expiredDocumentOf(car, { from: at(1), to: at(9) })?.label).toBe('Insurance')
-    expect(expiredDocumentOf({ gpsExpiryDate: at(-1) } as any)?.label).toBe('GPS')
-    expect(expiredDocumentOf({ documents: [{ kind: 'gps', expiryDate: at(-1) }] } as any)?.label).toBe('GPS')
+    expect(expiredDocumentOf({ gpsExpiryDate: at(-1) } as any)).toBeNull()
+    expect(expiredDocumentOf({ documents: [{ kind: 'gps', expiryDate: at(-1) }] } as any)).toBeNull()
   })
 })
 

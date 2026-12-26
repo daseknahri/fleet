@@ -228,11 +228,12 @@ export const expiredDocumentOf = (car: {
   const returnWallDay = window?.to ? wallDay(new Date(window.to)) : null
   const blocks = (date: Date): boolean => wallDay(date) < todayWallDay
     || (returnWallDay !== null && wallDay(date) < returnWallDay)
+  // Legal papers block; GPS is alert-only (tracking loss does not
+  // make the car illegal), so it is deliberately absent here.
   const fields: [string, Date | string | null | undefined][] = [
     ['Insurance', car.insuranceExpiryDate],
     ['Technical inspection', car.technicalInspectionExpiryDate],
     ['Vignette', car.vignetteExpiryDate],
-    ['GPS', car.gpsExpiryDate],
   ]
   for (const [label, value] of fields) {
     if (!value) {
@@ -253,7 +254,9 @@ export const expiredDocumentOf = (car: {
     insurance: car.insuranceExpiryDate,
     technicalInspection: car.technicalInspectionExpiryDate,
     vignette: car.vignetteExpiryDate,
-    gps: car.gpsExpiryDate,
+    // GPS filed docs are alert-only too: marking the kind as
+    // car-level-covered keeps them out of the blocking loop.
+    gps: car.gpsExpiryDate || new Date('2999-01-01'),
   }
   const kindLabels: Record<string, string> = {
     insurance: 'Insurance',

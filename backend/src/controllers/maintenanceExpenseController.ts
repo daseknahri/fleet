@@ -28,6 +28,7 @@ import { parsePagination, pagedResponse, paginationSkip } from '../utils/paginat
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { expenseAlreadyPaid, isBankLikeExpenseMethod, isExpenseAmountBelowPaid, isExpenseOverpay } from '../utils/expensePaymentCap'
 import { backfillExpenseCategories, resolveExpenseClassification } from '../utils/maintenanceCategories'
+import { syncCarPaperObligations } from '../utils/carPaperObligations'
 
 const getScope = (req: Request): Record<string, unknown> => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
@@ -45,14 +46,18 @@ const expensePaymentLocks = new Map<string, Promise<unknown>>()
 export const withExpensePaymentLock = async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
   const previous = expensePaymentLocks.get(key) || Promise.resolve()
   let release!: () => void
-  const current = new Promise<void>((resolve) => { release = resolve })
+  const current = new Promise<void>((resolve) => {
+ release = resolve 
+})
   expensePaymentLocks.set(key, previous.then(() => current))
   await previous
   try {
     return await fn()
   } finally {
     release()
-    if (expensePaymentLocks.get(key) === current) expensePaymentLocks.delete(key)
+    if (expensePaymentLocks.get(key) === current) {
+expensePaymentLocks.delete(key)
+}
   }
 }
 
@@ -191,7 +196,9 @@ const readExpenseIdempotencyKey = (req: Request): string | null | undefined => {
   const raw = typeof req.body?.idempotencyKey === 'string' && req.body.idempotencyKey.trim()
     ? req.body.idempotencyKey.trim()
     : (typeof header === 'string' && header.trim() ? header.trim() : '')
-  if (!raw) return undefined
+  if (!raw) {
+return undefined
+}
   return raw.length >= 8 && raw.length <= 200 ? raw : null
 }
 
@@ -470,6 +477,16 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('CATEGORY_NOT_AVAILABLE: This category is archived or does not belong to this agency. Choose an active category.')
       return
     }
+    // Oil is Maintenance work, not a manual bill: completing the
+    // oil schedule (or its work order) creates the expense once.
+    // A hand-typed oil expense beside it double-counts the service
+    // and never rolls the next due forward.
+    const oilLinked = !!payload.workOrder
+      || (idempotencyKey?.startsWith('schedule-complete:') ?? false)
+    if (car && classification.type === bookcarsTypes.MaintenanceExpenseType.Oil && !oilLinked) {
+      res.status(409).send('OIL_IN_MAINTENANCE: Oil is done in Maintenance (complete the oil schedule), where it creates its expense once and sets the next due.')
+      return
+    }
 
     // 25 Dec 2026 (maint money/dup P0) — idempotent replay: same
     // key + same payload returns the existing expense (200,
@@ -675,6 +692,14 @@ export const update = async (req: Request, res: Response) => {
       })
     if (!classification) {
       res.status(400).send('CATEGORY_NOT_AVAILABLE: This category is archived or does not belong to this agency. Choose an active category.')
+      return
+    }
+    // Re-typing a bill into oil is the same duplicate door as
+    // creating one (existing oil bills stay editable as they are).
+    if (car && classification.type === bookcarsTypes.MaintenanceExpenseType.Oil
+      && expense.type !== bookcarsTypes.MaintenanceExpenseType.Oil
+      && !payload.workOrder && !expense.workOrder) {
+      res.status(409).send('OIL_IN_MAINTENANCE: Oil is done in Maintenance (complete the oil schedule), where it creates its expense once and sets the next due.')
       return
     }
 
@@ -1252,6 +1277,28 @@ export const reversePayment = async (req: Request, res: Response) => {
     payment.reversalMovement = movement ? movement._id : undefined
     await payment.save()
     await recomputeExpensePaid(expense._id)
+    // Reversing the payment that renewed a paper rolls the expiry
+    // back to the due date (car blocks again) instead of leaving a
+    // paid-for expiry behind unpaid money.
+    if (expense.paperNewExpiryDate && expense.car) {
+      const updatedExpense = await MaintenanceExpense.findById(expense._id).lean()
+      if (updatedExpense && Number(updatedExpense.paidAmount || 0) < Number(updatedExpense.amount || 0) - 0.005) {
+        const car = await Car.findById(expense.car)
+        const field = expense.type === bookcarsTypes.MaintenanceExpenseType.Insurance
+          ? 'insuranceExpiryDate'
+          : expense.type === bookcarsTypes.MaintenanceExpenseType.Vignette
+            ? 'vignetteExpiryDate'
+            : expense.type === bookcarsTypes.MaintenanceExpenseType.VisiteTechnique
+              ? 'technicalInspectionExpiryDate'
+              : null
+        if (car && field && car[field]
+          && new Date(car[field] as Date).getTime() === new Date(expense.paperNewExpiryDate).getTime()) {
+          car[field] = expense.date
+          await car.save()
+          await syncCarPaperObligations(car)
+        }
+      }
+    }
     await recordAudit(expense.supplier, expense._id, bookcarsTypes.MaintenanceExpenseAuditAction.Updated, req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined, reason, [
       { field: 'paymentReversed', before: payment.amount, after: 0 },
     ])

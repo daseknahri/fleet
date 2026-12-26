@@ -13,6 +13,7 @@ import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
 import { agencySupplierId, logAdminResourceAccess } from '../utils/agencyAuthorization'
 import { backfillExpenseCategories } from '../utils/maintenanceCategories'
+import * as bookcarsHelper from ':bookcars-helper'
 
 /**
  * 25 Dec 2026 (maint type/category merge) - the ONE owner-managed
@@ -52,7 +53,9 @@ const normalize = (payload: bookcarsTypes.UpsertMaintenanceCategoryPayload) => {
   // and active:'false' was !!-coerced to true.
   if (typeof payload.name !== 'string'
     || (payload.color !== null && payload.color !== undefined && typeof payload.color !== 'string')
-    || (payload.active !== undefined && typeof payload.active !== 'boolean')) {
+    || (payload.active !== undefined && typeof payload.active !== 'boolean')
+    || (payload.superCategory !== undefined
+      && !Object.values(bookcarsTypes.CarExpenseSuperCategory).includes(payload.superCategory))) {
     return null
   }
   const name = payload.name.trim().replace(/\s+/g, ' ')
@@ -62,10 +65,25 @@ const normalize = (payload: bookcarsTypes.UpsertMaintenanceCategoryPayload) => {
   if (!name || name.length > 100 || (color !== undefined && !COLOR_RE.test(color))) {
     return null
   }
-  return { name, ...(color !== undefined ? { color } : {}), ...(active !== undefined ? { active } : {}) }
+  return {
+    name,
+    ...(color !== undefined ? { color } : {}),
+    ...(active !== undefined ? { active } : {}),
+    ...(payload.superCategory !== undefined ? { superCategory: payload.superCategory } : {}),
+  }
 }
 
-const present = (row: env.MaintenanceCategory) => (row.toObject ? row.toObject() : row)
+// Legacy/system rows may have no stored superCategory: derive it
+// from systemKey (never the name) so every row reads grouped.
+const present = (row: env.MaintenanceCategory) => {
+  const obj = row.toObject ? row.toObject() : row
+  return {
+    ...obj,
+    superCategory: bookcarsHelper.carExpenseSuperCategory({
+      systemKey: obj.systemKey, categorySuperCategory: obj.superCategory,
+    }),
+  }
+}
 
 // Same folding as the admin duplicate guard (utils/maintenanceTypes):
 // case/space-insensitive, Arabic ة/ه and ى/ي folded, so an API client
@@ -135,7 +153,7 @@ export const create = async (req: Request, res: Response) => {
       res.status(409).send('A category with this name already exists')
       return
     }
-    const row = await MaintenanceCategory.create({ ...payload, active: payload.active ?? true, supplier: supplierId })
+    const row = await MaintenanceCategory.create({ ...payload, superCategory: payload.superCategory ?? bookcarsTypes.CarExpenseSuperCategory.Others, active: payload.active ?? true, supplier: supplierId })
     res.status(201).json(present(row))
   } catch (err) {
     // E2E-B: concurrent create of the same name hits the unique
@@ -171,6 +189,13 @@ export const update = async (req: Request, res: Response) => {
     const row = await MaintenanceCategory.findOne({ _id: req.params.id, ...getScope(req) })
     if (!row || !payload) {
       res.status(row ? 400 : 404).send(row ? 'Invalid maintenance category' : 'Not found')
+      return
+    }
+    // A system subcategory's supercategory is fixed by its key
+    // (insurance is always Paper); owner subcategories may move.
+    if (row.systemKey && payload.superCategory !== undefined
+      && payload.superCategory !== bookcarsHelper.carExpenseSuperCategory({ systemKey: row.systemKey })) {
+      res.status(400).send('SUPER_CATEGORY_FIXED: A default type keeps its group (Paper, Credit or Others). Add your own type in the other group instead.')
       return
     }
     if (payload.name.toLowerCase() !== row.name.toLowerCase() && await duplicateName(row.supplier.toString(), payload.name, row._id.toString())) {

@@ -2,6 +2,7 @@ import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import MaintenanceCategory from '../models/MaintenanceCategory'
 import MaintenanceExpense from '../models/MaintenanceExpense'
+import * as bookcarsHelper from ':bookcars-helper'
 
 /**
  * 25 Dec 2026 (maint type/category merge) - ONE owner-managed list.
@@ -40,7 +41,10 @@ export const ensureSystemCategories = async (supplierId: string) => {
       updateOne: {
         filter: { supplier, systemKey },
         update: {
-          $setOnInsert: { supplier, systemKey, name: systemKey, active: true },
+          $setOnInsert: {
+            supplier, systemKey, name: systemKey, active: true,
+            superCategory: bookcarsHelper.carExpenseSuperCategory({ systemKey }),
+          },
         },
         upsert: true,
       },
@@ -89,6 +93,7 @@ export interface ResolvedClassification {
   type: bookcarsTypes.MaintenanceExpenseType
   categoryName?: string
   systemKey?: bookcarsTypes.MaintenanceExpenseType
+  superCategory?: bookcarsTypes.CarExpenseSuperCategory
 }
 
 /**
@@ -132,6 +137,9 @@ export const resolveExpenseClassification = async (input: {
       type: category.systemKey || type || bookcarsTypes.MaintenanceExpenseType.Other,
       categoryName: category.name,
       systemKey: category.systemKey,
+      superCategory: bookcarsHelper.carExpenseSuperCategory({
+        systemKey: category.systemKey, categorySuperCategory: category.superCategory,
+      }),
     }
   }
   const wantedType = type || bookcarsTypes.MaintenanceExpenseType.Other
@@ -148,6 +156,7 @@ export const resolveExpenseClassification = async (input: {
     type: wantedType,
     categoryName: systemRow.name,
     systemKey: wantedType,
+    superCategory: bookcarsHelper.carExpenseSuperCategory({ systemKey: wantedType }),
   }
 }
 
@@ -225,6 +234,7 @@ export interface ResolvedRecurringClassification {
   kind: bookcarsTypes.RecurringObligationKind
   categoryName?: string
   systemKey?: bookcarsTypes.MaintenanceExpenseType
+  superCategory?: bookcarsTypes.CarExpenseSuperCategory
 }
 
 /** Resolve a recurrent payment's type (see block above). */
@@ -252,6 +262,9 @@ export const resolveRecurringClassification = async (input: {
         || bookcarsTypes.RecurringObligationKind.Other,
       categoryName: category.name,
       systemKey: category.systemKey,
+      superCategory: bookcarsHelper.carExpenseSuperCategory({
+        systemKey: category.systemKey, categorySuperCategory: category.superCategory,
+      }),
     }
   }
   if (!kind) {
@@ -260,7 +273,7 @@ export const resolveRecurringClassification = async (input: {
   const systemKey = SYSTEM_KEY_BY_KIND[kind]
   if (!systemKey) {
     // tax / other: kind-only, no category (legacy shape preserved).
-    return { categoryId: null, kind }
+    return { categoryId: null, kind, superCategory: bookcarsHelper.carExpenseSuperCategory({ kind }) }
   }
   const systemRows = await ensureSystemCategories(supplierId)
   const systemRow = systemRows.find((row) => row.systemKey === systemKey)
@@ -275,6 +288,7 @@ export const resolveRecurringClassification = async (input: {
     kind,
     categoryName: systemRow.name,
     systemKey,
+    superCategory: bookcarsHelper.carExpenseSuperCategory({ systemKey, kind }),
   }
 }
 

@@ -142,6 +142,7 @@ export const schema = z.object({
   vignetteAmount: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   gpsAmount: z.string().refine((val) => moneyField(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
   gpsNextDueDate: z.date().optional().nullable(),
+  otherDocumentExpiryDate: z.date().optional().nullable(),
   // Scorecard #17: garage block (flat form fields, assembled into the
   // garage sub-object at payload time). Name 1–200 chars when set
   // (enforced server-side; the form only requires the date order).

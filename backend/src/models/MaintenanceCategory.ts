@@ -31,6 +31,13 @@ const maintenanceCategorySchema = new Schema<env.MaintenanceCategory>(
       type: String,
       enum: Object.values(bookcarsTypes.MaintenanceExpenseType),
     },
+    // 26 Dec 2026: Paper / Credit / Others. Owner subcategories
+    // store the choice; system defaults derive it from systemKey
+    // (present() fills it), so legacy rows need no migration.
+    superCategory: {
+      type: String,
+      enum: Object.values(bookcarsTypes.CarExpenseSuperCategory),
+    },
   },
   {
     timestamps: true,

@@ -74,8 +74,9 @@ div.car-media .car-media-upload-label {
   display: flex;
   flex-direction: row;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  min-height: 40px;
+  min-height: 44px;
 }
 
 .car-paper-label {
@@ -94,21 +95,21 @@ div.car-media .car-media-upload-label {
 }
 
 .car-paper-date input {
-  font-size: 0.92rem;
+  font-size: 16px;
   padding-top: 4px;
   padding-bottom: 4px;
 }
 
 .car-paper-add {
   flex: 0 0 auto;
-  min-height: 40px;
+  min-height: 44px;
   white-space: nowrap;
 }
 
 .car-paper-upload {
   flex: 0 0 auto;
-  min-width: 40px;
-  min-height: 40px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .car-paper-doc {
@@ -140,8 +141,8 @@ div.car-media .car-media-upload-label {
 
 .car-paper-doc-action {
   flex: 0 0 auto;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 6px;
 }
 
@@ -154,7 +155,7 @@ div.car-media .car-media-upload-label {
 }
 
 .car-paper-amount input {
-  font-size: 0.92rem;
+  font-size: 16px;
   padding-top: 4px;
   padding-bottom: 4px;
   text-align: end;
@@ -165,4 +166,59 @@ div.car-media .car-media-upload-label {
   color: #5f6b68;
   margin: 6px 0 0;
   text-align: start;
+}
+
+.car-paper-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.car-paper-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.car-paper-chip--ok {
+  background: #e6f4ea;
+  color: #146c2e;
+}
+
+.car-paper-chip--warn {
+  background: #fff4e5;
+  color: #8a4b00;
+}
+
+.car-paper-chip--missing {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+}
+
+.car-paper-date input,
+.car-paper-amount input {
+  min-height: 44px;
+}
+
+@media (max-width: 430px) {
+  .car-paper-label {
+    flex-basis: 92px;
+    min-width: 72px;
+  }
+
+  .car-paper-amount {
+    flex-basis: 84px;
+  }
+
+  .car-paper-date {
+    flex-basis: 138px;
+  }
 }

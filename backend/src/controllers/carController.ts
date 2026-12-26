@@ -22,7 +22,8 @@ import { BOOKING_RESERVATION_STATUSES, lateReturnBookingOrExpr, reservationStatu
 import { deriveFleetStatus, emptyFleetStatusCounts, fleetStatusForList, isFleetStatus } from '../utils/fleetStatus'
 import { isAllEnumValuesSelected } from '../utils/moneyTruth'
 import { buildCarListBaseConditions, buildTrashedCarListConditions, normalizeCarListRow } from '../utils/fleetVisibility'
-import { agencySupplierId, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission, logAdminCrossAgencyAccess, logAdminResourceAccess } from '../utils/agencyAuthorization'
+import * as bookcarsHelper from ':bookcars-helper'
 import { defaultDeposit } from '../utils/depositDefaults'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import DateBasedPrice from '../models/DateBasedPrice'
@@ -49,6 +50,26 @@ import { syncCarPaperObligations } from '../utils/carPaperObligations'
 const canManageAgency = (user: { _id: mongoose.Types.ObjectId | string, type?: bookcarsTypes.UserType } | undefined, supplierId: string) =>
   !!user && (user.type === bookcarsTypes.UserType.Admin || (user.type === bookcarsTypes.UserType.Supplier && user._id.toString() === supplierId))
 
+/**
+ * 26 Dec 2026 audit: credit terms + paper amounts are
+ * Owner/Manager only, enforced server-side. Everyone else
+ * (public, counter, mechanic, accountant) gets the car without
+ * financing / paper amounts, and their saves cannot change them.
+ */
+export const canSeeCarCredit = (req: Request): boolean => (
+  req.user?.type === bookcarsTypes.UserType.Admin
+  || req.user?.type === bookcarsTypes.UserType.Supplier
+  || hasAgencyPermission(req.agency, AgencyPermission.ManageExpenseCategories)
+)
+const stripCarCredit = (car: Record<string, unknown>) => {
+  delete car.financing
+  delete car.financingPaidAmount
+  delete car.insuranceAmount
+  delete car.vignetteAmount
+  delete car.technicalInspectionAmount
+  delete car.gpsAmount
+}
+
 
 // GA-PAR-15: these car-create validators/normalisers are exported so the
 // Excel importer creates cars through the SAME rules (no forked copy).
@@ -74,7 +95,7 @@ export const validateLocationsForSupplier = async (locations: string[], supplier
 // second line of defence (the PAR-06 tank-capacity precedent).
 const FINANCING_AMOUNT_FIELDS = ['purchasePrice', 'instalmentAmount', 'downPayment', 'durationMonths', 'remainingAmount'] as const
 const FINANCING_DATE_FIELDS = ['firstDueDate', 'nextDueDate'] as const
-const CAR_DOCUMENT_DATE_FIELDS = ['insuranceExpiryDate', 'technicalInspectionExpiryDate', 'vignetteExpiryDate', 'gpsExpiryDate'] as const
+const CAR_DOCUMENT_DATE_FIELDS = ['insuranceExpiryDate', 'technicalInspectionExpiryDate', 'vignetteExpiryDate', 'gpsExpiryDate', 'otherDocumentExpiryDate'] as const
 // Adjusted C: paper amounts on the car (amount + expiry sync the
 // yearly recurrent obligation for that paper).
 const CAR_PAPER_AMOUNT_FIELDS = ['insuranceAmount', 'vignetteAmount', 'technicalInspectionAmount', 'gpsAmount'] as const
@@ -97,6 +118,7 @@ export const invalidFinancingOrDocumentField = (payload: {
   technicalInspectionExpiryDate?: unknown
   vignetteExpiryDate?: unknown
   gpsExpiryDate?: unknown
+  otherDocumentExpiryDate?: unknown
   insuranceAmount?: unknown
   vignetteAmount?: unknown
   technicalInspectionAmount?: unknown
@@ -201,11 +223,12 @@ export const normalizeDocumentDate = (value: Date | string | null | undefined): 
 // fact for the known kinds. Updating the car date syncs filed docs
 // of that kind; uploading a renewed doc updates the car date. This
 // stops an old vignette file blocking after renewal (and vice versa).
-export const CAR_DOCUMENT_KIND_FIELDS: Record<string, 'insuranceExpiryDate' | 'technicalInspectionExpiryDate' | 'vignetteExpiryDate' | 'gpsExpiryDate'> = {
+export const CAR_DOCUMENT_KIND_FIELDS: Record<string, 'insuranceExpiryDate' | 'technicalInspectionExpiryDate' | 'vignetteExpiryDate' | 'gpsExpiryDate' | 'otherDocumentExpiryDate'> = {
   [bookcarsTypes.CarDocumentKind.Insurance]: 'insuranceExpiryDate',
   [bookcarsTypes.CarDocumentKind.TechnicalInspection]: 'technicalInspectionExpiryDate',
   [bookcarsTypes.CarDocumentKind.Vignette]: 'vignetteExpiryDate',
   [bookcarsTypes.CarDocumentKind.Gps]: 'gpsExpiryDate',
+  [bookcarsTypes.CarDocumentKind.Other]: 'otherDocumentExpiryDate',
 }
 
 // Adjusted C: paper kind -> its amount field on the car, so a manual
@@ -874,15 +897,16 @@ export const create = async (req: Request, res: Response) => {
       supplier: supplierId,
       locations: body.locations,
       dateBasedPrices: dateBasedPriceIds,
-      financing: normalizeFinancing(body.financing),
+      financing: canSeeCarCredit(req) ? normalizeFinancing(body.financing) : undefined,
       insuranceExpiryDate: normalizeDocumentDate(body.insuranceExpiryDate),
       technicalInspectionExpiryDate: normalizeDocumentDate(body.technicalInspectionExpiryDate),
       vignetteExpiryDate: normalizeDocumentDate(body.vignetteExpiryDate),
-      insuranceAmount: isClearValue(body.insuranceAmount) ? undefined : Number(body.insuranceAmount),
-      vignetteAmount: isClearValue(body.vignetteAmount) ? undefined : Number(body.vignetteAmount),
-      technicalInspectionAmount: isClearValue(body.technicalInspectionAmount) ? undefined : Number(body.technicalInspectionAmount),
-      gpsAmount: isClearValue(body.gpsAmount) ? undefined : Number(body.gpsAmount),
+      insuranceAmount: !canSeeCarCredit(req) || isClearValue(body.insuranceAmount) ? undefined : Number(body.insuranceAmount),
+      vignetteAmount: !canSeeCarCredit(req) || isClearValue(body.vignetteAmount) ? undefined : Number(body.vignetteAmount),
+      technicalInspectionAmount: !canSeeCarCredit(req) || isClearValue(body.technicalInspectionAmount) ? undefined : Number(body.technicalInspectionAmount),
+      gpsAmount: !canSeeCarCredit(req) || isClearValue(body.gpsAmount) ? undefined : Number(body.gpsAmount),
       gpsExpiryDate: normalizeDocumentDate(body.gpsExpiryDate),
+      otherDocumentExpiryDate: normalizeDocumentDate(body.otherDocumentExpiryDate),
       // Scorecard #17: garage block (absent when nothing is set).
       garage: normalizeGarage(body.garage),
       // Scorecard #18: service state (absent when nothing is set).
@@ -1122,6 +1146,23 @@ export const update = async (req: Request, res: Response) => {
         res.status(400).send(`Invalid ${invalidField}`)
         return
       }
+      // Odometer only moves forward: a lower (or cleared) reading
+      // would un-due oil/maintenance and rewrite the car's history.
+      if (body.odometerKm !== undefined && car.odometerKm !== undefined && car.odometerKm !== null
+        && (isClearValue(body.odometerKm) || Number(body.odometerKm) < car.odometerKm)) {
+        res.status(409).send(`ODOMETER_MONOTONIC: The odometer is ${car.odometerKm} km and cannot go backwards. Enter the current reading or higher.`)
+        return
+      }
+      // Non Owner/Manager saves never touch credit/paper amounts
+      // (their form loads them stripped; echoing blanks must not
+      // clear the owner's values).
+      if (!canSeeCarCredit(req)) {
+        body.financing = undefined
+        body.insuranceAmount = undefined
+        body.vignetteAmount = undefined
+        body.technicalInspectionAmount = undefined
+        body.gpsAmount = undefined
+      }
 
       // Fleet statuses (scorecard #15): the operator status is one of the
       // three enum values when present.
@@ -1217,6 +1258,7 @@ export const update = async (req: Request, res: Response) => {
         technicalInspectionAmount,
         gpsAmount,
         gpsExpiryDate,
+        otherDocumentExpiryDate,
         garage,
         service,
         isDateBasedPrice,
@@ -1461,7 +1503,9 @@ export const update = async (req: Request, res: Response) => {
       for (const [field, value] of [['franchiseAmount', franchiseAmount], ['franchiseReducedAmount', franchiseReducedAmount], ['franchiseBuybackDailyRate', franchiseBuybackDailyRate]] as const) {
         if (value !== undefined) {
           const n = isClearValue(value) ? undefined : Number(value)
-          if (n !== undefined && (!Number.isFinite(n) || n < 0)) { res.status(400).send(`Invalid ${field}`); return }
+          if (n !== undefined && (!Number.isFinite(n) || n < 0)) {
+ res.status(400).send(`Invalid ${field}`); return 
+}
           car[field] = n
         }
       }
@@ -1473,6 +1517,9 @@ export const update = async (req: Request, res: Response) => {
       }
       if (gpsExpiryDate !== undefined) {
         car.gpsExpiryDate = normalizeDocumentDate(gpsExpiryDate)
+      }
+      if (otherDocumentExpiryDate !== undefined) {
+        car.otherDocumentExpiryDate = normalizeDocumentDate(otherDocumentExpiryDate)
       }
       // Adjusted C: paper amounts, same absent/clear discipline.
       for (const [field, value] of [
@@ -1488,7 +1535,7 @@ export const update = async (req: Request, res: Response) => {
       // Sync filed docs of each edited kind to the car-level date.
       for (const [kind, field] of Object.entries(CAR_DOCUMENT_KIND_FIELDS)) {
         const payload = {
-          insuranceExpiryDate, technicalInspectionExpiryDate, vignetteExpiryDate, gpsExpiryDate,
+          insuranceExpiryDate, technicalInspectionExpiryDate, vignetteExpiryDate, gpsExpiryDate, otherDocumentExpiryDate,
         }[field]
         if (payload !== undefined && Array.isArray(car.documents)) {
           for (const doc of car.documents) {
@@ -1923,7 +1970,7 @@ export const deleteCar = async (req: Request, res: Response) => {
         Quote.findOne({ car: car._id }).select('_id').lean(),
         // OpFix27 D: a financing/recurring obligation is money
         // history for this car; it orphaned on purge before.
-        RecurringObligation.findOne({ car: car._id }).select('_id').lean(),
+        RecurringObligation.findOne({ car: car._id, active: true }).select('_id').lean(),
       ])
       const carBlocker = maintExpense ? 'maintenance expenses'
         : maintSchedule ? 'maintenance schedules'
@@ -2652,7 +2699,8 @@ export const getCar = async (req: Request, res: Response) => {
       delete car.supplier.publiclyListed
 
       for (const location of car.locations) {
-        location.name = location.values.filter((value) => value.language === language)[0].value
+        location.name = (location.values.filter((value) => value.language === language)[0]
+          || location.values[0])?.value || ''
       }
 
       // R10-C11 — the agency's flat one-way fee, a public-safe
@@ -2666,6 +2714,69 @@ export const getCar = async (req: Request, res: Response) => {
       if ((isAgencyCaller || isAdminCaller) && car.financing && car.financing.type !== bookcarsTypes.CarFinancingType.Cash) {
         const paidByCar = await getFinancingPaidByCar([car._id])
         ;(car as unknown as Record<string, unknown>).financingPaidAmount = paidByCar.get(car._id.toString()) || 0
+      }
+      if (!canSeeCarCredit(req) || (!isAgencyCaller && !isAdminCaller)) {
+        stripCarCredit(car as unknown as Record<string, unknown>)
+      }
+      if (!isAgencyCaller && !isAdminCaller) {
+        // Private papers never leave with the public car payload.
+        delete (car as unknown as Record<string, unknown>).documents
+      }
+      // Paper rows with separate Paid / Paper chips (agency only).
+      if (isAgencyCaller || isAdminCaller) {
+        const obligations = await RecurringObligation.find({
+          car: car._id, active: true,
+        }).select('kind autoSource amount firstDueDate').lean()
+        const specs = [
+          { kind: 'insurance', docKind: 'insurance', expiry: car.insuranceExpiryDate, amount: car.insuranceAmount, autoSource: 'car:insurance' },
+          { kind: 'vignette', docKind: 'vignette', expiry: car.vignetteExpiryDate, amount: car.vignetteAmount, autoSource: 'car:vignette' },
+          { kind: 'visite', docKind: 'technicalInspection', expiry: car.technicalInspectionExpiryDate, amount: car.technicalInspectionAmount, autoSource: 'car:visite' },
+          { kind: 'gps', docKind: 'gps', expiry: car.gpsExpiryDate, amount: car.gpsAmount, autoSource: 'car:gps' },
+          { kind: 'other', docKind: 'other', expiry: car.otherDocumentExpiryDate, amount: undefined, autoSource: '' },
+        ] as const
+        const paperRows: bookcarsTypes.CarPaperRow[] = []
+        for (const spec of specs) {
+          const obligation = obligations.find((row) => row.autoSource === spec.autoSource)
+          const lastExpense = obligation
+            ? await MaintenanceExpense.findOne({
+              recurringKey: `obl:${obligation._id.toString()}`,
+            }).sort({ date: -1 }).select('date amount paidAmount').lean()
+            : null
+          const expiryTime = spec.expiry ? new Date(spec.expiry).getTime() : null
+          paperRows.push({
+            kind: spec.kind,
+            expiryDate: spec.expiry || undefined,
+            amount: canSeeCarCredit(req) ? spec.amount : undefined,
+            nextDueDate: obligation?.firstDueDate,
+            lastExpense: lastExpense
+              ? {
+                _id: lastExpense._id.toString(),
+                date: lastExpense.date,
+                amount: lastExpense.amount,
+                paidAmount: lastExpense.paidAmount || 0,
+              }
+              : null,
+            superCategory: bookcarsHelper.carExpenseSuperCategory({
+              autoSource: spec.autoSource || undefined,
+            }),
+            paid: !!lastExpense
+              && Number(lastExpense.paidAmount || 0) >= Number(lastExpense.amount || 0) - 0.005
+              && expiryTime !== null
+              && new Date(lastExpense.date).getTime() <= expiryTime,
+            paperFiled: (car.documents || []).some((doc) => doc.kind === spec.docKind
+              && doc.expiryDate
+              && expiryTime !== null
+              && new Date(doc.expiryDate).getTime() >= expiryTime
+              && expiryTime > Date.now()),
+            dateMissing: !spec.expiry,
+            status: !spec.expiry
+              ? 'missing'
+              : expiryTime !== null && expiryTime < Date.now()
+                ? 'expired'
+                : 'ok',
+          })
+        }
+        ;(car as unknown as Record<string, unknown>).paperRows = paperRows
       }
 
       res.json(car)
@@ -3034,6 +3145,10 @@ export const getCars = async (req: Request, res: Response) => {
       car.oneWayFee = oneWayFeeBySupplier.get(car.supplier._id?.toString()) || 0
       if (car.financing && car.financing.type !== bookcarsTypes.CarFinancingType.Cash) {
         car.financingPaidAmount = financingPaidByCar.get(car._id.toString()) || 0
+      }
+      if (!canSeeCarCredit(req)) {
+        stripCarCredit(car as unknown as Record<string, unknown>)
+        delete (car as unknown as Record<string, unknown>).documents
       }
       // GA-PAR-22: lists carry the trash scalars but never the history (§3).
       delete (car as Record<string, unknown>).trashHistory

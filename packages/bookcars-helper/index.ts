@@ -966,7 +966,11 @@ export const financingSchedule = (
   }
   const recorded = finite(recordedPaidAmount)
   const assumedPaid = instalment * duePastCount
-  const paidRaw = financing.autoDebit || recorded === undefined
+  // 26 Dec 2026 money audit: auto-debit is a payment method, not
+  // proof of payment. Recorded payments are the one truth when the
+  // caller supplies them (the due list still asks to confirm the
+  // debit); the assumption only fills a preview with no records.
+  const paidRaw = recorded === undefined
     ? assumedPaid
     : Math.max(0, recorded)
   const paid = round2(Math.min(total, paidRaw))
@@ -996,4 +1000,58 @@ export const financingSchedule = (
     Math.min(total, instalment * dueWithin30Count) - paid,
   ))
   return schedule
+}
+
+/**
+ * 26 Dec 2026 final model - the one supercategory derivation,
+ * shared by backend and admin. Identity comes from autoSource /
+ * kind / systemKey / the subcategory's stored choice, NEVER from
+ * a display name: renaming "GPS" to "Tracker" must not move it.
+ * GPS is Others (a service subscription with a next due, no legal
+ * paper file); insurance / vignette / visite / tax are Paper;
+ * loan is Credit; everything else (oil, parking, rent...) Others.
+ */
+export const carExpenseSuperCategory = (input: {
+  autoSource?: string | null
+  kind?: bookcarsTypes.RecurringObligationKind | string | null
+  systemKey?: bookcarsTypes.MaintenanceExpenseType | string | null
+  categorySuperCategory?: bookcarsTypes.CarExpenseSuperCategory | string | null
+}): bookcarsTypes.CarExpenseSuperCategory => {
+  const auto = input.autoSource || ''
+  if (auto === 'car:loan') {
+    return bookcarsTypes.CarExpenseSuperCategory.Credit
+  }
+  if (auto === 'car:insurance' || auto === 'car:vignette' || auto === 'car:visite') {
+    return bookcarsTypes.CarExpenseSuperCategory.Paper
+  }
+  if (auto === 'car:gps') {
+    return bookcarsTypes.CarExpenseSuperCategory.Others
+  }
+  switch (input.systemKey) {
+    case bookcarsTypes.MaintenanceExpenseType.Insurance:
+    case bookcarsTypes.MaintenanceExpenseType.Vignette:
+    case bookcarsTypes.MaintenanceExpenseType.VisiteTechnique:
+      return bookcarsTypes.CarExpenseSuperCategory.Paper
+    case bookcarsTypes.MaintenanceExpenseType.LoanPayment:
+      return bookcarsTypes.CarExpenseSuperCategory.Credit
+    default:
+      break
+  }
+  switch (input.kind) {
+    case bookcarsTypes.RecurringObligationKind.Loan:
+      return bookcarsTypes.CarExpenseSuperCategory.Credit
+    case bookcarsTypes.RecurringObligationKind.Insurance:
+    case bookcarsTypes.RecurringObligationKind.Vignette:
+    case bookcarsTypes.RecurringObligationKind.Visite:
+    case bookcarsTypes.RecurringObligationKind.Tax:
+      return bookcarsTypes.CarExpenseSuperCategory.Paper
+    default:
+      break
+  }
+  if (input.categorySuperCategory
+    && Object.values(bookcarsTypes.CarExpenseSuperCategory)
+      .includes(input.categorySuperCategory as bookcarsTypes.CarExpenseSuperCategory)) {
+    return input.categorySuperCategory as bookcarsTypes.CarExpenseSuperCategory
+  }
+  return bookcarsTypes.CarExpenseSuperCategory.Others
 }

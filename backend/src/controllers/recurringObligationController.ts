@@ -33,6 +33,8 @@ import {
 import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
 import { resolveRecurringClassification } from '../utils/maintenanceCategories'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
+import * as bookcarsHelper from ':bookcars-helper'
+import { syncCarPaperObligations } from '../utils/carPaperObligations'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 
@@ -82,6 +84,11 @@ interface ObligationDef {
   source: 'financing' | 'obligation'
   autoDebit?: boolean
   obligationId?: string
+  autoSource?: string
+  superCategory: bookcarsTypes.CarExpenseSuperCategory
+  categorySuperCategory?: bookcarsTypes.CarExpenseSuperCategory
+  paperFiled?: boolean
+  paperExpiryDate?: Date
 }
 
 const getScope = (req: Request): Record<string, unknown> => {
@@ -91,6 +98,24 @@ const getScope = (req: Request): Record<string, unknown> => {
   return { supplier: agencySupplierId(req) || '000000000000000000000000' }
 }
 
+/**
+ * 26 Dec 2026 audit: credit terms and auto paper/loan rows are
+ * Owner/Manager only (ManageExpenseCategories is exactly that
+ * pair), plus the agency owner (Supplier) and platform admin.
+ * Mechanic/Accountant/staff never see or edit them server-side,
+ * whatever the UI hides.
+ */
+export const canSeeCarCredit = (req: Request): boolean => (
+  req.user?.type === bookcarsTypes.UserType.Admin
+  || req.user?.type === bookcarsTypes.UserType.Supplier
+  || hasAgencyPermission(req.agency, AgencyPermission.ManageExpenseCategories)
+)
+const AUTO_PRIVATE_SOURCES = ['car:loan', 'car:insurance', 'car:vignette', 'car:visite']
+const isPrivateDef = (def: ObligationDef): boolean => (
+  def.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit
+  || (!!def.autoSource && AUTO_PRIVATE_SOURCES.includes(def.autoSource))
+)
+
 const isDuplicateKeyError = (err: unknown): boolean => (
   typeof err === 'object' && err !== null && (err as { code?: number }).code === 11000
 )
@@ -98,14 +123,56 @@ const isDuplicateKeyError = (err: unknown): boolean => (
 const buildDefs = async (req: Request): Promise<ObligationDef[]> => {
   const scope = getScope(req)
   const [obligations, cars] = await Promise.all([
-    RecurringObligation.find({ ...scope, active: true }).populate('car', 'name licensePlate').populate('category', 'name systemKey active').lean(),
+    RecurringObligation.find({ ...scope, active: true }).populate('car', 'name licensePlate deletedAt documents insuranceExpiryDate vignetteExpiryDate technicalInspectionExpiryDate financing').populate('category', 'name systemKey active superCategory').lean(),
     Car.find({ ...scope, deletedAt: null })
       .select('name licensePlate supplier financing insuranceProvider insuranceExpiryDate')
       .lean(),
   ])
-  const defs: ObligationDef[] = obligations.map((o) => {
-    const car = o.car as unknown as { _id: mongoose.Types.ObjectId, name?: string, licensePlate?: string } | null
-    const category = o.category as unknown as { _id: mongoose.Types.ObjectId, name?: string, systemKey?: bookcarsTypes.MaintenanceExpenseType } | null
+  const defs: ObligationDef[] = obligations
+    // A trashed car shows no due (manual rows included); restore
+    // re-syncs auto rows and manual rows become visible again.
+    .filter((o) => !(o.car as unknown as { deletedAt?: Date | null } | null)?.deletedAt)
+    .map((o) => {
+    const car = o.car as unknown as {
+      _id: mongoose.Types.ObjectId, name?: string, licensePlate?: string, deletedAt?: Date | null,
+      documents?: Array<{ kind?: string, expiryDate?: Date | string }>,
+      insuranceExpiryDate?: Date | string, vignetteExpiryDate?: Date | string,
+      technicalInspectionExpiryDate?: Date | string,
+      financing?: { autoDebit?: boolean },
+    } | null
+    const category = o.category as unknown as {
+      _id: mongoose.Types.ObjectId, name?: string,
+      systemKey?: bookcarsTypes.MaintenanceExpenseType,
+      superCategory?: bookcarsTypes.CarExpenseSuperCategory,
+    } | null
+    const superCategory = bookcarsHelper.carExpenseSuperCategory({
+      autoSource: o.autoSource, kind: o.kind,
+      systemKey: category?.systemKey, categorySuperCategory: category?.superCategory,
+    })
+    // Paper chip evidence: a filed document of this kind whose
+    // expiry runs past the current due anchor = new paper already
+    // replaced in car detail. Paid status stays separate.
+    const paperKind = o.autoSource === 'car:insurance' || o.kind === bookcarsTypes.RecurringObligationKind.Insurance
+      ? 'insurance'
+      : o.autoSource === 'car:vignette' || o.kind === bookcarsTypes.RecurringObligationKind.Vignette
+        ? 'vignette'
+        : o.autoSource === 'car:visite' || o.kind === bookcarsTypes.RecurringObligationKind.Visite
+          ? 'technicalInspection'
+          : null
+    const paperExpiryRaw = paperKind === 'insurance'
+      ? car?.insuranceExpiryDate
+      : paperKind === 'vignette'
+        ? car?.vignetteExpiryDate
+        : paperKind === 'technicalInspection'
+          ? car?.technicalInspectionExpiryDate
+          : undefined
+    const paperExpiryDate = paperExpiryRaw ? new Date(paperExpiryRaw) : undefined
+    const anchorDay = dayStart(new Date(o.firstDueDate)).getTime()
+    const paperFiled = !!paperKind && !!paperExpiryDate
+      && dayStart(paperExpiryDate).getTime() > anchorDay
+      && (car?.documents || []).some((doc) => doc.kind === paperKind
+        && doc.expiryDate
+        && dayStart(new Date(doc.expiryDate)).getTime() > anchorDay)
     return {
       key: `obl:${o._id.toString()}`,
       kind: o.kind,
@@ -125,6 +192,12 @@ const buildDefs = async (req: Request): Promise<ObligationDef[]> => {
       endDate: o.endDate ? new Date(o.endDate) : null,
       source: 'obligation' as const,
       obligationId: o._id.toString(),
+      autoSource: o.autoSource,
+      superCategory,
+      categorySuperCategory: category?.superCategory,
+      autoDebit: o.autoSource === 'car:loan' ? !!car?.financing?.autoDebit : undefined,
+      paperFiled: paperKind ? paperFiled : undefined,
+      paperExpiryDate,
     }
   })
   const manualLoanCars = new Set(
@@ -158,9 +231,12 @@ const buildDefs = async (req: Request): Promise<ObligationDef[]> => {
       maxCount: f.firstDueDate && f.durationMonths ? f.durationMonths : undefined,
       source: 'financing',
       autoDebit: !!f.autoDebit,
+      superCategory: bookcarsTypes.CarExpenseSuperCategory.Credit,
     })
   }
-  return defs
+  // Server-side role gate: private credit/auto-paper rows never
+  // leave the server for Mechanic/Accountant/staff callers.
+  return canSeeCarCredit(req) ? defs : defs.filter((def) => !isPrivateDef(def))
 }
 
 const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes.RecurringDueItem[]> => {
@@ -180,9 +256,13 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
   const financingPaid = await getFinancingPaidByCar(loanCarIds)
   const now = new Date()
   // Overdue lookback: unpaid occurrences from the last 24 months plus
-  // everything due inside the viewed month.
+  // everything due inside the viewed month. 26 Dec 2026: the inbox
+  // also shows the next 30 days in advance (advance30), so a paper
+  // expiring early next month is visible before it is urgent.
+  const advance30 = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 30)
   const from = new Date(range.start.getFullYear(), range.start.getMonth() - 24, 1)
-  const to = new Date(range.end.getTime() - 86400000)
+  const monthEnd = new Date(range.end.getTime() - 86400000)
+  const to = advance30 > monthEnd ? advance30 : monthEnd
   const items: bookcarsTypes.RecurringDueItem[] = []
   for (const def of defs) {
     const occurrences = occurrencesBetween(def.anchor, def.frequency, from, to, {
@@ -193,16 +273,22 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
     for (const occ of occurrences) {
       const expense = expenseByPeriod.get(`${def.key}|${occ.period}`)
       const expensePaid = expense ? Number(expense.paidAmount || 0) : 0
-      // Adjusted C: a stored loan row inherits the legacy recorded
-      // instalments' coverage, so converting derived -> stored
-      // never shows a paid instalment due again.
-      const covered = def.kind === bookcarsTypes.RecurringObligationKind.Loan && def.carId
+      // Money audit: ONE paid source per credit. A stored loan row
+      // reads only its own period expenses; the legacy financing
+      // total covers only the derived (no stored row) loan. The
+      // old max() of both masked double records and invented cover.
+      const legacyCovered = def.source === 'financing' && def.carId
         ? loanCoveredForOccurrence(occ.index, def.amount, financingPaid.get(def.carId) || 0)
         : 0
-      const paidAmount = round2(Math.max(expensePaid, covered))
-      const remainingAmount = round2(Math.max(0, def.amount - paidAmount))
+      const paidAmount = round2(def.source === 'financing' ? legacyCovered : expensePaid)
+      // Amount edits are never retroactive: a recorded period keeps
+      // its own bill (expense.amount); the new amount prices only
+      // periods with no expense yet.
+      const periodAmount = expense ? Number(expense.amount || def.amount) : def.amount
+      const remainingAmount = round2(Math.max(0, periodAmount - paidAmount))
       const inMonth = occ.dueDate >= range.start && occ.dueDate < range.end
-      if (!inMonth && remainingAmount <= 0.005) {
+      const inAdvance = occ.dueDate > now && occ.dueDate <= advance30
+      if (!inMonth && !inAdvance && remainingAmount <= 0.005) {
         continue
       }
       items.push({
@@ -219,13 +305,16 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
         frequencyMonths: def.frequencyMonths,
         dueDate: occ.dueDate,
         period: occ.period,
-        amount: def.amount,
+        amount: periodAmount,
         paidAmount,
         remainingAmount,
         status: dueStatusFor(occ.dueDate, remainingAmount, paidAmount, now),
         source: def.source,
         autoDebit: def.autoDebit,
         expenseId: expense?._id.toString(),
+        superCategory: def.superCategory,
+        paperFiled: def.paperFiled,
+        paperExpiryDate: def.paperExpiryDate,
       })
     }
   }
@@ -257,7 +346,7 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
   for (const paper of paperKinds) {
     const coveredCars = new Set(
       defs.filter((d) => d.carId && (paper.title
-        ? d.title === paper.title
+        ? d.autoSource === 'car:gps'
         : d.kind === paper.kind)).map((d) => d.carId),
     )
     for (const car of cars) {
@@ -267,8 +356,13 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
       }
       const expiry = dayStart(new Date(expiryRaw))
       const inMonth = expiry >= range.start && expiry < range.end
+      const inAdvance = expiry > now && expiry <= advance30
       const overdueRecent = expiry < dayStart(now) && expiry >= from
-      if (!inMonth && !overdueRecent) {
+      if (!inMonth && !inAdvance && !overdueRecent) {
+        continue
+      }
+      // Auto paper hints are Owner/Manager only; GPS (Others) is not.
+      if (!canSeeCarCredit(req) && paper.kind !== bookcarsTypes.RecurringObligationKind.Other) {
         continue
       }
       items.push({
@@ -287,6 +381,9 @@ const buildDueItems = async (req: Request, month: string): Promise<bookcarsTypes
         status: dueStatusFor(expiry, 1, 0, now),
         source: 'insuranceExpiry',
         needsAmount: true,
+        superCategory: bookcarsHelper.carExpenseSuperCategory({ kind: paper.kind }),
+        paperFiled: false,
+        paperExpiryDate: expiry,
       })
     }
   }
@@ -300,9 +397,26 @@ export const list = async (req: Request, res: Response) => {
     const rows = await RecurringObligation.find(getScope(req))
       .sort({ active: -1, firstDueDate: 1 })
       .populate('car', 'name licensePlate')
-      .populate('category', 'name systemKey active')
+      .populate('category', 'name systemKey active superCategory')
       .lean()
-    res.json(rows)
+    const visible = rows
+      .map((row) => {
+        const category = row.category as unknown as {
+          systemKey?: bookcarsTypes.MaintenanceExpenseType,
+          superCategory?: bookcarsTypes.CarExpenseSuperCategory,
+        } | null
+        return {
+          ...row,
+          superCategory: bookcarsHelper.carExpenseSuperCategory({
+            autoSource: row.autoSource, kind: row.kind,
+            systemKey: category?.systemKey, categorySuperCategory: category?.superCategory,
+          }),
+        }
+      })
+      .filter((row) => canSeeCarCredit(req)
+        || (row.superCategory !== bookcarsTypes.CarExpenseSuperCategory.Credit
+          && !(row.autoSource && AUTO_PRIVATE_SOURCES.includes(row.autoSource))))
+    res.json(visible)
   } catch (err) {
     logger.error(`[recurringObligation.list] ${i18n.t('ERROR')}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
@@ -413,6 +527,28 @@ const duplicatePaperObligation = async (
   return !!existing
 }
 
+// One active row per car per subcategory: two GPS/parking rows for
+// the same car would show due twice and could be paid twice.
+const duplicateCarCategory = async (
+  supplier: string,
+  payload: { car?: string, category?: string, active: boolean },
+  excludeId?: string,
+): Promise<boolean> => {
+  if (!payload.active || !payload.car || !payload.category) {
+    return false
+  }
+  const existing = await RecurringObligation.findOne({
+    supplier,
+    car: payload.car,
+    category: payload.category,
+    active: true,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  }).select('_id').lean()
+  return !!existing
+}
+
+const OIL_REFUSAL = 'OIL_IN_MAINTENANCE: Oil is done in Maintenance (schedule / complete), where it creates its expense once. It is never a recurring payment.'
+
 export const create = async (req: Request, res: Response) => {
   try {
     const payload = normalizeRecurringObligationPayload(req.body as bookcarsTypes.UpsertRecurringObligationPayload)
@@ -437,11 +573,24 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('RECURRING_TYPE_NOT_FOUND: This type does not belong to your agency, or it is archived. Pick another type or un-archive it in Manage types.')
       return
     }
+    if (classification.systemKey === bookcarsTypes.MaintenanceExpenseType.Oil) {
+      res.status(409).send(OIL_REFUSAL)
+      return
+    }
     const resolved = {
       ...payload,
       kind: classification.kind,
       category: classification.categoryId || undefined,
       title: payload.title || classification.categoryName || classification.kind,
+    }
+    const superCategory = bookcarsHelper.carExpenseSuperCategory({
+      kind: resolved.kind, systemKey: classification.systemKey,
+      categorySuperCategory: classification.superCategory,
+    })
+    if (!canSeeCarCredit(req)
+      && superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit) {
+      res.status(403).send('Forbidden: credit is Owner/Manager only.')
+      return
     }
     // Full-proc B+C reconciled: one active obligation per car per
     // paper kind (loan/insurance/vignette/visite) - a second would
@@ -452,9 +601,13 @@ export const create = async (req: Request, res: Response) => {
         : 'RECURRING_DUPLICATE_KIND: This vehicle already has an active obligation of this kind. Edit that one instead of adding a second - two would show due twice.')
       return
     }
+    if (await duplicateCarCategory(supplier, resolved)) {
+      res.status(409).send('RECURRING_DUPLICATE_CATEGORY: This vehicle already has an active recurring payment with this type. Edit that one instead of adding a second.')
+      return
+    }
     const row = await RecurringObligation.create({ ...resolved, supplier })
-    await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'category', select: 'name systemKey active' }])
-    res.status(201).json(row)
+    await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'category', select: 'name systemKey active superCategory' }])
+    res.status(201).json({ ...row.toObject(), superCategory })
   } catch (err) {
     logger.error(`[recurringObligation.create] ${i18n.t('ERROR')}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
@@ -475,6 +628,12 @@ export const update = async (req: Request, res: Response) => {
     const row = await RecurringObligation.findOne({ _id: req.params.id, ...getScope(req) })
     if (!row) {
       res.sendStatus(404)
+      return
+    }
+    if (!canSeeCarCredit(req)
+      && ((row.autoSource && AUTO_PRIVATE_SOURCES.includes(row.autoSource))
+        || row.kind === bookcarsTypes.RecurringObligationKind.Loan)) {
+      res.status(403).send('Forbidden: credit and auto paper rows are Owner/Manager only.')
       return
     }
     const supplier = await resolveSupplierForCar(req, payload.car)
@@ -505,6 +664,22 @@ export const update = async (req: Request, res: Response) => {
       kind: classification.kind,
       category: classification.categoryId || undefined,
       title: payload.title || classification.categoryName || classification.kind,
+    }
+    if (classification.systemKey === bookcarsTypes.MaintenanceExpenseType.Oil) {
+      res.status(409).send(OIL_REFUSAL)
+      return
+    }
+    if (!canSeeCarCredit(req)
+      && bookcarsHelper.carExpenseSuperCategory({
+        kind: resolved.kind, systemKey: classification.systemKey,
+        categorySuperCategory: classification.superCategory,
+      }) === bookcarsTypes.CarExpenseSuperCategory.Credit) {
+      res.status(403).send('Forbidden: credit is Owner/Manager only.')
+      return
+    }
+    if (await duplicateCarCategory(supplier, resolved, row._id.toString())) {
+      res.status(409).send('RECURRING_DUPLICATE_CATEGORY: This vehicle already has an active recurring payment with this type. Edit that one instead of adding a second.')
+      return
     }
     // Full-proc B: once a period is recorded, changing the anchor,
     // frequency, kind or vehicle orphans the paid period keys and
@@ -545,8 +720,34 @@ export const update = async (req: Request, res: Response) => {
     }
     Object.assign(row, { ...resolved, car: payload.car || undefined, category: resolved.category || undefined, frequencyMonths: payload.frequencyMonths || undefined, endDate: payload.endDate || undefined })
     await row.save()
-    await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'category', select: 'name systemKey active' }])
-    res.json(row)
+    // Amount edited on an auto row writes back to the car field, so
+    // the next car save syncs the same amount instead of clobbering
+    // this edit with the stale car value.
+    if (row.autoSource && row.car) {
+      const amountField = {
+        'car:insurance': 'insuranceAmount',
+        'car:vignette': 'vignetteAmount',
+        'car:visite': 'technicalInspectionAmount',
+        'car:gps': 'gpsAmount',
+      }[row.autoSource]
+      if (amountField) {
+        await Car.updateOne({ _id: row.car }, { $set: { [amountField]: row.amount } })
+      } else if (row.autoSource === 'car:loan') {
+        await Car.updateOne(
+          { _id: row.car },
+          { $set: { 'financing.instalmentAmount': row.amount } },
+        )
+      }
+    }
+    await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'category', select: 'name systemKey active superCategory' }])
+    res.json({
+      ...row.toObject(),
+      superCategory: bookcarsHelper.carExpenseSuperCategory({
+        autoSource: row.autoSource, kind: row.kind,
+        systemKey: classification.systemKey,
+        categorySuperCategory: classification.superCategory,
+      }),
+    })
   } catch (err) {
     logger.error(`[recurringObligation.update] ${i18n.t('ERROR')}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
@@ -563,6 +764,12 @@ export const remove = async (req: Request, res: Response) => {
     const row = await RecurringObligation.findOne({ _id: req.params.id, ...getScope(req) })
     if (!row) {
       res.sendStatus(404)
+      return
+    }
+    if (!canSeeCarCredit(req)
+      && ((row.autoSource && AUTO_PRIVATE_SOURCES.includes(row.autoSource))
+        || row.kind === bookcarsTypes.RecurringObligationKind.Loan)) {
+      res.status(403).send('Forbidden: credit and auto paper rows are Owner/Manager only.')
       return
     }
     row.active = false
@@ -621,6 +828,18 @@ export const recordPayment = async (req: Request, res: Response) => {
       res.status(404).send('RECURRING_NOT_FOUND: This obligation no longer exists. Reload the list.')
       return
     }
+    const paperKinds = [
+      bookcarsTypes.RecurringObligationKind.Insurance,
+      bookcarsTypes.RecurringObligationKind.Vignette,
+      bookcarsTypes.RecurringObligationKind.Visite,
+    ]
+    const newExpiryDate = body?.newExpiryDate ? new Date(body.newExpiryDate) : undefined
+    if (newExpiryDate && (!paperKinds.includes(def.kind)
+      || Number.isNaN(newExpiryDate.getTime())
+      || dayStart(newExpiryDate).getTime() <= dayStart(dueDate).getTime())) {
+      res.status(400).send('RECURRING_INVALID_NEW_EXPIRY: The new paper expiry must be after the due date, and only papers carry one.')
+      return
+    }
     if (!isOccurrence(def.anchor, def.frequency, dueDate, period, { maxCount: def.maxCount, endDate: def.endDate, frequencyMonths: def.frequencyMonths })) {
       res.status(400).send('RECURRING_INVALID_PERIOD: This due date is not a period of this obligation. Reload the list.')
       return
@@ -635,27 +854,31 @@ export const recordPayment = async (req: Request, res: Response) => {
       paymentCount = payments.length
       alreadyPaid = round2(payments.filter((p) => !p.reversedAt).reduce((s, p) => s + Number(p.amount || 0), 0))
     }
+    // One paid source (see buildDueItems): stored rows read their
+    // period expense only; the derived loan reads legacy totals.
     let covered = alreadyPaid
-    if (def.kind === bookcarsTypes.RecurringObligationKind.Loan && def.carId) {
+    if (def.source === 'financing' && def.carId) {
       const occurrences = occurrencesBetween(def.anchor, def.frequency, dayStart(dueDate), dayStart(dueDate), { maxCount: def.maxCount, frequencyMonths: def.frequencyMonths })
       const paidByCar = await getFinancingPaidByCar([def.carId])
-      const legacyCovered = occurrences.length
+      covered = occurrences.length
         ? loanCoveredForOccurrence(occurrences[0].index, def.amount, paidByCar.get(def.carId) || 0)
         : 0
-      covered = Math.max(alreadyPaid, legacyCovered)
     }
-    const remaining = round2(Math.max(0, def.amount - covered))
+    const periodAmount = existing ? Number(existing.amount || def.amount) : def.amount
+    const remaining = round2(Math.max(0, periodAmount - covered))
     if (remaining <= 0.005) {
       res.status(409).send(`RECURRING_PERIOD_ALREADY_PAID: ${period} is already recorded as paid for this obligation. Reload the list — recording it again would double-post the cash flow.`)
       return
     }
     const amount = round2(body.amount !== undefined ? body.amount : remaining)
-    // Full-proc B: paying more than the period still owes used to
-    // silently raise the bill to the typed amount (extra-zero typo =
-    // real cash out, period closed). Refuse plainly; a genuinely
-    // higher premium/instalment is edited on the obligation first.
-    if (amount > remaining + 0.005) {
-      res.status(409).send(`RECURRING_OVERPAY: ${period} still owes ${remaining} ${env.BASE_CURRENCY.toUpperCase()}; recording ${amount} would overpay this period. If the amount really changed, edit the obligation amount first, then record the payment.`)
+    // Amount is editable at pay (final model): a paper premium or
+    // an Others bill that changed is paid at the real amount, the
+    // period bill and the recurrent amount follow it. Credit is
+    // the exception: the bank fixed the instalment, so paying
+    // above it still refuses (edit the contract in car detail).
+    if (def.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit
+      && amount > remaining + 0.005) {
+      res.status(409).send(`RECURRING_OVERPAY: ${period} still owes ${remaining} ${env.BASE_CURRENCY.toUpperCase()}; recording ${amount} would overpay this instalment. If the instalment really changed, edit the credit in the car detail first.`)
       return
     }
     // Cash needs an open cash session BEFORE any record is created,
@@ -699,13 +922,14 @@ export const recordPayment = async (req: Request, res: Response) => {
         category: expenseCategory || undefined,
         // The bill for this period: at least what remains due, or the
         // actual amount when it changed (premium/instalment changed).
-        amount: Math.max(remaining, amount),
+        amount: Math.max(periodAmount, alreadyPaid + amount),
         paidAmount: 0,
         vendor: def.vendor,
         note: note || `${def.title} — ${period}`,
         recurringKey: key,
         recurringPeriod: period,
         recurringObligation: def.obligationId || undefined,
+        paperNewExpiryDate: newExpiryDate,
       })
       try {
         await expense.save()
@@ -727,6 +951,10 @@ export const recordPayment = async (req: Request, res: Response) => {
           && def.categorySystemKey) {
           expense.type = def.categorySystemKey
         }
+        await expense.save()
+      }
+      if (newExpiryDate) {
+        expense.paperNewExpiryDate = newExpiryDate
         await expense.save()
       }
       if (amount > expense.amount - alreadyPaid + 0.005) {
@@ -769,9 +997,56 @@ export const recordPayment = async (req: Request, res: Response) => {
       await linkExpensePaymentToCash(payment, undefined, undefined, movementStatus)
     }
     await recomputeExpensePaid(expense._id)
+    const remainingAfter = round2(Math.max(0, remaining - amount))
+    // Paying a paper in full moves the car expiry (unblocks the
+    // car) and re-anchors the next due; the paper FILE stays a
+    // separate manual replace in car detail (Paper chip).
+    const expiryToApply = newExpiryDate
+      || (expense.paperNewExpiryDate ? new Date(expense.paperNewExpiryDate) : undefined)
+    if (remainingAfter <= 0.005 && expiryToApply && def.carId
+      && paperKinds.includes(def.kind)) {
+      const expiryField = def.kind === bookcarsTypes.RecurringObligationKind.Insurance
+        ? 'insuranceExpiryDate'
+        : def.kind === bookcarsTypes.RecurringObligationKind.Vignette
+          ? 'vignetteExpiryDate'
+          : 'technicalInspectionExpiryDate'
+      await Car.updateOne(
+        { _id: def.carId },
+        { $set: { [expiryField]: dayStart(expiryToApply) } },
+      )
+      const car = await Car.findById(def.carId)
+      if (car) {
+        await syncCarPaperObligations(car)
+      }
+    }
+    // A changed amount at pay becomes the recurrent amount for the
+    // next periods (paper/Others only; credit contract untouched),
+    // written back to the car field for auto rows.
+    if (def.obligationId
+      && def.superCategory !== bookcarsTypes.CarExpenseSuperCategory.Credit
+      && Math.abs(alreadyPaid + amount - def.amount) > 0.005
+      && remainingAfter <= 0.005) {
+      const newAmount = round2(alreadyPaid + amount)
+      await RecurringObligation.updateOne(
+        { _id: def.obligationId },
+        { $set: { amount: newAmount } },
+      )
+      const amountField = def.autoSource === 'car:insurance'
+        ? 'insuranceAmount'
+        : def.autoSource === 'car:vignette'
+          ? 'vignetteAmount'
+          : def.autoSource === 'car:visite'
+            ? 'technicalInspectionAmount'
+            : def.autoSource === 'car:gps'
+              ? 'gpsAmount'
+              : null
+      if (amountField && def.carId) {
+        await Car.updateOne({ _id: def.carId }, { $set: { [amountField]: newAmount } })
+      }
+    }
     const updated = await MaintenanceExpense.findById(expense._id)
       .populate('car', 'name licensePlate').lean()
-    res.status(201).json({ payment, expense: updated, period, remainingAfter: round2(Math.max(0, remaining - amount)) })
+    res.status(201).json({ payment, expense: updated, period, remainingAfter })
   } catch (err) {
     logger.error(`[recurringObligation.recordPayment] ${i18n.t('ERROR')}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
@@ -907,7 +1182,9 @@ export const cashflow = async (req: Request, res: Response) => {
     outs.other = round2(outs.other + Number(agentRows[0]?.total || 0) + Number(creditRefundRows[0]?.total || 0))
     const outsTotal = round2(outs.loan + outs.insurance + outs.maintenance + outs.other)
     const income = round2(rentIncome + chargeIncome)
-    const dueUnpaid = dueItems.filter((i) => !i.needsAmount && i.remainingAmount > 0.005)
+    // Advance-30 inbox items are visibility, not yet due unpaid.
+    const dueUnpaid = dueItems.filter((i) => !i.needsAmount
+      && i.remainingAmount > 0.005 && i.status !== 'upcoming')
     const summary: bookcarsTypes.CashFlowSummary = {
       month,
       currency: env.BASE_CURRENCY.toUpperCase(),

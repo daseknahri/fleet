@@ -66,6 +66,9 @@ const maintenanceExpenseSchema = new Schema<env.MaintenanceExpense>(
     recurringKey: { type: String, trim: true, maxlength: 80 },
     recurringPeriod: { type: String, trim: true, maxlength: 20 },
     recurringObligation: { type: Schema.Types.ObjectId, ref: 'RecurringObligation', index: true },
+    // New paper expiry carried by a paper payment; applied to the
+    // car once the period is fully paid (file replace is manual).
+    paperNewExpiryDate: { type: Date },
     // 25 Dec 2026 (maint money/dup): plain-create idempotency key,
     // stored supplier-namespaced + hashed by the controller. Sparse
     // unique index below: legacy/recurring rows (absent) unaffected.

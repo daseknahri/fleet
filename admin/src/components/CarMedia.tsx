@@ -27,6 +27,7 @@ export interface CarPaperExpiries {
   insurance?: Date | null
   technicalInspection?: Date | null
   vignette?: Date | null
+  other?: Date | null
 }
 
 /** 26 Dec 2026 (adjusted C): amount per paper row (+ GPS). Saving
@@ -54,6 +55,7 @@ interface CarMediaProps {
   onAmountChange?: (key: CarPaperAmountKey, value: string) => void
   gpsNextDue?: Date | null
   onGpsNextDueChange?: (date: Date | null) => void
+  paperRows?: bookcarsTypes.CarPaperRow[]
 }
 
 /** F5b (W2-14): localised labels — raw enum values are never rendered. */
@@ -106,6 +108,7 @@ interface CarPaperRowsProps {
   gpsNextDue?: Date | null
   onGpsNextDueChange?: (date: Date | null) => void
   documents?: bookcarsTypes.CarDocument[]
+  paperRows?: bookcarsTypes.CarPaperRow[]
   uploading?: boolean
   /** CreateCar: the car does not exist yet, uploads unlock after
    * the first save (the page shows that one small hint). */
@@ -133,6 +136,7 @@ export const CarPaperRows = ({
   gpsNextDue,
   onGpsNextDueChange,
   documents = [],
+  paperRows = [],
   uploading = false,
   uploadDisabled = false,
   idPrefix,
@@ -140,7 +144,7 @@ export const CarPaperRows = ({
   onView,
   onDelete,
 }: CarPaperRowsProps) => {
-  const [otherExpiry, setOtherExpiry] = useState('')
+  const otherExpiry = paperDateValue(expiries.other)
   const inputsRef = useRef<Record<string, HTMLInputElement | null>>({})
 
   const rows: Array<{
@@ -175,7 +179,7 @@ export const CarPaperRows = ({
       kind: bookcarsTypes.CarDocumentKind.Other,
       expiryLabel: strings.CAR_DOCUMENT_EXPIRY,
       value: otherExpiry,
-      onDateChange: setOtherExpiry,
+      onDateChange: (value) => onExpiryChange(bookcarsTypes.CarDocumentKind.Other, parsePaperDate(value)),
     },
   ]
 
@@ -196,6 +200,13 @@ export const CarPaperRows = ({
     }, 0)
   }
 
+  const paperRowFor = (kind: bookcarsTypes.CarDocumentKind) => {
+    const rowKind = kind === bookcarsTypes.CarDocumentKind.TechnicalInspection
+      ? 'visite'
+      : kind
+    return paperRows.find((row) => row.kind === rowKind)
+  }
+
   return (
     <div className="car-paper-rows">
       {rows.map((row) => {
@@ -205,6 +216,23 @@ export const CarPaperRows = ({
           <div key={row.kind} className="car-paper-block">
             <div className="car-paper-row">
               <span className="car-paper-label">{label}</span>
+              {DATED_KINDS.includes(row.kind) && (() => {
+                const paperRow = paperRowFor(row.kind)
+                const dateMissing = paperRow?.dateMissing || !row.value
+                return (
+                  <span className="car-paper-chips">
+                    <span className={`car-paper-chip ${paperRow?.paid ? 'car-paper-chip--ok' : 'car-paper-chip--warn'}`}>
+                      {paperRow?.paid ? strings.PAPER_PAID : strings.PAPER_NOT_PAID}
+                    </span>
+                    <span className={`car-paper-chip ${paperRow?.paperFiled ? 'car-paper-chip--ok' : 'car-paper-chip--warn'}`}>
+                      {paperRow?.paperFiled ? strings.PAPER_FILED : strings.PAPER_REPLACE}
+                    </span>
+                    {dateMissing && (
+                      <span className="car-paper-chip car-paper-chip--missing">{strings.PAPER_DATE_MISSING}</span>
+                    )}
+                  </span>
+                )
+              })()}
               {row.amountKey && onAmountChange && (
                 <TextField
                   size="small"
@@ -296,6 +324,11 @@ export const CarPaperRows = ({
         <div className="car-paper-block">
           <div className="car-paper-row">
             <span className="car-paper-label">GPS</span>
+            {!!amounts?.gps && !gpsNextDue && (
+              <span className="car-paper-chips">
+                <span className="car-paper-chip car-paper-chip--missing">{strings.PAPER_DATE_MISSING}</span>
+              </span>
+            )}
             <TextField
               size="small"
               type="number"
@@ -331,7 +364,7 @@ export const CarPaperRows = ({
  * privately stored (insurance, technical inspection, vignette, other)
  * and downloaded through the authenticated document route.
  */
-const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpiryChange, amounts, onAmountChange, gpsNextDue, onGpsNextDueChange }: CarMediaProps) => {
+const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpiryChange, amounts, onAmountChange, gpsNextDue, onGpsNextDueChange, paperRows }: CarMediaProps) => {
   const [images, setImages] = useState<string[]>(car.images || [])
   const [documents, setDocuments] = useState<bookcarsTypes.CarDocument[]>(car.documents || [])
   const [uploading, setUploading] = useState(false)
@@ -341,6 +374,7 @@ const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpir
     insurance: car.insuranceExpiryDate ? new Date(car.insuranceExpiryDate) : null,
     technicalInspection: car.technicalInspectionExpiryDate ? new Date(car.technicalInspectionExpiryDate) : null,
     vignette: car.vignetteExpiryDate ? new Date(car.vignetteExpiryDate) : null,
+    other: car.otherDocumentExpiryDate ? new Date(car.otherDocumentExpiryDate) : null,
   })
 
   const galleryInputId = `upload-car-image-${car._id}`
@@ -358,6 +392,8 @@ const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpir
       next.technicalInspection = date
     } else if (kind === bookcarsTypes.CarDocumentKind.Vignette) {
       next.vignette = date
+    } else if (kind === bookcarsTypes.CarDocumentKind.Other) {
+      next.other = date
     }
     setLocalExpiries(next)
     if (onChange) {
@@ -366,6 +402,7 @@ const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpir
         insuranceExpiryDate: next.insurance || undefined,
         technicalInspectionExpiryDate: next.technicalInspection || undefined,
         vignetteExpiryDate: next.vignette || undefined,
+        otherDocumentExpiryDate: next.other || undefined,
       })
     }
   }
@@ -432,7 +469,7 @@ const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpir
         if (onChange) {
           onChange({ ...car, documents: _documents })
         }
-        if (DATED_KINDS.includes(kind) && res.data.expiryDate) {
+        if ((DATED_KINDS.includes(kind) || kind === bookcarsTypes.CarDocumentKind.Other) && res.data.expiryDate) {
           handleExpiryChange(kind, new Date(res.data.expiryDate))
         }
       } else {
@@ -501,6 +538,7 @@ const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpir
           gpsNextDue={gpsNextDue}
           onGpsNextDueChange={onGpsNextDueChange}
           documents={documents}
+          paperRows={paperRows || car.paperRows || []}
           uploading={uploading}
           idPrefix={`upload-car-document-${car._id}`}
           onUpload={(kind, file, expiryDate) => void handleDocumentUpload(kind, file, expiryDate)}

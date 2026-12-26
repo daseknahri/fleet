@@ -210,6 +210,31 @@ const YEARLY_SUGGESTED_KINDS = [
   bookcarsTypes.RecurringObligationKind.Visite,
 ]
 
+const superLabel = (value?: bookcarsTypes.CarExpenseSuperCategory): string => {
+  switch (value) {
+    case bookcarsTypes.CarExpenseSuperCategory.Paper: return strings.SUPER_PAPER
+    case bookcarsTypes.CarExpenseSuperCategory.Credit: return strings.SUPER_CREDIT
+    default: return strings.SUPER_OTHERS
+  }
+}
+
+const isPaperItem = (item: bookcarsTypes.RecurringDueItem): boolean => (
+  item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper
+)
+
+const suggestedNewExpiry = (item: bookcarsTypes.RecurringDueItem): string => {
+  const due = new Date(item.dueDate)
+  if (Number.isNaN(due.getTime())) {
+return ''
+}
+  if (item.kind === bookcarsTypes.RecurringObligationKind.Vignette) {
+    return `${due.getFullYear() + 1}-12-31`
+  }
+  const next = new Date(due)
+  next.setFullYear(next.getFullYear() + 1)
+  return next.toISOString().slice(0, 10)
+}
+
 const statusLabel = (status: bookcarsTypes.RecurringDueItem['status']): string => {
   switch (status) {
     case 'overdue': return strings.STATUS_OVERDUE
@@ -267,6 +292,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
   const [payDate, setPayDate] = useState(new Date().toISOString().slice(0, 10))
   const [payMethod, setPayMethod] = useState<bookcarsTypes.RentalPaymentMethod>(bookcarsTypes.RentalPaymentMethod.Cash)
   const [payReference, setPayReference] = useState('')
+  const [payNewExpiry, setPayNewExpiry] = useState('')
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(true)
   const savingRef = useRef(false)
@@ -315,6 +341,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
     setPayDate(new Date().toISOString().slice(0, 10))
     setPayMethod(defaultMethod || bookcarsTypes.RentalPaymentMethod.Cash)
     setPayReference('')
+    setPayNewExpiry(isPaperItem(item) ? suggestedNewExpiry(item) : '')
   }
 
   const confirmPay = async () => {
@@ -325,18 +352,21 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
     // E2E-A: strict money, a real date, and never above the
     // remaining amount for the period.
     const remaining = payTarget.remainingAmount ?? payTarget.amount
-    if (!isMoneyValue(payAmount) || !payDate) {
+    if (!isMoneyValue(payAmount) || !payDate || (isPaperItem(payTarget) && !payNewExpiry)) {
       setNotice({ severity: 'error', text: strings.SAVE_ERROR })
       return
     }
-    if (remaining !== undefined && remaining !== null && amount > remaining + 0.005) {
+    // Credit is a fixed bank instalment: never above remaining.
+    // Paper/Others amount is editable at pay (new premium becomes
+    // the next recurrent amount server-side).
+    if (payTarget.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit
+      && remaining !== undefined && remaining !== null && amount > remaining + 0.005) {
       setNotice({ severity: 'error', text: strings.REMAINING.replace('{amount}', formatAmount(remaining)) })
       return
     }
-    // 26 Dec 2026 (adjusted C): Pay is money + method only. The
-    // paper itself is separate, in the car detail: delete the old
-    // paper, add the new one, edit its expiry there (that syncs
-    // the next due). Nothing paper-shaped is forced here.
+    // Pay asks money + method, and for a paper its NEW expiry
+    // (prefilled). Full payment moves expiry/unblocks. The paper
+    // FILE stays manual in car detail (separate chip).
     savingRef.current = true
     setSaving(true)
     try {
@@ -352,6 +382,9 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
         method: payMethod,
         date: new Date(`${payDate}T12:00:00`),
         reference: payReference.trim() || undefined,
+        ...(isPaperItem(payTarget) && payNewExpiry
+          ? { newExpiryDate: new Date(`${payNewExpiry}T12:00:00`) }
+          : {}),
       })
       setPayTarget(null)
       setNotice({ severity: 'success', text: strings.PAID_OK })
@@ -512,8 +545,8 @@ return
       {notice && !payTarget && !formOpen && !stopTarget && <Alert severity={notice.severity} onClose={() => setNotice(null)}>{notice.text}</Alert>}
       <Typography component="h3">{strings.DUE_TITLE}</Typography>
       {loading && <div className="agency-maintenance__skeletons" aria-busy="true" aria-live="polite" aria-label={strings.LOADING}><Skeleton height={64} /><Skeleton height={64} /></div>}
-      {!loading && !loadError && (compact ? items.filter((item) => item.status === 'overdue' || item.status === 'due' || item.status === 'partial' || item.needsAmount) : items).length === 0 && <p className="agency-maintenance__hint">{strings.EMPTY}</p>}
-      {(compact ? items.filter((item) => item.status === 'overdue' || item.status === 'due' || item.status === 'partial' || item.needsAmount) : items).map((item) => (
+      {!loading && !loadError && (compact ? items.filter((item) => item.status !== 'paid' || item.needsAmount) : items).length === 0 && <p className="agency-maintenance__hint">{strings.EMPTY}</p>}
+      {(compact ? items.filter((item) => item.status !== 'paid' || item.needsAmount) : items).map((item) => (
         <Card key={`${item.key}|${item.period}`} className="agency-maintenance__recurring-card">
           <CardContent className="agency-maintenance__recurring-card-body">
             <div>
@@ -523,6 +556,19 @@ return
                 {strings.DUE_ON.replace('{date}', formatDate(item.dueDate))}
                 {' · '}{frequencyLabel(item.frequency, item.frequencyMonths)}
                 {item.vendor ? ` · ${item.vendor}` : ''}
+              </div>
+              <div className="car-paper-chips">
+                <span className="car-paper-chip car-paper-chip--warn">{superLabel(item.superCategory)}</span>
+                {isPaperItem(item) && (
+                  <>
+                    <span className={`car-paper-chip ${item.status === 'paid' ? 'car-paper-chip--ok' : 'car-paper-chip--warn'}`}>
+                      {item.status === 'paid' ? strings.STATUS_PAID : item.status === 'partial' ? strings.STATUS_PARTIAL : strings.PAPER_NOT_PAID}
+                    </span>
+                    <span className={`car-paper-chip ${item.paperFiled ? 'car-paper-chip--ok' : 'car-paper-chip--warn'}`}>
+                      {item.paperFiled ? strings.PAPER_FILED : strings.PAPER_REPLACE}
+                    </span>
+                  </>
+                )}
               </div>
               <div>
                 <strong>{statusLabel(item.status)}</strong>
@@ -601,6 +647,7 @@ return
                         ? obligation.category?.systemKey
                         : undefined,
                     })}
+                    {' · '}{superLabel(obligation.superCategory)}
                     {' · '}{formatAmount(obligation.amount)}
                     {' · '}{frequencyLabel(obligation.frequency, obligation.frequencyMonths)}
                     {obligation.vendor ? ` · ${obligation.vendor}` : ''}
@@ -644,6 +691,19 @@ return
             <p className="agency-maintenance__hint">{strings.REMAINING.replace('{amount}', formatAmount(payTarget.remainingAmount))} · {typeLabelOf(payTarget)}{payTarget.car?.licensePlate ? <> · <bdi dir="ltr">{payTarget.car.licensePlate}</bdi></> : ''}</p>
           )}
           <TextField label={strings.AMOUNT} type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} slotProps={{ htmlInput: { min: 0, step: '0.01', inputMode: 'decimal', dir: 'ltr' } }} />
+          {payTarget && isPaperItem(payTarget) && (
+            <>
+              <TextField
+                required
+                label={strings.NEW_EXPIRY}
+                type="date"
+                value={payNewExpiry}
+                onChange={(e) => setPayNewExpiry(e.target.value)}
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+              <p className="agency-maintenance__hint">{strings.NEW_EXPIRY_HELP}</p>
+            </>
+          )}
           <TextField label={strings.DATE} type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
           <TextField select label={strings.METHOD} value={payMethod} onChange={(e) => setPayMethod(e.target.value as bookcarsTypes.RentalPaymentMethod)}>
             <MenuItem value={bookcarsTypes.RentalPaymentMethod.Cash}>{strings.METHOD_CASH}</MenuItem>
@@ -817,6 +877,11 @@ return
         systemLabel={systemTypeLabel}
         namePlaceholder={strings.FIELD_TITLE_PLACEHOLDER}
         supplier={form.supplier || undefined}
+        defaultSuperCategory={form.kind === bookcarsTypes.RecurringObligationKind.Loan
+          ? bookcarsTypes.CarExpenseSuperCategory.Credit
+          : form.kind && CAR_KINDS.includes(form.kind)
+            ? bookcarsTypes.CarExpenseSuperCategory.Paper
+            : bookcarsTypes.CarExpenseSuperCategory.Others}
         onClose={() => setAddTypeOpen(false)}
         onCreated={(category) => {
           setCategories((rows) => [...rows, category])
@@ -825,7 +890,7 @@ return
           setForm({
             ...form,
             category: category._id || '',
-            kind: bookcarsTypes.RecurringObligationKind.Other,
+            kind: kindForCategory(category),
             title: titleTouchedRef.current
               ? form.title
               : `${category.name}${car ? ` ${car.name}` : ''}`,
