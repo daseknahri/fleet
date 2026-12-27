@@ -38,8 +38,6 @@ import * as UserService from '@/services/UserService'
 import * as CarService from '@/services/CarService'
 import * as BookingService from '@/services/BookingService'
 import * as AgentService from '@/services/AgentService'
-import * as MaintenanceExpenseService from '@/services/MaintenanceExpenseService'
-import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryService'
 import * as AgencyMembershipService from '@/services/AgencyMembershipService'
 import * as SupplierService from '@/services/SupplierService'
 import { useUserContext, UserContextType } from '@/context/UserContext'
@@ -66,7 +64,7 @@ import { Option } from '@/models/common'
 
 import '@/assets/css/header.css'
 
-type QuickKind = 'car' | 'client' | 'booking' | 'expense' | 'agent' | 'invite'
+type QuickKind = 'client' | 'booking' | 'agent' | 'invite'
 
 // GA-Q4-3 (#53) — quick-create "+" menu in the admin top bar.
 //
@@ -125,36 +123,6 @@ const teamRoleLabel = (role: bookcarsTypes.AgencyRole) => {
     default: return role
   }
 }
-const expenseTypeLabel = (type: bookcarsTypes.MaintenanceExpenseType) => {
-  switch (type) {
-    case bookcarsTypes.MaintenanceExpenseType.Maintenance: return maintenanceStrings.MAINTENANCE
-    case bookcarsTypes.MaintenanceExpenseType.Repair: return maintenanceStrings.REPAIR
-    case bookcarsTypes.MaintenanceExpenseType.Cleaning: return maintenanceStrings.CLEANING
-    case bookcarsTypes.MaintenanceExpenseType.Fuel: return maintenanceStrings.FUEL
-    case bookcarsTypes.MaintenanceExpenseType.Insurance: return maintenanceStrings.INSURANCE
-    case bookcarsTypes.MaintenanceExpenseType.Oil: return maintenanceStrings.OIL
-    case bookcarsTypes.MaintenanceExpenseType.Tyres: return maintenanceStrings.TYRES
-    case bookcarsTypes.MaintenanceExpenseType.Battery: return maintenanceStrings.BATTERY
-    case bookcarsTypes.MaintenanceExpenseType.Vignette: return maintenanceStrings.VIGNETTE
-    case bookcarsTypes.MaintenanceExpenseType.VisiteTechnique: return maintenanceStrings.VISITE_TECHNIQUE
-    case bookcarsTypes.MaintenanceExpenseType.AdBlue: return maintenanceStrings.ADBLUE
-    case bookcarsTypes.MaintenanceExpenseType.Fines: return maintenanceStrings.FINES
-    case bookcarsTypes.MaintenanceExpenseType.LoanPayment: return maintenanceStrings.LOAN_PAYMENT
-    case bookcarsTypes.MaintenanceExpenseType.Rent: return maintenanceStrings.RENT
-    case bookcarsTypes.MaintenanceExpenseType.Salaries: return maintenanceStrings.SALARIES
-    case bookcarsTypes.MaintenanceExpenseType.Agents: return maintenanceStrings.AGENTS
-    case bookcarsTypes.MaintenanceExpenseType.Accounting: return maintenanceStrings.ACCOUNTING
-    case bookcarsTypes.MaintenanceExpenseType.BankFees: return maintenanceStrings.BANK_FEES
-    case bookcarsTypes.MaintenanceExpenseType.Bodywork: return maintenanceStrings.BODYWORK
-    case bookcarsTypes.MaintenanceExpenseType.Glass: return maintenanceStrings.GLASS
-    case bookcarsTypes.MaintenanceExpenseType.Electrical: return maintenanceStrings.ELECTRICAL
-    case bookcarsTypes.MaintenanceExpenseType.AirConditioning: return maintenanceStrings.AIR_CONDITIONING
-    case bookcarsTypes.MaintenanceExpenseType.Exhaust: return maintenanceStrings.EXHAUST
-    default: return maintenanceStrings.OTHER
-  }
-}
-
-
 const QuickCreate = () => {
   const navigate = useNavigate()
   const { user } = useUserContext() as UserContextType
@@ -188,10 +156,6 @@ const QuickCreate = () => {
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
   const [kind, setKind] = useState<QuickKind | null>(null)
   const [saving, setSaving] = useState(false)
-  // 25 Dec 2026 (maint money/dup): synchronous expense lock + stable
-  // fingerprint key per attempt (state alone double-created).
-  const expenseSavingRef = useRef(false)
-  const expenseKeyRef = useRef<{ fingerprint: string, key: string }>({ fingerprint: '', key: '' })
 
   useEffect(() => {
     const language = langHelper.getLanguage()
@@ -206,249 +170,6 @@ const QuickCreate = () => {
   const openKind = (next: QuickKind) => {
     setMenuAnchor(null)
     setKind(next)
-  }
-
-  // ---- car (CreateCar) ----
-  const [carImage, setCarImage] = useState('')
-  const [carImageError, setCarImageError] = useState(false)
-  const [carImageSizeError, setCarImageSizeError] = useState(false)
-  const [carImageLoading, setCarImageLoading] = useState(false)
-  const [carName, setCarName] = useState('')
-  const [carPlate, setCarPlate] = useState('')
-  const [carSupplier, setCarSupplier] = useState<Option | undefined>(undefined)
-  const [carLocations, setCarLocations] = useState<Option[]>([])
-  // Simple defaults (19 Dec 2026): usual Tangier values prefilled,
-  // operator changes only what differs. Same defaults as CreateCar.
-  const [carDailyPrice, setCarDailyPrice] = useState('300')
-  const [carDeposit, setCarDeposit] = useState('5000')
-  const [carMinimumAge, setCarMinimumAge] = useState('23')
-  const [carInsuranceType, setCarInsuranceType] = useState<string>(bookcarsTypes.CarInsuranceType.TousRisques)
-  const [carFranchise, setCarFranchise] = useState('5000')
-  const [carFranchiseReduced, setCarFranchiseReduced] = useState('2000')
-  const [carFranchiseBuyback, setCarFranchiseBuyback] = useState('70')
-  // Buyback hidden until needed (user 22 Dec 2026) — fixed franchise
-  // amount is the Morocco daily rule; CDW type auto-shows the fields.
-  const [showCarBuyback, setShowCarBuyback] = useState(false)
-  const [carType, setCarType] = useState<string>(bookcarsTypes.CarType.Diesel)
-  const [carGearbox, setCarGearbox] = useState<string>(bookcarsTypes.GearboxType.Manual)
-  const [carSeats, setCarSeats] = useState('5')
-  const [carDoors, setCarDoors] = useState('5')
-  const [carFuelPolicy, setCarFuelPolicy] = useState<string>(bookcarsTypes.FuelPolicy.FullToFull)
-  const [carRange, setCarRange] = useState<string>(bookcarsTypes.CarRange.Mini)
-  const [carAircon, setCarAircon] = useState(true)
-  const [carMileage, setCarMileage] = useState('')
-  const [carCancellation, setCarCancellation] = useState('')
-  const [carAmendments, setCarAmendments] = useState('')
-  const [carTheftProtection, setCarTheftProtection] = useState('')
-  const [carCollisionDamageWaiver, setCarCollisionDamageWaiver] = useState('')
-  const [carFullInsurance, setCarFullInsurance] = useState('')
-  const [carAdditionalDriver, setCarAdditionalDriver] = useState('')
-  const [carErrors, setCarErrors] = useState<Record<string, string>>({})
-
-  const resetCar = () => {
-    setCarImage('')
-    setCarImageError(false)
-    setCarImageSizeError(false)
-    setCarName('')
-    setCarPlate('')
-    setCarSupplier(undefined)
-    setCarLocations([])
-    setCarDailyPrice('300')
-    setCarDeposit('5000')
-    setCarMinimumAge('23')
-    setCarInsuranceType(bookcarsTypes.CarInsuranceType.TousRisques)
-    setCarFranchise('5000')
-    setCarFranchiseReduced('2000')
-    setCarFranchiseBuyback('70')
-    setCarType(bookcarsTypes.CarType.Diesel)
-    setCarGearbox(bookcarsTypes.GearboxType.Manual)
-    setCarSeats('5')
-    setCarDoors('5')
-    setCarFuelPolicy(bookcarsTypes.FuelPolicy.FullToFull)
-    setCarRange(bookcarsTypes.CarRange.Mini)
-    setCarAircon(true)
-    setCarMileage('')
-    setCarCancellation('')
-    setCarAmendments('')
-    setCarTheftProtection('')
-    setCarCollisionDamageWaiver('')
-    setCarFullInsurance('')
-    setCarAdditionalDriver('')
-    setCarErrors({})
-  }
-
-  const submitCar = async () => {
-    // The page's own required checks (RHF `required` + the image /
-    // supplier guards in onSubmit), then the page zod schema — the same
-    // validation the full form runs, so the same errors surface.
-    const errors: Record<string, string> = {}
-    if (isAdmin && !carSupplier?._id) {
-      errors.supplier = commonStrings.REQUIRED
-    }
-    if (!carImage) {
-      setCarImageError(true)
-      setCarImageSizeError(false)
-      errors.image = commonStrings.REQUIRED
-    }
-    if (!carName.trim()) {
-      errors.name = commonStrings.REQUIRED
-    }
-    if (carLocations.length === 0) {
-      errors.locations = commonStrings.REQUIRED
-    }
-    if (!isMoneyValue(carDailyPrice, true)) {
-      errors.dailyPrice = commonStrings.FIELD_NOT_VALID
-    }
-    if (!isMoneyValue(carDeposit, true)) {
-      errors.deposit = commonStrings.FIELD_NOT_VALID
-    }
-    if (!carType) {
-      errors.type = commonStrings.REQUIRED
-    }
-    if (!carGearbox) {
-      errors.gearbox = commonStrings.REQUIRED
-    }
-    if (!carSeats) {
-      errors.seats = commonStrings.REQUIRED
-    }
-    if (!carDoors) {
-      errors.doors = commonStrings.REQUIRED
-    }
-    if (!carFuelPolicy) {
-      errors.fuelPolicy = commonStrings.REQUIRED
-    }
-    if (!carRange) {
-      errors.range = commonStrings.REQUIRED
-    }
-    const parsed = carSchema.safeParse({
-      name: carName,
-      licensePlate: carPlate,
-      supplier: carSupplier,
-      minimumAge: carMinimumAge,
-      insuranceType: carInsuranceType,
-      franchiseAmount: carFranchise,
-      franchiseReducedAmount: carFranchiseReduced,
-      franchiseBuybackDailyRate: carFranchiseBuyback,
-      locations: carLocations,
-      dailyPrice: carDailyPrice,
-      discountedDailyPrice: '',
-      hourlyPrice: '',
-      discountedHourlyPrice: '',
-      biWeeklyPrice: '',
-      discountedBiWeeklyPrice: '',
-      weeklyPrice: '',
-      discountedWeeklyPrice: '',
-      monthlyPrice: '',
-      discountedMonthlyPrice: '',
-      deposit: carDeposit,
-      available: true,
-      fullyBooked: false,
-      comingSoon: false,
-      operationalStatus: bookcarsTypes.CarOperationalStatus.InService,
-      blockOnPay: true,
-      type: carType,
-      gearbox: carGearbox,
-      seats: carSeats,
-      doors: carDoors,
-      aircon: carAircon,
-      mileage: carMileage,
-      fuelPolicy: carFuelPolicy,
-      cancellation: carCancellation,
-      amendments: carAmendments,
-      theftProtection: carTheftProtection,
-      collisionDamageWaiver: carCollisionDamageWaiver,
-      fullInsurance: carFullInsurance,
-      additionalDriver: carAdditionalDriver,
-      range: carRange,
-      multimedia: [],
-      rating: '',
-      co2: '',
-      tankCapacityLitres: '',
-      isDateBasedPrice: false,
-      dateBasedPrices: [],
-    })
-    if (!parsed.success) {
-      Object.assign(errors, zodFieldErrors(parsed.error))
-    }
-    setCarErrors(errors)
-    if (Object.keys(errors).length > 0) {
-      return
-    }
-
-    // The page's own license-plate duplicate guard, before the create.
-    if (carPlate) {
-      const res = await CarService.validateLicensePlate(carPlate)
-      if (res === 204) {
-        helper.error(null, carStrings.LICENSE_PLATE_ALREADY_EXISTS)
-        return
-      }
-    }
-
-    // The payload is built exactly like CreateCar.onSubmit — same
-    // defaults, same empty-means--1 option encoding.
-    const supplierId = isAdmin ? carSupplier?._id : agencyScopeId
-    const payload: bookcarsTypes.CreateCarPayload = {
-      loggedUser: user!._id!,
-      name: carName,
-      licensePlate: carPlate || '',
-      supplier: supplierId!,
-      minimumAge: Number.parseInt(carMinimumAge, 10),
-      insuranceType: carInsuranceType as bookcarsTypes.CarInsuranceType,
-      franchiseAmount: carFranchise ? Number(carFranchise) : undefined,
-      franchiseReducedAmount: carFranchiseReduced ? Number(carFranchiseReduced) : undefined,
-      franchiseBuybackDailyRate: carFranchiseBuyback ? Number(carFranchiseBuyback) : undefined,
-      locations: carLocations.map((l) => l._id),
-      dailyPrice: Number(carDailyPrice),
-      discountedDailyPrice: getPrice(''),
-      hourlyPrice: getPrice(''),
-      discountedHourlyPrice: getPrice(''),
-      biWeeklyPrice: getPrice(''),
-      discountedBiWeeklyPrice: getPrice(''),
-      weeklyPrice: getPrice(''),
-      discountedWeeklyPrice: getPrice(''),
-      monthlyPrice: getPrice(''),
-      discountedMonthlyPrice: getPrice(''),
-      deposit: Number(carDeposit),
-      available: true,
-      operationalStatus: bookcarsTypes.CarOperationalStatus.InService,
-      fullyBooked: false,
-      comingSoon: false,
-      blockOnPay: true,
-      type: carType,
-      gearbox: carGearbox,
-      aircon: carAircon,
-      image: carImage,
-      seats: Number.parseInt(carSeats, 10),
-      doors: Number.parseInt(carDoors, 10),
-      fuelPolicy: carFuelPolicy,
-      mileage: extraToNumber(carMileage),
-      cancellation: extraToNumber(carCancellation),
-      amendments: extraToNumber(carAmendments),
-      theftProtection: extraToNumber(carTheftProtection),
-      collisionDamageWaiver: extraToNumber(carCollisionDamageWaiver),
-      fullInsurance: extraToNumber(carFullInsurance),
-      additionalDriver: extraToNumber(carAdditionalDriver),
-      range: carRange,
-      multimedia: [],
-      isDateBasedPrice: false,
-      dateBasedPrices: [],
-    }
-
-    setSaving(true)
-    try {
-      const car = await CarService.create(payload)
-      if (car && car._id) {
-        resetCar()
-        closeAll()
-        navigate(`/update-car?cr=${car._id}`)
-      } else {
-        helper.error()
-      }
-    } catch (err) {
-      helper.error(err)
-    } finally {
-      setSaving(false)
-    }
   }
 
   // ---- client (CreateUser, client flow) ----
@@ -804,204 +525,6 @@ const QuickCreate = () => {
     }
   }
 
-  // ---- expense (Maintenance expense dialog) ----
-  const [expenseCars, setExpenseCars] = useState<bookcarsTypes.Car[]>([])
-  const [expenseCar, setExpenseCar] = useState('')
-  const [expenseDate, setExpenseDate] = useState(new Date().toISOString().slice(0, 10))
-  const [expenseType, setExpenseType] = useState<bookcarsTypes.MaintenanceExpenseType>(bookcarsTypes.MaintenanceExpenseType.Maintenance)
-  // Harden 26 Dec 2026 - one owner-managed category list (25 Dec
-  // merge): the quick door still offered the old fixed Type list, so
-  // renamed/custom categories were missing and archived ones were
-  // still offered. Agency users pick from their active categories;
-  // a platform admin keeps the type door (the category list endpoint
-  // is cross-agency for admins, and the server now refuses an
-  // archived system category on the legacy type path).
-  const [expenseCategories, setExpenseCategories] = useState<bookcarsTypes.MaintenanceCategory[]>([])
-  const [expenseCategory, setExpenseCategory] = useState('')
-  const [expenseAmount, setExpenseAmount] = useState('')
-  const [expenseMileage, setExpenseMileage] = useState('')
-  const [expenseVendor, setExpenseVendor] = useState('')
-  const [expenseNote, setExpenseNote] = useState('')
-  const [expenseReceiptFile, setExpenseReceiptFile] = useState<File | null>(null)
-  // Same Paid-how as the Maintenance bill form (track B): the quick
-  // door must not silently create an unpaid bill.
-  const [expensePaidHow, setExpensePaidHow] = useState<'unpaid' | 'cash' | 'bank'>('unpaid')
-  const [expenseFormError, setExpenseFormError] = useState(false)
-  const [expenseFormErrorMessage, setExpenseFormErrorMessage] = useState('')
-
-  const resetExpense = () => {
-    expenseKeyRef.current = { fingerprint: '', key: '' }
-    setExpensePaidHow('unpaid')
-    setExpenseCar('')
-    setExpenseDate(new Date().toISOString().slice(0, 10))
-    setExpenseType(bookcarsTypes.MaintenanceExpenseType.Maintenance)
-    setExpenseCategory('')
-    setExpenseAmount('')
-    setExpenseMileage('')
-    setExpenseVendor('')
-    setExpenseNote('')
-    setExpenseReceiptFile(null)
-    setExpenseFormError(false)
-    setExpenseFormErrorMessage('')
-  }
-
-  // The Maintenance page's own car list (same supplier scope, same
-  // page size), loaded when the expense dialog opens.
-  useEffect(() => {
-    if (kind !== 'expense') {
-      return undefined
-    }
-    let cancelled = false
-    const loadCars = async () => {
-      try {
-        const supplierIds = isAdmin
-          ? bookcarsHelper.flattenSuppliers(await SupplierService.getAllSuppliers())
-          : [user?._id || '']
-        const carResult = await CarService.getCars('', { suppliers: supplierIds, includeAlreadyBookedCars: true, includeComingSoonCars: true }, 1, 1000)
-        if (!cancelled) {
-          setExpenseCars(carResult?.[0]?.resultData || [])
-        }
-      } catch {
-        if (!cancelled) {
-          setExpenseCars([])
-        }
-      }
-    }
-    void loadCars()
-    if (!isAdmin) {
-      MaintenanceCategoryService.list()
-        .then((rows) => {
-          if (cancelled) {
-            return
-          }
-          const paperKeys = [
-            bookcarsTypes.MaintenanceExpenseType.Insurance,
-            bookcarsTypes.MaintenanceExpenseType.Vignette,
-            bookcarsTypes.MaintenanceExpenseType.LoanPayment,
-            bookcarsTypes.MaintenanceExpenseType.Rent,
-            bookcarsTypes.MaintenanceExpenseType.Salaries,
-          ]
-          const usable = (rows || []).filter((row) => row.active && !(row.systemKey && paperKeys.includes(row.systemKey)))
-          setExpenseCategories(usable)
-          setExpenseCategory((current) => (usable.some((row) => row._id === current)
-            ? current
-            : usable.find((row) => row.systemKey === bookcarsTypes.MaintenanceExpenseType.Maintenance)?._id || usable[0]?._id || ''))
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setExpenseCategories([])
-          }
-        })
-    }
-    return () => {
-      cancelled = true
-    }
-  }, [kind, isAdmin, user?._id])
-
-  const submitExpense = async () => {
-    if (expenseSavingRef.current) {
-      return
-    }
-    // Harden 26 Dec 2026 - strict guards (formValidation): exponent /
-    // hex / huge amounts and mileages refuse here, not as money.
-    const amount = parseStrictNumber(expenseAmount) ?? Number.NaN
-    const mileage = expenseMileage.trim() ? (parseStrictNumber(expenseMileage) ?? Number.NaN) : undefined
-    // No paidAmount field: the server rejects a declared paid amount
-    // on create (payments go through the payment endpoint) — offering
-    // the field was a guaranteed 400 (form-error sweep 23 Dec).
-    if (!expenseCar) {
-      setExpenseFormError(true)
-      setExpenseFormErrorMessage(maintenanceStrings.CHOOSE_CAR_OR_AGENCY)
-      return
-    }
-    if (!expenseDate || !isMoneyValue(expenseAmount)
-      || !isOdometerValue(expenseMileage, true)
-      || (expenseCategories.length > 0 && !expenseCategory)) {
-      setExpenseFormError(true)
-      setExpenseFormErrorMessage('')
-      return
-    }
-
-    expenseSavingRef.current = true
-    setSaving(true)
-    setExpenseFormError(false)
-    try {
-      let receipt: string | undefined
-      if (expenseReceiptFile) {
-        receipt = (await MaintenanceExpenseService.uploadReceipt(expenseReceiptFile)).filename
-      }
-      const chosenCategory = expenseCategories.find((row) => row._id === expenseCategory)
-      const payload: bookcarsTypes.UpsertMaintenanceExpensePayload = {
-        car: expenseCar === 'agency' ? undefined : expenseCar || undefined,
-        date: new Date(`${expenseDate}T12:00:00`),
-        category: chosenCategory?._id,
-        type: chosenCategory ? (chosenCategory.systemKey || bookcarsTypes.MaintenanceExpenseType.Other) : expenseType,
-        amount,
-        mileage,
-        vendor: expenseVendor.trim(),
-        note: expenseNote.trim(),
-        receipt,
-      }
-      const fingerprint = JSON.stringify({ ...payload, date: expenseDate, paidHow: expensePaidHow, receipt: undefined })
-      if (expenseKeyRef.current.fingerprint !== fingerprint || !expenseKeyRef.current.key) {
-        expenseKeyRef.current = { fingerprint, key: globalThis.crypto.randomUUID() }
-      }
-      const expenseKey = expenseKeyRef.current.key
-      const createExpense = (confirmDuplicate = false) => MaintenanceExpenseService.create({
-        ...payload,
-        idempotencyKey: expenseKey,
-        ...(confirmDuplicate ? { confirmDuplicate: true } : {}),
-      })
-      let created: bookcarsTypes.MaintenanceExpense
-      try {
-        created = await createExpense()
-      } catch (createError) {
-        const detail = apiErrorMessage(createError)
-        const code = (createError as { response?: { data?: { code?: unknown } } })?.response?.data?.code
-        if ((code === 'NATURAL_DUPLICATE_SUSPECTED' || detail.includes('NATURAL_DUPLICATE_SUSPECTED'))
-          && globalThis.confirm(detail.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, ''))) {
-          created = await createExpense(true)
-        } else {
-          throw createError
-        }
-      }
-      if (created.duplicate) {
-        helper.info(maintenanceStrings.ALREADY_RECORDED)
-      }
-      if (created?._id && expensePaidHow !== 'unpaid') {
-        try {
-          await MaintenanceExpenseService.recordPayment(created._id, {
-            date: new Date(`${expenseDate}T12:00:00`),
-            amount,
-            method: expensePaidHow === 'cash' ? bookcarsTypes.RentalPaymentMethod.Cash : bookcarsTypes.RentalPaymentMethod.BankTransfer,
-            // Derived, never fresh: a retry replays this payment.
-            idempotencyKey: `expense-create-payment:${expenseKey}`,
-          })
-        } catch {
-          // Bill kept unpaid; Maintenance opens the pay form there.
-          expenseKeyRef.current = { fingerprint: '', key: '' }
-          resetExpense()
-          closeAll()
-          navigate('/maintenance')
-          return
-        }
-      }
-      expenseKeyRef.current = { fingerprint: '', key: '' }
-      if (created && created._id) {
-        resetExpense()
-        closeAll()
-        navigate('/maintenance')
-      } else {
-        helper.error()
-      }
-    } catch (error) {
-      setExpenseFormError(true)
-      setExpenseFormErrorMessage(apiErrorMessage(error))
-    } finally {
-      expenseSavingRef.current = false
-      setSaving(false)
-    }
-  }
   // ---- agent (Agents dialog) ----
   const [agentName, setAgentName] = useState('')
   const [agentPhone, setAgentPhone] = useState('')
@@ -1151,7 +674,7 @@ const QuickCreate = () => {
         className="menu"
       >
         {canCar && (
-          <MenuItem onClick={() => { resetCar(); openKind('car') }}>
+          <MenuItem onClick={() => { setMenuAnchor(null); navigate('/create-car') }}>
             <CarsIcon className="header-action" />
             {carStrings.NEW_CAR_HEADING}
           </MenuItem>
@@ -1169,7 +692,7 @@ const QuickCreate = () => {
           </MenuItem>
         )}
         {canExpense && (
-          <MenuItem onClick={() => { setMenuAnchor(null); navigate('/maintenance?add=fixed') }}>
+          <MenuItem onClick={() => { setMenuAnchor(null); navigate('/maintenance?add=expense') }}>
             <MaintenanceIcon className="header-action" />
             {maintenanceStrings.NEW}
           </MenuItem>
@@ -1187,123 +710,6 @@ const QuickCreate = () => {
           </MenuItem>
         )}
       </Menu>
-
-      {/* ---- car ---- */}
-      <Dialog open={kind === 'car'} onClose={() => !saving && !carImageLoading && closeAll()} fullWidth maxWidth="sm">
-        <DialogTitle>{carStrings.NEW_CAR_HEADING}</DialogTitle>
-        <DialogContent className="quick-create__form">
-          <p style={{ fontSize: 13, color: '#555', margin: '0 0 8px' }}>{carStrings.DEFAULTS_HELP}</p>
-          <Avatar
-            type={bookcarsTypes.RecordType.Car}
-            mode="create"
-            record={null}
-            size="large"
-            readonly={false}
-            onBeforeUpload={() => setCarImageLoading(true)}
-            onChange={(_image: bookcarsTypes.Car | string | null) => {
-              setCarImageLoading(false)
-              setCarImage(_image as string)
-              if (_image !== null) {
-                setCarImageError(false)
-              }
-            }}
-            onValidate={(valid: boolean) => {
-              if (!valid) {
-                setCarImageSizeError(true)
-                setCarImageError(false)
-                setCarImageLoading(false)
-              } else {
-                setCarImageSizeError(false)
-                setCarImageError(false)
-              }
-            }}
-            color="disabled"
-            className="avatar-ctn"
-          />
-          {carImageError && <Alert severity="error">{commonStrings.REQUIRED}</Alert>}
-          {carImageSizeError && <Alert severity="error">{carStrings.CAR_IMAGE_SIZE_ERROR}</Alert>}
-          {isAdmin && (
-            <FormControl fullWidth margin="dense">
-              <SupplierSelectList
-                label={blStrings.SUPPLIER}
-                required
-                variant="standard"
-                onChange={(values) => setCarSupplier(values.length > 0 ? values[0] as Option : undefined)}
-              />
-              {carErrors.supplier && <FormHelperText error>{carErrors.supplier}</FormHelperText>}
-            </FormControl>
-          )}
-          <TextField fullWidth required label={carStrings.NAME} value={carName} onChange={(e) => setCarName(e.target.value)} error={!!carErrors.name} helperText={carErrors.name || ''} />
-          <TextField fullWidth label={carStrings.LICENSE_PLATE} value={carPlate} onChange={(e) => setCarPlate(e.target.value)} />
-          <FormControl fullWidth margin="dense">
-            <LocationSelectList
-              label={carStrings.LOCATIONS}
-              multiple
-              required
-              variant="standard"
-              onChange={(values) => setCarLocations(values as Option[])}
-            />
-            {carErrors.locations && <FormHelperText error>{carErrors.locations}</FormHelperText>}
-          </FormControl>
-          <TextField fullWidth required type="number" label={`${carStrings.DAILY_PRICE} (${csStrings.CAR_CURRENCY})`} value={carDailyPrice} onChange={(e) => setCarDailyPrice(e.target.value)} error={!!carErrors.dailyPrice} helperText={carErrors.dailyPrice || ''} inputProps={{ min: 0, step: 'any' }} />
-          <TextField fullWidth required type="number" label={`${csStrings.DEPOSIT} (${commonStrings.CURRENCY})`} value={carDeposit} onChange={(e) => setCarDeposit(e.target.value)} error={!!carErrors.deposit} helperText={carErrors.deposit || ''} inputProps={{ min: 0, step: 'any' }} />
-          <TextField fullWidth label={carStrings.MINIMUM_AGE} value={carMinimumAge} onChange={(e) => setCarMinimumAge(e.target.value)} error={!!carErrors.minimumAge} helperText={carErrors.minimumAge || ''} />
-          <FormControl fullWidth margin="dense">
-            <InputLabel>{carStrings.INSURANCE_TYPE}</InputLabel>
-            <Select label={carStrings.INSURANCE_TYPE} value={carInsuranceType} onChange={(e) => setCarInsuranceType(e.target.value)}>
-              <MenuItem value={bookcarsTypes.CarInsuranceType.TousRisques}>{carStrings.INSURANCE_TOUS_RISQUES}</MenuItem>
-              <MenuItem value={bookcarsTypes.CarInsuranceType.Cdw}>{carStrings.INSURANCE_CDW}</MenuItem>
-              <MenuItem value={bookcarsTypes.CarInsuranceType.RcOnly}>{carStrings.INSURANCE_RC_ONLY}</MenuItem>
-              <MenuItem value={bookcarsTypes.CarInsuranceType.ZeroFranchise}>{carStrings.INSURANCE_ZERO}</MenuItem>
-            </Select>
-          </FormControl>
-          <TextField fullWidth type="number" label={`${carStrings.FRANCHISE_AMOUNT} (${commonStrings.CURRENCY})`} value={carFranchise} onChange={(e) => setCarFranchise(e.target.value)} error={!!carErrors.franchiseAmount} helperText={carErrors.franchiseAmount || ''} inputProps={{ min: 0, step: 'any' }} />
-          {carInsuranceType !== bookcarsTypes.CarInsuranceType.Cdw && (
-            <Button size="small" aria-expanded={showCarBuyback} onClick={() => setShowCarBuyback(!showCarBuyback)}>{`${showCarBuyback ? '−' : '+'} ${carStrings.BUYBACK_OPTIONAL}`}</Button>
-          )}
-          {(showCarBuyback || carInsuranceType === bookcarsTypes.CarInsuranceType.Cdw || !!carErrors.franchiseReducedAmount || !!carErrors.franchiseBuybackDailyRate) && (<>
-            <TextField fullWidth type="number" label={`${carStrings.FRANCHISE_REDUCED} (${commonStrings.CURRENCY})`} value={carFranchiseReduced} onChange={(e) => setCarFranchiseReduced(e.target.value)} error={!!carErrors.franchiseReducedAmount} helperText={carErrors.franchiseReducedAmount || ''} inputProps={{ min: 0, step: 'any' }} />
-            <TextField fullWidth type="number" label={`${carStrings.FRANCHISE_BUYBACK_DAILY} (${csStrings.CAR_CURRENCY})`} value={carFranchiseBuyback} onChange={(e) => setCarFranchiseBuyback(e.target.value)} error={!!carErrors.franchiseBuybackDailyRate} helperText={carErrors.franchiseBuybackDailyRate || ''} inputProps={{ min: 0, step: 'any' }} />
-          </>)}
-          <FormControl fullWidth margin="dense">
-            <CarTypeList label={carStrings.CAR_TYPE} variant="standard" required value={carType} onChange={(value) => setCarType(value)} />
-            {carErrors.type && <FormHelperText error>{carErrors.type}</FormHelperText>}
-          </FormControl>
-          <FormControl fullWidth margin="dense">
-            <GearboxList label={carStrings.GEARBOX} variant="standard" required value={carGearbox} onChange={(value) => setCarGearbox(value)} />
-            {carErrors.gearbox && <FormHelperText error>{carErrors.gearbox}</FormHelperText>}
-          </FormControl>
-          <FormControl fullWidth margin="dense">
-            <SeatsList label={carStrings.SEATS} variant="standard" required value={carSeats} onChange={(value) => setCarSeats(value.toString())} />
-            {carErrors.seats && <FormHelperText error>{carErrors.seats}</FormHelperText>}
-          </FormControl>
-          <FormControl fullWidth margin="dense">
-            <DoorsList label={carStrings.DOORS} variant="standard" required value={carDoors} onChange={(value) => setCarDoors(value.toString())} />
-            {carErrors.doors && <FormHelperText error>{carErrors.doors}</FormHelperText>}
-          </FormControl>
-          <FormControl fullWidth margin="dense">
-            <FuelPolicyList label={csStrings.FUEL_POLICY} variant="standard" required value={carFuelPolicy} onChange={(value) => setCarFuelPolicy(value)} />
-            {carErrors.fuelPolicy && <FormHelperText error>{carErrors.fuelPolicy}</FormHelperText>}
-          </FormControl>
-          <FormControl fullWidth margin="dense">
-            <CarRangeList label={carStrings.CAR_RANGE} variant="standard" required value={carRange} onChange={(value) => setCarRange(value)} />
-            {carErrors.range && <FormHelperText error>{carErrors.range}</FormHelperText>}
-          </FormControl>
-          <FormControlLabel control={<Switch checked={carAircon} onChange={(e) => setCarAircon(e.target.checked)} />} label={carStrings.AIRCON} />
-          <p style={{ fontSize: 13, color: '#555', margin: '8px 0 4px' }}>{carStrings.EXTRAS_HELP}</p>
-          <TextField fullWidth type="number" label={`${csStrings.MILEAGE} (${csStrings.MILEAGE_UNIT})`} value={carMileage} onChange={(e) => setCarMileage(e.target.value)} error={!!carErrors.mileage} helperText={carErrors.mileage || ''} inputProps={{ min: -1, step: 'any' }} />
-          <TextField fullWidth type="number" label={`${csStrings.CANCELLATION} (${commonStrings.CURRENCY})`} value={carCancellation} onChange={(e) => setCarCancellation(e.target.value)} error={!!carErrors.cancellation} helperText={carErrors.cancellation || ''} inputProps={{ min: 0, step: 'any' }} />
-          <TextField fullWidth type="number" label={`${csStrings.AMENDMENTS} (${commonStrings.CURRENCY})`} value={carAmendments} onChange={(e) => setCarAmendments(e.target.value)} error={!!carErrors.amendments} helperText={carErrors.amendments || ''} inputProps={{ min: 0, step: 'any' }} />
-          <TextField fullWidth type="number" label={`${csStrings.THEFT_PROTECTION} (${csStrings.CAR_CURRENCY})`} value={carTheftProtection} onChange={(e) => setCarTheftProtection(e.target.value)} error={!!carErrors.theftProtection} helperText={carErrors.theftProtection || ''} inputProps={{ min: 0, step: 'any' }} />
-          <TextField fullWidth type="number" label={`${csStrings.COLLISION_DAMAGE_WAIVER} (${csStrings.CAR_CURRENCY})`} value={carCollisionDamageWaiver} onChange={(e) => setCarCollisionDamageWaiver(e.target.value)} error={!!carErrors.collisionDamageWaiver} helperText={carErrors.collisionDamageWaiver || ''} inputProps={{ min: 0, step: 'any' }} />
-          <TextField fullWidth type="number" label={`${csStrings.FULL_INSURANCE} (${csStrings.CAR_CURRENCY})`} value={carFullInsurance} onChange={(e) => setCarFullInsurance(e.target.value)} error={!!carErrors.fullInsurance} helperText={carErrors.fullInsurance || ''} inputProps={{ min: 0, step: 'any' }} />
-          <TextField fullWidth type="number" label={`${csStrings.ADDITIONAL_DRIVER} (${csStrings.CAR_CURRENCY})`} value={carAdditionalDriver} onChange={(e) => setCarAdditionalDriver(e.target.value)} error={!!carErrors.additionalDriver} helperText={carErrors.additionalDriver || ''} inputProps={{ min: 0, step: 'any' }} />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={closeAll} disabled={saving || carImageLoading}>{commonStrings.CANCEL}</Button>
-          <Button variant="contained" onClick={submitCar} disabled={saving || carImageLoading}>{commonStrings.CREATE}</Button>
-        </DialogActions>
-      </Dialog>
 
       {/* ---- client ---- */}
       <Dialog open={kind === 'client'} onClose={() => !saving && closeAll()} fullWidth maxWidth="sm">
@@ -1535,50 +941,6 @@ const QuickCreate = () => {
         <DialogActions>
           <Button onClick={closeAll} disabled={saving}>{commonStrings.CANCEL}</Button>
           <Button variant="contained" onClick={submitBooking} disabled={saving}>{commonStrings.CREATE}</Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* ---- expense ---- */}
-      <Dialog open={kind === 'expense'} onClose={() => !saving && closeAll()} fullWidth maxWidth="sm">
-        <DialogTitle>{maintenanceStrings.NEW}</DialogTitle>
-        <DialogContent className="quick-create__form">
-          {expenseFormError && <Alert severity="error">{expenseFormErrorMessage || maintenanceStrings.SAVE_ERROR}</Alert>}
-          <TextField select fullWidth required label={maintenanceStrings.VEHICLE} value={expenseCar} onChange={(e) => setExpenseCar(e.target.value)}>
-            <MenuItem value="" disabled>{maintenanceStrings.CHOOSE_CAR_OR_AGENCY}</MenuItem>
-            <MenuItem value="agency">{maintenanceStrings.GENERAL_EXPENSE}</MenuItem>
-            {expenseCars.map((car) => <MenuItem value={car._id} key={car._id}>{car.name}{car.licensePlate ? ` · ${car.licensePlate}` : ''}</MenuItem>)}
-          </TextField>
-          {expenseCategories.length > 0 ? (
-            <TextField select fullWidth required label={maintenanceStrings.CATEGORY} value={expenseCategory} onChange={(e) => setExpenseCategory(e.target.value)}>
-              {expenseCategories.map((category) => (
-                <MenuItem value={category._id} key={category._id}>
-                  {category.systemKey && category.name === category.systemKey ? expenseTypeLabel(category.systemKey) : category.name}
-                </MenuItem>
-              ))}
-            </TextField>
-          ) : (
-            <TextField select fullWidth required label={maintenanceStrings.TYPE} value={expenseType} onChange={(e) => setExpenseType(e.target.value as bookcarsTypes.MaintenanceExpenseType)}>
-              {Object.values(bookcarsTypes.MaintenanceExpenseType)
-                .filter((type) => ![bookcarsTypes.MaintenanceExpenseType.Insurance, bookcarsTypes.MaintenanceExpenseType.Vignette, bookcarsTypes.MaintenanceExpenseType.LoanPayment, bookcarsTypes.MaintenanceExpenseType.Rent, bookcarsTypes.MaintenanceExpenseType.Salaries].includes(type))
-                .map((type) => <MenuItem value={type} key={type}>{expenseTypeLabel(type)}</MenuItem>)}
-            </TextField>
-          )}
-          <TextField fullWidth required type="date" label={maintenanceStrings.DATE} value={expenseDate} onChange={(e) => setExpenseDate(e.target.value)} InputLabelProps={{ shrink: true }} />
-          <TextField fullWidth required type="number" label={maintenanceStrings.AMOUNT} value={expenseAmount} onChange={(e) => setExpenseAmount(e.target.value)} inputProps={{ min: 0.01, step: 0.01, inputMode: 'decimal', dir: 'ltr' }} />
-          <TextField fullWidth type="number" label={maintenanceStrings.MILEAGE} value={expenseMileage} onChange={(e) => setExpenseMileage(e.target.value)} inputProps={{ min: 0, step: 1, inputMode: 'numeric', dir: 'ltr' }} />
-          <Alert severity="info">{maintenanceStrings.PAPERS_REDIRECT_HINT}</Alert>
-          <TextField select fullWidth label={maintenanceStrings.PAID_HOW} value={expensePaidHow} onChange={(e) => setExpensePaidHow(e.target.value as 'unpaid' | 'cash' | 'bank')}>
-            <MenuItem value="unpaid">{maintenanceStrings.NOT_PAID_YET}</MenuItem>
-            <MenuItem value="cash">{maintenanceStrings.PAID_CASH}</MenuItem>
-            <MenuItem value="bank">{maintenanceStrings.PAID_BANK}</MenuItem>
-          </TextField>
-          <TextField fullWidth label={maintenanceStrings.VENDOR} value={expenseVendor} onChange={(e) => setExpenseVendor(e.target.value)} inputProps={{ maxLength: 160 }} />
-          <input aria-label={maintenanceStrings.RECEIPT} type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => setExpenseReceiptFile(event.target.files?.[0] || null)} />
-          <TextField fullWidth multiline minRows={3} label={maintenanceStrings.NOTE} value={expenseNote} onChange={(e) => setExpenseNote(e.target.value)} inputProps={{ maxLength: 1000 }} />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={closeAll} disabled={saving}>{maintenanceStrings.CANCEL}</Button>
-          <Button variant="contained" onClick={submitExpense} disabled={saving || !expenseCar}>{maintenanceStrings.SAVE}</Button>
         </DialogActions>
       </Dialog>
 

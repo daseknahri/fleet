@@ -69,10 +69,9 @@ check('page: tabs To pay/Cars/Agency/History',
 check('page: primary + Add expense wizard', maintenance.includes('setWizardInitial'))
 check('page: unpaid one-offs only without due read (one pay door)',
   maintenance.includes('canReadExpenses && !canReadReports ? unpaidOneOffs(expenses)'))
-check('page: credit balance / end-not-set label', maintenance.includes('CREDIT_END_NOT_SET')
-  && maintenance.includes('creditBalance'))
+check('page: credit balance label lives in groups component (below)', true)
 check('page: accountant total labelled', maintenance.includes('TOTAL_EXCLUDES_CREDIT'))
-check('page: guide simple model first', maintenance.includes('GUIDE_SIMPLE_TITLE'))
+check('page: guide accordion removed (one memory line)', !maintenance.includes('MaintenanceGuide'))
 
 const cash = read('src/pages/CashJournal.tsx')
 check('cash journal: read-only banner, no pay strip',
@@ -81,7 +80,10 @@ check('cash journal: read-only banner, no pay strip',
 const recurring = read('src/components/RecurringObligations.tsx')
 check('due panel: Coming later from BE due read', recurring.includes('COMING_LATER')
   && recurring.includes('dueResult.comingLater') && !recurring.includes('comingLaterRows'))
-check('due panel: Add routes to wizard', recurring.includes("setWizardInitial({ scope: 'agency' })"))
+check('due panel: no own Add door (header owns the one)', !recurring.includes("setWizardInitial({ scope: 'agency' })")
+  && !recurring.includes('strings.ADD}'))
+check('due panel: no duplicate obligations edit list', !recurring.includes('strings.OBLIGATIONS')
+  && !recurring.includes('openEdit'))
 check('due panel: Fixed one-off pays via expense endpoint',
   recurring.includes("payTarget.source === 'expense'")
   && recurring.includes('MaintenanceExpenseService.recordPayment(payTarget.expenseId'))
@@ -91,19 +93,54 @@ check('due panel: credit balance / end-not-set', recurring.includes('CREDIT_END_
 check('due panel: accountant due total labelled', recurring.includes('TOTAL_EXCLUDES_CREDIT'))
 check('banner: counts unpaid incl Fixed, excl paid/needs-amount',
   recurring.includes("item.status !== 'paid' && !item.needsAmount"))
-check('due panel: once never a picker value', recurring.includes('RECURRING_FREQUENCIES.map')
-  && !recurring.includes('Object.values(bookcarsTypes.RecurringFrequency)'))
+check('due panel: no edit-form rhythm picker (edit lives in groups)',
+  !recurring.includes('Object.values(bookcarsTypes.RecurringFrequency)'))
 
 const carSection = read('src/components/CarExpensesSection.tsx')
-check('car page: four groups + wizard', carSection.includes('visibleKinds.map')
-  && carSection.includes('AddExpenseWizard'))
-check('car page: once excluded + credit end label',
-  carSection.includes('RECURRING_FREQUENCIES.map') && carSection.includes('CREDIT_END_NOT_SET'))
-check('car page: setup prompt papers/credit/oil',
-  ['SETUP_PAPERS', 'SETUP_CREDIT', 'SETUP_OIL'].every((k) => carSection.includes(k)))
+check('groups: four kinds, car|agency scope, no add door inside',
+  carSection.includes('visibleKinds.map') && carSection.includes('car?: bookcarsTypes.Car')
+  && !carSection.includes('AddExpenseWizard') && !carSection.includes('ADD_EXPENSE'))
+check('groups: once excluded + credit end label',
+  carSection.includes('RECURRING_FREQUENCIES.map') && carSection.includes('CREDIT_END_NOT_SET')
+  && carSection.includes('creditBalance'))
+check('groups: no setup prompt buttons',
+  !['SETUP_PAPERS', 'SETUP_CREDIT', 'SETUP_OIL'].some((k) => carSection.includes(k)))
+
+// 27 Dec 2026 dedup: car form = identity only, one add door per screen.
+const createCar = read('src/pages/CreateCar.tsx')
+const updateCar = read('src/pages/UpdateCar.tsx')
+for (const [name, src] of [['create car', createCar], ['edit car', updateCar]]) {
+  check(`${name}: no paper/expense sections or fields`,
+    !src.includes('CarPaperRows') && !src.includes('CarExpensesSection')
+    && !src.includes('DOCUMENTS_HEADING') && !src.includes('FINANCING_HEADING')
+    && !src.includes('INSURANCE_PROVIDER') && !src.includes('handlePaper'))
+}
+check('create car: one success next step to Expenses Cars wizard',
+  createCar.includes('ADD_PAPERS_EXPENSES')
+  && createCar.includes('/maintenance?tab=cars&car=${createdCarId}&add=car'))
+check('edit car: one Papers & expenses link, no sections',
+  (updateCar.match(/PAPERS_AND_EXPENSES/g) || []).length === 1
+  && updateCar.includes('/maintenance?tab=cars&car=${car._id}'))
+const carDetail = read('src/pages/Car.tsx')
+check('car detail: one Papers & expenses link',
+  (carDetail.match(/PAPERS_AND_EXPENSES/g) || []).length === 1)
+check('expenses page: exactly one Add expense button',
+  (maintenance.match(/simpleStrings\.ADD_EXPENSE/g) || []).length === 1
+  && !maintenance.includes('WORK_ADD') && !maintenance.includes('OPEN_CAR'))
+check('expenses page: Cars tab expands per-car groups, Agency reuses groups',
+  maintenance.includes('expandedCarId') && (maintenance.match(/<CarExpensesSection/g) || []).length === 2)
+check('history: no pay door (To pay owns paying)',
+  !maintenance.includes('FILTER_TO_PAY'))
 
 const quick = read('src/components/QuickCreate.tsx')
-check('quick create: expense routes to wizard', quick.includes("/maintenance?add=fixed"))
+check('groups: paper files upload/view in Paper group, deactivate confirms',
+  carSection.includes('filesOnly') && carSection.includes('DEACTIVATE_CONFIRM')
+  && carSection.includes('setStopTarget'))
+check('quick create: car goes to the one create form, mini form deleted',
+  quick.includes("navigate('/create-car')") && !quick.includes('submitCar'))
+check('quick create: expense routes to wizard, dead dialog deleted',
+  quick.includes("/maintenance?add=expense") && !quick.includes('submitExpense')
+  && !quick.includes("kind === 'expense'"))
 
 if (failures > 0) {
   console.error(`${failures} check(s) failed`)

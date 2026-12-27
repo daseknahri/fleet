@@ -55,6 +55,9 @@ interface CarMediaProps {
   gpsNextDue?: Date | null
   onGpsNextDueChange?: (date: Date | null) => void
   paperRows?: bookcarsTypes.CarPaperRow[]
+  /** Expenses Cars tab: filed papers only (upload/view/delete),
+   * no amount/expiry fields — those live on the Paper expense. */
+  filesOnly?: boolean
 }
 
 /** F5b (W2-14): localised labels — raw enum values are never rendered. */
@@ -137,6 +140,7 @@ interface CarPaperRowsProps {
   onUpload?: (kind: bookcarsTypes.CarDocumentKind, file: File, expiryDate?: string) => void
   onView?: (doc: bookcarsTypes.CarDocument) => void
   onDelete?: (doc: bookcarsTypes.CarDocument) => void
+  filesOnly?: boolean
 }
 
 /**
@@ -166,6 +170,7 @@ export const CarPaperRows = ({
   onUpload,
   onView,
   onDelete,
+  filesOnly = false,
 }: CarPaperRowsProps) => {
   const otherExpiry = paperDateValue(expiries.other)
   const inputsRef = useRef<Record<string, HTMLInputElement | null>>({})
@@ -250,7 +255,7 @@ export const CarPaperRows = ({
                   : (filed || row.value || amount ? 'warn' : 'muted')
                 return <span className={`car-paper-dot car-paper-dot--${state}`} aria-hidden="true" />
               })()}
-              {row.amountKey && onAmountChange && (
+              {!filesOnly && row.amountKey && onAmountChange && (
                 <TextField
                   size="small"
                   type="number"
@@ -262,7 +267,7 @@ export const CarPaperRows = ({
                   slotProps={{ htmlInput: { 'aria-label': `${strings.PAPER_AMOUNT} — ${label}`, min: 0, step: '0.01', inputMode: 'decimal', dir: 'ltr' } }}
                 />
               )}
-              <TextField
+              {!filesOnly && (<TextField
                 size="small"
                 type="date"
                 variant="standard"
@@ -270,7 +275,7 @@ export const CarPaperRows = ({
                 onChange={(e) => row.onDateChange(e.target.value)}
                 className="car-paper-date"
                 slotProps={{ htmlInput: { 'aria-label': row.expiryLabel, dir: 'ltr' } }}
-              />
+              />)}
               {/* Paper is separate + manual (adjusted C): add the
                   new paper here, delete the old one on its line
                   below. Pay never forces an upload. */}
@@ -397,7 +402,7 @@ export const CarPaperRows = ({
  * privately stored (insurance, technical inspection, vignette, other)
  * and downloaded through the authenticated document route.
  */
-const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpiryChange, amounts, onAmountChange, gpsNextDue, onGpsNextDueChange, paperRows }: CarMediaProps) => {
+const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpiryChange, amounts, onAmountChange, gpsNextDue, onGpsNextDueChange, paperRows, filesOnly }: CarMediaProps) => {
   const [images, setImages] = useState<string[]>(car.images || [])
   const [documents, setDocuments] = useState<bookcarsTypes.CarDocument[]>(car.documents || [])
   const [uploading, setUploading] = useState(false)
@@ -577,6 +582,7 @@ const CarMedia = ({ car, className, onChange, section = 'all', expiries, onExpir
           onUpload={(kind, file, expiryDate) => void handleDocumentUpload(kind, file, expiryDate)}
           onView={handleDocumentView}
           onDelete={(doc) => void handleDocumentDelete(doc)}
+          filesOnly={filesOnly}
         />
       )}
     </div>

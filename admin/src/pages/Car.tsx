@@ -2,13 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Button,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  TextField,
   Tooltip,
-  Typography
 } from '@mui/material'
 import {
   LocalGasStation as FuelIcon,
@@ -26,7 +20,7 @@ import Layout from '@/components/Layout'
 import env from '@/config/env.config'
 import { strings as commonStrings } from '@/lang/common'
 import { strings } from '@/lang/cars'
-import { strings as trashStrings } from '@/lang/trash'
+import { strings as simpleStrings } from '@/lang/expense-simple'
 import * as UserService from '@/services/UserService'
 import * as CarService from '@/services/CarService'
 import * as SupplierService from '@/services/SupplierService'
@@ -50,16 +44,8 @@ const Car = () => {
   const [visible, setVisible] = useState(false)
   const [loading, setLoading] = useState(false)
   const [noMatch, setNoMatch] = useState(false)
-  const [openDeleteDialog, setOpenDeleteDialog] = useState(false)
   const [suppliers, setSuppliers] = useState<string[]>([])
   const [offset, setOffset] = useState(0)
-  // GA-PAR-22: the delete dialog is now a trash dialog (reason required,
-  // booking figures for the car). The checkCar info dialog is gone: a car
-  // WITH bookings CAN now be trashed.
-  const [trashReason, setTrashReason] = useState('')
-  const [trashReasonTouched, setTrashReasonTouched] = useState(false)
-  const [trashWarning, setTrashWarning] = useState<bookcarsTypes.TrashWarning | null>(null)
-  const trashReasonValid = trashReason.trim().length >= 3 && trashReason.trim().length <= 1000
   const [language, setLanguage] = useState(env.DEFAULT_LANGUAGE)
 
   useEffect(() => {
@@ -77,59 +63,6 @@ const Car = () => {
 
   const handleImageChange = () => {
     setLoading(false)
-  }
-
-  const handleDelete = async () => {
-    // GA-PAR-22: no checkCar gate any more — a car with bookings can be
-    // trashed. Opens the trash dialog and fetches the live §5.7 figures.
-    try {
-      if (car) {
-        setTrashReason('')
-        setTrashReasonTouched(false)
-        setTrashWarning(null)
-        setOpenDeleteDialog(true)
-        try {
-          setTrashWarning(await CarService.getCarTrashWarning(car._id))
-        } catch (err) {
-          // advisory only
-        }
-      } else {
-        helper.error()
-      }
-    } catch (err) {
-      helper.error(err)
-    }
-  }
-
-  const handleCancelDelete = () => {
-    setOpenDeleteDialog(false)
-    setTrashReason('')
-    setTrashReasonTouched(false)
-    setTrashWarning(null)
-  }
-
-  const handleConfirmDelete = async () => {
-    // GA-PAR-22: delete now means trash — reason is required.
-    if (!trashReasonValid) {
-      setTrashReasonTouched(true)
-      return
-    }
-    try {
-      if (car) {
-        setOpenDeleteDialog(false)
-
-        const status = await CarService.trashCar(car._id, trashReason.trim())
-
-        if (status === 200) {
-          window.location.href = '/cars'
-        } else {
-          helper.error()
-          setLoading(false)
-        }
-      }
-    } catch (err) {
-      helper.error(err)
-    }
   }
 
   const onLoad = async (_user?: bookcarsTypes.User) => {
@@ -362,8 +295,9 @@ const Car = () => {
                 <Button variant="contained" className="btn-primary btn-margin btn-margin-bottom" size="small" onClick={() => navigate(`/update-car?cr=${car._id}`)}>
                   {commonStrings.UPDATE}
                 </Button>
-                <Button variant="contained" className="btn-margin-bottom" color="error" size="small" onClick={handleDelete}>
-                  {commonStrings.DELETE}
+                {/* Papers & expenses: one link to their proper place. */}
+                <Button variant="outlined" className="btn-margin btn-margin-bottom" size="small" sx={{ minHeight: 44 }} onClick={() => navigate(`/maintenance?tab=cars&car=${car._id}`)}>
+                  {simpleStrings.PAPERS_AND_EXPENSES}
                 </Button>
               </section>
             )}
@@ -384,34 +318,6 @@ const Car = () => {
           </div>
         </div>
       )}
-      <Dialog disableEscapeKeyDown maxWidth="xs" open={openDeleteDialog}>
-        <DialogTitle className="dialog-header">{commonStrings.CONFIRM_TITLE}</DialogTitle>
-        <DialogContent>
-          {trashStrings.TRASH_CAR}
-          {trashWarning && (trashWarning.bookingsCount || 0) > 0 && (
-            <Typography>{`${trashStrings.WARNING_BOOKINGS}: ${trashWarning.liveBookingsCount} ${trashStrings.WARNING_LIVE}, ${trashWarning.trashedBookingsCount} ${trashStrings.WARNING_TRASHED}`}</Typography>
-          )}
-          <TextField
-            label={trashStrings.REASON_LABEL}
-            fullWidth
-            multiline
-            rows={2}
-            value={trashReason}
-            onChange={(e) => { setTrashReason(e.target.value); setTrashReasonTouched(true) }}
-            error={trashReasonTouched && !trashReasonValid}
-            helperText={trashReasonTouched && !trashReasonValid ? trashStrings.REASON_REQUIRED : ''}
-            margin="normal"
-          />
-        </DialogContent>
-        <DialogActions className="dialog-actions">
-          <Button onClick={handleCancelDelete} variant="contained" className="btn-secondary">
-            {commonStrings.CANCEL}
-          </Button>
-          <Button onClick={handleConfirmDelete} variant="contained" color="error" disabled={!trashReasonValid}>
-            {commonStrings.DELETE}
-          </Button>
-        </DialogActions>
-      </Dialog>
       {loading && <Backdrop text={commonStrings.PLEASE_WAIT} />}
       {error && <Error />}
       {noMatch && <NoMatch hideHeader />}

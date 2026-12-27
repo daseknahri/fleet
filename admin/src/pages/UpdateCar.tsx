@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   Input,
   InputLabel,
@@ -18,7 +18,6 @@ import { Info as InfoIcon } from '@mui/icons-material'
 import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as bookcarsTypes from ':bookcars-types'
-import * as bookcarsHelper from ':bookcars-helper'
 import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import AccessDenied from '@/components/AccessDenied'
@@ -28,7 +27,7 @@ import { strings as csStrings } from '@/lang/cars'
 import { strings } from '@/lang/create-car'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
-import { FinancingGuide, DepositFranchiseGuide } from '@/components/CarMoneyGuide'
+import { DepositFranchiseGuide } from '@/components/CarMoneyGuide'
 import { visuallyHidden } from '@mui/utils'
 import * as CarService from '@/services/CarService'
 import * as helper from '@/utils/helper'
@@ -49,7 +48,7 @@ import CarRangeList from '@/components/CarRangeList'
 import DateBasedPriceEditList from '@/components/DateBasedPriceEditList'
 import DatePicker from '@/components/DatePicker'
 import CarMedia from '@/components/CarMedia'
-import CarExpensesSection from '@/components/CarExpensesSection'
+import { strings as simpleStrings } from '@/lang/expense-simple'
 import { findCarPaperObligation } from '@/utils/carPaperObligations'
 import * as RecurringObligationService from '@/services/RecurringObligationService'
 import { Option, Supplier } from '@/models/common'
@@ -183,11 +182,6 @@ const UpdateCar = () => {
   const doors = useWatch({ control, name: 'doors' })
   const fuelPolicy = useWatch({ control, name: 'fuelPolicy' })
   const aircon = useWatch({ control, name: 'aircon' })
-  const financingType = useWatch({ control, name: 'financingType' })
-  const financingAutoDebit = useWatch({ control, name: 'financingAutoDebit' })
-  const financingFirstDueDate = useWatch({ control, name: 'financingFirstDueDate' })
-  const financingNextDueDate = useWatch({ control, name: 'financingNextDueDate' })
-  const insuranceExpiryDate = useWatch({ control, name: 'insuranceExpiryDate' })
   const insuranceType = useWatch({ control, name: 'insuranceType' })
   const depositWatch = useWatch({ control, name: 'deposit' })
   const franchiseWatch = useWatch({ control, name: 'franchiseAmount' })
@@ -195,39 +189,6 @@ const UpdateCar = () => {
   const depositBelowFranchise = franchiseApplies && Number(franchiseWatch) > 0 && depositWatch !== '' && Number(depositWatch) < Number(franchiseWatch)
   const franchiseReducedWatch = useWatch({ control, name: 'franchiseReducedAmount' })
   const franchiseReducedInvalid = franchiseApplies && Number(franchiseWatch) > 0 && franchiseReducedWatch !== '' && Number(franchiseReducedWatch) >= Number(franchiseWatch)
-  const technicalInspectionExpiryDate = useWatch({ control, name: 'technicalInspectionExpiryDate' })
-  const vignetteExpiryDate = useWatch({ control, name: 'vignetteExpiryDate' })
-
-  // 26 Dec 2026 compact papers: one row per paper owns its date.
-  const handlePaperExpiryChange = (kind: bookcarsTypes.CarDocumentKind, date: Date | null) => {
-    if (kind === bookcarsTypes.CarDocumentKind.Insurance) {
-      setValue('insuranceExpiryDate', date)
-    } else if (kind === bookcarsTypes.CarDocumentKind.TechnicalInspection) {
-      setValue('technicalInspectionExpiryDate', date)
-    } else if (kind === bookcarsTypes.CarDocumentKind.Vignette) {
-      setValue('vignetteExpiryDate', date)
-    } else if (kind === bookcarsTypes.CarDocumentKind.Other) {
-      setValue('otherDocumentExpiryDate', date)
-    }
-  }
-  // 26 Dec 2026 (adjusted C): paper/GPS amounts + GPS next due.
-  const insuranceAmount = useWatch({ control, name: 'insuranceAmount' })
-  const technicalInspectionAmount = useWatch({ control, name: 'technicalInspectionAmount' })
-  const vignetteAmount = useWatch({ control, name: 'vignetteAmount' })
-  const gpsAmount = useWatch({ control, name: 'gpsAmount' })
-  const gpsNextDueDate = useWatch({ control, name: 'gpsNextDueDate' })
-  const otherDocumentExpiryDate = useWatch({ control, name: 'otherDocumentExpiryDate' })
-  const handlePaperAmountChange = (key: 'insurance' | 'technicalInspection' | 'vignette' | 'gps', value: string) => {
-    if (key === 'insurance') {
-      setValue('insuranceAmount', value)
-    } else if (key === 'technicalInspection') {
-      setValue('technicalInspectionAmount', value)
-    } else if (key === 'vignette') {
-      setValue('vignetteAmount', value)
-    } else {
-      setValue('gpsAmount', value)
-    }
-  }
   // Scorecard #17: garage block.
   const garageSince = useWatch({ control, name: 'garageSince' })
   const garageExpectedBack = useWatch({ control, name: 'garageExpectedBack' })
@@ -238,29 +199,8 @@ const UpdateCar = () => {
   // the form and still save; CDW insurance type auto-shows them.
   const [showBuybackFields, setShowBuybackFields] = useState(false)
   const hasGarage = !!(garageNameWatch || garageSince || garageExpectedBack)
-  const financingPurchasePriceWatch = useWatch({ control, name: 'financingPurchasePrice' })
-  const financingDownPaymentWatch = useWatch({ control, name: 'financingDownPayment' })
-  const financingInstalmentWatch = useWatch({ control, name: 'financingInstalmentAmount' })
-  const financingDurationWatch = useWatch({ control, name: 'financingDurationMonths' })
-  const showLoanFields = !!financingType && financingType !== bookcarsTypes.CarFinancingType.Cash
-  // 27 Dec 2026: the collapsed More opens itself only to reveal
-  // a validation error inside it.
-  const moreHasErrors = !!(errors.financingPurchasePrice || errors.financingInstalmentAmount
-    || errors.financingDownPayment || errors.financingDurationMonths || errors.financingRemainingAmount
-    || errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate)
-  // 22 Dec arrears: recorded Loan payment total from getCar, so the
-  // summary shows real arrears instead of assuming every past
-  // instalment was paid. Undefined until the car loads.
-  const [financingPaidAmount, setFinancingPaidAmount] = useState<number | undefined>(undefined)
-  const loanSchedule = bookcarsHelper.financingSchedule({
-    type: (financingType || undefined) as bookcarsTypes.CarFinancingType | undefined,
-    purchasePrice: financingPurchasePriceWatch ? Number(financingPurchasePriceWatch) : undefined,
-    downPayment: financingDownPaymentWatch ? Number(financingDownPaymentWatch) : undefined,
-    instalmentAmount: financingInstalmentWatch ? Number(financingInstalmentWatch) : undefined,
-    durationMonths: financingDurationWatch ? Number(financingDurationWatch) : undefined,
-    firstDueDate: financingFirstDueDate || undefined,
-    autoDebit: financingAutoDebit || undefined,
-  }, new Date(), financingPaidAmount)
+  // More opens itself only to reveal a validation error inside it.
+  const moreHasErrors = !!(errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate)
 
   const handleBeforeUpload = () => {
     setLoading(true)
@@ -545,7 +485,6 @@ const UpdateCar = () => {
                   setValue('financingRemainingAmount', _car.financing.remainingAmount.toString())
                 }
                 setValue('financingAutoDebit', !!_car.financing.autoDebit)
-                setFinancingPaidAmount(_car.financingPaidAmount ?? 0)
               }
               if (_car.insuranceExpiryDate) {
                 setValue('insuranceExpiryDate', new Date(_car.insuranceExpiryDate))
@@ -1108,216 +1047,30 @@ const UpdateCar = () => {
                   />
                 </FormControl>
 
-            {/* 26 Dec 2026 compact papers: ONE documents block.
-                Each paper is one row (label + expiry date + its own
-                upload, filed files inline) inside CarMedia; the long
-                help lives behind the (?) icon, not as paragraphs. */}
-            <div className="info">
-              <InfoIcon />
-              <span>{strings.DOCUMENTS_HEADING}</span>
-              <HelpIcon text={`${strings.DOCUMENTS_HELP} ${helpStrings.CAR_C30}`} />
-            </div>
+            {/* 27 Dec 2026 dedup: papers & expenses live in ONE
+                place — Expenses > Cars tab. One link, no sections. */}
             {car && (
-              <CarMedia
-                car={car}
-                section="documents"
-                expiries={{
-                  insurance: insuranceExpiryDate || null,
-                  technicalInspection: technicalInspectionExpiryDate || null,
-                  vignette: vignetteExpiryDate || null,
-                  other: otherDocumentExpiryDate || null,
-                }}
-                onExpiryChange={handlePaperExpiryChange}
-                amounts={{ insurance: insuranceAmount || '', technicalInspection: technicalInspectionAmount || '', vignette: vignetteAmount || '', gps: gpsAmount || '' }}
-                onAmountChange={handlePaperAmountChange}
-                gpsNextDue={gpsNextDueDate || null}
-                onGpsNextDueChange={(date) => setValue('gpsNextDueDate', date)}
-              />
-            )}
-            {car && (
-              <CarExpensesSection
-                car={car}
-                supplier={supplier?._id}
-                canSeeCredit={!!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageExpenseCategories)}
-                setupPrompt={new URLSearchParams(window.location.search).get('setup') === 'expenses'}
-              />
+              <div className="info">
+                <InfoIcon />
+                <Button
+                  size="small"
+                  component={Link}
+                  to={`/maintenance?tab=cars&car=${car._id}`}
+                  sx={{ minHeight: 44 }}
+                >
+                  {simpleStrings.PAPERS_AND_EXPENSES}
+                </Button>
+              </div>
             )}
 
-            {/* 27 Dec 2026 simplify: money is managed in
-                Due/Finance, not here. Financing + insurance
-                company/policy/type/franchise collapse into one
-                optional More; values preserved, editable there. */}
+            {/* 27 Dec 2026 dedup: car form = car identity + rental
+                terms only. Papers/credit/expenses are created in
+                Expenses (one door); existing values round-trip
+                unchanged on save. Insurance type/franchise stay:
+                they are rental terms, not an expense. */}
             <details className="car-help-details" open={moreHasErrors || undefined}>
               <summary>{strings.CAR_MORE_OPTIONAL}</summary>
 
-            {/* GA-PAR-08: financing block */}
-            <div className="info">
-              <InfoIcon />
-              <span>{strings.FINANCING_HEADING}</span><HelpIcon text={helpStrings.CAR_C14} />
-            </div>
-
-            <FormControl fullWidth margin="dense">
-              <InputLabel>{strings.FINANCING_TYPE}</InputLabel>
-              <Select
-                label={strings.FINANCING_TYPE}
-                value={financingType || ''}
-                onChange={(e) => setValue('financingType', e.target.value)}
-                variant="standard"
-                fullWidth
-              >
-                <MenuItem value="">{'—'}</MenuItem>
-                <MenuItem value={bookcarsTypes.CarFinancingType.Credit}>{strings.FINANCING_CREDIT}</MenuItem>
-                <MenuItem value={bookcarsTypes.CarFinancingType.Cash}>{strings.FINANCING_CASH}</MenuItem>
-                <MenuItem value={bookcarsTypes.CarFinancingType.Instalments}>{strings.FINANCING_INSTALMENTS}</MenuItem>
-                <MenuItem value={bookcarsTypes.CarFinancingType.Leasing}>{strings.FINANCING_LEASING}</MenuItem>
-              </Select>
-            </FormControl>
-
-            {/* 26 Dec 2026 (adjusted C) compact credit/leasing:
-                type + amount + next due up front (the due is
-                derived from these, never retyped as an
-                expense); the rest sits in More details. */}
-            {showLoanFields && (<>
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={`${strings.INSTALMENT_AMOUNT} (${commonStrings.CURRENCY})`}
-                {...register('financingInstalmentAmount')}
-                variant="standard"
-                autoComplete="off"
-                error={!!errors.financingInstalmentAmount}
-                helperText={errors.financingInstalmentAmount?.message || helpStrings.CAR_C16}
-                slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.01 } }}
-              />
-            </FormControl>
-            <FormControl fullWidth margin="dense">
-              <DatePicker
-                label={strings.NEXT_DUE_DATE}
-                value={financingNextDueDate || undefined}
-                variant="standard"
-                onChange={(date) => setValue('financingNextDueDate', date)}
-                language={(user && user.language) || env.DEFAULT_LANGUAGE}
-              />
-            </FormControl>
-            </>)}
-            <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.FINANCING_HELP}</p>
-            <FinancingGuide
-              type={financingType || undefined}
-              incomplete={showLoanFields && !(Number(financingInstalmentWatch) > 0 && Number(financingDurationWatch) >= 1 && !!financingFirstDueDate)}
-            />
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={`${strings.PURCHASE_PRICE} (${commonStrings.CURRENCY})`}
-                {...register('financingPurchasePrice')}
-                variant="standard"
-                autoComplete="off"
-                error={!!errors.financingPurchasePrice}
-                helperText={errors.financingPurchasePrice?.message || helpStrings.CAR_C15}
-                slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.01 } }}
-              />
-            </FormControl>
-
-            {showLoanFields && (<>
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={strings.LENDER}
-                {...register('financingLender')}
-                variant="standard"
-                autoComplete="off"
-              />
-            </FormControl>
-
-
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={`${strings.DOWN_PAYMENT} (${commonStrings.CURRENCY})`}
-                {...register('financingDownPayment')}
-                variant="standard"
-                autoComplete="off"
-                error={!!errors.financingDownPayment}
-                helperText={errors.financingDownPayment?.message || helpStrings.CAR_C15}
-                slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.01 } }}
-              />
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={strings.DURATION_MONTHS}
-                {...register('financingDurationMonths')}
-                variant="standard"
-                autoComplete="off"
-                error={!!errors.financingDurationMonths}
-                helperText={errors.financingDurationMonths?.message || helpStrings.CAR_C16}
-                slotProps={{ htmlInput: { type: 'number', min: 0, step: 1 } }}
-              />
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
-              <DatePicker
-                label={strings.FIRST_DUE_DATE}
-                value={financingFirstDueDate || undefined}
-                variant="standard"
-                onChange={(date) => setValue('financingFirstDueDate', date)}
-                language={(user && user.language) || env.DEFAULT_LANGUAGE}
-              />
-            </FormControl>
-
-
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={`${strings.REMAINING_AMOUNT} (${commonStrings.CURRENCY})`}
-                {...register('financingRemainingAmount')}
-                variant="standard"
-                autoComplete="off"
-                error={!!errors.financingRemainingAmount}
-                helperText={errors.financingRemainingAmount?.message || helpStrings.CAR_C17}
-                slotProps={{ htmlInput: { type: 'number', min: 0, step: 0.01 } }}
-              />
-            </FormControl>
-
-            <FormControl fullWidth margin="dense" className="checkbox-fc">
-              <FormControlLabel
-                control={(
-                  <Switch
-                    checked={!!financingAutoDebit}
-                    onChange={(e) => setValue('financingAutoDebit', e.target.checked)}
-                    color="primary"
-                  />
-                )}
-                label={strings.AUTO_DEBIT}
-                className="checkbox-fcl"
-              />
-            </FormControl>
-
-            {showLoanFields && loanSchedule.paymentsLeft !== undefined && (
-              <Alert severity={loanSchedule.finished ? 'success' : (loanSchedule.overdueAmount || 0) > 0 ? 'warning' : 'info'} sx={{ mt: 1 }}>
-                {loanSchedule.finished
-                  ? strings.FINANCING_FINISHED
-                  : `${loanSchedule.paymentsLeft} ${strings.FINANCING_PAYMENTS_LEFT} · ${strings.REMAINING_AMOUNT}: ${loanSchedule.remainingAmount} ${commonStrings.CURRENCY} · ${strings.NEXT_DUE_DATE}: ${loanSchedule.nextDueDate?.toISOString().slice(0, 10)}${(loanSchedule.overdueAmount || 0) > 0 ? ` · ${strings.FINANCING_OVERDUE}: ${loanSchedule.overdueAmount} ${commonStrings.CURRENCY} (${loanSchedule.overdueDays} ${strings.FINANCING_OVERDUE_DAYS})` : ''}`}
-              </Alert>
-            )}
-            </>)}
-
-            {/* F5b (W2-19): insurance policy data — provider + policy
-                number live next to the insurance expiry date above. */}
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={strings.INSURANCE_PROVIDER}
-                {...register('insuranceProvider')}
-                variant="standard"
-                autoComplete="off"
-                slotProps={{ htmlInput: { maxLength: 200 } }}
-              />
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
-              <TextField
-                label={strings.INSURANCE_POLICY_NUMBER}
-                {...register('insurancePolicyNumber')}
-                variant="standard"
-                autoComplete="off"
-                slotProps={{ htmlInput: { maxLength: 100 } }}
-              />
-            </FormControl>
             {/* Owner controls (19 Dec 2026): per-car insurance type +
                 franchise + rachat price, editable by Owner/Manager.
                 Starting values are research defaults, never locked. */}

@@ -1661,38 +1661,10 @@ const Dashboard = () => {
           <div className="agency-dashboard__lists">
             {orderedVisible('lists').filter((id) => id === 'latest').map((id) => widgetRenderers[id]())}
           </div>
-          <Card className="agency-dashboard__panel agency-dashboard__shortcuts">
-            <CardContent>
-              <Typography component="h2" className="agency-dashboard__panel-title">{strings.QUICK_ACCESS}</Typography>
-              <Typography className="agency-dashboard__panel-copy">{strings.DAILY_TOOLS}</Typography>
-              <Stack spacing={1.25} className="agency-dashboard__shortcut-list">
-                <Shortcut label={strings.PLANNING} detail={strings.CHECK_AVAILABILITY} flipIcon={isAr} onClick={() => navigate('/calendar')} />
-                <Shortcut label={strings.FLEET} detail={strings.MANAGE_VEHICLES} flipIcon={isAr} onClick={() => navigate('/cars')} />
-                <Shortcut label={strings.CLIENTS} detail={strings.MANAGE_CLIENTS} flipIcon={isAr} onClick={() => navigate('/clients')} />
-                <Shortcut label={strings.MAINTENANCE} detail={strings.MANAGE_MAINTENANCE} flipIcon={isAr} onClick={() => navigate('/maintenance')} />
-                <Shortcut label={strings.PAYMENTS} detail={strings.MANAGE_PAYMENTS} flipIcon={isAr} onClick={() => navigate('/payments')} />
-                <Shortcut label={strings.CASH_JOURNAL} detail={strings.REVIEW_CASH} flipIcon={isAr} onClick={() => navigate('/caisse')} />
-              </Stack>
-            </CardContent>
-          </Card>
         </Box>
       </div>
     </Layout>
   )
 }
-
-interface ShortcutProps {
-  label: string
-  detail: string
-  onClick: () => void
-  flipIcon?: boolean
-}
-
-const Shortcut = ({ label, detail, onClick, flipIcon }: ShortcutProps) => (
-  <button type="button" className="agency-dashboard__shortcut" onClick={onClick}>
-    <span><strong>{label}</strong><small>{detail}</small></span>
-    {flipIcon ? <ArrowBackRoundedIcon /> : <ArrowForwardRoundedIcon />}
-  </button>
-)
 
 export default Dashboard
