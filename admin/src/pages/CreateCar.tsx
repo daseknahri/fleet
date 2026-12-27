@@ -242,6 +242,11 @@ const CreateCar = () => {
   const financingInstalmentWatch = useWatch({ control, name: 'financingInstalmentAmount' })
   const financingDurationWatch = useWatch({ control, name: 'financingDurationMonths' })
   const showLoanFields = !!financingType && financingType !== bookcarsTypes.CarFinancingType.Cash
+  // 27 Dec 2026: the collapsed More opens itself only to reveal
+  // a validation error inside it.
+  const moreHasErrors = !!(errors.financingPurchasePrice || errors.financingInstalmentAmount
+    || errors.financingDownPayment || errors.financingDurationMonths || errors.financingRemainingAmount
+    || errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate)
   const loanSchedule = bookcarsHelper.financingSchedule({
     type: (financingType || undefined) as bookcarsTypes.CarFinancingType | undefined,
     purchasePrice: financingPurchasePriceWatch ? Number(financingPurchasePriceWatch) : undefined,
@@ -923,6 +928,40 @@ const CreateCar = () => {
                 />
               </FormControl>
 
+            {/* 26 Dec 2026 compact papers: same ONE documents block
+                as UpdateCar (one row per paper). Files chosen here
+                upload right after save; dates are set right here. */}
+            <div className="info">
+              <InfoIcon />
+              <span>{strings.DOCUMENTS_HEADING}</span>
+              <HelpIcon text={`${strings.DOCUMENTS_HELP} ${helpStrings.CAR_C30}`} />
+            </div>
+            <CarPaperRows
+              expiries={{
+                insurance: insuranceExpiryDate || null,
+                technicalInspection: technicalInspectionExpiryDate || null,
+                vignette: vignetteExpiryDate || null,
+                other: otherDocumentExpiryDate || null,
+              }}
+              onExpiryChange={handlePaperExpiryChange}
+              amounts={{ insurance: insuranceAmount || '', technicalInspection: technicalInspectionAmount || '', vignette: vignetteAmount || '', gps: gpsAmount || '' }}
+              onAmountChange={handlePaperAmountChange}
+              gpsNextDue={gpsNextDueDate || null}
+              onGpsNextDueChange={(date) => setValue('gpsNextDueDate', date)}
+              pendingDocuments={pendingDocuments}
+              onUpload={(kind, file) => setPendingDocuments((prev) => [...prev, { kind, file }])}
+              onDeletePending={(index) => setPendingDocuments((prev) => prev.filter((_, i) => i !== index))}
+              idPrefix="create-car-document"
+            />
+            <p className="car-documents-hint">{strings.DOCUMENTS_AFTER_SAVE}</p>
+
+            {/* 27 Dec 2026 simplify: money is managed in
+                Due/Finance, not here. Financing + insurance
+                company/policy/type/franchise collapse into one
+                optional More; values preserved, editable there. */}
+            <details className="car-help-details" open={moreHasErrors || undefined}>
+              <summary>{strings.CAR_MORE_OPTIONAL}</summary>
+
             {/* GA-PAR-08: financing block */}
             <div className="info">
               <InfoIcon />
@@ -972,8 +1011,6 @@ const CreateCar = () => {
               />
             </FormControl>
             </>)}
-            <details className="car-help-details">
-              <summary>{strings.FINANCING_MORE_DETAILS}</summary>
             <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.FINANCING_HELP}</p>
             <FinancingGuide
               type={financingType || undefined}
@@ -1071,34 +1108,6 @@ const CreateCar = () => {
               </Alert>
             )}
             </>)}
-            </details>
-
-            {/* 26 Dec 2026 compact papers: same ONE documents block
-                as UpdateCar (one row per paper). Files chosen here
-                upload right after save; dates are set right here. */}
-            <div className="info">
-              <InfoIcon />
-              <span>{strings.DOCUMENTS_HEADING}</span>
-              <HelpIcon text={`${strings.DOCUMENTS_HELP} ${helpStrings.CAR_C30}`} />
-            </div>
-            <CarPaperRows
-              expiries={{
-                insurance: insuranceExpiryDate || null,
-                technicalInspection: technicalInspectionExpiryDate || null,
-                vignette: vignetteExpiryDate || null,
-                other: otherDocumentExpiryDate || null,
-              }}
-              onExpiryChange={handlePaperExpiryChange}
-              amounts={{ insurance: insuranceAmount || '', technicalInspection: technicalInspectionAmount || '', vignette: vignetteAmount || '', gps: gpsAmount || '' }}
-              onAmountChange={handlePaperAmountChange}
-              gpsNextDue={gpsNextDueDate || null}
-              onGpsNextDueChange={(date) => setValue('gpsNextDueDate', date)}
-              pendingDocuments={pendingDocuments}
-              onUpload={(kind, file) => setPendingDocuments((prev) => [...prev, { kind, file }])}
-              onDeletePending={(index) => setPendingDocuments((prev) => prev.filter((_, i) => i !== index))}
-              idPrefix="create-car-document"
-            />
-            <p className="car-documents-hint">{strings.DOCUMENTS_AFTER_SAVE}</p>
 
             {/* F5b (W2-19): insurance policy data — provider + policy
                 number live next to the insurance expiry date above. */}
@@ -1195,6 +1204,8 @@ const CreateCar = () => {
             )}
             <DepositFranchiseGuide />
 
+
+            </details>
 
             {/* Scorecard #17: garage block — informational only; it never
                 changes booking behaviour (that rides on the fleet status). */}

@@ -47,13 +47,14 @@ describe('car form paper/credit rows (adjusted C)', () => {
       expect(ui).toContain('gpsExpiryDate:')
       expect(ui).toContain('onAmountChange={handlePaperAmountChange}')
       expect(ui).toContain('gpsNextDue={gpsNextDueDate || null}')
-      // Compact credit/leasing: amount + next due up front, the
-      // rest behind More details.
-      expect(ui).toContain('strings.FINANCING_MORE_DETAILS')
+      // 27 Dec 2026 simplify: ALL financing behind the collapsed
+      // optional More (money managed in Due/Finance).
+      expect(ui).toContain('strings.CAR_MORE_OPTIONAL')
+      expect(ui).not.toContain('strings.FINANCING_MORE_DETAILS')
       expect(ui.indexOf("register('financingInstalmentAmount')"))
-        .toBeLessThan(ui.indexOf('strings.FINANCING_MORE_DETAILS'))
+        .toBeGreaterThan(ui.indexOf('strings.CAR_MORE_OPTIONAL'))
       expect(ui.indexOf('label={strings.NEXT_DUE_DATE}'))
-        .toBeLessThan(ui.indexOf('strings.FINANCING_MORE_DETAILS'))
+        .toBeGreaterThan(ui.indexOf('strings.CAR_MORE_OPTIONAL'))
     }
     // Update loads amounts back from obligations / paperRows.
     const update = read('admin/src/pages/UpdateCar.tsx')
@@ -128,7 +129,7 @@ describe('expense dues pay dialog (adjusted C)', () => {
 
   test('new strings exist in all four languages', () => {
     const car = read('admin/src/lang/create-car.ts')
-    for (const key of ['PAPER_AMOUNT:', 'GPS_NEXT_DUE:', 'PAPER_AUTO_EXPENSE_NOTE:', 'PAPER_AMOUNT_NEEDS_EXPIRY:', 'FINANCING_MORE_DETAILS:']) {
+    for (const key of ['PAPER_AMOUNT:', 'GPS_NEXT_DUE:', 'PAPER_AUTO_EXPENSE_NOTE:', 'PAPER_AMOUNT_NEEDS_EXPIRY:', 'CAR_MORE_OPTIONAL:']) {
       expect(count(car, key)).toBe(4)
     }
     expect(count(car, 'PAPER_ADD_NEW:')).toBe(4)

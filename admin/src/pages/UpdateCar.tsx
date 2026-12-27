@@ -243,6 +243,11 @@ const UpdateCar = () => {
   const financingInstalmentWatch = useWatch({ control, name: 'financingInstalmentAmount' })
   const financingDurationWatch = useWatch({ control, name: 'financingDurationMonths' })
   const showLoanFields = !!financingType && financingType !== bookcarsTypes.CarFinancingType.Cash
+  // 27 Dec 2026: the collapsed More opens itself only to reveal
+  // a validation error inside it.
+  const moreHasErrors = !!(errors.financingPurchasePrice || errors.financingInstalmentAmount
+    || errors.financingDownPayment || errors.financingDurationMonths || errors.financingRemainingAmount
+    || errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate)
   // 22 Dec arrears: recorded Loan payment total from getCar, so the
   // summary shows real arrears instead of assuming every past
   // instalment was paid. Undefined until the car loads.
@@ -1103,6 +1108,47 @@ const UpdateCar = () => {
                   />
                 </FormControl>
 
+            {/* 26 Dec 2026 compact papers: ONE documents block.
+                Each paper is one row (label + expiry date + its own
+                upload, filed files inline) inside CarMedia; the long
+                help lives behind the (?) icon, not as paragraphs. */}
+            <div className="info">
+              <InfoIcon />
+              <span>{strings.DOCUMENTS_HEADING}</span>
+              <HelpIcon text={`${strings.DOCUMENTS_HELP} ${helpStrings.CAR_C30}`} />
+            </div>
+            {car && (
+              <CarMedia
+                car={car}
+                section="documents"
+                expiries={{
+                  insurance: insuranceExpiryDate || null,
+                  technicalInspection: technicalInspectionExpiryDate || null,
+                  vignette: vignetteExpiryDate || null,
+                  other: otherDocumentExpiryDate || null,
+                }}
+                onExpiryChange={handlePaperExpiryChange}
+                amounts={{ insurance: insuranceAmount || '', technicalInspection: technicalInspectionAmount || '', vignette: vignetteAmount || '', gps: gpsAmount || '' }}
+                onAmountChange={handlePaperAmountChange}
+                gpsNextDue={gpsNextDueDate || null}
+                onGpsNextDueChange={(date) => setValue('gpsNextDueDate', date)}
+              />
+            )}
+            {car && (
+              <CarExpensesSection
+                car={car}
+                supplier={supplier?._id}
+                canSeeCredit={!!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageExpenseCategories)}
+              />
+            )}
+
+            {/* 27 Dec 2026 simplify: money is managed in
+                Due/Finance, not here. Financing + insurance
+                company/policy/type/franchise collapse into one
+                optional More; values preserved, editable there. */}
+            <details className="car-help-details" open={moreHasErrors || undefined}>
+              <summary>{strings.CAR_MORE_OPTIONAL}</summary>
+
             {/* GA-PAR-08: financing block */}
             <div className="info">
               <InfoIcon />
@@ -1152,8 +1198,6 @@ const UpdateCar = () => {
               />
             </FormControl>
             </>)}
-            <details className="car-help-details">
-              <summary>{strings.FINANCING_MORE_DETAILS}</summary>
             <p style={{ fontSize: 13, margin: '8px 0 0' }}>{strings.FINANCING_HELP}</p>
             <FinancingGuide
               type={financingType || undefined}
@@ -1251,41 +1295,6 @@ const UpdateCar = () => {
               </Alert>
             )}
             </>)}
-            </details>
-
-            {/* 26 Dec 2026 compact papers: ONE documents block.
-                Each paper is one row (label + expiry date + its own
-                upload, filed files inline) inside CarMedia; the long
-                help lives behind the (?) icon, not as paragraphs. */}
-            <div className="info">
-              <InfoIcon />
-              <span>{strings.DOCUMENTS_HEADING}</span>
-              <HelpIcon text={`${strings.DOCUMENTS_HELP} ${helpStrings.CAR_C30}`} />
-            </div>
-            {car && (
-              <CarMedia
-                car={car}
-                section="documents"
-                expiries={{
-                  insurance: insuranceExpiryDate || null,
-                  technicalInspection: technicalInspectionExpiryDate || null,
-                  vignette: vignetteExpiryDate || null,
-                  other: otherDocumentExpiryDate || null,
-                }}
-                onExpiryChange={handlePaperExpiryChange}
-                amounts={{ insurance: insuranceAmount || '', technicalInspection: technicalInspectionAmount || '', vignette: vignetteAmount || '', gps: gpsAmount || '' }}
-                onAmountChange={handlePaperAmountChange}
-                gpsNextDue={gpsNextDueDate || null}
-                onGpsNextDueChange={(date) => setValue('gpsNextDueDate', date)}
-              />
-            )}
-            {car && (
-              <CarExpensesSection
-                car={car}
-                supplier={supplier?._id}
-                canSeeCredit={!!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageExpenseCategories)}
-              />
-            )}
 
             {/* F5b (W2-19): insurance policy data — provider + policy
                 number live next to the insurance expiry date above. */}
@@ -1382,6 +1391,8 @@ const UpdateCar = () => {
             )}
             <DepositFranchiseGuide />
 
+
+            </details>
 
             {/* Scorecard #17: garage block — informational only; it never
                 changes booking behaviour (that rides on the fleet status). */}
