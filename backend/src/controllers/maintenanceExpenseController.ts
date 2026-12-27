@@ -29,6 +29,7 @@ import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { expenseAlreadyPaid, isBankLikeExpenseMethod, isExpenseAmountBelowPaid, isExpenseOverpay } from '../utils/expensePaymentCap'
 import { backfillExpenseCategories, resolveExpenseClassification } from '../utils/maintenanceCategories'
 import { syncCarPaperObligations } from '../utils/carPaperObligations'
+import { identityKeyFor, scopeForCar } from '../utils/recurringObligations'
 
 const getScope = (req: Request): Record<string, unknown> => {
   if (req.user?.type === bookcarsTypes.UserType.Admin) {
@@ -85,11 +86,20 @@ export const withPaymentState = (expense: unknown): Record<string, unknown> => {
   // The stored idempotency key is a supplier-namespaced hash; it is
   // an internal dedupe token, never part of the API payload.
   delete obj.idempotencyKey
+  delete obj.identityKey
+  const carId = obj.car && typeof obj.car === 'object'
+    ? String((obj.car as { _id?: unknown })._id || '')
+    : String(obj.car || '')
   return {
     ...obj,
     car: obj.car === undefined ? null : obj.car,
     paidAmount,
     paymentStatus: expensePaymentStatus(Number(obj.amount || 0), paidAmount),
+    // Simple model: a plain expense is Fixed (one-time); period
+    // bills keep their obligation's chip via the due read, so only
+    // stamp Fixed on non-recurring rows.
+    scope: obj.scope || scopeForCar(carId || undefined),
+    expenseKind: obj.recurringKey ? undefined : bookcarsTypes.ExpenseKind.Fixed,
   }
 }
 
@@ -137,6 +147,7 @@ export const normalizeMaintenanceExpensePayload = (payload: bookcarsTypes.Upsert
     : payload.category === null
       ? null
       : strictText(payload.category)
+  const identity = strictText(payload.identity)
 
   if (vendor === null || note === null || receipt === null || carRaw === null
     || (payload.workOrder !== undefined && payload.workOrder !== null && typeof payload.workOrder !== 'string')
@@ -147,6 +158,11 @@ export const normalizeMaintenanceExpensePayload = (payload: bookcarsTypes.Upsert
     || Number.isNaN(date.getTime())
     // Merge: category is the classification; type is optional and
     // only validated when a legacy client still sends it.
+    || identity === null || identity.length > 120
+    || (payload.scope !== undefined
+      && !Object.values(bookcarsTypes.ExpenseScope).includes(payload.scope))
+    || (payload.expenseKind !== undefined
+      && !Object.values(bookcarsTypes.ExpenseKind).includes(payload.expenseKind))
     || (payload.type !== undefined && !Object.values(bookcarsTypes.MaintenanceExpenseType).includes(payload.type))
     || !Number.isFinite(amount)
     || amount <= 0
@@ -159,7 +175,13 @@ export const normalizeMaintenanceExpensePayload = (payload: bookcarsTypes.Upsert
     return null
   }
 
-  return { car, date, type: payload.type, amount, paidAmount, mileage, vendor: vendor as string, note: note as string, receipt, workOrder, category }
+  return {
+    car, date, type: payload.type, amount, paidAmount, mileage,
+    vendor: vendor as string, note: note as string, receipt, workOrder, category,
+    scope: payload.scope, expenseKind: payload.expenseKind,
+    identity: identity || undefined,
+    identityKey: identity ? identityKeyFor(identity) : undefined,
+  }
 }
 
 /**
@@ -387,11 +409,37 @@ export const list = async (req: Request, res: Response) => {
   }
 }
 
+/**
+ * Simple-door contract for the Fixed chip: expenseKind, when sent,
+ * must be 'fixed' here and scope is then required and must match
+ * the car. Legacy payloads are untouched.
+ */
+export const fixedDoorError = (body: bookcarsTypes.UpsertMaintenanceExpensePayload): string | null => {
+  if (body?.expenseKind && body.expenseKind !== bookcarsTypes.ExpenseKind.Fixed) {
+    return 'EXPENSE_KIND_USE_OBLIGATION: Paper, Credit and Recurrent are recurrent setups (POST /api/recurring-obligations). This door is Fixed (one-time) only.'
+  }
+  if (body?.expenseKind && !body?.scope) {
+    return 'EXPENSE_SCOPE_REQUIRED: Choose whether this expense is for a car or for the agency.'
+  }
+  if (body?.scope === bookcarsTypes.ExpenseScope.Car && !body?.car) {
+    return 'EXPENSE_SCOPE_MISMATCH: Scope is car but no car was chosen.'
+  }
+  if (body?.scope === bookcarsTypes.ExpenseScope.Agency && body?.car) {
+    return 'EXPENSE_SCOPE_MISMATCH: Scope is agency but a car was chosen. Clear the car or choose car scope.'
+  }
+  return null
+}
+
 export const create = async (req: Request, res: Response) => {
   try {
     const user = req.user
     // F7 / W3 M-2 — a typed-in paidAmount is rejected (400), never stored.
     if (rejectDeclaredPaidAmount(req, res)) {
+      return
+    }
+    const doorError = fixedDoorError(req.body as bookcarsTypes.UpsertMaintenanceExpensePayload)
+    if (doorError) {
+      res.status(400).send(doorError)
       return
     }
     const payload = normalizeMaintenanceExpensePayload(req.body as bookcarsTypes.UpsertMaintenanceExpensePayload)
@@ -513,6 +561,7 @@ export const create = async (req: Request, res: Response) => {
       && Math.abs(Number(existing.amount) - payload.amount) <= 0.005
       && new Date(existing.date).getTime() === payload.date.getTime()
       && String(existing.vendor || '') === payload.vendor
+      && String(existing.identityKey || '') === String(payload.identityKey || '')
     const sendExisting = async (existing: InstanceType<typeof MaintenanceExpense>): Promise<void> => {
       await existing.populate([
         { path: 'car', select: 'name licensePlate' },
@@ -546,14 +595,19 @@ export const create = async (req: Request, res: Response) => {
       // twice exactly like assurance does. Legacy kind-only
       // obligations (no category yet) keep the kind check, and a
       // derived loan from car financing still warns.
-      const categoryObligation = await RecurringObligation.findOne({
+      const categoryObligations = await RecurringObligation.find({
         supplier: expenseSupplier,
         category: classification.categoryId,
         active: true,
         ...(car
           ? { $or: [{ car: car._id }, { car: null }, { car: { $exists: false } }] }
           : { $or: [{ car: null }, { car: { $exists: false } }] }),
-      }).select('_id').lean()
+      }).select('_id identityKey').lean()
+      // Identity distinguishes a genuine one-off (a bonus for
+      // Ahmed) from the recurrent setup it sits beside (Ahmed's
+      // salary): warn only when identity matches or is unknown.
+      const categoryObligation = categoryObligations.find((o) => !payload.identityKey
+        || !o.identityKey || o.identityKey === payload.identityKey)
       let legacyObligation: { _id: mongoose.Types.ObjectId } | null = null
       let derivedLoan = false
       if (!categoryObligation && paperKind && car) {
@@ -583,8 +637,10 @@ export const create = async (req: Request, res: Response) => {
     }
 
     const receipt = await moveReceiptIntoPrivateStorage(payload.receipt, expenseSupplier)
+    const { expenseKind: _fixedKind, ...storedPayload } = payload
     const expense = new MaintenanceExpense({
-      ...payload,
+      ...storedPayload,
+      scope: payload.scope || scopeForCar(car ? car._id.toString() : undefined),
       category: classification.categoryId,
       type: classification.type,
       car: car ? car._id : undefined,
@@ -641,6 +697,11 @@ export const update = async (req: Request, res: Response) => {
     const user = req.user
     // F7 / W3 M-2 — a typed-in paidAmount is rejected (400), never stored.
     if (rejectDeclaredPaidAmount(req, res)) {
+      return
+    }
+    const doorError = fixedDoorError(req.body as bookcarsTypes.UpsertMaintenanceExpensePayload)
+    if (doorError) {
+      res.status(400).send(doorError)
       return
     }
     const payload = normalizeMaintenanceExpensePayload(req.body as bookcarsTypes.UpsertMaintenanceExpensePayload)
@@ -781,6 +842,11 @@ export const update = async (req: Request, res: Response) => {
       expense.workOrder = payload.workOrder ? new mongoose.Types.ObjectId(payload.workOrder) : null as unknown as typeof expense.workOrder
     }
     expense.category = new mongoose.Types.ObjectId(classification.categoryId) as unknown as typeof expense.category
+    expense.scope = payload.scope || scopeForCar(car ? car._id.toString() : undefined)
+    if (req.body?.identity !== undefined) {
+      expense.identity = payload.identity
+      expense.identityKey = payload.identityKey
+    }
     expense.mileage = payload.mileage
     expense.vendor = payload.vendor
     expense.note = payload.note

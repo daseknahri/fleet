@@ -2065,6 +2065,10 @@ export interface MaintenanceExpense extends Document {
   recurringPeriod?: string
   recurringObligation?: Types.ObjectId | null
   paperNewExpiryDate?: Date
+  // 27 Dec 2026 simple model: Fixed one-off identity/scope.
+  scope?: bookcarsTypes.ExpenseScope
+  identity?: string
+  identityKey?: string
   // 25 Dec 2026 (maint money/dup): supplier-namespaced hashed
   // idempotency key for plain expense create (unique sparse index).
   // Absent on legacy rows and on recurring-period expenses.
@@ -2090,6 +2094,16 @@ export interface RecurringObligation extends Document {
   note?: string
   active: boolean
   autoSource?: string
+  // 27 Dec 2026 simple model (optional fields, no migration):
+  // explicit scope, chip, duplicate identity, agency-paper
+  // expiry/file, credit instalment count.
+  scope?: bookcarsTypes.ExpenseScope
+  expenseKind?: bookcarsTypes.ExpenseKind
+  identity?: string
+  identityKey?: string
+  paperExpiryDate?: Date
+  document?: string
+  paymentsCount?: number
 }
 
 /** F7 / W3 M-2 — one append-only payment record against an expense. */

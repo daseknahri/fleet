@@ -575,7 +575,31 @@ export enum CarExpenseSuperCategory {
   Others = 'others',
 }
 
+/**
+ * 27 Dec 2026 (simple expense model) - the owner's four words, the
+ * same for a car and for the general agency. Paper/Credit/Recurrent
+ * are recurrent setups (RecurringObligation); Fixed is a ONE-TIME
+ * expense (MaintenanceExpense, paid via its payments endpoint).
+ * Scope is explicit: 'car' requires a car, 'agency' forbids one -
+ * agency is never inferred from a blank car picker on this door.
+ */
+export enum ExpenseScope {
+  Car = 'car',
+  Agency = 'agency',
+}
+
+export enum ExpenseKind {
+  Paper = 'paper',
+  Credit = 'credit',
+  Recurrent = 'recurrent',
+  Fixed = 'fixed',
+}
+
 export enum RecurringFrequency {
+  // One-time (Fixed) due-read marker only: a Fixed expense is a
+  // MaintenanceExpense, never a stored obligation, so obligation
+  // create/update refuse frequency 'once'.
+  Once = 'once',
   Monthly = 'monthly',
   Quarterly = 'quarterly',
   Semiannual = 'semiannual',
@@ -3304,6 +3328,12 @@ export interface MaintenanceExpense {
   recurringObligation?: string | null
   // 26 Dec 2026 (lane A): new paper expiry carried by the payment.
   paperNewExpiryDate?: Date | string
+  // 27 Dec 2026 simple model: a plain expense IS the Fixed
+  // (one-time) chip. scope/expenseKind are derived in payloads;
+  // identity (employee/bill reference) is stored when sent.
+  scope?: ExpenseScope
+  expenseKind?: ExpenseKind
+  identity?: string
   createdAt?: Date
   updatedAt?: Date
 }
@@ -3336,6 +3366,26 @@ export interface RecurringObligation {
   autoSource?: string
   // Derived server-side from autoSource/kind/category, never stored.
   superCategory?: CarExpenseSuperCategory
+  // 27 Dec 2026 simple model: explicit scope (derived car|agency
+  // for legacy rows), the owner's chip, and the duplicate identity
+  // (employee / lease / meter / policy / loan reference). Two
+  // salaries differ by identity and both pay; the same identity
+  // twice under one type+scope is refused.
+  scope?: ExpenseScope
+  expenseKind?: ExpenseKind
+  identity?: string
+  // Agency Paper semantics (reminder-only, never blocks a car):
+  // the paper's current expiry + filed document name. Car papers
+  // keep theirs on the car; these serve manual/agency papers.
+  paperExpiryDate?: Date | string
+  document?: string
+  blocksCar?: boolean
+  // Credit contract: total instalment count (or endDate). Balance
+  // is derived server-side, never stored.
+  paymentsCount?: number
+  creditBalance?: number | null
+  paymentsRemaining?: number | null
+  nextDueDate?: Date | string | null
   createdAt?: Date
   updatedAt?: Date
 }
@@ -3345,6 +3395,17 @@ export interface UpsertRecurringObligationPayload {
   // is platform-wide for admin); agency users work in their own.
   supplier?: string
   car?: string | null
+  // Simple-model door: when expenseKind is sent, scope is REQUIRED
+  // ('car' + car id, or 'agency' + no car). Legacy payloads without
+  // expenseKind keep deriving scope from car presence.
+  scope?: ExpenseScope
+  expenseKind?: ExpenseKind
+  identity?: string
+  paperExpiryDate?: Date | string | null
+  document?: string | null
+  paymentsCount?: number | null
+  // Identical agency setup warn bypass (resend true after confirm).
+  confirmDuplicate?: boolean
   // Legacy clients send kind alone (server maps paper kinds to their
   // system category; tax/other stay category-less). New clients send
   // category; kind is derived server-side (category wins).
@@ -3356,7 +3417,9 @@ export interface UpsertRecurringObligationPayload {
   // title to the category name); otherwise required as before.
   title?: string
   amount: number
-  frequency: RecurringFrequency
+  // Optional on the simple door: paper defaults annual,
+  // credit/recurrent monthly. Required for legacy payloads.
+  frequency?: RecurringFrequency
   frequencyMonths?: number
   firstDueDate: Date | string
   endDate?: Date | string | null
@@ -3390,7 +3453,7 @@ export interface RecurringDueItem {
   paidAmount: number
   remainingAmount: number
   status: 'overdue' | 'due' | 'upcoming' | 'partial' | 'paid'
-  source: 'financing' | 'obligation' | 'insuranceExpiry'
+  source: 'financing' | 'obligation' | 'insuranceExpiry' | 'expense'
   /** Insurance expiry known but no premium amount stored yet. */
   needsAmount?: boolean
   autoDebit?: boolean
@@ -3405,6 +3468,17 @@ export interface RecurringDueItem {
   // paying moves the expiry, it never files the paper.
   paperFiled?: boolean
   paperExpiryDate?: Date | string
+  // 27 Dec 2026 simple model read shape. source 'expense' = an
+  // unpaid one-off (Fixed) MaintenanceExpense: pay it via
+  // POST /api/maintenance-expenses/:id/payments, never
+  // record-payment. blocksCar is false for every agency row.
+  scope?: ExpenseScope
+  expenseKind?: ExpenseKind
+  identity?: string
+  document?: string
+  blocksCar?: boolean
+  creditBalance?: number | null
+  paymentsRemaining?: number | null
 }
 
 export interface RecordRecurringPaymentPayload {
@@ -3423,6 +3497,9 @@ export interface RecordRecurringPaymentPayload {
   // still replaced manually in car detail (separate chip).
   // Refused for non-paper kinds.
   newExpiryDate?: Date | string
+  // Agency/manual paper: the newly filed document name, stored on
+  // the obligation at full pay (Paid chip stays separate).
+  document?: string
 }
 
 /** 26 Dec 2026 (lane A): one car paper row attached by getCar for
@@ -3506,6 +3583,11 @@ export interface UpsertMaintenanceExpensePayload {
   // Soft natural-duplicate warning bypass: resend with true after
   // the operator confirms a second, genuinely separate recording.
   confirmDuplicate?: boolean
+  // Simple-model door: expenseKind must be 'fixed' here (paper/
+  // credit/recurrent are obligations); scope then required.
+  scope?: ExpenseScope
+  expenseKind?: ExpenseKind
+  identity?: string
   // 26 Dec 2026 (adjusted C, lane A API): a paper-type expense for
   // a car carries the paper's new expiry; refused otherwise.
   newExpiryDate?: Date | string

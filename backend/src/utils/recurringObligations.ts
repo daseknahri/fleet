@@ -256,3 +256,81 @@ export const monthRange = (month: string): { start: Date, end: Date } | null => 
 }
 
 export const currentMonthKey = (now: Date = new Date()): string => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+
+/**
+ * 27 Dec 2026 (simple expense model) — pure helpers shared by the
+ * obligation + expense controllers.
+ *
+ * Identity is the duplicate key the owner actually means: the
+ * employee for a salary, the lease for rent, the policy/loan
+ * reference for paper/credit. Normalised (trim, collapse spaces,
+ * lower-case, strip accents) so " Ahmed " and "ahmed" are one
+ * identity, while Ahmed and Sara coexist and both pay.
+ */
+export const identityKeyFor = (identity?: string | null): string => (identity || '')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .trim()
+  .replace(/\s+/g, ' ')
+  .toLowerCase()
+
+/** The owner's chip for a stored obligation, derived when the row
+ * predates the simple door: Paper/Credit supercategories keep
+ * their names, everything else recurrent is Recurrent. Fixed is
+ * never an obligation (it is a one-off expense). */
+export const expenseKindForObligation = (input: {
+  expenseKind?: bookcarsTypes.ExpenseKind | string | null
+  superCategory?: bookcarsTypes.CarExpenseSuperCategory | string | null
+}): bookcarsTypes.ExpenseKind => {
+  if (input.expenseKind
+    && Object.values(bookcarsTypes.ExpenseKind).includes(input.expenseKind as bookcarsTypes.ExpenseKind)
+    && input.expenseKind !== bookcarsTypes.ExpenseKind.Fixed) {
+    return input.expenseKind as bookcarsTypes.ExpenseKind
+  }
+  if (input.superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper) {
+    return bookcarsTypes.ExpenseKind.Paper
+  }
+  if (input.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit) {
+    return bookcarsTypes.ExpenseKind.Credit
+  }
+  return bookcarsTypes.ExpenseKind.Recurrent
+}
+
+export const scopeForCar = (carId?: string | null): bookcarsTypes.ExpenseScope => (
+  carId ? bookcarsTypes.ExpenseScope.Car : bookcarsTypes.ExpenseScope.Agency
+)
+
+/**
+ * Credit balance-to-zero: total contract (instalments x amount)
+ * minus what period expenses already paid. Null when the contract
+ * end is unknown (no paymentsCount and no endDate) — the UI must
+ * say "end not set", never invent a balance. Principal/interest
+ * are not split: the instalment is the bank's fixed amount.
+ */
+export const creditBalanceFor = (input: {
+  amount: number
+  anchor: Date
+  frequency: bookcarsTypes.RecurringFrequency
+  frequencyMonths?: number | null
+  endDate?: Date | null
+  paymentsCount?: number | null
+  paidTotal: number
+}): { creditBalance: number, paymentsRemaining: number } | null => {
+  let totalCount: number | null = null
+  if (input.paymentsCount && Number.isInteger(input.paymentsCount) && input.paymentsCount > 0) {
+    totalCount = input.paymentsCount
+  } else if (input.endDate) {
+    totalCount = occurrencesBetween(
+      input.anchor, input.frequency, input.anchor, input.endDate,
+      { frequencyMonths: input.frequencyMonths, endDate: input.endDate },
+    ).length
+  }
+  if (!totalCount || !(input.amount > 0)) {
+    return null
+  }
+  const creditBalance = round2(Math.max(0, totalCount * input.amount - Math.max(0, input.paidTotal)))
+  return {
+    creditBalance,
+    paymentsRemaining: creditBalance <= 0.005 ? 0 : Math.min(totalCount, Math.ceil(creditBalance / input.amount - 0.005)),
+  }
+}

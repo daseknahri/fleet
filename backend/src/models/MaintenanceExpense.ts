@@ -73,6 +73,11 @@ const maintenanceExpenseSchema = new Schema<env.MaintenanceExpense>(
     // stored supplier-namespaced + hashed by the controller. Sparse
     // unique index below: legacy/recurring rows (absent) unaffected.
     idempotencyKey: { type: String, trim: true, maxlength: 200 },
+    // 27 Dec 2026 simple model: Fixed one-off explicit scope +
+    // identity (optional; legacy rows derive scope from car).
+    scope: { type: String, enum: Object.values(bookcarsTypes.ExpenseScope) },
+    identity: { type: String, trim: true, maxlength: 120 },
+    identityKey: { type: String, trim: true, maxlength: 120, index: true },
   },
   {
     timestamps: true,

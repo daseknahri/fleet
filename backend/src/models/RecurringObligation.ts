@@ -39,11 +39,21 @@ const schema = new Schema<env.RecurringObligation>(
     // 26 Dec 2026 adjusted C: 'car:<identity>' when auto-managed
     // from the car detail (papers/GPS/credit); absent = manual.
     autoSource: { type: String, trim: true, maxlength: 40, index: true },
+    // 27 Dec 2026 simple model - optional, no migration. Legacy
+    // rows derive scope/expenseKind on read.
+    scope: { type: String, enum: Object.values(bookcarsTypes.ExpenseScope) },
+    expenseKind: { type: String, enum: Object.values(bookcarsTypes.ExpenseKind) },
+    identity: { type: String, trim: true, maxlength: 120 },
+    identityKey: { type: String, trim: true, maxlength: 120, index: true },
+    paperExpiryDate: { type: Date },
+    document: { type: String, trim: true, maxlength: 255 },
+    paymentsCount: { type: Number, min: 1, max: 600 },
   },
   { timestamps: true, strict: true, collection: 'RecurringObligation' },
 )
 
 schema.index({ supplier: 1, active: 1, firstDueDate: 1 })
+schema.index({ supplier: 1, identityKey: 1, active: 1 })
 schema.index({ supplier: 1, car: 1, kind: 1 })
 // One auto row per car identity - the sync's idempotency backstop.
 schema.index(
