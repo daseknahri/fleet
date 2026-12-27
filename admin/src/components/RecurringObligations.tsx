@@ -34,6 +34,10 @@ import { formatAmount, formatDate } from '@/utils/format'
 import { isMoneyValue } from '@/utils/formValidation'
 import { strings } from '@/lang/recurring-obligations'
 import { strings as maintenanceStrings } from '@/lang/maintenance'
+import { strings as simpleStrings } from '@/lang/expense-simple'
+import AddExpenseWizard, { AddExpenseInitial } from '@/components/AddExpenseWizard'
+import { comingLaterRows } from '@/utils/expenseSimple'
+import { Link } from 'react-router-dom'
 import * as helper from '@/utils/helper'
 
 /**
@@ -58,6 +62,8 @@ interface Props {
   compact?: boolean
   onPaid?: () => void
   defaultMethod?: bookcarsTypes.RentalPaymentMethod
+  /** False = credit rows are stripped for this role; label it. */
+  canSeeCredit?: boolean
 }
 
 const currentMonth = (): string => {
@@ -292,7 +298,7 @@ const CAR_KINDS = [
 ]
 
 
-const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, defaultMethod }: Props) => {
+const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, defaultMethod, canSeeCredit = true }: Props) => {
   const [month, setMonth] = useState(currentMonth())
   const [items, setItems] = useState<bookcarsTypes.RecurringDueItem[]>([])
   const [obligations, setObligations] = useState<bookcarsTypes.RecurringObligation[]>([])
@@ -314,6 +320,8 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
   const [form, setForm] = useState<ObligationForm>(emptyForm())
   const [categories, setCategories] = useState<bookcarsTypes.MaintenanceCategory[]>([])
   const [addTypeOpen, setAddTypeOpen] = useState(false)
+  // 27 Dec 2026 - creation goes through the one wizard door.
+  const [wizardInitial, setWizardInitial] = useState<AddExpenseInitial | null>(null)
   const [manageTypesOpen, setManageTypesOpen] = useState(false)
   // Owner/Manager add/rename/archive types; staff only pick.
   const agencyPermissions = useAgencyPermissions()
@@ -421,12 +429,6 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
       setSaving(false)
     }
   }
-  const openNew = (prefill?: Partial<ObligationForm>) => {
-    titleTouchedRef.current = !!prefill?.title
-    setForm({ ...emptyForm(), ...prefill })
-    setFormOpen(true)
-  }
-
   const openEdit = (obligation: bookcarsTypes.RecurringObligation) => {
     titleTouchedRef.current = true
     setForm({
@@ -545,13 +547,14 @@ return
             className="agency-maintenance__recurring-action"
             variant="contained"
             startIcon={<AddRoundedIcon />}
-            onClick={() => openNew()}
+            onClick={() => setWizardInitial({ scope: 'agency' })}
           >
             {strings.ADD}
           </Button>
         )}
       </div>
       <p className="agency-maintenance__door-help">{strings.DOOR_HELP}</p>
+      {!canSeeCredit && <p className="agency-maintenance__door-help">{simpleStrings.CREDIT_HIDDEN_NOTE}</p>}
       <div className="agency-maintenance__recurring-body">
       {loadError && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load()}>{strings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
       {notice && !payTarget && !formOpen && !stopTarget && <Alert severity={notice.severity} onClose={() => setNotice(null)}>{notice.text}</Alert>}
@@ -595,10 +598,11 @@ return
               <Button
                 className="agency-maintenance__pay-action"
                 variant="outlined"
-                onClick={() => openNew({
-                  supplier: item.supplier,
-                  kind: item.kind,
-                  category: categories.find((row) => (
+                onClick={() => setWizardInitial({
+                  scope: item.car?._id ? 'car' : 'agency',
+                  carId: item.car?._id || '',
+                  kind: 'paper',
+                  categoryId: categories.find((row) => (
                     (item.kind === bookcarsTypes.RecurringObligationKind.Insurance
                       && row.systemKey === bookcarsTypes.MaintenanceExpenseType.Insurance)
                     || (item.kind === bookcarsTypes.RecurringObligationKind.Vignette
@@ -606,11 +610,7 @@ return
                     || (item.kind === bookcarsTypes.RecurringObligationKind.Visite
                       && row.systemKey === bookcarsTypes.MaintenanceExpenseType.VisiteTechnique)
                   ))?._id || '',
-                  car: item.car?._id || '',
-                  title: `${kindLabel(item.kind)} ${item.title}`,
-                  frequency: bookcarsTypes.RecurringFrequency.Annual,
                   firstDueDate: new Date(item.dueDate).toISOString().slice(0, 10),
-                  vendor: item.vendor || '',
                 })}
               >
                 {strings.ADD_PREMIUM}
@@ -624,6 +624,38 @@ return
           </CardContent>
         </Card>
       ))}
+
+      {!compact && (() => {
+        // Coming later (27 Dec 2026): every saved setup whose next
+        // due is beyond the 30-day horizon, so a paper expiring in
+        // 8 months is visible the moment it is saved. Source is the
+        // obligations list via the expenseSimple adapter; the
+        // backend To-pay read will feed the same rows.
+        const later = comingLaterRows(obligations, cars, new Date())
+        return (
+          <Accordion className="agency-maintenance__door-collapse agency-maintenance__door-collapse--inner" disableGutters elevation={0}>
+            <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
+              <Typography component="h3">{simpleStrings.COMING_LATER} · {later.length}</Typography>
+            </AccordionSummary>
+            <AccordionDetails className="agency-maintenance__collapse-body">
+              <p className="agency-maintenance__door-help">{simpleStrings.COMING_LATER_HELP}</p>
+              {later.length === 0 && obligations.length === 0 && (
+                <p className="agency-maintenance__example-row">{simpleStrings.EXAMPLE_ROW}</p>
+              )}
+              {later.map((row) => (
+                <div key={row.key} className="agency-maintenance__expense-row">
+                  <div>
+                    <strong>{row.title}</strong>
+                    {row.carName ? <> · <bdi dir="ltr">{row.carName}</bdi></> : ''}
+                    <div>{simpleStrings.NEXT_DUE.replace('{date}', formatDate(row.nextDue))}</div>
+                  </div>
+                  <strong>{formatAmount(row.amount)}</strong>
+                </div>
+              ))}
+            </AccordionDetails>
+          </Accordion>
+        )
+      })()}
 
       {!compact && (<Accordion className="agency-maintenance__door-collapse agency-maintenance__door-collapse--inner" disableGutters elevation={0}>
         <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
@@ -921,6 +953,19 @@ return
           })
         }}
       />
+      <AddExpenseWizard
+        open={!!wizardInitial}
+        onClose={() => setWizardInitial(null)}
+        cars={cars}
+        suppliers={suppliers}
+        initial={wizardInitial || undefined}
+        canSeeCredit={canSeeCredit}
+        onSaved={() => {
+          setNotice({ severity: 'success', text: simpleStrings.SAVED })
+          void load()
+          onPaid?.()
+        }}
+      />
       <ManageMaintenanceTypesDialog
         open={manageTypesOpen}
         categories={categories}
@@ -933,6 +978,43 @@ return
         }}
       />
     </section>
+  )
+}
+
+/**
+ * Cash Journal strip (27 Dec 2026): read-only banner, ONE pay door.
+ * The journal shows how many expenses wait and links to To pay;
+ * paying (method chosen at pay) happens only there.
+ */
+export const DueCountBanner = () => {
+  const [count, setCount] = useState<number | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    RecurringObligationService.due(currentMonth())
+      .then((result) => {
+        if (!cancelled) {
+          setCount((result.items || []).filter((item) => item.status !== 'paid').length)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCount(null)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  if (count === null) {
+    return null
+  }
+  return (
+    <div className="agency-maintenance__due-banner">
+      <strong>{simpleStrings.TO_PAY_BANNER.replace('{count}', String(count))}</strong>
+      <Button component={Link} to="/maintenance?tab=to-pay" variant="outlined">
+        {simpleStrings.OPEN_TO_PAY}
+      </Button>
+    </div>
   )
 }
 

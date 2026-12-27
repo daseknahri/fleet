@@ -1169,7 +1169,7 @@ const QuickCreate = () => {
           </MenuItem>
         )}
         {canExpense && (
-          <MenuItem onClick={() => { resetExpense(); openKind('expense') }}>
+          <MenuItem onClick={() => { setMenuAnchor(null); navigate('/maintenance?add=fixed') }}>
             <MaintenanceIcon className="header-action" />
             {maintenanceStrings.NEW}
           </MenuItem>

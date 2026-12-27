@@ -1139,6 +1139,7 @@ const UpdateCar = () => {
                 car={car}
                 supplier={supplier?._id}
                 canSeeCredit={!!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageExpenseCategories)}
+                setupPrompt={new URLSearchParams(window.location.search).get('setup') === 'expenses'}
               />
             )}
 

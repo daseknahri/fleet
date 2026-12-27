@@ -133,7 +133,10 @@ const Header = ({
   const showReports = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadReports)
   const showPayments = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadPayments)
   const showCash = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadCash)
-  const showMaintenance = !!agencyPermissions?.loaded && (agencyPermissions.can(AgencyPermission.ReadExpenses) || agencyPermissions.can(AgencyPermission.ReadFleet))
+  // 27 Dec 2026 - Expenses door only for expense readers: Counter
+  // (ReadFleet only) must not be promised an expense surface.
+  const showMaintenance = helper.admin(user)
+    || (!!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadExpenses))
   const showTeam = helper.admin(user) || user?.type === bookcarsTypes.UserType.Supplier || agencyPermissions?.role === bookcarsTypes.AgencyRole.Manager
   // UIUX-roles 17 Dec: mirror the backend commercial-reader gate and the
   // approvals/clients read permissions so nav never leads to a 403 page.

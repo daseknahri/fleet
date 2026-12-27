@@ -12,7 +12,7 @@ import * as RentalPaymentService from '@/services/RentalPaymentService'
 import * as UserService from '@/services/UserService'
 import * as SupplierService from '@/services/SupplierService'
 import * as CarService from '@/services/CarService'
-import RecurringObligations from '@/components/RecurringObligations'
+import { DueCountBanner } from '@/components/RecurringObligations'
 import * as helper from '@/utils/helper'
 import env from '@/config/env.config'
 import { strings } from '@/lang/cash-journal'
@@ -141,10 +141,8 @@ const CashJournal = () => {
   const [dialogError, setDialogError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
   const [movementIdempotencyKey, setMovementIdempotencyKey] = useState('')
-  const [paperCars, setPaperCars] = useState<bookcarsTypes.Car[]>([])
-  const canReadExpenses = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadExpenses)
+  const [, setPaperCars] = useState<bookcarsTypes.Car[]>([])
   const canReadReports = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ReadReports)
-  const canManageExpenses = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageExpenses)
 
   const isAdmin = user?.type === bookcarsTypes.RecordType.Admin
   const supplierScope = isAdmin ? (agencyId || undefined) : undefined
@@ -661,7 +659,7 @@ const CashJournal = () => {
           <Card><CardContent><span className="agency-cash__summary-icon"><SavingsRoundedIcon /></span><small>{strings.DEPOSITS}</small><strong>{loading ? '—' : formatAmount(deposits)}</strong></CardContent></Card>
           <Card><CardContent><span className="agency-cash__summary-icon agency-cash__summary-icon--out">−</span><small>{strings.DEPOSIT_REFUNDS}</small><strong>{loading ? '—' : formatAmount(depositRefunds)}</strong></CardContent></Card>
         </div>
-        {canReadReports && (!isAdmin || !!agencyId) && <RecurringObligations cars={paperCars} canManage={canManageExpenses} compact defaultMethod={accountFocus === bookcarsTypes.CashAccountType.Bank ? bookcarsTypes.RentalPaymentMethod.BankTransfer : bookcarsTypes.RentalPaymentMethod.Cash} onPaid={() => void onLoad(user || undefined)} />}
+        {canReadReports && (!isAdmin || !!agencyId) && <DueCountBanner />}
         {!loading && (pendingIn > 0 || pendingOut > 0) && <Typography variant="caption" className="agency-cash__pending">{strings.PENDING}: +{formatAmount(pendingIn)} / −{formatAmount(pendingOut)}</Typography>}
         {!loading && trashedCount > 0 && <Alert severity="info" className="agency-cash__alert">{strings.TRASHED_IN_BALANCE.replace('{amount}', formatAmount(trashedNet)).replace('{count}', String(trashedCount))}</Alert>}
         {!loading && unlinkedCashPayments.length > 0 && <Alert severity="warning" className="agency-cash__alert">{strings.UNLINKED_CASH}: {formatAmount(unlinkedCashTotal)} ({unlinkedCashCount ?? unlinkedCashPayments.length})</Alert>}

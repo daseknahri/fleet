@@ -216,6 +216,9 @@ interface AddDialogProps {
   /** Platform admin only: agency the new type belongs to. */
   supplier?: string
   defaultSuperCategory?: bookcarsTypes.CarExpenseSuperCategory
+  /** Simple expense wizard: the group is inferred from the kind
+   * chip, so the operator is never asked the supercategory. */
+  hideSuperCategory?: boolean
   onClose: () => void
   onCreated: (category: bookcarsTypes.MaintenanceCategory) => void
   /** Duplicate name: select the existing type instead of a twin. */
@@ -230,6 +233,7 @@ export const AddMaintenanceTypeDialog = ({
   namePlaceholder,
   supplier,
   defaultSuperCategory,
+  hideSuperCategory,
   onClose,
   onCreated,
   onUseExisting,
@@ -331,6 +335,7 @@ export const AddMaintenanceTypeDialog = ({
           onChange={(event) => setName(event.target.value)}
           inputProps={{ maxLength: 100 }}
         />
+        {!hideSuperCategory && (
         <TextField
           select
           fullWidth
@@ -343,6 +348,7 @@ export const AddMaintenanceTypeDialog = ({
             <MenuItem key={value} value={value}>{superCategoryLabel(value)}</MenuItem>
           ))}
         </TextField>
+        )}
         {duplicate && (
           <Alert
             severity="info"

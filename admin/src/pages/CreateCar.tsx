@@ -453,7 +453,10 @@ const CreateCar = () => {
           helper.error(null, strings.DOCUMENTS_UPLOAD_FAILED)
           navigate(`/update-car?cr=${car._id}`)
         } else {
-          navigate('/cars')
+          // 27 Dec 2026 - after creating a car, prompt for its
+          // papers / credit / oil instead of dropping the operator
+          // on the list with invisible expenses.
+          navigate(`/update-car?cr=${car._id}&setup=expenses`)
         }
       } else {
         helper.error()
