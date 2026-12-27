@@ -14,6 +14,16 @@ import AddRoundedIcon from '@mui/icons-material/AddRounded'
 import { Link } from 'react-router-dom'
 import * as bookcarsTypes from ':bookcars-types'
 import * as RecurringObligationService from '@/services/RecurringObligationService'
+import * as MaintenanceExpenseService from '@/services/MaintenanceExpenseService'
+import AddExpenseWizard, { AddExpenseInitial } from '@/components/AddExpenseWizard'
+import { strings as simpleStrings } from '@/lang/expense-simple'
+import {
+  EXPENSE_KINDS,
+  ExpenseKind,
+  kindOfObligation,
+  nextOccurrence,
+  paymentsLeft,
+} from '@/utils/expenseSimple'
 import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryService'
 import {
   AddMaintenanceTypeDialog,
@@ -43,6 +53,8 @@ interface Props {
   car: bookcarsTypes.Car
   supplier?: string
   canSeeCredit: boolean
+  /** After car create: prompt to add papers / credit / oil. */
+  setupPrompt?: boolean
 }
 
 const superLabel = (value: bookcarsTypes.CarExpenseSuperCategory): string => {
@@ -150,8 +162,11 @@ const emptyForm = (superCategory: bookcarsTypes.CarExpenseSuperCategory): Expens
   vendor: '',
 })
 
-const CarExpensesSection = ({ car, supplier, canSeeCredit }: Props) => {
+const CarExpensesSection = ({ car, supplier, canSeeCredit, setupPrompt }: Props) => {
   const [obligations, setObligations] = useState<bookcarsTypes.RecurringObligation[]>([])
+  const [oneOffs, setOneOffs] = useState<bookcarsTypes.MaintenanceExpense[]>([])
+  const [wizardInitial, setWizardInitial] = useState<AddExpenseInitial | null>(null)
+  const [setupDismissed, setSetupDismissed] = useState(false)
   const [categories, setCategories] = useState<bookcarsTypes.MaintenanceCategory[]>([])
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState<{ severity: 'success' | 'error', text: string } | null>(null)
@@ -168,10 +183,17 @@ const CarExpensesSection = ({ car, supplier, canSeeCredit }: Props) => {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const [rows, categoryRows] = await Promise.all([
+      const [rows, categoryRows, expenseRows] = await Promise.all([
         RecurringObligationService.list(),
         MaintenanceCategoryService.list().catch(() => []),
+        // Fixed · one-time rows for this car (period bills excluded:
+        // they belong to the due list, not a second group).
+        MaintenanceExpenseService.list().catch(() => []),
       ])
+      setOneOffs((expenseRows || []).filter((row) => (
+        !row.recurringKey
+        && (typeof row.car === 'string' ? row.car : row.car?._id) === car._id
+      )))
       setObligations((rows || []).filter((row) => (
         row.active
         && (typeof row.car === 'string' ? row.car : row.car?._id) === car._id
@@ -191,10 +213,16 @@ const CarExpensesSection = ({ car, supplier, canSeeCredit }: Props) => {
   const visibleSupers = SUPER_CATEGORIES.filter((value) => (
     canSeeCredit || value !== bookcarsTypes.CarExpenseSuperCategory.Credit
   ))
-
-  const openNew = (superCategory: bookcarsTypes.CarExpenseSuperCategory) => {
-    setForm(emptyForm(superCategory))
-    setFormOpen(true)
+  // Same four groups as everywhere: Paper / Credit / Recurrent /
+  // Fixed · one-time. Credit absent for credit-stripped roles.
+  const visibleKinds = EXPENSE_KINDS.filter((value) => canSeeCredit || value !== 'credit')
+  const kindGroupLabel = (value: ExpenseKind): string => {
+    switch (value) {
+      case 'paper': return simpleStrings.KIND_PAPER
+      case 'credit': return simpleStrings.KIND_CREDIT
+      case 'recurrent': return simpleStrings.KIND_RECURRENT
+      default: return simpleStrings.KIND_FIXED
+    }
   }
 
   const openEdit = (obligation: bookcarsTypes.RecurringObligation) => {
@@ -292,62 +320,118 @@ return
     <section className="agency-maintenance__panel" aria-label={strings.CAR_EXPENSES}>
       <div className="agency-maintenance__section-heading">
         <Typography component="h3">{strings.CAR_EXPENSES}</Typography>
+        <Button
+          variant="contained"
+          className="agency-maintenance__recurring-action"
+          startIcon={<AddRoundedIcon />}
+          onClick={() => setWizardInitial({ scope: 'car', carId: car._id })}
+        >
+          {simpleStrings.ADD_EXPENSE}
+        </Button>
       </div>
       <p className="agency-maintenance__door-help">{strings.CAR_EXPENSES_HELP}</p>
       {notice && <Alert severity={notice.severity} onClose={() => setNotice(null)}>{notice.text}</Alert>}
-      {visibleSupers.map((superCategory) => {
-        const rows = obligations.filter((row) => obligationSuper(row) === superCategory)
+      {setupPrompt && !setupDismissed && (
+        <div className="agency-maintenance__starter">
+          <Typography component="h4">{simpleStrings.SETUP_TITLE}</Typography>
+          <p className="agency-maintenance__hint">{simpleStrings.SETUP_HELP}</p>
+          <Button variant="contained" onClick={() => setWizardInitial({ scope: 'car', carId: car._id, kind: 'paper' })}>
+            {simpleStrings.SETUP_PAPERS}
+          </Button>
+          {canSeeCredit && (
+            <Button variant="outlined" onClick={() => setWizardInitial({ scope: 'car', carId: car._id, kind: 'credit' })}>
+              {simpleStrings.SETUP_CREDIT}
+            </Button>
+          )}
+          <Button variant="outlined" component={Link} to="/maintenance?tab=to-pay">
+            {simpleStrings.SETUP_OIL}
+          </Button>
+          <Button onClick={() => setSetupDismissed(true)}>{simpleStrings.SETUP_LATER}</Button>
+        </div>
+      )}
+      {visibleKinds.map((groupKind) => {
+        const rows = groupKind === 'fixed'
+          ? []
+          : obligations.filter((row) => kindOfObligation(row) === groupKind)
+        const fixedRows = groupKind === 'fixed' ? oneOffs : []
         return (
-          <div key={superCategory}>
-            <div className="agency-maintenance__section-heading">
-              <Typography component="h4">{superLabel(superCategory)}</Typography>
+          <div key={groupKind} className="agency-maintenance__group">
+            <div className="agency-maintenance__group-heading">
+              <Typography component="h4">{kindGroupLabel(groupKind)}</Typography>
               <Button
                 size="small"
                 className="agency-maintenance__recurring-action"
                 startIcon={<AddRoundedIcon />}
-                onClick={() => openNew(superCategory)}
+                onClick={() => setWizardInitial({ scope: 'car', carId: car._id, kind: groupKind })}
               >
                 {strings.ADD_CAR_EXPENSE}
               </Button>
             </div>
-            {!loading && rows.length === 0 && superCategory !== bookcarsTypes.CarExpenseSuperCategory.Others && (
-              <p className="agency-maintenance__hint">{strings.NO_CAR_EXPENSES}</p>
+            {!loading && rows.length === 0 && fixedRows.length === 0 && groupKind !== 'recurrent' && (
+              <p className="agency-maintenance__hint">{simpleStrings.NO_EXPENSES_GROUP}</p>
             )}
-            {rows.map((obligation) => (
-              <div key={obligation._id} className="agency-maintenance__recurring-card-body">
-                <div>
-                  <strong>{obligation.title}</strong>
+            {rows.map((obligation) => {
+              const next = nextOccurrence(
+                obligation.firstDueDate, obligation.frequency,
+                obligation.frequencyMonths, new Date(), obligation.endDate,
+              )
+              const left = groupKind === 'credit'
+                ? paymentsLeft(obligation.firstDueDate, obligation.frequency, obligation.frequencyMonths, obligation.endDate, new Date())
+                : null
+              return (
+                <div key={obligation._id} className="agency-maintenance__expense-row">
                   <div>
-                    {formatAmount(obligation.amount)}
-                    {' · '}{frequencyLabel(obligation.frequency, obligation.frequencyMonths)}
-                    {' · '}{strings.NEXT_DUE_SHORT.replace('{date}', formatDate(obligation.firstDueDate))}
-                    {obligation.vendor ? ` · ${obligation.vendor}` : ''}
+                    <strong>{obligation.title}</strong>
+                    <div>
+                      {formatAmount(obligation.amount)}
+                      {' · '}{frequencyLabel(obligation.frequency, obligation.frequencyMonths)}
+                      {next ? <> {' · '}{simpleStrings.NEXT_DUE.replace('{date}', formatDate(next))}</> : ''}
+                      {left !== null ? <> {' · '}{simpleStrings.PAYMENTS_LEFT.replace('{count}', String(left))}</> : ''}
+                      {obligation.vendor ? ` · ${obligation.vendor}` : ''}
+                    </div>
+                  </div>
+                  <span>
+                    <Button className="agency-maintenance__recurring-action" onClick={() => openEdit(obligation)}>
+                      {strings.EDIT}
+                    </Button>
+                    <Button
+                      className="agency-maintenance__recurring-action"
+                      color="error"
+                      disabled={saving}
+                      onClick={() => void stop(obligation)}
+                    >
+                      {strings.DEACTIVATE}
+                    </Button>
+                  </span>
+                </div>
+              )
+            })}
+            {fixedRows.map((expense) => (
+              <div key={expense._id} className="agency-maintenance__expense-row">
+                <div>
+                  <strong>{typeof expense.category === 'object' && expense.category
+                    ? categoryDisplayLabel(expense.category, systemLabel)
+                    : systemLabel(expense.type)}</strong>
+                  <div>
+                    {formatAmount(expense.amount)}
+                    {' · '}{formatDate(expense.date)}
+                    {expense.vendor ? ` · ${expense.vendor}` : ''}
+                    {' · '}{(expense.paidAmount ?? 0) >= expense.amount
+                      ? maintenanceStrings.PAID
+                      : maintenanceStrings.UNPAID}
                   </div>
                 </div>
-                <span>
-                  <Button className="agency-maintenance__recurring-action" onClick={() => openEdit(obligation)}>
-                    {strings.EDIT}
-                  </Button>
-                  <Button
-                    className="agency-maintenance__recurring-action"
-                    color="error"
-                    disabled={saving}
-                    onClick={() => void stop(obligation)}
-                  >
-                    {strings.DEACTIVATE}
-                  </Button>
-                </span>
               </div>
             ))}
-            {superCategory === bookcarsTypes.CarExpenseSuperCategory.Others && (
-              <div className="agency-maintenance__recurring-card-body">
+            {groupKind === 'recurrent' && (
+              <div className="agency-maintenance__expense-row">
                 <div>
                   <strong>{strings.OIL_MAINTENANCE}</strong>
                   <div>{strings.OIL_MAINTENANCE_HELP}</div>
                 </div>
                 <Button
                   component={Link}
-                  to="/maintenance"
+                  to="/maintenance?tab=to-pay"
                   className="agency-maintenance__recurring-action"
                 >
                   {strings.OPEN_MAINTENANCE}
@@ -357,6 +441,18 @@ return
           </div>
         )
       })}
+
+      <AddExpenseWizard
+        open={!!wizardInitial}
+        onClose={() => setWizardInitial(null)}
+        cars={[car]}
+        initial={wizardInitial || undefined}
+        canSeeCredit={canSeeCredit}
+        onSaved={() => {
+          setNotice({ severity: 'success', text: simpleStrings.SAVED })
+          void load()
+        }}
+      />
 
       <Dialog open={formOpen} onClose={() => !saving && setFormOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>{form.id ? strings.FORM_TITLE_EDIT : strings.ADD_CAR_EXPENSE}</DialogTitle>

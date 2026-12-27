@@ -108,6 +108,7 @@ const router = createBrowserRouter([
       { path: 'clients', element: <Clients /> },
       { path: 'calendar', element: <Scheduler /> },
       { path: 'maintenance', element: <Maintenance /> },
+    { path: 'expenses', element: <Maintenance /> },
       { path: 'payments', element: <Payments /> },
       { path: 'whatsapp-payments', element: <WhatsAppPayments /> },
       { path: 'caisse', element: <CashJournal /> },

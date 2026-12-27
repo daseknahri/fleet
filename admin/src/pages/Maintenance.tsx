@@ -88,6 +88,19 @@ import * as helper from '@/utils/helper'
 
 import { strings } from '@/lang/maintenance'
 import RecurringObligations from '@/components/RecurringObligations'
+import AddExpenseWizard, { AddExpenseInitial } from '@/components/AddExpenseWizard'
+import { strings as simpleStrings } from '@/lang/expense-simple'
+import * as RecurringObligationService from '@/services/RecurringObligationService'
+import {
+  EXPENSE_KINDS,
+  ExpenseKind,
+  isExpenseKind,
+  kindOfObligation,
+  nextOccurrence,
+  paymentsLeft,
+  unpaidOneOffs,
+} from '@/utils/expenseSimple'
+import { Link } from 'react-router-dom'
 import {
   AddMaintenanceTypeDialog,
   MaintenanceTypeSelect,
@@ -127,6 +140,8 @@ const guideLine = (line: string, key: number) => (
 
 const MaintenanceGuide = () => {
   const sections: Array<[string, string]> = [
+    // 27 Dec 2026 - the simple model first: four kinds, one door.
+    [simpleStrings.GUIDE_SIMPLE_TITLE, simpleStrings.GUIDE_SIMPLE_BODY],
     // 26 Dec 2026 - the user's actual confusion first: recurrent
     // work (job on the car) vs recurrent payment (money out).
     [strings.GUIDE_WORK_VS_PAYMENT_TITLE, strings.GUIDE_WORK_VS_PAYMENT_BODY],
@@ -634,6 +649,11 @@ const Maintenance = () => {
   const [keyword, setKeyword] = useState('')
 
   const [billFilter, setBillFilter] = useState<'all' | 'toPay' | 'paid'>('all')
+  // 27 Dec 2026 - Expenses tabs + the one Add-expense door.
+  const [tab, setTab] = useState<'to-pay' | 'cars' | 'agency' | 'history'>('to-pay')
+  const [wizardInitial, setWizardInitial] = useState<AddExpenseInitial | null>(null)
+  const [savedNotice, setSavedNotice] = useState('')
+  const [agencyObligations, setAgencyObligations] = useState<bookcarsTypes.RecurringObligation[]>([])
   const [rowMenu, setRowMenu] = useState<{ anchor: HTMLElement, expense: bookcarsTypes.MaintenanceExpense } | null>(null)
 
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -949,6 +969,43 @@ void onLoad(user)
     // openCompleteService is stable enough for this one-shot landing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, schedules, canManageExpenses, agencyPermissions?.loaded, loadError])
+  // Agency tab rows (same four kinds, no car). Mechanic has no
+  // ReadReports: no recurrent surface is promised to that role.
+  useEffect(() => {
+    if (!canReadReports) {
+      return
+    }
+    RecurringObligationService.list()
+      .then((rows) => setAgencyObligations((rows || []).filter((row) => (
+        row.active && !(typeof row.car === 'string' ? row.car : row.car?._id)
+      ))))
+      .catch(() => setAgencyObligations([]))
+  }, [canReadReports, savedNotice])
+
+  // Deep links: /maintenance?tab=agency, ?add=fixed (QuickCreate),
+  // ?add=paper&car=<id> (car doors). One-shot, then cleaned.
+  const addParamHandledRef = useRef(false)
+  useEffect(() => {
+    if (addParamHandledRef.current) {
+      return
+    }
+    addParamHandledRef.current = true
+    const params = new URLSearchParams(window.location.search)
+    const tabParam = params.get('tab')
+    if (tabParam === 'to-pay' || tabParam === 'cars' || tabParam === 'agency' || tabParam === 'history') {
+      setTab(tabParam)
+    }
+    const addParam = params.get('add')
+    if (isExpenseKind(addParam)) {
+      const carParam = params.get('car') || ''
+      setWizardInitial({
+        kind: addParam,
+        scope: carParam ? 'car' : 'agency',
+        carId: carParam,
+      })
+    }
+  }, [])
+
   const filtered = useMemo(() => {
     const query = keyword.trim().toLocaleLowerCase()
 
@@ -965,21 +1022,6 @@ void onLoad(user)
       return matchesCategory && matchesQuery && matchesBill
     })
   }, [expenses, keyword, categoryFilter, categories, billFilter])
-
-
-  const openNew = () => {
-    setSelected(null)
-    setReceiptFile(null)
-    expenseKeyRef.current = { fingerprint: '', key: '' }
-    const defaultCategory = categories.find((category) => category.systemKey === bookcarsTypes.MaintenanceExpenseType.Maintenance && category.active)
-    setForm({ ...emptyForm(), car: '', category: defaultCategory?._id || '' })
-
-    setFormError(false)
-
-    setFormErrorMessage('')
-
-    setDialogOpen(true)
-  }
 
 
   const openEdit = (expense: bookcarsTypes.MaintenanceExpense) => {
@@ -2325,9 +2367,9 @@ return
 
           <div>
 
-            <Typography component="h1" className="agency-maintenance__title">{strings.TITLE}<HelpIcon text={`${strings.HELP_EXPENSE_FORM} ${helpStrings.HELP_EXPENSE_PAID}`} /></Typography>
+            <Typography component="h1" className="agency-maintenance__title">{canReadExpenses ? simpleStrings.EXPENSES : strings.TITLE}<HelpIcon text={`${strings.HELP_EXPENSE_FORM} ${helpStrings.HELP_EXPENSE_PAID}`} /></Typography>
 
-            <Typography className="agency-maintenance__subtitle">{strings.SUBTITLE}</Typography>
+            <Typography className="agency-maintenance__subtitle">{canReadExpenses ? simpleStrings.EXPENSES_SUBTITLE : strings.SUBTITLE}</Typography>
 
             <p className="agency-maintenance__memory-line">{strings.GUIDE_MEMORY_LINE}</p>
 
@@ -2335,11 +2377,11 @@ return
 
           {canManageExpenses && (
             <span className="agency-maintenance__top-actions">
-              <Button variant="contained" startIcon={<AddRoundedIcon />} className="agency-maintenance__action" onClick={openNew}>
-                {strings.ADD}
+              <Button variant="contained" startIcon={<AddRoundedIcon />} className="agency-maintenance__action" onClick={() => setWizardInitial({ scope: tab === 'cars' ? 'car' : 'agency' })}>
+                {simpleStrings.ADD_EXPENSE}
               </Button>
               <Button variant="outlined" startIcon={<AddRoundedIcon />} className="agency-maintenance__action agency-maintenance__action--ghost" onClick={openScheduleNew} disabled={cars.length === 0}>
-                {strings.ADD_SCHEDULE}
+                {simpleStrings.WORK_ADD}
               </Button>
             </span>
           )}
@@ -2352,6 +2394,31 @@ return
         {completionFeedback && <Alert severity={completionFeedback.severity} className="agency-maintenance__alert" aria-live="polite" onClose={() => setCompletionFeedback(null)}>{completionFeedback.message}</Alert>}
 
 
+        {savedNotice && <Alert severity="success" className="agency-maintenance__alert" aria-live="polite" onClose={() => setSavedNotice('')}>{savedNotice}</Alert>}
+
+        {canReadExpenses && (
+          <div className="agency-maintenance__tabs" role="tablist" aria-label={simpleStrings.EXPENSES}>
+            {([
+              ['to-pay', simpleStrings.TAB_TO_PAY],
+              ['cars', simpleStrings.TAB_CARS],
+              ['agency', simpleStrings.TAB_AGENCY],
+              ['history', simpleStrings.TAB_HISTORY],
+            ] as const).map(([value, label]) => (
+              <Button
+                key={value}
+                role="tab"
+                aria-selected={tab === value}
+                variant={tab === value ? 'contained' : 'outlined'}
+                className="agency-maintenance__tab"
+                onClick={() => setTab(value)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        )}
+
+        {(!canReadExpenses || tab === 'to-pay') && (<>
         {/* 25 Dec 2026 (simplify) - recurrent work first: what is due
             now, one Complete button, one form, next created auto. */}
         <section className="agency-maintenance__panel" aria-label={strings.DUE_NOW}>
@@ -2373,7 +2440,7 @@ return rank(a) - rank(b)
                 const bt = b.nextDueDate ? new Date(b.nextDueDate).getTime() : Infinity
                 return at - bt
               })
-            const billsToPay = canReadExpenses ? expenses.filter((expense) => paymentRemainingOf(expense) > 0) : []
+            const billsToPay = canReadExpenses ? unpaidOneOffs(expenses) : []
             if (dueSchedules.length === 0 && billsToPay.length === 0) {
               return <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.DUE_NOW_EMPTY}</div>
             }
@@ -2387,7 +2454,7 @@ return rank(a) - rank(b)
                 {canManageExpenses && <span className="agency-maintenance__actions"><Button size="small" variant="contained" onClick={() => openCompleteService(schedule)}>{strings.COMPLETE_SERVICE}</Button></span>}
               </div>
               ))}
-              {billsToPay.length > 0 && <Typography component="h3" className="agency-maintenance__door-sub">{strings.BILLS_TO_PAY} · {billsToPay.length}</Typography>}
+              {billsToPay.length > 0 && <Typography component="h3" className="agency-maintenance__door-sub">{simpleStrings.ONE_OFFS_TO_PAY} · {billsToPay.length}</Typography>}
               {billsToPay.map((expense) => (
                 <div className="agency-maintenance__schedule-row" key={expense._id}>
                   <div><strong>{expenseCategoryLabel(expense, categories)}</strong><span><bdi dir="ltr">{carName(expense)}</bdi></span></div>
@@ -2405,10 +2472,134 @@ return rank(a) - rank(b)
           )}
         </section>
 
-        {canReadReports && <RecurringObligations cars={cars} suppliers={isAdmin ? suppliers : undefined} canManage={canManageExpenses} />}
+        {canReadReports && <RecurringObligations cars={cars} suppliers={isAdmin ? suppliers : undefined} canManage={canManageExpenses} canSeeCredit={isAdmin || canManageCategories} onPaid={() => void onLoad(UserService.getCurrentUser() || undefined)} />}
+        </>)}
+
+        {canReadExpenses && tab === 'cars' && (
+          <section className="agency-maintenance__panel" aria-label={simpleStrings.TAB_CARS}>
+            <div className="agency-maintenance__section-heading">
+              <Typography component="h2">{simpleStrings.TAB_CARS}</Typography>
+              {canManageExpenses && (
+                <Button variant="contained" className="agency-maintenance__recurring-action" startIcon={<AddRoundedIcon />} onClick={() => setWizardInitial({ scope: 'car' })}>
+                  {simpleStrings.ADD_EXPENSE}
+                </Button>
+              )}
+            </div>
+            <p className="agency-maintenance__door-help">{simpleStrings.CARS_EXPENSES_HELP}</p>
+            {cars.length === 0 ? (
+              <div className="agency-maintenance__starter">
+                <p className="agency-maintenance__hint">{simpleStrings.NO_CARS}</p>
+                <Button variant="contained" component={Link} to="/create-car">{simpleStrings.ADD_CAR}</Button>
+                {canManageExpenses && (
+                  <Button variant="outlined" onClick={() => setWizardInitial({ scope: 'agency' })}>
+                    {simpleStrings.ADD_EXPENSE}
+                  </Button>
+                )}
+              </div>
+            ) : cars.map((car) => (
+              <div key={car._id} className="agency-maintenance__expense-row">
+                <div>
+                  <strong><bdi dir="ltr">{car.name}{car.licensePlate ? ` · ${car.licensePlate}` : ''}</bdi></strong>
+                </div>
+                <span>
+                  {canManageExpenses && (
+                    <Button className="agency-maintenance__recurring-action" startIcon={<AddRoundedIcon />} onClick={() => setWizardInitial({ scope: 'car', carId: car._id })}>
+                      {simpleStrings.ADD_EXPENSE}
+                    </Button>
+                  )}
+                  <Button className="agency-maintenance__recurring-action" component={Link} to={`/update-car?cr=${car._id}`}>
+                    {simpleStrings.OPEN_CAR}
+                  </Button>
+                </span>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {canReadExpenses && tab === 'agency' && (
+          <section className="agency-maintenance__panel" aria-label={simpleStrings.AGENCY_EXPENSES}>
+            <div className="agency-maintenance__section-heading">
+              <Typography component="h2">{simpleStrings.AGENCY_EXPENSES}</Typography>
+              {canManageExpenses && (
+                <Button variant="contained" className="agency-maintenance__recurring-action" startIcon={<AddRoundedIcon />} onClick={() => setWizardInitial({ scope: 'agency' })}>
+                  {simpleStrings.ADD_EXPENSE}
+                </Button>
+              )}
+            </div>
+            <p className="agency-maintenance__door-help">{simpleStrings.AGENCY_EXPENSES_HELP}</p>
+            {!(isAdmin || canManageCategories) && <p className="agency-maintenance__door-help">{simpleStrings.CREDIT_HIDDEN_NOTE}</p>}
+            {EXPENSE_KINDS.filter((value) => ((isAdmin || canManageCategories) || value !== 'credit') && (canReadReports || value === 'fixed')).map((groupKind: ExpenseKind) => {
+              const rows = groupKind === 'fixed'
+                ? []
+                : agencyObligations.filter((row) => kindOfObligation(row) === groupKind)
+              const fixedRows = groupKind === 'fixed'
+                ? expenses.filter((expense) => !expense.recurringKey
+                  && !(typeof expense.car === 'string' ? expense.car : expense.car?._id))
+                  .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+                  .slice(0, 20)
+                : []
+              const groupLabel = groupKind === 'paper' ? simpleStrings.KIND_PAPER
+                : groupKind === 'credit' ? simpleStrings.KIND_CREDIT
+                  : groupKind === 'recurrent' ? simpleStrings.KIND_RECURRENT
+                    : simpleStrings.KIND_FIXED
+              return (
+                <div key={groupKind} className="agency-maintenance__group">
+                  <div className="agency-maintenance__group-heading">
+                    <Typography component="h4">{groupLabel}</Typography>
+                    {canManageExpenses && (canReadReports || groupKind === 'fixed') && (
+                      <Button size="small" className="agency-maintenance__recurring-action" startIcon={<AddRoundedIcon />} onClick={() => setWizardInitial({ scope: 'agency', kind: groupKind })}>
+                        {simpleStrings.ADD_EXPENSE}
+                      </Button>
+                    )}
+                  </div>
+                  {rows.length === 0 && fixedRows.length === 0 && (
+                    <p className="agency-maintenance__hint">{simpleStrings.NO_EXPENSES_GROUP}</p>
+                  )}
+                  {rows.map((row) => {
+                    const next = nextOccurrence(row.firstDueDate, row.frequency, row.frequencyMonths, new Date(), row.endDate)
+                    const left = groupKind === 'credit'
+                      ? paymentsLeft(row.firstDueDate, row.frequency, row.frequencyMonths, row.endDate, new Date())
+                      : null
+                    return (
+                      <div key={row._id} className="agency-maintenance__expense-row">
+                        <div>
+                          <strong>{row.title}</strong>
+                          <div>
+                            {formatAmount(row.amount)}
+                            {next ? <> {' · '}{simpleStrings.NEXT_DUE.replace('{date}', formatDate(next))}</> : ''}
+                            {left !== null ? <> {' · '}{simpleStrings.PAYMENTS_LEFT.replace('{count}', String(left))}</> : ''}
+                            {row.vendor ? ` · ${row.vendor}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                  {fixedRows.map((expense) => (
+                    <div key={expense._id} className="agency-maintenance__expense-row">
+                      <div>
+                        <strong>{expenseCategoryLabel(expense, categories)}</strong>
+                        <div>
+                          {formatAmount(expense.amount)}
+                          {' · '}{formatDate(expense.date)}
+                          {expense.vendor ? ` · ${expense.vendor}` : ''}
+                          {' · '}{paymentRemainingOf(expense) > 0 ? strings.UNPAID : strings.PAID}
+                        </div>
+                      </div>
+                      {canManageExpenses && paymentRemainingOf(expense) > 0 && (
+                        <Button size="small" variant="contained" className="agency-maintenance__recurring-action" onClick={() => openPayment(expense)}>
+                          {strings.RECORD_PAYMENT}
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )
+            })}
+          </section>
+        )}
 
 
-        {canReadExpenses && (<>
+        {canReadExpenses && tab === 'history' && (<>
         <section className="agency-maintenance__panel" aria-label={strings.REPAIRS_HISTORY}>
           <div className="agency-maintenance__section-heading">
             <Typography component="h2">{strings.REPAIRS_HISTORY}</Typography>
@@ -2477,6 +2668,7 @@ return rank(a) - rank(b)
 
         </>)}
 
+        {(!canReadExpenses || tab === 'to-pay') && (
         <Accordion className="agency-maintenance__panel agency-maintenance__door-collapse" disableGutters elevation={0}>
           <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
             <Typography component="h2">{strings.ALL_RECURRENT_SETUP} · {schedules.filter((schedule) => schedule.status !== bookcarsTypes.MaintenanceScheduleStatus.Completed).length}</Typography>
@@ -2509,8 +2701,9 @@ return rank(a) - rank(b)
           })()}
           </AccordionDetails>
         </Accordion>
+        )}
 
-        {canReadExpenses && (<>
+        {canReadExpenses && tab === 'to-pay' && (<>
         <Accordion className="agency-maintenance__panel agency-maintenance__door-collapse" disableGutters elevation={0}>
           <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
             <Typography component="h2">{strings.WORK_ORDERS} · {workOrders.length}</Typography>
@@ -2528,6 +2721,8 @@ return rank(a) - rank(b)
 
           </AccordionDetails>
         </Accordion>
+        </>)}
+        {canReadExpenses && tab === 'history' && (<>
         <Accordion className="agency-maintenance__panel agency-maintenance__door-collapse" disableGutters elevation={0}>
           <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
             <Typography component="h2">{strings.CLASSIFICATION_TOTALS} · {categories.length}</Typography>
@@ -2571,6 +2766,21 @@ return rank(a) - rank(b)
 
       )}
 
+
+      <AddExpenseWizard
+        open={!!wizardInitial}
+        onClose={() => setWizardInitial(null)}
+        cars={cars}
+        suppliers={isAdmin ? suppliers : undefined}
+        initial={wizardInitial || undefined}
+        canSeeCredit={isAdmin || canManageCategories}
+        canSeeRecurrent={canReadReports}
+        onSaved={() => {
+          setSavedNotice(simpleStrings.SAVED)
+          setTab('to-pay')
+          void onLoad(UserService.getCurrentUser() || undefined)
+        }}
+      />
 
       <Menu anchorEl={rowMenu?.anchor || null} open={!!rowMenu} onClose={() => setRowMenu(null)}>
         <MenuItem onClick={() => {
