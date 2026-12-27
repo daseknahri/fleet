@@ -23,6 +23,13 @@ export type ExpenseScope = 'car' | 'agency'
 
 export const EXPENSE_KINDS: ExpenseKind[] = ['paper', 'credit', 'recurrent', 'fixed']
 
+/** Rhythm picker values: 'once' is only the due-read marker of a
+ * Fixed one-off, never a rhythm an obligation can be saved with
+ * (the backend refuses it), so every picker excludes it. */
+export const RECURRING_FREQUENCIES: bookcarsTypes.RecurringFrequency[] = Object
+  .values(bookcarsTypes.RecurringFrequency)
+  .filter((value) => value !== bookcarsTypes.RecurringFrequency.Once)
+
 export const isExpenseKind = (value: string | null | undefined): value is ExpenseKind => (
   value === 'paper' || value === 'credit' || value === 'recurrent' || value === 'fixed'
 )
@@ -42,8 +49,13 @@ export const superCategoryOfKind = (
 
 /** Operator kind of a stored recurring obligation. */
 export const kindOfObligation = (
-  obligation: Pick<bookcarsTypes.RecurringObligation, 'kind' | 'autoSource' | 'superCategory' | 'category'>,
+  obligation: Pick<bookcarsTypes.RecurringObligation, 'kind' | 'autoSource' | 'superCategory' | 'category' | 'expenseKind'>,
 ): ExpenseKind => {
+  // Backend-stored chip wins (27 Dec integration); derivation below
+  // is only for legacy rows saved before the simple model.
+  if (obligation.expenseKind && obligation.expenseKind !== bookcarsTypes.ExpenseKind.Fixed) {
+    return obligation.expenseKind as ExpenseKind
+  }
   if (obligation.superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper) {
     return 'paper'
   }
@@ -182,74 +194,6 @@ export const nextOccurrence = (
   return next
 }
 
-export interface ComingLaterRow {
-  key: string
-  title: string
-  kind: ExpenseKind
-  carName?: string
-  amount: number
-  nextDue: Date
-}
-
-/**
- * Saved setups whose next due is beyond the due horizon: the
- * "Coming later" list. Sorted soonest first. Car financing credit
- * (derived, no obligation row) is included from the car block so a
- * credit set on the car is visible too.
- */
-export const comingLaterRows = (
-  obligations: bookcarsTypes.RecurringObligation[],
-  cars: bookcarsTypes.Car[],
-  today: Date,
-  horizonDays = 30,
-): ComingLaterRow[] => {
-  const horizon = dayStart(today)
-  horizon.setDate(horizon.getDate() + horizonDays)
-  const rows: ComingLaterRow[] = []
-  obligations.filter((row) => row.active).forEach((row) => {
-    const next = nextOccurrence(row.firstDueDate, row.frequency, row.frequencyMonths, today, row.endDate)
-    if (!next || next <= horizon) {
-      return
-    }
-    const car = typeof row.car === 'object' ? row.car : null
-    rows.push({
-      key: `obl:${row._id}`,
-      title: row.title,
-      kind: kindOfObligation(row),
-      carName: car ? `${car.name}${car.licensePlate ? ` · ${car.licensePlate}` : ''}` : undefined,
-      amount: row.amount,
-      nextDue: next,
-    })
-  })
-  cars.forEach((car) => {
-    const financing = car.financing
-    if (!financing?.nextDueDate || !financing.instalmentAmount
-      || financing.type === bookcarsTypes.CarFinancingType.Cash) {
-      return
-    }
-    const next = dayStart(new Date(financing.nextDueDate))
-    if (Number.isNaN(next.getTime()) || next <= horizon) {
-      return
-    }
-    // A stored loan obligation for the same car already covers it.
-    const covered = obligations.some((row) => row.active
-      && kindOfObligation(row) === 'credit'
-      && (typeof row.car === 'string' ? row.car : row.car?._id) === car._id)
-    if (covered) {
-      return
-    }
-    rows.push({
-      key: `loan:${car._id}`,
-      title: financing.lender || car.name,
-      kind: 'credit',
-      carName: `${car.name}${car.licensePlate ? ` · ${car.licensePlate}` : ''}`,
-      amount: financing.instalmentAmount,
-      nextDue: next,
-    })
-  })
-  return rows.sort((a, b) => a.nextDue.getTime() - b.nextDue.getTime())
-}
-
 /** End date of a credit with a known payment count: the last
  * instalment date (first due + (count - 1) steps). */
 export const creditEndDate = (
@@ -272,41 +216,46 @@ export const creditEndDate = (
  * The simple model needs three explicit facts the current API only
  * implies: scope (car vs agency - a blank car must never mean
  * "forgot the car"), kind (the operator's four words, Fixed =
- * one-time) and identityLabel (employee/lease/meter/policy/loan,
+ * one-time) and identity (employee/lease/meter/policy/loan,
  * part of the duplicate key so two salaries both pay).
  *
  * They are built ONLY here and spread into create payloads. The
- * current backend normalises payloads to known fields, so sending
- * them today is inert; the backend lane persists + validates them
- * under these exact names. Do not scatter them elsewhere.
+ * backend persists + validates them under these exact names
+ * (scope / expenseKind / identity - integrated 27 Dec; the FE
+ * lane's draft name identityLabel never reached the API).
+ * Do not scatter them elsewhere.
  */
 export interface ExpenseContractFields {
-  scope: ExpenseScope
+  scope: bookcarsTypes.ExpenseScope
   // Named expenseKind, not kind: the obligation payload already
   // carries kind (insurance/vignette/loan/other mirror) and the
   // operator kind must never overwrite it.
-  expenseKind: ExpenseKind
-  identityLabel?: string
+  expenseKind: bookcarsTypes.ExpenseKind
+  identity?: string
 }
 
 export const expenseContractFields = (
   scope: ExpenseScope,
   kind: ExpenseKind,
-  identityLabel?: string,
+  identity?: string,
 ): ExpenseContractFields => ({
-  scope,
-  expenseKind: kind,
-  ...(identityLabel?.trim() ? { identityLabel: identityLabel.trim() } : {}),
+  scope: scope === 'car'
+    ? bookcarsTypes.ExpenseScope.Car
+    : bookcarsTypes.ExpenseScope.Agency,
+  expenseKind: kind === 'paper' ? bookcarsTypes.ExpenseKind.Paper
+    : kind === 'credit' ? bookcarsTypes.ExpenseKind.Credit
+      : kind === 'recurrent' ? bookcarsTypes.ExpenseKind.Recurrent
+        : bookcarsTypes.ExpenseKind.Fixed,
+  ...(identity?.trim() ? { identity: identity.trim() } : {}),
 })
 
 /**
- * ADAPTER - unpaid Fixed (one-time) expenses for To pay.
- * Today this reads the expenses list the page already loaded
+ * Unpaid Fixed (one-time) expenses from the loaded list
  * (remaining > 0, no recurringKey: period bills belong to the due
- * list, showing both would be two pay doors for the same money).
- * The backend lane is adding a To-pay read that merges due items +
- * unpaid one-offs + Coming later; when it lands, only this
- * adapter's source changes, not the screens.
+ * list). Since integration the backend due read already merges
+ * unpaid one-offs into To pay (source 'expense'), so this list is
+ * ONLY the Mechanic's door - that role has no due read at all.
+ * Showing both for a due-reader would be two pay doors.
  */
 export const unpaidOneOffs = (
   expenses: bookcarsTypes.MaintenanceExpense[],
@@ -351,7 +300,7 @@ export const findDuplicateAgencySetup = (
     }
     const rowCategory = typeof row.category === 'string' ? row.category : row.category?._id || ''
     const sameType = input.categoryId ? rowCategory === input.categoryId : true
-    const sameIdentity = norm(row.vendor || '') === norm(input.identity)
+    const sameIdentity = norm(row.identity || row.vendor || '') === norm(input.identity)
       || norm(row.title) === norm(input.title)
     return sameType && sameIdentity && Math.abs(row.amount - input.amount) < 0.005
   })

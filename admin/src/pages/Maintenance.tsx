@@ -2440,7 +2440,11 @@ return rank(a) - rank(b)
                 const bt = b.nextDueDate ? new Date(b.nextDueDate).getTime() : Infinity
                 return at - bt
               })
-            const billsToPay = canReadExpenses ? unpaidOneOffs(expenses) : []
+            // One pay door: due-readers get unpaid Fixed one-offs
+            // inside the backend To-pay list (source 'expense').
+            // Only a role with no due read (Mechanic) keeps this
+            // list, or its unpaid one-offs would be invisible.
+            const billsToPay = canReadExpenses && !canReadReports ? unpaidOneOffs(expenses) : []
             if (dueSchedules.length === 0 && billsToPay.length === 0) {
               return <div className="agency-maintenance__empty agency-maintenance__empty--line">{strings.DUE_NOW_EMPTY}</div>
             }
@@ -2556,9 +2560,12 @@ return rank(a) - rank(b)
                     <p className="agency-maintenance__hint">{simpleStrings.NO_EXPENSES_GROUP}</p>
                   )}
                   {rows.map((row) => {
-                    const next = nextOccurrence(row.firstDueDate, row.frequency, row.frequencyMonths, new Date(), row.endDate)
+                    const next = row.nextDueDate
+                      ? new Date(row.nextDueDate)
+                      : nextOccurrence(row.firstDueDate, row.frequency, row.frequencyMonths, new Date(), row.endDate)
                     const left = groupKind === 'credit'
-                      ? paymentsLeft(row.firstDueDate, row.frequency, row.frequencyMonths, row.endDate, new Date())
+                      ? row.paymentsRemaining
+                        ?? paymentsLeft(row.firstDueDate, row.frequency, row.frequencyMonths, row.endDate, new Date())
                       : null
                     return (
                       <div key={row._id} className="agency-maintenance__expense-row">
@@ -2567,8 +2574,11 @@ return rank(a) - rank(b)
                           <div>
                             {formatAmount(row.amount)}
                             {next ? <> {' · '}{simpleStrings.NEXT_DUE.replace('{date}', formatDate(next))}</> : ''}
-                            {left !== null ? <> {' · '}{simpleStrings.PAYMENTS_LEFT.replace('{count}', String(left))}</> : ''}
-                            {row.vendor ? ` · ${row.vendor}` : ''}
+                            {groupKind === 'credit' && (typeof row.creditBalance === 'number'
+                              ? <> {' · '}{simpleStrings.CREDIT_BALANCE.replace('{amount}', formatAmount(row.creditBalance))}</>
+                              : <> {' · '}{simpleStrings.CREDIT_END_NOT_SET}</>)}
+                            {left !== null && left !== undefined ? <> {' · '}{simpleStrings.PAYMENTS_LEFT.replace('{count}', String(left))}</> : ''}
+                            {row.identity ? ` · ${row.identity}` : row.vendor ? ` · ${row.vendor}` : ''}
                           </div>
                         </div>
                       </div>
@@ -2745,7 +2755,7 @@ return rank(a) - rank(b)
 
         {report?.byCategory?.length ? <section aria-label={strings.CATEGORY_REPORT}>
 
-          <div className="agency-maintenance__section-heading"><Typography component="h2">{strings.CATEGORY_REPORT}<HelpIcon text={strings.HELP_REPORT} /></Typography><strong>{formatAmount(report.total)}</strong></div>
+          <div className="agency-maintenance__section-heading"><Typography component="h2">{strings.CATEGORY_REPORT}<HelpIcon text={strings.HELP_REPORT} /></Typography><strong>{formatAmount(report.total)}{!(isAdmin || canManageCategories) ? ` ${simpleStrings.TOTAL_EXCLUDES_CREDIT}` : ''}</strong></div>
 
           {report.byCategory.map((row) => <div className="agency-maintenance__report-row agency-maintenance__report-row--total" key={row.category || 'none'}><span>{row.systemKey && row.name === row.systemKey ? typeLabel(row.systemKey as bookcarsTypes.MaintenanceExpenseType) : row.name || strings.UNCATEGORISED}</span><span>{row.count} · {row.receipts} {strings.RECEIPTS} · {strings.PAID} {formatAmount(row.paidTotal ?? 0)}{row.untracked ? ` (${row.untracked} ${strings.UNPAID})` : ''}</span><strong>{formatAmount(row.total)}</strong></div>)}
 

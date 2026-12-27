@@ -20,6 +20,7 @@ import AddRoundedIcon from '@mui/icons-material/AddRounded'
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded'
 import * as bookcarsTypes from ':bookcars-types'
 import * as RecurringObligationService from '@/services/RecurringObligationService'
+import * as MaintenanceExpenseService from '@/services/MaintenanceExpenseService'
 import * as MaintenanceCategoryService from '@/services/MaintenanceCategoryService'
 import {
   AddMaintenanceTypeDialog,
@@ -36,7 +37,7 @@ import { strings } from '@/lang/recurring-obligations'
 import { strings as maintenanceStrings } from '@/lang/maintenance'
 import { strings as simpleStrings } from '@/lang/expense-simple'
 import AddExpenseWizard, { AddExpenseInitial } from '@/components/AddExpenseWizard'
-import { comingLaterRows } from '@/utils/expenseSimple'
+import { RECURRING_FREQUENCIES, addMonthsClamped, frequencyMonthsOf as simpleFrequencyMonthsOf } from '@/utils/expenseSimple'
 import { Link } from 'react-router-dom'
 import * as helper from '@/utils/helper'
 
@@ -176,6 +177,8 @@ const frequencyMonthsOf = (frequency: bookcarsTypes.RecurringFrequency, customMo
 
 const frequencyLabel = (frequency: bookcarsTypes.RecurringFrequency, customMonths?: number): string => {
   switch (frequency) {
+    // Fixed one-off due row: never read as Monthly.
+    case bookcarsTypes.RecurringFrequency.Once: return simpleStrings.KIND_FIXED
     case bookcarsTypes.RecurringFrequency.Quarterly: return strings.FREQ_QUARTERLY
     case bookcarsTypes.RecurringFrequency.Semiannual: return strings.FREQ_SEMIANNUAL
     case bookcarsTypes.RecurringFrequency.Annual: return strings.FREQ_ANNUAL
@@ -240,6 +243,14 @@ const isCarPaperItem = (item: bookcarsTypes.RecurringDueItem): boolean => (
   || item.autoSource === 'car:gps'
 )
 
+// Any Paper-super row may carry a new expiry at pay (backend
+// accepts it for agency/custom papers too; agency paper is
+// reminder-only and its expiry/file update at full pay).
+const isPaperPayItem = (item: bookcarsTypes.RecurringDueItem): boolean => (
+  isCarPaperItem(item)
+  || item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper
+)
+
 const suggestedNewExpiry = (item: bookcarsTypes.RecurringDueItem): string => {
   const due = new Date(item.dueDate)
   if (Number.isNaN(due.getTime())) {
@@ -248,10 +259,29 @@ return ''
   if (item.kind === bookcarsTypes.RecurringObligationKind.Vignette) {
     return `${due.getFullYear() + 1}-12-31`
   }
-  const next = new Date(due)
-  next.setFullYear(next.getFullYear() + 1)
-  return next.toISOString().slice(0, 10)
+  if (isCarPaperItem(item)) {
+    const next = new Date(due)
+    next.setFullYear(next.getFullYear() + 1)
+    return next.toISOString().slice(0, 10)
+  }
+  // Agency/custom paper: prefill the next cycle date (due +
+  // rhythm) - the backend cycle follows the anchor rhythm, so a
+  // far-off typed expiry would not re-anchor it.
+  const step = simpleFrequencyMonthsOf(item.frequency, item.frequencyMonths) || 12
+  return addMonthsClamped(due, step).toISOString().slice(0, 10)
 }
+
+/** Credit truth line: balance when the end is known, an honest
+ * "end not set" when it is not (legacy open-ended loans). */
+const creditLine = (input: {
+  creditBalance?: number | null
+  paymentsRemaining?: number | null
+}): string => (typeof input.creditBalance === 'number'
+  ? `${simpleStrings.CREDIT_BALANCE.replace('{amount}', formatAmount(input.creditBalance))}${
+    typeof input.paymentsRemaining === 'number'
+      ? ` · ${simpleStrings.PAYMENTS_LEFT.replace('{count}', String(input.paymentsRemaining))}`
+      : ''}`
+  : simpleStrings.CREDIT_END_NOT_SET)
 
 const statusLabel = (status: bookcarsTypes.RecurringDueItem['status']): string => {
   switch (status) {
@@ -301,6 +331,7 @@ const CAR_KINDS = [
 const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, defaultMethod, canSeeCredit = true }: Props) => {
   const [month, setMonth] = useState(currentMonth())
   const [items, setItems] = useState<bookcarsTypes.RecurringDueItem[]>([])
+  const [comingLater, setComingLater] = useState<bookcarsTypes.RecurringDueItem[]>([])
   const [obligations, setObligations] = useState<bookcarsTypes.RecurringObligation[]>([])
   const [cashflow, setCashflow] = useState<bookcarsTypes.CashFlowSummary | null>(null)
   const [loadError, setLoadError] = useState(false)
@@ -311,6 +342,7 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
   const [payMethod, setPayMethod] = useState<bookcarsTypes.RentalPaymentMethod>(bookcarsTypes.RentalPaymentMethod.Cash)
   const [payReference, setPayReference] = useState('')
   const [payNewExpiry, setPayNewExpiry] = useState('')
+  const [payDocument, setPayDocument] = useState('')
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(true)
   const savingRef = useRef(false)
@@ -341,6 +373,11 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
       ])
       setCategories(categoryRows || [])
       setItems(dueResult.items || [])
+      // A setup already waiting in To pay must not also show its
+      // following occurrence in Coming later (rent twice). Once
+      // this period is paid, the next one appears there.
+      const waitingKeys = new Set((dueResult.items || []).map((item) => item.key))
+      setComingLater((dueResult.comingLater || []).filter((item) => !waitingKeys.has(item.key)))
       setObligations((obligationRows || []).filter((o) => o.active))
       setCashflow(cashflowResult)
       setLoadError(false)
@@ -361,7 +398,8 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
     setPayDate(new Date().toISOString().slice(0, 10))
     setPayMethod(defaultMethod || bookcarsTypes.RentalPaymentMethod.Cash)
     setPayReference('')
-    setPayNewExpiry(isCarPaperItem(item) ? suggestedNewExpiry(item) : '')
+    setPayNewExpiry(isPaperPayItem(item) ? suggestedNewExpiry(item) : '')
+    setPayDocument(item.document || '')
   }
 
   const confirmPay = async () => {
@@ -372,7 +410,9 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
     // E2E-A: strict money, a real date, and never above the
     // remaining amount for the period.
     const remaining = payTarget.remainingAmount ?? payTarget.amount
-    if (!isMoneyValue(payAmount) || !payDate || (isCarPaperItem(payTarget) && !payNewExpiry)) {
+    if (!isMoneyValue(payAmount) || !payDate || (isCarPaperItem(payTarget) && !payNewExpiry)
+      || (isPaperPayItem(payTarget) && payNewExpiry
+        && new Date(`${payNewExpiry}T12:00:00`).getTime() <= new Date(payTarget.dueDate).getTime())) {
       setNotice({ severity: 'error', text: strings.SAVE_ERROR })
       return
     }
@@ -390,22 +430,37 @@ const RecurringObligations = ({ cars, suppliers, canManage, compact, onPaid, def
     savingRef.current = true
     setSaving(true)
     try {
-      await RecurringObligationService.recordPayment({
-        // Name the owning agency: a platform admin's due list spans
-        // every agency, and the agency gate refuses a pay call that
-        // names none ('Agency is required', 25 Dec vignette 400).
-        supplier: payTarget.supplier,
-        key: payTarget.key,
-        period: payTarget.period,
-        dueDate: payTarget.dueDate,
-        amount,
-        method: payMethod,
-        date: new Date(`${payDate}T12:00:00`),
-        reference: payReference.trim() || undefined,
-        ...(isCarPaperItem(payTarget) && payNewExpiry
-          ? { newExpiryDate: new Date(`${payNewExpiry}T12:00:00`) }
-          : {}),
-      })
+      if (payTarget.source === 'expense' && payTarget.expenseId) {
+        // Unpaid Fixed one-off: pay the expense itself, never
+        // record-payment (that door is for recurrent setups).
+        await MaintenanceExpenseService.recordPayment(payTarget.expenseId, {
+          date: new Date(`${payDate}T12:00:00`),
+          amount,
+          method: payMethod,
+          reference: payReference.trim() || undefined,
+          idempotencyKey: `exp-simple-pay:${payTarget.expenseId}:${payTarget.remainingAmount}:${amount}`,
+        })
+      } else {
+        await RecurringObligationService.recordPayment({
+          // Name the owning agency: a platform admin's due list spans
+          // every agency, and the agency gate refuses a pay call that
+          // names none ('Agency is required', 25 Dec vignette 400).
+          supplier: payTarget.supplier,
+          key: payTarget.key,
+          period: payTarget.period,
+          dueDate: payTarget.dueDate,
+          amount,
+          method: payMethod,
+          date: new Date(`${payDate}T12:00:00`),
+          reference: payReference.trim() || undefined,
+          ...(isPaperPayItem(payTarget) && payNewExpiry
+            ? { newExpiryDate: new Date(`${payNewExpiry}T12:00:00`) }
+            : {}),
+            ...(isPaperPayItem(payTarget) && !payTarget.car && payDocument.trim()
+              ? { document: payDocument.trim() }
+              : {}),
+        })
+      }
       setPayTarget(null)
       setNotice({ severity: 'success', text: strings.PAID_OK })
       await load()
@@ -535,7 +590,9 @@ return
     [strings.CF_OTHER, -cashflow.outs.other],
     [strings.CF_TOTAL_OUT, -cashflow.outs.total],
     [strings.CF_NET, cashflow.net],
-    [strings.CF_DUE_UNPAID, cashflow.dueUnpaidTotal],
+    // Accountant: credit rows are stripped server-side, so this
+    // total is smaller - label it, never present it as complete.
+    [`${strings.CF_DUE_UNPAID}${canSeeCredit ? '' : ` ${simpleStrings.TOTAL_EXCLUDES_CREDIT}`}`, cashflow.dueUnpaidTotal],
   ] : []
 
   return (
@@ -570,10 +627,14 @@ return
               <div>
                 {strings.DUE_ON.replace('{date}', formatDate(item.dueDate))}
                 {' · '}{frequencyLabel(item.frequency, item.frequencyMonths)}
-                {item.vendor ? ` · ${item.vendor}` : ''}
+                {item.identity ? ` · ${item.identity}` : item.vendor ? ` · ${item.vendor}` : ''}
               </div>
+              {item.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit
+                && item.source !== 'expense' && (
+                <div>{creditLine(item)}</div>
+              )}
               <div className="car-paper-chips">
-                <span className="car-paper-chip car-paper-chip--warn">{superLabel(item.superCategory)}</span>
+                <span className="car-paper-chip car-paper-chip--warn">{item.expenseKind === bookcarsTypes.ExpenseKind.Fixed ? simpleStrings.KIND_FIXED : superLabel(item.superCategory)}</span>
                 {isPaperItem(item) && (
                   <>
                     <span className={`car-paper-chip ${item.status === 'paid' ? 'car-paper-chip--ok' : 'car-paper-chip--warn'}`}>
@@ -625,37 +686,39 @@ return
         </Card>
       ))}
 
-      {!compact && (() => {
-        // Coming later (27 Dec 2026): every saved setup whose next
-        // due is beyond the 30-day horizon, so a paper expiring in
-        // 8 months is visible the moment it is saved. Source is the
-        // obligations list via the expenseSimple adapter; the
-        // backend To-pay read will feed the same rows.
-        const later = comingLaterRows(obligations, cars, new Date())
-        return (
-          <Accordion className="agency-maintenance__door-collapse agency-maintenance__door-collapse--inner" disableGutters elevation={0}>
-            <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
-              <Typography component="h3">{simpleStrings.COMING_LATER} · {later.length}</Typography>
-            </AccordionSummary>
-            <AccordionDetails className="agency-maintenance__collapse-body">
-              <p className="agency-maintenance__door-help">{simpleStrings.COMING_LATER_HELP}</p>
-              {later.length === 0 && obligations.length === 0 && (
-                <p className="agency-maintenance__example-row">{simpleStrings.EXAMPLE_ROW}</p>
-              )}
-              {later.map((row) => (
-                <div key={row.key} className="agency-maintenance__expense-row">
+      {!compact && (
+        // Coming later (27 Dec 2026): backend due read - every
+        // active setup's next unpaid occurrence beyond +30 days
+        // (incl. future Fixed one-offs and paper needs-amount
+        // hints), so a save is visible immediately, however far.
+        <Accordion className="agency-maintenance__door-collapse agency-maintenance__door-collapse--inner" disableGutters elevation={0}>
+          <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
+            <Typography component="h3">{simpleStrings.COMING_LATER} · {comingLater.length}</Typography>
+          </AccordionSummary>
+          <AccordionDetails className="agency-maintenance__collapse-body">
+            <p className="agency-maintenance__door-help">{simpleStrings.COMING_LATER_HELP}</p>
+            {comingLater.length === 0 && obligations.length === 0 && (
+              <p className="agency-maintenance__example-row">{simpleStrings.EXAMPLE_ROW}</p>
+            )}
+            {comingLater.map((row) => (
+              <div key={`${row.key}|${row.period}`} className="agency-maintenance__expense-row">
+                <div>
+                  <strong>{typeLabelOf(row)}{row.title && row.title !== typeLabelOf(row) ? ` — ${row.title}` : ''}</strong>
+                  {row.car?.licensePlate ? <> · <bdi dir="ltr">{row.car.licensePlate}</bdi></> : ''}
                   <div>
-                    <strong>{row.title}</strong>
-                    {row.carName ? <> · <bdi dir="ltr">{row.carName}</bdi></> : ''}
-                    <div>{simpleStrings.NEXT_DUE.replace('{date}', formatDate(row.nextDue))}</div>
+                    {simpleStrings.NEXT_DUE.replace('{date}', formatDate(row.dueDate))}
+                    {' · '}{frequencyLabel(row.frequency, row.frequencyMonths)}
+                    {row.identity ? ` · ${row.identity}` : ''}
+                    {row.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit
+                      && row.source !== 'expense' ? ` · ${creditLine(row)}` : ''}
                   </div>
-                  <strong>{formatAmount(row.amount)}</strong>
                 </div>
-              ))}
-            </AccordionDetails>
-          </Accordion>
-        )
-      })()}
+                <strong>{row.needsAmount ? strings.NEEDS_AMOUNT : formatAmount(row.amount)}</strong>
+              </div>
+            ))}
+          </AccordionDetails>
+        </Accordion>
+      )}
 
       {!compact && (<Accordion className="agency-maintenance__door-collapse agency-maintenance__door-collapse--inner" disableGutters elevation={0}>
         <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
@@ -694,7 +757,10 @@ return
                     {' · '}{superLabel(obligation.superCategory)}
                     {' · '}{formatAmount(obligation.amount)}
                     {' · '}{frequencyLabel(obligation.frequency, obligation.frequencyMonths)}
-                    {obligation.vendor ? ` · ${obligation.vendor}` : ''}
+                    {obligation.identity ? ` · ${obligation.identity}` : obligation.vendor ? ` · ${obligation.vendor}` : ''}
+                    {obligation.nextDueDate ? <> {' · '}{simpleStrings.NEXT_DUE.replace('{date}', formatDate(obligation.nextDueDate))}</> : ''}
+                    {obligation.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit
+                      ? ` · ${creditLine(obligation)}` : ''}
                   </div>
                 </div>
                 {canManage && (
@@ -735,17 +801,28 @@ return
             <p className="agency-maintenance__hint">{strings.REMAINING.replace('{amount}', formatAmount(payTarget.remainingAmount))} · {typeLabelOf(payTarget)}{payTarget.car?.licensePlate ? <> · <bdi dir="ltr">{payTarget.car.licensePlate}</bdi></> : ''}</p>
           )}
           <TextField label={strings.AMOUNT} type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} slotProps={{ htmlInput: { min: 0, step: '0.01', inputMode: 'decimal', dir: 'ltr' } }} />
-          {payTarget && isCarPaperItem(payTarget) && (
+          {payTarget && isPaperPayItem(payTarget) && (
             <>
               <TextField
-                required
+                required={isCarPaperItem(payTarget)}
                 label={strings.NEW_EXPIRY}
                 type="date"
                 value={payNewExpiry}
                 onChange={(e) => setPayNewExpiry(e.target.value)}
                 slotProps={{ inputLabel: { shrink: true } }}
               />
-              <p className="agency-maintenance__hint">{strings.NEW_EXPIRY_HELP}</p>
+              <p className="agency-maintenance__hint">
+                {payTarget.car ? strings.NEW_EXPIRY_HELP : simpleStrings.AGENCY_PAPER_REMINDER}
+              </p>
+              {!payTarget.car && (
+                <TextField
+                  label={simpleStrings.PAPER_DOCUMENT}
+                  value={payDocument}
+                  onChange={(e) => setPayDocument(e.target.value)}
+                  helperText={simpleStrings.PAPER_DOCUMENT_HELP}
+                  slotProps={{ htmlInput: { maxLength: 255 } }}
+                />
+              )}
             </>
           )}
           <TextField label={strings.DATE} type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
@@ -864,7 +941,7 @@ return
           <TextField required label={strings.FIELD_AMOUNT} type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} slotProps={{ htmlInput: { min: 0, step: '0.01', inputMode: 'decimal', dir: 'ltr' } }} />
           <TextField select required label={strings.FIELD_FREQUENCY} value={form.frequency} onChange={(e) => setForm({ ...form, frequency: e.target.value as bookcarsTypes.RecurringFrequency })}>
             <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>
-            {Object.values(bookcarsTypes.RecurringFrequency).map((frequency) => (
+            {RECURRING_FREQUENCIES.map((frequency) => (
               <MenuItem key={frequency} value={frequency}>{frequencyLabel(frequency)}</MenuItem>
             ))}
           </TextField>
@@ -984,7 +1061,10 @@ return
 /**
  * Cash Journal strip (27 Dec 2026): read-only banner, ONE pay door.
  * The journal shows how many expenses wait and links to To pay;
- * paying (method chosen at pay) happens only there.
+ * paying (method chosen at pay) happens only there. The count is
+ * the backend To-pay list: unpaid recurrent + unpaid Fixed
+ * one-offs (source 'expense'); paid rows and needs-amount hints
+ * (no amount to pay yet) do not count.
  */
 export const DueCountBanner = () => {
   const [count, setCount] = useState<number | null>(null)
@@ -993,7 +1073,7 @@ export const DueCountBanner = () => {
     RecurringObligationService.due(currentMonth())
       .then((result) => {
         if (!cancelled) {
-          setCount((result.items || []).filter((item) => item.status !== 'paid').length)
+          setCount((result.items || []).filter((item) => item.status !== 'paid' && !item.needsAmount).length)
         }
       })
       .catch(() => {

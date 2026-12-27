@@ -16,7 +16,9 @@ export const update = (id: string, data: bookcarsTypes.UpsertRecurringObligation
 export const deactivate = (id: string): Promise<bookcarsTypes.RecurringObligation> =>
   axiosInstance.delete(`/api/recurring-obligations/${encodeURIComponent(id)}`, { withCredentials: true }).then((res) => res.data)
 
-export const due = (month: string): Promise<{ month: string, items: bookcarsTypes.RecurringDueItem[] }> =>
+// items = To pay (incl. unpaid Fixed one-offs, source 'expense');
+// comingLater = every active setup's next due beyond +30 days.
+export const due = (month: string): Promise<{ month: string, items: bookcarsTypes.RecurringDueItem[], comingLater: bookcarsTypes.RecurringDueItem[] }> =>
   axiosInstance.get('/api/recurring-obligations/due', { params: { month }, withCredentials: true }).then((res) => res.data)
 
 export const recordPayment = (data: bookcarsTypes.RecordRecurringPaymentPayload): Promise<{ payment: bookcarsTypes.MaintenanceExpensePayment, expense: bookcarsTypes.MaintenanceExpense, period: string, remainingAfter: number }> =>

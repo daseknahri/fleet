@@ -20,6 +20,7 @@ import { strings as simpleStrings } from '@/lang/expense-simple'
 import {
   EXPENSE_KINDS,
   ExpenseKind,
+  RECURRING_FREQUENCIES,
   kindOfObligation,
   nextOccurrence,
   paymentsLeft,
@@ -126,6 +127,7 @@ return obligation.superCategory
 
 const frequencyLabel = (frequency: bookcarsTypes.RecurringFrequency, customMonths?: number): string => {
   switch (frequency) {
+    case bookcarsTypes.RecurringFrequency.Once: return simpleStrings.KIND_FIXED
     case bookcarsTypes.RecurringFrequency.Quarterly: return strings.FREQ_QUARTERLY
     case bookcarsTypes.RecurringFrequency.Semiannual: return strings.FREQ_SEMIANNUAL
     case bookcarsTypes.RecurringFrequency.Annual: return strings.FREQ_ANNUAL
@@ -371,12 +373,15 @@ return
               <p className="agency-maintenance__hint">{simpleStrings.NO_EXPENSES_GROUP}</p>
             )}
             {rows.map((obligation) => {
-              const next = nextOccurrence(
-                obligation.firstDueDate, obligation.frequency,
-                obligation.frequencyMonths, new Date(), obligation.endDate,
-              )
+              const next = obligation.nextDueDate
+                ? new Date(obligation.nextDueDate)
+                : nextOccurrence(
+                  obligation.firstDueDate, obligation.frequency,
+                  obligation.frequencyMonths, new Date(), obligation.endDate,
+                )
               const left = groupKind === 'credit'
-                ? paymentsLeft(obligation.firstDueDate, obligation.frequency, obligation.frequencyMonths, obligation.endDate, new Date())
+                ? obligation.paymentsRemaining
+                  ?? paymentsLeft(obligation.firstDueDate, obligation.frequency, obligation.frequencyMonths, obligation.endDate, new Date())
                 : null
               return (
                 <div key={obligation._id} className="agency-maintenance__expense-row">
@@ -386,8 +391,11 @@ return
                       {formatAmount(obligation.amount)}
                       {' · '}{frequencyLabel(obligation.frequency, obligation.frequencyMonths)}
                       {next ? <> {' · '}{simpleStrings.NEXT_DUE.replace('{date}', formatDate(next))}</> : ''}
-                      {left !== null ? <> {' · '}{simpleStrings.PAYMENTS_LEFT.replace('{count}', String(left))}</> : ''}
-                      {obligation.vendor ? ` · ${obligation.vendor}` : ''}
+                      {groupKind === 'credit' && (typeof obligation.creditBalance === 'number'
+                        ? <> {' · '}{simpleStrings.CREDIT_BALANCE.replace('{amount}', formatAmount(obligation.creditBalance))}</>
+                        : <> {' · '}{simpleStrings.CREDIT_END_NOT_SET}</>)}
+                      {left !== null && left !== undefined ? <> {' · '}{simpleStrings.PAYMENTS_LEFT.replace('{count}', String(left))}</> : ''}
+                      {obligation.identity ? ` · ${obligation.identity}` : obligation.vendor ? ` · ${obligation.vendor}` : ''}
                     </div>
                   </div>
                   <span>
@@ -524,7 +532,7 @@ return
             onChange={(event) => setForm({ ...form, frequency: event.target.value as bookcarsTypes.RecurringFrequency })}
           >
             <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>
-            {Object.values(bookcarsTypes.RecurringFrequency).map((frequency) => (
+            {RECURRING_FREQUENCIES.map((frequency) => (
               <MenuItem key={frequency} value={frequency}>{frequencyLabel(frequency)}</MenuItem>
             ))}
           </TextField>

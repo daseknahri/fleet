@@ -24,6 +24,7 @@ import {
 import { categoryDisplayLabel } from '@/utils/maintenanceTypes'
 import {
   EXPENSE_KINDS,
+  RECURRING_FREQUENCIES,
   ExpenseKind,
   ExpenseScope,
   creditEndDate,
@@ -213,6 +214,7 @@ const AddExpenseWizard = ({
   const [frequencyMonths, setFrequencyMonths] = useState('')
   const [date, setDate] = useState('')
   const [paymentsCount, setPaymentsCount] = useState('')
+  const [paperDocument, setPaperDocument] = useState('')
   const [paidHow, setPaidHow] = useState<'unpaid' | 'cash' | 'bank'>('unpaid')
   const [note, setNote] = useState('')
   const [supplier, setSupplier] = useState('')
@@ -258,6 +260,7 @@ const AddExpenseWizard = ({
     setFrequencyMonths('')
     setDate(initial?.firstDueDate || (startKind === 'fixed' ? new Date().toISOString().slice(0, 10) : ''))
     setPaymentsCount('')
+    setPaperDocument('')
     setPaidHow('unpaid')
     setNote('')
     setSupplier(suppliers?.length === 1 ? suppliers[0]._id || '' : '')
@@ -345,6 +348,9 @@ const AddExpenseWizard = ({
               : kind !== 'fixed' && frequency === bookcarsTypes.RecurringFrequency.Custom
                 && !(Number.isInteger(Number(frequencyMonths)) && Number(frequencyMonths) >= 1 && Number(frequencyMonths) <= 60)
                 ? strings.FIELD_FREQUENCY
+                : kind === 'credit'
+                  && !(Number.isInteger(Number(paymentsCount)) && Number(paymentsCount) >= 1)
+                  ? strings.FIELD_PAYMENTS_COUNT
                 : !!suppliers?.length && scope === 'agency' && !supplier ? strings.FIELD_AGENCY
                   : ''
     if (missing) {
@@ -391,10 +397,10 @@ const AddExpenseWizard = ({
         const created = await MaintenanceExpenseService.create({
           ...payload,
           idempotencyKey: expenseKeyRef.current.key,
-          // Contract fields (scope/expenseKind/identityLabel) - see
-          // expenseSimple.ts; inert until the backend persists them.
+          // Contract fields (scope/expenseKind/identity) - the
+          // backend validates + persists them (expenseSimple.ts).
           ...contract,
-        } as bookcarsTypes.UpsertMaintenanceExpensePayload)
+        })
         // Payment idempotency key makes a retry after a partial
         // failure safe even when create replays as duplicate.
         if (paidHow !== 'unpaid' && created._id) {
@@ -425,16 +431,47 @@ const AddExpenseWizard = ({
             : undefined,
           firstDueDate: new Date(`${date}T12:00:00`),
           endDate: endDate || undefined,
+          // Credit end is required server-side (balance to zero):
+          // send the count itself, not only the derived end date.
+          ...(kind === 'credit' && Number.isInteger(count) && count > 0
+            ? { paymentsCount: count }
+            : {}),
+          // Agency paper is reminder-only: expiry + filed document
+          // name live on the obligation, never block a car.
+          ...(kind === 'paper' && scope === 'agency'
+            ? {
+              paperExpiryDate: new Date(`${date}T12:00:00`),
+              document: paperDocument.trim() || undefined,
+            }
+            : {}),
           vendor: identity.trim() || undefined,
           note: note.trim() || undefined,
           active: true,
+          // Second tap after the duplicate warn is the confirm the
+          // backend identical-setup guard asks for.
+          ...(duplicateWarned ? { confirmDuplicate: true } : {}),
           ...contract,
-        } as bookcarsTypes.UpsertRecurringObligationPayload)
+        })
       }
       onSaved?.(kind)
       onClose()
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.SAVE_ERROR))
+      const detail = (err as { response?: { data?: unknown } })?.response?.data
+      const code = typeof detail === 'string' ? detail : ''
+      if (code.includes('NATURAL_DUPLICATE_SUSPECTED')) {
+        // Backend identical-setup guard: warn once, next tap sends
+        // confirmDuplicate (same flow as the client-side warn).
+        setDuplicateWarned(true)
+        setError(strings.DUPLICATE_AGENCY_WARN)
+      } else if (code.includes('RECURRING_DUPLICATE_IDENTITY')
+        || code.includes('RECURRING_DUPLICATE_KIND')
+        || code.includes('RECURRING_DUPLICATE_CATEGORY')) {
+        setError(strings.DUPLICATE_IDENTITY_ERROR)
+      } else if (code.includes('CREDIT_END_REQUIRED')) {
+        setError(`${strings.REQUIRED}${strings.FIELD_PAYMENTS_COUNT}`)
+      } else {
+        setError(helper.getErrorMessage(err, strings.SAVE_ERROR))
+      }
     } finally {
       savingRef.current = false
       setSaving(false)
@@ -587,7 +624,7 @@ const AddExpenseWizard = ({
               onChange={(event) => setFrequency(event.target.value as bookcarsTypes.RecurringFrequency)}
             >
               <MenuItem value="" disabled>{strings.CHOOSE}</MenuItem>
-              {Object.values(bookcarsTypes.RecurringFrequency).map((value) => (
+              {RECURRING_FREQUENCIES.map((value) => (
                 <MenuItem key={value} value={value}>{frequencyLabel(value)}</MenuItem>
               ))}
             </TextField>
@@ -612,8 +649,19 @@ const AddExpenseWizard = ({
             slotProps={{ inputLabel: { shrink: true } }}
           />
 
+          {kind === 'paper' && scope === 'agency' && (
+            <TextField
+              label={strings.PAPER_DOCUMENT}
+              value={paperDocument}
+              onChange={(event) => setPaperDocument(event.target.value)}
+              helperText={strings.PAPER_DOCUMENT_HELP}
+              slotProps={{ htmlInput: { maxLength: 255 } }}
+            />
+          )}
+
           {kind === 'credit' && (
             <TextField
+              required
               label={strings.PAYMENTS_COUNT}
               type="number"
               value={paymentsCount}
