@@ -35,6 +35,7 @@ import Backdrop from '@/components/SimpleBackdrop'
 import Avatar from '@/components/Avatar'
 import DatePicker from '@/components/DatePicker'
 import DriverLicense from '@/components/DriverLicense'
+import PaperScanReview from '@/components/PaperScanReview'
 import { schema, FormFields } from '@/models/UserForm'
 import { strings as blStrings } from '@/lang/booking-list'
 import SupplierSelectList from '@/components/SupplierSelectList'
@@ -419,6 +420,25 @@ const CreateUser = () => {
                     <InfoIcon />
                     <span>{strings.IDENTITY_HEADING}</span>
                   </div>
+
+                  <PaperScanReview
+                    allowedFields={['fullName', 'birthDate', 'location', 'cinNumber', 'cinExpiry', 'licenseNumber', 'licenseExpiry']}
+                    onApply={(values) => {
+                      // Paper scan proposals only fill this open form;
+                      // nothing is saved until the operator presses Save.
+                      const dateFields = ['birthDate', 'cinExpiry', 'licenseExpiry']
+                      for (const [field, value] of Object.entries(values)) {
+                        if (dateFields.includes(field)) {
+                          const date = new Date(`${value}T00:00:00`)
+                          if (!Number.isNaN(date.getTime())) {
+                            setValue(field as 'birthDate' | 'cinExpiry' | 'licenseExpiry', date, { shouldValidate: true })
+                          }
+                        } else {
+                          setValue(field as 'fullName' | 'location' | 'cinNumber' | 'licenseNumber', value, { shouldValidate: true })
+                        }
+                      }
+                    }}
+                  />
 
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{commonStrings.CLIENT_TYPE}</InputLabel>
