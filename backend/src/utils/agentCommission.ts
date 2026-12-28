@@ -23,7 +23,9 @@ import Booking from '../models/Booking'
  * OUTSTANDING (due) for one agent — the single definition used by the
  * agent list, the KPI strip and settle validation alike:
  *   due = Σ Booking.agent.amount over the agency's bookings carrying the
- *         agent, EXCLUDING bookings whose status is Void or Cancelled,
+ *         agent, EXCLUDING bookings whose status is Void or Cancelled
+ *         and trashed bookings (deletedAt set — the same exclusion every
+ *         other money surface applies: receivables, collections, reports),
  *         − Σ AgentSettlement.amount for the agent.
  *
  * RENTAL BROUGHT for one agent = Σ (financialSnapshot.rentalTotal, else
@@ -126,6 +128,12 @@ const agentBookingsFilter = (supplierId: string | mongoose.Types.ObjectId, agent
   supplier: supplierId,
   'agent.agent': agentId,
   status: { $nin: EXCLUDED_STATUSES },
+  // Lane C 28 Dec 2026 (Car-Pro money audit): a trashed booking is a
+  // deleted contract — receivables/collections/reports all exclude it
+  // (deletedAt: null), but commission due did not, so the agency could
+  // settle (pay cash out of the drawer) commission on a contract that
+  // no longer exists in any other money view. Restore brings it back.
+  deletedAt: null,
 })
 
 export interface AgentFigures {
@@ -219,6 +227,7 @@ export const getAgentKpis = async (supplierId?: string | mongoose.Types.ObjectId
   const monthFilter: Record<string, unknown> = {
     'agent.agent': { $exists: true },
     status: { $nin: EXCLUDED_STATUSES },
+    deletedAt: null,
     createdAt: { $gte: start, $lt: end },
   }
   if (supplierId) {
