@@ -315,6 +315,13 @@ export const creditBalanceFor = (input: {
   endDate?: Date | null
   paymentsCount?: number | null
   paidTotal: number
+  // Recorded period bills (28 Dec 2026 solve): when present, the
+  // balance is the sum of what each period still owes plus the
+  // unrecorded instalments at the current amount. The old
+  // totalCount x amount - paidTotal repriced already-paid
+  // instalments whenever the amount was edited (36x2600-2500
+  // showed 91,100 / 36 left instead of 35x2600 / 35).
+  periods?: Array<{ amount: number, paidAmount: number }>
 }): { creditBalance: number, paymentsRemaining: number } | null => {
   let totalCount: number | null = null
   if (input.paymentsCount && Number.isInteger(input.paymentsCount) && input.paymentsCount > 0) {
@@ -327,6 +334,20 @@ export const creditBalanceFor = (input: {
   }
   if (!totalCount || !(input.amount > 0)) {
     return null
+  }
+  if (input.periods) {
+    const recordedRemaining = input.periods.reduce(
+      (sum, p) => sum + Math.max(0, Number(p.amount || 0) - Number(p.paidAmount || 0)), 0,
+    )
+    const unrecorded = Math.max(0, totalCount - input.periods.length)
+    const creditBalance = round2(recordedRemaining + unrecorded * input.amount)
+    const openPeriods = input.periods.filter(
+      (p) => Number(p.amount || 0) - Number(p.paidAmount || 0) > 0.005,
+    ).length
+    return {
+      creditBalance,
+      paymentsRemaining: creditBalance <= 0.005 ? 0 : openPeriods + unrecorded,
+    }
   }
   const creditBalance = round2(Math.max(0, totalCount * input.amount - Math.max(0, input.paidTotal)))
   return {

@@ -100,6 +100,7 @@ interface ObligationDef {
   document?: string
   paymentsCount?: number
   blocksCar: boolean
+  active: boolean
 }
 
 const getScope = (req: Request): Record<string, unknown> => {
@@ -131,10 +132,13 @@ const isDuplicateKeyError = (err: unknown): boolean => (
   typeof err === 'object' && err !== null && (err as { code?: number }).code === 11000
 )
 
-const buildDefs = async (req: Request): Promise<ObligationDef[]> => {
+const buildDefs = async (
+  req: Request,
+  options?: { includeInactive?: boolean },
+): Promise<ObligationDef[]> => {
   const scope = getScope(req)
   const [obligations, cars] = await Promise.all([
-    RecurringObligation.find({ ...scope, active: true }).populate('car', 'name licensePlate deletedAt documents insuranceExpiryDate vignetteExpiryDate technicalInspectionExpiryDate financing').populate('category', 'name systemKey active superCategory').lean(),
+    RecurringObligation.find(options?.includeInactive ? { ...scope } : { ...scope, active: true }).populate('car', 'name licensePlate deletedAt documents insuranceExpiryDate vignetteExpiryDate technicalInspectionExpiryDate financing').populate('category', 'name systemKey active superCategory').lean(),
     Car.find({ ...scope, deletedAt: null })
       .select('name licensePlate supplier financing insuranceProvider insuranceExpiryDate')
       .lean(),
@@ -223,11 +227,25 @@ const buildDefs = async (req: Request): Promise<ObligationDef[]> => {
       // Agency paper reminds, never blocks. Only a car paper can
       // block its car (expiry state lives on the car).
       blocksCar: !!car && superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper,
+      active: o.active !== false,
     }
   })
   const manualLoanCars = new Set(
     defs.filter((d) => d.kind === bookcarsTypes.RecurringObligationKind.Loan && d.carId).map((d) => d.carId),
   )
+  // 28 Dec 2026 solve: a STOPPED car loan must not resurrect as
+  // the derived financing def - the operator stopped it on purpose.
+  if (!options?.includeInactive) {
+    const stoppedLoans = await RecurringObligation.find({
+      ...scope, active: false, kind: bookcarsTypes.RecurringObligationKind.Loan,
+      car: { $ne: null },
+    }).select('car').lean()
+    for (const row of stoppedLoans) {
+      if (row.car) {
+        manualLoanCars.add(row.car.toString())
+      }
+    }
+  }
   for (const car of cars) {
     const f = car.financing
     if (!f || !f.type || f.type === bookcarsTypes.CarFinancingType.Cash) {
@@ -261,6 +279,7 @@ const buildDefs = async (req: Request): Promise<ObligationDef[]> => {
       expenseKind: bookcarsTypes.ExpenseKind.Credit,
       paymentsCount: f.firstDueDate && f.durationMonths ? f.durationMonths : undefined,
       blocksCar: false,
+      active: true,
     })
   }
   // Server-side role gate: private credit/auto-paper rows never
@@ -312,6 +331,14 @@ const buildDueItems = async (
   const to = advance30 > monthEnd ? advance30 : monthEnd
   const items: bookcarsTypes.RecurringDueItem[] = []
   const comingLater: bookcarsTypes.RecurringDueItem[] = []
+  const periodsByKey = new Map<string, Array<{ amount: number, paidAmount: number }>>()
+  for (const e of periodExpenses) {
+    if (e.recurringKey) {
+      const rows = periodsByKey.get(e.recurringKey) || []
+      rows.push({ amount: Number(e.amount || 0), paidAmount: Number(e.paidAmount || 0) })
+      periodsByKey.set(e.recurringKey, rows)
+    }
+  }
   const balanceFor = (def: ObligationDef) => (def.superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit
     ? creditBalanceFor({
       amount: def.amount, anchor: def.anchor, frequency: def.frequency,
@@ -319,10 +346,16 @@ const buildDueItems = async (
       paymentsCount: def.paymentsCount || def.maxCount,
       paidTotal: def.source === 'financing' && def.carId
         ? (financingPaid.get(def.carId) || 0) : (paidTotalByKey.get(def.key) || 0),
+      periods: def.source === 'financing' ? undefined : (periodsByKey.get(def.key) || []),
     })
     : null)
   for (const def of defs) {
-    const occurrences = occurrencesBetween(def.anchor, def.frequency, from, to, {
+    // 28 Dec 2026 solve: occurrences run from the setup anchor,
+    // not a 24-month lookback - an instalment older than that was
+    // invisible in To pay while the credit balance still counted
+    // it. The 200-item cap below keeps the oldest (most urgent).
+    const defFrom = def.anchor < from ? def.anchor : from
+    const occurrences = occurrencesBetween(def.anchor, def.frequency, defFrom, to, {
       maxCount: def.maxCount,
       endDate: def.endDate,
       frequencyMonths: def.frequencyMonths,
@@ -497,7 +530,8 @@ const buildDueItems = async (
   if (options?.includeOneOffs !== false) {
     const oneOffs = await MaintenanceExpense.find({
       ...scope,
-      date: { $gte: from },
+      // 28 Dec 2026 solve: a recorded unpaid bill never ages out
+      // of To pay (the 24-month floor hid old Fixed bills).
       paidAmount: { $ne: null },
       $or: [{ recurringKey: null }, { recurringKey: { $exists: false } }],
     })
@@ -561,13 +595,66 @@ const buildDueItems = async (
       }
     }
   }
+  // 28 Dec 2026 solve: a deactivated setup's recorded unpaid
+  // period bill stays in To pay (and payable) until settled -
+  // stopping a rent must not make its last bill vanish. Only
+  // recorded bills surface; no new occurrences are generated.
+  {
+    const inactiveDefs = (await buildDefs(req, { includeInactive: true }))
+      .filter((def) => !def.active)
+    if (inactiveDefs.length) {
+      const inactiveKeys = inactiveDefs.map((d) => d.key)
+      const bills = await MaintenanceExpense.find({
+        ...scope,
+        recurringKey: { $in: inactiveKeys },
+        paidAmount: { $ne: null },
+      }).select('recurringKey recurringPeriod amount paidAmount date').lean()
+      const defByKey = new Map(inactiveDefs.map((d) => [d.key, d]))
+      for (const bill of bills) {
+        const def = bill.recurringKey ? defByKey.get(bill.recurringKey) : undefined
+        if (!def || !bill.recurringPeriod) {
+          continue
+        }
+        const paidAmount = round2(Number(bill.paidAmount || 0))
+        const periodAmount = Number(bill.amount || def.amount)
+        const remainingAmount = round2(Math.max(0, periodAmount - paidAmount))
+        if (remainingAmount <= 0.005) {
+          continue
+        }
+        const dueDate = dayStart(new Date(bill.date))
+        items.push({
+          key: def.key, kind: def.kind, category: def.categoryId || null,
+          categoryName: def.categoryName, categorySystemKey: def.categorySystemKey,
+          title: def.title, supplier: def.supplier,
+          car: def.carId ? { _id: def.carId, name: def.carName || '', licensePlate: def.licensePlate } : null,
+          vendor: def.vendor, frequency: def.frequency, frequencyMonths: def.frequencyMonths,
+          dueDate, period: bill.recurringPeriod, amount: periodAmount,
+          paidAmount, remainingAmount,
+          status: dueStatusFor(dueDate, remainingAmount, paidAmount, now),
+          source: def.source, autoDebit: def.autoDebit,
+          expenseId: bill._id.toString(), superCategory: def.superCategory,
+          autoSource: def.autoSource, paperFiled: def.paperFiled,
+          paperExpiryDate: def.paperExpiryDate, scope: def.scope,
+          expenseKind: def.expenseKind, identity: def.identity,
+          document: def.document, blocksCar: false,
+          creditBalance: null, paymentsRemaining: null,
+        })
+      }
+    }
+  }
   const byDue = (a: bookcarsTypes.RecurringDueItem, b: bookcarsTypes.RecurringDueItem) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()
   const sortedItems = items.sort(byDue).slice(0, 200)
-  const itemKeys = new Set(sortedItems.map((i) => `${i.key}|${i.period}`))
+  // A setup with an UNPAID period waiting in To pay must not also
+  // list its next occurrence in Coming later (rent twice). A paid
+  // in-month row must not hide the next cycle either: after
+  // paying the patente, its renewal belongs in Coming later.
+  const waitingKeys = new Set(
+    sortedItems.filter((i) => i.remainingAmount > 0.005).map((i) => i.key),
+  )
   return {
     items: sortedItems,
     comingLater: comingLater
-      .filter((i) => !itemKeys.has(`${i.key}|${i.period}`))
+      .filter((i) => !waitingKeys.has(i.key))
       .sort(byDue)
       .slice(0, 200),
   }
@@ -611,6 +698,9 @@ export const list = async (req: Request, res: Response) => {
             frequency: row.frequency, frequencyMonths: row.frequencyMonths,
             endDate: row.endDate, paymentsCount: row.paymentsCount,
             paidTotal: paidTotalByKey.get(`obl:${row._id.toString()}`) || 0,
+            periods: periodExpenses
+              .filter((e) => e.recurringKey === `obl:${row._id.toString()}`)
+              .map((e) => ({ amount: Number(e.amount || 0), paidAmount: Number(e.paidAmount || 0) })),
           })
           : null
         // Earliest unpaid occurrence (overdue or future): the date
@@ -1148,6 +1238,11 @@ export const update = async (req: Request, res: Response) => {
       || String(payload.car || '') !== String(row.car || '')
       || String(resolved.identityKey || '') !== String(row.identityKey || '')
       || (resolved.paymentsCount ?? null) !== (row.paymentsCount ?? null)
+      // 28 Dec 2026 solve: endDate is structure like paymentsCount
+      // - shrinking it after recorded periods silently truncated
+      // the credit and made instalments vanish.
+      || (payload.endDate ? dayStart(payload.endDate).getTime() : null)
+        !== (row.endDate ? dayStart(new Date(row.endDate)).getTime() : null)
       || payload.firstDueDate.getTime() !== new Date(row.firstDueDate).getTime()
     if (structureChanged) {
       const recordedPeriod = await MaintenanceExpense.exists({
@@ -1190,12 +1285,47 @@ export const update = async (req: Request, res: Response) => {
       }
     }
     await row.populate([{ path: 'car', select: 'name licensePlate' }, { path: 'category', select: 'name systemKey active superCategory' }])
+    // 28 Dec 2026 solve: the update response carries the same
+    // balance/next-due truth as create+list, so an amount edit
+    // never leaves the UI showing a stale or unknown balance.
+    const updatePeriods = await MaintenanceExpense.find({
+      supplier: row.supplier, recurringKey: `obl:${row._id.toString()}`,
+    }).select('recurringPeriod amount paidAmount').lean()
+    const updateBalance = superCategory === bookcarsTypes.CarExpenseSuperCategory.Credit
+      ? creditBalanceFor({
+        amount: row.amount, anchor: new Date(row.firstDueDate),
+        frequency: row.frequency, frequencyMonths: row.frequencyMonths,
+        endDate: row.endDate, paymentsCount: row.paymentsCount,
+        paidTotal: updatePeriods.reduce((s, e) => s + Number(e.paidAmount || 0), 0),
+        periods: updatePeriods.map((e) => ({
+          amount: Number(e.amount || 0), paidAmount: Number(e.paidAmount || 0),
+        })),
+      })
+      : null
+    let updateNextDue: Date | null = null
+    if (row.active) {
+      const anchor = new Date(row.firstDueDate)
+      const paidByPeriod = new Map(updatePeriods.map((e) => [e.recurringPeriod, e]))
+      for (const occ of occurrencesBetween(
+        anchor, row.frequency, anchor, new Date(new Date().getFullYear() + 10, 0, 1),
+        { maxCount: row.paymentsCount || undefined, endDate: row.endDate, frequencyMonths: row.frequencyMonths },
+      )) {
+        const e = paidByPeriod.get(occ.period)
+        if ((e ? Number(e.amount || row.amount) : row.amount) - Number(e?.paidAmount || 0) > 0.005) {
+          updateNextDue = occ.dueDate
+          break
+        }
+      }
+    }
     res.json({
       ...row.toObject(),
       superCategory,
       scope: row.scope || scopeForCar(payload.car),
       expenseKind: expenseKindForObligation({ expenseKind: row.expenseKind, superCategory }),
       blocksCar: !!payload.car && superCategory === bookcarsTypes.CarExpenseSuperCategory.Paper,
+      creditBalance: updateBalance?.creditBalance ?? null,
+      paymentsRemaining: updateBalance?.paymentsRemaining ?? null,
+      nextDueDate: updateNextDue,
     })
   } catch (err) {
     logger.error(`[recurringObligation.update] ${i18n.t('ERROR')}`, err)
@@ -1266,7 +1396,7 @@ export const recordPayment = async (req: Request, res: Response) => {
       res.status(400).send('RECURRING_NEEDS_AMOUNT: Add the amount first (Add obligation), then record the payment.')
       return
     }
-    const defs = await buildDefs(req)
+    const defs = await buildDefs(req, { includeInactive: true })
     const def = defs.find((d) => d.key === key)
     // The selector that let a platform admin through the agency gate
     // must be the obligation's own agency, never another one.
@@ -1333,6 +1463,12 @@ export const recordPayment = async (req: Request, res: Response) => {
       covered = occurrences.length
         ? loanCoveredForOccurrence(occurrences[0].index, def.amount, paidByCar.get(def.carId) || 0)
         : 0
+    }
+    // 28 Dec 2026 solve: a deactivated setup can settle its
+    // recorded bill, never generate/pay a new period.
+    if (!def.active && !existing) {
+      res.status(409).send('RECURRING_INACTIVE: This setup is stopped. Only its recorded unpaid bill can still be paid - reactivate it to record new periods.')
+      return
     }
     const periodAmount = existing ? Number(existing.amount || def.amount) : def.amount
     const remaining = round2(Math.max(0, periodAmount - covered))

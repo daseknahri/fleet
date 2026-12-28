@@ -301,7 +301,13 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
       // A setup already waiting in To pay must not also show its
       // following occurrence in Coming later (rent twice). Once
       // this period is paid, the next one appears there.
-      const waitingKeys = new Set((dueResult.items || []).map((item) => item.key))
+      // Paid in-month rows do not hide the next cycle: after
+      // paying the patente, its renewal shows in Coming later.
+      const waitingKeys = new Set(
+        (dueResult.items || [])
+          .filter((item) => item.remainingAmount > 0.005)
+          .map((item) => item.key),
+      )
       setComingLater((dueResult.comingLater || []).filter((item) => !waitingKeys.has(item.key)))
       setObligations((obligationRows || []).filter((o) => o.active))
       setCashflow(cashflowResult)
