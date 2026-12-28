@@ -142,6 +142,7 @@
     "__tests__/ownerTestLaneC20261226.integration.test.ts",
     "__tests__/ownerLaneA20261226.integration.test.ts",
     "__tests__/toFixedUndefined20261226.test.ts",
+    "__tests__/gaCarproOnboard20261228.test.ts",
     "dist",
     "node_modules"
   ],
