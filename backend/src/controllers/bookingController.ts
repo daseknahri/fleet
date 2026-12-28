@@ -3929,7 +3929,15 @@ export const update = async (req: Request, res: Response) => {
 export const updateStatus = async (req: Request, res: Response) => {
   try {
     const { body }: { body: bookcarsTypes.UpdateStatusPayload } = req
-    const { ids: _ids, status } = body
+    const { ids: _ids, status } = body || ({} as bookcarsTypes.UpdateStatusPayload)
+    // Harden 28 Dec: a malformed body (missing/non-array ids, bad
+    // ObjectId, missing status) is a client error, never a 500.
+    if (!Array.isArray(_ids) || _ids.length === 0 || typeof status !== 'string' || !status
+      || !_ids.every((id) => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id))
+      || !Object.values(bookcarsTypes.BookingStatus).includes(status as bookcarsTypes.BookingStatus)) {
+      res.status(400).send('ids (non-empty array of booking ids) and status are required')
+      return
+    }
     const ids = _ids.map((id) => new mongoose.Types.ObjectId(id))
     const paymentStatuses = new Set<string>([
       bookcarsTypes.BookingStatus.Deposit,

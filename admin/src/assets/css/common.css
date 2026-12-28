@@ -1,3 +1,11 @@
+/* Harden 28 Dec: RTL load-time wide fixed bars shifted the whole
+   page (scrollX -272, form clipped at 390px Arabic). Clip, not
+   hidden, so position:sticky keeps working. */
+html,
+body {
+  overflow-x: clip;
+}
+
 :root {
   --toastify-color-progress-info: #fff !important;
   --toastify-color-progress-bgo: .6 !important;

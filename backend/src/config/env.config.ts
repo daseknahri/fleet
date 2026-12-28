@@ -1014,13 +1014,16 @@ export const validateProductionSecrets = (
   ])
   const errors: string[] = []
   const placeholders: Record<string, string> = {
-    BC_STRIPE_SECRET_KEY: 'STRIPE_SECRET_KEY',
+    BC_IPINFO_API_KEY: 'dev-placeholder-ipinfo',
+    BC_EXPO_ACCESS_TOKEN: 'dev-placeholder-expo',
+    BC_SMTP_PASS: 'dev-placeholder-smtp',
+    BC_STRIPE_SECRET_KEY: 'dev-placeholder-stripe',
     BC_PAYPAL_CLIENT_ID: 'PAYPAL_CLIENT_ID',
-    BC_PAYPAL_CLIENT_SECRET: 'PAYPAL_CLIENT_SECRET',
-    BC_FACEBOOK_APP_SECRET: 'FACEBOOK_APP_SECRET',
-    BC_RECAPTCHA_SECRET: 'RECAPTCHA_SECRET',
-    BC_COOKIE_SECRET: 'bookcars',
-    BC_JWT_SECRET: 'bookcars',
+    BC_PAYPAL_CLIENT_SECRET: 'dev-placeholder-paypal',
+    BC_FACEBOOK_APP_SECRET: 'dev-placeholder-facebook',
+    BC_RECAPTCHA_SECRET: 'dev-placeholder-recaptcha',
+    BC_COOKIE_SECRET: 'dev-placeholder-cookie',
+    BC_JWT_SECRET: 'dev-placeholder-jwt',
   }
   const secretVars = Object.keys(values).filter((name) => !disabledVars.has(name))
   for (const name of secretVars) {

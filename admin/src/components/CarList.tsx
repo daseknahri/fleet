@@ -449,7 +449,7 @@ const CarList = ({
               return (
                 <article key={car._id}>
                   <div className="car">
-                    <img src={bookcarsHelper.joinURL(env.CDN_CARS, car.image)} alt={car.name?.trim() ? car.name : strings.UNNAMED_CAR} className="car-img" />
+                    <img src={bookcarsHelper.joinURL(env.CDN_CARS, car.image) || undefined} alt={car.name?.trim() ? car.name : strings.UNNAMED_CAR} className="car-img" />
                     <div className="car-footer">
                       <div className="car-footer-row1">
                         <div className="rating">

@@ -200,7 +200,7 @@ const UserList = ({
 
           if (__user.avatar) {
             if (__user.type === bookcarsTypes.RecordType.Supplier) {
-              userAvatar = <img src={bookcarsHelper.joinURL(env.CDN_USERS, row.avatar)} alt="" />
+              userAvatar = <img src={bookcarsHelper.joinURL(env.CDN_USERS, row.avatar) || undefined} alt="" />
             } else {
               const userAvatarUrl = __user.avatar
                 ? ((__user.avatar.startsWith('https://') || __user.avatar.startsWith('http://')) ? __user.avatar : bookcarsHelper.joinURL(env.CDN_USERS, __user.avatar))
