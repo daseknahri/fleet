@@ -41,6 +41,7 @@ import type { DeliveryLegForm } from '@/components/DeliveryFields'
 import { strings as trashStrings } from '@/lang/trash'
 import { visuallyHidden } from '@mui/utils'
 import * as helper from '@/utils/helper'
+import { signingWhatsAppUrl } from '@/utils/whatsapp'
 import { isCommissionValueValid } from '@/utils/formValidation'
 import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
@@ -287,6 +288,7 @@ const UpdateBooking = () => {
   // this component's state (it is the sole live copy of the capability
   // token); booking payloads carry only the derived signed state.
   const [signingLink, setSigningLink] = useState('')
+  const [signingExpiresAt, setSigningExpiresAt] = useState('')
   const [signingBusy, setSigningBusy] = useState(false)
 
   const {
@@ -616,6 +618,7 @@ const UpdateBooking = () => {
     try {
       const link = await BookingService.issueSigningLink(booking._id)
       setSigningLink(link.url)
+      setSigningExpiresAt(link.expiresAt ? String(link.expiresAt) : '')
     } catch (err) {
       helper.error(err, helper.getErrorMessage(err))
     } finally {
@@ -635,6 +638,23 @@ const UpdateBooking = () => {
     }
   }
 
+  // Lane E 28 Dec 2026: wa.me send for the signing link, same level as
+  // the contract/invoice sends. Null = no usable client phone.
+  const signingWaUrl = () => signingWhatsAppUrl({
+    phone: typeof booking?.driver !== 'string' ? booking?.driver?.phone : undefined,
+    template: strings.SIGNING_WA_MESSAGE,
+    clientName: typeof booking?.driver !== 'string' ? booking?.driver?.fullName || '' : '',
+    link: signingLink,
+    expiresText: signingExpiresAt ? formatAgencyDateTime(signingExpiresAt) : '',
+  })
+
+  const handleWhatsAppSigningLink = () => {
+    const url = signingWaUrl()
+    if (url) {
+      globalThis.open(url, '_blank', 'noopener,noreferrer')
+    }
+  }
+
   const handleRevokeSigningLink = async () => {
     if (!booking?._id) {
       return
@@ -644,6 +664,7 @@ const UpdateBooking = () => {
       const status = await BookingService.revokeSigningLink(booking._id)
       if (status === 200) {
         setSigningLink('')
+        setSigningExpiresAt('')
         helper.info(strings.SIGNING_REVOKED)
       } else {
         helper.error()
@@ -1931,6 +1952,9 @@ const UpdateBooking = () => {
                         />
                       </FormControl>
                     )}
+                    {signingLink && signingExpiresAt && (
+                      <p>{strings.SIGNING_EXPIRES.replace('{date}', formatAgencyDateTime(signingExpiresAt))}</p>
+                    )}
                     <div className="buttons">
                       <Button variant="contained" className="btn-primary btn-margin-bottom" size="small" onClick={handleIssueSigningLink} disabled={signingBusy}>
                         {strings.SIGNING_ISSUE}
@@ -1938,6 +1962,11 @@ const UpdateBooking = () => {
                       {signingLink && (
                         <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleCopySigningLink} disabled={signingBusy}>
                           {strings.SIGNING_COPY}
+                        </Button>
+                      )}
+                      {signingLink && (
+                        <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleWhatsAppSigningLink} disabled={signingBusy || !signingWaUrl()} title={!signingWaUrl() ? strings.SIGNING_WA_NO_PHONE : undefined}>
+                          {strings.SIGNING_WHATSAPP}
                         </Button>
                       )}
                       {signingLink && (

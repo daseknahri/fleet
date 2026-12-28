@@ -124,3 +124,29 @@ export const dailyWhatsAppUrl = (input: DailyWhatsAppInput): string | null => {
   }).replace(/\s+/g, ' ').trim()
   return buildWhatsAppUrl(input.phone, message)
 }
+
+/**
+ * Lane E 28 Dec 2026 — remote-signing link send. Same wa.me level as the
+ * contract/invoice sends: the operator's WhatsApp sends a prefilled
+ * message carrying the capability link; nothing is sent by the product.
+ * Null when there is no link or no usable client phone.
+ */
+export interface SigningWhatsAppInput {
+  phone?: string | null
+  template: string
+  clientName: string
+  link: string
+  expiresText?: string
+}
+
+export const signingWhatsAppUrl = (input: SigningWhatsAppInput): string | null => {
+  if (!input.link) {
+    return null
+  }
+  const message = formatTemplate(input.template, {
+    client: input.clientName,
+    link: input.link,
+    expires: input.expiresText || '',
+  }).replace(/\s+/g, ' ').trim()
+  return buildWhatsAppUrl(input.phone, message)
+}
