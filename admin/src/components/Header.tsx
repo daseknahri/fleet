@@ -165,10 +165,10 @@ const Header = ({
   const [collapsedSections, setCollapsedSections] = useState<string[]>(() => {
     try {
       const saved = window.sessionStorage.getItem(DRAWER_COLLAPSED_KEY)
-      return saved ? (JSON.parse(saved) as string[]) : ['fleet-people', 'settings-help']
+      return saved ? (JSON.parse(saved) as string[]) : ['finance', 'fleet-people', 'settings-help']
     } catch {
       // Session storage unavailable — rare sections start collapsed.
-      return ['fleet-people', 'settings-help']
+      return ['finance', 'fleet-people', 'settings-help']
     }
   })
 
@@ -453,7 +453,7 @@ globalThis.clearTimeout(timer)
         { path: '/agents', label: strings.AGENTS, icon: <AgentsIcon />, visible: showAgents },
         { path: '/team', label: strings.TEAM, icon: <TeamIcon />, visible: showTeam },
         { path: '/locations', label: strings.LOCATIONS, icon: <LocationsIcon />, visible: true },
-        { path: '/countries', label: strings.COUNTRIES, icon: <CountriesIcon />, visible: true },
+        { path: '/countries', label: strings.COUNTRIES, icon: <CountriesIcon />, visible: showCommercial },
         { path: '/imports', label: strings.IMPORTS, icon: <ImportsIcon />, visible: showImports },
         { path: '/suppliers', label: strings.COMPANIES, icon: <SuppliersIcon />, visible: showPlatformOnly },
         { path: '/users', label: strings.USERS, icon: <UsersIcon />, visible: showPlatformOnly },
@@ -466,7 +466,7 @@ globalThis.clearTimeout(timer)
         { path: '/settings', label: strings.SETTINGS, icon: <SettingsIcon />, visible: true },
         { path: '/bank-details', label: strings.BANK_DETAILS, icon: <BankDetailsIcon />, visible: !!bankDetails?.showBankDetailsPage },
         { path: '/billing', label: strings.BILLING, icon: <PricingIcon />, visible: showCommercial },
-        { path: '/pricing', label: strings.PRICING, icon: <PricingIcon />, visible: true },
+        { path: '/pricing', label: strings.PRICING, icon: <PricingIcon />, visible: !showCommercial },
         { path: '/setup', label: strings.SETUP, icon: <SetupIcon />, visible: showCommercial },
         { path: '/go-live', label: strings.GO_LIVE, icon: <ApprovalsIcon />, visible: showCommercial },
         { path: '/trash', label: strings.TRASH, icon: <TrashIcon />, visible: showTrash },

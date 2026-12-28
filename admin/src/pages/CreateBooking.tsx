@@ -1108,7 +1108,7 @@ const CreateBooking = () => {
                   : strings.PREVIEW_HINT}
               </span>
               <div className="buttons">
-                <Button variant="contained" className="btn-secondary" size="small" onClick={() => navigate('/')}>
+                <Button variant="contained" className="btn-secondary" size="small" onClick={() => navigate('/bookings')}>
                   {commonStrings.CANCEL}
                 </Button>
                 <Button type="submit" variant="contained" className="btn-primary" size="small" disabled={isSubmitting || reservedLoadFailed}>

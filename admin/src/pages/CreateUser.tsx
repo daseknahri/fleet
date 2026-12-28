@@ -23,6 +23,7 @@ import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissi
 import AccessDenied from '@/components/AccessDenied'
 import env from '@/config/env.config'
 import { strings as commonStrings } from '@/lang/common'
+import CompactSection from '@/components/CompactSection'
 import { strings as helpStrings } from '@/lang/help-texts'
 import HelpIcon from '@/components/HelpIcon'
 import { strings as csStrings } from '@/lang/create-supplier'
@@ -535,6 +536,7 @@ const CreateUser = () => {
                     </>
                   )}
 
+                  <CompactSection id="create-client-identity" title={commonStrings.IDENTITY}>
                   <FormControl fullWidth margin="dense">
                     <InputLabel>{commonStrings.CIN_NUMBER}</InputLabel>
                     <Input {...register('cinNumber')} type="text" autoComplete="off" error={!!errors.cinNumber} />
@@ -586,6 +588,7 @@ const CreateUser = () => {
                       language={(user && user.language) || env.DEFAULT_LANGUAGE}
                     />
                   </FormControl>
+                  </CompactSection>
                 </>
               )}
 

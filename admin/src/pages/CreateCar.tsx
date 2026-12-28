@@ -200,7 +200,7 @@ const CreateCar = () => {
   const [showBuybackFields, setShowBuybackFields] = useState(false)
   const hasGarage = !!(garageNameWatch || garageSince || garageExpectedBack)
   // More opens itself only to reveal a validation error inside it.
-  const moreHasErrors = !!(errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate)
+  const moreHasErrors = !!(errors.franchiseAmount || errors.franchiseReducedAmount || errors.franchiseBuybackDailyRate || errors.co2 || errors.tankCapacityLitres || errors.rating)
 
   const handleBeforeUpload = () => {
     setLoading(true)
@@ -781,6 +781,13 @@ const CreateCar = () => {
               />
             </FormControl>
 
+            {/* 27 Dec 2026 dedup: car form = car identity + rental
+                terms only. Papers/credit/expenses are created in
+                Expenses (one door); existing values round-trip
+                unchanged on save. Insurance type/franchise stay:
+                they are rental terms, not an expense. */}
+            <details className="car-help-details" open={moreHasErrors || undefined}>
+              <summary>{strings.CAR_MORE_OPTIONAL}</summary>
             <FormControl fullWidth margin="dense">
               <MultimediaList
                 label={strings.MULTIMEDIA}
@@ -839,13 +846,6 @@ const CreateCar = () => {
                 />
               </FormControl>
 
-            {/* 27 Dec 2026 dedup: car form = car identity + rental
-                terms only. Papers/credit/expenses are created in
-                Expenses (one door); existing values round-trip
-                unchanged on save. Insurance type/franchise stay:
-                they are rental terms, not an expense. */}
-            <details className="car-help-details" open={moreHasErrors || undefined}>
-              <summary>{strings.CAR_MORE_OPTIONAL}</summary>
 
             {/* Owner controls (19 Dec 2026): per-car insurance type +
                 franchise + rachat price, editable by Owner/Manager.

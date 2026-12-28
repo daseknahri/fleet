@@ -1246,9 +1246,6 @@ const UpdateBooking = () => {
                       {strings.RESEND_CONFIRMATION}
                     </Button>
                   )}
-                  <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/')}>
-                    {strings.BACK_TO_DASHBOARD}
-                  </Button>
                 </div>
               </div>
               {/* R11-N05 — read-only inspection mode: the fieldset
