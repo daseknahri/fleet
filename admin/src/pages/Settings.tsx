@@ -309,9 +309,6 @@ const Settings = () => {
                 <Input id="settings-bio" {...register('bio')} type="text" autoComplete="off" multiline minRows={2} />
               </FormControl>
               <div className="buttons">
-                <Button variant="contained" className="btn-primary btn-margin btn-margin-bottom" size="small" onClick={() => navigate('/change-password')}>
-                  {commonStrings.RESET_PASSWORD}
-                </Button>
                 <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={isSubmitting}>
                   {commonStrings.SAVE}
                 </Button>
