@@ -881,6 +881,19 @@ export const getLocations = async (req: Request, res: Response) => {
         },
         { $unwind: { path: '$value', preserveNullAndEmptyArrays: false } },
         { $addFields: { name: '$value.value' } },
+        // Integration fix (28 Dec 2026): populate every language
+        // value, not just the requested one. Declared
+        // Location.values is LocationValue[] and setup readiness
+        // checks French + Arabic names from this list; returning
+        // raw ObjectIds made that check unpassable on live data.
+        {
+          $lookup: {
+            from: 'LocationValue',
+            localField: 'values',
+            foreignField: '_id',
+            as: 'values',
+          },
+        },
 
         {
           $lookup: {

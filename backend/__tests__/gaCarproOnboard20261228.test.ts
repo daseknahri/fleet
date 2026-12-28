@@ -147,4 +147,14 @@ describe('lane D onboarding readiness (28 Dec 2026)', () => {
       expect(lang.split(key).length - 1).toBe(4)
     }
   })
+  test('locations list API populates every language value (live wiring)', () => {
+    const controller = read('backend/src/controllers/locationController.ts')
+    const getLocations = controller.slice(
+      controller.indexOf('export const getLocations ='),
+      controller.indexOf('export const getLocationsWithPosition'),
+    )
+    // Declared Location.values is LocationValue[]; raw ObjectIds made
+    // the French+Arabic setup check unpassable on live data.
+    expect(getLocations).toContain("as: 'values'")
+  })
 })
