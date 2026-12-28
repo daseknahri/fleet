@@ -46,6 +46,18 @@ export interface SetupStep {
 export interface SetupProgress {
   steps: SetupStep[]
   doneCount: number
+  /**
+   * Lane D (28 Dec 2026): the agency can already receive real
+   * bookings when the money contact (WhatsApp+single RIB), a real
+   * pickup location and one bookable car are done. Clients / cash /
+   * first completed contract are first-success proof, not setup
+   * prerequisites -- a trial agency must see "ready" before its
+   * first customer exists, not a permanent incomplete checklist.
+   */
+  readyToReceiveBookings: boolean
+  /** Done/total over setup steps only (excl. first-success steps). */
+  setupDoneCount: number
+  setupTotal: number
   /** Steps that could not be read (permission/error) — never done, never "missing". */
   unknownCount: number
   total: number
@@ -87,6 +99,15 @@ export interface SetupCarSnapshot {
   technicalInspectionExpiryDate?: string | Date | null
   vignetteExpiryDate?: string | Date | null
   documents?: unknown[] | null
+  /** Pickup locations assigned to the car; undefined = not read. */
+  locations?: unknown[] | null
+}
+
+export interface SetupLocationSnapshot {
+  name?: string | null
+  /** Localized names; a location with no Arabic value is invisible
+   *  in the Arabic storefront/admin (proven live 28 Dec 2026). */
+  values?: { language?: string | null, value?: string | null }[] | null
 }
 
 export interface SetupClientSnapshot {
@@ -105,6 +126,8 @@ export interface SetupSnapshot {
   bankIban?: string | null
   /** null/undefined = unreadable; otherwise location names. */
   locationNames?: (string | null | undefined)[] | null
+  /** Richer location rows (localized values); preferred when read. */
+  locations?: SetupLocationSnapshot[] | null
   cars?: SetupCarSnapshot[] | null
   clients?: SetupClientSnapshot[] | null
   memberships?: { role?: string | null, status?: string | null }[] | null
@@ -188,6 +211,17 @@ const realRib = (v: unknown): boolean => {
   const compact = text(v).replace(/[\s-]/g, '')
   return /^\d{24}$/.test(compact) && !isPlaceholderDigits(compact)
 }
+/**
+ * Canonical 24-digit RIB for comparison: a Moroccan IBAN is
+ * MA + 2 check digits + the 24-digit RIB, so MA-prefixed bank
+ * details and a bare profile RIB naming the same account match.
+ * Returns '' when the value is not a real RIB/IBAN shape.
+ */
+const canonicalRib = (v: unknown): string => {
+  const compact = text(v).replace(/[\s-]/g, '').toUpperCase()
+  const rib = /^MA\d{2}(\d{24})$/.test(compact) ? compact.slice(4) : compact
+  return realRib(rib) ? rib : ''
+}
 /** ICE is exactly 15 digits and nothing else (separators aside). */
 const realIce = (v: unknown): boolean => {
   const compact = text(v).replace(/[\s-]/g, '')
@@ -239,7 +273,19 @@ const whatsappRibStep = (s: SetupSnapshot): SetupStep => {
     ? 'unknown'
     : realPhone(supplier.whatsappNumber) ? 'ok' : 'missing'
   const bankRead = typeof s.bankIban === 'string'
-  const ribOk = realRib(supplier?.rib) || (bankRead && realRib(s.bankIban))
+  // Two RIB homes exist (supplier profile + bank details) and the
+  // storefront shows bank-details IBAN first while booking/invoice
+  // surfaces use the profile RIB. Both real but different = the
+  // customer can be shown two accounts; never tick that done.
+  const profileRib = canonicalRib(supplier?.rib)
+  const bankRib = bankRead ? canonicalRib(s.bankIban) : ''
+  if (profileRib && bankRib && profileRib !== bankRib) {
+    return step('whatsapp-rib', 'todo', [
+      ...(whatsapp === 'missing' ? ['WHATSAPP'] : []),
+      'RIB_MISMATCH',
+    ])
+  }
+  const ribOk = Boolean(profileRib || bankRib)
   const rib: 'ok' | 'missing' | 'unknown' = ribOk
     ? 'ok'
     : supplier && bankRead ? 'missing' : 'unknown'
@@ -253,6 +299,26 @@ const whatsappRibStep = (s: SetupSnapshot): SetupStep => {
 }
 
 const locationsStep = (s: SetupSnapshot): SetupStep => {
+  // Rich rows: one real location named in French AND Arabic. A
+  // location missing a language value is invisible in that UI
+  // language, so a French-only pickup point silently loses every
+  // Arabic customer -- that is not a finished setup step.
+  if (Array.isArray(s.locations)) {
+    const rows = objects(s.locations)
+    const named = rows.filter((l) => realText(l.name)
+      || (Array.isArray(l.values) && l.values.some((v) => realText(v?.value))))
+    if (named.length === 0) return step('locations', 'todo', ['LOCATION'])
+    const bilingual = named.some((l) => {
+      const values = Array.isArray(l.values) ? l.values : []
+      const has = (lang: string) => values.some(
+        (v) => text(v?.language).toLowerCase().startsWith(lang) && realText(v?.value),
+      )
+      return has('fr') && has('ar')
+    })
+    return bilingual
+      ? step('locations', 'done')
+      : step('locations', 'todo', ['LOCATION_LANG'])
+  }
   if (!Array.isArray(s.locationNames)) return step('locations', 'unknown')
   const real = s.locationNames.filter((n) => realText(n))
   return real.length > 0 ? step('locations', 'done') : step('locations', 'todo', ['LOCATION'])
@@ -275,6 +341,10 @@ const carMissing = (car: SetupCarSnapshot): string[] => {
     ['TECHNICAL', hasFutureDate(car.technicalInspectionExpiryDate)],
     ['VIGNETTE', hasFutureDate(car.vignetteExpiryDate)],
     ['CAR_SCAN', Array.isArray(car.documents) && car.documents.length > 0],
+    // A bookable car with no pickup location cannot be found or
+    // collected by a storefront customer. Only judged when the
+    // locations array was actually read (undefined = unknown).
+    ['CAR_LOCATION', !Array.isArray(car.locations) || car.locations.length > 0],
     // Available last: a car must not go live before price/photos/papers.
     ['CAR', car.available === true && !isTestValue(car.name)],
   ]
@@ -369,10 +439,18 @@ export const computeSetupProgress = (snapshot: SetupSnapshot | null | undefined)
   }
   const doneCount = steps.filter((x) => x.status === 'done').length
   const unknownCount = steps.filter((x) => x.status === 'unknown').length
-  // Next step = first known-todo step. An unknown step may already
-  // be done (unreadable != missing), so it must never hijack the
-  // next-action CTA; unknowns are handled by the retry button.
-  const next = steps.find((x) => x.status === 'todo')
+  // Setup steps finish before first-success steps are even possible
+  // (no client / cash / completed contract exists before go-live),
+  // so the next-action CTA walks setup first, go-live included,
+  // and only then points at first-success proof. An unknown step
+  // may already be done (unreadable != missing), so it must never
+  // hijack the CTA; unknowns are handled by the retry button.
+  const setupIds: SetupStepId[] = [
+    'profile', 'whatsapp-rib', 'locations', 'cars', 'logins', 'go-live',
+  ]
+  const isDone = (id: SetupStepId) => steps.some((x) => x.id === id && x.status === 'done')
+  const next = steps.find((x) => x.status === 'todo' && setupIds.includes(x.id))
+    || steps.find((x) => x.status === 'todo')
   return {
     steps,
     doneCount,
@@ -380,5 +458,8 @@ export const computeSetupProgress = (snapshot: SetupSnapshot | null | undefined)
     total: steps.length,
     complete: doneCount === steps.length,
     nextStepId: next ? next.id : null,
+    readyToReceiveBookings: isDone('whatsapp-rib') && isDone('locations') && isDone('cars'),
+    setupDoneCount: steps.filter((x) => setupIds.includes(x.id) && x.status === 'done').length,
+    setupTotal: setupIds.length,
   }
 }

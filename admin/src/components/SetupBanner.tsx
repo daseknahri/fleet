@@ -45,9 +45,11 @@ const SetupBanner = () => {
             .replace('{total}', String(progress.total))}
         </strong>
         <span>
-          {nextTitle
-            ? strings.NEXT_STEP.replace('{step}', nextTitle)
-            : strings.BANNER_BODY}
+          {progress.readyToReceiveBookings
+            ? strings.READY_TO_RECEIVE
+            : nextTitle
+              ? strings.NEXT_STEP.replace('{step}', nextTitle)
+              : strings.BANNER_BODY}
         </span>
         {progress.unknownCount > 0 && (
           <span>

@@ -100,6 +100,9 @@ const Setup = () => {
               {!progress.complete && next && (
                 <span>{strings.NEXT_STEP.replace('{step}', next.title)}</span>
               )}
+              {!progress.complete && progress.readyToReceiveBookings && (
+                <span>{strings.READY_TO_RECEIVE}</span>
+              )}
               {progress.unknownCount > 0 && (
                 <span>
                   {strings.UNKNOWN_COUNT.replace('{count}', String(progress.unknownCount))}

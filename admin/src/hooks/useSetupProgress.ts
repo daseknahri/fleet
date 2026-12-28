@@ -156,6 +156,12 @@ export const useSetupProgress = (): SetupProgressState => {
           .then((result) => {
             const rows = rowsOf<bookcarsTypes.Location>(result)
             snapshot.locationNames = rows ? rows.map((l) => l.name) : null
+            // Rich rows carry the localized values: the locations
+            // step requires a French + Arabic name (a location
+            // missing a language is invisible in that UI).
+            snapshot.locations = rows
+              ? rows.map((l) => ({ name: l.name, values: l.values }))
+              : null
           }))
       }
       if (supplierId && can(AgencyPermission.ReadFleet)) {
