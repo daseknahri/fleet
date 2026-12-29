@@ -591,7 +591,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         default: {
           checkout: {
             sessions: {
-              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'canceled', metadata: { bookingId: booking2._id.toString() } })),
+              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'canceled', metadata: { bookingId: booking2?._id.toString() } })),
             },
           },
         },
