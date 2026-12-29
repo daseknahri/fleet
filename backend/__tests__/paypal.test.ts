@@ -222,6 +222,9 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
 
 
       const mockPayPalOrder = (overrides = {}, unitOverrides = {}) => ({
+        // R7 stale sweep: check-paypal-order verifies order id + a
+        // COMPLETED capture with matching amount/currency (F1).
+        id: orderId,
         status: 'COMPLETED',
         purchase_units: [
           {
@@ -231,7 +234,11 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
               currency_code: env.BASE_CURRENCY,
             },
             payments: {
-              captures: [{ id: 'CAPTURE-123' }],
+              captures: [{
+              id: 'CAPTURE-123',
+              status: 'COMPLETED',
+              amount: { value: '312.00', currency_code: env.BASE_CURRENCY },
+            }],
             },
             ...unitOverrides,
           },
