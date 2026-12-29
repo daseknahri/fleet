@@ -53,7 +53,9 @@ const parseEnv = (text: string): Record<string, string> => {
   const out: Record<string, string> = {}
   for (const line of text.split(/\r?\n/)) {
     const match = line.match(/^([A-Z][A-Z0-9_]*)=(.*)$/)
-    if (match) { out[match[1]] = match[2] }
+    if (match) {
+      out[match[1]] = match[2]
+    }
   }
   return out
 }
@@ -202,7 +204,9 @@ describe('R24 provision <-> compose <-> Dockerfile parity (gap-hunt #3)', () => 
     expect(dockerBrand).toEqual(expected)
     // brandCore reads a subset by name (the rest via REQUIRED list /
     // dynamic empty-fleet keys); it must never read an unwired key.
-    for (const key of coreBrand) { expect(expected).toContain(key) }
+    for (const key of coreBrand) {
+      expect(expected).toContain(key)
+    }
     // AR/ES empty-fleet reaches the build (ARG + ENV + compose arg).
     for (const lang of ['AR', 'ES']) {
       expect(dockerfile).toContain('ARG VITE_BC_BRAND_EMPTY_FLEET_' + lang + '=')
