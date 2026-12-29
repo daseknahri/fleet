@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Alert,
@@ -261,7 +261,6 @@ const UpdateBooking = () => {
   const [amendTo, setAmendTo] = useState('')
   // Opfix27 A - explicit 00:00 confirmations (new midnight endpoint
   // only; a stored midnight left unchanged needs none).
-  const [midnightConfirmed, setMidnightConfirmed] = useState(false)
   const [amendMidnightConfirmed, setAmendMidnightConfirmed] = useState(false)
   const [amendReason, setAmendReason] = useState('')
   const [amendExceptionReason, setAmendExceptionReason] = useState('')
@@ -544,37 +543,6 @@ const UpdateBooking = () => {
     })
   }
 
-  // R15 — no-show on the booking detail (was Payments-menu only).
-  const handleMarkNoShow = async () => {
-    if (!booking?._id) return
-    // Ruling 21 Dec 2026 — show the actual money before confirming:
-    // rent + deposit collected, total kept (first day max), deposit
-    // refunded and total refunded, from the backend no-show plan.
-    let amounts = ''
-    try {
-      const plan = await BookingService.getRefundPlan(booking._id)
-      const firstDay = plan.firstDayRent ?? plan.keptPerD2 ?? 0
-      const keptTotal = plan.noShowKeptAmount ?? Math.min(firstDay, plan.rentPaid + plan.depositPaid)
-      const depositRefund = plan.noShowDepositRefund ?? plan.depositPaid
-      const totalRefund = plan.noShowTotalRefund ?? Math.max(0, plan.rentPaid + plan.depositPaid - keptTotal)
-      amounts = ` ${strings.CANCEL_REFUND_PLAN_RENT}: ${bookcarsHelper.formatPrice(plan.rentPaid, plan.currency, language)} · ${strings.CANCEL_REFUND_PLAN_DEPOSIT}: ${bookcarsHelper.formatPrice(plan.depositPaid, plan.currency, language)} · ${strings.NO_SHOW_KEPT}: ${bookcarsHelper.formatPrice(keptTotal, plan.currency, language)} · ${strings.NO_SHOW_DEPOSIT_REFUND}: ${bookcarsHelper.formatPrice(depositRefund, plan.currency, language)} · ${strings.CANCEL_REFUND_PLAN_TOTAL}: ${bookcarsHelper.formatPrice(totalRefund, plan.currency, language)}. ${helpStrings.HELP_NO_SHOW_MONEY}`
-    } catch {
-      amounts = ` ${helpStrings.LOAD_FAILED_RETRY} ${helpStrings.HELP_NO_SHOW_MONEY}`
-    }
-    setConfirmSuccessMessage(strings.NO_SHOW_DONE)
-    setConfirmRequest({
-      title: strings.NO_SHOW,
-      body: `${strings.NO_SHOW_BODY}${amounts}`,
-      confirmLabel: strings.NO_SHOW,
-      danger: true,
-      onConfirm: async () => {
-        const updated = await BookingService.markNoShow(booking._id as string)
-        setBooking(updated)
-        setValue('status', updated.status)
-      },
-    })
-  }
-
   // R2-B02 - re-send the confirmation email for this booking.
   const handleResendConfirmation = async () => {
     if (!booking?._id) {
@@ -732,9 +700,12 @@ const UpdateBooking = () => {
         driver: data.driver?._id,
         pickupLocation: data.pickupLocation?._id!,
         dropOffLocation: data.dropOffLocation?._id!,
-        from: data.from!,
-        to: data.to!,
-        status: data.status as bookcarsTypes.BookingStatus,
+        // Doors v2 (29 Dec 2026): dates move only through Amend and
+        // status only through the named lifecycle actions, so Save
+        // always sends the stored dates/status back unchanged.
+        from: new Date(booking.from),
+        to: new Date(booking.to),
+        status: booking.status,
         cancellation: data.cancellation,
         amendments: data.amendments,
         theftProtection: data.theftProtection,
@@ -803,9 +774,6 @@ const UpdateBooking = () => {
         payload = { booking: _booking }
       }
 
-      if (midnightConfirmed) {
-        payload.confirmMidnightTimes = true
-      }
       const _status = await BookingService.update(payload)
 
       if (_status === 200) {
@@ -1023,8 +991,38 @@ const UpdateBooking = () => {
     && ![bookcarsTypes.ContractLifecycle.Active, bookcarsTypes.ContractLifecycle.ReturnReview]
       .includes(booking?.lifecycle as bookcarsTypes.ContractLifecycle)
   const showDangerZone = showCancelBooking || showNoShow || showDeleteBooking
+  // Doors v2 (29 Dec 2026): a completed/cancelled contract is locked —
+  // no edit form, no Save, no Amend. Dates move only through Amend
+  // (canAmend), status only through the named lifecycle actions, and
+  // no-show only through the Situation staff-call trio.
+  const bookingTerminal = !!booking && (
+    [bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
+    || [bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled]
+      .includes(booking.lifecycle as bookcarsTypes.ContractLifecycle))
+  const canAmend = !readOnlyInspection && !!booking && !bookingTerminal
+    && booking.lifecycle !== bookcarsTypes.ContractLifecycle.ReturnReview
   const showNextAction = !!nextAction && !isAccountant
-  const showStickyBar = showNextAction || !readOnlyInspection
+  const showStickyBar = showNextAction || (!readOnlyInspection && !bookingTerminal)
+  // Doors v2: the danger zone no longer marks no-show itself; it
+  // routes to the one no-show door, the Situation staff-call trio.
+  const scrollToNoShow = () => {
+    const target = document.getElementById('resv-noshow')
+      || document.querySelector('[data-testid="booking-situation-actions"]')
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (target instanceof HTMLElement) {
+      target.setAttribute('tabindex', '-1')
+      target.focus({ preventScroll: true })
+    }
+  }
+  // Arriving from Payments (#resv-noshow) lands on the same door.
+  useEffect(() => {
+    if (booking?._id && window.location.hash === '#resv-noshow') {
+      const timer = window.setTimeout(scrollToNoShow, 600)
+      return () => window.clearTimeout(timer)
+    }
+    return undefined
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [booking?._id])
   const scrollToContractOperations = () => {
     const target = document.getElementById('contract-operations')
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -1197,6 +1195,9 @@ const UpdateBooking = () => {
           {readOnlyInspection && (
             <Alert severity="info" sx={{ mt: 1 }}>{isAccountant ? bsStrings.ACCOUNTANT_READ_ONLY : strings.READ_ONLY_NOTICE}</Alert>
           )}
+          {bookingTerminal && !readOnlyInspection && (
+            <Alert severity="info" sx={{ mt: 1 }} data-testid="terminal-locked-notice">{strings.TERMINAL_LOCKED_NOTICE}</Alert>
+          )}
           {booking.overlapException && (
             <div className="overlap-exception-record">
               <span>{strings.OVERLAP_EXCEPTION_RECORDED}</span>
@@ -1259,7 +1260,7 @@ const UpdateBooking = () => {
                   <bdi dir="ltr">{bookcarsHelper.formatPrice(price, commonStrings.CURRENCY, language)}</bdi>
                 </span>
               )}
-              {!readOnlyInspection && (
+              {!readOnlyInspection && !bookingTerminal && (
                 <Button variant={showNextAction ? 'outlined' : 'contained'} className={`${showNextAction ? 'btn-secondary' : 'btn-primary'} booking-next-bar__save`} size="small" type="submit" form="booking-edit-form" disabled={isSubmitting}>
                   {commonStrings.SAVE}
                 </Button>
@@ -1284,8 +1285,7 @@ const UpdateBooking = () => {
               <div>
                 <div className="buttons">
 
-                  {!readOnlyInspection && booking && ![bookcarsTypes.BookingStatus.Cancelled, bookcarsTypes.BookingStatus.Void].includes(booking.status)
-                    && ![bookcarsTypes.ContractLifecycle.Completed, bookcarsTypes.ContractLifecycle.Cancelled, bookcarsTypes.ContractLifecycle.ReturnReview].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle) && (
+                  {canAmend && (
                     <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={handleOpenAmend}>
                       {strings.AMEND_BOOKING}
                     </Button>
@@ -1301,7 +1301,7 @@ const UpdateBooking = () => {
               {/* R11-N05 — read-only inspection mode: the fieldset
                   disables the edit fields; the ContractOperations
                   section below the form stays live. */}
-              <fieldset disabled={readOnlyInspection} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+              <fieldset disabled={readOnlyInspection || bookingTerminal} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
               {!isSupplier && (
                 <FormControl fullWidth margin="dense">
                   <SupplierSelectList
@@ -1404,7 +1404,7 @@ const UpdateBooking = () => {
                 <DateTimePicker
                   label={commonStrings.FROM}
                   value={from}
-                  showClear
+                  readOnly
                   required
                   onChange={async (date) => {
                     if (date) {
@@ -1455,7 +1455,7 @@ const UpdateBooking = () => {
                   label={commonStrings.TO}
                   value={to}
                   minDate={minDate}
-                  showClear
+                  readOnly
                   required
                   onChange={async (date) => {
                     if (date) {
@@ -1496,14 +1496,6 @@ const UpdateBooking = () => {
               </FormControl>
 
               </div>
-              {booking && ((isAgencyMidnight(from) && from?.getTime() !== new Date(booking.from).getTime())
-                || (isAgencyMidnight(to) && to?.getTime() !== new Date(booking.to).getTime())) && (
-                <FormControlLabel
-                  control={<Switch checked={midnightConfirmed} onChange={(e) => setMidnightConfirmed(e.target.checked)} />}
-                  label={blStrings.MIDNIGHT_CONFIRM}
-                  sx={{ minHeight: 44 }}
-                />
-              )}
               {/* R9-21 — the form prevents *creating* an inversion (the
                   From onChange clears To), but a stored inverted shape
                   (amend/return history) must still warn, not render
@@ -1511,26 +1503,25 @@ const UpdateBooking = () => {
               {from && to && from > to && (
                 <Alert severity="warning" sx={{ mt: 1 }}>{blStrings.INVERTED_DATES}</Alert>
               )}
-              <FormHelperText>{strings.DATES_HELP}</FormHelperText>
+              <FormHelperText>{bookingTerminal ? strings.DATES_LOCKED_TERMINAL : strings.DATES_AMEND_ONLY}</FormHelperText>
+              {canAmend && (
+                <Button variant="outlined" size="small" onClick={handleOpenAmend} data-testid="dates-amend-route">
+                  {strings.AMEND_BOOKING}
+                </Button>
+              )}
 
               <FormControl fullWidth margin="dense">
+                {/* Doors v2: status is read-only here. Confirm / Cancel
+                    (reason + refund decision) / no-show call / handover /
+                    return / payment are the only status doors. */}
+                <div style={{ fontSize: 12, opacity: 0.75 }}>{blStrings.STATUS}</div>
                 <StatusList
-                  disabled={readOnlyInspection}
-                  disablePaymentStatuses
-                  // F3 / W1 #18 — a paid/deposit booking cannot be
-                  // cancelled by a status change; the cancel action
-                  // below is the way (the backend 400s otherwise).
-                  disableCancelled={!!booking && [bookcarsTypes.BookingStatus.Deposit, bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull].includes(booking.status)}
-                  cancelDisabledReason={blStrings.CANCEL_DISABLED_PAID}
+                  disabled
                   label={blStrings.STATUS}
                   value={status}
-                  onChange={(value) => {
-                    if (status !== value) {
-                      setValue('status', value)
-                    }
-                  }}
                   required
                 />
+                <FormHelperText>{strings.STATUS_ROUTE_HELP}</FormHelperText>
               </FormControl>
 
               <CompactSection
@@ -1928,8 +1919,8 @@ const UpdateBooking = () => {
                   </Button>
                 )}
                 {showNoShow && (
-                  <Button variant="outlined" color="error" size="small" onClick={handleMarkNoShow}>
-                    {strings.NO_SHOW}
+                  <Button variant="outlined" size="small" onClick={scrollToNoShow} data-testid="noshow-route">
+                    {strings.NO_SHOW_ROUTE}
                   </Button>
                 )}
                 {showDeleteBooking && (

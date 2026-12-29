@@ -1358,8 +1358,9 @@ describe('R13-PAY-03 — an open Stripe dispute blocks handover', () => {
 })
 
 describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
-  const updateAsAdmin = (booking: any, status: bookcarsTypes.BookingStatus, extra: Record<string, unknown> = {}) =>
+  const updateAsAdmin = (booking: any, status: bookcarsTypes.BookingStatus, extra: Record<string, unknown> = {}, topLevel: Record<string, unknown> = {}) =>
     request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
+      ...topLevel,
       booking: {
         _id: booking._id.toString(),
         supplier: booking.supplier.toString(),
@@ -1402,18 +1403,18 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     const charge = await ops(blocked).createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 100, currency: 'MAD', reason: 'R13B pending charge' })
     expect(charge.status).toBe(201)
     fixtureChargeIds.push(charge.body._id)
-    const refused = await updateAsAdmin(blocked.booking, bookcarsTypes.BookingStatus.Cancelled)
+    const refused = await updateAsAdmin(blocked.booking, bookcarsTypes.BookingStatus.Cancelled, {}, { reason: 'Client cancelled by phone', refundDecision: 'full' })
     expect(refused.status).toBe(409)
     expect(String(refused.text)).toContain('CANCEL_PENDING_CHARGES')
     expect((await Booking.findById(blocked.booking._id).lean())?.status).toBe(bookcarsTypes.BookingStatus.Pending)
 
     const clean = await makeFixture('l03-clean-flip')
-    const flipped = await updateAsAdmin(clean.booking, bookcarsTypes.BookingStatus.Cancelled)
+    const flipped = await updateAsAdmin(clean.booking, bookcarsTypes.BookingStatus.Cancelled, {}, { reason: 'Client cancelled by phone', refundDecision: 'full' })
     expect(flipped.status).toBe(200)
     const stored = await Booking.findById(clean.booking._id).lean() as any
     expect(stored.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
     expect(stored.cancellationRecord?.refundDecision).toBe('none')
-    expect(stored.cancellationRecord?.reason).toBe('Cancelled via booking edit.')
+    expect(stored.cancellationRecord?.reason).toBe('Client cancelled by phone')
   })
 
   it('LIFE-03: a bulk status flip refuses the whole batch when one booking is blocked', async () => {
@@ -1425,6 +1426,7 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     const refused = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
       ids: [blocked.booking._id.toString(), clean.booking._id.toString()],
       status: bookcarsTypes.BookingStatus.Cancelled,
+      reason: 'Client cancelled by phone',
     })
     expect(refused.status).toBe(409)
     expect(String(refused.text)).toContain('CANCEL_PENDING_CHARGES')

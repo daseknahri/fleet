@@ -3395,10 +3395,14 @@ export const update = async (req: Request, res: Response) => {
       // supplier change is already refused 400 above); the driver
       // leg is the live one (a submitted driver is only present
       // when the edit form sends one).
+      // Doors v2 (29 Dec 2026): Cancelled joins the lock — a closed
+      // contract's dates/car/locations/driver are history. Amend is
+      // the only date door and it refuses terminal contracts too.
       const lifecycleTermsChanged = [
         bookcarsTypes.ContractLifecycle.Active,
         bookcarsTypes.ContractLifecycle.ReturnReview,
         bookcarsTypes.ContractLifecycle.Completed,
+        bookcarsTypes.ContractLifecycle.Cancelled,
       ].includes(booking.lifecycle as bookcarsTypes.ContractLifecycle)
         && (fromDate.getTime() !== booking.from.getTime()
           || toDate.getTime() !== booking.to.getTime()
@@ -3641,15 +3645,21 @@ export const update = async (req: Request, res: Response) => {
           // saves (status, lifecycle, record, availability, driver
           // notification).
           booking.status = previousStatus
+          // Doors v2 (29 Dec 2026): no silent defaults. A status flip
+          // to Cancelled must carry the same explicit reason + refund
+          // decision as the named cancel door, or it refuses — the
+          // edit form no longer offers this transition at all.
           const flipReasonRaw = typeof body.reason === 'string' ? body.reason.trim() : ''
-          if (flipReasonRaw.length > 0 && (flipReasonRaw.length < 3 || flipReasonRaw.length > 1000)) {
+          if (flipReasonRaw.length < 3 || flipReasonRaw.length > 1000) {
             res.status(400).send('CANCEL_REASON: Cancelling a booking requires a reason of 3 to 1000 characters.')
             return
           }
-          const flipReason = flipReasonRaw || 'Cancelled via booking edit.'
-          const flipDecision = isValidRefundDecision((body as { refundDecision?: unknown }).refundDecision)
-            ? (body as { refundDecision: bookcarsTypes.CancelRefundDecision }).refundDecision
-            : 'full'
+          if (!isValidRefundDecision((body as { refundDecision?: unknown }).refundDecision)) {
+            res.status(400).send('CANCEL_REFUND_DECISION_REQUIRED: Cancelling a booking requires an explicit refund decision (full, none, manual or partial); use the cancel action on the booking.')
+            return
+          }
+          const flipReason = flipReasonRaw
+          const flipDecision = (body as { refundDecision: bookcarsTypes.CancelRefundDecision }).refundDecision
           if (flipDecision !== 'full' && !(await canDecideRefunds(req, { _id: sessionUser._id.toString(), type: sessionUser.type }, booking.supplier.toString()))) {
             res.status(403).send(DECIDE_REFUNDS_FORBIDDEN)
             return
@@ -4019,16 +4029,18 @@ export const updateStatus = async (req: Request, res: Response) => {
     // record. The plans are kept for the cancellation records the
     // mutation loop writes.
     let bulkCancelPlans: Map<string, bookcarsTypes.RefundPlan> | undefined
-    let bulkCancelReason = 'Cancelled via bulk status change.'
+    let bulkCancelReason = ''
     if (status === bookcarsTypes.BookingStatus.Cancelled) {
+      // Doors v2 (29 Dec 2026): no default bulk-cancel reason. The
+      // bulk dialog no longer offers Cancelled; an API caller that
+      // flips live bookings must state why, like every other door.
       const bulkReasonRaw = typeof body.reason === 'string' ? body.reason.trim() : ''
-      if (bulkReasonRaw.length > 0 && (bulkReasonRaw.length < 3 || bulkReasonRaw.length > 1000)) {
+      const flipsLiveBooking = bookings.some((booking) => booking.status !== bookcarsTypes.BookingStatus.Cancelled && booking.status !== bookcarsTypes.BookingStatus.Void)
+      if (flipsLiveBooking && (bulkReasonRaw.length < 3 || bulkReasonRaw.length > 1000)) {
         res.status(400).send('CANCEL_REASON: Cancelling a booking requires a reason of 3 to 1000 characters.')
         return
       }
-      if (bulkReasonRaw) {
-        bulkCancelReason = bulkReasonRaw
-      }
+      bulkCancelReason = bulkReasonRaw
       bulkCancelPlans = new Map()
       for (const booking of bookings) {
         if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {

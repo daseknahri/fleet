@@ -228,7 +228,6 @@ const Payments = () => {
   const [chasingId, setChasingId] = useState('')
   const [markingRefundId, setMarkingRefundId] = useState<string | null>(null)
   const [confirmingId, setConfirmingId] = useState('')
-  const [noShowId, setNoShowId] = useState('')
   // R10-B-03 — overflow-menu state for the receivables row actions.
   const [actionsMenuAnchor, setActionsMenuAnchor] = useState<HTMLElement | null>(null)
   const [actionsMenuRow, setActionsMenuRow] = useState<ReceivableRow | null>(null)
@@ -930,38 +929,6 @@ const Payments = () => {
     }
   }
 
-  const handleMarkNoShow = async (bookingId?: string) => {
-    if (!bookingId || noShowId) {
-      return
-    }
-    // Ruling 21 Dec 2026 — show the actual amounts (kept = first
-    // day max, deposit remainder + total refunded) before confirming.
-    let confirmText = strings.NO_SHOW_CONFIRM
-    try {
-      const plan = await BookingService.getRefundPlan(bookingId)
-      const firstDay = plan.firstDayRent ?? plan.keptPerD2 ?? 0
-      const keptTotal = plan.noShowKeptAmount ?? Math.min(firstDay, plan.rentPaid + plan.depositPaid)
-      const depositRefund = plan.noShowDepositRefund ?? plan.depositPaid
-      const totalRefund = plan.noShowTotalRefund ?? Math.max(0, plan.rentPaid + plan.depositPaid - keptTotal)
-      confirmText = `${strings.NO_SHOW_CONFIRM} ${strings.NO_SHOW_KEPT}: ${formatAmount(keptTotal)} · ${strings.NO_SHOW_DEPOSIT_REFUND}: ${formatAmount(depositRefund)} · ${strings.NO_SHOW_TOTAL_REFUND}: ${formatAmount(totalRefund)}`
-    } catch {
-      // Advisory only: the backend enforces the cap at mark time.
-    }
-    if (!globalThis.window.confirm(confirmText)) {
-      return
-    }
-    setNoShowId(bookingId)
-    try {
-      await BookingService.markNoShow(bookingId)
-      setNotice(strings.NO_SHOW_DONE)
-      await refreshReceivables()
-    } catch (error) {
-      helper.error(error)
-    } finally {
-      setNoShowId('')
-    }
-  }
-
   const ageLabel = (row: ReceivableRow) => {
     if (row.overdue) {
       return strings.OVERDUE_BY.replace('{days}', String(row.daysOverdue))
@@ -1249,7 +1216,7 @@ const Payments = () => {
           <MenuItem onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); navigate(`/update-booking?b=${id}`) }}>{strings.OPEN_BOOKING}</MenuItem>
         )}
         {actionsMenuRow?.actions.canMarkNoShow && (
-          <MenuItem disabled={noShowId === actionsMenuRow.booking._id} onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); handleMarkNoShow(id) }}>{strings.MARK_NO_SHOW}</MenuItem>
+          <MenuItem onClick={() => { if (!actionsMenuRow) return; const id = actionsMenuRow.booking._id; closeActionsMenu(); navigate(`/update-booking?b=${id}#resv-noshow`) }}>{strings.NO_SHOW_ROUTE}</MenuItem>
         )}
       </Menu>
       {/* Car-Pro R2 — per-contract costs: linked expenses (agency

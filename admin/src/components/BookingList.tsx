@@ -918,7 +918,9 @@ const BookingList = ({
       <Dialog disableEscapeKeyDown maxWidth="xs" open={openUpdateDialog}>
         <DialogTitle className="dialog-header">{strings.UPDATE_STATUS}</DialogTitle>
         <DialogContent className="bs-update-status">
-          <StatusList label={strings.NEW_STATUS} disablePaymentStatuses disableCancelled={selectedHasPaymentStatus} cancelDisabledReason={selectedHasPaymentStatus ? strings.CANCEL_DISABLED_PAID : undefined} disablePending={selectedPendingBlocked} pendingDisabledReason={selectedPendingBlocked ? strings.PENDING_DISABLED_BULK : undefined} onChange={handleStatusChange} />
+          {/* Doors v2: bulk Cancelled is never offered — cancellation
+              is per booking with reason + refund decision. */}
+          <StatusList label={strings.NEW_STATUS} disablePaymentStatuses disableCancelled cancelDisabledReason={strings.CANCEL_DISABLED_BULK} disablePending={selectedPendingBlocked} pendingDisabledReason={selectedPendingBlocked ? strings.PENDING_DISABLED_BULK : undefined} onChange={handleStatusChange} />
         </DialogContent>
         <DialogActions className="dialog-actions">
           <Button onClick={handleCancelUpdate} variant="contained" className="btn-secondary">
