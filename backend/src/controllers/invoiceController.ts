@@ -17,6 +17,7 @@ import { APPROVAL_CURRENCY, approvalRequiredFor, findLatestApproval, produceAppr
 import { renderInvoicePdf } from '../utils/invoicePdf'
 import { emailDriver } from '../utils/driverEmail'
 import { createInvoiceForBooking, InvoiceCreationError } from '../utils/invoiceCreation'
+import { voidInvoiceSet } from '../utils/invoiceVoid'
 import { parsePagination, pagedResponse, paginationSkip } from '../utils/pagination'
 import ContractCharge from '../models/ContractCharge'
 import { buildInvoiceLines } from '../utils/invoiceLines'
@@ -642,21 +643,9 @@ export const voidInvoice = async (req: Request, res: Response) => {
         payments: invoice.payments,
       },
       {
-        $set: {
-          voidedPaidAmount: invoice.paidAmount,
-          voidedPaymentStatus: invoice.paymentStatus,
-          // R24 (gap-hunt #7): keep the cleared links as provenance
-          // so a successor invoice cannot silently re-claim this
-          // invoice's charge legs as paid (see invoicePayment.ts).
-          voidedPayments: invoice.payments || [],
-          paidAmount: 0,
-          paymentStatus: 'unpaid',
-          payments: [],
-          status: bookcarsTypes.InvoiceStatus.Voided,
-          voidedAt: new Date(),
-          voidedBy: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
-          voidReason: reason,
-        },
+        // R26: the shared void snapshot (voidedPayments provenance
+        // included) - one builder for every void path.
+        $set: voidInvoiceSet(invoice, { by: req.user?._id, reason }),
       },
       { new: true },
     )
@@ -690,14 +679,18 @@ export const voidDraftInvoice = async (req: Request, res: Response) => {
     // Full-proc B: conditional void — a draft issued between load
     // and save must not be voided as a draft (numbered paper).
     const voidedDraft = await Invoice.findOneAndUpdate(
-      { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Draft },
       {
-        $set: {
-          status: bookcarsTypes.InvoiceStatus.Voided,
-          voidedAt: new Date(),
-          voidedBy: req.user?._id ? new mongoose.Types.ObjectId(req.user._id) : undefined,
-          voidReason: reason,
-        },
+        _id: invoice._id,
+        status: bookcarsTypes.InvoiceStatus.Draft,
+        paidAmount: invoice.paidAmount,
+        payments: invoice.payments,
+      },
+      {
+        // R26: drafts stamp the same shared void snapshot as
+        // issued invoices - a draft should carry no payment
+        // links, but if one ever does, its provenance is kept
+        // and its stale paid state cleared like any other void.
+        $set: voidInvoiceSet(invoice, { by: req.user?._id, reason }),
       },
       { new: true },
     )

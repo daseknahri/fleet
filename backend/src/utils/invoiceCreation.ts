@@ -8,6 +8,7 @@ import { DEFAULT_VAT_RATE } from './fiscal'
 import { currencyExponent, toMinorUnits } from './paymentAmount'
 import { exceedsMoneyCeiling } from './moneyCeiling'
 import * as logger from './logger'
+import { voidInvoicePipeline } from './invoiceVoid'
 
 /**
  * GA-PAR-05 — shared invoice creation path (Option B).
@@ -305,16 +306,17 @@ export const voidDraftInvoicesForBooking = async (
   opts: { by?: mongoose.Types.ObjectId | string, reason?: string } = {},
 ): Promise<number> => {
   try {
+    // R26: pipeline twin of the shared void snapshot - each
+    // draft stamps its own voidedPayments provenance and clears
+    // its live paid state atomically, like every other void.
     const res = await Invoice.updateMany(
       { booking: bookingId, status: bookcarsTypes.InvoiceStatus.Draft },
-      {
-        $set: {
-          status: bookcarsTypes.InvoiceStatus.Voided,
-          voidedAt: new Date(),
-          ...(opts.by ? { voidedBy: new mongoose.Types.ObjectId(opts.by) } : {}),
-          voidReason: (opts.reason || 'Booking hold expired or booking removed; draft invoice voided before it could be issued.').slice(0, 1000),
-        },
-      },
+      voidInvoicePipeline({
+        by: opts.by,
+        reason: (opts.reason || 'Booking hold expired or booking removed; draft invoice voided before it could be issued.').slice(0, 1000),
+      }),
+      // This Mongoose refuses an array update without the flag.
+      { updatePipeline: true },
     )
     return res.modifiedCount ?? 0
   } catch (err) {

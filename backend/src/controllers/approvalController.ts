@@ -21,6 +21,7 @@ import { approvalDecidedNotification, escapeApprovalNotificationHtml } from '../
 import { resolveRequestLanguage } from '../utils/apiError'
 import { emailChargeApproved } from '../utils/chargeApprovedEmail'
 import { createInAppNotification } from '../utils/reminderNotify'
+import { voidInvoiceSet } from '../utils/invoiceVoid'
 import * as mailHelper from '../utils/mailHelper'
 
 // R15 (P2-3) — an admin agency selector is honoured: with a
@@ -229,23 +230,57 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('Invalid approval subject'); return
     }
     const subjectRow = subjectType === 'invoice'
-      ? await Invoice.findOne({ _id: subject, supplier: supplierId }).select('_id total').lean()
+      ? await Invoice.findOne({ _id: subject, supplier: supplierId }).select('_id total currency').lean()
       : subjectType === 'contract-charge'
-        ? await ContractCharge.findOne({ _id: subject, supplier: supplierId }).select('_id amount').lean()
+        ? await ContractCharge.findOne({ _id: subject, supplier: supplierId }).select('_id amount currency').lean()
         : subjectType === 'rental-payment'
-          ? await RentalPayment.findOne({ _id: subject, supplier: supplierId }).select('_id amount').lean()
-          : await Booking.findOne({ _id: subject, supplier: supplierId }).select('_id').lean()
+          ? await RentalPayment.findOne({ _id: subject, supplier: supplierId }).select('_id amount currency').lean()
+          : await Booking.findOne({ _id: subject, supplier: supplierId }).select('_id price originalPrice financialSnapshot.baseCurrency financialSnapshot.rentalTotal').lean()
     if (!subjectRow) {
  res.status(400).send('Unknown approval subject'); return 
 }
+    // R26 (residuals #3) - currency trust fails closed: the amount
+    // cap below is numeric, so a EUR approval against a MAD subject
+    // used to pass while being worth ~10x the subject. Invoice /
+    // charge / payment subjects carry a required currency; a
+    // booking's figure is its snapshot base currency (BASE_CURRENCY
+    // when the snapshot is absent, the bookingController pattern).
+    // A caller currency that differs is refused, an omitted one is
+    // pinned to the subject's - never stored as a silent undefined
+    // the notifications then read as base currency. No FX-converted
+    // manual approvals (matching approvalPolicy.toMad fail-closed).
+    const subjectRowTyped = subjectRow as {
+      total?: number, amount?: number, currency?: string,
+      price?: number, originalPrice?: number,
+      financialSnapshot?: { baseCurrency?: string, rentalTotal?: number },
+    }
+    const rawSubjectCurrency = subjectType === 'booking'
+      ? (subjectRowTyped.financialSnapshot?.baseCurrency || env.BASE_CURRENCY)
+      : subjectRowTyped.currency
+    const subjectCurrency = typeof rawSubjectCurrency === 'string' ? rawSubjectCurrency.trim().toUpperCase() : ''
+    if (!/^[A-Z]{3}$/.test(subjectCurrency)) {
+      res.status(400).send('Approval subject has no currency'); return
+    }
+    if (typeof currency === 'string' && currency.trim() !== '' && currency.trim().toUpperCase() !== subjectCurrency) {
+      res.status(400).send('Approval currency does not match the subject currency'); return
+    }
+    if (exceedsMoneyCeiling(amount, subjectCurrency)) {
+      res.status(400).send('Invalid approval request'); return
+    }
     // Wave D (auth P3-14) - caller-chosen amount cannot exceed the
     // subject's own single-figure amount (invoice total / charge /
-    // payment); booking subjects stay decider-visible as before.
+    // payment). R26: a booking (price override / discount) is
+    // capped the same way at its own figure - the largest of the
+    // current price, the original price a reduction is measured
+    // against, and the snapshot rental total, all base-currency
+    // figures - instead of the global ceiling alone.
+    const bookingFigures = [subjectRowTyped.price, subjectRowTyped.originalPrice, subjectRowTyped.financialSnapshot?.rentalTotal]
+      .filter((value): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0)
     const subjectAmount = subjectType === 'invoice'
-      ? Number((subjectRow as { total?: number }).total || 0)
+      ? Number(subjectRowTyped.total || 0)
       : subjectType === 'booking'
-        ? undefined
-        : Number((subjectRow as { amount?: number }).amount || 0)
+        ? (bookingFigures.length ? Math.max(...bookingFigures) : undefined)
+        : Number(subjectRowTyped.amount || 0)
     if (subjectAmount !== undefined && amount > subjectAmount + 0.01) {
       res.status(400).send('Approval amount exceeds the subject amount'); return
     }
@@ -256,7 +291,7 @@ export const create = async (req: Request, res: Response) => {
     // R21 - manual create is operator prose only: no reasonCode is
     // accepted from the client, so a caller cannot dress free text
     // up as a system template. The queue renders the prose as-is.
-    const approval = await Approval.create({ supplier: supplierId, subject, subjectType, amount, currency: req.body?.currency || undefined, status: bookcarsTypes.ApprovalDecision.Pending, requestedBy: user._id, reason })
+    const approval = await Approval.create({ supplier: supplierId, subject, subjectType, amount, currency: subjectCurrency, status: bookcarsTypes.ApprovalDecision.Pending, requestedBy: user._id, reason })
     // R13-ADM-04 — the manual endpoint creates directly (it does NOT
     // route through produceApprovalRequest, despite the Wave B spec §19
     // premise), so it notifies via the same shared helper the producer
@@ -302,21 +337,41 @@ const settleApprovalDomain = async (approval: ApprovalDoc, decidedBy: mongoose.T
   // then cleared).
   if (approval.status === bookcarsTypes.ApprovalDecision.Rejected
     && approval.subjectType === 'invoice' && mongoose.isValidObjectId(approval.subject)) {
-    const invoice = await Invoice.findOne({ _id: approval.subject, supplier: approval.supplier })
-    if (invoice && invoice.status === bookcarsTypes.InvoiceStatus.Issued) {
-      invoice.voidedPaidAmount = invoice.paidAmount
-      invoice.voidedPaymentStatus = invoice.paymentStatus
-      invoice.paidAmount = 0
-      invoice.paymentStatus = 'unpaid'
-      invoice.payments = []
-      invoice.status = bookcarsTypes.InvoiceStatus.Voided
-      invoice.voidedAt = new Date()
-      invoice.voidedBy = decidedBy
-      invoice.voidReason = `Approval rejected${approval.decisionReason ? `: ${approval.decisionReason}` : ''}`.slice(0, 1000)
-      await invoice.save()
-      return true
+    // R26 (residuals #1) - the shared voidInvoiceSet snapshot,
+    // voidedPayments provenance included: clearing `payments`
+    // without the stamp recreated the pre-R24 re-claim hole on
+    // every approval rejection (a successor's recompute counted
+    // this invoice's charge legs as paid again). Conditional on
+    // the loaded paid snapshot like the manual void, so a racing
+    // payment link/unlink cannot be stamped over; a conflict
+    // re-reads (bounded), then throws so the claim reverts and
+    // the operator retries instead of diverging silently.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const invoice = await Invoice.findOne({ _id: approval.subject, supplier: approval.supplier })
+      if (!invoice || invoice.status !== bookcarsTypes.InvoiceStatus.Issued) {
+        return false
+      }
+      const voided = await Invoice.findOneAndUpdate(
+        {
+          _id: invoice._id,
+          supplier: approval.supplier,
+          status: bookcarsTypes.InvoiceStatus.Issued,
+          paidAmount: invoice.paidAmount,
+          payments: invoice.payments,
+        },
+        {
+          $set: voidInvoiceSet(invoice, {
+            by: decidedBy,
+            reason: `Approval rejected${approval.decisionReason ? `: ${approval.decisionReason}` : ''}`.slice(0, 1000),
+          }),
+        },
+        { new: true },
+      )
+      if (voided) {
+        return true
+      }
     }
-    return false
+    throw new Error(`Invoice ${approval.subject} changed while voiding after approval rejection`)
   }
   // R10-A05 - a rejected gated refund deletes its Pending debit:
   // the debit was created Pending by rentalPayment.create and
@@ -456,8 +511,14 @@ const afterChargeApproved = async (approval: ApprovalDoc): Promise<void> => {
 export const decide = async (req: Request, res: Response) => {
   try {
     const user = req.user
-    const { decision, reason } = req.body as { decision?: string; reason?: string }
-    if (!user || typeof decision !== 'string' || !['approved','rejected'].includes(decision) || String(reason||'').trim().length > 1000) {
+    const { decision, reason } = (req.body || {}) as { decision?: unknown; reason?: unknown }
+    // R26 (residuals #3) - strict typing, mirroring create: a
+    // non-string reason used to be stringified and stored as
+    // "[object Object]", and a garbage :id reached Mongoose and
+    // 500'd instead of answering 400.
+    if (!user || !mongoose.isValidObjectId(req.params.id) || typeof decision !== 'string' || !['approved','rejected'].includes(decision)
+      || (reason !== undefined && typeof reason !== 'string')
+      || (typeof reason === 'string' && reason.trim().length > 1000)) {
  res.status(400).send('Invalid decision'); return 
 }
     // R13-DECIDE-ATOMIC — the decide must be atomic: the old shape did
@@ -541,7 +602,7 @@ export const decide = async (req: Request, res: Response) => {
       decidedBy,
       decidedAt,
     }
-    const trimmedReason = String(reason || '').trim()
+    const trimmedReason = typeof reason === 'string' ? reason.trim() : ''
     if (selfDecision && decision === 'approved' && trimmedReason.length < 3) {
 res.status(400).send('SELF_APPROVAL_REASON: Approving your own request as owner requires a reason (3 to 1000 characters), recorded in history.'); return
 }
