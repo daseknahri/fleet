@@ -286,6 +286,13 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
   const [categories, setCategories] = useState<bookcarsTypes.MaintenanceCategory[]>([])
   // 27 Dec 2026 - creation goes through the one wizard door.
   const [wizardInitial, setWizardInitial] = useState<AddExpenseInitial | null>(null)
+  // Lender search (28 Dec): car / plate / lender(vendor) / title.
+  const [search, setSearch] = useState('')
+  // Loan schedule import preview (parse-only, saves nothing).
+  const [loanOpen, setLoanOpen] = useState(false)
+  const [loanText, setLoanText] = useState('')
+  const [loanPreview, setLoanPreview] = useState<RecurringObligationService.LoanSchedulePreview | null>(null)
+  const [loanBusy, setLoanBusy] = useState(false)
   const load = useCallback(async () => {
     setLoading(true)
     try {
@@ -429,6 +436,27 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
     [`${strings.CF_DUE_UNPAID}${canSeeCredit ? '' : ` ${simpleStrings.TOTAL_EXCLUDES_CREDIT}`}`, cashflow.dueUnpaidTotal],
   ] : []
 
+  const matchesSearch = (item: bookcarsTypes.RecurringDueItem): boolean => {
+    const q = search.trim().toLowerCase()
+    if (!q) return true
+    const haystack = [item.vendor, item.title, item.identity, item.car?.name, item.car?.licensePlate, typeLabelOf(item)]
+      .filter(Boolean).join(' ').toLowerCase()
+    return haystack.includes(q)
+  }
+  const visibleItems = items.filter(matchesSearch)
+  const visibleComingLater = comingLater.filter(matchesSearch)
+  const runLoanPreview = async () => {
+    setLoanBusy(true)
+    try {
+      setLoanPreview(await RecurringObligationService.loanImportPreview(loanText))
+    } catch {
+      setLoanPreview(null)
+      setNotice({ severity: 'error', text: strings.SAVE_ERROR })
+    } finally {
+      setLoanBusy(false)
+    }
+  }
+
   return (
     <section className="agency-maintenance__panel" aria-label={strings.TITLE}>
       <div className="agency-maintenance__section-heading">
@@ -439,10 +467,17 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
       <div className="agency-maintenance__recurring-body">
       {loadError && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load()}>{strings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
       {notice && !payTarget && <Alert severity={notice.severity} onClose={() => setNotice(null)}>{notice.text}</Alert>}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <TextField size="small" label={strings.SEARCH_LENDER} value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 260 }} />
+        {canManage && canSeeCredit && (
+          <Button variant="outlined" size="small" onClick={() => { setLoanOpen(true); setLoanPreview(null) }}>{strings.LOAN_IMPORT}</Button>
+        )}
+      </div>
       <Typography component="h3">{strings.DUE_TITLE}</Typography>
       {loading && <div className="agency-maintenance__skeletons" aria-busy="true" aria-live="polite" aria-label={strings.LOADING}><Skeleton height={64} /><Skeleton height={64} /></div>}
       {!loading && !loadError && items.length === 0 && <p className="agency-maintenance__hint">{strings.EMPTY}</p>}
-      {items.map((item) => (
+      {!loading && !loadError && items.length > 0 && visibleItems.length === 0 && <p className="agency-maintenance__hint">{strings.SEARCH_NO_MATCH}</p>}
+      {visibleItems.map((item) => (
         <Card key={`${item.key}|${item.period}`} className="agency-maintenance__recurring-card">
           <CardContent className="agency-maintenance__recurring-card-body">
             <div>
@@ -517,14 +552,14 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
         // hints), so a save is visible immediately, however far.
         <Accordion className="agency-maintenance__door-collapse agency-maintenance__door-collapse--inner" disableGutters elevation={0}>
           <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>
-            <Typography component="h3">{simpleStrings.COMING_LATER} · {comingLater.length}</Typography>
+            <Typography component="h3">{simpleStrings.COMING_LATER} · {visibleComingLater.length}</Typography>
           </AccordionSummary>
           <AccordionDetails className="agency-maintenance__collapse-body">
             <p className="agency-maintenance__door-help">{simpleStrings.COMING_LATER_HELP}</p>
             {comingLater.length === 0 && obligations.length === 0 && (
               <p className="agency-maintenance__example-row">{simpleStrings.EXAMPLE_ROW}</p>
             )}
-            {comingLater.map((row) => (
+            {visibleComingLater.map((row) => (
               <div key={`${row.key}|${row.period}`} className="agency-maintenance__expense-row">
                 <div>
                   <strong>{typeLabelOf(row)}{row.title && row.title !== typeLabelOf(row) ? ` — ${row.title}` : ''}</strong>
@@ -578,6 +613,34 @@ const RecurringObligations = ({ cars, suppliers, canManage, onPaid, defaultMetho
         </AccordionDetails>
       </Accordion>)}
       </div>
+      <Dialog open={loanOpen} onClose={() => setLoanOpen(false)} fullWidth maxWidth="sm">
+        <DialogTitle>{strings.LOAN_IMPORT}</DialogTitle>
+        <DialogContent className="agency-maintenance__form">
+          <p className="agency-maintenance__hint">{strings.LOAN_IMPORT_HELP}</p>
+          <TextField label={strings.LOAN_IMPORT} placeholder={strings.LOAN_IMPORT_PLACEHOLDER} value={loanText} onChange={(e) => setLoanText(e.target.value)} multiline minRows={6} fullWidth slotProps={{ htmlInput: { dir: 'ltr' } }} />
+          {loanPreview && (
+            <div>
+              <Typography sx={{ mt: 1 }}>
+                {strings.LOAN_IMPORT_TOTAL.replace('{count}', String(loanPreview.rows.length)).replace('{total}', formatAmount(loanPreview.totalInstalments)).replace('{from}', loanPreview.firstDueDate || '—').replace('{to}', loanPreview.lastDueDate || '—')}
+              </Typography>
+              {loanPreview.warnings.map((warning) => <Alert key={warning} severity="warning" sx={{ mt: 1 }}>{warning}</Alert>)}
+              {loanPreview.rows.slice(0, 24).map((row) => (
+                <Typography key={`${row.dueDate}-${row.instalment}`} variant="body2">
+                  <bdi dir="ltr">{row.dueDate}</bdi> · {formatAmount(row.instalment)}
+                  {row.principal !== undefined ? ` · ${formatAmount(row.principal)}` : ''}
+                  {row.interest !== undefined ? ` · ${formatAmount(row.interest)}` : ''}
+                  {row.balanceAfter !== undefined ? ` · ${formatAmount(row.balanceAfter)}` : ''}
+                </Typography>
+              ))}
+              <Alert severity="info" sx={{ mt: 1 }}>{strings.LOAN_IMPORT_NOT_SAVED}</Alert>
+            </div>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setLoanOpen(false)}>{strings.CLOSE}</Button>
+          <Button variant="contained" disabled={loanBusy || !loanText.trim()} onClick={() => void runLoanPreview()}>{strings.LOAN_IMPORT_RUN}</Button>
+        </DialogActions>
+      </Dialog>
       <Dialog open={!!payTarget} onClose={() => !saving && setPayTarget(null)} fullWidth maxWidth="sm">
         <DialogTitle>{payTarget ? strings.PAY_TITLE.replace('{title}', payTarget.title) : ''}</DialogTitle>
         <DialogContent className="agency-maintenance__form">

@@ -19,6 +19,7 @@ import ContractInspection from '../models/ContractInspection'
 import { lateReturnBookingFilter, notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
 import { parseDateRange } from '../utils/casablancaDate'
 import { renderCarPdf } from '../utils/carPdf'
+import { renderReportSummaryPdf } from '../utils/reportSummaryPdf'
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { computeFleetAnalytics, deltaPct, FleetCarInput } from '../utils/fleetAnalytics'
 import { cappedRentedCarDays, reportCarLabel } from '../utils/moneyTruth'
@@ -246,7 +247,11 @@ import * as logger from '../utils/logger'
 // separate trashedCollected reconciliation figure, the collection
 // rate is never capped, and utilization uses the fleet-occupancy
 // definition (capped rented car-days / live-fleet car-days).
-export const METRIC_DICTIONARY_VERSION = '2026-12-25.1'
+// 28 Dec 2026 (.1 additive): bestClients (top 5 by collected rent,
+// same contract universe), collectionRatePct = collected /
+// (collected + receivable), avgPerContract = collected / contracts,
+// avgDailyRate = collected / rented car-days. Deposits never enter.
+export const METRIC_DICTIONARY_VERSION = '2026-12-28.1'
 
 const round = (n: number) => Number(n.toFixed(2))
 const date = (value: unknown, fallback: Date) => {
@@ -314,7 +319,7 @@ const build = async (req: Request) => {
   // contracts sit outside the day). A payment belongs to its
   // contract, not to the day it was posted (the builder's
   // v2026-11-11.1 definition, now shared by the summary).
-  const bookings = await Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: null }).select('_id car from to price financialSnapshot lifecycle channel').lean()
+  const bookings = await Booking.find({ supplier, from: { $lt: to }, to: { $gt: from }, status: { $nin: [types.BookingStatus.Void, types.BookingStatus.Cancelled] }, deletedAt: null }).select('_id car driver from to price financialSnapshot lifecycle channel').lean()
   const bookingIds = bookings.map((b) => b._id)
   // OpFix25 A — trashed bookings leave EVERY headline figure
   // (collected, deposits, refunds, invoice totals, utilization);
@@ -399,8 +404,26 @@ const build = async (req: Request) => {
   // estimatedMargin = collected rent − paidExpenses. The accrual
   // figure (rent − full expenses) survives as accruedMargin.
   const channelCount = (c: string) => bookings.filter((b) => (b as { channel?: string }).channel === c).length
-  const metrics = { contracts: bookings.length, channelWhatsapp: channelCount(types.BookingChannel.WhatsApp), channelPhone: channelCount(types.BookingChannel.Phone), channelWalkIn: channelCount(types.BookingChannel.WalkIn), channelWebsite: channelCount(types.BookingChannel.Website), channelUnknown: bookings.filter((b) => !(b as { channel?: string }).channel).length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, agentSettlements, creditRefunds, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: utilization.utilizationPct, trashedCollected, trashedDepositsCollected, invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense) }
-  return { metricDictionaryVersion: METRIC_DICTIONARY_VERSION, currency: env.BASE_CURRENCY.toUpperCase(), timezone: env.TIMEZONE, from, to, metrics }
+  // Best clients: same posted-rent universe as revenueCollected,
+  // grouped booking -> driver. Deposit purpose never counts.
+  const rentByBooking = bookingIds.length > 0 ? await RentalPayment.aggregate([{ $match: { supplier, booking: { $in: bookingIds }, status: types.RentalPaymentStatus.Posted, currency: env.BASE_CURRENCY.toUpperCase(), purpose: types.RentalPaymentPurpose.Rent, $or: [{ source: { $ne: types.RentalPaymentSource.Adjustment } }, { source: types.RentalPaymentSource.Adjustment, direction: types.RentalPaymentDirection.Debit }] } }, { $group: { _id: '$booking', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } }]) : []
+  const driverOfBooking = new Map(bookings.map((b) => [b._id.toString(), (b as { driver?: unknown }).driver?.toString() || '']))
+  const byDriver = new Map<string, { collected: number, contracts: number }>()
+  for (const row of rentByBooking) {
+    const driverId = driverOfBooking.get(row._id.toString()) || ''
+    if (!driverId) continue
+    const entry = byDriver.get(driverId) || { collected: 0, contracts: 0 }
+    entry.collected += Number(row.total || 0); entry.contracts += 1; byDriver.set(driverId, entry)
+  }
+  const topDrivers = [...byDriver.entries()].sort((a, b) => b[1].collected - a[1].collected).slice(0, 5)
+  const driverDocs = topDrivers.length > 0 ? await User.find({ _id: { $in: topDrivers.map(([id]) => id) } }).select('fullName').lean() : []
+  const driverName = new Map(driverDocs.map((d) => [d._id.toString(), d.fullName || '']))
+  const bestClients = topDrivers.map(([id, v]) => ({ clientId: id, name: driverName.get(id) || '', collected: round(v.collected), contracts: v.contracts }))
+  const collectionRatePct = (rent + receivable) > 0 ? round((rent / (rent + receivable)) * 100) : 0
+  const avgPerContract = bookings.length > 0 ? round(rent / bookings.length) : 0
+  const avgDailyRate = bookedDays > 0 ? round(rent / bookedDays) : 0
+  const metrics = { contracts: bookings.length, channelWhatsapp: channelCount(types.BookingChannel.WhatsApp), channelPhone: channelCount(types.BookingChannel.Phone), channelWalkIn: channelCount(types.BookingChannel.WalkIn), channelWebsite: channelCount(types.BookingChannel.Website), channelUnknown: bookings.filter((b) => !(b as { channel?: string }).channel).length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, agentSettlements, creditRefunds, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: utilization.utilizationPct, trashedCollected, trashedDepositsCollected, invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense), collectionRatePct, avgPerContract, avgDailyRate }
+  return { metricDictionaryVersion: METRIC_DICTIONARY_VERSION, currency: env.BASE_CURRENCY.toUpperCase(), timezone: env.TIMEZONE, from, to, metrics, bestClients }
 }
 
 export const summary = async (req: Request, res: Response) => {
@@ -428,6 +451,26 @@ export const exportCsv = async (req: Request, res: Response) => {
     res.type('text/csv').set('Content-Disposition', 'attachment; filename="gestion-auto-report.csv"').send(makeCsv(rows))
   } catch (err) {
     logger.error('[reports.exportCsv]', err)
+    res.status(400).send('Invalid report request')
+  }
+}
+
+// One PDF door (28 Dec 2026): the period summary as one document,
+// figures from the SAME build() as the JSON/CSV so they cannot
+// disagree. Formulas are printed under each KPI (Car-Pro legibility).
+export const summaryPdf = async (req: Request, res: Response) => {
+  try {
+    const result = await build(req)
+    if (!result) {
+      res.status(400).send('Agency filter required')
+      return
+    }
+    const pdf = await renderReportSummaryPdf(result)
+    res.type('application/pdf')
+      .set('Content-Disposition', 'attachment; filename="gestion-auto-report.pdf"')
+      .send(pdf)
+  } catch (err) {
+    logger.error('[reports.summaryPdf]', err)
     res.status(400).send('Invalid report request')
   }
 }

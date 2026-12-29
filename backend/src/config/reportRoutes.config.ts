@@ -1,6 +1,7 @@
 const routes = {
   summary: '/api/reports/summary',
   exportCsv: '/api/reports/summary.csv',
+  summaryPdf: '/api/reports/summary.pdf',
   // GA-PAR-14 — builder, builder CSV, drill-down, saved views and the
   // GA-PAR-09 Phase B dashboard aggregate. All gated ReadPayments,
   // exactly like the established summary/exportCsv routes above.

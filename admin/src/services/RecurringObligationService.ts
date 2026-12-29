@@ -26,3 +26,9 @@ export const recordPayment = (data: bookcarsTypes.RecordRecurringPaymentPayload)
 
 export const cashflow = (month: string): Promise<bookcarsTypes.CashFlowSummary> =>
   axiosInstance.get('/api/recurring-obligations/cashflow', { params: { month }, withCredentials: true }).then((res) => res.data)
+
+// Loan amortisation import preview: parse-only, server writes nothing.
+export interface LoanSchedulePreviewRow { dueDate: string; instalment: number; principal?: number; interest?: number; balanceAfter?: number }
+export interface LoanSchedulePreview { rows: LoanSchedulePreviewRow[]; warnings: string[]; totalInstalments: number; firstDueDate?: string; lastDueDate?: string; saved: false }
+export const loanImportPreview = (text: string): Promise<LoanSchedulePreview> =>
+  axiosInstance.post('/api/recurring-obligations/loan-import/preview', { text }, { withCredentials: true }).then((res) => res.data)

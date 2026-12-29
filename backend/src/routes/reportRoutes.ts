@@ -10,6 +10,7 @@ const readPayments = agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermiss
 const readReports = agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports, { allowPlatformAdminAll: true })
 routes.get(routeNames.summary, authJwt.verifyToken, readReports, controller.summary)
 routes.get(routeNames.exportCsv, authJwt.verifyToken, readReports, controller.exportCsv)
+routes.get(routeNames.summaryPdf, authJwt.verifyToken, readReports, controller.summaryPdf)
 // GA-PAR-14: saved-view routes are registered before the other
 // /api/reports/* GETs only for readability — every path is distinct.
 routes.get(routeNames.views, authJwt.verifyToken, readReports, controller.listViews)

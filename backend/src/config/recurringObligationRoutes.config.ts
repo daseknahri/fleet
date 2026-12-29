@@ -9,6 +9,7 @@ const routes = {
   due: '/api/recurring-obligations/due',
   recordPayment: '/api/recurring-obligations/record-payment',
   cashflow: '/api/recurring-obligations/cashflow',
+  loanImportPreview: '/api/recurring-obligations/loan-import/preview',
 }
 
 export default routes

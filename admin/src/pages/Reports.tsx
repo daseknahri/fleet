@@ -79,6 +79,9 @@ const Reports = () => {
   const [views, setViews] = useState<bookcarsTypes.ReportView[]>([])
   const [viewName, setViewName] = useState('')
   const [viewSaved, setViewSaved] = useState(false)
+  // Builder/fleet/monthly live behind Advanced (28 Dec legibility):
+  // the first screen is KPIs + formulas + best clients + one PDF door.
+  const [advancedOpen, setAdvancedOpen] = useState(false)
 
   const runBuilder = useCallback(async (supplier: string, overrides?: Partial<{ preset: Preset, customFrom: string, customTo: string, carId: string, groupBy: bookcarsTypes.ReportGroupBy, compare: boolean, scope: bookcarsTypes.ReportScope }>) => {
     if (!supplier) {
@@ -206,6 +209,20 @@ const Reports = () => {
     }
   }
 
+  const exportPdf = async () => {
+    try {
+      const blob = await ReportService.summaryPdf(from, to, supplierId || undefined)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'gestion-auto-report.pdf'
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch {
+      setError(true)
+    }
+  }
+
   const exportBuilder = async () => {
     const range = rangeForPreset(preset, customFrom, customTo)
     try {
@@ -323,7 +340,7 @@ const Reports = () => {
   )
   const money = (n: number) => formatSharedAmount(n, report?.currency || env.CURRENCY)
   const bMoney = (n: number) => formatSharedAmount(n, builderResult?.currency || env.CURRENCY)
-  const cards = [['revenueCollected', strings.REVENUE], ['depositsCollected', strings.DEPOSITS], ['receivable', strings.RECEIVABLE], ['expenses', strings.EXPENSES], ['estimatedMargin', strings.MARGIN]]
+  const cards: Array<[string, string, string]> = [['revenueCollected', strings.REVENUE, strings.FORMULA_REVENUE], ['depositsCollected', strings.DEPOSITS, strings.FORMULA_DEPOSITS], ['receivable', strings.RECEIVABLE, strings.FORMULA_RECEIVABLE], ['expenses', strings.EXPENSES, strings.FORMULA_EXPENSES], ['estimatedMargin', strings.MARGIN, strings.FORMULA_MARGIN]]
   // OpFix25 A: server row label first (trashed/deleted cars named);
   // local live-car lookup next; never the raw id.
   const carName = (row: bookcarsTypes.ReportBuilderRow) => {
@@ -363,7 +380,8 @@ const Reports = () => {
             <TextField size="small" type="date" label={strings.FROM} value={from} onChange={(e) => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
             <TextField size="small" type="date" label={strings.TO} value={to} onChange={(e) => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
             <Button variant="outlined" startIcon={<RefreshRoundedIcon />} onClick={() => load(user || undefined)}>{strings.REFRESH}</Button>
-            <Button variant="contained" startIcon={<DownloadRoundedIcon />} onClick={exportReport} disabled={!report}>{strings.EXPORT}</Button>
+            <Button variant="contained" startIcon={<DownloadRoundedIcon />} onClick={exportPdf} disabled={!report}>{strings.EXPORT_PDF}</Button>
+            <Button variant="text" size="small" onClick={exportReport} disabled={!report}>{strings.EXPORT}</Button>
           </Box>
         </Box>
         {error && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void load(user || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.ERROR}</Alert>}
@@ -371,13 +389,33 @@ const Reports = () => {
           <Box sx={{ p: 5, textAlign: 'center' }}><CircularProgress /><Typography>{strings.LOADING}</Typography></Box>
         ) : !report ? <Typography sx={{ p: 3 }}>{strings.EMPTY}</Typography> : (
           <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-            {cards.map(([key, label]) => (
+            {cards.map(([key, label, formula]) => (
               <Box sx={{ flex: '1 1 160px', minWidth: 150 }} key={key}>
-                <Card><CardContent><Typography color="text.secondary">{label}</Typography><Typography variant="h5" component="h2">{money(value(key))}</Typography>{key === 'revenueCollected' && value('rentRefunded') > 0 && (<Typography color="text.secondary">{strings.REFUNDED_INCL.replace('{amount}', money(value('rentRefunded')))}</Typography>)}{key === 'revenueCollected' && value('trashedCollected') !== 0 && (<Typography color="text.secondary">{strings.TRASHED_EXCLUDED.replace('{amount}', money(value('trashedCollected')))}</Typography>)}</CardContent></Card>
+                <Card><CardContent><Typography color="text.secondary">{label}</Typography><Typography variant="h5" component="h2">{money(value(key))}</Typography><Typography color="text.secondary" variant="body2">{formula}</Typography>{key === 'revenueCollected' && value('rentRefunded') > 0 && (<Typography color="text.secondary">{strings.REFUNDED_INCL.replace('{amount}', money(value('rentRefunded')))}</Typography>)}{key === 'revenueCollected' && value('trashedCollected') !== 0 && (<Typography color="text.secondary">{strings.TRASHED_EXCLUDED.replace('{amount}', money(value('trashedCollected')))}</Typography>)}</CardContent></Card>
               </Box>
             ))}
             <Box sx={{ flex: '1 1 160px', minWidth: 150 }}>
               <Card><CardContent><Typography color="text.secondary">{strings.UTILIZATION}</Typography><Typography variant="h5" component="h2">{pct(value('utilizationPercent'))}</Typography><Typography color="text.secondary">{value('bookedVehicleDays')}/{value('fleetCapacityDays')} {strings.RENTED_DAYS} · {strings.UTILIZATION_DEFN}</Typography></CardContent></Card>
+            </Box>
+            <Box sx={{ flex: '1 1 160px', minWidth: 150 }}>
+              <Card><CardContent><Typography color="text.secondary">{strings.COLLECTION_RATE}</Typography><Typography variant="h5" component="h2">{pct(value('collectionRatePct'))}</Typography><Typography color="text.secondary" variant="body2">{strings.FORMULA_COLLECTION}</Typography></CardContent></Card>
+            </Box>
+            <Box sx={{ flex: '1 1 160px', minWidth: 150 }}>
+              <Card><CardContent><Typography color="text.secondary">{strings.AVG_PER_CONTRACT}</Typography><Typography variant="h5" component="h2">{money(value('avgPerContract'))}</Typography><Typography color="text.secondary" variant="body2">{strings.FORMULA_AVG_CONTRACT}</Typography></CardContent></Card>
+            </Box>
+            <Box sx={{ flex: '1 1 160px', minWidth: 150 }}>
+              <Card><CardContent><Typography color="text.secondary">{strings.AVG_DAILY_RATE}</Typography><Typography variant="h5" component="h2">{money(value('avgDailyRate'))}</Typography><Typography color="text.secondary" variant="body2">{strings.FORMULA_AVG_DAILY}</Typography></CardContent></Card>
+            </Box>
+            <Box sx={{ width: '100%' }}>
+              <Typography variant="h6" component="h2">{strings.BEST_CLIENTS}</Typography>
+              <Typography color="text.secondary" variant="body2">{strings.BEST_CLIENTS_HELP}</Typography>
+              {(report.bestClients || []).length === 0
+                ? <Typography sx={{ mt: 1 }}>{strings.BEST_CLIENTS_EMPTY}</Typography>
+                : (report.bestClients || []).map((client, index) => (
+                  <Typography key={client.clientId} sx={{ mt: 0.5 }}>
+                    {index + 1}. <bdi>{client.name || '—'}</bdi> — {money(client.collected)} · {strings.CONTRACTS_COUNT.replace('{count}', String(client.contracts))}
+                  </Typography>
+                ))}
             </Box>
             <Box sx={{ width: '100%' }}>
               <Typography>{strings.CONTRACTS}: {value('contracts')} · {strings.INVOICES}: {value('invoiceCount')} · {strings.PAID_EXPENSES}: {money(value('paidExpenses'))} · {strings.NET_ACCRUED}: {money(value('accruedMargin'))} · {report.timezone} · v{report.metricDictionaryVersion}</Typography>
@@ -385,7 +423,13 @@ const Reports = () => {
           </Box>
         )}
 
-        {/* GA-PAR-14 — reports builder */}
+        <Box sx={{ mt: 4 }}>
+          <Button variant="outlined" onClick={() => setAdvancedOpen((open) => !open)} aria-expanded={advancedOpen}>
+            {advancedOpen ? strings.ADVANCED_HIDE : strings.ADVANCED}
+          </Button>
+        </Box>
+        {/* GA-PAR-14 — reports builder (advanced, collapsed by default) */}
+        {advancedOpen && (
         <Box sx={{ mt: 4 }}>
           <Typography component="h2" variant="h6">{strings.BUILDER_TITLE}</Typography>
           <Typography>{strings.BUILDER_SUBTITLE}</Typography>
@@ -590,6 +634,7 @@ const Reports = () => {
             </Box>
           )}
         </Box>
+        )}
       </div>
       )}
     </Layout>

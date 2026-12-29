@@ -1,7 +1,8 @@
 import * as bookcarsTypes from ':bookcars-types'
 import axiosInstance from '@/services/axiosInstance'
 
-export interface ReportSummary { metricDictionaryVersion: string; currency: string; timezone: string; from: string; to: string; metrics: Record<string, number> }
+export interface ReportBestClient { clientId: string; name: string; collected: number; contracts: number }
+export interface ReportSummary { metricDictionaryVersion: string; currency: string; timezone: string; from: string; to: string; metrics: Record<string, number>; bestClients?: ReportBestClient[] }
 export const summary = (from?: string, to?: string, supplier?: string): Promise<ReportSummary> => axiosInstance.get('/api/reports/summary', { params: { from, to, ...(supplier ? { supplier } : {}) }, withCredentials: true }).then((res) => res.data)
 export const exportCsv = (from?: string, to?: string, supplier?: string) => axiosInstance.get('/api/reports/summary.csv', { params: { from, to, ...(supplier ? { supplier } : {}) }, responseType: 'blob', withCredentials: true }).then((res) => res.data as Blob)
 
@@ -49,3 +50,6 @@ export const monthlyValue = (month: string, supplier?: string): Promise<bookcars
 
 // GA-PAR-17 — per-car PDF (scorecard #21 residual).
 export const carPdf = (carId: string, from: string, to: string, supplier?: string) => axiosInstance.get(`/api/reports/car/${encodeURIComponent(carId)}/pdf`, { params: { from, to, ...(supplier ? { supplier } : {}) }, responseType: 'blob', withCredentials: true }).then((res) => res.data as Blob)
+
+// One PDF door: period summary document (same figures as summary JSON).
+export const summaryPdf = (from?: string, to?: string, supplier?: string) => axiosInstance.get('/api/reports/summary.pdf', { params: { from, to, ...(supplier ? { supplier } : {}) }, responseType: 'blob', withCredentials: true }).then((res) => res.data as Blob)

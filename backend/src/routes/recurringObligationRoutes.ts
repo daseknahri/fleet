@@ -22,4 +22,9 @@ routes.post(routeNames.create, authJwt.verifyToken, agencyAuth.requireAgencyPerm
 routes.put(routeNames.update, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), recurringObligationController.update)
 routes.delete(routeNames.delete, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), recurringObligationController.remove)
 
+// Loan-import preview: parse-only, writes nothing; gated like a
+// credit payment (ManageExpenses + ReadReports) so Mechanic and
+// Counter never see lender schedules.
+routes.post(routeNames.loanImportPreview, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageExpenses), agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadReports), recurringObligationController.loanImportPreview)
+
 export default routes

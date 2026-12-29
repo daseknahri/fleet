@@ -37,6 +37,7 @@ import {
 import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
 import { resolveRecurringClassification } from '../utils/maintenanceCategories'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
+import { parseLoanScheduleText } from '../utils/loanScheduleImport'
 import * as bookcarsHelper from ':bookcars-helper'
 import { syncCarPaperObligations } from '../utils/carPaperObligations'
 import * as logger from '../utils/logger'
@@ -1834,4 +1835,20 @@ export const cashflow = async (req: Request, res: Response) => {
     logger.error(`[recurringObligation.cashflow] ${i18n.t('ERROR')}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
   }
+}
+
+/**
+ * Loan amortisation import PREVIEW (28 Dec 2026, prototype).
+ * Parses pasted/extracted schedule text into review rows and
+ * returns them. Writes NOTHING — no obligation, expense or payment
+ * is created from unreviewed rows, ever. Saving reviewed rows is a
+ * separate gated step (design doc, loan section).
+ */
+export const loanImportPreview = async (req: Request, res: Response) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text : ''
+  if (!text.trim() || text.length > 200000) {
+    res.status(400).send('Schedule text required')
+    return
+  }
+  res.json(parseLoanScheduleText(text))
 }
