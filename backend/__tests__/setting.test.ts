@@ -138,13 +138,17 @@ describe('PUT /api/update-settings', () => {
     expect(_settings!.minPickupDropoffHour).toBe(payload.minPickupDropoffHour)
     expect(_settings!.maxPickupDropoffHour).toBe(payload.maxPickupDropoffHour)
 
-    // test not found
+    // test not found: the singleton is created on first save
+    // (Lane C 26 Dec) - 200 with the saved values, never a silent
+    // 204 that stores nothing.
     await Setting.deleteMany({})
     res = await request(app)
       .put('/api/update-settings')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.minPickupHours).toBe(payload.minPickupHours)
+    expect(res.body.maxPickupDropoffHour).toBe(payload.maxPickupDropoffHour)
 
     await new Setting({
       minPickupHours,

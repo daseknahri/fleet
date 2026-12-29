@@ -248,7 +248,8 @@ describe('POST /api/create-car', () => {
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    // Missing image is a client validation fault (400), not a 500.
+    expect(res.statusCode).toBe(400)
 
     // test failure (image not found)
     payload.image = 'unknown.jpg'
@@ -256,7 +257,7 @@ describe('POST /api/create-car', () => {
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     await testHelper.signout(token)
   })
@@ -448,13 +449,13 @@ describe('PUT /api/update-car', () => {
       .send(payload)
     expect(res.statusCode).toBe(204)
 
-    // test failure (wrong id)
+    // test failure (wrong id: malformed ObjectId is a 400)
     payload._id = '0'
     res = await request(app)
       .put('/api/update-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     // test failure (no payload)
     // Wave 2.11 fix — the agency gate refuses an admin call with no
@@ -646,10 +647,10 @@ describe('GET /api/car/:id/:language', () => {
       .get(`/api/car/${testHelper.GetRandromObjectIdAsString()}/${testHelper.LANGUAGE}`)
     expect(res.statusCode).toBe(204)
 
-    // test failure (wrong car id)
+    // test failure (wrong car id: malformed ObjectId is a 400)
     res = await request(app)
       .get(`/api/car/0/${testHelper.LANGUAGE}`)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
   })
 })
 
@@ -1038,12 +1039,12 @@ describe('POST /api/booking-cars/:page/:size', () => {
     expect(res.statusCode).toBe(200)
     expect(res.body.length).toBeGreaterThan(0)
 
-    // test failure (wrong page)
+    // test failure (wrong page: non-numeric page is a 400)
     res = await request(app)
       .post(`/api/booking-cars/unknown/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     await testHelper.signout(token)
   })
@@ -1525,14 +1526,15 @@ describe('DELETE /api/delete-car/:id', () => {
       .send({ reason: 'test purge' })
     expect(res.statusCode).toBe(200)
 
-    // test success (car not found)
-    // The reason is validated before the lookup, so the 204 path
-    // needs a valid reason — without one this 400s PURGE_REASON.
+    // test failure (car not found): purge of a missing car is a
+    // truthful 400 PURGE_NOT_FOUND, never a silent 204. The reason
+    // is validated before the lookup, so send a valid one.
     res = await request(app)
       .delete(`/api/delete-car/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test purge' })
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(400)
+    expect(res.text).toContain('PURGE_NOT_FOUND')
 
     // test failure (wrong car id)
     // A valid reason is sent so the 400 comes from the invalid id

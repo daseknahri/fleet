@@ -60,12 +60,12 @@ describe('POST /api/sign-in/admin', () => {
     expect(res.statusCode).toBe(200)
     expect(res.body.email).toBe(USER_EMAIL)
 
-    // test failure (not allowed by CORS)
+    // test failure (not allowed by CORS: clean 403 denial, F-SEC-4)
     res = await request(app)
       .post(`/api/sign-in/${bookcarsTypes.AppType.Admin}`)
       .set('Origin', 'http://unknow/')
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(403)
   })
 })
 
@@ -105,12 +105,12 @@ describe('POST /api/sign-in/frontend', () => {
     expect(res.statusCode).toBe(200)
     expect(res.body.email).toBe(USER_EMAIL)
 
-    // test failure (not allowed by CORS)
+    // test failure (not allowed by CORS: clean 403 denial, F-SEC-4)
     res = await request(app)
       .post(`/api/sign-in/${bookcarsTypes.AppType.Frontend}`)
       .set('Origin', 'http://unknow/')
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(403)
   })
 })
 
@@ -242,14 +242,15 @@ describe('GET /api/user/:id authorization (IDOR & Supplier check)', () => {
 })
 
 describe('PATCH /api/user/:id', () => {
-  it('should revoke access to PATCH method', async () => {
+  it('has no PATCH route (PATCH itself is an allowed method)', async () => {
     const token = await testHelper.signinAsAdmin()
 
-    // test success
+    // PATCH is in ALLOWED_METHODS (other resources use it); there is
+    // simply no PATCH /api/user/:id route, so this is a 404, not 405.
     const res = await request(app)
       .patch(`/api/user/${USER_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(405)
+    expect(res.statusCode).toBe(404)
 
     await testHelper.signout(token)
   })

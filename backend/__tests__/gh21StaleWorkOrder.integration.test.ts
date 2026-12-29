@@ -164,10 +164,10 @@ describe('GH-21 stale work order list', () => {
     expect((res.body as any[]).map((r) => String(r._id))).toEqual([woDone])
   })
 
-  it('?status=bogus returns everything', async () => {
+  it('?status=bogus is refused 400 (E2E-B strict filter, never ignored)', async () => {
     const res = await list('?status=bogus')
-    expect(res.status).toBe(200)
-    expect((res.body as any[]).length).toBe(5)
+    expect(res.status).toBe(400)
+    expect(res.text).toContain('Invalid status filter')
   })
 })
 

@@ -180,13 +180,13 @@ describe('POST /api/mark-notifications-as-read/:userId', () => {
     const counter = await NotificationCounter.findOne({ user: ADMIN_USER_ID })
     expect(counter?.count).toBe(0)
 
-    // test success (no locations)
+    // test success (no ids: empty mark is a plain 200, not 204)
     payload.ids = []
     res = await request(app)
       .post(`/api/mark-notifications-as-read/${testHelper.getUserId()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(200)
 
     // test failure (no payload)
     res = await request(app)
@@ -212,13 +212,13 @@ describe('POST /api/mark-notifications-as-unread/:userId', () => {
     const counter = await NotificationCounter.findOne({ user: ADMIN_USER_ID })
     expect(counter?.count).toBe(2)
 
-    // test success (no locations)
+    // test success (no ids: empty mark is a plain 200, not 204)
     payload.ids = []
     res = await request(app)
       .post(`/api/mark-notifications-as-unread/${testHelper.getUserId()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(200)
 
     // test failure (no payload)
     res = await request(app)
@@ -248,12 +248,12 @@ describe('POST /api/delete-notifications/:userId', () => {
     const counter = await NotificationCounter.findOne({ user: ADMIN_USER_ID })
     expect(counter?.count).toBe(0)
 
-    // test success (NotificationCounter not found)
+    // test success (NotificationCounter not found: plain 200)
     res = await request(app)
       .post(`/api/delete-notifications/${testHelper.getUserId()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(200)
 
     // test failure (no payload)
     res = await request(app)

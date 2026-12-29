@@ -80,13 +80,13 @@ describe('POST /api/validate-country', () => {
     await countryValue.deleteOne()
     await country.deleteOne()
 
-    // test failure (wrong language)
+    // test failure (wrong language: unknown language is a 400)
     payload.language = 'unknown'
     res = await request(app)
       .post('/api/validate-country')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     // test failure (no payload)
     res = await request(app)
@@ -219,11 +219,11 @@ describe('GET /api/countries/:page/:size/:language', () => {
     expect(res.statusCode).toBe(200)
     expect(res.body.length).toBe(1)
 
-    // test failure (wrong page)
+    // test failure (wrong page: non-numeric page is a 400)
     res = await request(app)
       .get(`/api/countries/unknown/${testHelper.SIZE}/${language}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     await testHelper.signout(token)
   })

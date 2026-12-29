@@ -117,9 +117,9 @@ describe('GH-18 schedule status filter', () => {
     expect((res.body as any[]).some((r) => String(r._id) === scheduleId)).toBe(false)
   })
 
-  it('?status=bogus returns everything (invalid value ignored)', async () => {
+  it('?status=bogus is refused 400 (E2E-B strict filter, never ignored)', async () => {
     const res = await list('?status=bogus')
-    expect(res.status).toBe(200)
-    expect((res.body as any[]).some((r) => String(r._id) === scheduleId)).toBe(true)
+    expect(res.status).toBe(400)
+    expect(res.text).toContain('Invalid status filter')
   })
 })
