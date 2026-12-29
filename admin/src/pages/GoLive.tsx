@@ -10,6 +10,7 @@ import '@/assets/css/commercial.css'
 
 const checkLabel = (id: string) => {
   const labels: Record<string, string> = {
+    fleet: strings.CHECK_FLEET,
     'test-cars': strings.CHECK_TEST_CARS,
     'test-locations': strings.CHECK_TEST_LOCATIONS,
     'seed-supplier': strings.CHECK_SEED_SUPPLIER,

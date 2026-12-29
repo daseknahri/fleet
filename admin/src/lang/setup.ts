@@ -87,6 +87,7 @@ const strings = new LocalizedStrings({
     FIELD_RIB_MISMATCH: "RIB diff\u00e9rent dans le profil et les coordonn\u00e9es bancaires \u2014 gardez un seul RIB",
     FIELD_LOCATION_LANG: "nom du lieu en fran\u00e7ais et en arabe",
     FIELD_CAR_LOCATION: "lieu de retrait de la voiture",
+    FIELD_STOREFRONT_HIDDEN: "vitrine masqu\u00e9e \u2014 rendez l\u2019agence visible publiquement",
     READY_TO_RECEIVE: "Pr\u00eat \u00e0 recevoir des r\u00e9servations : WhatsApp/RIB, lieu et voiture sont en place. Les \u00e9tapes restantes sont la premi\u00e8re r\u00e9ussite (client, caisse, contrat) et le contr\u00f4le final.",
   },
   ar: {
@@ -173,6 +174,7 @@ const strings = new LocalizedStrings({
     FIELD_RIB_MISMATCH: "RIB \u0645\u062e\u062a\u0644\u0641 \u0628\u064a\u0646 \u0627\u0644\u0645\u0644\u0641 \u0648\u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a \u0627\u0644\u0628\u0646\u0643\u064a\u0629 \u2014 \u0627\u062d\u062a\u0641\u0638 \u0628\u0640 RIB \u0648\u0627\u062d\u062f",
     FIELD_LOCATION_LANG: "\u0627\u0633\u0645 \u0627\u0644\u0645\u0643\u0627\u0646 \u0628\u0627\u0644\u0641\u0631\u0646\u0633\u064a\u0629 \u0648\u0627\u0644\u0639\u0631\u0628\u064a\u0629",
     FIELD_CAR_LOCATION: "\u0645\u0643\u0627\u0646 \u0627\u0633\u062a\u0644\u0627\u0645 \u0627\u0644\u0633\u064a\u0627\u0631\u0629",
+    FIELD_STOREFRONT_HIDDEN: "\u0627\u0644\u0648\u0627\u062c\u0647\u0629 \u0645\u062e\u0641\u064a\u0629 \u2014 \u0627\u062c\u0639\u0644 \u0627\u0644\u0648\u0643\u0627\u0644\u0629 \u0638\u0627\u0647\u0631\u0629 \u0639\u0644\u0646\u064b\u0627",
     READY_TO_RECEIVE: "\u062c\u0627\u0647\u0632 \u0644\u0627\u0633\u062a\u0642\u0628\u0627\u0644 \u0627\u0644\u062d\u062c\u0648\u0632\u0627\u062a: \u0648\u0627\u062a\u0633\u0627\u0628/RIB \u0648\u0627\u0644\u0645\u0643\u0627\u0646 \u0648\u0627\u0644\u0633\u064a\u0627\u0631\u0629 \u062c\u0627\u0647\u0632\u0629. \u0627\u0644\u062e\u0637\u0648\u0627\u062a \u0627\u0644\u0645\u062a\u0628\u0642\u064a\u0629 \u0647\u064a \u0623\u0648\u0644 \u0646\u062c\u0627\u062d (\u0639\u0645\u064a\u0644\u060c \u0635\u0646\u062f\u0648\u0642\u060c \u0639\u0642\u062f) \u0648\u0627\u0644\u0645\u0631\u0627\u062c\u0639\u0629 \u0627\u0644\u0646\u0647\u0627\u0626\u064a\u0629.",
   },
   en: {
@@ -259,6 +261,7 @@ const strings = new LocalizedStrings({
     FIELD_RIB_MISMATCH: "RIB differs between profile and bank details \u2014 keep one single RIB",
     FIELD_LOCATION_LANG: "location name in French and Arabic",
     FIELD_CAR_LOCATION: "car pickup location",
+    FIELD_STOREFRONT_HIDDEN: "storefront hidden \u2014 make the agency publicly listed",
     READY_TO_RECEIVE: "Ready to receive bookings: WhatsApp/RIB, location and car are in place. Remaining steps are first success (client, cash, contract) and the final check.",
   },
   es: {
@@ -345,6 +348,7 @@ const strings = new LocalizedStrings({
     FIELD_RIB_MISMATCH: "RIB distinto en el perfil y en los datos bancarios \u2014 conserve un solo RIB",
     FIELD_LOCATION_LANG: "nombre del lugar en franc\u00e9s y \u00e1rabe",
     FIELD_CAR_LOCATION: "lugar de recogida del coche",
+    FIELD_STOREFRONT_HIDDEN: "vitrina oculta \u2014 haga p\u00fablica la agencia",
     READY_TO_RECEIVE: "Listo para recibir reservas: WhatsApp/RIB, lugar y coche est\u00e1n listos. Los pasos restantes son el primer \u00e9xito (cliente, caja, contrato) y el control final.",
   },
 })

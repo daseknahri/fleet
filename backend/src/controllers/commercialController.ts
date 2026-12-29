@@ -12,7 +12,9 @@ import {
   enforcementDecision,
   evaluatePreflight,
   isDeliverableEmail,
+  isRealMoroccanWhatsapp,
   isTestValue,
+  ribReadiness,
   smtpStatus,
   SubscriptionStatus,
 } from '../utils/commercial'
@@ -681,7 +683,7 @@ export const sendSmtpTest = async (req: Request, res: Response) => {
 export const getPreflight = async (req: Request, res: Response) => {
   try {
     const config = commercialConfig()
-    const [suppliers, testCarsAvailable, insuranceExtrasPricedCars, testLocations, bankDetails, subscription] = await Promise.all([
+    const [suppliers, testCarsAvailable, availableCars, insuranceExtrasPricedCars, testLocations, bankDetails, subscription] = await Promise.all([
       User.find({ type: bookcarsTypes.UserType.Supplier, deletedAt: null })
         .select('fullName whatsappNumber rib ice registreCommerce identifiantFiscal publiclyListed')
         .lean(),
@@ -689,6 +691,16 @@ export const getPreflight = async (req: Request, res: Response) => {
       // go-live counts must not include it (dashboard/reports/
       // suppliers already exclude deletedAt).
       Car.countDocuments({ available: true, deletedAt: null, name: /^TEST -/ }),
+      // Bookable fleet: same visibility rules as storefront search
+      // (available, in service, not coming-soon/fully-booked, real name).
+      Car.countDocuments({
+        available: true,
+        deletedAt: null,
+        comingSoon: { $ne: true },
+        fullyBooked: { $ne: true },
+        operationalStatus: { $nin: [bookcarsTypes.CarOperationalStatus.Maintenance, bookcarsTypes.CarOperationalStatus.Stopped] },
+        name: { $not: /^TEST -/ },
+      }),
       Car.countDocuments({
         available: true,
         deletedAt: null,
@@ -712,12 +724,15 @@ export const getPreflight = async (req: Request, res: Response) => {
     )
     const result = evaluatePreflight({
       testCarsAvailable,
+      availableCars,
       testLocations,
       seedSupplierPresent: Boolean(seed),
       seedSupplierPubliclyListed: seed ? isSupplierPubliclyListed(seed) : false,
-      whatsappConfigured: whatsapp.replace(/\D/g, '').length >= 8,
+      // Strict, setup-aligned: Moroccan WhatsApp + one single real
+      // 24-digit RIB across profile/bank homes (mismatch fails).
+      whatsappConfigured: isRealMoroccanWhatsapp(whatsapp),
       whatsappIsTest: isTestValue(whatsapp),
-      ribConfigured: ribValues.some((rib) => rib.replace(/\s+/g, '').length >= 10),
+      ribConfigured: ribReadiness(ribValues).configured,
       ribIsTest: ribValues.length > 0 && ribValues.every((rib) => isTestValue(rib)),
       fiscalComplete: Boolean(primary?.ice && primary?.registreCommerce && primary?.identifiantFiscal && primary?.rib),
       insuranceExtrasPricedCars,

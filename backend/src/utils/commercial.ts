@@ -381,6 +381,8 @@ export interface PreflightCheck {
 
 export interface PreflightInput {
   testCarsAvailable: number
+  /** Real bookable cars (available, in service, not coming-soon). */
+  availableCars: number
   testLocations: number
   seedSupplierPresent: boolean
   seedSupplierPubliclyListed: boolean
@@ -419,6 +421,14 @@ export const evaluatePreflight = (input: PreflightInput): { checks: PreflightChe
     ? Math.max(0, Math.floor((input.now.getTime() - backupMs) / (60 * 60 * 1000)))
     : -1
   const checks: PreflightCheck[] = [
+    {
+      // An empty storefront cannot receive bookings: ready with
+      // zero bookable cars (prod cars=0) is a false green.
+      id: 'fleet',
+      severity: 'blocking',
+      status: input.availableCars > 0 ? 'pass' : 'fail',
+      detail: { availableCars: input.availableCars },
+    },
     {
       id: 'test-cars',
       severity: 'blocking',
@@ -528,6 +538,43 @@ export const evaluatePreflight = (input: PreflightInput): { checks: PreflightChe
   const blockingFailures = checks.filter((c) => c.severity === 'blocking' && c.status === 'fail').length
   const warnings = checks.filter((c) => c.severity === 'warning' && c.status === 'fail').length
   return { checks, blockingFailures, warnings, ready: blockingFailures === 0 }
+}
+
+/**
+ * Strict readiness validators for the go-live gate, aligned with the
+ * admin setup checklist (setupProgress.ts): the pre-flight used to
+ * pass any 8-digit WhatsApp and any 10-char RIB while /setup said
+ * todo, so "ready" and the checklist disagreed on the same agency.
+ */
+const isPlaceholderDigits = (d: string): boolean => (
+  /^(\d)\1+$/.test(d) || /(\d)\1{6,}$/.test(d)
+  || '0123456789'.includes(d) || '9876543210'.includes(d)
+)
+
+/** Moroccan WhatsApp only (05/06/07 or +212/00212), no placeholder filler. */
+export const isRealMoroccanWhatsapp = (value: string | undefined | null): boolean => {
+  const compact = String(value || '').trim().replace(/[\s.()-]/g, '')
+  const match = /^(?:\+212|00212|0)([5-7]\d{8})$/.exec(compact)
+  if (!match) return false
+  const sub = match[1]
+  return !isPlaceholderDigits(sub)
+    && !/^(\d{2})\1{3,}/.test(sub) && !/^(\d{3})\1{2,}/.test(sub)
+}
+
+/** Canonical 24-digit RIB (MA IBAN unwrapped), '' when not a real RIB. */
+export const canonicalRibValue = (value: string | undefined | null): string => {
+  const compact = String(value || '').trim().replace(/[\s-]/g, '').toUpperCase()
+  const rib = /^MA\d{2}(\d{24})$/.test(compact) ? compact.slice(4) : compact
+  return /^\d{24}$/.test(rib) && !isPlaceholderDigits(rib) ? rib : ''
+}
+
+/**
+ * One single RIB across every home (profile + bank details): at
+ * least one real RIB and no second, different real RIB.
+ */
+export const ribReadiness = (values: (string | undefined | null)[]): { configured: boolean, mismatch: boolean } => {
+  const real = [...new Set(values.map(canonicalRibValue).filter(Boolean))]
+  return { configured: real.length === 1, mismatch: real.length > 1 }
 }
 
 /** Add whole months, clamping the day (31 Jan + 1 month = 28 Feb). */

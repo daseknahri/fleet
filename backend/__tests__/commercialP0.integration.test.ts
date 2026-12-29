@@ -128,6 +128,7 @@ describe('Commercial config defaults (unit)', () => {
   it('preflight separates blocking from warning', () => {
     const result = evaluatePreflight({
       testCarsAvailable: 2,
+      availableCars: 0,
       testLocations: 1,
       seedSupplierPresent: true,
       seedSupplierPubliclyListed: false,

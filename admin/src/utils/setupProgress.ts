@@ -79,6 +79,8 @@ export interface SetupSupplierSnapshot {
   stampFile?: string | null
   whatsappNumber?: string | null
   rib?: string | null
+  /** false = storefront fully hidden (cars leave public search). */
+  publiclyListed?: boolean | null
 }
 
 export interface SetupCarSnapshot {
@@ -101,6 +103,11 @@ export interface SetupCarSnapshot {
   documents?: unknown[] | null
   /** Pickup locations assigned to the car; undefined = not read. */
   locations?: unknown[] | null
+  /** Storefront excludes coming-soon / fully-booked cars from search. */
+  comingSoon?: boolean | null
+  fullyBooked?: boolean | null
+  /** 'maintenance' | 'stopped' cars are not bookable, available or not. */
+  operationalStatus?: string | null
 }
 
 export interface SetupLocationSnapshot {
@@ -259,6 +266,9 @@ const profileStep = (s: SetupSnapshot): SetupStep => {
     ['IF', realText(sup.identifiantFiscal)],
     ['PATENTE', realText(sup.patente)],
     ['STAMP', text(sup.stampFile).length > 0],
+    // A hidden storefront (publiclyListed=false) receives no public
+    // bookings however complete the profile is; absent = listed.
+    ['STOREFRONT_HIDDEN', sup.publiclyListed !== false],
   ]
   const missing = checks.filter(([, ok]) => !ok).map(([k]) => k)
   return step('profile', missing.length === 0 ? 'done' : 'todo', missing)
@@ -346,7 +356,12 @@ const carMissing = (car: SetupCarSnapshot): string[] => {
     // locations array was actually read (undefined = unknown).
     ['CAR_LOCATION', !Array.isArray(car.locations) || car.locations.length > 0],
     // Available last: a car must not go live before price/photos/papers.
-    ['CAR', car.available === true && !isTestValue(car.name)],
+    // Coming-soon / fully-booked / maintenance / stopped cars are
+    // excluded from storefront search, so they never tick this step
+    // (undefined legacy fields keep the old rule).
+    ['CAR', car.available === true && !isTestValue(car.name)
+      && car.comingSoon !== true && car.fullyBooked !== true
+      && !/maintenance|stopped/i.test(text(car.operationalStatus))],
   ]
   return checks.filter(([, ok]) => !ok).map(([k]) => k)
 }
@@ -458,7 +473,8 @@ export const computeSetupProgress = (snapshot: SetupSnapshot | null | undefined)
     total: steps.length,
     complete: doneCount === steps.length,
     nextStepId: next ? next.id : null,
-    readyToReceiveBookings: isDone('whatsapp-rib') && isDone('locations') && isDone('cars'),
+    readyToReceiveBookings: isDone('whatsapp-rib') && isDone('locations') && isDone('cars')
+      && s.supplier?.publiclyListed !== false,
     setupDoneCount: steps.filter((x) => setupIds.includes(x.id) && x.status === 'done').length,
     setupTotal: setupIds.length,
   }
