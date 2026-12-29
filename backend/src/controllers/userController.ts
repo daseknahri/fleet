@@ -2716,45 +2716,51 @@ export const updateAvatar = async (req: Request, res: Response) => {
         && user.type === bookcarsTypes.UserType.User
         && user.supplier?.equals(sessionUser._id))
     )
-    if (!canManageAvatar) {
+    if (!canManageAvatar || !user) {
       res.status(403).send('Forbidden: You cannot delete this avatar')
       return
     }
 
-    if (user) {
-      // GA-PAR-22: a trashed client's avatar cannot change.
-      if (user.type === bookcarsTypes.UserType.User && user.deletedAt) {
-        res.status(409).send(trashedMessage('client'))
-        return
-      }
-      if (user.avatar) {
-        await unlinkStoredFile(env.CDN_USERS, user.avatar)
-      }
-
-      const filename = `${user._id}_${Date.now()}${path.extname(req.file.originalname)}`
-      const filepath = path.join(env.CDN_USERS, filename)
-
-      // security check: restrict allowed extensions
-      const ext = path.extname(filename)
-      if (!env.allowedImageExtensions.includes(ext.toLowerCase())) {
-        res.status(400).send('Invalid avatar file type')
-        return
-      }
-
-      if (!contentMatchesExtension(req.file.buffer, ext)) {
-        res.status(400).send('Invalid avatar file type')
-        return
-      }
-
-      await asyncFs.writeFile(filepath, req.file.buffer)
-      user.avatar = filename
-      await user.save()
-      res.json(filename)
+    // GA-PAR-22: a trashed client's avatar cannot change.
+    if (user.type === bookcarsTypes.UserType.User && user.deletedAt) {
+      res.status(409).send(trashedMessage('client'))
       return
     }
 
-    logger.error('[user.updateAvatar] User not found:', userId)
-    res.sendStatus(204)
+    const previousAvatar = user.avatar
+    const filename = `${user._id}_${Date.now()}${path.extname(req.file.originalname)}`
+    const filepath = path.join(env.CDN_USERS, filename)
+
+    // Validate BEFORE touching the stored file: a rejected upload
+    // must leave the current avatar file and record intact.
+    // security check: restrict allowed extensions
+    const ext = path.extname(filename)
+    if (!env.allowedImageExtensions.includes(ext.toLowerCase())) {
+      res.status(400).send('Invalid avatar file type')
+      return
+    }
+
+    if (!contentMatchesExtension(req.file.buffer, ext)) {
+      res.status(400).send('Invalid avatar file type')
+      return
+    }
+
+    await asyncFs.writeFile(filepath, req.file.buffer)
+    try {
+      user.avatar = filename
+      await user.save()
+    } catch (saveErr) {
+      // The record still points at the previous avatar; do not
+      // leave the unreferenced new file behind.
+      await unlinkStoredFile(env.CDN_USERS, filename).catch(() => undefined)
+      throw saveErr
+    }
+    if (previousAvatar && previousAvatar !== filename) {
+      await unlinkStoredFile(env.CDN_USERS, previousAvatar).catch((unlinkErr) => {
+        logger.warn(`[user.updateAvatar] Failed to delete previous avatar for user ${userId}`, unlinkErr)
+      })
+    }
+    res.json(filename)
   } catch (err) {
     logger.error(`[user.updateAvatar] ${i18n.t('ERROR')} ${userId}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
@@ -2784,27 +2790,21 @@ export const deleteAvatar = async (req: Request, res: Response) => {
         && user.type === bookcarsTypes.UserType.User
         && user.supplier?.equals(sessionUser._id))
     )
-    if (!canManageAvatar) {
+    if (!canManageAvatar || !user) {
       res.status(403).send('Forbidden: You cannot update this avatar')
       return
     }
 
-    if (user) {
-      // GA-PAR-22: a trashed client's avatar cannot be deleted.
-      if (user.type === bookcarsTypes.UserType.User && user.deletedAt) {
-        res.status(409).send(trashedMessage('client'))
-        return
-      }
-      if (user.avatar) {
-        await unlinkStoredFile(env.CDN_USERS, user.avatar)
-      }
-      await User.updateOne({ _id: user._id }, { $unset: { avatar: '' } })
-      res.sendStatus(200)
+    // GA-PAR-22: a trashed client's avatar cannot be deleted.
+    if (user.type === bookcarsTypes.UserType.User && user.deletedAt) {
+      res.status(409).send(trashedMessage('client'))
       return
     }
-
-    logger.error('[user.deleteAvatar] User not found:', userId)
-    res.sendStatus(204)
+    if (user.avatar) {
+      await unlinkStoredFile(env.CDN_USERS, user.avatar)
+    }
+    await User.updateOne({ _id: user._id }, { $unset: { avatar: '' } })
+    res.sendStatus(200)
   } catch (err) {
     logger.error(`[user.deleteAvatar] ${i18n.t('ERROR')} ${userId}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
@@ -4015,45 +4015,55 @@ export const updateLicense = async (req: Request, res: Response) => {
         && user.supplier?.toString() === agencySupplierId(req)
         && hasAgencyPermission(req.agency, AgencyPermission.ManagePrivateDocuments))
     )
-    if (!canManageLicense) {
+    if (!canManageLicense || !user) {
       res.status(403).send('Forbidden: You cannot update this license')
       return
     }
 
-    if (user) {
-      // GA-PAR-22: a trashed client's licence cannot change.
-      if (user.deletedAt) {
-        res.status(409).send(trashedMessage('client'))
-        return
-      }
-      if (user.license) {
-        await unlinkStoredFile(env.CDN_LICENSES, user.license)
-      }
-
-      const filename = `${user._id.toString()}${path.extname(file.originalname)}`
-      const filepath = path.join(env.CDN_LICENSES, filename)
-
-      // security check: restrict allowed extensions
-      const ext = path.extname(filename)
-      if (!env.allowedLicenseExtensions.includes(ext.toLowerCase())) {
-        res.status(400).send('Invalid license file type')
-        return
-      }
-
-      if (!contentMatchesExtension(file.buffer, ext)) {
-        res.status(400).send('Invalid license file type')
-        return
-      }
-
-      await asyncFs.writeFile(filepath, file.buffer)
-
-      user.license = filename
-      await user.save()
-      res.json(filename)
+    // GA-PAR-22: a trashed client's licence cannot change.
+    if (user.deletedAt) {
+      res.status(409).send(trashedMessage('client'))
       return
     }
 
-    res.sendStatus(204)
+    const previousLicense = user.license
+    const filename = `${user._id.toString()}${path.extname(file.originalname)}`
+    const filepath = path.join(env.CDN_LICENSES, filename)
+
+    // Validate BEFORE touching the stored file: a rejected upload
+    // must leave the current licence file and record intact (the
+    // operator verifies the driver from this image at handover).
+    // security check: restrict allowed extensions
+    const ext = path.extname(filename)
+    if (!env.allowedLicenseExtensions.includes(ext.toLowerCase())) {
+      res.status(400).send('Invalid license file type')
+      return
+    }
+
+    if (!contentMatchesExtension(file.buffer, ext)) {
+      res.status(400).send('Invalid license file type')
+      return
+    }
+
+    await asyncFs.writeFile(filepath, file.buffer)
+    try {
+      user.license = filename
+      await user.save()
+    } catch (saveErr) {
+      // Same filename (same extension): the write already replaced
+      // the file the record points at, so it must not be deleted.
+      // A different name is unreferenced; remove it.
+      if (filename !== previousLicense) {
+        await unlinkStoredFile(env.CDN_LICENSES, filename).catch(() => undefined)
+      }
+      throw saveErr
+    }
+    if (previousLicense && previousLicense !== filename) {
+      await unlinkStoredFile(env.CDN_LICENSES, previousLicense).catch((unlinkErr) => {
+        logger.warn(`[user.updateLicense] Failed to delete previous license for user ${id}`, unlinkErr)
+      })
+    }
+    res.json(filename)
   } catch (err) {
     logger.error(`[user.updateLicense] ${i18n.t('ERROR')} ${id}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
@@ -4088,25 +4098,21 @@ export const deleteLicense = async (req: Request, res: Response) => {
         && user.supplier?.toString() === agencySupplierId(req)
         && hasAgencyPermission(req.agency, AgencyPermission.ManagePrivateDocuments))
     )
-    if (!canManageLicense) {
+    if (!canManageLicense || !user) {
       res.status(403).send('Forbidden: You cannot delete this license')
       return
     }
 
-    if (user) {
-      // GA-PAR-22: a trashed client's licence cannot be deleted.
-      if (user.deletedAt) {
-        res.status(409).send(trashedMessage('client'))
-        return
-      }
-      if (user.license) {
-        await unlinkStoredFile(env.CDN_LICENSES, user.license)
-        await User.updateOne({ _id: user._id }, { $set: { license: null } })
-      }
-      res.sendStatus(200)
+    // GA-PAR-22: a trashed client's licence cannot be deleted.
+    if (user.deletedAt) {
+      res.status(409).send(trashedMessage('client'))
       return
     }
-    res.sendStatus(204)
+    if (user.license) {
+      await unlinkStoredFile(env.CDN_LICENSES, user.license)
+      await User.updateOne({ _id: user._id }, { $set: { license: null } })
+    }
+    res.sendStatus(200)
   } catch (err) {
     logger.error(`[user.deleteLicense] ${i18n.t('ERROR')} ${id}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))

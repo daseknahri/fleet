@@ -1625,6 +1625,35 @@ describe('POST /api/update-avatar/:userId', () => {
       .attach('image', AVATAR2_PATH)
     expect(res.statusCode).toBe(400)
 
+    // R13: a rejected upload must not destroy the current avatar.
+    // Validation runs before any unlink, so the stored file and
+    // the record survive both a bad extension and bad content.
+    const sentinelAvatar = `r13-avatar-${nanoid()}.jpg`
+    const sentinelAvatarPath = path.join(env.CDN_USERS, sentinelAvatar)
+    await asyncFs.writeFile(sentinelAvatarPath, 'previous-avatar')
+    const sentinelUser = await User.findById(USER1_ID)
+    sentinelUser!.avatar = sentinelAvatar
+    await sentinelUser!.save()
+    for (const [name, body] of [['evil.txt', 'not an image'], ['evil.jpg', 'not an image']] as const) {
+      res = await request(app)
+        .post(`/api/update-avatar/${USER1_ID}`)
+        .set(env.X_ACCESS_TOKEN, token)
+        .attach('image', Buffer.from(body), name)
+      expect(res.statusCode).toBe(400)
+      expect(await helper.pathExists(sentinelAvatarPath)).toBeTruthy()
+      expect(await asyncFs.readFile(sentinelAvatarPath, 'utf8')).toBe('previous-avatar')
+      expect((await User.findById(USER1_ID))?.avatar).toBe(sentinelAvatar)
+    }
+    // A valid replacement then unlinks the previous file.
+    res = await request(app)
+      .post(`/api/update-avatar/${USER1_ID}`)
+      .set(env.X_ACCESS_TOKEN, token)
+      .attach('image', AVATAR2_PATH)
+    expect(res.statusCode).toBe(200)
+    expect(await helper.pathExists(path.join(env.CDN_USERS, res.body as string))).toBeTruthy()
+    expect(await helper.pathExists(sentinelAvatarPath)).toBeFalsy()
+    expect((await User.findById(USER1_ID))?.avatar).toBe(res.body)
+
     await testHelper.signout(token)
   })
 })
@@ -2146,6 +2175,36 @@ describe('POST /api/update-license/:id', () => {
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', LICENSE1_PATH)
     expect(res.statusCode).toBe(400)
+
+    // R13: a rejected upload must not destroy the current licence
+    // (the operator verifies the driver from this file). Validation
+    // runs before any unlink, so the stored file and the record
+    // survive both a bad extension and bad content.
+    const sentinelLicense = `r13-license-${nanoid()}.pdf`
+    const sentinelLicensePath = path.join(env.CDN_LICENSES, sentinelLicense)
+    await asyncFs.writeFile(sentinelLicensePath, 'previous-license')
+    const sentinelUser = await User.findById(USER1_ID)
+    sentinelUser!.license = sentinelLicense
+    await sentinelUser!.save()
+    for (const [name, body] of [['evil.txt', 'not a license'], ['evil.pdf', 'not a license']] as const) {
+      res = await request(app)
+        .post(`/api/update-license/${USER1_ID}`)
+        .set(env.X_ACCESS_TOKEN, token)
+        .attach('file', Buffer.from(body), name)
+      expect(res.statusCode).toBe(400)
+      expect(await helper.pathExists(sentinelLicensePath)).toBeTruthy()
+      expect(await asyncFs.readFile(sentinelLicensePath, 'utf8')).toBe('previous-license')
+      expect((await User.findById(USER1_ID))?.license).toBe(sentinelLicense)
+    }
+    // A valid replacement then unlinks the previous file.
+    res = await request(app)
+      .post(`/api/update-license/${USER1_ID}`)
+      .set(env.X_ACCESS_TOKEN, token)
+      .attach('file', LICENSE1_PATH)
+    expect(res.statusCode).toBe(200)
+    expect(await helper.pathExists(path.join(env.CDN_LICENSES, res.body as string))).toBeTruthy()
+    expect(await helper.pathExists(sentinelLicensePath)).toBeFalsy()
+    expect((await User.findById(USER1_ID))?.license).toBe(res.body)
 
     await testHelper.signout(token)
   })
