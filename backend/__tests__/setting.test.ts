@@ -80,23 +80,18 @@ describe('GET /api/settings', () => {
     expect(res.body.maxPickupDropoffHour).toBeGreaterThanOrEqual(0)
     expect(res.body.maxPickupDropoffHour).toBeLessThanOrEqual(23)
 
-    // test failure (simulate error)
-    await jest.unstable_mockModule('../src/models/Setting.js', () => ({
-      default: {
-        finOne: jest.fn(() => Promise.reject(new Error('DB error'))),
-      }
-    }))
-    jest.resetModules()
-    await jest.isolateModulesAsync(async () => {
-      const env = await import('../src/config/env.config.js')
-      const newApp = (await import('../src/app.js')).default
-      const dbh = await import('../src/utils/databaseHelper.js')
-      await dbh.connect(env.DB_URI, false, false)
-      res = await request(newApp)
-        .get('/api/settings')
-      expect(res.statusCode).toBe(500)
-      await dbh.close()
+    // test failure (simulate error). Spy on the model instead of
+    // re-importing the whole app in isolateModules: that re-import
+    // trips the Jest ESM module-cache teardown race (suite marked
+    // failed with 3/3 tests passing), and the old mock's `finOne`
+    // typo meant it 500'd on a missing method, not a DB error.
+    jest.spyOn(Setting, 'findOne').mockImplementation(() => {
+      throw new Error('DB error')
     })
+    res = await request(app)
+      .get('/api/settings')
+    expect(res.statusCode).toBe(500)
+    jest.restoreAllMocks()
   })
 })
 
@@ -157,24 +152,15 @@ describe('PUT /api/update-settings', () => {
       maxPickupDropoffHour,
     }).save()
 
-    // test failure (simulate error)
-    await jest.unstable_mockModule('../src/models/Setting.js', () => ({
-      default: {
-        finOne: jest.fn(() => Promise.reject(new Error('DB error')))
-      }
-    }))
-    jest.resetModules()
-    await jest.isolateModulesAsync(async () => {
-      const env = await import('../src/config/env.config.js')
-      const newApp = (await import('../src/app.js')).default
-      const dbh = await import('../src/utils/databaseHelper.js')
-      await dbh.connect(env.DB_URI, false, false)
-      res = await request(newApp)
-        .put('/api/update-settings')
-        .set(env.X_ACCESS_TOKEN, token)
-        .send(payload)
-      expect(res.statusCode).toBe(500)
-      await dbh.close()
+    // test failure (simulate error) - model spy, see GET above.
+    jest.spyOn(Setting, 'findOne').mockImplementation(() => {
+      throw new Error('DB error')
     })
+    res = await request(app)
+      .put('/api/update-settings')
+      .set(env.X_ACCESS_TOKEN, token)
+      .send(payload)
+    expect(res.statusCode).toBe(500)
+    jest.restoreAllMocks()
   })
 })

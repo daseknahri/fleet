@@ -283,7 +283,7 @@ describe('W2-13 odometer', () => {
     expect(await Car.countDocuments({ licensePlate: plate })).toBe(0)
   })
 
-  it('updates the odometer and clears it with null', async () => {
+  it('updates the odometer forward; clearing or lowering it is refused 409', async () => {
     const plate = uniquePlate()
     const created = await createCar(buildCreatePayload(SUPPLIER1_ID, plate, { odometerKm: 45200 }))
     expect(created.statusCode).toBe(200)
@@ -293,9 +293,18 @@ describe('W2-13 odometer', () => {
     expect(updated.statusCode).toBe(200)
     expect((await Car.findById(carId).lean())?.odometerKm).toBe(46000)
 
+    // ODOMETER_MONOTONIC: a reading only moves forward - clearing it
+    // (null) or entering a lower value is a 409 and stores nothing,
+    // so the maintenance chain can never be rewound from the car form.
     const cleared = await updateCar(buildUpdatePayload(carId, buildCreatePayload(SUPPLIER1_ID, plate), { odometerKm: null }))
-    expect(cleared.statusCode).toBe(200)
-    expect((await Car.findById(carId).lean())?.odometerKm).toBeUndefined()
+    expect(cleared.statusCode).toBe(409)
+    expect(cleared.text).toContain('ODOMETER_MONOTONIC')
+    expect((await Car.findById(carId).lean())?.odometerKm).toBe(46000)
+
+    const lowered = await updateCar(buildUpdatePayload(carId, buildCreatePayload(SUPPLIER1_ID, plate), { odometerKm: 45000 }))
+    expect(lowered.statusCode).toBe(409)
+    expect(lowered.text).toContain('ODOMETER_MONOTONIC')
+    expect((await Car.findById(carId).lean())?.odometerKm).toBe(46000)
   })
 })
 

@@ -334,8 +334,13 @@ createdIds.payments.push(payment._id)
     // directly in the DB, so seed both inspections here (direct DB
     // insert, like f4's insertInspection: no API call, so no
     // early-return re-price fires and the rental total stays 1000).
-    const handoverInsp = await new ContractInspection({ supplier: supplierA._id, booking: completionBooking._id, car: carA._id, type: bookcarsTypes.InspectionType.Handover, occurredAt: new Date(), odometer: 100, fuelLevel: 80 } as any).save()
-    const returnInsp = await new ContractInspection({ supplier: supplierA._id, booking: completionBooking._id, car: carA._id, type: bookcarsTypes.InspectionType.Return, occurredAt: new Date(), odometer: 130, fuelLevel: 70 } as any).save()
+    // Inspection proof mode (23/24 Dec): the un-set default is
+    // videoOnly with photo legs grandfathered, but a leg with no
+    // visual proof at all blocks completion (409 VIDEO_REQUIRED).
+    // The seeded inspections carry a photo each (direct DB insert,
+    // like the rest of this fixture).
+    const handoverInsp = await new ContractInspection({ supplier: supplierA._id, booking: completionBooking._id, car: carA._id, type: bookcarsTypes.InspectionType.Handover, occurredAt: new Date(), odometer: 100, fuelLevel: 80, photoFiles: ['p0-handover.jpg'] } as any).save()
+    const returnInsp = await new ContractInspection({ supplier: supplierA._id, booking: completionBooking._id, car: carA._id, type: bookcarsTypes.InspectionType.Return, occurredAt: new Date(), odometer: 130, fuelLevel: 70, photoFiles: ['p0-return.jpg'] } as any).save()
     createdIds.inspections.push(handoverInsp._id, returnInsp._id)
     const completionSnapshot = await new ContractSnapshot({ supplier: supplierA._id, booking: completionBooking._id, version: 1, pdfFile: `p0-${suffix}.pdf`, contentHash: 'a'.repeat(64), generatedAt: new Date() }).save()
     createdIds.snapshots.push(completionSnapshot._id)

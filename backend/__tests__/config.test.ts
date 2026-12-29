@@ -68,6 +68,14 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
         // a harness dummy) leaks into every controlled re-import and
         // fails the production whsec_ guard for unrelated cases.
         BC_STRIPE_WEBHOOK_SECRET: 'whsec_test_r13_dummy_secret',
+        // Pin CI + NODE_ENV too: the harness exports BC_CI/CI=true,
+        // which leaked into every controlled re-import and exempted
+        // the production mail-boot guard (ci shape) in the two
+        // refuse-boot cases below. Cases that test production pass
+        // NODE_ENV explicitly in their overrides.
+        BC_CI: 'false',
+        CI: 'false',
+        NODE_ENV: 'test',
     }
 
     type LoadResult = { loaded?: Record<string, unknown>, failure?: unknown }

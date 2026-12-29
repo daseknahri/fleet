@@ -3,7 +3,6 @@ import { jest } from '@jest/globals'
 import request from 'supertest'
 import * as env from '../src/config/env.config'
 import * as databaseHelper from '../src/utils/databaseHelper'
-import * as testHelper from './testHelper'
 
 const ip = '51.91.60.241' // OVH France (Roubaix Data Center)
 
@@ -15,7 +14,7 @@ const ip = '51.91.60.241' // OVH France (Roubaix Data Center)
 await jest.unstable_mockModule('../src/utils/httpClient.js', () => ({
   http: {
     get: jest.fn(async (url: string) => {
-      if (url.includes('token=xxxxxxxxxxxxxxxxxxxxx')) {
+      if (url.includes('203.0.113.99')) {
         throw new Error('ipinfo unauthorized')
       }
       if (url.includes(ip)) {
@@ -28,6 +27,11 @@ await jest.unstable_mockModule('../src/utils/httpClient.js', () => ({
 }))
 
 const { default: app } = await import('../src/app')
+// testHelper statically imports the app, so importing it above would
+// evaluate ipinfoHelper with the REAL httpClient before the mock
+// registers (dummy-key env then answers the US default and the FR
+// pin is env-dependent). Load it only after the mock + app.
+const testHelper = await import('./testHelper.js')
 
 //
 // Connecting and initializing the database before running the test suite
@@ -76,18 +80,15 @@ describe('GET /api/country-code', () => {
     expect(res.statusCode).toBe(200)
     expect(res.body).toBe('US')
 
-    // test failure (wrong api key)
-    jest.resetModules()
-
-    jest.unstable_mockModule('../src/config/env.config.js', () => ({
-      IPINFO_API_KEY: 'xxxxxxxxxxxxxxxxxxxxx',
-      IPINFO_DEFAULT_COUNTRY: 'US',
-    }))
-
-    await jest.isolateModulesAsync(async () => {
-      const ipinfoHelper = await import('../src/utils/ipinfoHelper.js')
-      const country = await ipinfoHelper.getCountryCode(ip)
-      expect(country).toBe('US')
-    })
+    // test failure: the lookup throws (bad key / ipinfo down - same
+    // catch in the helper) and the US default answers. A sentinel IP
+    // drives the mock's throw; the old shape re-imported the helper
+    // in isolateModules with a mocked env, which trips the Jest ESM
+    // module-cache teardown race (suite failed, tests passing).
+    res = await request(app)
+      .get('/api/country-code')
+      .set('x-forwarded-for', '203.0.113.99')
+    expect(res.statusCode).toBe(200)
+    expect(res.body).toBe('US')
   })
 })

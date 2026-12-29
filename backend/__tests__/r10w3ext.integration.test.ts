@@ -516,8 +516,13 @@ describe('R10-B-02 + NEW-04 — Reports builder universe and the negative collec
       expireAt: new Date(Date.now() + 3600000),
     })
     void hold
-    const { from, to } = monthRange()
-    const range = `from=${from}&to=${to}`
+    // Date-robust range: a calendar-month range excludes the +5d hold
+    // whenever the suite runs in the last days of a month (the hold
+    // then starts next month and contracts read 1, not 2). Anchor the
+    // period to the fixtures instead: the -40d contract stays out,
+    // the +1d contract and the +5d hold are in, any day of the year.
+    const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    const range = `from=${dayKey(at(-10))}&to=${dayKey(at(10))}`
     const summary = await request(app).get(`/api/reports/summary?${range}`).set(env.X_ACCESS_TOKEN, f.supplierToken)
     expect(summary.status).toBe(200)
     // rent is net of in-universe refunds by design (2000 - 600 = 1400);
@@ -702,7 +707,9 @@ describe('R10-C04 — receipt, refund-notice and invoice-PDF emails', () => {
 describe('R10-C05 — pickup and return reminders reach the customer by email', () => {
   it('a pickup tomorrow and a return tomorrow each email the driver once', async () => {
     const f = await makeFixture('c05', { fromOffsetDays: 1, toOffsetDays: 3 })
-    const ret = await makeBooking(f.supplier, f.car, f.driver, f.locationA, { from: at(-3), to: at(1) })
+    // Return reminders are Active-only (car handed over, P0 18 Dec):
+    // a Confirmed rental ending tomorrow is not a return.
+    const ret = await makeBooking(f.supplier, f.car, f.driver, f.locationA, { from: at(-3), to: at(1), lifecycle: bookcarsTypes.ContractLifecycle.Active })
     const result = await runAutoReminderPass(new Date(), { force: true })
     expect(result.pickups).toBeGreaterThanOrEqual(1)
     expect(result.returns).toBeGreaterThanOrEqual(1)
@@ -786,8 +793,10 @@ describe('R10-C07 — return settings are seeded at agency setup and warned when
     expect(newSupplierId).toBeTruthy()
     fixtureUserIds.push(new mongoose.Types.ObjectId(newSupplierId))
     const seeded = await AgencyReturnSettings.findOne({ supplier: newSupplierId }).lean()
-    expect(seeded?.includedKmPerDay).toBe(200)
-    expect(seeded?.extraKmPrice).toBe(2)
+    // R18 / D3: mileage is UNLIMITED by default - no included-km cap
+    // and no per-km price are seeded for a fresh agency.
+    expect(seeded?.includedKmPerDay ?? null).toBeNull()
+    expect(seeded?.extraKmPrice ?? null).toBeNull()
     expect(seeded?.fuelPricePerLitre).toBe(15)
     expect(seeded?.washFee).toBe(50)
     // A supplier with no settings row gets the warning flag.

@@ -53,12 +53,14 @@ describe('POST /api/upsert-bank-details', () => {
   it('should upsert bank settings', async () => {
     const token = await testHelper.signinAsAdmin()
 
-    // test success with no bank details
+    // test success with no bank details. F8 / W5 S5: IBAN (mod-97) +
+    // SWIFT/BIC are validated server-side, so the fixtures are real
+    // valid values - random ObjectId strings are correctly refused 400.
     let payload: bookcarsTypes.UpsertBankDetailsPayload = {
       accountHolder: testHelper.GetRandromObjectIdAsString(),
       bankName: testHelper.GetRandromObjectIdAsString(),
-      iban: testHelper.GetRandromObjectIdAsString(),
-      swiftBic: testHelper.GetRandromObjectIdAsString(),
+      iban: 'FR1420041010050500013M02606',
+      swiftBic: 'BNPAFRPP',
       showBankDetailsPage: false,
     }
 
@@ -80,8 +82,8 @@ describe('POST /api/upsert-bank-details', () => {
       _id: res.body._id,
       accountHolder: testHelper.GetRandromObjectIdAsString(),
       bankName: testHelper.GetRandromObjectIdAsString(),
-      iban: testHelper.GetRandromObjectIdAsString(),
-      swiftBic: testHelper.GetRandromObjectIdAsString(),
+      iban: 'DE89370400440532013000',
+      swiftBic: 'DEUTDEFF',
       showBankDetailsPage: true,
     }
     res = await request(app)
@@ -95,6 +97,13 @@ describe('POST /api/upsert-bank-details', () => {
     expect(res.body.swiftBic).toBe(payload.swiftBic)
     expect(res.body.showBankDetailsPage).toBe(payload.showBankDetailsPage)
 
+    // an invalid IBAN is refused 400 and stores nothing new
+    res = await request(app)
+      .post('/api/upsert-bank-details')
+      .set(env.X_ACCESS_TOKEN, token)
+      .send({ ...payload, iban: 'FR00INVALIDIBAN' })
+    expect(res.statusCode).toBe(400)
+
     // test failure
     jest.spyOn(BankDetails, 'findById').mockImplementation(() => {
       throw new Error('DB failure')
@@ -106,7 +115,10 @@ describe('POST /api/upsert-bank-details', () => {
     // R13-ROB-06 — a DB failure is a server error now (500), not a
     // client error.
     expect(res.statusCode).toBe(500)
-    expect(res.text).toContain('DB failure')
+    // Caught errors are sanitised: the internal DB message is logged,
+    // never returned to the caller.
+    expect(res.text).toContain('Internal Error')
+    expect(res.text).not.toContain('DB failure')
     jest.restoreAllMocks()
   })
 })
@@ -136,7 +148,8 @@ describe('GET /api/bank-details', () => {
     // R13-ROB-06 — a DB failure is a server error now (500), not a
     // client error.
     expect(res.statusCode).toBe(500)
-    expect(res.text).toContain('DB failure')
+    expect(res.text).toContain('Internal Error')
+    expect(res.text).not.toContain('DB failure')
     jest.restoreAllMocks()
   })
 })

@@ -276,12 +276,20 @@ describe('maintenance loop 2026-12-24', () => {
     const car = await makeCar('F', 52000)
     const schedule = await oilSchedule(car)
     const scheduleId = (schedule.body as any)._id as string
-    const complete = () => request(app)
+    const complete = (odometerKm: number) => request(app)
       .post(`/api/maintenance-schedules/${scheduleId}/complete-service`)
       .set(env.X_ACCESS_TOKEN, adminToken)
-      .send({ serviceDate: iso(0), odometerKm: 50100 })
-    expect((await complete()).status).toBe(200)
-    expect((await complete()).status).toBe(409)
+      .send({ serviceDate: iso(0), odometerKm })
+    // ODOMETER_MONOTONIC: the car already reads 52,000, so a service
+    // recorded at 50,100 cannot be entered at all (409, nothing
+    // rolled) - it used to complete and merely not lower the car.
+    const belowFloor = await complete(50100)
+    expect(belowFloor.status).toBe(409)
+    expect(belowFloor.text).toContain('ODOMETER_MONOTONIC')
+    expect(await schedulesOf(car)).toHaveLength(1)
+    // At the current reading it completes exactly once.
+    expect((await complete(52000)).status).toBe(200)
+    expect((await complete(52000)).status).toBe(409)
     expect(await schedulesOf(car)).toHaveLength(2)
     const carRow = await Car.findById(car).select('odometerKm').lean()
     expect(carRow?.odometerKm).toBe(52000)

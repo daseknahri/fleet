@@ -144,8 +144,12 @@ describe('POST /api/create-user duplicate handling', () => {
     const cin = `${prefix}CIN1`
     const first = await createAs(ownerToken, clientPayload({ cinNumber: cin }))
     expect(first.status).toBe(200)
-    const created = await User.findOne({ cinNumber: cin }).lean() as any
+    // Identity numbers are stored canonical (no spaces/hyphens,
+    // upper case - normalizeIdentityNumber), so read back by the
+    // stored form, not the as-typed fixture value.
+    const created = await User.findOne({ cinNumber: cin.toUpperCase() }).lean() as any
     expect(created).not.toBeNull()
+    expect(created.cinNumber).toBe(cin.toUpperCase())
     fixtureUserIds.push(created._id)
 
     const res = await createAs(ownerToken, clientPayload({ cinNumber: cin.toLowerCase() }))

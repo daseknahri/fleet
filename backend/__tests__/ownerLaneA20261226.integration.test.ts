@@ -115,7 +115,10 @@ const pay = (bookingId: string, amount: number, purpose: string, label: string) 
   })
 
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create()
+  // launchTimeout: the 10s default instance-start budget fails
+  // under full-Jest shard load before the hook timeout even
+  // matters (e2eC/trash500 precedent).
+  mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 120000 } })
   await mongoose.connect(mongo.getUri('lane_a_test'))
   app = (await import('../src/app')).default
   for (const dir of [env.CDN_USERS, env.CDN_TEMP_USERS, env.CDN_CARS, env.CDN_TEMP_CARS,
@@ -201,7 +204,10 @@ beforeAll(async () => {
     .send({ account: 'bank', openingBalance: 0 })
   expectNo500(bank, 'open bank session')
   S.bankSessionId = bank.body?._id
-}, 120000)
+  // 300s, not 120s: MongoMemoryServer start + app import + seed
+  // exceeded 120s under full-Jest shard load (R9: 7/7 hook timeouts
+  // in-shard, 7/7 pass isolated in 56s) - harness, not product.
+}, 300000)
 
 afterAll(async () => {
   await mongoose.disconnect()

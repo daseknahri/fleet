@@ -16,12 +16,13 @@ import LocationValue from '../src/models/LocationValue'
 import ContractInspection from '../src/models/ContractInspection'
 import ContractCharge from '../src/models/ContractCharge'
 import ContractSnapshot from '../src/models/ContractSnapshot'
+import AgencyMembership from '../src/models/AgencyMembership'
 import { postRentalPayment } from '../src/utils/ledger'
 
-const ids: Record<string, mongoose.Types.ObjectId[]> = { users: [], cars: [], bookings: [], locations: [], values: [], inspections: [], charges: [], snapshots: [] }
+const ids: Record<string, mongoose.Types.ObjectId[]> = { users: [], cars: [], bookings: [], locations: [], values: [], inspections: [], charges: [], snapshots: [], memberships: [] }
 const ownedFiles: string[] = []
 const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-let supplier: env.User; let otherSupplier: env.User; let driver: env.User; let booking: env.Booking; let token: string; let otherToken: string; let adminToken: string
+let supplier: env.User; let otherSupplier: env.User; let driver: env.User; let booking: env.Booking; let token: string; let otherToken: string; let adminToken: string; let counterToken: string
 
 beforeAll(async () => {
   await db.connect(env.DB_URI, false, false)
@@ -41,6 +42,12 @@ beforeAll(async () => {
   adminToken = await auth.encryptJWT({ id: admin._id.toString() })
   token = await auth.encryptJWT({ id: supplier._id.toString() })
   otherToken = await auth.encryptJWT({ id: otherSupplier._id.toString() })
+  // Counter staff: their charges stay Pending (owner/manager charges
+  // auto-approve, 2026-12-23 ruling), which the blocked-completion
+  // leg below needs.
+  const counter = await new User({ email: `contract-counter-${suffix}@test.bookcars.ma`, fullName: 'Contract counter', type: types.UserType.Staff, active: true, verified: true, language: 'en' }).save(); ids.users.push(counter._id)
+  const membership = await new AgencyMembership({ supplier: supplier._id, user: counter._id, role: types.AgencyRole.CounterAgent, status: types.AgencyMembershipStatus.Active }).save(); ids.memberships.push(membership._id)
+  counterToken = await auth.encryptJWT({ id: counter._id.toString() })
 })
 
 afterAll(async () => {
@@ -48,7 +55,7 @@ afterAll(async () => {
    const target = path.resolve(env.CDN_CONTRACTS, `inspection_${booking?._id}_${filename}`)
    if (await fs.stat(target).then(() => true).catch(() => false)) await fs.unlink(target)
  }
- await ContractSnapshot.deleteMany({ _id: { $in: ids.snapshots } }); await ContractCharge.deleteMany({ _id: { $in: ids.charges } }); await ContractInspection.deleteMany({ _id: { $in: ids.inspections } }); await Booking.deleteMany({ _id: { $in: ids.bookings } }); await Car.deleteMany({ _id: { $in: ids.cars } }); await Location.deleteMany({ _id: { $in: ids.locations } }); await LocationValue.deleteMany({ _id: { $in: ids.values } }); await User.deleteMany({ _id: { $in: ids.users } }); await db.close() 
+ await AgencyMembership.deleteMany({ _id: { $in: ids.memberships } }); await ContractSnapshot.deleteMany({ _id: { $in: ids.snapshots } }); await ContractCharge.deleteMany({ _id: { $in: ids.charges } }); await ContractInspection.deleteMany({ _id: { $in: ids.inspections } }); await Booking.deleteMany({ _id: { $in: ids.bookings } }); await Car.deleteMany({ _id: { $in: ids.cars } }); await Location.deleteMany({ _id: { $in: ids.locations } }); await LocationValue.deleteMany({ _id: { $in: ids.values } }); await User.deleteMany({ _id: { $in: ids.users } }); await db.close()
 })
 
 test('persists inspections, reviews charges, and creates a versioned PDF snapshot', async () => {
@@ -96,16 +103,20 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
   expect(returned.status).toBe(201); ids.inspections.push(returned.body.inspection._id); expect(returned.body.booking.lifecycle).toBe(types.ContractLifecycle.ReturnReview)
   const charge = await request(app).post(`${base}/charges`).set(env.X_ACCESS_TOKEN, token).send({ type: types.ContractChargeType.Damage, amount: 150, currency: 'MAD', reason: 'Bumper mark review' })
   expect(charge.status).toBe(201); ids.charges.push(charge.body._id)
-  // The supplier requested the charge, so the supplier cannot decide
-  // it (self-approval is forbidden) — the platform admin decides.
+  // 2026-12-23 owner ruling: an Owner-created charge below the
+  // approvals threshold is auto-approved at creation (who/when
+  // stamped); deciding it again is idempotent, never a flip.
+  expect(charge.body.status).toBe(types.ApprovalDecision.Approved)
   const decision = await request(app).post(`${base}/charges/${charge.body._id}/decide`).set(env.X_ACCESS_TOKEN, adminToken).send({ decision: types.ApprovalDecision.Approved, note: 'Reviewed with return inspection' })
   expect(decision.status).toBe(200); expect(decision.body.status).toBe(types.ApprovalDecision.Approved)
   const snapshot = await request(app).post(`${base}/snapshots`).set(env.X_ACCESS_TOKEN, token)
   expect(snapshot.status).toBe(201); ids.snapshots.push(snapshot.body._id); expect(snapshot.body.version).toBe(1); expect(snapshot.body.pdfFile).toMatch(/\.pdf$/); expect(snapshot.body.contentHash).toHaveLength(64)
   const pdf = await request(app).get(`${base}/snapshots/${snapshot.body.pdfFile}`).set(env.X_ACCESS_TOKEN, token)
   expect(pdf.status).toBe(200); expect(pdf.headers['content-type']).toContain('application/pdf'); expect(pdf.body.subarray(0, 4).toString()).toBe('%PDF')
-  const pending = await request(app).post(`${base}/charges`).set(env.X_ACCESS_TOKEN, token).send({ type: types.ContractChargeType.Fee, amount: 25, currency: 'MAD', reason: 'Pending admin review' })
+  // A counter-created charge stays Pending for a second person.
+  const pending = await request(app).post(`${base}/charges`).set(env.X_ACCESS_TOKEN, counterToken).send({ type: types.ContractChargeType.Fee, amount: 25, currency: 'MAD', reason: 'Pending admin review' })
   expect(pending.status).toBe(201); ids.charges.push(pending.body._id)
+  expect(pending.body.status).toBe(types.ApprovalDecision.Pending)
   const blocked = await request(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, token)
   expect(blocked.status).toBe(409)
   const rejected = await request(app).post(`${base}/charges/${pending.body._id}/decide`).set(env.X_ACCESS_TOKEN, adminToken).send({ decision: types.ApprovalDecision.Rejected, note: 'Not chargeable' })
