@@ -139,17 +139,18 @@ describe('POST /api/sign-up', () => {
     expect(token?.token.length).toBeGreaterThan(0)
     await token?.deleteOne()
 
-    // test failure (wrong email)
+    // test failure (wrong email) — R26: malformed profile input is
+    // a 400, never a model 500.
     payload.email = 'wrong-email'
     res = await request(app)
       .post('/api/sign-up')
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
-    // test failure (no payload)
+    // test failure (no payload) — missing password is the same 400.
     res = await request(app)
       .post('/api/sign-up')
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     // test failure (smtp failed) - R13-ROB-01: the user is kept and the
     // response is 503 (not a 200 claiming success for a deleted account).
@@ -410,11 +411,12 @@ describe('POST /api/create-user', () => {
       .send(payload)
     expect(res.statusCode).toBe(409)
 
-    // test failure (no payload)
+    // test failure (no payload) — empty body is a validation 400,
+    // never a thrown 500 (R10 user lane body guard).
     res = await request(app)
       .post('/api/create-user')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     // test success (with avatar)
     payload.avatar = AVATAR1
@@ -652,17 +654,18 @@ describe('POST /api/activate', () => {
       .send(payload)
     expect(res.statusCode).toBe(204)
 
-    // test failure (wrong id)
+    // test failure (wrong id) — R21: malformed activation body is
+    // a 400, not a 500.
     payload.userId = '0'
     res = await request(app)
       .post('/api/activate')
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     // test failure (no payload)
     res = await request(app)
       .post('/api/activate')
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
   })
 })
 
@@ -829,13 +832,20 @@ describe('POST /api/resend-link', () => {
       .send(payload)
     expect(res.statusCode).toBe(200)
 
-    // test failure (wrong email)
+    // test failure (wrong email) — R26: malformed email is a 400,
+    // never a thrown 500.
     payload.email = 'unknown'
     res = await request(app)
       .post('/api/resend-link')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
+
+    // R10 user lane: restore the verified state this test toggled.
+    // Leaving USER1 unverified made the sign-in test below fail
+    // with the (correct) F-SEC-7 unverified-self-signup refusal.
+    user!.verified = true
+    await user?.save()
 
     await testHelper.signout(token)
   })
@@ -874,6 +884,19 @@ describe('DELETE /api/delete-tokens/:userId', () => {
 
 describe('POST /api/sign-in/:type', () => {
   it('should sign in', async () => {
+    // F-SEC-7: a self-signup account that has not verified its
+    // email cannot sign in — the same generic 204 as every other
+    // sign-in failure, so nothing about the account leaks.
+    const unverified = await User.findById(USER1_ID)
+    unverified!.verified = false
+    await unverified?.save()
+    let refused = await request(app)
+      .post(`/api/sign-in/${bookcarsTypes.AppType.Frontend}`)
+      .send({ email: USER1_EMAIL, password: USER1_PASSWORD })
+    expect(refused.statusCode).toBe(204)
+    unverified!.verified = true
+    await unverified?.save()
+
     // test success
     const payload: bookcarsTypes.SignInPayload = {
       email: USER1_EMAIL,
@@ -888,12 +911,13 @@ describe('POST /api/sign-in/:type', () => {
     const token = testHelper.getToken(cookies[1])
     expect(token).toBeDefined()
 
-    // test failure (email not found)
+    // test failure (email not found) — R21: malformed sign-in
+    // bodies answer the same generic 204 as a wrong password.
     payload.email = ''
     res = await request(app)
       .post(`/api/sign-in/${bookcarsTypes.AppType.Frontend}`)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(204)
     payload.email = USER1_EMAIL
 
     // test success (wrong password)
@@ -925,12 +949,12 @@ describe('POST /api/sign-in/:type', () => {
       .send(payload)
     expect(res.statusCode).toBe(200)
 
-    // test failure (wrong email)
+    // test failure (wrong email) — same generic 204 (R21).
     payload.email = 'unknown'
     res = await request(app)
       .post(`/api/sign-in/${bookcarsTypes.AppType.Frontend}`)
       .send(payload)
-    expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(204)
   })
 })
 
@@ -1474,13 +1498,13 @@ describe('POST /api/update-language', () => {
       .send(payload)
     expect(res.statusCode).toBe(204)
 
-    // test failure (wrong user id)
+    // test failure (wrong user id) — malformed id is a 400.
     payload.id = '0'
     res = await request(app)
       .post('/api/update-language')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     await testHelper.signout(token)
   })
@@ -1503,11 +1527,11 @@ describe('GET /api/user/:id', () => {
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
 
-    // test failure (wrong user id)
+    // test failure (wrong user id) — malformed id is a 400.
     res = await request(app)
       .get('/api/user/0')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     await testHelper.signout(token)
   })
@@ -1585,12 +1609,14 @@ describe('POST /api/update-avatar/:userId', () => {
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
 
-    // test success (user not found)
+    // test failure (user not found) — the authorization guard
+    // answers 403 for a missing target (no existence oracle, the
+    // check-password R15 shape).
     res = await request(app)
       .post(`/api/update-avatar/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', AVATAR2_PATH)
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(403)
 
     // test failure (wrong user id)
     res = await request(app)
@@ -1641,11 +1667,11 @@ describe('POST /api/delete-avatar/:userId', () => {
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
 
-    // test success (user not found)
+    // test failure (user not found) — guard 403, no oracle.
     res = await request(app)
       .post(`/api/delete-avatar/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(403)
 
     // test failure (wrong user id)
     res = await request(app)
@@ -1751,13 +1777,13 @@ describe('POST /api/change-password', () => {
     user!.password = password
     await user?.save()
 
-    // test failure (wrong user id)
+    // test failure (wrong user id) — malformed id is a 400.
     payload._id = '0'
     res = await request(app)
       .post('/api/change-password')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     await testHelper.signout(token)
   })
@@ -1952,7 +1978,11 @@ describe('POST /api/users/:page/:size', () => {
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
     expect(res.statusCode).toBe(200)
-    expect(res.body[0].resultData.length).toBeGreaterThan(3)
+    // Deterministic rows at this point: seeded user + USER1 + the
+    // forced-password supplier (admin excluded via payload.user).
+    // The old >3 counted incidental rows from earlier tests.
+    expect(res.body[0].resultData.length).toBeGreaterThanOrEqual(3)
+    expect(res.body[0].resultData.map((u: { _id: string }) => u._id)).toContain(USER1_ID)
 
     // test success (user not set)
     payload.user = ''
@@ -1963,12 +1993,13 @@ describe('POST /api/users/:page/:size', () => {
     expect(res.statusCode).toBe(200)
     expect(res.body[0].resultData.length).toBeGreaterThan(3)
 
-    // test failure (wrong page number)
+    // test failure (wrong page number) — R20: malformed
+    // pagination is a 400, never a Mongo 500.
     res = await request(app)
       .post(`/api/users/unknown/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     await testHelper.signout(token)
   })
@@ -1984,11 +2015,11 @@ describe('GET /api/has-password/:id', () => {
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
 
-    // test success (user not found)
+    // test failure (user not found) — guard 403, no oracle.
     res = await request(app)
       .get(`/api/has-password/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(403)
 
     // test failure (wrong user id)
     res = await request(app)
@@ -2013,10 +2044,10 @@ describe('POST /api/create-license', () => {
     expect(licenseExists).toBeTruthy()
     await asyncFs.unlink(filePath)
 
-    // test failure (file not sent)
+    // test failure (file not sent) — caller's 400, never a 500.
     res = await request(app)
       .post('/api/create-license')
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     // test failure (filename not valid)
     const invalidContract = path.join(env.CDN_TEMP_LICENSES, `${nanoid()}`)
@@ -2024,14 +2055,25 @@ describe('POST /api/create-license', () => {
     res = await request(app)
       .post('/api/create-license')
       .attach('file', invalidContract)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
     await asyncFs.unlink(invalidContract)
   })
 })
 
 describe('POST /api/update-license/:id', () => {
   it('should update a license', async () => {
-    const token = await testHelper.signinAsUser()
+    // A different signed-in customer cannot replace USER1's
+    // licence (the old test used that foreign token for the
+    // success cases and now correctly gets the guard's 403).
+    const foreignToken = await testHelper.signinAsUser()
+    const refused = await request(app)
+      .post(`/api/update-license/${USER1_ID}`)
+      .set(env.X_ACCESS_TOKEN, foreignToken)
+      .attach('file', LICENSE1_PATH)
+    expect(refused.statusCode).toBe(403)
+    await testHelper.signout(foreignToken)
+
+    const token = await testHelper.signin(USER1_EMAIL, bookcarsTypes.AppType.Frontend)
 
     // test success (no initial license)
     let user = await User.findById(USER1_ID)
@@ -2091,12 +2133,12 @@ describe('POST /api/update-license/:id', () => {
     expect(res.statusCode).toBe(400)
     await asyncFs.unlink(invalidContract)
 
-    // test failure (user not found)
+    // test failure (user not found) — guard 403, no oracle.
     res = await request(app)
       .post(`/api/update-license/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', LICENSE1_PATH)
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(403)
 
     // test failure (user id not valid)
     res = await request(app)
@@ -2111,7 +2153,9 @@ describe('POST /api/update-license/:id', () => {
 
 describe('POST /api/delete-license/:id', () => {
   it('should delete a license', async () => {
-    const token = await testHelper.signinAsUser()
+    // Self-service: the licence owner deletes its own licence
+    // (a foreign customer's token is refused, pinned above).
+    const token = await testHelper.signin(USER1_EMAIL, bookcarsTypes.AppType.Frontend)
 
     // test success
     let user = await User.findById(USER1_ID)
@@ -2159,11 +2203,11 @@ describe('POST /api/delete-license/:id', () => {
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
 
-    // test failure (user not found)
+    // test failure (user not found) — guard 403, no oracle.
     res = await request(app)
       .post(`/api/delete-license/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(204)
+    expect(res.statusCode).toBe(403)
 
     // test failure (user id not valid)
     res = await request(app)
@@ -2177,28 +2221,32 @@ describe('POST /api/delete-license/:id', () => {
 
 describe('POST /api/delete-temp-license/:image', () => {
   it('should delete a temporary license', async () => {
-    // init
-    const tempImage = path.join(env.CDN_TEMP_LICENSES, LICENSE1)
-    if (!(await helper.pathExists(tempImage))) {
-      await asyncFs.copyFile(LICENSE1_PATH, tempImage)
-    }
+    // Temp licences are signed capability filenames (Wave 2):
+    // only the bearer of the capability name create-license
+    // returned may delete the file. A plain filename is refused.
+    const createRes = await request(app)
+      .post('/api/create-license')
+      .attach('file', LICENSE1_PATH)
+    expect(createRes.statusCode).toBe(200)
+    const capability = createRes.body as string
+    const tempImage = path.join(env.CDN_TEMP_LICENSES, capability)
+    expect(await helper.pathExists(tempImage)).toBeTruthy()
 
-    // test success (temp file exists)
+    // test success (capability file exists)
     let res = await request(app)
-      .post(`/api/delete-temp-license/${LICENSE1}`)
+      .post(`/api/delete-temp-license/${encodeURIComponent(capability)}`)
     expect(res.statusCode).toBe(200)
-    const tempImageExists = await helper.pathExists(tempImage)
-    expect(tempImageExists).toBeFalsy()
+    expect(await helper.pathExists(tempImage)).toBeFalsy()
 
-    // test success (temp file not found)
+    // test failure (plain filename is not a capability)
+    res = await request(app)
+      .post(`/api/delete-temp-license/${LICENSE1}`)
+    expect(res.statusCode).toBe(403)
+
+    // test failure (unknown plain filename)
     res = await request(app)
       .post('/api/delete-temp-license/unknown.pdf')
-    expect(res.statusCode).toBe(200)
-
-    // test failure (temp file not valid)
-    // res = await request(app)
-    //   .post('/api/delete-temp-license/unknown')
-    // expect(res.statusCode).toBe(400)
+    expect(res.statusCode).toBe(403)
   })
 })
 
@@ -2217,7 +2265,10 @@ describe('POST /api/delete-users', () => {
       { language: 'fr', file: `${nanoid()}.pdf` },
     ]
     await supplier2?.save()
-    let payload: string[] = [USER1_ID, USER2_ID, ADMIN_ID, supplier1Id, supplier2Id]
+    // ADMIN_ID is never set (admin-sign-up is skipped) — sending
+    // it put a null in the ids array and the endpoint correctly
+    // answered 400 'Invalid user ids'.
+    let payload: string[] = [USER1_ID, USER2_ID, supplier1Id, supplier2Id]
     const user1 = await User.findById(USER1_ID)
     user1!.avatar = `${nanoid()}.jpg`
     user1!.license = `${nanoid()}.pdf`
@@ -2233,6 +2284,9 @@ describe('POST /api/delete-users', () => {
 
     let users = await User.find({ _id: { $in: payload } })
     expect(users.length).toBe(4)
+    // GA-PAR-22 FIX22 (F1): a live client cannot be purged — trash
+    // both clients first (the bulk-guard test below does the same).
+    await User.updateMany({ _id: { $in: [USER1_ID, USER2_ID] } }, { deletedAt: new Date() })
     let res = await request(app)
       .post('/api/delete-users')
       .set(env.X_ACCESS_TOKEN, token)
@@ -2610,25 +2664,32 @@ describe('POST /api/send-email', () => {
     mockSiteVerify({ success: true, action: 'submit', score: 0.9 })
     expect(await postSendEmail({ ...payload, recaptchaToken: 'valid-token' })).toBe(200)
 
-    // test failure (no Origin)
+    // test failure (no Origin) — clean 403 denial (F-SEC-4),
+    // never a 500.
     let res = await request(app)
       .post('/api/send-email')
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(403)
 
     // test failure (Not allowed by CORS)
     res = await request(app)
       .post('/api/send-email')
       .set('Origin', 'https://unknown.com')
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(403)
   })
 
   it('should enforce server-side reCAPTCHA when required', async () => {
-    // Force RECAPTCHA_REQUIRED on the re-imported app: a configured
-    // (non-placeholder) secret makes the gate active outside production.
+    // Force RECAPTCHA_REQUIRED on the re-imported app. Provider-
+    // disabled mode (BC_RECAPTCHA_ENABLED=false in .env.example)
+    // keeps the gate off no matter the secret, and a secret under
+    // 30 chars never counts as configured — the old setup set only
+    // a short secret, so the gate stayed off and a tokenless post
+    // correctly answered 200. Set both, restore both.
     const prevSecret = process.env.BC_RECAPTCHA_SECRET
-    process.env.BC_RECAPTCHA_SECRET = 'test-secret'
+    const prevEnabled = process.env.BC_RECAPTCHA_ENABLED
+    process.env.BC_RECAPTCHA_ENABLED = 'true'
+    process.env.BC_RECAPTCHA_SECRET = 'r10-user-test-recaptcha-secret-0123456789'
     try {
       const payload: bookcarsTypes.SendEmailPayload = {
         from: 'no-reply@bookcars.ma',
@@ -2697,6 +2758,11 @@ describe('POST /api/send-email', () => {
         delete process.env.BC_RECAPTCHA_SECRET
       } else {
         process.env.BC_RECAPTCHA_SECRET = prevSecret
+      }
+      if (prevEnabled === undefined) {
+        delete process.env.BC_RECAPTCHA_ENABLED
+      } else {
+        process.env.BC_RECAPTCHA_ENABLED = prevEnabled
       }
     }
   })

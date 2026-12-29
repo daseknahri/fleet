@@ -296,7 +296,11 @@ export const findDuplicateClientIdentity = async (
  * @returns {unknown}
  */
 const _signup = async (req: Request, res: Response, userType: bookcarsTypes.UserType) => {
-  const { body }: { body: bookcarsTypes.SignUpPayload } = req
+  // R10 user lane: a post with no JSON body leaves req.body
+  // undefined (Express 5); every handler below reads body fields
+  // directly, so an empty post 500'd instead of answering its
+  // malformed-input 400/204. Default to an empty object.
+  const body = (req.body ?? {}) as bookcarsTypes.SignUpPayload
 
   //
   // Create user
@@ -508,7 +512,7 @@ export const adminSignup = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const create = async (req: Request, res: Response) => {
-  const { body }: { body: bookcarsTypes.CreateUserPayload } = req
+  const body = (req.body ?? {}) as bookcarsTypes.CreateUserPayload
   // Kept in outer scope so the duplicate-email race fallback in the
   // catch below can apply the same identity-reveal scope rules.
   let createSessionUser: env.User | undefined
@@ -1253,7 +1257,7 @@ export const resend = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const activate = async (req: Request, res: Response) => {
-  const { body }: { body: bookcarsTypes.ActivatePayload } = req
+  const body = (req.body ?? {}) as bookcarsTypes.ActivatePayload
   const { userId } = body
 
   try {
@@ -1322,7 +1326,7 @@ export const activate = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const signin = async (req: Request, res: Response) => {
-  const { body }: { body: bookcarsTypes.SignInPayload } = req
+  const body = (req.body ?? {}) as bookcarsTypes.SignInPayload
   const { email: emailFromBody, password, stayConnected, mobile } = body
 
   try {
@@ -1540,7 +1544,7 @@ export const signin = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const socialSignin = async (req: Request, res: Response) => {
-  const { body }: { body: bookcarsTypes.SignInPayload } = req
+  const body = (req.body ?? {}) as bookcarsTypes.SignInPayload
   const { socialSignInType, accessToken, email: emailFromBody, fullName, avatar, stayConnected, mobile } = body
 
   try {
@@ -1939,7 +1943,7 @@ export const resendLink = async (req: Request, res: Response) => {
     })
     return
   }
-  const { body }: { body: bookcarsTypes.ResendLinkPayload } = req
+  const body = (req.body ?? {}) as bookcarsTypes.ResendLinkPayload
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : body.email
 
   try {
@@ -2027,7 +2031,7 @@ export const resendLink = async (req: Request, res: Response) => {
  */
 export const update = async (req: Request, res: Response) => {
   try {
-    const { body }: { body: bookcarsTypes.UpdateUserPayload } = req
+    const body = (req.body ?? {}) as bookcarsTypes.UpdateUserPayload
     const { _id } = body
 
     if (!helper.isValidObjectId(_id)) {
@@ -2180,7 +2184,17 @@ export const update = async (req: Request, res: Response) => {
     // actor is the platform admin or that supplier themself; on any other
     // target they are ignored, so they can no longer be written onto (or
     // wiped from) customer records through this endpoint.
-    const canEditSupplierCommercial = user.type === bookcarsTypes.UserType.Supplier
+    // R10 user lane: the commercial fields follow the MERGED type.
+    // An admin converting a customer to Supplier in this same payload
+    // sets payLater/minimumRentalDays/licenseRequired in the same
+    // form; keying on the stored type silently dropped them (the
+    // type change is only applied at the end, below). Only an admin
+    // payload type counts — a customer claiming Supplier in the body
+    // still cannot write commercial fields onto its own record.
+    const mergedType = sessionUser.type === bookcarsTypes.UserType.Admin && type
+      ? type
+      : user.type
+    const canEditSupplierCommercial = mergedType === bookcarsTypes.UserType.Supplier
       && (sessionUser.type === bookcarsTypes.UserType.Admin || isSelf)
     if (canEditSupplierCommercial) {
       // GA-PAR-01: fiscal identity + VAT, same guard as the other
@@ -2352,7 +2366,7 @@ export const update = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const updateEmailNotifications = async (req: Request, res: Response) => {
-  const { body }: { body: bookcarsTypes.UpdateEmailNotificationsPayload } = req
+  const body = (req.body ?? {}) as bookcarsTypes.UpdateEmailNotificationsPayload
 
   try {
     const { _id } = body
@@ -2437,7 +2451,7 @@ export const updateEmailNotifications = async (req: Request, res: Response) => {
  */
 export const updateLanguage = async (req: Request, res: Response) => {
   try {
-    const { body }: { body: bookcarsTypes.UpdateLanguagePayload } = req
+    const body = (req.body ?? {}) as bookcarsTypes.UpdateLanguagePayload
     const { id, language } = body
 
     if (!helper.isValidObjectId(id)) {
@@ -2855,7 +2869,7 @@ export const deleteTempAvatar = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const changePassword = async (req: Request, res: Response) => {
-  const { body }: { body: bookcarsTypes.ChangePasswordPayload } = req
+  const body = (req.body ?? {}) as bookcarsTypes.ChangePasswordPayload
   const {
     _id,
     password: currentPassword,
@@ -3143,7 +3157,7 @@ export const getUsers = async (req: Request, res: Response) => {
     const options = 'i'
     const page = strictPage(req.params.page)
     const size = strictSize(req.params.size, 2000)
-    const { body }: { body: bookcarsTypes.GetUsersBody } = req
+    const body = (req.body ?? {}) as bookcarsTypes.GetUsersBody
     const { types, user: userId, filters, supplier: supplierFilter, bookableOnly } = body || ({} as bookcarsTypes.GetUsersBody)
     // R20 — malformed pagination is a 400, never a Mongo 500.
     if (!Number.isInteger(page) || page < 1 || !Number.isInteger(size) || size < 1) {
@@ -3767,10 +3781,14 @@ export const sendEmail = async (req: Request, res: Response) => {
     ]
     const { origin } = req.headers
     if (!origin || whitelist.indexOf(helper.trimEnd(origin, '/')) === -1) {
-      throw new Error('Unauthorized!')
+      // R10 user lane: a missing/foreign Origin is a clean 403
+      // denial (same as the CORS guard, F-SEC-4), never a thrown
+      // 500 that pollutes error monitoring.
+      res.sendStatus(403)
+      return
     }
 
-    const { body }: { body: bookcarsTypes.SendEmailPayload } = req
+    const body = (req.body ?? {}) as bookcarsTypes.SendEmailPayload
     // R13-SEC-01 - the recipient is server-side only. The contact and
     // newsletter forms send to: env.CONTACT_EMAIL, but the backend used
     // to take `to` verbatim from the request body, turning this open
@@ -3881,7 +3899,10 @@ export const hasPassword = async (req: Request, res: Response) => {
   const { id } = req.params
   try {
     if (!helper.isValidObjectId(id)) {
-      throw new Error('User id not valid')
+      // R10 user lane: malformed id is a 400 (checkPassword shape),
+      // never a thrown 500.
+      res.status(400).send('User id is not valid')
+      return
     }
     const targetUser = await User.findById(id).select('_id type supplier')
     const sessionUser = req.user?._id ? await User.findById(req.user._id).select('_id type') : null
@@ -3921,11 +3942,15 @@ export const hasPassword = async (req: Request, res: Response) => {
  */
 export const createLicense = async (req: Request, res: Response) => {
   try {
+    // R10 user lane: a missing/extensionless upload is the caller's
+    // 400, never a thrown 500.
     if (!req.file) {
-      throw new Error('req.file not found')
+      res.status(400).send('License file not found')
+      return
     }
     if (!req.file.originalname.includes('.')) {
-      throw new Error('File extension not found')
+      res.status(400).send('Invalid license file type')
+      return
     }
 
     const ext = path.extname(req.file.originalname).toLowerCase()
@@ -3964,11 +3989,15 @@ export const updateLicense = async (req: Request, res: Response) => {
   const { file } = req
 
   try {
+    // R10 user lane: a missing/extensionless upload is the caller's
+    // 400, never a thrown 500.
     if (!file) {
-      throw new Error('req.file not found')
+      res.status(400).send('License file not found')
+      return
     }
     if (!file.originalname.includes('.')) {
-      throw new Error('File extension not found')
+      res.status(400).send('Invalid license file type')
+      return
     }
     if (!helper.isValidObjectId(id)) {
       res.status(400).send('User Id not valid')
