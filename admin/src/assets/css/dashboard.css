@@ -971,3 +971,44 @@
     font-size: .8rem;
   }
 }
+
+/* Car-Pro R2 operator resume: Flotte / Disponibles / En location /
+   Charges a payer. 4 across on desktop, 2x2 on a 390px phone.
+   Cards are real buttons (one door each), 44px+ targets. */
+.agency-dashboard__resume {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.agency-dashboard__resume-card {
+  padding: 0;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.agency-dashboard__resume-card .MuiCardContent-root {
+  min-height: 0;
+  padding: 16px;
+}
+.agency-dashboard__resume-card:focus-visible {
+  outline: 3px solid #146c5a;
+  outline-offset: 2px;
+}
+.agency-dashboard__customize-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+.agency-dashboard__customize-foot .MuiButton-root {
+  min-height: 44px;
+  color: #687676;
+  text-transform: none;
+}
+@media (max-width: 900px) {
+  .agency-dashboard__resume {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}

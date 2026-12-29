@@ -3,6 +3,7 @@ import * as langHelper from '@/utils/langHelper'
 
 const strings = new LocalizedStrings({
   fr: {
+    FRANCHISE_ONLY_LINE: 'Franchise (fixe) : {franchise}', EDIT_FOLD_SUMMARY: 'Client, voiture, dates et options',
     COMPACT_OFF: 'Non',
     COMPACT_ON_COUNT: '{count} activée(s)',
     CAR_MONEY_LINE: 'Caution : {deposit} · Franchise (fixe) : {franchise}',
@@ -85,6 +86,7 @@ const strings = new LocalizedStrings({
     DANGER_ZONE_HINT: 'Ces actions annulent ou suppriment cette réservation. Chacune demande une confirmation d’abord.',
   },
   en: {
+    FRANCHISE_ONLY_LINE: 'Franchise (fixed): {franchise}', EDIT_FOLD_SUMMARY: 'Client, car, dates and options',
     COMPACT_OFF: 'Off',
     COMPACT_ON_COUNT: '{count} on',
     CAR_MONEY_LINE: 'Deposit: {deposit} · Franchise (fixed): {franchise}',
@@ -167,6 +169,7 @@ const strings = new LocalizedStrings({
     DANGER_ZONE_HINT: 'These actions cancel or delete this booking. Each one asks for confirmation first.',
   },
   ar: {
+    FRANCHISE_ONLY_LINE: 'التحمّل (ثابت): {franchise}', EDIT_FOLD_SUMMARY: 'العميل والسيارة والتواريخ والخيارات',
     COMPACT_OFF: 'لا',
     COMPACT_ON_COUNT: '{count} مفعّلة',
     CAR_MONEY_LINE: 'مبلغ الضمان: {deposit} · التحمّل (ثابت): {franchise}',
@@ -249,6 +252,7 @@ const strings = new LocalizedStrings({
     DANGER_ZONE_HINT: 'هذه الإجراءات تلغي هذا الحجز أو تحذفه. كل إجراء يطلب التأكيد أولاً.',
   },
   es: {
+    FRANCHISE_ONLY_LINE: 'Franquicia (fija): {franchise}', EDIT_FOLD_SUMMARY: 'Cliente, coche, fechas y opciones',
     COMPACT_OFF: 'No',
     COMPACT_ON_COUNT: '{count} activada(s)',
     CAR_MONEY_LINE: 'Fianza: {deposit} · Franquicia (fija): {franchise}',

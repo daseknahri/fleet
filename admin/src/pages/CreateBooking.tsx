@@ -111,6 +111,18 @@ const CreateBooking = () => {
   // Opfix27 A - explicit confirmation that a 00:00 endpoint is the
   // real agreed time (backend BOOKING_TIME_UNCONFIRMED otherwise).
   const [midnightConfirmed, setMidnightConfirmed] = useState(false)
+  // Car-Pro R2 operator: inline new client - same payload and
+  // duplicate handling as QuickCreate/CreateUser (phone-only walk-in
+  // allowed, never an invented email), then the created client is
+  // looked up and selected for this booking. Gated on ManageClients
+  // (owner/admin/supplier always); everyone else keeps the picker.
+  const [newClientName, setNewClientName] = useState('')
+  const [newClientPhone, setNewClientPhone] = useState('')
+  const [newClientEmail, setNewClientEmail] = useState('')
+  const [newClientBirthDate, setNewClientBirthDate] = useState<Date | undefined>(undefined)
+  const [newClientBusy, setNewClientBusy] = useState(false)
+  const [newClientDone, setNewClientDone] = useState('')
+  const [newClientError, setNewClientError] = useState('')
 
   const {
     register,
@@ -292,6 +304,65 @@ const CreateBooking = () => {
   const carLocationIds = (car?: bookcarsTypes.Car): string[] => (car?.locations || [])
     .map((location) => (typeof location === 'string' ? location : location?._id))
     .filter((id): id is string => !!id)
+
+  const canCreateClientInline = isAdmin || isSupplier
+    || (!!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageClients))
+
+  const handleCreateClientInline = async () => {
+    setNewClientDone('')
+    setNewClientError('')
+    if (!newClientName.trim() || !newClientPhone.trim() || !newClientBirthDate) {
+      setNewClientError(commonStrings.REQUIRED)
+      return
+    }
+    setNewClientBusy(true)
+    try {
+      const payload: bookcarsTypes.CreateUserPayload = {
+        email: newClientEmail.trim() || undefined,
+        phone: newClientPhone.trim(),
+        whatsappNumber: newClientPhone.trim(),
+        location: '',
+        bio: '',
+        fullName: newClientName.trim(),
+        type: bookcarsTypes.UserType.User,
+        birthDate: newClientBirthDate,
+        language: UserService.getLanguage(),
+        supplier: isAdmin ? undefined : supplierId,
+      }
+      const status = await UserService.create(payload)
+      if (status !== 200) {
+        setNewClientError(strings.REQUIRED_FIELDS)
+        return
+      }
+      // create returns a status, not the record: look the client up
+      // by exact phone in this agency and select them. If the lookup
+      // cannot prove the row, say so plainly - never fake a selection.
+      const found = await UserService.getDrivers(newClientPhone.trim(), 1, 10, supplierId)
+      const rows = (found && found.length > 0 ? found[0]?.resultData : []) || []
+      const match = rows.find((row) => (row.phone || '').replace(/[^+\d]/g, '') === newClientPhone.trim().replace(/[^+\d]/g, ''))
+      if (match?._id) {
+        setValue('driver', { _id: match._id, name: `${match.fullName} — ${match.phone || newClientPhone.trim()}` } as Option)
+        setNewClientDone(strings.NEW_CLIENT_CREATED)
+      } else {
+        setNewClientDone(strings.NEW_CLIENT_CREATED_PICK)
+      }
+      setNewClientName('')
+      setNewClientPhone('')
+      setNewClientEmail('')
+      setNewClientBirthDate(undefined)
+    } catch (err) {
+      const duplicate = helper.getDuplicateCreateError(err)
+      if (duplicate) {
+        setNewClientError(duplicate.existing?.fullName
+          ? `${duplicate.existing.fullName} — ${strings.NEW_CLIENT_CREATED_PICK}`
+          : strings.NEW_CLIENT_CREATED_PICK)
+      } else {
+        helper.error(err)
+      }
+    } finally {
+      setNewClientBusy(false)
+    }
+  }
 
   const onSubmit = async (data: CreateFormFields) => {
     setSubmitError('')
@@ -561,15 +632,75 @@ const CreateBooking = () => {
               </FormControl>
             )}
 
-            <UserSelectList
-              label={blStrings.DRIVER}
-              required
-              variant="standard"
-              supplierId={supplierId}
-              value={driver}
-              onChange={(values) => setValue('driver', values.length > 0 ? values[0] as Option : undefined as never)}
-            />
-            {errors.driver && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
+            <h2 className="create-step-title">{strings.STEP_PERIOD_CAR}</h2>
+            <div className="resv-pair">
+            <FormControl fullWidth margin="dense">
+              <DateTimePicker
+                label={commonStrings.FROM}
+                value={from}
+                // R10-B-01 - past dates are not bookable: today is the
+                // earliest pickable day (same rule as the customer picker).
+                minDate={new Date()}
+                showClear
+                required
+                shouldDisableDate={shouldDisableDate}
+                onChange={(date) => {
+                  setValue('from', (date || undefined) as never)
+                  setOverlapWarning(false)
+                  setMidnightConfirmed(false)
+
+                  // Keep a sane return at the same time instead of
+                  // clearing it (re-picking landed at 00:00).
+                  if (date && (!to || date >= to)) {
+                    setValue('to', plusOneDaySameTime(date) as never)
+                  }
+                }}
+                onError={(err: DateTimeValidationError) => {
+                  if (err) {
+                    setFromError(true)
+                  } else {
+                    setFromError(false)
+                  }
+                }}
+                language={UserService.getLanguage()}
+              />
+              {isAgencyMidnight(from) && <p className="form-help" role="note">{blStrings.PICKUP_TIME_HINT}</p>}
+            </FormControl>
+
+            <FormControl fullWidth margin="dense">
+              <DateTimePicker
+                label={commonStrings.TO}
+                value={to}
+                minDate={minDate}
+                showClear
+                required
+                shouldDisableDate={shouldDisableDate}
+                onChange={(date) => {
+                  setValue('to', (date || undefined) as never)
+                  setOverlapWarning(false)
+                  setMidnightConfirmed(false)
+                }}
+                onError={(err: DateTimeValidationError) => {
+                  if (err) {
+                    setToError(true)
+                  } else {
+                    setToError(false)
+                  }
+                }}
+                language={UserService.getLanguage()}
+              />
+              {isAgencyMidnight(to) && <p className="form-help" role="note">{blStrings.RETURN_TIME_HINT}</p>}
+            </FormControl>
+
+            </div>
+            {plannedTimesUnconfirmed(from, to) && (
+              <FormControlLabel
+                control={<Switch checked={midnightConfirmed} onChange={(e) => setMidnightConfirmed(e.target.checked)} />}
+                label={blStrings.MIDNIGHT_CONFIRM}
+                sx={{ minHeight: 44 }}
+              />
+            )}
+            <p className="form-help">{strings.DATES_HELP}</p>
 
             <div className="resv-pair">
             <FormControl fullWidth margin="dense">
@@ -660,74 +791,40 @@ const CreateBooking = () => {
               </p>
             )}
 
-            <div className="resv-pair">
-            <FormControl fullWidth margin="dense">
-              <DateTimePicker
-                label={commonStrings.FROM}
-                value={from}
-                // R10-B-01 - past dates are not bookable: today is the
-                // earliest pickable day (same rule as the customer picker).
-                minDate={new Date()}
-                showClear
-                required
-                shouldDisableDate={shouldDisableDate}
-                onChange={(date) => {
-                  setValue('from', (date || undefined) as never)
-                  setOverlapWarning(false)
-                  setMidnightConfirmed(false)
-
-                  // Keep a sane return at the same time instead of
-                  // clearing it (re-picking landed at 00:00).
-                  if (date && (!to || date >= to)) {
-                    setValue('to', plusOneDaySameTime(date) as never)
-                  }
-                }}
-                onError={(err: DateTimeValidationError) => {
-                  if (err) {
-                    setFromError(true)
-                  } else {
-                    setFromError(false)
-                  }
-                }}
-                language={UserService.getLanguage()}
-              />
-              {isAgencyMidnight(from) && <p className="form-help" role="note">{blStrings.PICKUP_TIME_HINT}</p>}
-            </FormControl>
-
-            <FormControl fullWidth margin="dense">
-              <DateTimePicker
-                label={commonStrings.TO}
-                value={to}
-                minDate={minDate}
-                showClear
-                required
-                shouldDisableDate={shouldDisableDate}
-                onChange={(date) => {
-                  setValue('to', (date || undefined) as never)
-                  setOverlapWarning(false)
-                  setMidnightConfirmed(false)
-                }}
-                onError={(err: DateTimeValidationError) => {
-                  if (err) {
-                    setToError(true)
-                  } else {
-                    setToError(false)
-                  }
-                }}
-                language={UserService.getLanguage()}
-              />
-              {isAgencyMidnight(to) && <p className="form-help" role="note">{blStrings.RETURN_TIME_HINT}</p>}
-            </FormControl>
-
-            </div>
-            {plannedTimesUnconfirmed(from, to) && (
-              <FormControlLabel
-                control={<Switch checked={midnightConfirmed} onChange={(e) => setMidnightConfirmed(e.target.checked)} />}
-                label={blStrings.MIDNIGHT_CONFIRM}
-                sx={{ minHeight: 44 }}
-              />
+            <h2 className="create-step-title">{strings.STEP_CLIENT}</h2>
+            <UserSelectList
+              label={blStrings.DRIVER}
+              required
+              variant="standard"
+              supplierId={supplierId}
+              value={driver}
+              onChange={(values) => setValue('driver', values.length > 0 ? values[0] as Option : undefined as never)}
+            />
+            {errors.driver && <FormHelperText error>{commonStrings.REQUIRED}</FormHelperText>}
+            {canCreateClientInline && (
+              <CompactSection id="create-new-client" title={strings.NEW_CLIENT_TITLE} summary={driver?.name || undefined}>
+                <p className="form-help">{strings.NEW_CLIENT_HELP}</p>
+                <FormControl fullWidth margin="dense">
+                  <TextField label={commonStrings.FULL_NAME} required value={newClientName} onChange={(e) => setNewClientName(e.target.value)} />
+                </FormControl>
+                <div className="resv-pair">
+                  <FormControl fullWidth margin="dense">
+                    <TextField label={commonStrings.PHONE} required value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} inputProps={{ inputMode: 'tel', dir: 'ltr' }} />
+                  </FormControl>
+                  <FormControl fullWidth margin="dense">
+                    <TextField label={commonStrings.EMAIL} type="email" value={newClientEmail} onChange={(e) => setNewClientEmail(e.target.value)} helperText={commonStrings.EMAIL_OPTIONAL_CLIENT} />
+                  </FormControl>
+                </div>
+                <FormControl fullWidth margin="dense">
+                  <DatePicker label={commonStrings.BIRTH_DATE} value={newClientBirthDate} required onChange={(date) => setNewClientBirthDate(date || undefined)} language={UserService.getLanguage()} />
+                </FormControl>
+                {newClientError && <FormHelperText error>{newClientError}</FormHelperText>}
+                {newClientDone && <Alert severity="success" sx={{ mt: 1 }}>{newClientDone}</Alert>}
+                <Button type="button" variant="contained" className="btn-secondary" size="small" disabled={newClientBusy} onClick={() => void handleCreateClientInline()}>
+                  {strings.NEW_CLIENT_CREATE}
+                </Button>
+              </CompactSection>
             )}
-            <p className="form-help">{strings.DATES_HELP}</p>
 
             {carObj && (
               <CompactSection

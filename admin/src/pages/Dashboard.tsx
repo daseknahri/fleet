@@ -23,6 +23,7 @@ import DirectionsCarRoundedIcon from '@mui/icons-material/DirectionsCarRounded'
 import EventAvailableRoundedIcon from '@mui/icons-material/EventAvailableRounded'
 import KeyRoundedIcon from '@mui/icons-material/KeyRounded'
 import PaymentsRoundedIcon from '@mui/icons-material/PaymentsRounded'
+import ReceiptLongRoundedIcon from '@mui/icons-material/ReceiptLongRounded'
 import TuneRoundedIcon from '@mui/icons-material/TuneRounded'
 import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded'
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded'
@@ -38,6 +39,7 @@ import * as CarService from '@/services/CarService'
 import * as CashService from '@/services/CashService'
 import * as MaintenanceScheduleService from '@/services/MaintenanceScheduleService'
 import * as RentalPaymentService from '@/services/RentalPaymentService'
+import * as RecurringObligationService from '@/services/RecurringObligationService'
 import * as ReportService from '@/services/ReportService'
 import * as SupplierService from '@/services/SupplierService'
 import * as UserService from '@/services/UserService'
@@ -210,7 +212,9 @@ const periodRangeFor = (kind: PeriodKind, customFrom: string, customTo: string):
 type WidgetSection = 'kpi' | 'attention' | 'lists'
 
 const DEFAULT_WIDGET_ORDER: Record<WidgetSection, string[]> = {
-  kpi: ['amounts', 'availability', 'contracts', 'treasury'],
+  // Car-Pro R2 operator: Disponibles lives once, in the resume
+  // strip below; the old KPI availability widget was a duplicate door.
+  kpi: ['amounts', 'contracts', 'treasury'],
   attention: ['credit', 'documents', 'upcoming', 'active'],
   lists: ['departures', 'returns', 'latest'],
 }
@@ -280,6 +284,13 @@ const Dashboard = () => {
   // charges, overdue per the shared due rule). It is never recomputed
   // client-side from posted rent.
   const [overdueBlock, setOverdueBlock] = useState<{ status: BlockStatus, data: bookcarsTypes.OverdueReceivableResponse | null }>({ status: 'loading', data: null })
+  // Car-Pro R2 operator: Charges a payer = the Maintenance To-pay
+  // list (recurring-obligations/due items: loans, papers, recurring
+  // charges, unpaid one-off bills), summed on remainingAmount. Same
+  // source, same definition - never a dashboard-only recomputation.
+  // Roles without ReadReports never call it and never see the card
+  // (a hidden card, not a false zero).
+  const [chargesBlock, setChargesBlock] = useState<{ status: BlockStatus, total: number, count: number, denied: boolean }>({ status: 'loading', total: 0, count: 0, denied: false })
 
   const [period, setPeriod] = useState<PeriodKind>('month')
   const [customFrom, setCustomFrom] = useState('')
@@ -399,6 +410,29 @@ const Dashboard = () => {
     }
   }, [])
 
+  const loadCharges = useCallback(async () => {
+    if (widgetDenied(AgencyPermission.ReadReports)) {
+      setChargesBlock({ status: 'ready', total: 0, count: 0, denied: true })
+      return
+    }
+    setChargesBlock((b) => ({ ...b, status: 'loading' }))
+    try {
+      const { year, month } = agencyDateParts(new Date())
+      const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`
+      const data = await RecurringObligationService.due(monthKey)
+      const items = (data.items || []).filter((item) => item.remainingAmount > 0.005)
+      setChargesBlock({
+        status: 'ready',
+        total: round2(items.reduce((sum, item) => sum + item.remainingAmount, 0)),
+        count: items.length,
+        denied: false,
+      })
+    } catch (error) {
+      setChargesBlock((b) => ({ ...b, status: 'error' }))
+      helper.error(error)
+    }
+  }, [])
+
   // GA-PAR-14 Phase B: period-KPI aggregate for agency users AND the
   // platform Admin (F8 / W5 D2: Admin gets the all-agency aggregate, no
   // ?supplier=). Roles without ReadPayments cannot call the endpoint and
@@ -491,6 +525,7 @@ const Dashboard = () => {
       setSchedulesBlock((b) => ({ ...b, status: 'error' }))
       setCashBlock((b) => ({ ...b, status: 'error' }))
       setOverdueBlock((b) => ({ ...b, status: 'error' }))
+      setChargesBlock((b) => ({ ...b, status: 'error' }))
       return
     }
     setUser(u)
@@ -504,6 +539,7 @@ const Dashboard = () => {
       void loadSchedules()
       void loadCash()
       void loadOverdue()
+      void loadCharges()
     }
     try {
       // F8 / W5 D6 — the supplier filter is the AGENCY id, never the
@@ -531,7 +567,7 @@ const Dashboard = () => {
       setCarsBlock((b) => ({ ...b, status: 'error' }))
       helper.error(error)
     }
-  }, [loadBookings, loadCars, loadPayments, loadSchedules, loadCash, loadOverdue, loadQueue])
+  }, [loadBookings, loadCars, loadPayments, loadSchedules, loadCash, loadOverdue, loadCharges, loadQueue])
 
   // F8 / W5 D6 — when the agency permissions land after the first
   // load and carry a supplier id different from the ids the first
@@ -562,6 +598,7 @@ const Dashboard = () => {
     void loadSchedules()
     void loadCash()
     void loadOverdue()
+    void loadCharges()
     void loadQueue(supplierIdsRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agencyPermissions, user])
@@ -1484,6 +1521,82 @@ const Dashboard = () => {
     </Card>
   )
 
+  // Car-Pro R2 operator resume: Flotte / Disponibles / En location /
+  // Charges a payer - the four numbers the owner opens the app for,
+  // each card one door to the screen that owns the work. Fleet
+  // figures reuse the summary aggregate (summary mode) or the same
+  // client composition the old availability widget used.
+  const fleetTotal = summaryMode ? (summaryBlock.data?.fleet?.total ?? 0) : carsBlock.data.length
+  const fleetAvailable = summaryMode ? (summaryBlock.data?.fleet?.available ?? 0) : availableCars
+  const fleetOnRent = summaryMode ? (summaryBlock.data?.fleet?.onRent ?? 0) : onRentCars
+  const fleetStatus: BlockStatus = summaryMode ? summaryBlock.status : carsBlock.status
+  const resumeCard = (
+    key: string,
+    label: string,
+    icon: React.ReactNode,
+    tone: string,
+    target: string,
+    body: React.ReactNode,
+  ) => (
+    <Card
+      component="button"
+      type="button"
+      key={key}
+      data-testid={`resume-${key}`}
+      className={`agency-dashboard__metric agency-dashboard__metric--${tone} agency-dashboard__resume-card`}
+      onClick={() => navigate(target)}
+    >
+      <CardContent>
+        <span className="agency-dashboard__metric-icon">{icon}</span>
+        <Typography className="agency-dashboard__metric-label">{label}</Typography>
+        {body}
+      </CardContent>
+    </Card>
+  )
+  const resumeBody = (status: BlockStatus, ready: React.ReactNode) => {
+    if (status === 'loading') {
+      return <div className="agency-dashboard__loading"><CircularProgress size={24} /></div>
+    }
+    if (status === 'error') {
+      return <Typography className="agency-dashboard__metric-detail">{strings.BLOCK_ERROR}</Typography>
+    }
+    return ready
+  }
+  const renderResume = () => (
+    <Box className="agency-dashboard__resume" role="group" aria-label={strings.RESUME_TITLE} data-testid="dashboard-resume">
+      {resumeCard('fleet', strings.FLEET, <DirectionsCarRoundedIcon />, 'blue', '/cars',
+        resumeBody(fleetStatus, (
+          <>
+            <Typography component="p" className="agency-dashboard__metric-value">{String(fleetTotal)}</Typography>
+            <Typography className="agency-dashboard__metric-detail">{fleetTotal === 0 ? strings.FLEET_EMPTY : strings.FLEET_DETAIL}</Typography>
+          </>
+        )))}
+      {resumeCard('available', strings.AVAILABLE_CARS, <EventAvailableRoundedIcon />, 'mint', '/cars',
+        resumeBody(fleetStatus, (
+          <>
+            <Typography component="p" className="agency-dashboard__metric-value">{String(fleetAvailable)}</Typography>
+            <Typography className="agency-dashboard__metric-detail">{strings.READY_TO_RENT}</Typography>
+          </>
+        )))}
+      {resumeCard('on-rent', strings.ON_RENT, <KeyRoundedIcon />, 'amber', '/bookings',
+        resumeBody(fleetStatus, (
+          <>
+            <Typography component="p" className="agency-dashboard__metric-value">{String(fleetOnRent)}</Typography>
+            <Typography className="agency-dashboard__metric-detail">{strings.ON_RENT_DETAIL}</Typography>
+          </>
+        )))}
+      {!chargesBlock.denied && resumeCard('charges', strings.CHARGES_TO_PAY, <ReceiptLongRoundedIcon />, 'violet', '/maintenance',
+        resumeBody(chargesBlock.status, (
+          <>
+            <Typography component="p" className="agency-dashboard__metric-value">{formatAmount(chargesBlock.total)}</Typography>
+            <Typography className="agency-dashboard__metric-detail">
+              {chargesBlock.count === 0 ? strings.CHARGES_NONE : strings.CHARGES_TO_PAY_DETAIL.replace('{count}', String(chargesBlock.count))}
+            </Typography>
+          </>
+        )))}
+    </Box>
+  )
+
   const widgetRenderers: Record<string, () => React.ReactNode> = {
     amounts: renderAmountsWidget,
     availability: renderAvailabilityWidget,
@@ -1520,10 +1633,6 @@ const Dashboard = () => {
             <Typography className="agency-dashboard__subtitle">{strings.SUBTITLE}</Typography>
           </div>
           <Stack direction="row" spacing={1} flexWrap="wrap" className="agency-dashboard__heading-actions">
-            <Button variant="outlined" startIcon={<TuneRoundedIcon />} onClick={() => setCustomizeMode((v) => !v)}>
-              {customizeMode ? strings.CUSTOMIZE_DONE : strings.CUSTOMIZE}
-            </Button>
-            <HelpIcon text={helpStrings.DASH_HELP_CUSTOMIZE} />
             {canManageBookings && (
               <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => navigate('/create-booking')} className="agency-dashboard__primary-action">
                 {strings.NEW_BOOKING}
@@ -1534,6 +1643,8 @@ const Dashboard = () => {
 
         {/* First-run setup banner: x/9 until auto-detected complete. */}
         <SetupBanner />
+
+        {renderResume()}
 
         {/* R15 — action queue FIRST: counts with deep links, payment
             deadlines, then departures/returns. KPIs below. */}
@@ -1684,6 +1795,15 @@ const Dashboard = () => {
           <div className="agency-dashboard__lists">
             {orderedVisible('lists').filter((id) => id === 'latest').map((id) => widgetRenderers[id]())}
           </div>
+        </Box>
+
+        {/* Car-Pro R2 operator: Customize is rare - one quiet door at
+            the bottom, never competing with New booking in the head. */}
+        <Box className="agency-dashboard__customize-foot">
+          <Button size="small" variant="text" startIcon={<TuneRoundedIcon />} onClick={() => setCustomizeMode((v) => !v)}>
+            {customizeMode ? strings.CUSTOMIZE_DONE : strings.CUSTOMIZE}
+          </Button>
+          <HelpIcon text={helpStrings.DASH_HELP_CUSTOMIZE} />
         </Box>
       </div>
     </Layout>

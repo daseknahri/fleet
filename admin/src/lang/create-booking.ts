@@ -3,6 +3,7 @@ import * as langHelper from '@/utils/langHelper'
 
 const strings = new LocalizedStrings({
   fr: {
+    NEW_CLIENT_TITLE: 'Nouveau client', NEW_CLIENT_HELP: 'Le client n’existe pas encore ? Créez-le ici, il sera sélectionné pour cette réservation.', NEW_CLIENT_CREATE: 'Créer et sélectionner', NEW_CLIENT_CREATED: 'Client créé et sélectionné.', NEW_CLIENT_CREATED_PICK: 'Client créé — sélectionnez-le dans la liste ci-dessus.', STEP_PERIOD_CAR: '1 · Période et voiture', STEP_CLIENT: '2 · Client',
     COMPACT_OFF: 'Non',
     COMPACT_ON_COUNT: '{count} activée(s)',
     CAR_MONEY_LINE: 'Caution : {deposit} · Franchise (fixe) : {franchise}',
@@ -33,6 +34,7 @@ const strings = new LocalizedStrings({
     OVERLAP_WARNING: "Ces dates chevauchent une réservation existante. Choisissez d’autres dates.",
   },
   en: {
+    NEW_CLIENT_TITLE: 'New client', NEW_CLIENT_HELP: 'Client not in the list yet? Create them here and they are selected for this booking.', NEW_CLIENT_CREATE: 'Create and select', NEW_CLIENT_CREATED: 'Client created and selected.', NEW_CLIENT_CREATED_PICK: 'Client created — pick them in the list above.', STEP_PERIOD_CAR: '1 · Period and car', STEP_CLIENT: '2 · Client',
     COMPACT_OFF: 'Off',
     COMPACT_ON_COUNT: '{count} on',
     CAR_MONEY_LINE: 'Deposit: {deposit} · Franchise (fixed): {franchise}',
@@ -63,6 +65,7 @@ const strings = new LocalizedStrings({
     OVERLAP_WARNING: 'These dates overlap an existing booking. Choose different dates.',
   },
   ar: {
+    NEW_CLIENT_TITLE: 'عميل جديد', NEW_CLIENT_HELP: 'العميل غير موجود بعد؟ أنشئه هنا وسيتم اختياره لهذا الحجز.', NEW_CLIENT_CREATE: 'إنشاء واختيار', NEW_CLIENT_CREATED: 'تم إنشاء العميل واختياره.', NEW_CLIENT_CREATED_PICK: 'تم إنشاء العميل — اختره من القائمة أعلاه.', STEP_PERIOD_CAR: '1 · الفترة والسيارة', STEP_CLIENT: '2 · العميل',
     COMPACT_OFF: 'لا',
     COMPACT_ON_COUNT: '{count} مفعّلة',
     CAR_MONEY_LINE: 'مبلغ الضمان: {deposit} · التحمّل (ثابت): {franchise}',
@@ -93,6 +96,7 @@ const strings = new LocalizedStrings({
     OVERLAP_WARNING: 'هذه التواريخ تتداخل مع حجز موجود. اختر تواريخ أخرى.',
   },
   es: {
+    NEW_CLIENT_TITLE: 'Cliente nuevo', NEW_CLIENT_HELP: '¿El cliente aún no existe? Créelo aquí y quedará seleccionado para esta reserva.', NEW_CLIENT_CREATE: 'Crear y seleccionar', NEW_CLIENT_CREATED: 'Cliente creado y seleccionado.', NEW_CLIENT_CREATED_PICK: 'Cliente creado — selecciónelo en la lista anterior.', STEP_PERIOD_CAR: '1 · Periodo y coche', STEP_CLIENT: '2 · Cliente',
     COMPACT_OFF: 'No',
     COMPACT_ON_COUNT: '{count} activada(s)',
     CAR_MONEY_LINE: 'Fianza: {deposit} · Franquicia (fija): {franchise}',

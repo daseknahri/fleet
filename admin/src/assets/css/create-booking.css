@@ -158,3 +158,11 @@ div.create-booking {
   background: transparent;
   padding: 4px 0;
 }
+
+/* Car-Pro R2 operator: two plain steps - period+car, then client. */
+.create-step-title {
+  margin: 18px 0 6px;
+  font-size: 15px;
+  font-weight: 750;
+  color: #223131;
+}

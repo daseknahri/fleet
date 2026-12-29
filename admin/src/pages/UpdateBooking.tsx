@@ -1110,15 +1110,16 @@ const UpdateBooking = () => {
               lifecycle, so staff reach it without scrolling past the
               form. */}
           <div className="booking-state-strip" data-testid="booking-state-strip">
-            <span className="booking-state-strip__chip">{({
+            {/* Car-Pro R2 operator: ONE status chip - lifecycle and
+                payment state together, never two chips to reconcile. */}
+            <span className="booking-state-strip__chip" data-testid="booking-status-chip">{`${({
               [bookcarsTypes.ContractLifecycle.Draft]: strings.LIFECYCLE_DRAFT,
               [bookcarsTypes.ContractLifecycle.Confirmed]: strings.LIFECYCLE_CONFIRMED,
               [bookcarsTypes.ContractLifecycle.Active]: strings.LIFECYCLE_ACTIVE,
               [bookcarsTypes.ContractLifecycle.ReturnReview]: strings.LIFECYCLE_RETURN_REVIEW,
               [bookcarsTypes.ContractLifecycle.Completed]: strings.LIFECYCLE_COMPLETED,
               [bookcarsTypes.ContractLifecycle.Cancelled]: strings.LIFECYCLE_CANCELLED,
-            } as Record<string, string>)[booking.lifecycle as string] || booking.lifecycle}</span>
-            <span className="booking-state-strip__chip">{({
+            } as Record<string, string>)[booking.lifecycle as string] || booking.lifecycle} · ${({
               [bookcarsTypes.BookingStatus.Void]: commonStrings.BOOKING_STATUS_VOID,
               [bookcarsTypes.BookingStatus.Pending]: commonStrings.BOOKING_STATUS_PENDING,
               [bookcarsTypes.BookingStatus.Deposit]: commonStrings.BOOKING_STATUS_DEPOSIT,
@@ -1126,7 +1127,7 @@ const UpdateBooking = () => {
               [bookcarsTypes.BookingStatus.PaidInFull]: commonStrings.BOOKING_STATUS_PAID_IN_FULL,
               [bookcarsTypes.BookingStatus.Reserved]: commonStrings.BOOKING_STATUS_RESERVED,
               [bookcarsTypes.BookingStatus.Cancelled]: commonStrings.BOOKING_STATUS_CANCELLED,
-            } as Record<string, string>)[booking.status as string] || booking.status}</span>
+            } as Record<string, string>)[booking.status as string] || booking.status}`}</span>
             {moneyRow && moneyRow.outstanding > 0.005
               && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Completed
               && booking.lifecycle !== bookcarsTypes.ContractLifecycle.Cancelled && (
@@ -1144,16 +1145,18 @@ const UpdateBooking = () => {
                   {strings.MONEY_REMAINING.split('{amount}')[0]}
                   <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.outstanding, moneyRow.currency, language)}</bdi>
                 </span>
-                <span className="booking-state-strip__chip">
+                {/* Deposit once: held and still-due in the same chip. */}
+                <span className="booking-state-strip__chip" data-testid="booking-deposit-chip">
                   {(moneyRow.depositHeld <= 0.005 && moneyRow.depositDue > 0.005 ? strings.MONEY_DEPOSIT_NOT_COLLECTED : strings.MONEY_DEPOSIT_HELD).split('{amount}')[0]}
                   <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.depositHeld <= 0.005 && moneyRow.depositDue > 0.005 ? moneyRow.depositDue : moneyRow.depositHeld, moneyRow.currency, language)}</bdi>
+                  {moneyRow.depositHeld > 0.005 && moneyRow.depositDue > 0.005 && (
+                    <>
+                      {' · '}
+                      {strings.MONEY_DEPOSIT_DUE.split('{amount}')[0]}
+                      <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.depositDue, moneyRow.currency, language)}</bdi>
+                    </>
+                  )}
                 </span>
-                {moneyRow.depositDue > 0.005 && (
-                  <span className="booking-state-strip__chip">
-                    {strings.MONEY_DEPOSIT_DUE.split('{amount}')[0]}
-                    <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.depositDue, moneyRow.currency, language)}</bdi>
-                  </span>
-                )}
                 <span className="booking-state-strip__chip">
                   {strings.MONEY_TO_COLLECT.split('{amount}')[0]}
                   <bdi dir="ltr">{bookcarsHelper.formatPrice(moneyRow.cashToCollect, moneyRow.currency, language)}</bdi>
@@ -1173,12 +1176,20 @@ const UpdateBooking = () => {
           </div>
           {carObj && (carObj.deposit !== undefined || carObj.franchiseAmount !== undefined) && (
             <p className="booking-car-money" data-testid="booking-car-money">
-              {carObj.franchiseAmount != null
-                ? strings.CAR_MONEY_LINE
-                  .replace('{deposit}', bookcarsHelper.formatPrice(carObj.deposit || 0, commonStrings.CURRENCY, language))
+              {/* Deposit once: with the money strip loaded, this line
+                  carries only the franchise; the full line stays as
+                  the fallback when money could not load. */}
+              {moneyRow && carObj.franchiseAmount != null
+                ? strings.FRANCHISE_ONLY_LINE
                   .replace('{franchise}', bookcarsHelper.formatPrice(carObj.franchiseAmount, commonStrings.CURRENCY, language))
-                : strings.DEPOSIT_ONLY_LINE
-                  .replace('{deposit}', bookcarsHelper.formatPrice(carObj.deposit || 0, commonStrings.CURRENCY, language))}
+                : moneyRow
+                  ? null
+                  : carObj.franchiseAmount != null
+                    ? strings.CAR_MONEY_LINE
+                      .replace('{deposit}', bookcarsHelper.formatPrice(carObj.deposit || 0, commonStrings.CURRENCY, language))
+                      .replace('{franchise}', bookcarsHelper.formatPrice(carObj.franchiseAmount, commonStrings.CURRENCY, language))
+                    : strings.DEPOSIT_ONLY_LINE
+                      .replace('{deposit}', bookcarsHelper.formatPrice(carObj.deposit || 0, commonStrings.CURRENCY, language))}
             </p>
           )}
           {carObj?.garage && <Alert severity="warning" sx={{ mt: 1 }}>{helpStrings.GARAGE_CAR_WARNING}</Alert>}
@@ -1259,9 +1270,17 @@ const UpdateBooking = () => {
           <div className="booking-main">
           <div className="col-1">
             <form id="booking-edit-form" onSubmit={handleSubmit(onSubmit)}>
-              {/* 19 Dec — secondary actions only here: Save + the next
-                  action live in the sticky bar, Cancel / no-show /
-                  Delete in the danger zone below the form. */}
+              {/* Car-Pro R2 operator: the whole edit form is one fold.
+                  Money + next action (sticky bar) + contract ops are
+                  the daily surface; editing is one tap away, nothing
+                  removed. Children stay mounted, validation errors
+                  and the overlap exception force the fold open. */}
+              <CompactSection
+                id="resv-edit"
+                title={strings.UPDATE_BOOKING_HEADING}
+                summary={strings.EDIT_FOLD_SUMMARY}
+                forceOpen={Object.keys(errors).length > 0 || overlapConflict}
+              >
               <div>
                 <div className="buttons">
 
@@ -1894,12 +1913,12 @@ const UpdateBooking = () => {
                 </div>
               )}
               </fieldset>
-
+              </CompactSection>
             </form>
           </div>
           {showDangerZone && (
-            <section className="booking-danger-zone" data-testid="booking-danger-zone" aria-label={strings.DANGER_ZONE_TITLE}>
-              <h2>{strings.DANGER_ZONE_TITLE}</h2>
+            <div className="booking-danger-zone" data-testid="booking-danger-zone">
+            <CompactSection id="resv-danger" title={strings.DANGER_ZONE_TITLE} summary={strings.DANGER_ZONE_HINT}>
               <p>{strings.DANGER_ZONE_HINT}</p>
               <p>{helpStrings.BK_H30}</p>
               <div className="booking-danger-zone__actions">
@@ -1919,7 +1938,8 @@ const UpdateBooking = () => {
                   </Button>
                 )}
               </div>
-            </section>
+            </CompactSection>
+            </div>
           )}
           </div>
           <aside className="booking-aside">
