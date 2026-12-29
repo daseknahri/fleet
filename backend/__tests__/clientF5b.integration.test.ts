@@ -393,7 +393,7 @@ describe('W2-16 duplicate email', () => {
 
     const second = await createClient(buildCreatePayload(SUPPLIER1_ID, email))
     expect(second.statusCode).toBe(409)
-    expect(second.text).toContain('Email')
+    expect(second.text).toContain('EMAIL_ALREADY_EXISTS')
   })
 })
 
