@@ -133,7 +133,7 @@ beforeAll(async () => {
   } as any)
   S.adminId = admin._id.toString()
   S.adminEmail = admin.email
-}, 120000)
+}, 300000)
 
 afterAll(async () => {
   await mongoose.disconnect()

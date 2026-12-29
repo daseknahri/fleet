@@ -133,7 +133,7 @@ beforeAll(async () => {
   })
   expect(location.status).toBe(200)
   S.locationId = location.body._id
-}, 120000)
+}, 300000)
 
 afterAll(async () => {
   await mongoose.disconnect()

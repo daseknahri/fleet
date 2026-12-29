@@ -112,7 +112,7 @@ describe('POST /api/create-paypal-order', () => {
 
     // R7 stale sweep: the order is server-priced from the booking
     // snapshot - a garbage client currency is ignored, not a 400.
-    mockCreateOrder.mockImplementation(() => Promise.resolve({ id: 'ORDER-123' }))
+    mockCreateOrder.mockImplementation(() => Promise.resolve('ORDER-MOCK-123'))
     payload.bookingId = booking._id.toString()
     payload.currency = 'xxxxxxxxxxxxxxx'
     res = await request(app)
@@ -185,6 +185,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
 
     const locationId = await testHelper.createLocation('location en', 'location fr', testHelper.GetRandromObjectIdAsString())
 
+    const orderId = nanoid()
     let booking = new Booking({
       supplier: supplierId,
       car: car._id.toString(),
@@ -210,6 +211,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
           paymentCurrency: env.BASE_CURRENCY,
           mode: bookcarsTypes.CheckoutPaymentMode.Full,
         },
+        paypalOrderId: orderId,
       additionalDriver: true,
     })
     let booking2: typeof booking | undefined
@@ -218,7 +220,6 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
     try {
       await booking.save()
 
-      const orderId = nanoid()
 
       const mockPayPalOrder = (overrides = {}, unitOverrides = {}) => ({
         status: 'COMPLETED',
@@ -276,6 +277,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
           paymentCurrency: env.BASE_CURRENCY,
           mode: bookcarsTypes.CheckoutPaymentMode.Full,
         },
+        paypalOrderId: orderId,
         additionalDriver: true,
       })
       await booking.save()
@@ -339,6 +341,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
           paymentCurrency: env.BASE_CURRENCY,
           mode: bookcarsTypes.CheckoutPaymentMode.Full,
         },
+        paypalOrderId: orderId,
         additionalDriver: true,
       })
       await booking.save()
@@ -379,6 +382,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
           paymentCurrency: env.BASE_CURRENCY,
           mode: bookcarsTypes.CheckoutPaymentMode.Full,
         },
+        paypalOrderId: orderId,
         additionalDriver: true,
       })
       await booking.save()
@@ -425,6 +429,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
           paymentCurrency: env.BASE_CURRENCY,
           mode: bookcarsTypes.CheckoutPaymentMode.Full,
         },
+        paypalOrderId: orderId,
         additionalDriver: true,
       })
       await booking2.save()
@@ -467,6 +472,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
           paymentCurrency: env.BASE_CURRENCY,
           mode: bookcarsTypes.CheckoutPaymentMode.Full,
         },
+        paypalOrderId: orderId,
         additionalDriver: true,
       })
       await booking3.save()
@@ -511,6 +517,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
           paymentCurrency: env.BASE_CURRENCY,
           mode: bookcarsTypes.CheckoutPaymentMode.Full,
         },
+        paypalOrderId: orderId,
         additionalDriver: true,
       })
       await booking3.save()
@@ -551,6 +558,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
           paymentCurrency: env.BASE_CURRENCY,
           mode: bookcarsTypes.CheckoutPaymentMode.Full,
         },
+        paypalOrderId: orderId,
         additionalDriver: true,
       })
       await booking3.save()
@@ -591,6 +599,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
           paymentCurrency: env.BASE_CURRENCY,
           mode: bookcarsTypes.CheckoutPaymentMode.Full,
         },
+        paypalOrderId: orderId,
         additionalDriver: true,
       })
       await booking3.save()

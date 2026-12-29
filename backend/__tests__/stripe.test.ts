@@ -319,15 +319,26 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         default: {
           checkout: {
             sessions: {
-              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency, metadata: { bookingId: booking._id.toString() } })),
+              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency, payment_intent: 'pi_test_123', metadata: { bookingId: booking._id.toString() } })),
             },
+          },
+          // R7 stale sweep: check-checkout-session now verifies the
+          // succeeded intent against the snapshot before finalising.
+          paymentIntents: {
+            retrieve: jest.fn(() => Promise.resolve({
+              id: 'pi_test_123',
+              status: 'succeeded',
+              amount_received: 31200,
+              currency: baseCurrency,
+              metadata: { bookingId: booking._id.toString() },
+            })),
           },
         },
       }))
 
       let stripeAPI = (await import('../src/payment/stripe.js')).default
       
-      await expect(stripeAPI.checkout.sessions.retrieve('123')).resolves.toStrictEqual({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency, metadata: { bookingId: booking._id.toString() } })
+      await expect(stripeAPI.checkout.sessions.retrieve('123')).resolves.toStrictEqual({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency, payment_intent: 'pi_test_123', metadata: { bookingId: booking._id.toString() } })
 
       res = await request(app)
         .post(`/api/check-checkout-session/${sessionId}`)
@@ -441,8 +452,19 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         default: {
           checkout: {
             sessions: {
-              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency, metadata: { bookingId: booking._id.toString() } })),
+              retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency, payment_intent: 'pi_test_123', metadata: { bookingId: booking._id.toString() } })),
             },
+          },
+          // R7 stale sweep: check-checkout-session now verifies the
+          // succeeded intent against the snapshot before finalising.
+          paymentIntents: {
+            retrieve: jest.fn(() => Promise.resolve({
+              id: 'pi_test_123',
+              status: 'succeeded',
+              amount_received: 31200,
+              currency: baseCurrency,
+              metadata: { bookingId: booking._id.toString() },
+            })),
           },
         },
       }))
