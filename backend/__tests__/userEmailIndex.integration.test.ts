@@ -63,7 +63,7 @@ describe('R13-DATA-06 user email index', () => {
 
     const live = (await User.collection.indexes()).find((index) => index.name === 'email_1')
     expect(live?.unique).toBe(true)
-    expect(live?.partialFilterExpression).toEqual({ deletedAt: null })
+    expect(live?.partialFilterExpression).toEqual({ deletedAt: null, email: { $type: 'string' } })
 
     // The replaced index behaves: a trashed email is reusable.
     const email = makeEmail()
@@ -77,7 +77,7 @@ describe('R13-DATA-06 user email index', () => {
   it('declares the partial unique index on live rows', async () => {
     const live = (await User.collection.indexes()).find((index) => index.name === 'email_1')
     expect(live?.unique).toBe(true)
-    expect(live?.partialFilterExpression).toEqual({ deletedAt: null })
+    expect(live?.partialFilterExpression).toEqual({ deletedAt: null, email: { $type: 'string' } })
   })
 
   it('a trashed email is reusable; a live email still collides (E11000)', async () => {
