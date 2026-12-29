@@ -155,6 +155,7 @@ const strings = new LocalizedStrings({
     OLDEST_DUE: 'Plus ancienne échéance',
     IDENTITY: 'Identité du client',
     FIELD_NOT_VALID: 'Veuillez respecter le format requis',
+    BOOKING_PICKER_FALLBACK: 'Recherche rapide indisponible : liste de secours affichée, elle peut être incomplète.',
   },
   ar: {
     GENERIC_ERROR: 'حدث خطأ غير متوقع.',
@@ -308,6 +309,7 @@ const strings = new LocalizedStrings({
     OLDEST_DUE: 'أقدم تاريخ استحقاق',
     IDENTITY: 'هوية العميل',
     FIELD_NOT_VALID: 'يرجى احترام الصيغة المطلوبة',
+    BOOKING_PICKER_FALLBACK: 'البحث السريع غير متاح: يتم عرض قائمة احتياطية قد تكون غير كاملة.',
   },
   en: {
     GENERIC_ERROR: 'An unhandled error occurred.',
@@ -461,6 +463,7 @@ const strings = new LocalizedStrings({
     OLDEST_DUE: 'Oldest due date',
     IDENTITY: 'Client identity',
     FIELD_NOT_VALID: 'Please respect the required format',
+    BOOKING_PICKER_FALLBACK: 'Fast search unavailable: showing a backup list, it may be incomplete.',
   },
   es: {
     GENERIC_ERROR: 'Se ha producido un error no controlado.',
@@ -614,6 +617,7 @@ const strings = new LocalizedStrings({
     OLDEST_DUE: 'Vencimiento más antiguo',
     IDENTITY: 'Identidad del cliente',
     FIELD_NOT_VALID: 'Por favor respete el formato requerido',
+    BOOKING_PICKER_FALLBACK: 'Búsqueda rápida no disponible: se muestra una lista de reserva, puede estar incompleta.',
   },
 })
 

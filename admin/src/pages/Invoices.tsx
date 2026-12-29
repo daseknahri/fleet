@@ -33,6 +33,7 @@ import { invoiceWhatsAppUrl } from '@/utils/whatsapp'
 import { fetchAllPages } from '@/utils/fetchAllPages'
 import { strings as dashboardStrings } from '@/lang/dashboard'
 import BookingPickerAutocomplete from '@/components/BookingPickerAutocomplete'
+import { mergePickerRows } from '@/components/bookingPickerSearch'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { strings as blStrings } from '@/lang/booking-list'
 import SupplierSelectList from '@/components/SupplierSelectList'
@@ -220,7 +221,11 @@ const Invoices = () => {
   const setTab = (value: 'invoices' | 'quotes' | 'fines') => updateParams({ tab: value === 'invoices' ? null : value })
   const [quotes, setQuotes] = useState<Quote[]>([])
   const [cars, setCars] = useState<bookcarsTypes.Car[]>([])
+  // R23 picker: one recent page up front, typed search server-side;
+  // pickerPartial means the loud fallback walk (or car/driver walk
+  // ceiling) answered, not merely that a first page exists.
   const [pickerPartial, setPickerPartial] = useState(false)
+  const [pickerSuppliers, setPickerSuppliers] = useState<string[]>([])
   const [drivers, setDrivers] = useState<bookcarsTypes.User[]>([])
   const [quoteKeyword, setQuoteKeyword] = useState('')
   const [quoteStatusFilter, setQuoteStatusFilter] = useState('')
@@ -272,9 +277,10 @@ const Invoices = () => {
         : [agencyPermissions?.supplier || user._id || '']
       const [invoiceRows, bookingResult, paymentRows, approvalRows, quoteRows, carResult, driverResult] = await Promise.all([
         InvoiceService.list(),
-        // R19: slim picker pages (was: walk every ~2.9 KB/row
-        // getBookings page); fallback walk inside the service.
-        BookingService.fetchBookingPickerAll(supplierIds, Object.values(bookcarsTypes.BookingStatus)),
+        // R23: ONE recent slim page (was: walk the whole slim book);
+        // typing in the dialogs searches server-side. Loud fallback
+        // walk inside the service if the slim endpoint fails.
+        BookingService.searchBookingPicker(supplierIds, Object.values(bookcarsTypes.BookingStatus), ''),
         canReadPayments ? RentalPaymentService.list() : Promise.resolve([] as bookcarsTypes.RentalPayment[]),
         ApprovalService.list().catch(() => [] as ApprovalService.Approval[]),
         QuoteService.list().catch(() => [] as Quote[]),
@@ -284,8 +290,9 @@ const Invoices = () => {
         fetchAllPages((page, size) => UserService.getDrivers('', page, size)).catch(() => null),
       ])
       setInvoices(invoiceRows || [])
+      setPickerSuppliers(supplierIds)
       setBookings(bookingResult?.rows || [])
-      setPickerPartial(Boolean(bookingResult?.partial || carResult?.partial || driverResult?.partial))
+      setPickerPartial(Boolean(bookingResult?.fallback || carResult?.partial || driverResult?.partial))
       setPayments(Array.isArray(paymentRows) ? paymentRows : paymentRows?.rows || [])
       setApprovals(approvalRows || [])
       setQuotes(quoteRows || [])
@@ -333,15 +340,37 @@ const Invoices = () => {
     })
   }, [invoices, keyword, statusFilter, paymentFilter])
 
-  const bookableBookings = useMemo(() => {
+  const isBookableBooking = (booking: bookcarsTypes.Booking) => {
     const activeBookingIds = new Set(
       invoices.filter((i) => i.status !== bookcarsTypes.InvoiceStatus.Voided).map((i) => bookingIdOf(i)),
     )
-    return bookings.filter((booking) => booking._id
+    return Boolean(booking._id
       && !activeBookingIds.has(booking._id)
       && booking.status !== bookcarsTypes.BookingStatus.Void
       && booking.status !== bookcarsTypes.BookingStatus.Cancelled)
-  }, [invoices, bookings])
+  }
+  const bookableBookings = bookings.filter(isBookableBooking)
+
+  // R23: debounced typed search from the dialog pickers. Searched
+  // rows merge into the known book; the create-invoice picker keeps
+  // the bookable rule (already-chosen / exact-id row stays visible),
+  // the quote link picker offers every contract.
+  const searchPickerBookings = async (query: string, bookableOnly: boolean) => {
+    const result = await BookingService.searchBookingPicker(
+      pickerSuppliers, Object.values(bookcarsTypes.BookingStatus), query,
+    )
+    setBookings((prev) => mergePickerRows(prev, result.rows))
+    if (result.fallback) {
+      setPickerPartial(true)
+    }
+    return bookableOnly
+      ? {
+        ...result,
+        rows: result.rows.filter((booking) => isBookableBooking(booking)
+          || booking._id === createBooking || booking._id === query),
+      }
+      : result
+  }
 
   const linkablePayments = (invoice: Invoice) => {
     const linkedIds = new Set<string>()
@@ -695,15 +724,17 @@ const Invoices = () => {
           <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="sm">
             <DialogTitle>{strings.CREATE_TITLE}</DialogTitle>
             <DialogContent className="agency-invoices__form">
-              {bookableBookings.length === 0 ? <Typography>{strings.NO_BOOKING}</Typography> : (
-                <BookingPickerAutocomplete
-                  label={strings.BOOKING}
-                  size="small"
-                  bookings={bookableBookings}
-                  value={createBooking}
-                  onChange={setCreateBooking}
-                />
-              )}
+              {/* R23: always render the picker - an empty first page
+                  no longer means no bookable contract exists, typed
+                  search reaches the whole book server-side. */}
+              <BookingPickerAutocomplete
+                label={strings.BOOKING}
+                size="small"
+                bookings={bookableBookings}
+                value={createBooking}
+                onChange={setCreateBooking}
+                onSearch={(query) => searchPickerBookings(query, true)}
+              />
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setCreateOpen(false)}>{strings.CANCEL}</Button>
@@ -897,6 +928,7 @@ const Invoices = () => {
                 bookings={bookings}
                 value={qBookingId}
                 onChange={setQBookingId}
+                onSearch={(query) => searchPickerBookings(query, false)}
               />
               <TextField fullWidth size="small" type="number" label={strings.Q_DAYS} value={qDays} onChange={(e) => setQDays(e.target.value)} />
               <TextField fullWidth size="small" type="number" label={strings.Q_DAILY_RATE} value={qDailyRate} onChange={(e) => setQDailyRate(e.target.value)} inputProps={{ min: 0, max: MAX_MONEY_AMOUNT }} />

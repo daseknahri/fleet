@@ -2,6 +2,12 @@ import * as bookcarsTypes from ':bookcars-types'
 import axiosInstance from './axiosInstance'
 import * as UserService from './UserService'
 import { fetchAllPages } from '@/utils/fetchAllPages'
+import {
+  applyPickerFallback,
+  buildBookingPickerPayload,
+  BOOKING_PICKER_PAGE_SIZE,
+  type BookingPickerSearchResult,
+} from '@/components/bookingPickerSearch'
 
 /**
  * Create a Booking.
@@ -194,15 +200,60 @@ export const getBookingPicker = (payload: bookcarsTypes.BookingPickerPayload): P
     })
 
 /**
+ * R23 server-side picker search (R23 gap-hunt #4): ONE page of slim
+ * rows for the typed query (empty query = most recent page), sent
+ * as the picker endpoint's `query` param. This replaces walking
+ * the whole slim book (1,000-row pages to a 20,000 ceiling) on
+ * every Payments/Invoices load. On any picker failure the heavy
+ * R14 getBookings walk still answers - the picker never renders a
+ * guessed empty list - but LOUDLY: console.warn here, fallback=true
+ * in the result, and a visible notice in the Autocomplete. A
+ * broken picker endpoint must read as an error, not "dialogs got
+ * slow".
+ */
+export type BookingPickerFetchResult = BookingPickerSearchResult<bookcarsTypes.Booking>
+
+const pickerFallbackLabel = (booking: bookcarsTypes.Booking): string => {
+  const driver = booking.driver && typeof booking.driver !== 'string'
+    ? `${booking.driver.fullName || ''} ${booking.driver.email || ''} ${booking.driver.phone || ''}`
+    : ''
+  const car = booking.car && typeof booking.car !== 'string'
+    ? `${booking.car.name || ''} ${booking.car.licensePlate || ''}`
+    : ''
+  return `${booking.reference || ''} ${car} ${driver}`
+}
+
+export const searchBookingPicker = async (
+  suppliers: string[],
+  statuses: bookcarsTypes.BookingStatus[],
+  query: string,
+  size: number = BOOKING_PICKER_PAGE_SIZE,
+): Promise<BookingPickerFetchResult> => {
+  try {
+    const result = await getBookingPicker(
+      buildBookingPickerPayload(suppliers, statuses, query, size) as bookcarsTypes.BookingPickerPayload,
+    )
+    return { rows: result.rows, total: result.total, partial: result.partial, fallback: false }
+  } catch (error) {
+    console.warn('[booking-picker] slim picker search failed, falling back to the heavy getBookings walk', error)
+    const walked = await fetchAllPages(
+      (page, pageSize) => getBookings({ suppliers, statuses }, page, pageSize),
+    )
+    return applyPickerFallback(walked.rows, query, size, walked.partial, pickerFallbackLabel)
+  }
+}
+
+/**
  * Walk every slim picker page (1,000/page, 20-page ceiling past
- * which partial=true honestly). On any picker failure, fall back
- * to the R14 getBookings walk - the picker never renders a
- * guessed empty list because the slim endpoint is down.
+ * which partial=true honestly). Kept for callers that truly need
+ * the whole book; the Payments/Invoices pickers use
+ * searchBookingPicker instead. Fallback is loud + flagged, same
+ * rule as searchBookingPicker - never silent.
  */
 export const fetchBookingPickerAll = async (
   suppliers: string[],
   statuses: bookcarsTypes.BookingStatus[],
-): Promise<{ rows: bookcarsTypes.Booking[], total: number, partial: boolean }> => {
+): Promise<BookingPickerFetchResult> => {
   try {
     const rows: bookcarsTypes.Booking[] = []
     const seen = new Set<string>()
@@ -227,15 +278,15 @@ export const fetchBookingPickerAll = async (
         break
       }
     }
-    return { rows, total, partial }
-  } catch {
+    return { rows, total, partial, fallback: false }
+  } catch (error) {
+    console.warn('[booking-picker] slim picker walk failed, falling back to the heavy getBookings walk', error)
     const fallback = await fetchAllPages(
       (page, size) => getBookings({ suppliers, statuses }, page, size),
     )
-    return { rows: fallback.rows, total: fallback.total, partial: fallback.partial }
+    return { rows: fallback.rows, total: fallback.total, partial: fallback.partial, fallback: true }
   }
 }
-
 export const getDashboardQueue = (suppliers: string[]): Promise<bookcarsTypes.DashboardQueue> =>
   axiosInstance
     .post('/api/dashboard/queue', { suppliers }, { withCredentials: true, timeout: 15000 })

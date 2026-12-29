@@ -30,6 +30,7 @@ import { formatAmount as formatSharedAmount, formatDate as formatAgencyDate, MAX
 import { buildWhatsAppUrl, formatTemplate } from '@/utils/whatsapp'
 import { strings as dashboardStrings } from '@/lang/dashboard'
 import BookingPickerAutocomplete from '@/components/BookingPickerAutocomplete'
+import { mergePickerRows } from '@/components/bookingPickerSearch'
 
 import '@/assets/css/payments.css'
 
@@ -137,7 +138,12 @@ const Payments = () => {
   const hasSecondaryActions = (row: ReceivableRow) => row.actions.canConfirm || row.actions.canCancel || row.actions.canMarkNoShow || canRetryConfirmation(row)
   const closeActionsMenu = () => { setActionsMenuAnchor(null); setActionsMenuRow(null) }
   const [bookings, setBookings] = useState<bookcarsTypes.Booking[]>([])
+  // R23 picker: one recent page up front, typed search goes to the
+  // server `query` param. pickerPartial now means the loud fallback
+  // walk answered (a first page being partial is normal, not a warning).
   const [pickerPartial, setPickerPartial] = useState(false)
+  const [pickerSuppliers, setPickerSuppliers] = useState<string[]>([])
+  const [pickerTotal, setPickerTotal] = useState(0)
   const [payments, setPayments] = useState<bookcarsTypes.RentalPayment[]>([])
   const [collections, setCollections] = useState<bookcarsTypes.CollectionsSummary | null>(null)
   // F6 / W3 P-3 — the receivables table from the server's shared
@@ -288,9 +294,10 @@ const Payments = () => {
         ? bookcarsHelper.flattenSuppliers(await SupplierService.getAllSuppliers())
         : [user._id || '']
       const [bookingResult, paymentPage] = await Promise.all([
-        // R19: slim picker pages (was: walk every ~2.9 KB/row
-        // getBookings page); fallback walk inside the service.
-        BookingService.fetchBookingPickerAll(supplierIds, Object.values(bookcarsTypes.BookingStatus)),
+        // R23: ONE recent slim page (was: walk the whole slim book);
+        // typing in the dialog searches server-side. Loud fallback
+        // walk inside the service if the slim endpoint fails.
+        BookingService.searchBookingPicker(supplierIds, Object.values(bookcarsTypes.BookingStatus), ''),
         RentalPaymentService.list({
           page: Math.max(1, Number.parseInt(new URLSearchParams(window.location.search).get('page') || '1', 10) || 1),
           size: PAGE_SIZE,
@@ -299,8 +306,10 @@ const Payments = () => {
             : 'exclude',
         }),
       ])
+      setPickerSuppliers(supplierIds)
       setBookings(bookingResult?.rows || [])
-      setPickerPartial(Boolean(bookingResult?.partial))
+      setPickerTotal(bookingResult?.total || 0)
+      setPickerPartial(Boolean(bookingResult?.fallback))
       // F6 / W3 X-1 — the table is server-paginated; the service returns
       // the envelope when page/size are given (a bare array only for the
       // legacy no-params call, which this page no longer makes).
@@ -483,13 +492,37 @@ const Payments = () => {
   // receivables endpoint failed, every live booking is offered and the
   // dialog caps decide. Paid/PaidInFull bookings are never offered.
   const overdueBookingIds = new Set(overdueRows.map((row) => row.booking._id))
-  const eligibleBookings = bookings.filter((booking) => booking._id
+  const isEligibleBooking = (booking: bookcarsTypes.Booking) => Boolean(booking._id
     && booking.price !== undefined
     && ![bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled,
       bookcarsTypes.BookingStatus.Paid, bookcarsTypes.BookingStatus.PaidInFull].includes(booking.status)
     && (overdueBookingIds.has(booking._id)
       || Number(booking.financialSnapshot?.depositAmount || 0) > 0
       || !serverOverdue))
+  const eligibleBookings = bookings.filter(isEligibleBooking)
+
+  // R23: debounced typed search from the dialog picker. Searched
+  // rows merge into the known book (so selectedBooking/caps resolve
+  // for a contract outside the first page) and the same eligibility
+  // rule filters what is offered - except the already-chosen /
+  // exact-id-looked-up booking, which stays visible in edit/refund.
+  const searchPickerBookings = async (query: string) => {
+    const result = await BookingService.searchBookingPicker(
+      pickerSuppliers, Object.values(bookcarsTypes.BookingStatus), query,
+    )
+    setBookings((prev) => mergePickerRows(prev, result.rows))
+    if (!query) {
+      setPickerTotal(result.total)
+    }
+    if (result.fallback) {
+      setPickerPartial(true)
+    }
+    return {
+      ...result,
+      rows: result.rows.filter((booking) => isEligibleBooking(booking)
+        || booking._id === form.booking || booking._id === query),
+    }
+  }
 
   const filtered = useMemo(() => {
     const query = keyword.trim().toLocaleLowerCase()
@@ -984,7 +1017,7 @@ const Payments = () => {
             <Typography component="h1" className="agency-payments__title">{strings.TITLE}<HelpIcon text={`${strings.HELP_PAYMENTS} ${helpStrings.HELP_PAYMENTS_CARDS}`} /></Typography>
             <Typography className="agency-payments__subtitle">{strings.SUBTITLE}</Typography>
           </div>
-          {canRecordPayments && <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => openNew()} disabled={!eligibleBookings.length}>{strings.ADD}</Button>}
+          {canRecordPayments && <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => openNew()} disabled={!pickerTotal && !bookings.length}>{strings.ADD}</Button>}
         </div>
         {loadError && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void reload(UserService.getCurrentUser() || undefined)}>{feedbackStrings.RETRY}</Button>}>{strings.LOAD_ERROR}</Alert>}
         {pickerPartial && <Alert severity="warning">{dashboardStrings.PARTIAL_DATA}</Alert>}
@@ -1263,6 +1296,7 @@ const Payments = () => {
             bookings={dialogBookings}
             value={form.booking}
             onChange={(bookingId) => setForm((prev) => ({ ...prev, booking: bookingId }))}
+            onSearch={searchPickerBookings}
           />
           <TextField select fullWidth required label={strings.PURPOSE_FIELD} value={form.purpose} onChange={setField('purpose')}>
             <MenuItem value={bookcarsTypes.RentalPaymentPurpose.Rent}>{purposeLabel(bookcarsTypes.RentalPaymentPurpose.Rent)}</MenuItem>
