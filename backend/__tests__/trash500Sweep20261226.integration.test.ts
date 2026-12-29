@@ -133,7 +133,10 @@ beforeAll(async () => {
   })
   expect(location.status).toBe(200)
   S.locationId = location.body._id
-}, 300000)
+  // 600s, not 300s: memory-mongo start + app import + seed
+  // exceeded 300s on a loaded laptop (R14 full-Jest: hook
+  // timeout in-shard and isolated x2) - harness, not product.
+}, 600000)
 
 afterAll(async () => {
   await mongoose.disconnect()

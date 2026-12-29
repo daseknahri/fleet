@@ -87,7 +87,10 @@ const expect4xx = (label: string, res: any) => {
 }
 
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create()
+  // launchTimeout: the 10s default instance-start budget expires
+  // before mongod is up on this laptop (R14 full-Jest: failed
+  // in-shard and isolated x2; ownerLaneA/trash500 precedent).
+  mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 120000 } })
   await mongoose.connect(mongo.getUri('lanec_test'))
   app = (await import('../src/app')).default
   for (const dir of [env.CDN_USERS, env.CDN_TEMP_USERS, env.CDN_CARS, env.CDN_TEMP_CARS,
