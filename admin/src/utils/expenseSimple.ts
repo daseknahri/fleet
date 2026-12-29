@@ -52,11 +52,13 @@ export const USUAL_TYPE_KEYS: Record<ExpenseScope, Record<ExpenseKind, bookcarsT
     ],
     credit: [bookcarsTypes.MaintenanceExpenseType.LoanPayment],
     recurrent: [
+      bookcarsTypes.MaintenanceExpenseType.Oil,
       bookcarsTypes.MaintenanceExpenseType.Gps,
       bookcarsTypes.MaintenanceExpenseType.Cleaning,
       bookcarsTypes.MaintenanceExpenseType.Other,
     ],
     fixed: [
+      bookcarsTypes.MaintenanceExpenseType.Oil,
       bookcarsTypes.MaintenanceExpenseType.Repair,
       bookcarsTypes.MaintenanceExpenseType.Maintenance,
       bookcarsTypes.MaintenanceExpenseType.Tyres,

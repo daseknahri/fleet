@@ -534,15 +534,9 @@ export const create = async (req: Request, res: Response) => {
       res.status(400).send('CATEGORY_NOT_AVAILABLE: This category is archived or does not belong to this agency. Choose an active category.')
       return
     }
-    // Oil is Maintenance work, not a manual bill: completing the
-    // oil schedule (or its work order) creates the expense once.
-    // A hand-typed oil expense beside it double-counts the service
-    // and never rolls the next due forward.
-    const oilLinked = oilWorkOrderLinked || oilScheduleLinked
-    if (car && classification.type === bookcarsTypes.MaintenanceExpenseType.Oil && !oilLinked) {
-      res.status(409).send('OIL_IN_MAINTENANCE: Oil is done in Maintenance (complete the oil schedule), where it creates its expense once and sets the next due.')
-      return
-    }
+    // 28 Dec 2026 (jyoti): oil is also a money expense (recurrent
+    // or one-time). The oil-change alarm stays separate; UI warns
+    // not to add the same oil twice when completing the alarm.
 
     // 25 Dec 2026 (maint money/dup P0) — idempotent replay: same
     // key + same payload returns the existing expense (200,
@@ -771,12 +765,6 @@ export const update = async (req: Request, res: Response) => {
     }
     // Re-typing a bill into oil is the same duplicate door as
     // creating one (existing oil bills stay editable as they are).
-    if (car && classification.type === bookcarsTypes.MaintenanceExpenseType.Oil
-      && expense.type !== bookcarsTypes.MaintenanceExpenseType.Oil
-      && !oilWorkOrderLinked) {
-      res.status(409).send('OIL_IN_MAINTENANCE: Oil is done in Maintenance (complete the oil schedule), where it creates its expense once and sets the next due.')
-      return
-    }
 
     // 24 Dec 2026 (Track B) — money integrity on edit. The amount can
     // never drop below what was already paid (recorded payments, or

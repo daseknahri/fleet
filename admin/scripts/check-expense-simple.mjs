@@ -148,6 +148,7 @@ check('util: scope x kind matrix, car recurrent = GPS not rent',
   && util.includes('categoryInScopeKind'))
 check('wizard: usual keys by scope+kind, scope switch clears type',
   wizard.includes('USUAL_TYPE_KEYS[scope][kind]') && wizard.includes('pickScope'))
+check('oil money type: car recurrent+fixed matrix', (util.match(/MaintenanceExpenseType\.Oil/g)||[]).length>=2)
 check('groups: edit door scoped', carSection.includes('USUAL_TYPE_KEYS[sectionScope][sectionKind]'))
 check('bill door: fixed types scoped', maintenance.includes("USUAL_TYPE_KEYS[form.car === 'agency' ? 'agency' : 'car'].fixed"))
 

@@ -1004,8 +1004,6 @@ const identicalAgencySetup = async (
     && (existing.frequencyMonths ?? null) === (payload.frequencyMonths ?? null)
 }
 
-const OIL_REFUSAL = 'OIL_IN_MAINTENANCE: Oil is done in Maintenance (schedule / complete), where it creates its expense once. It is never a recurring payment.'
-
 export const create = async (req: Request, res: Response) => {
   try {
     const doorError = simpleDoorError(req.body as bookcarsTypes.UpsertRecurringObligationPayload)
@@ -1033,10 +1031,6 @@ export const create = async (req: Request, res: Response) => {
     })
     if (!classification) {
       res.status(400).send('RECURRING_TYPE_NOT_FOUND: This type does not belong to your agency, or it is archived. Pick another type or un-archive it in Manage types.')
-      return
-    }
-    if (classification.systemKey === bookcarsTypes.MaintenanceExpenseType.Oil) {
-      res.status(409).send(OIL_REFUSAL)
       return
     }
     const resolved = {
@@ -1175,10 +1169,6 @@ export const update = async (req: Request, res: Response) => {
       paperExpiryDate: body.paperExpiryDate === undefined ? row.paperExpiryDate : payload.paperExpiryDate,
       document: body.document === undefined ? row.document : payload.document,
       paymentsCount: body.paymentsCount === undefined ? row.paymentsCount : payload.paymentsCount,
-    }
-    if (classification.systemKey === bookcarsTypes.MaintenanceExpenseType.Oil) {
-      res.status(409).send(OIL_REFUSAL)
-      return
     }
     const superCategory = bookcarsHelper.carExpenseSuperCategory({
       kind: resolved.kind, systemKey: classification.systemKey,

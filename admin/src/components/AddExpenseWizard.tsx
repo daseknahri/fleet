@@ -576,6 +576,9 @@ const AddExpenseWizard = ({
             onAddType={() => setAddTypeOpen(true)}
             onManageTypes={() => setManageTypesOpen(true)}
           />
+          {category?.systemKey === bookcarsTypes.MaintenanceExpenseType.Oil && (
+            <Alert severity="info">{strings.OIL_MONEY_HELP}</Alert>
+          )}
 
           <TextField
             label={identityLabel}
