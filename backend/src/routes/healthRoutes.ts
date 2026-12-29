@@ -112,6 +112,18 @@ routes.get('/health', async (_req, res) => {
     missingIndexes: (missing || []).map((miss) => `${miss.model}.${miss.indexName}`),
     version: await getVersion(),
     commit: getCommit(),
+    // Round 6: mail state missing/catcher/ok, booleans only (no host,
+    // user or From). 'catcher'/'missing' in production means reset and
+    // activation mail is NOT delivered; boot already refused that
+    // state unless MAIL_CATCHER_ACK=true, so an acknowledged catcher
+    // deploy stays HTTP 200 and monitoring must alert on
+    // mail.state !== 'ok' (see GESTIONAUTO-RUNBOOK.md mail section).
+    mail: {
+      state: env.MAIL_HEALTH.state,
+      deliversToRealInboxes: env.MAIL_HEALTH.deliversToRealInboxes,
+      catcherAcknowledged: env.MAIL_CATCHER_ACK,
+      warnings: env.MAIL_HEALTH.warnings,
+    },
     // Backup age for external alerting (Round 5 P0): BC_BACKUP_LAST_AT
     // is stamped by scripts/backup.mjs ONLY after a restore drill into
     // a throwaway Mongo verifies collection counts. States are honest:

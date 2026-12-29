@@ -48,6 +48,52 @@ Quick check (any shell):
 curl -s -w '\nHTTP %{http_code}\n' https://api.gestionauto.ibnbatoutaweb.com/health
 ```
 
+### 1.1.1 Mail state in `/health` - missing / catcher / ok (round 6)
+
+`/health` carries `mail: { state, deliversToRealInboxes,
+catcherAcknowledged, warnings }` (booleans/state only, no host, user
+or From address):
+
+- `state: "ok"` - real SMTP configured; password-reset, activation
+  and contact mail reaches real inboxes. This is the only healthy
+  production state.
+- `state: "catcher"` - mail is captured by the internal mailpit and
+  **never delivered**. Production boots in this state ONLY when the
+  operator explicitly set `MAIL_CATCHER_ACK=true`; `/health` stays
+  HTTP 200 so the acknowledged deploy runs, so monitoring MUST alert
+  on `mail.state !== "ok"`, not on HTTP status alone. The forgot-
+  password page answers honestly (503 `MAIL_NOT_CONFIGURED`, "email
+  reset not available yet") instead of pretending an email was sent.
+- `state: "missing"` - SMTP unconfigured or real-but-incomplete
+  (missing/placeholder credentials, undeliverable From). Production
+  refuses to boot in this state without the ack, so a running prod
+  backend reporting it means the ack is set over a broken config.
+
+**Exact Coolify env vars the operator must set for real mail**
+(values come from the chosen SMTP provider; none are invented here):
+
+| Var | Value |
+|---|---|
+| `BC_SMTP_HOST` | provider SMTP host (not `mailpit`/localhost) |
+| `BC_SMTP_PORT` | `587` (STARTTLS) or `465` (implicit TLS), per provider |
+| `BC_SMTP_USER` | provider SMTP login |
+| `BC_SMTP_PASS` | provider SMTP password/key (Coolify env only, never git/chat) |
+| `BC_SMTP_FROM` | deliverable From address on a real domain (not `.local`) |
+| `BC_SMTP_MODE` | `real` |
+| `BC_CONTACT_EMAIL` | real monitored inbox (contact/newsletter destination) |
+| `MAIL_CATCHER_ACK` | **unset/remove** once real vars are set (never `false`) |
+
+Interim acknowledged-catcher deploy (no real mail yet): set only
+`MAIL_CATCHER_ACK=true` and leave the `BC_SMTP_*` vars unset - the
+prod compose then wires the internal mailpit. Accept in writing that
+reset/activation/contact email does not leave the host.
+
+Verify after redeploy: `curl -s https://api.gestionauto.ibnbatoutaweb.com/health`
+shows `"mail":{"state":"ok","deliversToRealInboxes":true,...}`, then
+request a password reset for a real test account and confirm the
+email arrives in that inbox before telling any client mail works.
+Dev compose is unchanged: local mailpit capture needs no ack.
+
 ### 1.2 The three live surfaces (production)
 
 | Surface | URL | Healthy |

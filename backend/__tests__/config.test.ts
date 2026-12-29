@@ -40,11 +40,13 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
     // these, a fresh import throws before reaching the var under test.
     const REQUIRED_ENV: Record<string, string> = {
         BC_JWT_SECRET: 'test-jwt-secret-r13-0123456789abcdef',
-        BC_SMTP_HOST: 'smtp.test.local',
+        BC_SMTP_HOST: 'smtp.provider-test.com',
         BC_SMTP_PORT: '587',
-        BC_SMTP_USER: 'test-user',
-        BC_SMTP_PASS: 'test-pass',
-        BC_SMTP_FROM: 'no-reply@test.local',
+        BC_SMTP_USER: 'smtp-login-fixture',
+        BC_SMTP_PASS: 'smtp-key-fixture',
+        BC_SMTP_FROM: 'no-reply@provider-test.com',
+        BC_SMTP_MODE: 'real',
+        MAIL_CATCHER_ACK: 'false',
         BC_CDN_USERS: '/tmp/cdn/users',
         BC_CDN_TEMP_USERS: '/tmp/cdn/temp/users',
         BC_CDN_CARS: '/tmp/cdn/cars',
@@ -209,6 +211,53 @@ describe('R13 env guards (ROB-02 / INF-02)', () => {
         expect(loaded.STRIPE_SECRET_KEY).toBe('sk_live_real_test_key')
         expect(loaded.PAYPAL_CLIENT_ID).toBe('real-paypal-client-id-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJ')
         expect(loaded.PAYPAL_CLIENT_SECRET).toBe('real-paypal-client-secret-0123456789abcdefghijklmnopqrstuvwxyzABCDEF')
+    })
+
+    // Round 6 mail fail-loud: production catcher/missing mail refuses
+    // boot unless MAIL_CATCHER_ACK=true explicitly acknowledges it.
+    it('production catcher mail refuses boot without MAIL_CATCHER_ACK (round 6)', async () => {
+        const { loaded, failure } = await loadEnvConfigWith({
+            NODE_ENV: 'production',
+            BC_SMTP_HOST: 'mailpit',
+            BC_SMTP_PORT: '1025',
+            BC_SMTP_USER: 'mailpit',
+            BC_SMTP_PASS: 'mailpit',
+            BC_SMTP_FROM: 'no-reply@fleetrent.local',
+            BC_SMTP_MODE: 'catcher',
+            MAIL_CATCHER_ACK: undefined,
+        })
+        expect(loaded).toBeUndefined()
+        expect(failure).toBeInstanceOf(Error)
+        expect((failure as Error).message).toMatch(/mail state is 'catcher'/)
+        expect((failure as Error).message).toMatch(/MAIL_CATCHER_ACK=true/)
+    })
+
+    it('production catcher mail boots with MAIL_CATCHER_ACK=true (round 6)', async () => {
+        const loaded = await loadOrThrow({
+            NODE_ENV: 'production',
+            BC_SMTP_HOST: 'mailpit',
+            BC_SMTP_PORT: '1025',
+            BC_SMTP_USER: 'mailpit',
+            BC_SMTP_PASS: 'mailpit',
+            BC_SMTP_FROM: 'no-reply@fleetrent.local',
+            BC_SMTP_MODE: 'catcher',
+            MAIL_CATCHER_ACK: 'true',
+            BC_STRIPE_ENABLED: 'false',
+            BC_PAYPAL_ENABLED: 'false',
+            BC_RECAPTCHA_ENABLED: 'false',
+        })
+        expect(loaded.MAIL_CATCHER_ACK).toBe(true)
+        expect((loaded.MAIL_HEALTH as { state: string }).state).toBe('catcher')
+    })
+
+    it('production real host with undeliverable From refuses boot as missing (round 6)', async () => {
+        const { loaded, failure } = await loadEnvConfigWith({
+            NODE_ENV: 'production',
+            BC_SMTP_FROM: 'no-reply@fleetrent.local',
+            MAIL_CATCHER_ACK: undefined,
+        })
+        expect(loaded).toBeUndefined()
+        expect((failure as Error).message).toMatch(/mail state is 'missing'/)
     })
 
     // R13-ROB-10 - the required-error message closes its quote.

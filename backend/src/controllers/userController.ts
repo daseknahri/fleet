@@ -1168,6 +1168,19 @@ export const deleteTokens = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const resend = async (req: Request, res: Response) => {
+  // Round 6: never report reset/activation success when production
+  // mail only reaches the internal catcher (or is unconfigured). The
+  // 503 is identical for known and unknown emails (checked before any
+  // user lookup), so it leaks no account existence, and no token is
+  // minted for a mail that cannot arrive. Dev mailpit is unchanged.
+  if (process.env.NODE_ENV === 'production' && !env.MAIL_HEALTH.deliversToRealInboxes) {
+    logger.error('[user.resend] mail not delivering in production, state=' + env.MAIL_HEALTH.state)
+    res.status(503).json({
+      code: 'MAIL_NOT_CONFIGURED',
+      message: 'Email is not configured on this deployment; no reset or activation email was sent.',
+    })
+    return
+  }
   const email = typeof req.params.email === 'string' ? req.params.email.trim().toLowerCase() : req.params.email
 
   if (!helper.isValidEmail(email)) {
@@ -1916,6 +1929,16 @@ export const confirmEmail = async (req: Request, res: Response) => {
  * @returns {unknown}
  */
 export const resendLink = async (req: Request, res: Response) => {
+  // Round 6: same honest gate as resend - no activation success
+  // message when production mail cannot reach a real inbox.
+  if (process.env.NODE_ENV === 'production' && !env.MAIL_HEALTH.deliversToRealInboxes) {
+    logger.error('[user.resendLink] mail not delivering in production, state=' + env.MAIL_HEALTH.state)
+    res.status(503).json({
+      code: 'MAIL_NOT_CONFIGURED',
+      message: 'Email is not configured on this deployment; no activation email was sent.',
+    })
+    return
+  }
   const { body }: { body: bookcarsTypes.ResendLinkPayload } = req
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : body.email
 

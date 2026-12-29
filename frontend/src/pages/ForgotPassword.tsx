@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Input, InputLabel, FormControl, FormHelperText, Button, Paper } from '@mui/material'
+import { Input, InputLabel, FormControl, FormHelperText, Button, Paper, Alert } from '@mui/material'
 import * as bookcarsTypes from ':bookcars-types'
 import * as UserService from '@/services/UserService'
 import Layout from '@/components/Layout'
@@ -20,6 +20,7 @@ const ForgotPassword = () => {
 
   const [visible, setVisible] = useState(false)
   const [sent, setSent] = useState(false)
+  const [mailUnavailable, setMailUnavailable] = useState(false)
 
   const {
     register,
@@ -49,7 +50,15 @@ const ForgotPassword = () => {
         helper.error()
       }
     } catch (err) {
-      helper.error(err)
+      // Round 6: production mail unconfigured/catcher returns 503
+      // MAIL_NOT_CONFIGURED - say so plainly instead of a generic
+      // error or a fake "email sent".
+      const mailErr = err as { response?: { status?: number, data?: { code?: string } } }
+      if (mailErr?.response?.status === 503 && mailErr?.response?.data?.code === 'MAIL_NOT_CONFIGURED') {
+        setMailUnavailable(true)
+      } else {
+        helper.error(err)
+      }
     }
   }
 
@@ -58,6 +67,10 @@ const ForgotPassword = () => {
       <div className="forgot-password">
         <Paper className={`forgot-password-form ${visible ? '' : 'hidden'}`} elevation={10}>
           <h1 className="forgot-password-title">{strings.RESET_PASSWORD_HEADING}</h1>
+
+          {mailUnavailable && (
+            <Alert severity="warning" style={{ marginBottom: 16 }}>{strings.MAIL_UNAVAILABLE}</Alert>
+          )}
 
           <div className={sent ? 'hidden' : ''}>
             <form onSubmit={handleSubmit(onSubmit)} noValidate>

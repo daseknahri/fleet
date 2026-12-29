@@ -2,10 +2,13 @@
 # FINAL serialized stage: full stack (mongo, redis, bc-backend, bc-admin, bc-frontend).
 # R13-INF-01 (round 14) dropped env_file so Coolify env is the only
 # container-env source. Deploy 2026-12-14 restored mailpit as an
-# INTERNAL-ONLY catcher (no ports/FQDN): without it BC_SMTP_HOST=mailpit
-# was unresolvable and every send failed. Real BC_SMTP_* creds in
-# Coolify env override the catcher defaults and close INF-01.
-# OPEN: user sets real SMTP creds in Coolify env.
+# INTERNAL-ONLY catcher (no ports/FQDN).
+# Round 6 (29 Dec 2026) mail fail-loud: the catcher is no longer a
+# silent default. Production requires EITHER real BC_SMTP_* vars in
+# Coolify env OR explicit MAIL_CATCHER_ACK=true (acknowledged capture,
+# reset/activation NOT delivered, /health mail.state=catcher).
+# With neither, the backend refuses to boot. Exact vars and the
+# verification steps: GESTIONAUTO-RUNBOOK.md section 1.1.1.
 # Deployed one image at a time after the 2026-11-09 parallel-build incident - keep it that way on this host.
 # Derived from the shipped docker-compose.yml (Phase 1 plan §5 deltas):
 #  - NO host port bindings anywhere (3002/4002/8080 are taken on the VPS);
@@ -128,15 +131,23 @@ services:
       # one is set in Coolify env. Mail lands in the internal mailpit
       # catcher below - nothing leaves the host.
       BC_CONTACT_EMAIL: ${BC_CONTACT_EMAIL:-info@fleetrent.local}
-      # SMTP catcher defaults (not secrets): the internal mailpit
-      # service below. Real BC_SMTP_* in Coolify env override these
-      # and close INF-01; until then reset/activation/contact mail
-      # is captured on-host only, never delivered externally.
-      BC_SMTP_HOST: ${BC_SMTP_HOST:-mailpit}
-      BC_SMTP_PORT: ${BC_SMTP_PORT:-1025}
-      BC_SMTP_USER: ${BC_SMTP_USER:-mailpit}
-      BC_SMTP_PASS: ${BC_SMTP_PASS:-mailpit}
-      BC_SMTP_FROM: ${BC_SMTP_FROM:-no-reply@fleetrent.local}
+      # Round 6 mail fail-loud: NO silent catcher defaults. Either
+      # real BC_SMTP_* vars are set in Coolify env, or the operator
+      # explicitly sets MAIL_CATCHER_ACK=true, which alone unlocks
+      # the internal mailpit defaults below (nested interpolation:
+      # ack set -> catcher value, ack unset -> empty). With neither,
+      # the vars interpolate empty and the backend refuses to boot
+      # naming the missing var; partial/placeholder real vars refuse
+      # naming mail state missing/catcher. Never set
+      # MAIL_CATCHER_ACK=false - unset it instead (any non-empty
+      # value unlocks the catcher defaults, then boot refuses).
+      MAIL_CATCHER_ACK: ${MAIL_CATCHER_ACK:-}
+      BC_SMTP_MODE: ${BC_SMTP_MODE:-}
+      BC_SMTP_HOST: ${BC_SMTP_HOST:-${MAIL_CATCHER_ACK:+mailpit}}
+      BC_SMTP_PORT: ${BC_SMTP_PORT:-${MAIL_CATCHER_ACK:+1025}}
+      BC_SMTP_USER: ${BC_SMTP_USER:-${MAIL_CATCHER_ACK:+mailpit}}
+      BC_SMTP_PASS: ${BC_SMTP_PASS:-${MAIL_CATCHER_ACK:+mailpit}}
+      BC_SMTP_FROM: ${BC_SMTP_FROM:-${MAIL_CATCHER_ACK:+no-reply@fleetrent.local}}
       # Backup truth (Round 5 P0): stamped by scripts/backup.mjs only
       # after a verified restore drill (docs/backup-restore-runbook.md).
       # Without these lines Coolify env never reached the container and

@@ -5,6 +5,7 @@ import { CookieOptions } from 'express'
 import * as bookcarsTypes from ':bookcars-types'
 import * as helper from '../utils/helper'
 import { parseWhatsAppClaimExpiryDays } from '../utils/whatsappClaim'
+import { mailHealthState, parseMailCatcherAck, productionMailBootError } from '../utils/commercial'
 
 /**
  * Get environment variable value.
@@ -380,6 +381,44 @@ export const SMTP_FROM = __env__('BC_SMTP_FROM', true)
  * @type {boolean}
  */
 export const AUTO_VERIFY_ON_SIGNUP = helper.StringToBoolean(__env__('BC_AUTO_VERIFY_ON_SIGNUP', false, 'false'))
+
+/**
+ * Round 6 (29 Dec 2026) - production mail fail-loud. MAIL_CATCHER_ACK
+ * is the operator's explicit acknowledgement that production mail is
+ * captured by the internal mailpit and NOT delivered (reset/activation
+ * included). Without real SMTP vars and without the ack, production
+ * refuses to boot instead of silently swallowing account mail.
+ * Dev/test keep the mailpit catcher unchanged (guard is prod-only).
+ */
+export const MAIL_CATCHER_ACK = parseMailCatcherAck(__env__('MAIL_CATCHER_ACK', false, ''))
+const mailShape = {
+  host: SMTP_HOST,
+  port: SMTP_PORT,
+  user: SMTP_USER,
+  pass: SMTP_PASS,
+  from: SMTP_FROM,
+  ci: CI,
+  declaredMode: SMTP_MODE,
+  autoVerifyOnSignup: AUTO_VERIFY_ON_SIGNUP,
+}
+export const MAIL_HEALTH = mailHealthState(mailShape, MAIL_CATCHER_ACK)
+const mailBootError = productionMailBootError({
+  isProduction: process.env.NODE_ENV === 'production',
+  ci: CI,
+  catcherAcknowledged: MAIL_CATCHER_ACK,
+  smtp: mailShape,
+})
+if (mailBootError) {
+  throw new Error(mailBootError)
+}
+if (process.env.NODE_ENV === 'production' && MAIL_HEALTH.state !== 'ok') {
+  console.warn(
+    '[mail] WARNING production mail state=' + MAIL_HEALTH.state
+    + ' acknowledged via MAIL_CATCHER_ACK: password-reset/activation '
+    + 'email is captured locally and NOT delivered to real inboxes. '
+    + 'Set real BC_SMTP_* vars and unset MAIL_CATCHER_ACK to fix.',
+  )
+}
 
 /**
  * CDN root folder path.

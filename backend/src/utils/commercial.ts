@@ -373,6 +373,75 @@ export const contactMailGate = (input: {
   return { ok: true, reason: 'ok' }
 }
 
+/**
+ * Round 6 (29 Dec 2026) - production mail fail-loud. One honest state
+ * for /health, the boot guard and the reset/activation gate:
+ *  - 'ok'      real SMTP configured, mail reaches real inboxes
+ *  - 'catcher' mailpit/local/CI capture: sends succeed, nothing is
+ *              delivered (prod shipped this silently: reset and
+ *              activation mail landed in the internal mailpit)
+ *  - 'missing' unconfigured or real-but-incomplete (missing/placeholder
+ *              credentials, undeliverable From) - also never delivered
+ */
+export type MailHealthState = 'missing' | 'catcher' | 'ok'
+
+export interface MailHealth {
+  state: MailHealthState
+  mode: SmtpMode
+  deliversToRealInboxes: boolean
+  catcherAcknowledged: boolean
+  warnings: string[]
+}
+
+/** Only an explicit true/1 acknowledges catcher mail in production. */
+export const parseMailCatcherAck = (raw: string | undefined | null): boolean => {
+  const value = (raw || '').trim().toLowerCase()
+  return value === 'true' || value === '1'
+}
+
+export const mailHealthState = (smtp: SmtpShape, catcherAcknowledged = false): MailHealth => {
+  const status = smtpStatus(smtp)
+  const state: MailHealthState = status.deliversToRealInboxes
+    ? 'ok'
+    : status.mode === 'catcher' || status.mode === 'ci-test'
+      ? 'catcher'
+      : 'missing'
+  return {
+    state,
+    mode: status.mode,
+    deliversToRealInboxes: status.deliversToRealInboxes,
+    catcherAcknowledged,
+    warnings: status.warnings,
+  }
+}
+
+/**
+ * Production boot refusal when mail cannot reach real inboxes and the
+ * operator has not explicitly acknowledged catcher mode. Returns the
+ * refusal message (variable names only, never values) or null to boot.
+ * Dev/test/CI are untouched: mailpit capture there is intentional.
+ */
+export const productionMailBootError = (input: {
+  isProduction: boolean
+  ci?: boolean
+  catcherAcknowledged?: boolean
+  smtp: SmtpShape
+}): string | null => {
+  if (!input.isProduction || input.ci) {
+    return null
+  }
+  const health = mailHealthState(input.smtp, Boolean(input.catcherAcknowledged))
+  if (health.state === 'ok' || health.catcherAcknowledged) {
+    return null
+  }
+  return 'Refusing to boot in production: mail state is \'' + health.state + '\' '
+    + '(password-reset and activation email would not be delivered). '
+    + 'Set real BC_SMTP_HOST, BC_SMTP_PORT, BC_SMTP_USER, BC_SMTP_PASS, '
+    + 'BC_SMTP_FROM (deliverable From address) and BC_SMTP_MODE=real in the '
+    + 'Coolify environment, or set MAIL_CATCHER_ACK=true to explicitly '
+    + 'acknowledge internal mailpit capture with no external delivery.'
+}
+
 export interface PreflightCheck {
   id: string
   severity: 'blocking' | 'warning'
