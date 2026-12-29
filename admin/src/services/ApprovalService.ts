@@ -43,8 +43,27 @@ export interface CreateApprovalPayload {
   reason?: string
 }
 
-export const list = (): Promise<Approval[]> => axiosInstance
-  .get('/api/approvals', { withCredentials: true })
+export interface ApprovalPage extends bookcarsTypes.PagedResult<Approval> {
+  // Pending count under the same scope/filters except status:
+  // the queue heading stays truthful while browsing history.
+  pendingTotal: number
+}
+
+export interface ListApprovalsParams {
+  page?: number
+  size?: number
+  status?: bookcarsTypes.ApprovalDecision
+  subjectType?: string
+  // Platform-admin agency selector only; the backend pins staff
+  // and supplier callers to their own agency regardless.
+  supplier?: string
+  subject?: string
+}
+
+// R27 (residual #4) - one bounded server page, pending first.
+// The endpoint no longer returns the whole queue history.
+export const list = (params: ListApprovalsParams = {}): Promise<ApprovalPage> => axiosInstance
+  .get('/api/approvals', { params, withCredentials: true })
   .then((res) => res.data)
 
 export const create = (data: CreateApprovalPayload): Promise<Approval> => axiosInstance

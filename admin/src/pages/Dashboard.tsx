@@ -486,7 +486,7 @@ const Dashboard = () => {
       // (accountant/mechanic/read-only dashboard 403 console errors).
       widgetDenied(AgencyPermission.ReadApprovals)
         ? Promise.reject(new Error('no-read-approvals'))
-        : ApprovalService.list(),
+        : ApprovalService.list({ status: bookcarsTypes.ApprovalDecision.Pending, page: 1, size: 1 }),
       widgetDenied(AgencyPermission.ManageBookings)
         ? Promise.reject(new Error('no-manage-bookings'))
         : BookingService.getCancelRequests(supplierIds, 1, 1),
@@ -513,7 +513,7 @@ const Dashboard = () => {
     ])
     setQueue({
       status: [approvals, cancels, amends, refunds, whatsapp, customers].every((r) => r.status === 'rejected') ? 'error' : 'ready',
-      approvals: approvals.status === 'fulfilled' ? approvals.value.filter((a) => a.status === bookcarsTypes.ApprovalDecision.Pending).length : null,
+      approvals: approvals.status === 'fulfilled' ? approvals.value.pendingTotal : null,
       cancels: cancels.status === 'fulfilled' ? totalOf(cancels.value) : null,
       amends: amends.status === 'fulfilled' ? totalOf(amends.value) : null,
       refunds: refunds.status === 'fulfilled' ? refunds.value.count : null,

@@ -1,4 +1,4 @@
-import React, { useCallback, useId, useState } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, FormControl, InputLabel, Link, MenuItem, Select, TextField, Typography } from '@mui/material'
 import { useSearchParams } from 'react-router-dom'
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded'
@@ -19,6 +19,9 @@ import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 
 import '@/assets/css/dashboard.css'
+
+// R27 (residual #4) - server page size for the approvals queue.
+const APPROVALS_PAGE_SIZE = 10
 
 const formatDateTime = (date?: string) => formatAgencyDateTime(date)
 
@@ -199,7 +202,7 @@ const Approbations = () => {
   const statusFilter = statusParam === 'all' ? '' : (statusParam || bookcarsTypes.ApprovalDecision.Pending)
   const typeFilter = searchParams.get('type') || ''
   const page = Math.max(0, (Number.parseInt(searchParams.get('page') || '1', 10) || 1) - 1)
-  const updateParams = (updates: Record<string, string | null>) => {
+  const updateParams = useCallback((updates: Record<string, string | null>) => {
     const next = new URLSearchParams(searchParams)
     Object.entries(updates).forEach(([key, value]) => {
       if (value === null || value === '') {
@@ -209,11 +212,11 @@ const Approbations = () => {
       }
     })
     setSearchParams(next)
-  }
+  }, [searchParams, setSearchParams])
   const setAgencyFilter = (value: string) => updateParams({ agency: value || null, page: null })
   const setStatusFilter = (value: string) => updateParams({ status: value === '' ? 'all' : value === bookcarsTypes.ApprovalDecision.Pending ? null : value, page: null })
   const setTypeFilter = (value: string) => updateParams({ type: value || null, page: null })
-  const setPage = (value: number) => updateParams({ page: value > 0 ? String(value + 1) : null })
+  const setPage = useCallback((value: number) => updateParams({ page: value > 0 ? String(value + 1) : null }), [updateParams])
   const statusFilterLabelId = useId()
   const typeFilterLabelId = useId()
   const [decisionReasons, setDecisionReasons] = useState<Record<string, string>>({})
@@ -221,17 +224,50 @@ const Approbations = () => {
   const [confirmSuccess, setConfirmSuccess] = useState('')
   const [success, setSuccess] = useState('')
 
+  // R27 (residual #4) - server pagination: this page holds one
+  // bounded page (pending first) plus the filtered total and the
+  // pending total; status / type / agency filters run in the
+  // backend query, never over a whole-history download.
+  const [total, setTotal] = useState(0)
+  const [pendingTotal, setPendingTotal] = useState(0)
+  const loadedUserRef = useRef<bookcarsTypes.User | null>(null)
+  const loadSeqRef = useRef(0)
+
   const load = useCallback(async (currentUser?: bookcarsTypes.User) => {
     if (!currentUser) {
       return
     }
+    loadedUserRef.current = currentUser
+    const seq = ++loadSeqRef.current
     setLoading(true)
     setError('')
     try {
-      const list = await ApprovalService.list()
+      const result = await ApprovalService.list({
+        page: page + 1,
+        size: APPROVALS_PAGE_SIZE,
+        ...(statusFilter ? { status: statusFilter as bookcarsTypes.ApprovalDecision } : {}),
+        ...(typeFilter ? { subjectType: typeFilter } : {}),
+        ...(helper.admin(currentUser) && agencyFilter ? { supplier: agencyFilter } : {}),
+      })
+      if (seq !== loadSeqRef.current) {
+        return
+      }
+      const list = result.rows
       setApprovals(list)
+      setTotal(result.total)
+      setPendingTotal(result.pendingTotal)
+      // Deciding the last row of a later page (or a stale ?page=)
+      // lands on an empty page while history exists: step back to
+      // the last real page instead of showing a false empty queue.
+      if (list.length === 0 && result.total > 0 && page > 0) {
+        setPage(Math.ceil(result.total / APPROVALS_PAGE_SIZE) - 1)
+        return
+      }
       if (helper.admin(currentUser)) {
         const available = await SupplierService.getAllSuppliers()
+        if (seq !== loadSeqRef.current) {
+          return
+        }
         setSuppliers(available)
         setSupplierNames(Object.fromEntries(available.map((s) => [s._id || '', s.fullName || s.email || ''])))
       } else if (currentUser.type === bookcarsTypes.UserType.Supplier) {
@@ -239,11 +275,11 @@ const Approbations = () => {
         // name so the agency column does not fall back to an id fragment.
         setSupplierNames({ [currentUser._id || '']: currentUser.fullName || currentUser.email || '' })
       } else if (list.length > 0) {
-        // Staff viewers: approvals all belong to their own agency — resolve
+        // Staff viewers: approvals all belong to their own agency - resolve
         // its display name best-effort (falls back to the id fragment).
         try {
           const ownAgency = await SupplierService.getSupplier(list[0].supplier)
-          if (ownAgency?.fullName) {
+          if (ownAgency?.fullName && seq === loadSeqRef.current) {
             setSupplierNames({ [list[0].supplier]: ownAgency.fullName })
           }
         } catch {
@@ -255,6 +291,7 @@ const Approbations = () => {
       // a staff viewer may not open directly (e.g. a platform admin
       // requester). Any id the payload did not name is resolved best-effort
       // per user; unresolvable ids fall back to a short id rendering.
+      // Bounded by the page: at most APPROVALS_PAGE_SIZE rows of ids.
       const names: Record<string, string> = {}
       list.forEach((approval) => {
         if (approval.requestedBy && approval.requestedByName) {
@@ -283,13 +320,33 @@ const Approbations = () => {
           // Name resolution is cosmetic; the backend record stays authoritative.
         }
       }))
-      setUserNames(names)
+      if (seq === loadSeqRef.current) {
+        setUserNames(names)
+      }
     } catch (err) {
-      setError(helper.getErrorMessage(err, strings.ERROR))
+      if (seq === loadSeqRef.current) {
+        setError(helper.getErrorMessage(err, strings.ERROR))
+      }
     } finally {
-      setLoading(false)
+      if (seq === loadSeqRef.current) {
+        setLoading(false)
+      }
     }
-  }, [])
+  }, [agencyFilter, page, setPage, statusFilter, typeFilter])
+
+  // Filter / page changes refetch the server page. The first load
+  // comes from Layout onLoad (it knows the signed-in user), so the
+  // mount run of this effect is skipped to avoid a double fetch.
+  const filterEffectReadyRef = useRef(false)
+  useEffect(() => {
+    if (!filterEffectReadyRef.current) {
+      filterEffectReadyRef.current = true
+      return
+    }
+    if (loadedUserRef.current) {
+      void load(loadedUserRef.current)
+    }
+  }, [load])
 
   const personName = (id?: string) => {
     if (!id) {
@@ -327,22 +384,16 @@ const Approbations = () => {
     })
   }
 
-  const filtered = (helper.admin(user) && agencyFilter
-    ? approvals.filter((approval) => approval.supplier === agencyFilter)
-    : approvals)
-    .filter((approval) => (!statusFilter || approval.status === statusFilter)
-      && (!typeFilter || approval.subjectType === typeFilter))
-  const PAGE_SIZE = 10
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(total / APPROVALS_PAGE_SIZE))
   const pageIndex = Math.min(page, pageCount - 1)
-  const visible = filtered.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE)
+  const visible = approvals
 
   return (
     <Layout strict onLoad={load}>
       <div className="agency-dashboard approbations">
         <Box className="agency-dashboard__heading">
           <div>
-            <Typography component="h1" className="agency-dashboard__title">{`${strings.TITLE} (${approvals.filter((a) => a.status === bookcarsTypes.ApprovalDecision.Pending).length})`}</Typography><HelpIcon text={helpStrings.HELP_APPROVAL_THRESHOLD} />
+            <Typography component="h1" className="agency-dashboard__title">{`${strings.TITLE} (${pendingTotal})`}</Typography><HelpIcon text={helpStrings.HELP_APPROVAL_THRESHOLD} />
             <Typography>{strings.SUBTITLE}</Typography>
           </div>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
@@ -453,9 +504,9 @@ const Approbations = () => {
             ))}
           </Box>
         )}
-        {!loading && !error && filtered.length > 0 && (
+        {!loading && !error && total > 0 && (
           <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mt: 2, flexWrap: 'wrap' }}>
-            <span>{strings.SHOWING} {pageIndex * PAGE_SIZE + 1}–{Math.min((pageIndex + 1) * PAGE_SIZE, filtered.length)} / {filtered.length}</span>
+            <span>{strings.SHOWING} {pageIndex * APPROVALS_PAGE_SIZE + 1}–{Math.min((pageIndex + 1) * APPROVALS_PAGE_SIZE, total)} / {total}</span>
             <Button variant="outlined" size="small" disabled={pageIndex === 0} onClick={() => setPage(pageIndex - 1)}>{strings.PREVIOUS}</Button>
             <Button variant="outlined" size="small" disabled={pageIndex >= pageCount - 1} onClick={() => setPage(pageIndex + 1)}>{strings.NEXT}</Button>
           </Box>

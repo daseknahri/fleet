@@ -185,7 +185,7 @@ afterAll(async () => {
 const listApprovals = async (token: string) => {
   const res = await appRequest(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, token)
   expect(res.status).toBe(200)
-  return res.body as any[]
+  return res.body.rows as any[]
 }
 
 describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {

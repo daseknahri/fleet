@@ -312,25 +312,25 @@ describe('F8 / W5 A3 — requesters see their own approval requests, and only th
   it('an accountant sees only the request they filed', async () => {
     const res = await get(accountant.token, '/api/approvals')
     expect(res.status).toBe(200)
-    expect(res.body).toHaveLength(1)
-    expect(String(res.body[0].requestedBy)).toBe(String(accountant.staff._id))
+    expect(res.body.rows).toHaveLength(1)
+    expect(String(res.body.rows[0].requestedBy)).toBe(String(accountant.staff._id))
   })
 
   it('a counter agent with no requests sees an empty queue (not a 403)', async () => {
     const res = await get(counterAgent.token, '/api/approvals')
     expect(res.status).toBe(200)
-    expect(res.body).toHaveLength(0)
+    expect(res.body.rows).toHaveLength(0)
   })
 
   it('the agency owner (decider) still sees the whole queue', async () => {
     const res = await get(tokenA, '/api/approvals')
     expect(res.status).toBe(200)
-    expect(res.body.length).toBeGreaterThanOrEqual(2)
+    expect(res.body.rows.length).toBeGreaterThanOrEqual(2)
   })
 
   it('seeing is not deciding: the requester cannot decide their own request', async () => {
     const list = await get(accountant.token, '/api/approvals')
-    const own = list.body[0]
+    const own = list.body.rows[0]
     const res = await post(accountant.token, `/api/approvals/${own._id}/decide`, { decision: 'approved' })
     expect(res.status).toBe(403)
   })
@@ -375,7 +375,7 @@ describe('F8 / W5 A5 — queue subjects navigate; manual create uses a typed sub
   it('the list carries the same subject URLs', async () => {
     const res = await get(tokenA, '/api/approvals')
     expect(res.status).toBe(200)
-    const bySubject = new Map(res.body.map((r: { subject: string, subjectUrl?: string }) => [String(r.subject), r.subjectUrl]))
+    const bySubject = new Map(res.body.rows.map((r: { subject: string, subjectUrl?: string }) => [String(r.subject), r.subjectUrl]))
     expect(bySubject.get(String(charge._id))).toBe(`/update-booking?b=${bookingA2._id}`)
     expect(bySubject.get(String(invoice._id))).toBe(`/invoices?id=${invoice._id}`)
   })

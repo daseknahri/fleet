@@ -326,6 +326,20 @@ const resolveRange = (query: Request['query']) => {
   return { from, to }
 }
 
+// R27 (residual #4) - bounded fan-out for the summary build: the
+// per-booking receivable is the shared clamped definition, so it
+// cannot collapse into one aggregate without forking the metric;
+// but firing it for every period booking at once (Promise.all over
+// the whole period) is an unbounded query burst on a wide range.
+// Batches of 25 keep the same results in the same order.
+const receivablesInBatches = async <T,>(bookings: T[]) => {
+  const out: Awaited<ReturnType<typeof getContractReceivable>>[] = []
+  for (let i = 0; i < bookings.length; i += 25) {
+    out.push(...await Promise.all(bookings.slice(i, i + 25).map((b) => getContractReceivable(b as never))))
+  }
+  return out
+}
+
 const build = async (req: Request) => {
   const supplier = supplierFor(req)
   if (!supplier) {
@@ -410,12 +424,12 @@ const build = async (req: Request) => {
   // included, all payment dates, clamped at 0 per booking — the same
   // number the builder calls `remaining`. The old period-dated figure
   // survives as `periodReceivable` (legacy, migration only).
-  const receivables = await Promise.all(baseBookings.map((b) => getContractReceivable(b as never)))
+  const receivables = await receivablesInBatches(baseBookings)
   const receivable = round(receivables.reduce((s, r) => s + r.outstandingBalance, 0))
   // R3 B5 — foreign bookings grouped by currency (contractDue is
   // VAT-inclusive rent + approved charges, as collections defines it).
   const foreignBookings = bookings.filter((b) => (b.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase() !== env.BASE_CURRENCY.toUpperCase())
-  const foreignReceivables = await Promise.all(foreignBookings.map((b) => getContractReceivable(b as never)))
+  const foreignReceivables = await receivablesInBatches(foreignBookings)
   const foreignMap = new Map<string, types.ForeignCurrencyTotals>()
   for (const r of foreignReceivables) {
     const g = foreignMap.get(r.currency) || { currency: r.currency, contractAmount: 0, collected: 0, collectedCharges: 0, collectedTrue: 0, remaining: 0, bookingsCount: 0 }
