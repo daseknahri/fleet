@@ -2677,6 +2677,10 @@ export interface PrintSettings {
 export enum FineStatus {
   Recorded = 'recorded',
   Matched = 'matched',
+  // R4 canonical union (lane 7db66cea): driver designated on NARSA
+  // Infractions PRO within the 30-day window; client pays the
+  // authority directly, no recharge charge, terminal for the agency.
+  Designated = 'designated',
   Recharged = 'recharged',
   Paid = 'paid',
   Dismissed = 'dismissed',
@@ -2701,8 +2705,22 @@ export interface Fine {
   paymentDeadline?: Date
   paidAt?: Date
   dismissedReason?: string
+  place?: string
+  notificationDate?: Date
+  designatedAt?: Date
+  designatedBy?: string
+  designationProof?: string
+  /** Admin fee added to the recharge (default 0, owner decision). */
+  adminFee?: number
+  /** Agency-paid expense leg (MaintenanceExpense, type fines). */
+  expense?: string
   /** Computed on read: deadline passed and the fine is still open. */
   overdue?: boolean
+  /** Computed on read: -10/-3/-1/overdue designation alert ladder. */
+  alertLevel?: 'none' | 'd10' | 'd3' | 'd1' | 'overdue'
+  daysToDeadline?: number
+  /** Computed: open fine on a booking whose caution is unsettled. */
+  depositHoldWarning?: boolean
   alreadyRecorded?: boolean
   createdAt?: Date
   updatedAt?: Date
@@ -2710,7 +2728,12 @@ export interface Fine {
 
 export interface CreateFinePayload {
   supplier?: string
-  car: string
+  /** Car id, or omit and give the plate printed on the avis. */
+  car?: string
+  plate?: string
+  place?: string
+  notificationDate?: string
+  adminFee?: number
   occurredAt: string
   amount: number
   currency?: string

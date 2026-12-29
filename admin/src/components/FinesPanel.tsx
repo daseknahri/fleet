@@ -25,7 +25,8 @@ interface FinesPanelProps {
 }
 
 const statusLabel = (status: bookcarsTypes.FineStatus): string => (
-  status === bookcarsTypes.FineStatus.Matched ? strings.F_MATCHED
+  status === bookcarsTypes.FineStatus.Designated ? strings.F_DESIGNATED
+    : status === bookcarsTypes.FineStatus.Matched ? strings.F_MATCHED
     : status === bookcarsTypes.FineStatus.Recharged ? strings.F_RECHARGED
       : status === bookcarsTypes.FineStatus.Paid ? strings.F_PAID
         : status === bookcarsTypes.FineStatus.Dismissed ? strings.F_DISMISSED
@@ -33,7 +34,8 @@ const statusLabel = (status: bookcarsTypes.FineStatus): string => (
 )
 
 const statusColor = (status: bookcarsTypes.FineStatus) => (
-  status === bookcarsTypes.FineStatus.Paid ? 'success'
+  status === bookcarsTypes.FineStatus.Designated ? 'success'
+    : status === bookcarsTypes.FineStatus.Paid ? 'success'
     : status === bookcarsTypes.FineStatus.Recharged ? 'primary'
       : status === bookcarsTypes.FineStatus.Matched ? 'warning'
         : status === bookcarsTypes.FineStatus.Dismissed ? 'default' : 'error'
@@ -70,6 +72,11 @@ const FinesPanel = ({ cars, canManage }: FinesPanelProps) => {
   const [note, setNote] = useState('')
   const [suggestTarget, setSuggestTarget] = useState<bookcarsTypes.Fine | null>(null)
   const [suggestions, setSuggestions] = useState<bookcarsTypes.FineBookingSuggestion[]>([])
+  const [notificationDate, setNotificationDate] = useState('')
+  const [place, setPlace] = useState('')
+  const [adminFee, setAdminFee] = useState('')
+  const [designateTarget, setDesignateTarget] = useState<bookcarsTypes.Fine | null>(null)
+  const [designationProof, setDesignationProof] = useState('')
   const [dismissTarget, setDismissTarget] = useState<bookcarsTypes.Fine | null>(null)
   const [dismissReason, setDismissReason] = useState('')
 
@@ -124,11 +131,14 @@ return
         reference: reference.trim() || undefined,
         documentRef: documentRef.trim() || undefined,
         paymentDeadline: deadline ? new Date(deadline).toISOString() : undefined,
+        notificationDate: notificationDate ? new Date(notificationDate).toISOString() : undefined,
+        place: place.trim() || undefined,
+        adminFee: adminFee ? Number(adminFee) : undefined,
         note: note.trim() || undefined,
         idempotencyKey: `fine-ui:${carId}:${occurredAt}:${value}:${reference.trim()}`,
       })
       setCreateOpen(false)
-      setCarId(''); setOccurredAt(''); setAmount(''); setReference(''); setDocumentRef(''); setDeadline(''); setNote('')
+      setCarId(''); setOccurredAt(''); setAmount(''); setReference(''); setDocumentRef(''); setDeadline(''); setNote(''); setNotificationDate(''); setPlace(''); setAdminFee('')
     }, strings.F_CREATED_OK)
   }
 
@@ -170,6 +180,10 @@ return
                 <strong>{formatDate(fine.occurredAt)}</strong>
                 {fine.reference && <><br /><small>{fine.reference}</small></>}
                 {fine.overdue && <><br /><Chip size="small" color="error" label={strings.F_OVERDUE} /></>}
+                {!fine.overdue && fine.alertLevel && fine.alertLevel !== 'none' && typeof fine.daysToDeadline === 'number' && (
+                  <><br /><Chip size="small" color={fine.alertLevel === 'd10' ? 'warning' : 'error'} label={strings.F_ALERT_DAYS.replace('{days}', String(fine.daysToDeadline))} /></>
+                )}
+                {fine.depositHoldWarning && <><br /><Chip size="small" color="warning" label={strings.F_DEPOSIT_WARNING} /></>}
               </span>
               <span data-label={strings.F_CAR}>{carLabelOf(fine)}</span>
               <span data-label={strings.F_CLIENT}>{clientLabelOf(fine)}<br /><small>{`${strings.F_CONTRACT}: ${contractLabelOf(fine)}`}</small></span>
@@ -184,13 +198,24 @@ return
                     size="small"
                     variant="contained"
                     disabled={busy}
+                    title={strings.F_DESIGNATE_HINT}
+                    onClick={() => { setDesignateTarget(fine); setDesignationProof('') }}
+                  >
+                    {strings.F_DESIGNATE}
+                  </Button>
+                )}
+                {canManage && fine.status === bookcarsTypes.FineStatus.Matched && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={busy}
                     title={strings.F_RECHARGE_HINT}
                     onClick={() => void run(() => FineService.recharge(fine._id as string), strings.F_RECHARGED_OK)}
                   >
                     {strings.F_RECHARGE}
                   </Button>
                 )}
-                {canManage && fine.status !== bookcarsTypes.FineStatus.Paid && fine.status !== bookcarsTypes.FineStatus.Dismissed && (
+                {canManage && fine.status !== bookcarsTypes.FineStatus.Paid && fine.status !== bookcarsTypes.FineStatus.Designated && fine.status !== bookcarsTypes.FineStatus.Dismissed && (
                   <Button size="small" variant="outlined" disabled={busy} onClick={() => void run(() => FineService.markPaid(fine._id as string), strings.F_PAID_OK)}>
                     {strings.F_MARK_PAID}
                   </Button>
@@ -223,7 +248,10 @@ return
           <TextField fullWidth size="small" type="number" label={strings.F_AMOUNT} value={amount} onChange={(e) => setAmount(e.target.value)} inputProps={{ min: 0 }} />
           <TextField fullWidth size="small" label={strings.F_REFERENCE} value={reference} onChange={(e) => setReference(e.target.value)} />
           <TextField fullWidth size="small" label={strings.F_DOCUMENT} value={documentRef} onChange={(e) => setDocumentRef(e.target.value)} />
+          <TextField fullWidth size="small" type="date" label={strings.F_NOTIFICATION} value={notificationDate} onChange={(e) => setNotificationDate(e.target.value)} InputLabelProps={{ shrink: true }} />
           <TextField fullWidth size="small" type="date" label={strings.F_DEADLINE} value={deadline} onChange={(e) => setDeadline(e.target.value)} InputLabelProps={{ shrink: true }} />
+          <TextField fullWidth size="small" label={strings.F_PLACE} value={place} onChange={(e) => setPlace(e.target.value)} />
+          <TextField fullWidth size="small" type="number" label={strings.F_ADMIN_FEE} value={adminFee} onChange={(e) => setAdminFee(e.target.value)} inputProps={{ min: 0 }} />
           <TextField fullWidth size="small" label={strings.F_NOTE} value={note} onChange={(e) => setNote(e.target.value)} />
         </DialogContent>
         <DialogActions>
@@ -265,6 +293,27 @@ return
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setSuggestTarget(null)}>{strings.CANCEL}</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!designateTarget} onClose={() => setDesignateTarget(null)} fullWidth maxWidth="sm">
+        <DialogTitle>{strings.F_DESIGNATE}</DialogTitle>
+        <DialogContent className="agency-invoices__form">
+          <Typography variant="body2">{strings.F_DESIGNATE_HINT}</Typography>
+          <TextField fullWidth size="small" label={strings.F_DESIGNATION_PROOF} value={designationProof} onChange={(e) => setDesignationProof(e.target.value)} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDesignateTarget(null)}>{strings.CANCEL}</Button>
+          <Button
+            variant="contained"
+            disabled={busy}
+            onClick={() => void run(async () => {
+              await FineService.designate(designateTarget?._id as string, designationProof.trim() || undefined)
+              setDesignateTarget(null)
+            }, strings.F_DESIGNATED_OK)}
+          >
+            {strings.F_DESIGNATE}
+          </Button>
         </DialogActions>
       </Dialog>
 

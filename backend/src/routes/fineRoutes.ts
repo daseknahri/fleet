@@ -14,4 +14,5 @@ routes.post(routeNames.attach, authJwt.verifyToken, agencyAuth.requireAgencyPerm
 routes.post(routeNames.recharge, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageInvoices), controller.recharge)
 routes.post(routeNames.paid, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageInvoices), controller.markPaid)
 routes.post(routeNames.dismiss, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageInvoices), controller.dismiss)
+routes.post(routeNames.designate, authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ManageInvoices), controller.designate)
 export default routes

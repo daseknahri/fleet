@@ -24,3 +24,6 @@ export const markPaid = (id: string): Promise<bookcarsTypes.Fine> =>
 
 export const dismiss = (id: string, reason: string): Promise<bookcarsTypes.Fine> =>
   axiosInstance.post(`/api/fines/${encodeURIComponent(id)}/dismiss`, { reason }, { withCredentials: true }).then((res) => res.data)
+
+export const designate = (id: string, designationProof?: string): Promise<bookcarsTypes.Fine> =>
+  axiosInstance.post(`/api/fines/${encodeURIComponent(id)}/designate`, { designationProof }, { withCredentials: true }).then((res) => res.data)

@@ -1992,6 +1992,13 @@ export interface Fine extends Document {
   paymentDeadline?: Date
   paidAt?: Date
   dismissedReason?: string
+  place?: string
+  notificationDate?: Date
+  designatedAt?: Date
+  designatedBy?: Types.ObjectId
+  designationProof?: string
+  adminFee?: number
+  expense?: Types.ObjectId
   idempotencyKey?: string
   createdBy?: Types.ObjectId
   rechargedBy?: Types.ObjectId
