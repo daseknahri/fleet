@@ -186,6 +186,26 @@ beforeAll(async () => {
   })
   await postPayment(B.reserved, 500, bookcarsTypes.RentalPaymentPurpose.Deposit)
 
+  // Completed, deposit 2000 collected then returned OUTSIDE the system
+  // (disposition, no debit leg): cautions must read due 0 / held 0, not
+  // held 2000 forever (B2 one-derivation regression, R3 union).
+  const disposed = await makeBooking('disposed', {
+    from: at(-8), to: at(-7), price: 600, deposit: 2000,
+    lifecycle: bookcarsTypes.ContractLifecycle.Completed, status: bookcarsTypes.BookingStatus.PaidInFull,
+  })
+  await postPayment(B.disposed, 2000, bookcarsTypes.RentalPaymentPurpose.Deposit)
+  await Booking.updateOne({ _id: disposed._id }, {
+    depositDisposition: { kind: 'returned-outside-system', amount: 2000, recordedAt: new Date() },
+  })
+
+  // Deposit waived, never collected: cautions due must read 0, not 1500.
+  const waived = await makeBooking('waived', {
+    from: at(-8), to: at(-7), price: 600, deposit: 1500,
+    lifecycle: bookcarsTypes.ContractLifecycle.Completed, status: bookcarsTypes.BookingStatus.PaidInFull,
+  })
+  await Booking.updateOne({ _id: waived._id }, {
+    depositDisposition: { kind: 'waived', amount: 1500, recordedAt: new Date() },
+  })
   // Cancelled, deposit quoted but no money moved: not in the ledger.
   await makeBooking('cancelledEmpty', {
     from: at(3), to: at(5), price: 600, deposit: 1500,
@@ -232,6 +252,13 @@ describe('Car-Pro R2 money surface', () => {
     expect(completed.depositDue + completed.depositStillHeld + completed.depositKept + completed.depositReturned)
       .toBe(completed.depositAmount)
 
+    const disposed = byId.get(B.disposed.toString())
+    expect(disposed.depositDue).toBe(0)
+    expect(disposed.depositStillHeld).toBe(0)
+
+    const waived = byId.get(B.waived.toString())
+    expect(waived.depositDue).toBe(0)
+    expect(waived.depositStillHeld).toBe(0)
     const reserved = byId.get(B.reserved.toString())
     expect(reserved.statusChip).toBe('reserved')
     expect(reserved.depositDue).toBe(1000)
