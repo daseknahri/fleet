@@ -455,6 +455,23 @@ const notifyRequesterDecided = async (approval: ApprovalDoc): Promise<void> => {
     logger.error('[approval.decide] Requester notification could not be rendered', notifyErr)
     return
   }
+  // R27 (gap-hunt #8) - claim the notification stamp atomically
+  // BEFORE sending: exactly one caller (the original decide or a
+  // recovery retry) wins and notifies; every later retry sees the
+  // stamp and stays silent instead of duplicating in-app + email.
+  // The render above runs first, so a render failure leaves the
+  // stamp unclaimed and a retry can still notify.
+  const claimed = await Approval.findOneAndUpdate(
+    {
+      _id: approval._id,
+      $or: [{ decisionNotifiedAt: { $exists: false } }, { decisionNotifiedAt: null }],
+    },
+    { $set: { decisionNotifiedAt: new Date() } },
+    { new: true },
+  )
+  if (!claimed) {
+    return
+  }
   try {
     await createInAppNotification(new mongoose.Types.ObjectId(approval.requestedBy), `${subject} — ${body}`, {
       subjectType: 'approval',
@@ -508,6 +525,25 @@ const afterChargeApproved = async (approval: ApprovalDoc): Promise<void> => {
   }
 }
 
+/**
+ * GA-PAR-22 trashed-booking wall, shared by the Pending decide path
+ * and the R27 recovery retry: a charge/invoice on a trashed booking
+ * cannot be decided (or recovery-settled) - restore it first.
+ */
+const approvalSubjectBookingTrashed = async (approval: ApprovalDoc): Promise<boolean> => {
+  if (approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {
+    const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier }).select('booking').lean()
+    const chargeBooking = charge ? await Booking.findById(charge.booking).select('_id deletedAt').lean() : null
+    return !!chargeBooking?.deletedAt
+  }
+  if (approval.subjectType === 'invoice' && mongoose.isValidObjectId(approval.subject)) {
+    const invoice = await Invoice.findOne({ _id: approval.subject, supplier: approval.supplier }).select('booking').lean()
+    const invoiceBooking = invoice ? await Booking.findById(invoice.booking).select('_id deletedAt').lean() : null
+    return !!invoiceBooking?.deletedAt
+  }
+  return false
+}
+
 export const decide = async (req: Request, res: Response) => {
   try {
     const user = req.user
@@ -544,6 +580,19 @@ export const decide = async (req: Request, res: Response) => {
         status: decision === 'approved' ? bookcarsTypes.ApprovalDecision.Approved : bookcarsTypes.ApprovalDecision.Rejected,
       })
       if (decided) {
+        // R27 (gap-hunt #8) - the recovery retry drives the same
+        // settle the Pending path guards, so it carries the same
+        // walls: a Manager who requested the approval cannot retry
+        // their own item into a settle the Owner decided (owner
+        // self-approval and self-reject keep their Pending rules),
+        // and a trashed booking's charge/invoice stays undecidable.
+        const recoverySelfDecision = isSelfApproval(decided.requestedBy, user._id)
+        if (recoverySelfDecision && !selfDecisionAllowed(req.agency?.role, decision, user.type)) {
+ res.status(403).send('You cannot approve your own approval request - the owner must decide'); return
+}
+        if (await approvalSubjectBookingTrashed(decided)) {
+ res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return
+}
         try {
           const settledNow = await settleApprovalDomain(
             decided,
@@ -572,23 +621,12 @@ export const decide = async (req: Request, res: Response) => {
     if (selfDecision && !selfDecisionAllowed(req.agency?.role, decision, user.type)) {
  res.status(403).send('You cannot approve your own approval request - the owner must decide'); return
 }
-    // GA-PAR-22 (§2.5): a charge/invoice on a trashed booking cannot be
-    // decided — restore the booking first. The wall sits before the
+    // GA-PAR-22: a charge/invoice on a trashed booking cannot be
+    // decided - restore the booking first. The wall sits before the
     // decision is saved, so a refused decide changes nothing.
-    if (existing.subjectType === 'contract-charge' && mongoose.isValidObjectId(existing.subject)) {
-      const charge = await ContractCharge.findOne({ _id: existing.subject, supplier: existing.supplier }).select('booking').lean()
-      const chargeBooking = charge ? await Booking.findById(charge.booking).select('_id deletedAt').lean() : null
-      if (chargeBooking?.deletedAt) {
- res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
+    if (await approvalSubjectBookingTrashed(existing)) {
+ res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return
 }
-    }
-    if (existing.subjectType === 'invoice' && mongoose.isValidObjectId(existing.subject)) {
-      const invoice = await Invoice.findOne({ _id: existing.subject, supplier: existing.supplier }).select('booking').lean()
-      const invoiceBooking = invoice ? await Booking.findById(invoice.booking).select('_id deletedAt').lean() : null
-      if (invoiceBooking?.deletedAt) {
- res.status(409).send('TRASHED: This booking is trashed and cannot be modified. Restore it first.'); return 
-}
-    }
     // R13-ADM-03 preserved: the decider's note goes to decisionReason;
     // reason (the requester's justification) is never overwritten.
     // The decided-by/at values are locals: they are what the atomic
@@ -652,7 +690,7 @@ res.status(400).send('SELF_APPROVAL_REASON: Approving your own request as owner 
           { _id: approval._id, status: approval.status, decidedBy, decidedAt },
           {
             $set: { status: bookcarsTypes.ApprovalDecision.Pending },
-            $unset: { decidedBy: '', decidedAt: '', decisionReason: '', decisionReasonCode: '', decisionReasonParams: '' },
+            $unset: { decidedBy: '', decidedAt: '', decisionReason: '', decisionReasonCode: '', decisionReasonParams: '', decisionNotifiedAt: '' },
           },
           { new: true },
         )

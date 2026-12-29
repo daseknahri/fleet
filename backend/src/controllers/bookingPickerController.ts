@@ -9,7 +9,7 @@ import * as helper from '../utils/helper'
 import * as logger from '../utils/logger'
 import i18n from '../lang/i18n'
 import { sendApiError } from '../utils/apiError'
-import { agencySupplierId } from '../utils/agencyAuthorization'
+import { AgencyPermission, agencySupplierId, hasAgencyPermission } from '../utils/agencyAuthorization'
 import { getContractReceivables } from '../utils/contractReceivable'
 import { maskMoneyForRole } from '../utils/moneyMasking'
 import { notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
@@ -227,6 +227,14 @@ export const getBookingPicker = async (req: Request, res: Response) => {
         : {}),
     }
 
+    // R27 (gap-hunt #7 sibling) - driver email/phone matching and
+    // the email/phone on returned rows are client-identity data:
+    // staff need ReadClients for them (Mechanic has ReadBookings
+    // only). A plain User is pinned to their own bookings above and
+    // keeps the full search; Owner/Admin hold ReadClients.
+    const clientContactAllowed = sessionUser.type === bookcarsTypes.UserType.User
+      || hasAgencyPermission(req.agency, AgencyPermission.ReadClients)
+
     if (query) {
       const patterns = pickerSearchPatterns(query)
       // R24: scope drivers through the in-scope bookings BEFORE
@@ -239,9 +247,13 @@ export const getBookingPicker = async (req: Request, res: Response) => {
           _id: { $in: scopedDriverIds },
           $or: [
             { fullName: patterns.name },
-            { email: patterns.text },
-            { phone: patterns.text },
-            ...(patterns.phone ? [{ phone: patterns.phone }] : []),
+            ...(clientContactAllowed
+              ? [
+                { email: patterns.text },
+                { phone: patterns.text },
+                ...(patterns.phone ? [{ phone: patterns.phone }] : []),
+              ]
+              : []),
           ],
         }).select('_id').sort({ fullName: 1, _id: 1 }).limit(SEARCH_ID_LIMIT).lean(),
         Car.find({
@@ -307,6 +319,12 @@ export const getBookingPicker = async (req: Request, res: Response) => {
       }
       delete out.depositSettlement
       delete out.depositDisposition
+      if (!clientContactAllowed && out.driver && typeof out.driver === 'object') {
+        const driver = { ...out.driver }
+        delete driver.email
+        delete driver.phone
+        out.driver = driver
+      }
       return mechanic
         ? maskMoneyForRole(out, bookcarsTypes.AgencyRole.Mechanic)
         : out

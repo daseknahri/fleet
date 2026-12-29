@@ -8096,6 +8096,14 @@ export const getConfirmedUnpaid = async (req: Request, res: Response) => {
       }
       suppliers = [new mongoose.Types.ObjectId(supplierId)]
     }
+    // R27 (gap-hunt #1 sibling) - this watchlist is a money queue
+    // (full booking rows + outstandingBalance/depositDue): like the
+    // dashboard deadlines/deposits queues it reads empty for the
+    // Mechanic, the role ruled to see no money. Same response shape.
+    if (req.agency?.role === bookcarsTypes.AgencyRole.Mechanic) {
+      res.json([{ resultData: [], pageInfo: [{ totalRecords: 0 }] }])
+      return
+    }
 
     const filter: mongoose.QueryFilter<env.Booking> = {
       supplier: { $in: suppliers },

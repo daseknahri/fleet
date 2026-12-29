@@ -29,6 +29,11 @@ const schema = new Schema({
   // R16 P3-6 — an approval is single-use for the gated action it
   // authorised (quote conversion): consuming it stamps who/when and
   // the consuming record, and the gate refuses a consumed approval.
+  // R27 (gap-hunt #8) - requester decision notification stamp: the
+  // notify path claims it atomically before sending, so a recovery
+  // retry that re-settles the domain record cannot re-mail the
+  // requester. Absent on rows decided before this field existed.
+  decisionNotifiedAt: { type: Date },
   consumedAt: { type: Date },
   consumedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   consumptionRef: { type: String, maxlength: 200, trim: true },
