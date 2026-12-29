@@ -128,9 +128,16 @@ describe('car expense supercategories', () => {
       expect(staffCar.body.financing).toBeUndefined()
       expect(staffCar.body.insuranceAmount).toBeUndefined()
       const list = await get('/api/recurring-obligations', token)
-      expect(list.status).toBe(200)
-      expect(list.body.some((r: any) => r.superCategory === 'credit')).toBe(false)
-      expect(list.body.some((r: any) => r.autoSource === 'car:insurance')).toBe(false)
+      // R5 roles: the mechanic recurring door is closed outright
+      // (403); the accountant gets the list with credit/auto-paper
+      // filtered server-side.
+      if (token === mechanicToken) {
+        expect(list.status).toBe(403)
+      } else {
+        expect(list.status).toBe(200)
+        expect(list.body.some((r: any) => r.superCategory === 'credit')).toBe(false)
+        expect(list.body.some((r: any) => r.autoSource === 'car:insurance')).toBe(false)
+      }
       const due = await get(`/api/recurring-obligations/due?month=${monthKey()}`, token)
       // Mechanic has no Due-list permission at all; accountant gets
       // the list with credit/auto-paper filtered server-side.
@@ -264,7 +271,7 @@ describe('car expense supercategories', () => {
     expect(adopted?.recurringPeriod).toBe(loans[0].period)
   })
 
-  it('12+13: oil manual/recurrent guard and duplicate subcategory one-per-car', async () => {
+  it('12+13: oil is a money expense (28 Dec) with duplicate guards; subcategory one-per-car', async () => {
     const oilObligation = await post('/api/recurring-obligations').send({
       car: car._id.toString(), kind: 'other', title: 'Oil', amount: 300,
       frequency: 'annual', firstDueDate: at(30).toISOString(),
@@ -274,22 +281,41 @@ describe('car expense supercategories', () => {
     const oilCategory = categories.body.find((r: any) => r.systemKey === 'oil')
     expect(oilCategory).toBeDefined()
     expect(oilCategory.superCategory).toBe('others')
+    // 28 Dec 2026 (jyoti): oil is also a money expense - recurrent
+    // oil is allowed (the old OIL_IN_MAINTENANCE 409 is gone); the
+    // oil-change alarm stays separate.
     const oilByCategory = await post('/api/recurring-obligations').send({
       car: car._id.toString(), category: oilCategory._id, amount: 300,
       frequency: 'annual', firstDueDate: at(30).toISOString(),
     })
-    expect(oilByCategory.status).toBe(409)
-    expect(oilByCategory.text).toContain('OIL_IN_MAINTENANCE')
+    expect(oilByCategory.status).toBe(201)
+    expect(oilByCategory.body.superCategory).toBe('others')
+    // A second recurrent oil for the same car is still a duplicate.
+    const oilDuplicate = await post('/api/recurring-obligations').send({
+      car: car._id.toString(), category: oilCategory._id, amount: 300,
+      frequency: 'annual', firstDueDate: at(30).toISOString(),
+    })
+    expect(oilDuplicate.status).toBe(409)
+    expect(oilDuplicate.text).toContain('RECURRING_DUPLICATE_CATEGORY')
     if (oilObligation.status === 201) {
       await del(`/api/recurring-obligations/${oilObligation.body._id}`)
     }
 
+    // Manual oil beside the active recurrent oil would count the
+    // same oil twice: the cross-door duplicate warning fires...
     const manualOil = await post('/api/maintenance-expenses').send({
       car: car._id.toString(), category: oilCategory._id, type: 'oil',
       amount: 300, date: new Date().toISOString(),
     })
     expect(manualOil.status).toBe(409)
-    expect(manualOil.text).toContain('OIL_IN_MAINTENANCE')
+    expect(manualOil.text).toContain('NATURAL_DUPLICATE_SUSPECTED')
+    // ...and an explicitly confirmed separate one-time oil records.
+    const confirmedOil = await post('/api/maintenance-expenses').send({
+      car: car._id.toString(), category: oilCategory._id, type: 'oil',
+      amount: 300, date: new Date().toISOString(), confirmDuplicate: true,
+    })
+    expect(confirmedOil.status).toBe(201)
+    expect(confirmedOil.body.type).toBe('oil')
 
     const parking = await post('/api/maintenance-categories').send({
       name: `Parking ${suffix}`, superCategory: 'others',

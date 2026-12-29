@@ -142,18 +142,34 @@ describe('ga re-audit cf4585f4', () => {
     expect(itemAfter.remainingAmount).toBe(3000)
   })
 
-  it('P1: oil guard cannot be bypassed with a fake schedule-complete key', async () => {
+  it('P1: a fake schedule-complete key grants no allowance (oil itself is allowed since 28 Dec)', async () => {
     const car = await makeCar('Oil bypass car', {})
     const categories = await get('/api/maintenance-categories')
     const oilCategory = categories.body.find((r: any) => r.systemKey === 'oil')
     expect(oilCategory).toBeDefined()
+    // 28 Dec 2026 (jyoti): manual oil is a money expense, so this
+    // records - the fake key is not what lets it through.
     const fake = await post('/api/maintenance-expenses').send({
       car: car._id.toString(), category: oilCategory._id,
       amount: 300, date: new Date().toISOString(),
       idempotencyKey: `schedule-complete:${new mongoose.Types.ObjectId().toString()}`,
     })
-    expect(fake.status).toBe(409)
-    expect(String(fake.text)).toContain('OIL_IN_MAINTENANCE')
+    expect(fake.status).toBe(201)
+    expect(fake.body.type).toBe('oil')
+    // What the fake key must never do is resurrect an archived
+    // category: the allowance only applies when the named schedule
+    // really carries that category.
+    const archived = await MaintenanceCategory.create({
+      supplier: supplier._id, name: `Archived ${suffix}`,
+      superCategory: 'others', active: false,
+    } as any)
+    const bypass = await post('/api/maintenance-expenses').send({
+      car: car._id.toString(), category: archived._id.toString(),
+      amount: 300, date: new Date().toISOString(),
+      idempotencyKey: `schedule-complete:${new mongoose.Types.ObjectId().toString()}`,
+    })
+    expect(bypass.status).toBe(400)
+    expect(String(bypass.text)).toContain('CATEGORY_NOT_AVAILABLE')
   })
 
   it('P1: Due pay expiry is asked only for car papers, not tax/custom Paper', () => {

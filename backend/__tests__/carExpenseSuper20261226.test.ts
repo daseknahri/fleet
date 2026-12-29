@@ -9,7 +9,9 @@ import { describe, expect, test } from '@jest/globals'
 // car detail, auto recurrent due, paid in the Due list with the
 // method chosen at pay. Paper pay asks the new expiry (prefilled)
 // and unblocks; the paper FILE is manual, so Paid and Paper are
-// separate chips. Oil sits in Others but is done in Maintenance.
+// separate chips. Oil sits in Others and, since 28 Dec 2026, is
+// also a money expense (recurrent or one-time); the oil-change
+// alarm stays separate in Maintenance.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8')
 const count = (text: string, needle: string) => text.split(needle).length - 1
@@ -71,12 +73,16 @@ describe('money P0 guards', () => {
     expect(helper).not.toContain('financing.autoDebit || recorded === undefined')
   })
 
-  test('oil door guard + one-per-car subcategory duplicate', () => {
+  test('oil money expense + one-per-car subcategory duplicate', () => {
     const ctrl = read('backend/src/controllers/recurringObligationController.ts')
-    expect(ctrl).toContain('OIL_IN_MAINTENANCE')
+    // 28 Dec 2026: the OIL_IN_MAINTENANCE refusal is gone from both
+    // doors; the one-per-car duplicate guard remains.
+    expect(ctrl).not.toContain('OIL_IN_MAINTENANCE')
     expect(ctrl).toContain('duplicateCarCategory')
     const expense = read('backend/src/controllers/maintenanceExpenseController.ts')
-    expect(expense).toContain('OIL_IN_MAINTENANCE')
+    expect(expense).not.toContain('OIL_IN_MAINTENANCE')
+    expect(expense).toContain('oil is also a money expense')
+    expect(expense).toContain('NATURAL_DUPLICATE_SUSPECTED')
   })
 
   test('mechanic/staff cannot see or edit auto loan/paper; credit stripped server-side', () => {

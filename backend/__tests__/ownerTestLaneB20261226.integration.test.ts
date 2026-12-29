@@ -379,24 +379,31 @@ describe('owner lane B: supercategories', () => {
     expect(obligation?.amount).toBe(260)
   })
 
-  it('maintenance/oil: no duplicate obligation, complete rolls once, manual oil refused', async () => {
+  it('maintenance/oil: recurrent oil allowed once, manual duplicate warned, complete rolls once', async () => {
     const categories = await get('/api/maintenance-categories')
     const oilCat = categories.body.find((r: any) => r.systemKey === 'oil')
     expect(oilCat.superCategory).toBe('others')
 
+    // 28 Dec 2026 (jyoti): recurrent oil is a money expense.
     const recurrentOil = await post('/api/recurring-obligations').send({
       car: car._id.toString(), category: oilCat._id, amount: 300,
       frequency: 'annual', firstDueDate: at(30).toISOString(),
     })
-    expect(recurrentOil.status).toBe(409)
-    expect(recurrentOil.text).toContain('OIL_IN_MAINTENANCE')
+    expect(recurrentOil.status).toBe(201)
+    const recurrentOilDuplicate = await post('/api/recurring-obligations').send({
+      car: car._id.toString(), category: oilCat._id, amount: 300,
+      frequency: 'annual', firstDueDate: at(30).toISOString(),
+    })
+    expect(recurrentOilDuplicate.status).toBe(409)
+    expect(recurrentOilDuplicate.text).toContain('RECURRING_DUPLICATE_CATEGORY')
 
+    // Manual oil beside the active recurrent oil: duplicate warning.
     const manualOil = await post('/api/maintenance-expenses').send({
       car: car._id.toString(), category: oilCat._id, type: 'oil',
       amount: 300, date: new Date().toISOString(),
     })
     expect(manualOil.status).toBe(409)
-    expect(manualOil.text).toContain('OIL_IN_MAINTENANCE')
+    expect(manualOil.text).toContain('NATURAL_DUPLICATE_SUSPECTED')
 
     const schedule = await MaintenanceSchedule.create({
       supplier: supplier._id, car: car._id, category: oilCat._id,
@@ -416,14 +423,14 @@ describe('owner lane B: supercategories', () => {
     })
     expect(again.status).toBe(409)
 
-    // Exactly one next oil schedule, and still no oil obligation.
+    // Exactly one next oil schedule, and exactly one oil obligation.
     expect(await MaintenanceSchedule.countDocuments({
       supplier: supplier._id, car: car._id, category: oilCat._id,
       status: { $ne: bookcarsTypes.MaintenanceScheduleStatus.Completed },
     })).toBe(1)
     expect(await RecurringObligation.countDocuments({
       supplier: supplier._id, car: car._id, category: oilCat._id,
-    })).toBe(0)
+    })).toBe(1)
     const saved = await Car.findById(car._id).lean()
     expect(saved?.odometerKm).toBe(60500)
   })

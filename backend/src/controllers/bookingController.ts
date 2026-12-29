@@ -5714,6 +5714,14 @@ export const hasBookings = async (req: Request, res: Response) => {
 export const cancelBooking = async (req: Request, res: Response) => {
   const { id } = req.params
 
+  // R7 checkout round: a malformed id is a client error (400), never
+  // a CastError 500 from new ObjectId(id) below (same hardening as
+  // updateStatus). A well-formed missing id still answers 204.
+  if (!mongoose.isValidObjectId(id)) {
+    res.status(400).send('Invalid booking id')
+    return
+  }
+
   try {
     const booking = await Booking
       .findOne({

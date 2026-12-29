@@ -536,7 +536,6 @@ export const create = async (req: Request, res: Response) => {
     // F7 / W3 M-5 — the linked work order must belong to the expense's
     // agency and, when the expense has a car, to that same car.
     let linkedWorkOrderCategory: string | null = null
-    let oilWorkOrderLinked = false
     if (payload.workOrder) {
       const workOrder = await getWorkOrderInScope(payload.workOrder, expenseSupplier, car ? car._id.toString() : null)
       if (!workOrder) {
@@ -545,14 +544,12 @@ export const create = async (req: Request, res: Response) => {
       }
       const linked = await MaintenanceWorkOrder.findById(payload.workOrder).select('category type').lean()
       linkedWorkOrderCategory = linked?.category ? linked.category.toString() : null
-      oilWorkOrderLinked = linked?.type === bookcarsTypes.MaintenanceExpenseType.Oil
     }
     // 26 Dec audit - archiving a type must not strand existing work:
     // the cost bill of a job/alarm already typed with that category
     // keeps it (same allowance as editing an old bill). A genuinely
     // new assignment of an archived type is still refused.
     let archivedAllowance: string | null = null
-    let oilScheduleLinked = false
     if (payload.category && linkedWorkOrderCategory === payload.category) {
       archivedAllowance = payload.category
     } else if (idempotencyKey?.startsWith('schedule-complete:')) {
@@ -565,11 +562,10 @@ export const create = async (req: Request, res: Response) => {
           && schedule.category.toString() === payload.category) {
           archivedAllowance = payload.category
         }
-        // Re-audit cf4585f4: the prefix alone proved nothing; the
-        // schedule must be this car's oil schedule.
-        oilScheduleLinked = !!schedule
-          && schedule.type === bookcarsTypes.MaintenanceExpenseType.Oil
-          && !!car && schedule.car.toString() === car._id.toString()
+        // Re-audit cf4585f4: the prefix alone proves nothing - the
+        // archived-category allowance above only applies when the
+        // named schedule really carries that category. (Oil itself
+        // needs no allowance since 28 Dec: it is a money expense.)
       }
     }
 
@@ -821,18 +817,12 @@ export const update = async (req: Request, res: Response) => {
     // agency and, when the expense ends up with a car, to that car.
     // (payload.car omitted clears the car, so the effective car is
     // payload.car or none.)
-    let oilWorkOrderLinked = false
     if (payload.workOrder) {
       const workOrder = await getWorkOrderInScope(payload.workOrder, expense.supplier.toString(), car ? car._id.toString() : null)
       if (!workOrder) {
         res.status(400).send('Work order not found for this expense')
         return
       }
-      const linked = await MaintenanceWorkOrder.findById(payload.workOrder).select('type').lean()
-      oilWorkOrderLinked = linked?.type === bookcarsTypes.MaintenanceExpenseType.Oil
-    } else if (expense.workOrder) {
-      const linked = await MaintenanceWorkOrder.findById(expense.workOrder).select('type').lean()
-      oilWorkOrderLinked = linked?.type === bookcarsTypes.MaintenanceExpenseType.Oil
     }
 
     // Merge: resolve the ONE classification. Neither category nor
@@ -852,8 +842,9 @@ export const update = async (req: Request, res: Response) => {
       res.status(400).send('CATEGORY_NOT_AVAILABLE: This category is archived or does not belong to this agency. Choose an active category.')
       return
     }
-    // Re-typing a bill into oil is the same duplicate door as
-    // creating one (existing oil bills stay editable as they are).
+    // 28 Dec 2026 (jyoti): re-typing a bill into oil is allowed,
+    // same as creating one - oil is a money expense; the alarm
+    // stays separate and the UI warns against double-adding.
 
     // 24 Dec 2026 (Track B) — money integrity on edit. The amount can
     // never drop below what was already paid (recorded payments, or
