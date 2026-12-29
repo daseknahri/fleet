@@ -40,6 +40,9 @@ const schema = new Schema<env.Invoice>({
   // from the supplier's configured VAT rate. The HT-vs-TTC basis is
   // still an open ADR-001 decision; the flag only records provenance.
   taxOverride: { type: Boolean, default: false },
+  // Devis TVA incluse: carried from a converted quote whose entered
+  // price was TTC; presentation/provenance only, totals are verbatim.
+  taxIncluded: { type: Boolean, default: false },
   total: { type: Number, required: true, min: 0 },
   // Full-SAAS 2026-12-24 (Track A): issue-time truth snapshot — rent +
   // approved-charge lines, deposit kept/returned as non-revenue lines,

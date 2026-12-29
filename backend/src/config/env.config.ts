@@ -1946,6 +1946,7 @@ export interface Invoice extends Document {
   // from the supplier's configured VAT rate. The HT-vs-TTC basis is
   // still an open ADR-001 decision; the flag only records provenance.
   taxOverride?: boolean
+  taxIncluded?: boolean
   total: number
   lines?: Array<{ kind: 'rent' | 'charge' | 'depositKept' | 'depositReturned', label: string, amount: number, chargeId?: string, chargeType?: string }>
   rentalPeriod?: { from?: Date, to?: Date }
@@ -1995,6 +1996,7 @@ export interface Quote extends Document {
   subtotal: number
   taxAmount: number
   taxRate?: number | null
+  taxIncluded?: boolean
   total: number
   booking?: Types.ObjectId
   client?: Types.ObjectId

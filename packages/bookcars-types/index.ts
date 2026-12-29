@@ -2548,6 +2548,7 @@ export interface Invoice {
    * from the supplier's configured VAT rate. The HT-vs-TTC basis is
    * still an open ADR-001 decision; the flag only records provenance. */
   taxOverride?: boolean
+  taxIncluded?: boolean
   total: number
   paidAmount?: number
   paymentStatus?: 'unpaid' | 'partial' | 'paid'
@@ -2643,6 +2644,8 @@ export interface Quote {
   subtotal: number
   taxAmount: number
   taxRate?: number | null
+  /** True when the entered price was TTC (VAT included) and subtotal/tax were derived from it. */
+  taxIncluded?: boolean
   total: number
   booking?: string | Booking
   client?: string | User
@@ -2669,6 +2672,10 @@ export interface CreateQuotePayload {
   dailyRate?: number
   subtotal?: number
   taxAmount?: number
+  /** Explicit VAT rate percent (0-100); wins over the agency VAT setting. */
+  taxRate?: number
+  /** True: entered subtotal/days-rate amount is TTC, HT+TVA are derived. */
+  taxIncluded?: boolean
   currency?: string
 }
 
@@ -2682,6 +2689,8 @@ export interface UpdateQuotePayload {
   dailyRate?: number
   subtotal?: number
   taxAmount?: number
+  taxRate?: number
+  taxIncluded?: boolean
   currency?: string
 }
 
