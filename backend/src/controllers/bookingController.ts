@@ -53,7 +53,7 @@ import InspectionMediaUpload from '../models/InspectionMediaUpload'
 import ReturnAlert from '../models/ReturnAlert'
 import { approvalRequiredWithAggregate, maskMoneyForRole } from '../utils/moneyMasking'
 import { defaultPaymentDueBy, effectivePaymentDueBy, flagWhatsAppClaimsRefundOwed, getPendingWireRefundAmount, getPurposeRemaining, getRentDebitsSince, postProviderPayment, postRentalPayment, refreshBookingPaymentStatus, reverseRentalPayment, supportsTransactions, withBookingLock, LedgerError } from '../utils/ledger'
-import { clampDeposit } from '../utils/depositDefaults'
+import { clampDeposit, resolveDepositAmount, DEPOSIT_MAX } from '../utils/depositDefaults'
 import { applyOwnerControlOverride, autoDamageChargeReason, AUTO_DAMAGE_CHARGE_REASON_PREFIX, buildInsuranceSnapshot, damageChargePlan, damageLiability } from '../utils/ownerControls'
 import { exceedsMoneyCeiling } from '../utils/moneyCeiling'
 import { approvalRequiredFor, findLatestApproval, mirrorApprovalDecision, produceApprovalRequest } from '../utils/approvalProducer'
@@ -549,6 +549,23 @@ export const create = async (req: Request, res: Response) => {
       agentSnapshot = resolvedAgent.snapshot
     }
 
+    // R3 B6 — premium caution > 5,000: Owner/Manager + recorded
+    // reason honours the explicit per-car caution; counter capped.
+    const depositRole = req.agency?.role || (sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
+    const resolvedDeposit = resolveDepositAmount(
+      Number((Number(vehicle.deposit || 0) * (1 + (supplierForPricing?.priceChangeRate || 0) / 100)).toFixed(2)),
+      {
+        role: depositRole,
+        reason: (body as { depositOverride?: { reason?: unknown } }).depositOverride?.reason,
+        by: sessionUser._id.toString(),
+        franchiseAmount: (vehicle as { franchiseAmount?: number }).franchiseAmount,
+      },
+    )
+    if (resolvedDeposit.overrideRequired) {
+      res.status(409).send(`CAUTION_OVERRIDE_REQUIRED: This car's caution exceeds the standard ${DEPOSIT_MAX} cap. An Owner or Manager may honour it with depositOverride.reason (warning recorded who/when); counter staff stay capped at ${DEPOSIT_MAX}.`)
+      return
+    }
+
     let additionalDriverId: string | undefined
     if (bookingInput.additionalDriver && body.additionalDriver) {
       // R15 — additional-driver allowlist (no caller-chosen _id).
@@ -585,6 +602,7 @@ export const create = async (req: Request, res: Response) => {
       depositMethod: bookingInput.depositMethod,
       insurance: insuranceSnapshot(vehicle as never, bookingInput),
       eligibilityOverride: eligibilityOverrideRecord,
+      depositOverride: resolvedDeposit.override,
       price: staffPrice,
       originalPrice: serverPrice,
       oneWayFee: createOneWayFee,
@@ -624,7 +642,7 @@ export const create = async (req: Request, res: Response) => {
         oneWayFee: createOneWayFee,
         deliveryFee: createDelivery.leg.fee,
         collectionFee: createCollection.leg.fee,
-        depositAmount: clampDeposit(Number((Number(vehicle.deposit || 0) * (1 + (supplierForPricing?.priceChangeRate || 0) / 100)).toFixed(2))),
+        depositAmount: resolvedDeposit.amount,
         amountDueNow: 0,
         amountDueNowInPaymentCurrency: 0,
         quotedAt: new Date(),
@@ -9016,6 +9034,12 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
         return
       }
       const supplierForPricing = await User.findById(booking.supplier).select('priceChangeRate').lean()
+      // R3 B6 — replacement actor is Owner/Manager; the recorded
+      // breakdown reason doubles as the caution-override reason.
+      const replacementDeposit = resolveDepositAmount(
+        Number((Number(vehicle.deposit || 0) * (1 + (supplierForPricing?.priceChangeRate || 0) / 100)).toFixed(2)),
+        { role: bookcarsTypes.AgencyRole.Manager, reason, by: scope.sessionUser._id.toString(), franchiseAmount: (vehicle as { franchiseAmount?: number }).franchiseAmount },
+      )
       const price = Number(Number(bookcarsHelper.calculateTotalPrice(
         vehicle as unknown as bookcarsTypes.Car, fromDate, toDate, supplierForPricing?.priceChangeRate || 0,
         { cancellation: booking.cancellation, amendments: booking.amendments, theftProtection: booking.theftProtection, collisionDamageWaiver: booking.collisionDamageWaiver, fullInsurance: booking.fullInsurance, additionalDriver: booking.additionalDriver },
@@ -9060,6 +9084,7 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
         eligibilityOverride: replacementWarnings.length > 0
           ? { reasons: replacementWarnings, reason: replacementOverrideReason.slice(0, 1000), by: scope.sessionUser._id.toString(), at: new Date() }
           : booking.eligibilityOverride,
+        depositOverride: replacementDeposit.override,
         // Hardening 19 Dec: replacement carries a financial snapshot
         // like a staff create, so its deposit/total are contract
         // figures, not re-derived from the car on every read/amend.
@@ -9070,7 +9095,7 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
           mode: bookcarsTypes.CheckoutPaymentMode.PayLater,
           rentalTotal: price,
           oneWayFee: 0,
-          depositAmount: clampDeposit(Number((Number(vehicle.deposit || 0) * (1 + (supplierForPricing?.priceChangeRate || 0) / 100)).toFixed(2))),
+          depositAmount: replacementDeposit.amount,
           amountDueNow: 0,
           amountDueNowInPaymentCurrency: 0,
           quotedAt: new Date(),
@@ -9797,6 +9822,17 @@ const updateOwnerControlsLocked = async (req: Request, res: Response) => {
           fxAt: new Date(),
         } as never
       }
+    }
+    if ((result.insurance.depositAmount ?? 0) > DEPOSIT_MAX) {
+      // R3 B6 — unified caution-override record (audit already kept).
+      booking.depositOverride = {
+        amount: result.insurance.depositAmount,
+        cap: DEPOSIT_MAX,
+        reason: String((req.body as { reason?: unknown })?.reason || 'Owner control override'),
+        by: scope.sessionUser._id.toString(),
+        at: new Date(),
+        warning: `CAUTION_ABOVE_CAP: Caution ${result.insurance.depositAmount} exceeds the standard ${DEPOSIT_MAX} cap under an Owner/Manager override.${result.warnings?.length ? ` ${result.warnings.join(' ')}` : ''}`,
+      } as never
     }
     booking.insurance = result.insurance as never
     booking.depositMethod = result.depositMethod as never

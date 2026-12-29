@@ -1390,6 +1390,7 @@ export interface Booking extends Document {
   ownerControlAudit?: bookcarsTypes.OwnerControlAuditEntry[]
   damage?: bookcarsTypes.BookingDamage
   eligibilityOverride?: { reasons?: string[], reason?: string, by?: string, at?: Date }
+  depositOverride?: { amount?: number, cap?: number, reason?: string, by?: string, at?: Date, warning?: string }
   noShowWorkflow?: {
     callOutcome?: 'wontShow' | 'noAnswer' | 'coming'
     calledAt?: Date

@@ -91,6 +91,21 @@ export interface ClientBalance {
   // charges + VAT across their bookings (an early return below posted
   // payments surfaces here). Optional: older callers omit it.
   overpaid?: number
+  /** R3 B5 — headline figures are BASE-currency only; every currency
+   * (base included) is grouped here, never summed 1:1. */
+  byCurrency?: Array<{ currency: string, outstanding: number, overdue: number, depositHeld: number, bookings: number, overpaid: number }>
+}
+
+/** R3 B3/B5 — foreign-currency report totals, grouped, never mixed
+ * into the base-currency headline (no invented FX). */
+export interface ForeignCurrencyTotals {
+  currency: string
+  contractAmount: number
+  collected: number
+  collectedCharges: number
+  collectedTrue: number
+  remaining: number
+  bookingsCount: number
 }
 
 /** Staff roles are agency-scoped and are resolved from AgencyMembership. */
@@ -946,6 +961,16 @@ export interface Booking {
     by?: string | User
     at?: Date
   }
+  /** R3 B6 — premium caution > 5,000 honoured under an Owner/Manager
+   * override; warning recorded who/when/why. Counter/public capped. */
+  depositOverride?: {
+    amount?: number
+    cap?: number
+    reason?: string
+    by?: string | User
+    at?: Date
+    warning?: string
+  }
   noShowWorkflow?: {
     callOutcome?: 'wontShow' | 'noAnswer' | 'coming'
     calledAt?: Date
@@ -1488,6 +1513,8 @@ export interface AmendBookingPayload {
   overlapException?: { reason: string }
   /** Hardening 19 Dec 2026: Owner/Manager eligibility override when the amendment changes driver/car/dates into a warning. */
   eligibilityOverride?: { reason: string }
+  /** R3 B6 — Owner/Manager reason to honour a per-car caution > 5,000. */
+  depositOverride?: { reason: string }
   /** Opfix27 A - see CheckoutPayload.confirmMidnightTimes (amend:
    * only a NEW midnight endpoint needs it). */
   confirmMidnightTimes?: boolean
@@ -1778,6 +1805,8 @@ export interface UpsertBookingPayload {
   // override (under minimum age / licence expiry) at staff create;
   // the backend records who/when and the warning reasons.
   eligibilityOverride?: { reason: string }
+  /** R3 B6 — Owner/Manager reason to honour a per-car caution > 5,000. */
+  depositOverride?: { reason: string }
   /** Opfix27 A - see CheckoutPayload.confirmMidnightTimes. On update,
    * only a NEW midnight endpoint needs it; a stored midnight left
    * unchanged never traps other-field edits. */
@@ -2951,6 +2980,10 @@ export interface ReportBuilderRow {
   carTrashed?: boolean
   contractAmount: number
   collected: number
+  /** R3 B3 — net posted Charge+ChargeCash (kept deposit + charge cash). */
+  collectedCharges?: number
+  /** R3 B3 — collected + collectedCharges: can reach 100% of contract. */
+  collectedTrue?: number
   remaining: number
   expenses: number
   /** F7 / W3 R-7 — Σ MaintenanceExpense.paidAmount for the row. */
@@ -2964,6 +2997,15 @@ export interface ReportBuilderRow {
 export interface ReportBuilderTotals {
   contractAmount: number
   collected: number
+  collectedCharges?: number
+  collectedTrue?: number
+  collectionRateTruePct?: number | null
+  /** R3 B3 — charge income that is NEW money (non-Adjustment Charge/
+   * ChargeCash net of refunds); Adjustment credits settle a contract
+   * (rate) but are not new revenue. */
+  chargeIncome?: number
+  netTrue?: number
+  netAccruedTrue?: number
   /** OpFix25 A — posted rent of trashed bookings, excluded from
    * collected; reconciliation only. */
   trashedCollected?: number
@@ -2999,6 +3041,7 @@ export interface ReportBuilderResult {
   carId?: string
   rows: ReportBuilderRow[]
   totals: ReportBuilderTotals
+  foreignTotals?: ForeignCurrencyTotals[]
   comparison?: {
     previousFrom: string
     previousTo: string
@@ -3042,6 +3085,7 @@ export interface FleetAnalyticsResult {
    * in periodTotals, out of fleet rows and the denominator. */
   excludedTrashedCar?: { bookingsCount: number, contractAmount: number, collected: number, expenses: number }
   periodTotals?: ReportBuilderTotals
+  foreignTotals?: ForeignCurrencyTotals[]
   totals: {
     bookingsCount: number
     contractAmount: number
@@ -3059,6 +3103,10 @@ export interface MonthlyValueSummary {
   bookings: number
   contractAmount: number
   collected: number
+  collectedCharges?: number
+  collectedTrue?: number
+  collectionRateTruePct?: number | null
+  foreignTotals?: ForeignCurrencyTotals[]
   trashedCollected?: number
   remaining: number
   expenses: number
@@ -3101,8 +3149,8 @@ export interface ReportDrilldownResult {
   // F7 / W3 R-5 — the scope the drill-down was computed under.
   scope: ReportScope
   limit: number
-  bookings: Array<{ id: string, reference: string | null, carId: string, from: string, to: string, contractAmount: number, collected: number, remaining: number }>
-  payments: Array<{ id: string, bookingId: string, date: string, amount: number }>
+  bookings: Array<{ id: string, reference: string | null, carId: string, from: string, to: string, contractAmount: number, collected: number, collectedCharges?: number, collectedTrue?: number, currency?: string, remaining: number }>
+  payments: Array<{ id: string, bookingId: string, date: string, amount: number, currency?: string, purpose?: string }>
   expenses: Array<{ id: string, carId: string, date: string, amount: number }>
   truncated: { bookings: boolean, payments: boolean, expenses: boolean }
 }
@@ -3120,7 +3168,14 @@ export interface CollectionsSummary {
   trashedCollected?: number
   remaining: number
   collectionRatePct: number | null
+  /** R3 B3 — (rent + charge credits) / contractAmount; reaches 100%
+   * when damage is paid cash or kept from the caution. Never capped. */
+  collectedCharges?: number
+  collectedTrue?: number
+  collectionRateTruePct?: number | null
   bookingsCount: number
+  baseBookingsCount?: number
+  foreignTotals?: ForeignCurrencyTotals[]
   // R18 — net posted RENT only (purpose rent/legacy null), base
   // currency only, bookings not Void/Cancelled, debits negative.
   postedNetTotal: number
@@ -3140,6 +3195,10 @@ export interface DashboardSummary {
   scope: ReportScope
   contractAmount: number
   collected: number
+  collectedCharges?: number
+  collectedTrue?: number
+  collectionRateTruePct?: number | null
+  foreignTotals?: ForeignCurrencyTotals[]
   trashedCollected?: number
   remaining: number
   contracts: number

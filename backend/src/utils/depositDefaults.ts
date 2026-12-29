@@ -50,3 +50,54 @@ export const clampDeposit = (amount: unknown): number => {
   }
   return Math.min(DEPOSIT_MAX, Math.max(DEPOSIT_MIN, value))
 }
+
+/**
+ * R3 B6 (2026-12-28) — premium caution above DEPOSIT_MAX.
+ * The derived default stays clamped [1,500–5,000] and 0 stays 0.
+ * An explicit per-car caution above 5,000 is honoured ONLY when an
+ * Owner/Manager records an override reason (3–1000 chars); the
+ * warning below is stamped on the booking (who/when/reason/amount)
+ * so the unsecured-above-cap decision is auditable. Counter agents
+ * and the public checkout are always capped at 5,000 — they cannot
+ * raise a caution, and a legacy 50,000 typo on a snapshot-less
+ * booking stays guarded by clampDeposit in the receivable/ledger
+ * fallback (no override record = no honour).
+ */
+export interface DepositOverrideInput {
+  role?: string | null
+  reason?: unknown
+  by?: string
+  franchiseAmount?: unknown
+}
+export interface ResolvedDeposit {
+  amount: number
+  capped: boolean
+  /** Owner/Manager asked for > cap without a usable reason: caller 409s. */
+  overrideRequired: boolean
+  override?: { amount: number, cap: number, reason: string, by?: string, at: Date, warning: string }
+}
+export const resolveDepositAmount = (amount: unknown, input: DepositOverrideInput = {}): ResolvedDeposit => {
+  const value = typeof amount === 'number' && Number.isFinite(amount) ? Number(amount.toFixed(2)) : 0
+  if (value <= 0) return { amount: 0, capped: false, overrideRequired: false }
+  if (value <= DEPOSIT_MAX) return { amount: Math.max(DEPOSIT_MIN, value), capped: false, overrideRequired: false }
+  const isOwnerManager = input.role === 'owner' || input.role === 'manager'
+  const reason = typeof input.reason === 'string' ? input.reason.trim() : ''
+  if (isOwnerManager && reason.length >= 3 && reason.length <= 1000) {
+    const franchise = Number(input.franchiseAmount)
+    const below = Number.isFinite(franchise) && franchise > 0 && value < franchise
+    return {
+      amount: value,
+      capped: false,
+      overrideRequired: false,
+      override: {
+        amount: value,
+        cap: DEPOSIT_MAX,
+        reason,
+        ...(input.by ? { by: input.by } : {}),
+        at: new Date(),
+        warning: `CAUTION_ABOVE_CAP: Caution ${value} exceeds the standard ${DEPOSIT_MAX} cap under an Owner/Manager override.${below ? ` DEPOSIT_BELOW_FRANCHISE: Deposit ${value} is below the franchise ${franchise}; the difference is unsecured if the client does not pay the damage.` : ''}`,
+      },
+    }
+  }
+  return { amount: DEPOSIT_MAX, capped: true, overrideRequired: isOwnerManager }
+}

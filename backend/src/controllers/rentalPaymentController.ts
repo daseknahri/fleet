@@ -2111,17 +2111,18 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     // OpFix25 A: the payment match still reads trashed bookings so
     // trashedCollected can be reported, but headline collected /
     // remaining / rate / postedNet are live-only — one universe.
-    const trashedBookingIds = (await Booking.find({
+    const trashedBookings = await Booking.find({
       ...getScope(req),
       status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
       deletedAt: { $ne: null },
-    }).select('_id').lean()).map((b) => b._id)
+    }).select('_id financialSnapshot').lean()
+    const trashedBookingIds = trashedBookings.map((b) => b._id)
     const paymentBookingIds = [...bookingIds, ...trashedBookingIds]
     const [paymentRows, chargeRows] = await Promise.all([
       paymentBookingIds.length > 0 ? RentalPayment.aggregate([
         // R8-05 — shared posted predicate (see postedStatus.ts).
         { $match: { booking: { $in: paymentBookingIds }, $or: postedStatusOr } },
-        { $group: { _id: { booking: '$booking', purpose: { $ifNull: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Rent] } }, total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
+        { $group: { _id: { booking: '$booking', purpose: { $ifNull: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Rent] }, currency: '$currency' }, total: { $sum: { $cond: [{ $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
       ]) : [],
       bookingIds.length > 0 ? ContractCharge.aggregate([
         { $match: { booking: { $in: bookingIds }, status: bookcarsTypes.ApprovalDecision.Approved } },
@@ -2133,9 +2134,12 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     // settling approved charges); they reduce `remaining` exactly as
     // contractReceivable does (collected stays posted rent only).
     const chargeByBooking = new Map<string, number>()
-    for (const row of paymentRows as Array<{ _id: { booking: mongoose.Types.ObjectId, purpose: string }, total: number }>) {
+    const currencyByBooking = new Map([...bookings, ...trashedBookings].map((b) => [b._id.toString(), (b.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()]))
+    for (const row of paymentRows as Array<{ _id: { booking: mongoose.Types.ObjectId, purpose: string, currency?: string }, total: number }>) {
+      // R3 B5 — foreign leg never sums into a booking's figures.
+      if (row._id.currency && row._id.currency.toUpperCase() !== currencyByBooking.get(row._id.booking.toString())) continue
       if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Rent) {
-        rentByBooking.set(row._id.booking.toString(), Number(row.total || 0))
+        rentByBooking.set(row._id.booking.toString(), Number(rentByBooking.get(row._id.booking.toString()) || 0) + Number(row.total || 0))
       } else if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Charge
         || row._id.purpose === bookcarsTypes.RentalPaymentPurpose.ChargeCash) {
         chargeByBooking.set(row._id.booking.toString(), Number(chargeByBooking.get(row._id.booking.toString()) || 0) + Number(row.total || 0))
@@ -2162,7 +2166,10 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     }
     let contractAmount = 0
     let collected = 0
+    let collectedCharges = 0
     let remaining = 0
+    let baseBookingsCount = 0
+    const foreignMap = new Map<string, bookcarsTypes.ForeignCurrencyTotals>()
     for (const booking of bookings) {
       const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
       const exponent = currencyExponent(currency)
@@ -2181,12 +2188,24 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       // above 100% (collected is TTC, contractAmount was HT).
       const vatMinor = vatAmountMinor(rentalTotal, currency, vatRateBySupplier.get(booking.supplier?.toString() || '') || 0)
       const amountMinor = toMinorUnits(amount, currency) + vatMinor
-      contractAmount += amountMinor / (10 ** exponent)
-      collected += paid
-      // Per-booking minor-unit clamp, exactly as contractReceivable
-      // (Wave 2.4: minus posted Charge credits — a charge settled from
-      // the kept deposit is paid, not remaining).
-      remaining += Math.max(0, amountMinor - toMinorUnits(paid, currency) - toMinorUnits(chargeCredits, currency)) / (10 ** exponent)
+      const bookingContract = amountMinor / (10 ** exponent)
+      const bookingRemaining = Math.max(0, amountMinor - toMinorUnits(paid, currency) - toMinorUnits(chargeCredits, currency)) / (10 ** exponent)
+      if (currency === env.BASE_CURRENCY.toUpperCase()) {
+        baseBookingsCount += 1
+        contractAmount += bookingContract
+        collected += paid
+        collectedCharges += chargeCredits
+        remaining += bookingRemaining
+      } else {
+        const g = foreignMap.get(currency) || { currency, contractAmount: 0, collected: 0, collectedCharges: 0, collectedTrue: 0, remaining: 0, bookingsCount: 0 }
+        g.contractAmount = round2(g.contractAmount + bookingContract)
+        g.collected = round2(g.collected + paid)
+        g.collectedCharges = round2(g.collectedCharges + chargeCredits)
+        g.collectedTrue = round2(g.collected + g.collectedCharges)
+        g.remaining = round2(g.remaining + bookingRemaining)
+        g.bookingsCount += 1
+        foreignMap.set(currency, g)
+      }
     }
     // OpFix25 A (supersedes GA-PAR-22 §2.5 / R8-24): trashed rent
     // leaves headline collected entirely. Live, collected read
@@ -2195,9 +2214,13 @@ export const collectionsSummary = async (req: Request, res: Response) => {
     // collected, contractAmount and the rate share the live
     // universe; trashedCollected reconciles the excluded money and
     // an overpaid live book honestly rates above 100% (never capped).
-    const trashedCollected = round2(trashedBookingIds.reduce((sum, id) => sum + (rentByBooking.get(id.toString()) || 0), 0))
+    const trashedCollected = round2(trashedBookings
+      .filter((b) => (b.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase() === env.BASE_CURRENCY.toUpperCase())
+      .reduce((sum, b) => sum + (rentByBooking.get(b._id.toString()) || 0), 0))
     contractAmount = round2(contractAmount)
     collected = round2(collected)
+    collectedCharges = round2(collectedCharges)
+    const collectedTrue = round2(collected + collectedCharges)
     remaining = round2(remaining)
     // R18 — postedNetTotal honest semantics (dictionary 2026-12-13.1,
     // OpFix25 A universe): net posted RENT only (purpose rent or
@@ -2276,7 +2299,12 @@ export const collectionsSummary = async (req: Request, res: Response) => {
       // Never capped: collected and contractAmount are the same live
       // universe, so a rate above 100% means real overpayment.
       collectionRatePct: collectionRatePct(collected, contractAmount),
+      collectedCharges,
+      collectedTrue,
+      collectionRateTruePct: collectionRatePct(collectedTrue, contractAmount),
       bookingsCount: bookings.length,
+      baseBookingsCount,
+      foreignTotals: [...foreignMap.values()],
       postedNetTotal,
       depositsHeldTotal,
     })

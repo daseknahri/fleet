@@ -17,7 +17,7 @@ import { BookingConflictError, saveBookingWithAvailability } from '../utils/book
 import { casablancaTodayStart, unconfirmedMidnightError } from '../utils/casablancaDate'
 import { defaultPaymentDueBy, refreshBookingPaymentStatus } from '../utils/ledger'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
-import { clampDeposit } from '../utils/depositDefaults'
+import { resolveDepositAmount, DEPOSIT_MAX } from '../utils/depositDefaults'
 import { getContractReceivable } from '../utils/contractReceivable'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { findActiveInvoice, refreshDraftInvoiceAfterAmendment } from '../utils/invoiceCreation'
@@ -496,8 +496,22 @@ export const amend = async (req: Request, res: Response) => {
     let newDepositAmount: number | undefined
     if (carChanged && targetCar) {
       newTotal = Number((bookcarsHelper.calculateTotalPrice(targetCar as unknown as bookcarsTypes.Car, newFrom, newTo, priceChangeRate, newOptions) + newOneWayFee + deliveryFee + collectionFee).toFixed(exponent))
-      // NEW-P2-01 — clamp the deposit the amended snapshot carries into the [1,500–5,000] MAD cap (0 stays 0: deposit-free stays deposit-free), same as checkout.
-      newDepositAmount = clampDeposit(Number((Number(targetCar.deposit || 0) * (1 + priceChangeRate / 100)).toFixed(2)))
+      // R3 B6 — premium caution > 5,000 on a car change: Owner/Manager
+      // + depositOverride.reason honours it (warning recorded below);
+      // counter stays capped at 5,000, 0 stays 0.
+      const amendRole = req.agency?.role || (sessionUser.type === bookcarsTypes.UserType.Supplier ? bookcarsTypes.AgencyRole.Owner : undefined)
+      const resolved = resolveDepositAmount(
+        Number((Number(targetCar.deposit || 0) * (1 + priceChangeRate / 100)).toFixed(2)),
+        { role: amendRole, reason: body.depositOverride?.reason, by: sessionUser._id.toString(), franchiseAmount: (targetCar as { franchiseAmount?: number }).franchiseAmount },
+      )
+      if (resolved.overrideRequired) {
+        res.status(409).send(`CAUTION_OVERRIDE_REQUIRED: The new car's caution exceeds the standard ${DEPOSIT_MAX} cap. An Owner or Manager may honour it with depositOverride.reason (warning recorded who/when); counter staff stay capped at ${DEPOSIT_MAX}.`)
+        return
+      }
+      newDepositAmount = resolved.amount
+      if (resolved.override) {
+        booking.depositOverride = resolved.override as never
+      }
     } else {
       const baseMinor = datesChanged ? toMinorUnits(basisDailyRate * newDays, currency) : toMinorUnits(basisExOneWay, currency)
       let optionDeltaMinor = 0

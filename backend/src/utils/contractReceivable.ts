@@ -180,7 +180,9 @@ export const getContractReceivable = async (
       // a legacy null-status row is collected money, not still owed.
       $match: {
         booking: new mongoose.Types.ObjectId(booking._id),
-        $or: postedStatusOr,
+        // R3 B5 — only legs in the booking currency (legacy missing/
+        // null currency = booking currency); never mix 1:1.
+        $and: [{ $or: postedStatusOr }, { $or: [{ currency }, { currency: null }] }],
       },
     },
     {
@@ -397,7 +399,7 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
   }
 
   const paymentRows = bookingIds.length > 0 ? await RentalPayment.aggregate<{
-    _id: { booking: mongoose.Types.ObjectId, purpose: bookcarsTypes.RentalPaymentPurpose }
+    _id: { booking: mongoose.Types.ObjectId, purpose: bookcarsTypes.RentalPaymentPurpose, currency?: string }
     total: number
   }>([
     {
@@ -412,6 +414,9 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
         _id: {
           booking: '$booking',
           purpose: { $ifNull: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Rent] },
+          // R3 B5 — currency travels with the leg; a foreign leg on a
+          // base booking (legacy) never sums 1:1 into the balance.
+          currency: { $ifNull: ['$currency', env.BASE_CURRENCY.toUpperCase()] },
         },
         total: {
           $sum: {
@@ -442,8 +447,12 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
   // the kept leg reduces the caution still held.
   const chargeByBooking = new Map<string, number>()
   const keptByBooking = new Map<string, number>()
+  const currencyByBooking = new Map(bookings.map((b) => [b._id.toString(), (b.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()]))
   for (const row of paymentRows) {
     const key = row._id.booking.toString()
+    if ((row._id.currency || env.BASE_CURRENCY).toUpperCase() !== currencyByBooking.get(key)) {
+      continue
+    }
     if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Deposit) {
       depositByBooking.set(key, Number(row.total || 0))
     } else if (row._id.purpose === bookcarsTypes.RentalPaymentPurpose.Rent) {
@@ -509,15 +518,24 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
       depositHeld: 0,
       bookings: 0,
       overpaid: 0,
+      byCurrency: [],
     }
-    row.outstanding = Number((row.outstanding + outstanding).toFixed(exponent))
-    row.overpaid = Number(((row.overpaid || 0) + overpaid).toFixed(exponent))
+    // R3 B5 — grouped by currency; headline = base currency only
+    // (its label), foreign balances live in byCurrency, never 1:1.
+    const group = (row.byCurrency || []).find((g) => g.currency === currency)
+      || { currency, outstanding: 0, overdue: 0, depositHeld: 0, bookings: 0, overpaid: 0 }
+    if (!row.byCurrency?.includes(group)) {
+      row.byCurrency = [...(row.byCurrency || []), group]
+    }
+    group.outstanding = Number((group.outstanding + outstanding).toFixed(exponent))
+    group.overpaid = Number((group.overpaid + overpaid).toFixed(exponent))
     if (isOverdueRow) {
-      row.overdue = Number((row.overdue + outstanding).toFixed(exponent))
+      group.overdue = Number((group.overdue + outstanding).toFixed(exponent))
     }
-    // B2 — held is the shared derivation, not the raw net: after a
-    // partial keep the net equals the kept amount, which is income
-    // applied to charges, not a caution still held for this client.
+    // B2 + B5 union: held is the shared B2 derivation (settled/
+    // disposed/waived read 0, partial keep is income not held),
+    // accumulated inside the booking-currency group; the headline
+    // row mirrors the base-currency group only.
     const { depositHeld } = deriveDepositFigures({
       lifecycle: booking.lifecycle,
       depositSettlement: booking.depositSettlement,
@@ -527,7 +545,14 @@ export const getClientBalances = async (driverIds: string[]): Promise<Map<string
       depositKept: Number(keptByBooking.get(key) || 0),
       exponent,
     })
-    row.depositHeld = Number((row.depositHeld + depositHeld).toFixed(exponent))
+    group.depositHeld = Number((group.depositHeld + depositHeld).toFixed(exponent))
+    group.bookings += 1
+    if (currency === env.BASE_CURRENCY.toUpperCase()) {
+      row.outstanding = group.outstanding
+      row.overdue = group.overdue
+      row.depositHeld = group.depositHeld
+      row.overpaid = group.overpaid
+    }
     row.bookings += 1
     result.set(driverId, row)
   }
@@ -647,7 +672,7 @@ export const getContractReceivables = async (
   }
 
   const paymentRows = await RentalPayment.aggregate<{
-    _id: { booking: mongoose.Types.ObjectId, purpose: bookcarsTypes.RentalPaymentPurpose }
+    _id: { booking: mongoose.Types.ObjectId, purpose: bookcarsTypes.RentalPaymentPurpose, currency?: string }
     total: number
   }>([
     {
@@ -661,6 +686,7 @@ export const getContractReceivables = async (
         _id: {
           booking: '$booking',
           purpose: { $ifNull: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Rent] },
+          currency: '$currency',
         },
         total: {
           $sum: {
@@ -675,8 +701,11 @@ export const getContractReceivables = async (
     },
   ])
   const totalsByBooking = new Map<string, Partial<Record<bookcarsTypes.RentalPaymentPurpose, number>>>()
+  const currencyByBookingId = new Map(rows.map((b) => [String(b._id), (b.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()]))
   for (const row of paymentRows) {
     const key = row._id.booking.toString()
+    // R3 B5 — foreign leg on a booking never sums into its balance.
+    if (row._id.currency && row._id.currency.toUpperCase() !== currencyByBookingId.get(key)) continue
     const entry = totalsByBooking.get(key) || {}
     entry[row._id.purpose] = Number(row.total || 0)
     totalsByBooking.set(key, entry)

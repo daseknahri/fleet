@@ -340,7 +340,7 @@ const Reports = () => {
   )
   const money = (n: number) => formatSharedAmount(n, report?.currency || env.CURRENCY)
   const bMoney = (n: number) => formatSharedAmount(n, builderResult?.currency || env.CURRENCY)
-  const cards: Array<[string, string, string]> = [['revenueCollected', strings.REVENUE, strings.FORMULA_REVENUE], ['depositsCollected', strings.DEPOSITS, strings.FORMULA_DEPOSITS], ['receivable', strings.RECEIVABLE, strings.FORMULA_RECEIVABLE], ['expenses', strings.EXPENSES, strings.FORMULA_EXPENSES], ['estimatedMargin', strings.MARGIN, strings.FORMULA_MARGIN]]
+  const cards: Array<[string, string, string]> = [['revenueCollectedTrue', strings.REVENUE, strings.FORMULA_REVENUE], ['depositsCollected', strings.DEPOSITS, strings.FORMULA_DEPOSITS], ['receivable', strings.RECEIVABLE, strings.FORMULA_RECEIVABLE], ['expenses', strings.EXPENSES, strings.FORMULA_EXPENSES], ['estimatedMarginTrue', strings.MARGIN, strings.FORMULA_MARGIN]]
   // OpFix25 A: server row label first (trashed/deleted cars named);
   // local live-car lookup next; never the raw id.
   const carName = (row: bookcarsTypes.ReportBuilderRow) => {
@@ -391,7 +391,7 @@ const Reports = () => {
           <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
             {cards.map(([key, label, formula]) => (
               <Box sx={{ flex: '1 1 160px', minWidth: 150 }} key={key}>
-                <Card><CardContent><Typography color="text.secondary">{label}</Typography><Typography variant="h5" component="h2">{money(value(key))}</Typography><Typography color="text.secondary" variant="body2">{formula}</Typography>{key === 'revenueCollected' && value('rentRefunded') > 0 && (<Typography color="text.secondary">{strings.REFUNDED_INCL.replace('{amount}', money(value('rentRefunded')))}</Typography>)}{key === 'revenueCollected' && value('trashedCollected') !== 0 && (<Typography color="text.secondary">{strings.TRASHED_EXCLUDED.replace('{amount}', money(value('trashedCollected')))}</Typography>)}</CardContent></Card>
+                <Card><CardContent><Typography color="text.secondary">{label}</Typography><Typography variant="h5" component="h2">{money(value(key))}</Typography><Typography color="text.secondary" variant="body2">{formula}</Typography>{key === 'revenueCollectedTrue' && value('rentRefunded') > 0 && (<Typography color="text.secondary">{strings.REFUNDED_INCL.replace('{amount}', money(value('rentRefunded')))}</Typography>)}{key === 'revenueCollectedTrue' && value('trashedCollected') !== 0 && (<Typography color="text.secondary">{strings.TRASHED_EXCLUDED.replace('{amount}', money(value('trashedCollected')))}</Typography>)}</CardContent></Card>
               </Box>
             ))}
             <Box sx={{ flex: '1 1 160px', minWidth: 150 }}>
@@ -418,7 +418,8 @@ const Reports = () => {
                 ))}
             </Box>
             <Box sx={{ width: '100%' }}>
-              <Typography>{strings.CONTRACTS}: {value('contracts')} · {strings.INVOICES}: {value('invoiceCount')} · {strings.PAID_EXPENSES}: {money(value('paidExpenses'))} · {strings.NET_ACCRUED}: {money(value('accruedMargin'))} · {report.timezone} · v{report.metricDictionaryVersion}</Typography>
+              {report.foreignTotals?.length ? <Typography>{strings.FOREIGN_TOTALS.replace('{list}', report.foreignTotals.map((f) => `${f.currency} ${f.collectedTrue}/${f.contractAmount}`).join(' · '))}</Typography> : null}
+              <Typography>{strings.CONTRACTS}: {value('contracts')} · {strings.INVOICES}: {value('invoiceCount')} · {strings.PAID_EXPENSES}: {money(value('paidExpenses'))} · {strings.NET_ACCRUED}: {money(value('accruedMarginTrue'))} · {report.timezone} · v{report.metricDictionaryVersion}</Typography>
             </Box>
           </Box>
         )}
@@ -514,7 +515,7 @@ const Reports = () => {
                         <Button size="small" sx={{ ms: 1 }} onClick={(e) => { e.stopPropagation(); void downloadCarPdf(row) }}>{strings.CAR_PDF}</Button>
                       )}</TableCell>
                       <TableCell align="right">{bMoney(row.contractAmount)}</TableCell>
-                      <TableCell align="right">{bMoney(row.collected)}</TableCell>
+                      <TableCell align="right">{bMoney(row.collectedTrue ?? row.collected)}</TableCell>
                       <TableCell align="right">{bMoney(row.remaining)}</TableCell>
                       <TableCell align="right">{bMoney(row.expenses)}</TableCell>
                       <TableCell align="right">{bMoney(row.net)}</TableCell>
@@ -545,7 +546,7 @@ const Reports = () => {
                 <TableRow>
                   <TableCell><strong>{strings.TOTAL}</strong></TableCell>
                   <TableCell align="right"><strong>{bMoney(builderResult.totals.contractAmount)}</strong></TableCell>
-                  <TableCell align="right"><strong>{bMoney(builderResult.totals.collected)}</strong></TableCell>
+                  <TableCell align="right"><strong>{bMoney(builderResult.totals.collectedTrue ?? builderResult.totals.collected)}</strong></TableCell>
                   <TableCell align="right"><strong>{bMoney(builderResult.totals.remaining)}</strong></TableCell>
                   <TableCell align="right"><strong>{bMoney(builderResult.totals.expenses)}</strong></TableCell>
                   <TableCell align="right"><strong>{bMoney(builderResult.totals.net)}</strong></TableCell>
@@ -558,7 +559,7 @@ const Reports = () => {
           )}
           {builderResult && (
             <Typography sx={{ mt: 1 }}>
-              {strings.PAID_EXPENSES}: {bMoney(builderResult.totals.paidExpenses)} · {strings.NET_ACCRUED}: {bMoney(builderResult.totals.netAccrued)}{builderResult.totals.trashedCollected ? ` · ${strings.TRASHED_EXCLUDED.replace('{amount}', bMoney(builderResult.totals.trashedCollected))}` : ''}
+              {strings.COLLECTED_FORMULA} · {strings.PAID_EXPENSES}: {bMoney(builderResult.totals.paidExpenses)} · {strings.NET_ACCRUED}: {bMoney(builderResult.totals.netAccruedTrue ?? builderResult.totals.netAccrued)}{builderResult.foreignTotals?.length ? ` · ${strings.FOREIGN_TOTALS.replace('{list}', builderResult.foreignTotals.map((f) => `${f.currency} ${f.collectedTrue}/${f.contractAmount}`).join(' · '))}` : ''}{builderResult.totals.trashedCollected ? ` · ${strings.TRASHED_EXCLUDED.replace('{amount}', bMoney(builderResult.totals.trashedCollected))}` : ''}
             </Typography>
           )}
 

@@ -123,6 +123,14 @@ const bookingSchema = new Schema<env.Booking>(
       by: { type: Schema.Types.ObjectId, ref: 'User' },
       at: { type: Date },
     },
+    depositOverride: {
+      amount: { type: Number, min: 0 },
+      cap: { type: Number, min: 0 },
+      reason: { type: String, maxlength: 1000 },
+      by: { type: Schema.Types.ObjectId, ref: 'User' },
+      at: { type: Date },
+      warning: { type: String, maxlength: 1000 },
+    },
     noShowWorkflow: {
       callOutcome: { type: String, enum: ['wontShow', 'noAnswer', 'coming'] },
       calledAt: { type: Date },

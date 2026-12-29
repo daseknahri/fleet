@@ -15,6 +15,7 @@ import ReportView from '../models/ReportView'
 import AgentSettlement from '../models/AgentSettlement'
 import ClientCredit from '../models/ClientCredit'
 import { getContractReceivable } from '../utils/contractReceivable'
+import { postedStatusOr } from '../utils/postedStatus'
 import ContractInspection from '../models/ContractInspection'
 import { lateReturnBookingFilter, notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
 import { parseDateRange } from '../utils/casablancaDate'
@@ -247,11 +248,27 @@ import * as logger from '../utils/logger'
 // separate trashedCollected reconciliation figure, the collection
 // rate is never capped, and utilization uses the fleet-occupancy
 // definition (capped rented car-days / live-fleet car-days).
-// 28 Dec 2026 (.1 additive): bestClients (top 5 by collected rent,
-// same contract universe), collectionRatePct = collected /
-// (collected + receivable), avgPerContract = collected / contracts,
-// avgDailyRate = collected / rented car-days. Deposits never enter.
-export const METRIC_DICTIONARY_VERSION = '2026-12-28.1'
+// R3 (2026-12-28.2) — B3/B4/B5 reports truth:
+// - collected = posted rent only (legacy name, unchanged);
+//   collectedCharges = net posted Charge+ChargeCash (damage paid in
+//   cash OR kept from the caution, Adjustment credits included: the
+//   contract is settled); collectedTrue = collected+collectedCharges;
+//   collectionRateTruePct = collectedTrue/contractAmount*100, null at
+//   0 contract, never capped — a damage-paid book reads 100%.
+// - chargeIncome = Charge+ChargeCash that is NEW money (Adjustment
+//   credits excluded, Adjustment refunds included): revenueCollectedTrue
+//   = revenueCollected+chargeIncome; estimated/accruedMarginTrue use it.
+//   A client-credit apply settles the rate, never double-counts revenue.
+// - Legacy rows: posted = Posted OR missing/null status (postedStatusOr)
+//   and purpose-less = rent ($ifNull) on EVERY report surface.
+// - Currency: headline money is BASE currency only; foreign bookings
+//   are grouped in foreignTotals by currency, never summed 1:1, no FX.
+// Union (.2, R4 canonical): partners bestClients (top 5 by
+// collected rent, same universe, B4 legacy predicates) +
+// collectionRatePct is an ALIAS of collectionRateTruePct
+// (one rate definition); avgPerContract / avgDailyRate ride
+// revenueCollectedTrue. Deposits never enter.
+export const METRIC_DICTIONARY_VERSION = '2026-12-28.2'
 
 const round = (n: number) => Number(n.toFixed(2))
 const date = (value: unknown, fallback: Date) => {
@@ -335,7 +352,7 @@ const build = async (req: Request) => {
   // Adjustment rent/chargeCash DEBITS are real refunds and count, or
   // revenue + rentRefunded miss them while the builder counts them.
   // Deposit debits stay out (carry-out is not money out).
-  const paymentAggregate = (ids: mongoose.Types.ObjectId[]) => RentalPayment.aggregate([{ $match: { supplier, booking: { $in: ids }, status: types.RentalPaymentStatus.Posted, currency: env.BASE_CURRENCY.toUpperCase(), $or: [{ source: { $ne: types.RentalPaymentSource.Adjustment } }, { source: types.RentalPaymentSource.Adjustment, direction: types.RentalPaymentDirection.Debit, purpose: { $in: [types.RentalPaymentPurpose.Rent, types.RentalPaymentPurpose.ChargeCash] } }] } }, { $group: { _id: '$purpose', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } }, refunded: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, '$amount', 0] } } } }])
+  const paymentAggregate = (ids: mongoose.Types.ObjectId[]) => RentalPayment.aggregate([{ $match: { supplier, booking: { $in: ids }, currency: env.BASE_CURRENCY.toUpperCase(), $and: [{ $or: postedStatusOr }, { $or: [{ source: { $ne: types.RentalPaymentSource.Adjustment } }, { source: types.RentalPaymentSource.Adjustment, direction: types.RentalPaymentDirection.Debit, purpose: { $in: [types.RentalPaymentPurpose.Rent, types.RentalPaymentPurpose.ChargeCash] } }] }] } }, { $group: { _id: { $ifNull: ['$purpose', types.RentalPaymentPurpose.Rent] }, total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } }, refunded: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, '$amount', 0] } } } }])
   const [payments, trashedPayments, expenses, liveCars, invoices, agentSettled, creditRefunded] = await Promise.all([
     // Full-proc B: summary figures are base-currency. Foreign legs
     // never sum 1:1 into MAD, and Adjustment legs (client-credit
@@ -359,6 +376,13 @@ const build = async (req: Request) => {
     AgentSettlement.aggregate([{ $match: { supplier, confirmedAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
     ClientCredit.aggregate([{ $match: { supplier, kind: 'refund', currency: env.BASE_CURRENCY.toUpperCase(), createdAt: { $gte: from, $lte: to } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
   ])
+  const chargeCreditRows = bookingIds.length > 0 ? await RentalPayment.aggregate([
+    { $match: { supplier, booking: { $in: bookingIds }, currency: env.BASE_CURRENCY.toUpperCase(), purpose: { $in: [types.RentalPaymentPurpose.Charge, types.RentalPaymentPurpose.ChargeCash] }, $or: postedStatusOr } },
+    { $group: { _id: null, total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
+  ]) : []
+  const collectedCharges = round(Number(chargeCreditRows[0]?.total || 0))
+  const chargeIncome = round(Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Charge)?.total || 0)
+    + Number(payments.find((x) => x._id === types.RentalPaymentPurpose.ChargeCash)?.total || 0))
   const rent = Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Rent)?.total || 0)
   const deposit = Number(payments.find((x) => x._id === types.RentalPaymentPurpose.Deposit)?.total || 0)
   const trashedCollected = round(Number(trashedPayments.find((x) => x._id === types.RentalPaymentPurpose.Rent)?.total || 0))
@@ -382,6 +406,23 @@ const build = async (req: Request) => {
   // survives as `periodReceivable` (legacy, migration only).
   const receivables = await Promise.all(baseBookings.map((b) => getContractReceivable(b as never)))
   const receivable = round(receivables.reduce((s, r) => s + r.outstandingBalance, 0))
+  // R3 B5 — foreign bookings grouped by currency (contractDue is
+  // VAT-inclusive rent + approved charges, as collections defines it).
+  const foreignBookings = bookings.filter((b) => (b.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase() !== env.BASE_CURRENCY.toUpperCase())
+  const foreignReceivables = await Promise.all(foreignBookings.map((b) => getContractReceivable(b as never)))
+  const foreignMap = new Map<string, types.ForeignCurrencyTotals>()
+  for (const r of foreignReceivables) {
+    const g = foreignMap.get(r.currency) || { currency: r.currency, contractAmount: 0, collected: 0, collectedCharges: 0, collectedTrue: 0, remaining: 0, bookingsCount: 0 }
+    g.contractAmount = round(g.contractAmount + r.contractDue)
+    g.collected = round(g.collected + r.postedPayments)
+    g.collectedCharges = round(g.collectedCharges + r.chargeCredits)
+    g.collectedTrue = round(g.collected + g.collectedCharges)
+    g.remaining = round(g.remaining + r.outstandingBalance)
+    g.bookingsCount += 1
+    foreignMap.set(r.currency, g)
+  }
+  const foreignTotals = [...foreignMap.values()]
+  const baseContractDue = round(receivables.reduce((s, r) => s + r.contractDue, 0))
   const periodReceivable = Math.max(0, rentalTotal - rent)
   const days = Math.max(1, Math.ceil((to.getTime() - from.getTime()) / 86400000))
   // OpFix25 A gap 6 — utilization uses the fleet-occupancy
@@ -406,7 +447,7 @@ const build = async (req: Request) => {
   const channelCount = (c: string) => bookings.filter((b) => (b as { channel?: string }).channel === c).length
   // Best clients: same posted-rent universe as revenueCollected,
   // grouped booking -> driver. Deposit purpose never counts.
-  const rentByBooking = bookingIds.length > 0 ? await RentalPayment.aggregate([{ $match: { supplier, booking: { $in: bookingIds }, status: types.RentalPaymentStatus.Posted, currency: env.BASE_CURRENCY.toUpperCase(), purpose: types.RentalPaymentPurpose.Rent, $or: [{ source: { $ne: types.RentalPaymentSource.Adjustment } }, { source: types.RentalPaymentSource.Adjustment, direction: types.RentalPaymentDirection.Debit }] } }, { $group: { _id: '$booking', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } }]) : []
+  const rentByBooking = bookingIds.length > 0 ? await RentalPayment.aggregate([{ $match: { supplier, booking: { $in: bookingIds }, currency: env.BASE_CURRENCY.toUpperCase(), $and: [{ $or: postedStatusOr }, { $or: [{ purpose: types.RentalPaymentPurpose.Rent }, { purpose: null }, { purpose: { $exists: false } }] }], $or: [{ source: { $ne: types.RentalPaymentSource.Adjustment } }, { source: types.RentalPaymentSource.Adjustment, direction: types.RentalPaymentDirection.Debit }] } }, { $group: { _id: '$booking', total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } }]) : []
   const driverOfBooking = new Map(bookings.map((b) => [b._id.toString(), (b as { driver?: unknown }).driver?.toString() || '']))
   const byDriver = new Map<string, { collected: number, contracts: number }>()
   for (const row of rentByBooking) {
@@ -419,11 +460,11 @@ const build = async (req: Request) => {
   const driverDocs = topDrivers.length > 0 ? await User.find({ _id: { $in: topDrivers.map(([id]) => id) } }).select('fullName').lean() : []
   const driverName = new Map(driverDocs.map((d) => [d._id.toString(), d.fullName || '']))
   const bestClients = topDrivers.map(([id, v]) => ({ clientId: id, name: driverName.get(id) || '', collected: round(v.collected), contracts: v.contracts }))
-  const collectionRatePct = (rent + receivable) > 0 ? round((rent / (rent + receivable)) * 100) : 0
-  const avgPerContract = bookings.length > 0 ? round(rent / bookings.length) : 0
-  const avgDailyRate = bookedDays > 0 ? round(rent / bookedDays) : 0
-  const metrics = { contracts: bookings.length, channelWhatsapp: channelCount(types.BookingChannel.WhatsApp), channelPhone: channelCount(types.BookingChannel.Phone), channelWalkIn: channelCount(types.BookingChannel.WalkIn), channelWebsite: channelCount(types.BookingChannel.Website), channelUnknown: bookings.filter((b) => !(b as { channel?: string }).channel).length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, agentSettlements, creditRefunds, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: utilization.utilizationPct, trashedCollected, trashedDepositsCollected, invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense), collectionRatePct, avgPerContract, avgDailyRate }
-  return { metricDictionaryVersion: METRIC_DICTIONARY_VERSION, currency: env.BASE_CURRENCY.toUpperCase(), timezone: env.TIMEZONE, from, to, metrics, bestClients }
+  const collectionRateTruePct = baseContractDue === 0 ? null : round(((rent + collectedCharges) / baseContractDue) * 100)
+  const avgPerContract = bookings.length > 0 ? round((rent + chargeIncome) / bookings.length) : 0
+  const avgDailyRate = bookedDays > 0 ? round((rent + chargeIncome) / bookedDays) : 0
+  const metrics = { contracts: bookings.length, channelWhatsapp: channelCount(types.BookingChannel.WhatsApp), channelPhone: channelCount(types.BookingChannel.Phone), channelWalkIn: channelCount(types.BookingChannel.WalkIn), channelWebsite: channelCount(types.BookingChannel.Website), channelUnknown: bookings.filter((b) => !(b as { channel?: string }).channel).length, fleetVehicles: fleet, revenueCollected: round(rent), depositsCollected: round(deposit), rentRefunded, expenses: round(expense), paidExpenses, untrackedExpenses, untrackedExpenseAmount, agentSettlements, creditRefunds, receivable, periodReceivable: round(periodReceivable), bookedVehicleDays: bookedDays, fleetCapacityDays: capacity, utilizationPercent: utilization.utilizationPct, trashedCollected, trashedDepositsCollected, invoiceCount: invoices[0]?.count || 0, invoicedTotal: round(invoices[0]?.total || 0), invoicedPaid: round(invoices[0]?.paid || 0), estimatedMargin: round(rent - paidExpenses), accruedMargin: round(rent - expense), collectedCharges, collectedTrue: round(rent + collectedCharges), chargeIncome, revenueCollectedTrue: round(rent + chargeIncome), estimatedMarginTrue: round(rent + chargeIncome - paidExpenses), accruedMarginTrue: round(rent + chargeIncome - expense), contractAmount: baseContractDue, collectionRateTruePct, collectionRatePct: collectionRateTruePct, avgPerContract, avgDailyRate }
+  return { metricDictionaryVersion: METRIC_DICTIONARY_VERSION, currency: env.BASE_CURRENCY.toUpperCase(), timezone: env.TIMEZONE, from, to, metrics, bestClients, foreignTotals }
 }
 
 export const summary = async (req: Request, res: Response) => {
@@ -447,7 +488,12 @@ export const exportCsv = async (req: Request, res: Response) => {
       res.status(400).send('Agency filter required')
       return
     }
-    const rows = Object.entries(result.metrics).map(([metric, value]) => ({ metric, value, currency: result.currency, timezone: result.timezone, from: result.from.toISOString(), to: result.to.toISOString(), metricDictionaryVersion: result.metricDictionaryVersion }))
+    const rows = Object.entries(result.metrics).map(([metric, value]) => ({ metric, value: value ?? '', currency: result.currency, timezone: result.timezone, from: result.from.toISOString(), to: result.to.toISOString(), metricDictionaryVersion: result.metricDictionaryVersion }))
+    for (const f of result.foreignTotals) {
+      for (const [k, v] of Object.entries(f)) {
+        if (k !== 'currency') rows.push({ metric: `foreign_${k}`, value: v as number, currency: f.currency, timezone: result.timezone, from: result.from.toISOString(), to: result.to.toISOString(), metricDictionaryVersion: result.metricDictionaryVersion })
+      }
+    }
     res.type('text/csv').set('Content-Disposition', 'attachment; filename="gestion-auto-report.csv"').send(makeCsv(rows))
   } catch (err) {
     logger.error('[reports.exportCsv]', err)
@@ -491,6 +537,11 @@ interface BookingFigure {
   to: Date
   contractAmount: number
   collected: number
+  collectedCharges: number
+  collectedTrue: number
+  chargeIncome: number
+  incomeCollected: number
+  currency: string
   remaining: number
   intersectDays: number
 }
@@ -512,7 +563,8 @@ interface PeriodData {
   bookings: BookingFigure[]
   expenses: ExpenseFigure[]
   periodDays: number
-  totals: { contractAmount: number, collected: number, trashedCollected: number, remaining: number, expenses: number, paidExpenses: number, net: number, netAccrued: number, untrackedExpenses: number, untrackedExpenseAmount: number, bookingsCount: number, rentRefunded: number }
+  totals: { contractAmount: number, collected: number, collectedCharges: number, collectedTrue: number, collectionRateTruePct: number | null, chargeIncome: number, incomeCollected: number, netTrue: number, netAccruedTrue: number, trashedCollected: number, remaining: number, expenses: number, paidExpenses: number, net: number, netAccrued: number, untrackedExpenses: number, untrackedExpenseAmount: number, bookingsCount: number, rentRefunded: number }
+  foreignTotals: types.ForeignCurrencyTotals[]
 }
 
 const localDateParts = (d: Date) => {
@@ -612,11 +664,11 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
   }).select('_id').lean()).map((b) => b._id)
   const [paymentRows, trashedPaymentRows, chargeRows, expenseRows, refundRows] = await Promise.all([
     bookingIds.length > 0 ? RentalPayment.aggregate([
-      { $match: { booking: { $in: bookingIds }, status: types.RentalPaymentStatus.Posted, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
-      { $group: { _id: { booking: '$booking', purpose: { $ifNull: ['$purpose', types.RentalPaymentPurpose.Rent] } }, total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
+      { $match: { booking: { $in: bookingIds }, $or: postedStatusOr, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
+      { $group: { _id: { booking: '$booking', purpose: { $ifNull: ['$purpose', types.RentalPaymentPurpose.Rent] }, currency: '$currency', source: '$source', direction: '$direction' }, total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
     ]) : [],
     trashedBookingIds.length > 0 ? RentalPayment.aggregate([
-      { $match: { booking: { $in: trashedBookingIds }, status: types.RentalPaymentStatus.Posted, purpose: { $in: [types.RentalPaymentPurpose.Rent, null] }, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
+      { $match: { booking: { $in: trashedBookingIds }, currency: env.BASE_CURRENCY.toUpperCase(), purpose: { $in: [types.RentalPaymentPurpose.Rent, null] }, $or: postedStatusOr, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
       { $group: { _id: null, total: { $sum: { $cond: [{ $eq: ['$direction', types.RentalPaymentDirection.Debit] }, { $multiply: ['$amount', -1] }, '$amount'] } } } },
     ]) : [],
     bookingIds.length > 0 ? ContractCharge.aggregate([
@@ -632,22 +684,35 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
     // positive, so the UI can explain a collected figure reduced by
     // refunds. (OpFix25 A: trashed refunds leave with trashed rent.)
     bookingIds.length > 0 ? RentalPayment.aggregate([
-      { $match: { booking: { $in: bookingIds }, status: types.RentalPaymentStatus.Posted, direction: types.RentalPaymentDirection.Debit, purpose: types.RentalPaymentPurpose.Rent, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
+      { $match: { booking: { $in: bookingIds }, currency: env.BASE_CURRENCY.toUpperCase(), direction: types.RentalPaymentDirection.Debit, purpose: { $in: [types.RentalPaymentPurpose.Rent, null] }, $or: postedStatusOr, ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}) } },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ]) : [],
   ])
 
   const rentByBooking = new Map<string, number>()
-  // R2-B17 (Wave 2.4, same as collectionsSummary) — posted Charge
-  // credits per booking: a charge settled from the kept deposit is
-  // paid, not remaining. Collected stays posted rent only.
   const chargeByBooking = new Map<string, number>()
-  for (const row of paymentRows as Array<{ _id: { booking: mongoose.Types.ObjectId, purpose: string }, total: number }>) {
+  const incomeByBooking = new Map<string, number>()
+  const chargeIncomeByBooking = new Map<string, number>()
+  const bookingCurrency = new Map(bookings.map((b) => [b._id.toString(), (b.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()]))
+  for (const row of paymentRows as Array<{ _id: { booking: mongoose.Types.ObjectId, purpose: string, currency?: string, source?: string, direction?: string }, total: number }>) {
+    const key = row._id.booking.toString()
+    // R3 B5 — a leg in another currency never sums into this booking.
+    if (row._id.currency && row._id.currency.toUpperCase() !== bookingCurrency.get(key)) continue
+    const total = Number(row.total || 0)
+    const isAdjustment = row._id.source === types.RentalPaymentSource.Adjustment
+    const isDebit = row._id.direction === types.RentalPaymentDirection.Debit
     if (row._id.purpose === types.RentalPaymentPurpose.Rent) {
-      rentByBooking.set(row._id.booking.toString(), Number(row.total || 0))
+      rentByBooking.set(key, Number(rentByBooking.get(key) || 0) + total)
+      // Income = new money only (mirror summary): Adjustment rent
+      // credits settle the contract but were counted when collected.
+      if (!isAdjustment || isDebit) incomeByBooking.set(key, Number(incomeByBooking.get(key) || 0) + total)
     } else if (row._id.purpose === types.RentalPaymentPurpose.Charge
       || row._id.purpose === types.RentalPaymentPurpose.ChargeCash) {
-      chargeByBooking.set(row._id.booking.toString(), Number(chargeByBooking.get(row._id.booking.toString()) || 0) + Number(row.total || 0))
+      chargeByBooking.set(key, Number(chargeByBooking.get(key) || 0) + total)
+      if (!isAdjustment || (isDebit && row._id.purpose === types.RentalPaymentPurpose.ChargeCash)) {
+        chargeIncomeByBooking.set(key, Number(chargeIncomeByBooking.get(key) || 0) + total)
+        incomeByBooking.set(key, Number(incomeByBooking.get(key) || 0) + total)
+      }
     }
   }
   const chargesByBooking = new Map<string, Array<{ currency: string, total: number }>>()
@@ -668,6 +733,8 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
     const contractAmount = round(rentalTotal + approvedCharges)
     const collected = round(rentByBooking.get(b._id.toString()) || 0)
     const chargeCredits = round(chargeByBooking.get(b._id.toString()) || 0)
+    const chargeIncome = round(chargeIncomeByBooking.get(b._id.toString()) || 0)
+    const incomeCollected = round(incomeByBooking.get(b._id.toString()) || 0)
     // R2-B17 — minus posted Charge credits, exactly as
     // collectionsSummary (and contractReceivable) do. computePeriod's
     // contractAmount carries no VAT (dictionary: "No VAT in
@@ -685,6 +752,11 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
       to: new Date(b.to),
       contractAmount,
       collected,
+      collectedCharges: chargeCredits,
+      collectedTrue: round(collected + chargeCredits),
+      chargeIncome,
+      incomeCollected,
+      currency,
       remaining,
       intersectDays,
     }
@@ -704,17 +776,42 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
   // remaining and net now share the live universe, so collected can
   // no longer exceed contractAmount because of trashed bookings.
   const trashedCollected = round(Number((trashedPaymentRows as Array<{ total: number }>)[0]?.total || 0))
-  const collectedTotal = round(figures.reduce((s, b) => s + b.collected, 0))
+  const baseFigures = figures.filter((b) => b.currency === env.BASE_CURRENCY.toUpperCase())
+  const foreignMap = new Map<string, types.ForeignCurrencyTotals>()
+  for (const b of figures) {
+    if (b.currency === env.BASE_CURRENCY.toUpperCase()) continue
+    const g = foreignMap.get(b.currency) || { currency: b.currency, contractAmount: 0, collected: 0, collectedCharges: 0, collectedTrue: 0, remaining: 0, bookingsCount: 0 }
+    g.contractAmount = round(g.contractAmount + b.contractAmount)
+    g.collected = round(g.collected + b.collected)
+    g.collectedCharges = round(g.collectedCharges + b.collectedCharges)
+    g.collectedTrue = round(g.collectedTrue + b.collectedTrue)
+    g.remaining = round(g.remaining + b.remaining)
+    g.bookingsCount += 1
+    foreignMap.set(b.currency, g)
+  }
+  const collectedTotal = round(baseFigures.reduce((s, b) => s + b.collected, 0))
+  const collectedChargesTotal = round(baseFigures.reduce((s, b) => s + b.collectedCharges, 0))
+  const collectedTrueTotal = round(collectedTotal + collectedChargesTotal)
+  const chargeIncomeTotal = round(baseFigures.reduce((s, b) => s + b.chargeIncome, 0))
+  const incomeCollectedTotal = round(baseFigures.reduce((s, b) => s + b.incomeCollected, 0))
+  const contractTotal = round(baseFigures.reduce((s, b) => s + b.contractAmount, 0))
   const rentRefunded = round(Number((refundRows as Array<{ total: number }>)[0]?.total || 0))
   const expenseTotal = round(expenses.reduce((s, e) => s + e.amount, 0))
   const paidExpenseTotal = round(expenses.reduce((s, e) => s + (e.paidAmount ?? 0), 0))
   const untrackedExpenseRows = expenses.filter((e) => e.paidAmount === null)
   const totals = {
-    contractAmount: round(figures.reduce((s, b) => s + b.contractAmount, 0)),
+    contractAmount: contractTotal,
     collected: collectedTotal,
+    collectedCharges: collectedChargesTotal,
+    collectedTrue: collectedTrueTotal,
+    collectionRateTruePct: contractTotal === 0 ? null : round((collectedTrueTotal / contractTotal) * 100),
+    chargeIncome: chargeIncomeTotal,
+    incomeCollected: incomeCollectedTotal,
+    netTrue: round(incomeCollectedTotal - paidExpenseTotal),
+    netAccruedTrue: round(incomeCollectedTotal - expenseTotal),
     trashedCollected,
     rentRefunded,
-    remaining: round(figures.reduce((s, b) => s + b.remaining, 0)),
+    remaining: round(baseFigures.reduce((s, b) => s + b.remaining, 0)),
     expenses: expenseTotal,
     paidExpenses: paidExpenseTotal,
     // F7 / W3 R-7 — net on ONE basis, the ledger's cash basis
@@ -726,7 +823,7 @@ const computePeriod = async (supplier: mongoose.Types.ObjectId, from: Date, to: 
     untrackedExpenseAmount: round(untrackedExpenseRows.reduce((s, e) => s + e.amount, 0)),
     bookingsCount: figures.length,
   }
-  return { bookings: figures, expenses, periodDays, totals }
+  return { bookings: figures, expenses, periodDays, totals, foreignTotals: [...foreignMap.values()] }
 }
 
 interface BuilderRow {
@@ -738,6 +835,8 @@ interface BuilderRow {
   carTrashed?: boolean
   contractAmount: number
   collected: number
+  collectedCharges: number
+  collectedTrue: number
   remaining: number
   expenses: number
   // F7 / W3 R-7 — Σ paidAmount for the row; net is cash-basis.
@@ -768,18 +867,25 @@ const buildRows = (data: PeriodData, from: Date, to: Date, groupBy: GroupBy, car
       row = {
         key,
         ...(rowCarId ? { carId: rowCarId } : {}),
-        contractAmount: 0, collected: 0, remaining: 0, expenses: 0, paidExpenses: 0, net: 0, netAccrued: 0, bookingsCount: 0, days: 0, bucketDays: bucketDaysFor(key),
+        contractAmount: 0, collected: 0, collectedCharges: 0, collectedTrue: 0, remaining: 0, expenses: 0, paidExpenses: 0, net: 0, netAccrued: 0, bookingsCount: 0, days: 0, bucketDays: bucketDaysFor(key),
       }
       rows.set(key, row)
     }
     return row
   }
   for (const b of data.bookings) {
+    // R3 B5 — rows are base-currency money; foreign bookings are in
+    // foreignTotals, never folded into a row 1:1. Occupancy days of a
+    // foreign booking still count (days are not money) via a zero row.
     const key = groupBy === 'car' ? b.carId : bucketKeyFor(new Date(Math.max(from.getTime(), b.from.getTime())), groupBy)
     const row = ensure(key, groupBy === 'car' ? b.carId : (carScoped ? b.carId : undefined))
-    row.contractAmount = round(row.contractAmount + b.contractAmount)
-    row.collected = round(row.collected + b.collected)
-    row.remaining = round(row.remaining + b.remaining)
+    if (b.currency === env.BASE_CURRENCY.toUpperCase()) {
+      row.contractAmount = round(row.contractAmount + b.contractAmount)
+      row.collected = round(row.collected + b.collected)
+      row.collectedCharges = round(row.collectedCharges + b.collectedCharges)
+      row.collectedTrue = round(row.collectedTrue + b.collectedTrue)
+      row.remaining = round(row.remaining + b.remaining)
+    }
     row.bookingsCount += 1
     if (groupBy === 'car') {
       row.days += b.intersectDays
@@ -869,7 +975,7 @@ const runBuilder = async (req: Request) => {
       }
     }
   }
-  const totals: Record<string, number> = { ...data.totals }
+  const totals: Record<string, number | null> = { ...data.totals }
   if (carId) {
     const days = data.bookings.reduce((s, b) => s + b.intersectDays, 0)
     totals.occupancyPct = round((days / data.periodDays) * 100)
@@ -881,7 +987,7 @@ const runBuilder = async (req: Request) => {
     const prevFrom = new Date(from.getTime() - length)
     const prev = await computePeriod(supplier, prevFrom, prevTo, carId, scope)
     // F7 / W3 R-7 — the comparison covers the new cash-basis figures too.
-    const metrics = ['contractAmount', 'collected', 'trashedCollected', 'rentRefunded', 'remaining', 'expenses', 'paidExpenses', 'net', 'netAccrued', 'bookingsCount'] as const
+    const metrics = ['contractAmount', 'collected', 'collectedCharges', 'collectedTrue', 'chargeIncome', 'incomeCollected', 'netTrue', 'netAccruedTrue', 'trashedCollected', 'rentRefunded', 'remaining', 'expenses', 'paidExpenses', 'net', 'netAccrued', 'bookingsCount'] as const
     const deltas: Record<string, { current: number, previous: number, delta: number, deltaPct: number | null }> = {}
     for (const metric of metrics) {
       const current = Number(totals[metric] || 0)
@@ -906,6 +1012,7 @@ const runBuilder = async (req: Request) => {
     ...(carId ? { carId } : {}),
     rows,
     totals,
+    foreignTotals: data.foreignTotals,
     ...(comparison ? { comparison } : {}),
   }
 }
@@ -944,6 +1051,8 @@ export const builderCsv = async (req: Request, res: Response) => {
       carTrashed: row.carTrashed ? 'true' : 'false',
       contractAmount: row.contractAmount,
       collected: row.collected,
+      collectedCharges: row.collectedCharges,
+      collectedTrue: row.collectedTrue,
       rentRefunded: '',
       remaining: row.remaining,
       expenses: row.expenses,
@@ -966,6 +1075,8 @@ export const builderCsv = async (req: Request, res: Response) => {
       carTrashed: 'false',
       contractAmount: result.totals.contractAmount,
       collected: result.totals.collected,
+      collectedCharges: result.totals.collectedCharges ?? '',
+      collectedTrue: result.totals.collectedTrue ?? '',
       rentRefunded: result.totals.rentRefunded,
       remaining: result.totals.remaining,
       expenses: result.totals.expenses,
@@ -1019,9 +1130,9 @@ export const drilldown = async (req: Request, res: Response) => {
     const bookingIds = bookings.map((b) => new mongoose.Types.ObjectId(b.id))
     const payments = bookingIds.length > 0 ? await RentalPayment.find({
       booking: { $in: bookingIds },
-      status: types.RentalPaymentStatus.Posted,
+      $or: postedStatusOr,
       ...(scope !== 'all' ? { method: { $in: SCOPE_METHODS[scope] } } : {}),
-    }).select('_id booking date amount direction purpose method').sort({ date: 1 }).limit(DRILLDOWN_LIMIT + 1).lean() as Array<Pick<env.RentalPayment, '_id' | 'booking' | 'date' | 'amount' | 'direction' | 'purpose' | 'method'>> : []
+    }).select('_id booking date amount direction purpose method currency').sort({ date: 1 }).limit(DRILLDOWN_LIMIT + 1).lean() as Array<Pick<env.RentalPayment, '_id' | 'booking' | 'date' | 'amount' | 'direction' | 'purpose' | 'method' | 'currency'>> : []
     const rentPayments = payments.filter((p) => !p.purpose || p.purpose === types.RentalPaymentPurpose.Rent)
     res.json({
       metricDictionaryVersion: METRIC_DICTIONARY_VERSION,
@@ -1035,13 +1146,15 @@ export const drilldown = async (req: Request, res: Response) => {
       scope,
       limit: DRILLDOWN_LIMIT,
       bookings: bookings.slice(0, DRILLDOWN_LIMIT).map((b) => ({
-        id: b.id, reference: b.reference || null, carId: b.carId, from: b.from, to: b.to, contractAmount: b.contractAmount, collected: b.collected, remaining: b.remaining,
+        id: b.id, reference: b.reference || null, carId: b.carId, from: b.from, to: b.to, contractAmount: b.contractAmount, collected: b.collected, collectedCharges: b.collectedCharges, collectedTrue: b.collectedTrue, currency: b.currency, remaining: b.remaining,
       })),
       payments: rentPayments.slice(0, DRILLDOWN_LIMIT).map((p) => ({
         id: p._id.toString(),
         bookingId: p.booking.toString(),
         date: p.date,
         amount: round((p.direction === types.RentalPaymentDirection.Debit ? -1 : 1) * Number(p.amount || 0)),
+        currency: p.currency || env.BASE_CURRENCY.toUpperCase(),
+        purpose: p.purpose || types.RentalPaymentPurpose.Rent,
       })),
       expenses: expenses.slice(0, DRILLDOWN_LIMIT).map((e) => ({
         id: e.id, carId: e.carId, date: e.date, amount: e.amount,
@@ -1202,6 +1315,13 @@ export const dashboardSummary = async (req: Request, res: Response) => {
         totals: {
           contractAmount: round(parts.reduce((s, p) => s + p.totals.contractAmount, 0)),
           collected: round(parts.reduce((s, p) => s + p.totals.collected, 0)),
+          collectedCharges: round(parts.reduce((s, p) => s + p.totals.collectedCharges, 0)),
+          collectedTrue: round(parts.reduce((s, p) => s + p.totals.collectedTrue, 0)),
+          collectionRateTruePct: null,
+          chargeIncome: round(parts.reduce((s, p) => s + p.totals.chargeIncome, 0)),
+          incomeCollected: round(parts.reduce((s, p) => s + p.totals.incomeCollected, 0)),
+          netTrue: round(parts.reduce((s, p) => s + p.totals.netTrue, 0)),
+          netAccruedTrue: round(parts.reduce((s, p) => s + p.totals.netAccruedTrue, 0)),
           trashedCollected: round(parts.reduce((s, p) => s + p.totals.trashedCollected, 0)),
           remaining: round(parts.reduce((s, p) => s + p.totals.remaining, 0)),
           expenses: round(parts.reduce((s, p) => s + p.totals.expenses, 0)),
@@ -1213,7 +1333,9 @@ export const dashboardSummary = async (req: Request, res: Response) => {
           untrackedExpenseAmount: round(parts.reduce((s, p) => s + p.totals.untrackedExpenseAmount, 0)),
           bookingsCount: parts.reduce((s, p) => s + p.totals.bookingsCount, 0),
         },
+        foreignTotals: parts.flatMap((p) => p.foreignTotals),
       }
+      data.totals.collectionRateTruePct = data.totals.contractAmount === 0 ? null : round((data.totals.collectedTrue / data.totals.contractAmount) * 100)
     } else {
       res.status(400).send('Agency filter required')
       return
@@ -1229,6 +1351,10 @@ export const dashboardSummary = async (req: Request, res: Response) => {
       scope,
       contractAmount: data.totals.contractAmount,
       collected: data.totals.collected,
+      collectedCharges: data.totals.collectedCharges,
+      collectedTrue: data.totals.collectedTrue,
+      collectionRateTruePct: data.totals.collectionRateTruePct,
+      foreignTotals: data.foreignTotals,
       trashedCollected: data.totals.trashedCollected,
       rentRefunded: data.totals.rentRefunded,
       remaining: data.totals.remaining,
@@ -1536,17 +1662,23 @@ const fleetAnalyticsFor = async (supplier: mongoose.Types.ObjectId, from: Date, 
   const excludedTrashedCar = { bookingsCount: 0, contractAmount: 0, collected: 0, expenses: 0 }
   for (const booking of data.bookings) {
     const row = byCar.get(booking.carId)
+    const isBase = booking.currency === env.BASE_CURRENCY.toUpperCase()
     if (!row) {
       excludedTrashedCar.bookingsCount += 1
-      excludedTrashedCar.contractAmount = round(excludedTrashedCar.contractAmount + booking.contractAmount)
-      excludedTrashedCar.collected = round(excludedTrashedCar.collected + booking.collected)
+      if (isBase) {
+        excludedTrashedCar.contractAmount = round(excludedTrashedCar.contractAmount + booking.contractAmount)
+        excludedTrashedCar.collected = round(excludedTrashedCar.collected + booking.collectedTrue)
+      }
       continue
     }
     row.bookingsCount += 1
     row.rentedDaysRaw += booking.intersectDays
-    row.contractAmount += booking.contractAmount
-    row.collected += booking.collected
-    row.remaining += booking.remaining
+    if (isBase) {
+      row.contractAmount += booking.contractAmount
+      // Fleet "collected" is the true collected (rent + charges).
+      row.collected += booking.collectedTrue
+      row.remaining += booking.remaining
+    }
   }
   for (const expense of data.expenses) {
     if (!expense.carId) {
@@ -1560,7 +1692,7 @@ const fleetAnalyticsFor = async (supplier: mongoose.Types.ObjectId, from: Date, 
     row.expenses += expense.amount
     row.paidExpenses += expense.paidAmount ?? 0
   }
-  return { analytics: computeFleetAnalytics([...byCar.values()], data.periodDays), periodTotals: data.totals, excludedTrashedCar }
+  return { analytics: computeFleetAnalytics([...byCar.values()], data.periodDays), periodTotals: data.totals, excludedTrashedCar, foreignTotals: data.foreignTotals }
 }
 
 export const fleetAnalytics = async (req: Request, res: Response) => {
@@ -1571,7 +1703,7 @@ export const fleetAnalytics = async (req: Request, res: Response) => {
       return
     }
     const { from, to } = resolveRange(req.query)
-    const { analytics, periodTotals, excludedTrashedCar } = await fleetAnalyticsFor(supplier, from, to)
+    const { analytics, periodTotals, excludedTrashedCar, foreignTotals } = await fleetAnalyticsFor(supplier, from, to)
     res.json({
       metricDictionaryVersion: METRIC_DICTIONARY_VERSION,
       currency: env.BASE_CURRENCY.toUpperCase(),
@@ -1581,6 +1713,7 @@ export const fleetAnalytics = async (req: Request, res: Response) => {
       ...analytics,
       periodTotals,
       excludedTrashedCar,
+      foreignTotals,
     })
   } catch (err) {
     logger.error('[reports.fleetAnalytics]', err)
@@ -1625,6 +1758,10 @@ export const monthlyValue = async (req: Request, res: Response) => {
       bookings: result.periodTotals.bookingsCount,
       contractAmount: result.periodTotals.contractAmount,
       collected: result.periodTotals.collected,
+      collectedCharges: result.periodTotals.collectedCharges,
+      collectedTrue: result.periodTotals.collectedTrue,
+      collectionRateTruePct: result.periodTotals.collectionRateTruePct,
+      foreignTotals: result.foreignTotals,
       trashedCollected: result.periodTotals.trashedCollected,
       remaining: result.periodTotals.remaining,
       expenses: result.periodTotals.expenses,

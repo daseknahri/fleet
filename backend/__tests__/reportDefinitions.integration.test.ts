@@ -142,7 +142,7 @@ describe('GA-P2-REPORT-DEFINITIONS-01 - metric dictionary v2026-12-25.1 verifica
     // R9-23 bumped it to 2026-12-02.1 (summary collected joins the contract universe).
     // W3Ext (B-02 / NEW-04) bumped it to 2026-12-02.2 (rentRefunded figure on both surfaces).
     // W3Ext fix (R2-B18 split) bumped it to 2026-12-25.1 (dashboard excludes live holds).
-    expect(res.body.metricDictionaryVersion).toBe('2026-12-25.1')
+    expect(res.body.metricDictionaryVersion).toBe('2026-12-28.2')
     expect(res.body.currency).toBe(env.BASE_CURRENCY.toUpperCase())
     expect(res.body.timezone).toBe('Africa/Casablanca')
     // Casablanca day boundaries for the selected local days, then every
