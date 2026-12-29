@@ -466,6 +466,9 @@ describe('F8 / W5 N2 — automatic pickup/return/overdue/expiry reminders', () =
     // event for it); overdue since 2 days ago, 200 unpaid.
     bookingPickup = await makeBooking(supplierA, carN2, new Date(now + day), new Date(now + 3 * day), 100, snapshot(100, 0))
     bookingReturn = await makeBooking(supplierA, carN2, new Date(now - 3 * day), new Date(now + day), 100, snapshot(100, 0))
+    // Return reminders fire for Active contracts only (P0 2026-12-18
+    // return stages); this car is already out.
+    await Booking.updateOne({ _id: bookingReturn._id }, { lifecycle: types.ContractLifecycle.Active })
     bookingOverdue = await makeBooking(supplierA, carN2, new Date(now - 5 * day), new Date(now - 2 * day), 200, snapshot(200, 0))
     scheduleN2 = await new MaintenanceSchedule({
       supplier: supplierA._id, car: carN2._id, type: types.MaintenanceExpenseType.Maintenance,
@@ -545,7 +548,9 @@ describe('F8 / W5 N3 — templates, delivery log and retry', () => {
   it('an agency sees only its own deliveries', async () => {
     const resB = await get(tokenB, '/api/notification-deliveries')
     expect(resB.status).toBe(200)
-    expect(resB.body.every((r: { supplier: string }) => String(r.supplier) === String(supplierB._id))).toBe(true)
+    // Supplier is populated ({ _id, fullName, ... }, Opfix26 C).
+    expect(resB.body.length).toBeGreaterThan(0)
+    expect(resB.body.every((r: { supplier: { _id: string } | string }) => String(typeof r.supplier === 'object' ? r.supplier._id : r.supplier) === String(supplierB._id))).toBe(true)
   })
 
   it('retry re-sends a failed in-app delivery and marks it sent', async () => {

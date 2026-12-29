@@ -7819,8 +7819,9 @@ export const confirmReservation = async (req: Request, res: Response) => {
     booking.confirmedBy = new mongoose.Types.ObjectId(scope.sessionUser._id.toString())
     booking.confirmedAt = new Date()
     // R13-LIFE-08 — payment deadline (user decision 7 Dec 2026):
-    // default 7 days before pickup (immediate — now — when pickup
-    // is within 7 days); an explicit paymentDueBy (ISO date) or
+    // default 7 days before pickup (due at pickup when pickup is
+    // within 7 days, opfix26 B — see defaultPaymentDueBy); an
+    // explicit paymentDueBy (ISO date) or
     // paymentDueInDays (number) in the body overrides it. The
     // deadline is a staff-queue trigger, never an auto-release: at
     // the deadline the hold surfaces on the confirmed-unpaid list +

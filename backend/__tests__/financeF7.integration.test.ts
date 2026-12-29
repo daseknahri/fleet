@@ -736,6 +736,9 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
   // (Reserved closed); the overdue-schedule guard is exercised through
   // the public checkout pay-later hold (Pending + 48h expireAt reserves
   // the car).
+  // Relative windows: the hardcoded Dec-2026 dates expired and
+  // checkout refused the past pickup before the maintenance guard.
+  const inDays = (n: number) => new Date(Date.now() + n * 86400000).toISOString()
   const bookingPayload = (from: string, to: string) => ({
     // R15 driver proof: anonymous checkout must carry the driver
     // object (the owner token is not the driver session).
@@ -769,7 +772,7 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
 
     const created = await post(ownerToken, '/api/maintenance-schedules', {
       car: m4car._id.toString(), title: 'F7 M4 oil service', type: types.MaintenanceExpenseType.Oil,
-      nextDueDate: '2027-06-01', intervalKm: 10000, lastServiceMileage: 40000,
+      nextDueDate: inDays(180), intervalKm: 10000, lastServiceMileage: 40000,
     })
     expect(created.status).toBe(201)
     scheduleId = created.body._id
@@ -785,7 +788,7 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
   })
 
   it('blocks a fresh booking on the car, naming the overdue schedule', async () => {
-    const first = await post(ownerToken, '/api/checkout', bookingPayload('2026-12-21T10:00:00.000Z', '2026-12-23T10:00:00.000Z'))
+    const first = await post(ownerToken, '/api/checkout', bookingPayload(inDays(2), inDays(4)))
     // No booking exists yet on this car — the first create is refused
     // by the overdue schedule, not by any overlap.
     expect(first.status).toBe(409)
@@ -796,12 +799,8 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
   it('blocks a restore while the schedule is overdue, and allows it once the schedule is completed', async () => {
     // A booking created before the schedule went overdue: create it
     // with the schedule temporarily completed, then trash + restore.
-    await put(ownerToken, `/api/maintenance-schedules/${scheduleId}`, {
-      car: m4car._id.toString(), title: 'F7 M4 oil service', type: types.MaintenanceExpenseType.Oil,
-      nextDueDate: '2027-06-01', intervalKm: 10000, lastServiceMileage: 40000,
-      status: types.MaintenanceScheduleStatus.Completed,
-    })
-    const created = await post(ownerToken, '/api/checkout', bookingPayload('2026-12-21T10:00:00.000Z', '2026-12-23T10:00:00.000Z'))
+    await MaintenanceSchedule.updateOne({ _id: scheduleId }, { status: types.MaintenanceScheduleStatus.Completed })
+    const created = await post(ownerToken, '/api/checkout', bookingPayload(inDays(2), inDays(4)))
     // Checkout answers 200 on success with { bookingId, ... }.
     expect(created.status).toBe(200)
     bookingId = created.body.bookingId
@@ -819,11 +818,11 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
 
     // Reopen the schedule (status back to a derived one) so it is
     // overdue by mileage again.
-    await put(ownerToken, `/api/maintenance-schedules/${scheduleId}`, {
-      car: m4car._id.toString(), title: 'F7 M4 oil service', type: types.MaintenanceExpenseType.Oil,
-      nextDueDate: '2027-06-01', intervalKm: 10000, lastServiceMileage: 40000,
-      status: types.MaintenanceScheduleStatus.Upcoming,
-    })
+    // Reopen by seeding the stored status: the PUT completion above
+    // rolled a successor alarm, and the duplicate guard rightly
+    // refuses reopening the original beside it.
+    await MaintenanceSchedule.deleteMany({ car: m4car._id, _id: { $ne: scheduleId } })
+    await MaintenanceSchedule.updateOne({ _id: scheduleId }, { status: types.MaintenanceScheduleStatus.Upcoming, lastServiceMileage: 40000 })
     const listed = await get(ownerToken, '/api/maintenance-schedules')
     const row = (listed.body as Array<{ _id: string, status: string }>)
       .find((r) => r._id === scheduleId)
@@ -836,15 +835,11 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
     expect(blocked.text).toContain('OVERDUE_MAINTENANCE')
     expect(blocked.text).toContain('F7 M4 oil service')
 
-    await put(ownerToken, `/api/maintenance-schedules/${scheduleId}`, {
-      car: m4car._id.toString(), title: 'F7 M4 oil service', type: types.MaintenanceExpenseType.Oil,
-      nextDueDate: '2027-06-01', intervalKm: 10000, lastServiceMileage: 40000,
-      status: types.MaintenanceScheduleStatus.Completed,
-    })
+    await MaintenanceSchedule.updateOne({ _id: scheduleId }, { status: types.MaintenanceScheduleStatus.Completed })
     const restored = await post(ownerToken, '/api/restore-bookings', { ids: [bookingId] })
     expect(restored.status).toBe(200)
 
-    const fresh = await post(ownerToken, '/api/checkout', bookingPayload('2026-12-28T10:00:00.000Z', '2026-12-30T10:00:00.000Z'))
+    const fresh = await post(ownerToken, '/api/checkout', bookingPayload(inDays(9), inDays(11)))
     expect(fresh.status).toBe(200)
     ids.push(new mongoose.Types.ObjectId(fresh.body.bookingId))
   })
@@ -856,7 +851,7 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
   it('surfaces a blocked payment confirmation on the 409 and confirms on retry once the schedule is completed', async () => {
     // The schedule is Completed after the restore test: checkout a new
     // pay-later hold first (checkout itself is blocked while overdue).
-    const created = await post(ownerToken, '/api/checkout', bookingPayload('2027-01-04T10:00:00.000Z', '2027-01-06T10:00:00.000Z'))
+    const created = await post(ownerToken, '/api/checkout', bookingPayload(inDays(16), inDays(18)))
     expect(created.status).toBe(200)
     const retryBookingId = created.body.bookingId as string
     ids.push(new mongoose.Types.ObjectId(retryBookingId))
@@ -872,11 +867,7 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
     const rentDue = Number((rentalTotal * (1 + vatRate / 100)).toFixed(2))
     expect(rentDue).toBeGreaterThan(0)
     // Reopen the schedule so it is overdue by mileage again.
-    await put(ownerToken, `/api/maintenance-schedules/${scheduleId}`, {
-      car: m4car._id.toString(), title: 'F7 M4 oil service', type: types.MaintenanceExpenseType.Oil,
-      nextDueDate: '2027-06-01', intervalKm: 10000, lastServiceMileage: 40000,
-      status: types.MaintenanceScheduleStatus.Upcoming,
-    })
+    await MaintenanceSchedule.updateOne({ _id: scheduleId }, { status: types.MaintenanceScheduleStatus.Upcoming, lastServiceMileage: 40000 })
     const listed = await get(ownerToken, '/api/maintenance-schedules')
     const row = (listed.body as Array<{ _id: string, status: string }>)
       .find((r) => r._id === scheduleId)
@@ -905,7 +896,7 @@ describe('F7 / W3 M-4 — mileage-aware due status blocks booking', () => {
 
     await put(ownerToken, `/api/maintenance-schedules/${scheduleId}`, {
       car: m4car._id.toString(), title: 'F7 M4 oil service', type: types.MaintenanceExpenseType.Oil,
-      nextDueDate: '2027-06-01', intervalKm: 10000, lastServiceMileage: 40000,
+      nextDueDate: inDays(180), intervalKm: 10000, lastServiceMileage: 40000,
       status: types.MaintenanceScheduleStatus.Completed,
     })
     const retried = await post(ownerToken, `/api/bookings/${retryBookingId}/refresh-payment-status`, {})

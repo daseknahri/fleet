@@ -189,7 +189,7 @@ const listApprovals = async (token: string) => {
 }
 
 describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
-  it('invoice issued at/above threshold produces a request; payments block until a non-requester approves', async () => {
+  it('invoice issued at/above threshold produces a request; payments block until the request is approved', async () => {
     const created = await request(app).post('/api/invoices').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: bookingBig._id.toString() })
     expect(created.status).toBe(201)
@@ -222,17 +222,18 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
       .send({ payment: payment.body._id })
     expect(blocked.status).toBe(409)
 
-    const selfDecide = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
-      .send({ decision: 'approved', reason: 'self attempt' })
-    expect(selfDecide.status).toBe(403)
-
     const foreignDecide = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, tokenB)
       .send({ decision: 'approved', reason: 'foreign attempt' })
     expect(foreignDecide.status).toBe(404)
 
-    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
-      .send({ decision: 'approved', reason: 'producer-02 approve' })
+    // 2026-12-22 owner ruling: the owner may decide their own
+    // request (a solo agency has no second person), with a reason,
+    // stamped as self-approval. Manager/counter self-decide stays
+    // refused (covered by the policy tests below).
+    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ decision: 'approved', reason: 'producer-02 owner approve' })
     expect(decided.status).toBe(200)
+    expect(String(decided.body.decisionReason || '')).toContain('[Owner self-approval]')
     expect(decided.body.status).toBe(bookcarsTypes.ApprovalDecision.Approved)
     expect(decided.body.decidedBy).toBeTruthy()
     expect(decided.body.decidedAt).toBeTruthy()
@@ -406,9 +407,15 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     expect(movement.body.status).toBe('pending')
     ids.cashMovements.push(movement.body._id)
 
-    // Close before confirmation: pending entry excluded from the expected balance
-    const closed = await request(app).post(`/api/cash/sessions/${sessionId}/close`).set(env.X_ACCESS_TOKEN, tokenA)
+    // Close before confirmation: the pending-entries gate refuses a
+    // bare close (acknowledgePending + carry reason required, the
+    // cashController close gate); carried explicitly, the pending
+    // entry stays out of the expected balance.
+    const refused = await request(app).post(`/api/cash/sessions/${sessionId}/close`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ countedClosingBalance: 1000 })
+    expect(refused.status).toBe(409)
+    const closed = await request(app).post(`/api/cash/sessions/${sessionId}/close`).set(env.X_ACCESS_TOKEN, tokenA)
+      .send({ countedClosingBalance: 1000, acknowledgePending: true, pendingCarryReason: 'Counter entry awaiting confirmation' })
     expect(closed.status).toBe(200)
     expect(closed.body.expectedClosingBalance).toBe(1000)
     expect(closed.body.discrepancy).toBe(0)

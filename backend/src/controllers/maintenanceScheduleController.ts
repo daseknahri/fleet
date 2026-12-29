@@ -331,10 +331,23 @@ await logAdminResourceAccess(req, row.supplier?.toString(), 'maintenance-schedul
       // re-save never rolls a second next schedule.
       const serviceDate = payload.lastServiceDate ? new Date(payload.lastServiceDate) : new Date()
       row.lastServiceDate = serviceDate
+      // R8 (2026-12-29): the edit form sends no service reading, so
+      // lastServiceMileage is the PREVIOUS service - rolling the
+      // successor from it put the next due in the past whenever the
+      // car had already crossed it (51,000 km car, 40,000 + 10,000
+      // schedule: successor due 50,000, immediately overdue, car
+      // still blocked after the service). This door's service
+      // reading is the car's current odometer, never below the
+      // recorded last service (complete-service's monotonic rule).
+      const carRow = await Car.findById(row.car).select('odometerKm').lean()
+      const serviceMileage = Math.max(row.lastServiceMileage || 0, carRow?.odometerKm || 0) || undefined
+      if (serviceMileage !== undefined) {
+        row.lastServiceMileage = serviceMileage
+      }
       await row.save()
-      await rollForwardSchedule(row as unknown as CompletableSchedule, serviceDate, row.lastServiceMileage)
-      if (row.lastServiceMileage !== undefined && row.lastServiceMileage !== null) {
-        await updateCarOdometerKm(row.car, row.lastServiceMileage)
+      await rollForwardSchedule(row as unknown as CompletableSchedule, serviceDate, serviceMileage)
+      if (serviceMileage !== undefined) {
+        await updateCarOdometerKm(row.car, serviceMileage)
       }
     }
     await row.populate([{ path: 'car', select: 'name licensePlate odometerKm' }, { path: 'supplier', select: 'fullName' }, { path: 'category', select: 'name color systemKey active' }])

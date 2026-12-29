@@ -323,6 +323,7 @@ export const issue = async (req: Request, res: Response) => {
     // disagree. Quote-converted invoices keep quote totals verbatim.
     // Tax: explicit override preserved; a snapshotted rate recomputes
     // on the new subtotal; VAT-off stays 0 (HT/TTC ruling untouched).
+    let invoiceTruth: Record<string, unknown> = {}
     if (!invoice.sourceQuote && invoiceBooking) {
       // Full-proc B: issuing while charges are still Pending would
       // print paper that omits them; once decided they can never
@@ -368,7 +369,20 @@ export const issue = async (req: Request, res: Response) => {
         invoice.taxAmount = Number((truth.rentalTotal * (invoice.taxRate / 100)).toFixed(2))
       }
       invoice.total = Number((invoice.subtotal + invoice.taxAmount).toFixed(2))
-      await invoice.save()
+      // R8 (2026-12-29): do NOT save here. The pre-claim save raced a
+      // concurrent issue of the same Draft (both saves on the same
+      // __v, loser VersionError -> 500, financeF7 R8-39). The truth
+      // fields ride the atomic claim $set below instead, so exactly
+      // one caller persists them and the loser 409s untouched.
+      invoiceTruth = {
+        lines: invoice.lines,
+        rentalPeriod: invoice.rentalPeriod,
+        depositKept: invoice.depositKept,
+        depositReturned: invoice.depositReturned,
+        subtotal: invoice.subtotal,
+        taxAmount: invoice.taxAmount,
+        total: invoice.total,
+      }
     }
     // M7 (Wave 1.4) — the approval request is produced BEFORE the invoice
     // is marked Issued: an above-threshold invoice must never exist
@@ -441,7 +455,7 @@ export const issue = async (req: Request, res: Response) => {
     try {
       const claimed = await Invoice.findOneAndUpdate(
         { _id: invoice._id, status: bookcarsTypes.InvoiceStatus.Draft },
-        { $set: { status: bookcarsTypes.InvoiceStatus.Issued, issuedAt, ...(issuedBy ? { issuedBy } : {}), ...(fiscalIdentity ? { fiscalIdentity } : {}), ...(clientSnapshot ? { clientSnapshot } : {}) } },
+        { $set: { ...invoiceTruth, status: bookcarsTypes.InvoiceStatus.Issued, issuedAt, ...(issuedBy ? { issuedBy } : {}), ...(fiscalIdentity ? { fiscalIdentity } : {}), ...(clientSnapshot ? { clientSnapshot } : {}) } },
         { new: true },
       )
       if (!claimed) {

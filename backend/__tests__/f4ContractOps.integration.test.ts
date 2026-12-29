@@ -904,8 +904,22 @@ describe('F4 / W1 #7 — disputes block completion until resolved', () => {
   }
 
   it('an open charge dispute blocks complete; resolving unblocks it', async () => {
-    const fixture = await makeFixture('dispute-charge', { status: bookcarsTypes.BookingStatus.Paid })
-    const { api } = await settle(fixture)
+    // On-time window (return due today): the default future window
+    // made the settle return an early return whose rent overpayment
+    // already covered the charge, and the ledger refuses collecting
+    // a rent-overpaid charge again in cash.
+    const fixture = await makeFixture('dispute-charge', { status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: -2, toOffsetDays: 0 })
+    const api = ops(fixture)
+    await payInFull(fixture)
+    // Pin the inspections inside the window: a "now" handover is
+    // after the scheduled return (LIFE-10 guard), and the return
+    // lands exactly at `to` so no early-return re-price fires.
+    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    expect(handed.status).toBe(201)
+    fixtureInspectionIds.push(handed.body.inspection._id)
+    const returned = await api.return({ occurredAt: fixture.booking.to.toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Small bumper mark', photoFiles: ['return.jpg'] })
+    expect(returned.status).toBe(201)
+    fixtureInspectionIds.push(returned.body.inspection._id)
     const charge = await api.createCharge({ type: bookcarsTypes.ContractChargeType.Damage, amount: 150, currency: 'MAD', reason: 'Bumper mark review' })
     expect(charge.status).toBe(201)
     fixtureChargeIds.push(charge.body._id)
@@ -944,7 +958,7 @@ describe('F4 / W1 #7 — disputes block completion until resolved', () => {
     })
     // R13-LIFE-07 — the deposit was collected and there is no
     // settlement: complete with an explicit disposition.
-    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
+    const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' } })
     expect(completed.status).toBe(200)
     expect(completed.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
   })
@@ -1059,10 +1073,10 @@ describe('Next pass - early return re-prices the rent and frees the car', () => 
     const api = ops(fixture)
     // Pin both inspections: the return to exactly 7 days after `from` (a
     // return "now" is 7 days + seconds, and the ceil day rule counts it as
-    // 8 days), and the handover 1 hour earlier - a return cannot predate
-    // its handover (C15), and the handover default "now" is seconds after
-    // the pinned return time.
-    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 7 * 86400000 - 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    // 8 days), and the handover at pickup (from + 1h) - actualDays counts
+    // handover -> return (actual sortie/retour), so a handover pinned
+    // just before the return would read as a 1-day rental.
+    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
     expect(handed.status).toBe(201)
     const returned = await api.return({ occurredAt: new Date(fixture.booking.from.getTime() + 7 * 86400000).toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Small bumper mark', photoFiles: ['return.jpg'] })
     expect(returned.status).toBe(201)
@@ -1159,7 +1173,7 @@ describe('F-07 follow-up — settlement preview rentalDays never null', () => {
     const fixture = await makeFixture('preview-early-return', { rentalTotal: 1400, fromOffsetDays: -7, toOffsetDays: 7 })
     await payInFull(fixture)
     const api = ops(fixture)
-    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 7 * 86400000 - 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
     expect(handed.status).toBe(201)
     const returned = await api.return({ occurredAt: new Date(fixture.booking.from.getTime() + 7 * 86400000).toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Small bumper mark', photoFiles: ['return.jpg'] })
     expect(returned.status).toBe(201)
@@ -1403,6 +1417,12 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     const charge = await ops(blocked).createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 100, currency: 'MAD', reason: 'R13B pending charge' })
     expect(charge.status).toBe(201)
     fixtureChargeIds.push(charge.body._id)
+    // Owner-created charges auto-approve (2026-12-23 ruling) and an
+    // Approved-unsettled charge is voided by cancel, not refused.
+    // The Pending state under test is the counter/threshold charge:
+    // seed it explicitly.
+    await ContractCharge.updateOne({ _id: charge.body._id }, { $set: { status: bookcarsTypes.ApprovalDecision.Pending }, $unset: { decidedBy: '', decidedAt: '', decisionNote: '' } })
+    expect((await ContractCharge.findById(charge.body._id).lean())?.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
     const refused = await updateAsAdmin(blocked.booking, bookcarsTypes.BookingStatus.Cancelled, {}, { reason: 'Client cancelled by phone', refundDecision: 'full' })
     expect(refused.status).toBe(409)
     expect(String(refused.text)).toContain('CANCEL_PENDING_CHARGES')
@@ -1413,7 +1433,9 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     expect(flipped.status).toBe(200)
     const stored = await Booking.findById(clean.booking._id).lean() as any
     expect(stored.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
-    expect(stored.cancellationRecord?.refundDecision).toBe('none')
+    // Doors v2: the explicit decision is recorded as stated (the
+    // old silent 'none' default no longer rewrites it).
+    expect(stored.cancellationRecord?.refundDecision).toBe('full')
     expect(stored.cancellationRecord?.reason).toBe('Client cancelled by phone')
   })
 
@@ -1422,6 +1444,9 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     const charge = await ops(blocked).createCharge({ type: bookcarsTypes.ContractChargeType.Fee, amount: 100, currency: 'MAD', reason: 'R13B bulk pending charge' })
     expect(charge.status).toBe(201)
     fixtureChargeIds.push(charge.body._id)
+    // Pending seed, as above: owner-created charges auto-approve.
+    await ContractCharge.updateOne({ _id: charge.body._id }, { $set: { status: bookcarsTypes.ApprovalDecision.Pending }, $unset: { decidedBy: '', decidedAt: '', decisionNote: '' } })
+    expect((await ContractCharge.findById(charge.body._id).lean())?.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
     const clean = await makeFixture('l03-bulk-clean')
     const refused = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
       ids: [blocked.booking._id.toString(), clean.booking._id.toString()],
@@ -1605,13 +1630,14 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     expect(new Date(row.paymentDueBy).toISOString()).toBe(deadline.toISOString())
     expect(new Date(row.confirmBy).toISOString()).toBe(deadline.toISOString())
 
-    // Pickup tomorrow: within 7 days, so the default is immediate (now).
+    // Pickup tomorrow: within 7 days, so the default is due at
+    // pickup (opfix26 B - never overdue before handover), not now.
     const immediate = await makeFixture('l08-immediate')
     const confirmed2 = await confirmAsAdmin(immediate.booking._id.toString(), {})
     expect(confirmed2.status).toBe(200)
     const stored2 = await Booking.findById(immediate.booking._id).lean() as any
     expect(stored2.paymentDueBy).toBeTruthy()
-    expect(Math.abs(new Date(stored2.paymentDueBy).getTime() - Date.now())).toBeLessThan(120000)
+    expect(Math.abs(new Date(stored2.paymentDueBy).getTime() - immediate.booking.from.getTime())).toBeLessThan(120000)
 
     // Pickup in 10 days: the default is 7 days before pickup.
     const far = await makeFixture('l08-far', { fromOffsetDays: 10, toOffsetDays: 12 })
@@ -1723,7 +1749,7 @@ describe('R13 Wave C group B - LIFE-12: overpayment disposition validation', () 
     const fixture = await makeFixture('early-return-bad-disposition', { rentalTotal: 1400, fromOffsetDays: -7, toOffsetDays: 7 })
     await payInFull(fixture)
     const api = ops(fixture)
-    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 7 * 86400000 - 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
+    const handed = await api.handover({ occurredAt: new Date(fixture.booking.from.getTime() + 3600000).toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
     expect(handed.status).toBe(201)
     const returned = await api.return({ occurredAt: new Date(fixture.booking.from.getTime() + 7 * 86400000).toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Small bumper mark', photoFiles: ['return.jpg'] })
     expect(returned.status).toBe(201)
