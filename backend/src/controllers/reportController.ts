@@ -1701,7 +1701,7 @@ export const carPdf = async (req: Request, res: Response) => {
     const [driverRows, expenseRows, supplierDoc] = await Promise.all([
       bookingIds.length > 0 ? Booking.find({ _id: { $in: bookingIds } }).populate({ path: 'driver', select: 'fullName' }).select('driver').lean() : [],
       MaintenanceExpense.find({ supplier, car: new mongoose.Types.ObjectId(carId), date: { $gte: from, $lte: to } }).select('date type amount').sort({ date: 1 }).lean(),
-      User.findById(supplier).select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city').lean(),
+      User.findById(supplier).select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city language').lean(),
     ])
     const driverByBooking = new Map<string, string>()
     for (const row of driverRows as Array<{ _id: mongoose.Types.ObjectId, driver?: { fullName?: string } | mongoose.Types.ObjectId }>) {

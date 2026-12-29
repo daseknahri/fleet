@@ -549,7 +549,7 @@ export const issue = async (req: Request, res: Response) => {
     try {
       const [emailSupplier, emailBooking] = await Promise.all([
         User.findById(fresh.supplier)
-          .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city printSettings')
+          .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city printSettings language')
           .lean(),
         Booking.findById(fresh.booking)
           .populate([
@@ -931,7 +931,7 @@ const sendInvoicePdf = async (res: Response, invoice: env.Invoice) => {
     }
     const [supplier, booking] = await Promise.all([
       User.findById(invoice.supplier)
-        .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city printSettings')
+        .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city printSettings language')
         .lean(),
       Booking.findById(invoice.booking)
         .populate([

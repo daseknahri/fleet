@@ -640,7 +640,7 @@ export const getQuotePdf = async (req: Request, res: Response) => {
     await logAdminResourceAccess(req, (quote.supplier as { _id?: unknown } | undefined)?._id?.toString() || quote.supplier?.toString(), 'quote:access')
     const [supplier, booking, client, car] = await Promise.all([
       User.findById(quote.supplier)
-        .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city printSettings')
+        .select('fullName email phone ice registreCommerce identifiantFiscal patente rib fiscalAddress city printSettings language')
         .lean(),
       quote.booking
         ? Booking.findById(quote.booking).populate([
