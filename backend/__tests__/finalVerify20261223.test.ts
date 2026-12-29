@@ -60,9 +60,9 @@ describe('final verify (23 Dec 2026)', () => {
   test('maintenance deletes lock synchronously and dead deletes are disabled', () => {
     const ui = read('admin/src/pages/Maintenance.tsx')
     expect(ui).toContain('const deleteBusyRef = useRef(false)')
-    expect(ui.match(/if \(deleteBusyRef\.current\) return/g)).toHaveLength(4)
-    expect(ui.match(/disabled=\{deleteBusy\}/g)).toHaveLength(4)
-    expect(ui).toContain('disabled={(expense.paidAmount ?? 0) > 0}')
+    expect(ui.match(/if \(deleteBusyRef\.current\) \{/g)).toHaveLength(4)
+    expect(ui.match(/disabled=\{deleteBusy \|\| deleteReason\.trim\(\)\.length < 3\}/g)).toHaveLength(4)
+    expect(ui).toContain('disabled={(rowMenu?.expense.paidAmount ?? 0) > 0}')
     expect(ui).toContain('strings.DELETE_BLOCKED_PAID')
     expect(ui).toContain('disabled={(workOrder.expenseCount || 0) > 0}')
     expect(ui).toContain('strings.DELETE_BLOCKED_LINKED')

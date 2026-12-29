@@ -35,32 +35,31 @@ describe('car documents compact rows (26 Dec 2026)', () => {
     expect(ui).toContain('deleteCarDocument')
   })
 
-  test('UpdateCar + CreateCar: one documents block, help collapsed', () => {
+  test('UpdateCar + CreateCar: no documents block in the car form (27 Dec dedup)', () => {
     for (const page of ['admin/src/pages/UpdateCar.tsx', 'admin/src/pages/CreateCar.tsx']) {
       const ui = read(page)
-      expect(ui.split('strings.DOCUMENTS_HEADING').length - 1).toBe(1)
-      // Long help is behind the (?) icon, not a paragraph.
-      expect(ui).toContain('HelpIcon text={`${strings.DOCUMENTS_HELP} ${helpStrings.CAR_C30}`}')
-      expect(ui).not.toContain('<p style={{ fontSize: 13, margin: \'8px 0 0\' }}>{strings.DOCUMENTS_HELP}</p>')
-      // No separate full-width expiry pickers left.
+      // Papers/documents live in Expenses > Cars, one door; the car
+      // form is identity + rental terms only.
+      expect(ui).not.toContain('strings.DOCUMENTS_HEADING')
+      expect(ui).not.toContain('onExpiryChange={handlePaperExpiryChange}')
       expect(ui).not.toContain('label={strings.INSURANCE_EXPIRY}')
       expect(ui).not.toContain('label={strings.TECHNICAL_INSPECTION_EXPIRY}')
       expect(ui).not.toContain('label={strings.VIGNETTE_EXPIRY}')
-      expect(ui).toContain('onExpiryChange={handlePaperExpiryChange}')
       // Insurance long help collapsed into details.
       expect(ui).toContain('<details className="car-help-details">')
       expect(ui).toContain('strings.INSURANCE_HELP_TITLE')
     }
     const update = read('admin/src/pages/UpdateCar.tsx')
-    expect(update).toContain('section="documents"')
-    expect(update).toContain('expiries={{')
+    expect(update).toContain('<CarMedia car={car} section="gallery" />')
+    expect(update).toContain('simpleStrings.PAPERS_AND_EXPENSES')
     const create = read('admin/src/pages/CreateCar.tsx')
-    expect(create).toContain('<CarPaperRows')
-    // 26 Dec 2026 late: files stage on create and upload after
-    // save (uploadDisabled made "add file" do nothing on new cars).
     expect(create).not.toContain('uploadDisabled')
-    expect(create).toContain('pendingDocuments')
-    expect(create).toContain('strings.DOCUMENTS_AFTER_SAVE')
+    // After create, one next-step dialog offers the papers door.
+    expect(create).toContain('simpleStrings.ADD_PAPERS_EXPENSES')
+    expect(create).toContain('/maintenance?tab=cars&car=${createdCarId}&add=car')
+    // The documents rows themselves live in Expenses > Cars.
+    const section = read('admin/src/components/CarExpensesSection.tsx')
+    expect(section).toContain('<CarMedia car={car} section="documents" filesOnly />')
   })
 
   test('compact CSS: small rows, RTL logical properties', () => {

@@ -18,24 +18,18 @@ const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8')
 const pages = ['admin/src/pages/CreateCar.tsx', 'admin/src/pages/UpdateCar.tsx']
 
 describe('car form simplify: financing+insurance into collapsed More (27 Dec 2026)', () => {
-  test.each(pages)('%s: documents visible, financing+insurance inside collapsed More', (page) => {
+  test.each(pages)('%s: no documents/financing fields; insurance terms inside collapsed More', (page) => {
     const ui = read(page)
-    const docs = ui.indexOf('strings.DOCUMENTS_HEADING')
     const more = ui.indexOf('strings.CAR_MORE_OPTIONAL')
-    expect(docs).toBeGreaterThan(-1)
-    expect(more).toBeGreaterThan(docs)
-    // One-line paper rows stay, before More, with amount/expiry.
-    const rows = ui.indexOf('amounts={{ insurance', docs)
-    expect(rows).toBeGreaterThan(docs)
-    expect(rows).toBeLessThan(more)
-    // Everything money/insurance-detail sits after the More summary.
+    expect(more).toBeGreaterThan(-1)
+    // 27 Dec dedup: documents, paper rows and financing fields left
+    // the car form entirely (Expenses > Cars is the one door).
+    expect(ui).not.toContain('strings.DOCUMENTS_HEADING')
+    expect(ui).not.toContain('strings.FINANCING_HEADING')
+    expect(ui).not.toContain("register('financingInstalmentAmount')")
+    expect(ui).not.toContain("register('insuranceProvider')")
+    // Insurance type/franchise are rental terms: after the More summary.
     for (const marker of [
-      'strings.FINANCING_HEADING',
-      "register('financingInstalmentAmount')",
-      "register('financingPurchasePrice')",
-      "register('financingLender')",
-      "register('insuranceProvider')",
-      "register('insurancePolicyNumber')",
       'strings.INSURANCE_TYPE',
       "register('franchiseAmount')",
     ]) {
@@ -57,10 +51,10 @@ describe('car form simplify: financing+insurance into collapsed More (27 Dec 202
     expect(ui).toContain('insuranceProvider: data.insuranceProvider')
     expect(ui).toContain('insurancePolicyNumber: data.insurancePolicyNumber')
     expect(ui).toContain('insuranceType:')
-    // Paper amount/expiry auto-due inputs untouched.
+    // Existing paper amounts round-trip on the payload untouched.
     expect(ui).toContain('insuranceAmount')
-    expect(ui).toContain('handlePaperAmountChange')
-    expect(ui).toContain('handlePaperExpiryChange')
+    expect(ui).not.toContain('handlePaperAmountChange')
+    expect(ui).not.toContain('handlePaperExpiryChange')
   })
 
   test('UpdateCar: saved financing/insurance values load back into More fields', () => {

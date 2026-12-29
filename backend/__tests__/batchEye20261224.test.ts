@@ -111,7 +111,7 @@ describe('wiring pins', () => {
   it('admin QR: merge helper, distinct count, leg warning, expiry disable, copy link, video removal', () => {
     const admin = read('../admin/src/components/ContractOperations.tsx')
     expect(admin).toContain('mergePhoneMedia')
-    expect(admin).toContain('distinctReceivedCount(phoneMedia)')
+    expect(admin).toContain('distinctReceivedCount(phoneMedia.filter((m) => m.type === qrLink.type))')
     expect(admin).toContain('qrLegSwitchNeedsWarning')
     expect(admin).toContain('strings.QR_LEG_SWITCH_WARNING')
     expect(admin).toContain('qrExpired')
@@ -138,7 +138,7 @@ describe('wiring pins', () => {
     expect(maint).toContain('completionFeedbackForService(result.nextSchedule)')
     expect(maint).toContain('const canManageExpenses = !!agencyPermissions?.loaded')
     expect(maint).toContain('AgencyPermission.ManageCash')
-    expect(maint).toContain('strings.REVERSE_OWNER_ONLY')
+    expect(maint).toContain('const canReversePayment = !!agencyPermissions?.loaded && agencyPermissions.can(AgencyPermission.ManageCash)')
     const cash = read('../admin/src/pages/CashJournal.tsx')
     expect(cash).toContain('const canManageCash = !!agencyPermissions?.loaded')
     expect(cash).toContain('const canRecordCash = !!agencyPermissions?.loaded')

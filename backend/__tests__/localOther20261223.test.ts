@@ -11,7 +11,7 @@ describe('local other bugs (23 Dec 2026)', () => {
     for (const page of ['Agents', 'Reminders', 'Imports', 'Invoices', 'CreateUser']) {
       expect(read(`admin/src/pages/${page}.tsx`)).toContain('SupplierSelectList')
     }
-    expect(read('admin/src/pages/Maintenance.tsx')).toContain('isAdmin && !selected && !form.car')
+    expect(read('admin/src/pages/Maintenance.tsx')).toContain("isAdmin && !selected && form.car === 'agency'")
     expect(read('packages/bookcars-types/index.ts')).toContain('Selector only: platform admin naming the agency')
   })
 

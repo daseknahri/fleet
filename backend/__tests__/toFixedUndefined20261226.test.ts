@@ -60,7 +60,7 @@ describe('direct .toFixed sweep (admin + frontend)', () => {
     const payments = readRepo('admin/src/pages/Payments.tsx')
     expect(payments).not.toMatch(/collectionRatePct === null \? '—' : `\$\{collections\.collectionRatePct\.toFixed/)
     expect(payments).toContain('collectionRatePct')
-    expect(payments).toContain('Number.isFinite(collections.collectionRatePct)')
+    expect(payments).toContain('Number.isFinite(collections.collectionRateTruePct ?? collections.collectionRatePct)')
   })
 
   test('car rating renders only for a finite number (admin + frontend)', () => {

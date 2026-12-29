@@ -75,18 +75,21 @@ describe('Harden 26 Dec 2026 - QuickCreate guards and one category list', () => 
   const src = read('../admin/src/components/QuickCreate.tsx')
 
   it('expense / agent / invite use the shared form guards', () => {
-    expect(src).toContain('isMoneyValue(expenseAmount)')
-    expect(src).toContain('isOdometerValue(expenseMileage, true)')
+    // QuickCreate expense is a door to the one expense wizard now;
+    // the wizard carries the shared money guard.
+    expect(src).toContain("navigate('/maintenance?add=expense')")
+    const wizard = read('../admin/src/components/AddExpenseWizard.tsx')
+    expect(wizard).toContain('isMoneyValue(amount)')
     expect(src).toContain('isCommissionValueValid(agentMode, agentValue)')
     expect(src).toContain('teamMemberFormValid(')
     expect(src).not.toContain('commissionValue: Number(agentValue)')
   })
 
-  it('agency expense picks an active owner category; admin keeps the type door', () => {
-    expect(src).toContain('MaintenanceCategoryService.list()')
-    expect(src).toContain('row.active')
-    expect(src).toContain('category: chosenCategory?._id')
-    expect(src).toContain('maintenanceStrings.CATEGORY')
+  it('expense wizard picks from the one category list, scoped by kind', () => {
+    const wizard = read('../admin/src/components/AddExpenseWizard.tsx')
+    expect(wizard).toContain('MaintenanceCategoryService.list()')
+    expect(wizard).toContain('categoryInScopeKind(row, scope, kind)')
+    expect(wizard).toContain('category: categoryId || null')
   })
 
   it('quick booking carries the midnight confirm switch and payload flag', () => {

@@ -40,11 +40,10 @@ const byId = (snapshot: never) => Object.fromEntries(
 )
 
 describe('batch eye reservation+setup fixes (24 Dec 2026)', () => {
-  test('RIB is exactly 24 digits: 25 digits, IBAN shape and letters never tick', () => {
+  test('RIB is exactly 24 digits: 25 digits and letters never tick; MA IBAN canonicalises', () => {
     for (const rib of [
       '2307801234567890123456789', // 25 digits
       '23078012345678901234567', // 23 digits
-      'MA64230780123456789012345678', // IBAN shape, not the 24-digit RIB
       'FR1420041010050500013M02606', // foreign IBAN
       '23078012345678901234567A', // letter inside
       '000000000000000000000000', // placeholder zeros
@@ -56,6 +55,12 @@ describe('batch eye reservation+setup fixes (24 Dec 2026)', () => {
     const ok = base()
     ok.supplier.rib = '230 780 123456789012345678'
     expect(byId(ok as never)['whatsapp-rib'].status).toBe('done')
+    // A Moroccan IBAN (MA + 2 check digits + the 24-digit RIB) names
+    // the same account and ticks via canonicalRib; the two-homes
+    // mismatch guard compares canonical forms.
+    const iban = base()
+    iban.supplier.rib = 'MA64230780123456789012345678'
+    expect(byId(iban as never)['whatsapp-rib'].status).toBe('done')
   })
 
   test('ICE is 15 digits only: letters around 15 digits never tick', () => {
@@ -127,7 +132,7 @@ describe('batch eye reservation+setup fixes (24 Dec 2026)', () => {
     expect(ui).toContain('const moneyKnown = !!money')
     expect(ui).toContain('strings.MONEY_UNKNOWN')
     // Zero-deposit claim only when money is known.
-    expect(ui).toContain('moneyKnown && heldAuto <= 0')
+    expect(ui).toContain("moneyKnown && depositState === 'none'")
     expect(ui).not.toContain('depositAmount === undefined || depositAmount === null || Number(depositAmount) <= 0')
     // Complete button + ask + action all refuse unknown money.
     expect(ui).toContain('disabled={busy || loading || !moneyKnown')

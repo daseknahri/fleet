@@ -45,15 +45,17 @@ describe('car form paper/credit rows (adjusted C)', () => {
       expect(ui).not.toContain('syncCarPaperObligations({')
       expect(ui).toContain('insuranceAmount:')
       expect(ui).toContain('gpsExpiryDate:')
-      expect(ui).toContain('onAmountChange={handlePaperAmountChange}')
-      expect(ui).toContain('gpsNextDue={gpsNextDueDate || null}')
-      // 27 Dec 2026 simplify: ALL financing behind the collapsed
-      // optional More (money managed in Due/Finance).
+      // 27 Dec 2026 dedup: paper rows left the car form (one door in
+      // Expenses > Cars); existing amounts round-trip on the payload.
+      expect(ui).not.toContain('onAmountChange={handlePaperAmountChange}')
+      expect(ui).not.toContain('strings.DOCUMENTS_HEADING')
+      // Insurance type/franchise (rental terms) sit in the collapsed
+      // optional More; financing fields are gone from the form.
       expect(ui).toContain('strings.CAR_MORE_OPTIONAL')
       expect(ui).not.toContain('strings.FINANCING_MORE_DETAILS')
-      expect(ui.indexOf("register('financingInstalmentAmount')"))
+      expect(ui.indexOf('strings.INSURANCE_TYPE'))
         .toBeGreaterThan(ui.indexOf('strings.CAR_MORE_OPTIONAL'))
-      expect(ui.indexOf('label={strings.NEXT_DUE_DATE}'))
+      expect(ui.indexOf("register('franchiseAmount')"))
         .toBeGreaterThan(ui.indexOf('strings.CAR_MORE_OPTIONAL'))
     }
     // Update loads amounts back from obligations / paperRows.
@@ -105,14 +107,15 @@ describe('expense dues pay dialog (adjusted C)', () => {
     expect(sync).toContain('renewalMove')
   })
 
-  test('manual bills oil/other maintenance only; agency expense stays', () => {
+  test('recurrent work is work types only; agency expense stays', () => {
     const ui = read('admin/src/pages/Maintenance.tsx')
-    const paperTypes = ui.slice(ui.indexOf('const PAPER_TYPES'), ui.indexOf('const typeLabel'))
-    for (const type of ['Insurance', 'Vignette', 'VisiteTechnique', 'LoanPayment', 'Rent', 'Salaries']) {
-      expect(paperTypes).toContain(`MaintenanceExpenseType.${type}`)
+    // Paper/money types (insurance, loan, rent...) are not recurrent
+    // work: a schedule of those types would double-count the money.
+    const scheduleTypes = ui.slice(ui.indexOf('const SCHEDULE_TYPES'), ui.indexOf('const typeLabel'))
+    for (const type of ['Insurance', 'Vignette', 'LoanPayment', 'Rent', 'Salaries']) {
+      expect(scheduleTypes).not.toContain(`MaintenanceExpenseType.${type}`)
     }
     // Recurrent work keeps oil + visite work.
-    const scheduleTypes = ui.slice(ui.indexOf('const SCHEDULE_TYPES'), ui.indexOf('const PAPER_TYPES'))
     expect(scheduleTypes).toContain('MaintenanceExpenseType.Oil')
     expect(scheduleTypes).toContain('MaintenanceExpenseType.VisiteTechnique')
     // Manual agency (no car) expense door unchanged.

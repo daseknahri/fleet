@@ -18,15 +18,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8')
 
 describe('car document upload + one-line papers (26 Dec 2026)', () => {
-  test('CreateCar: files stage before save and upload after create', () => {
+  test('CreateCar: no staged upload in the form; papers door after create (27 Dec dedup)', () => {
     const ui = read('admin/src/pages/CreateCar.tsx')
     expect(ui).not.toContain('uploadDisabled')
-    expect(ui).toContain('pendingDocuments')
-    expect(ui).toContain('onUpload=')
-    expect(ui).toContain('uploadCarDocument(car._id')
-    // A failed staged upload lands on the saved car, never loses it.
-    expect(ui).toContain('DOCUMENTS_UPLOAD_FAILED')
-    expect(ui).toContain('`/update-car?cr=${car._id}`')
+    expect(ui).not.toContain('pendingDocuments')
+    // One next step after save: add papers/expenses in Expenses > Cars,
+    // where the saved-car upload path (CarMedia) owns the files.
+    expect(ui).toContain('simpleStrings.ADD_PAPERS_EXPENSES')
+    expect(ui).toContain('/maintenance?tab=cars&car=${createdCarId}&add=car')
+    const section = read('admin/src/components/CarExpensesSection.tsx')
+    expect(section).toContain('<CarMedia car={car} section="documents" filesOnly />')
   })
 
   test('CarMedia: status dot only, no chips, upload icon, accept+validate', () => {

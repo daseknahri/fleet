@@ -22,23 +22,22 @@ describe('car documents one section (22 Dec 2026)', () => {
     expect(ui).toMatch(/section !== 'gallery'/)
   })
 
-  test('UpdateCar: gallery at top, documents inside expiry section', () => {
+  test('UpdateCar: gallery at top, documents in Expenses > Cars (27 Dec dedup)', () => {
     const ui = read('admin/src/pages/UpdateCar.tsx')
     expect(ui).toContain('<CarMedia car={car} section="gallery" />')
-    // 26 Dec 2026 compact rows: documents CarMedia now also receives
-    // the form expiry dates (one row per paper, no duplicate fields).
-    expect(ui).toContain('section="documents"')
-    expect(ui).toContain('onExpiryChange={handlePaperExpiryChange}')
-    const dates = ui.indexOf('strings.DOCUMENTS_HEADING')
-    const files = ui.indexOf('section="documents"')
-    expect(dates).toBeGreaterThan(-1)
-    expect(files).toBeGreaterThan(dates)
-    // exactly one Documents heading in the form
-    expect(ui.split('strings.DOCUMENTS_HEADING').length - 1).toBe(1)
+    // No documents section in the car form any more: one link to
+    // Expenses > Cars, where CarExpensesSection renders the rows.
+    expect(ui).not.toContain('section="documents"')
+    expect(ui).not.toContain('strings.DOCUMENTS_HEADING')
+    expect(ui).toContain('simpleStrings.PAPERS_AND_EXPENSES')
+    const section = read('admin/src/components/CarExpensesSection.tsx')
+    expect(section).toContain('<CarMedia car={car} section="documents" filesOnly />')
   })
 
-  test('CreateCar tells where files go after first save, all languages', () => {
-    expect(read('admin/src/pages/CreateCar.tsx')).toContain('strings.DOCUMENTS_AFTER_SAVE')
+  test('CreateCar offers the papers door after first save, strings in all languages', () => {
+    const create = read('admin/src/pages/CreateCar.tsx')
+    expect(create).toContain('simpleStrings.ADD_PAPERS_EXPENSES')
+    expect(create).toContain('/maintenance?tab=cars&car=${createdCarId}&add=car')
     const lang = read('admin/src/lang/create-car.ts')
     expect(lang.split('DOCUMENTS_AFTER_SAVE:').length - 1).toBe(4)
   })

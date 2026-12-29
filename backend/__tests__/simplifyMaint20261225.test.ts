@@ -6,13 +6,13 @@ const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'ut
 describe('Simplify maintenance 2026-12-25 - recurrent due now, one form', () => {
   const maintenance = read('../admin/src/pages/Maintenance.tsx')
 
-  it('due-now recurrent panel is first, before monthly panel and expenses', () => {
-    const due = maintenance.indexOf('strings.DUE_NOW}')
+  it('due-now panel is first, before the recurrent panel and car expenses', () => {
+    const due = maintenance.indexOf('aria-label={strings.DUE_NOW}')
     const monthly = maintenance.indexOf('<RecurringObligations')
-    const guide = maintenance.indexOf('<MaintenanceGuide />')
+    const cars = maintenance.indexOf('aria-label={simpleStrings.TAB_CARS}')
     expect(due).toBeGreaterThan(-1)
     expect(due).toBeLessThan(monthly)
-    expect(guide).toBeGreaterThan(monthly)
+    expect(cars).toBeGreaterThan(monthly)
   })
 
   it('complete form carries cost + paid-how and records expense/payment once', () => {
@@ -34,13 +34,12 @@ describe('Simplify maintenance 2026-12-25 - recurrent due now, one form', () => 
     expect(maintenance).toContain('openCompleteService(target)')
   })
 
-  it('car papers / monthly payments live in Cash Journal, compact, same flow', () => {
+  it('car papers / monthly payments live in Maintenance; Cash Journal shows the due banner', () => {
+    expect(maintenance).toContain('<RecurringObligations')
     const cash = read('../admin/src/pages/CashJournal.tsx')
-    expect(cash).toContain('<RecurringObligations')
-    expect(cash).toContain('compact')
+    expect(cash).toContain('<DueCountBanner />')
     expect(cash).toContain('CashMovementSource.ExpensePayment')
     const recurring = read('../admin/src/components/RecurringObligations.tsx')
-    expect(recurring).toContain('compact?: boolean')
     expect(recurring).toContain('onPaid?.()')
   })
 
