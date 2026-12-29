@@ -67,6 +67,9 @@ const CreateSupplier = () => {
       priceChangeRate: '',
       supplierCarLimit: '',
       notifyAdminOnNewCar: false,
+      // Publish gate: a new agency starts hidden from the public
+      // storefront; publish from the supplier form when ready.
+      publiclyListed: false,
       ice: '',
       registreCommerce: '',
       identifiantFiscal: '',
@@ -82,6 +85,7 @@ const CreateSupplier = () => {
   const payLater = useWatch({ control, name: 'payLater' })
   const licenseRequired = useWatch({ control, name: 'licenseRequired' })
   const notifyAdminOnNewCar = useWatch({ control, name: 'notifyAdminOnNewCar' })
+  const publiclyListed = useWatch({ control, name: 'publiclyListed' })
   const vatEnabled = useWatch({ control, name: 'vatEnabled' })
 
   const onBeforeUpload = () => {
@@ -153,6 +157,7 @@ const CreateSupplier = () => {
         priceChangeRate: data.priceChangeRate ? Number(data.priceChangeRate) : undefined,
         supplierCarLimit: data.supplierCarLimit ? Number(data.supplierCarLimit) : undefined,
         notifyAdminOnNewCar: data.notifyAdminOnNewCar,
+        publiclyListed: !!data.publiclyListed,
         ice: data.ice?.trim() || undefined,
         registreCommerce: data.registreCommerce?.trim() || undefined,
         identifiantFiscal: data.identifiantFiscal?.trim() || undefined,
@@ -286,6 +291,23 @@ const CreateSupplier = () => {
                 )}
                 label={commonStrings.NOTIFY_ADMIN_ON_NEW_CAR}
               />
+            </FormControl>
+
+            <FormControl fullWidth margin="dense">
+              <FormControlLabel
+                control={(
+                  <Switch
+                    {...register('publiclyListed')}
+                    checked={!!publiclyListed}
+                    onChange={(e) => {
+                      setValue('publiclyListed', e.target.checked)
+                    }}
+                    color="primary"
+                  />
+                )}
+                label={strings.PUBLICLY_LISTED}
+              />
+              <FormHelperText>{strings.PUBLICLY_LISTED_HELP}</FormHelperText>
             </FormControl>
 
             <FormControl fullWidth margin="dense">

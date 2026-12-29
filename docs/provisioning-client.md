@@ -29,6 +29,7 @@ existing folder and never prints secrets.
 | Concern | Env |
 |---|---|
 | Brand (titles, PDFs, emails) | `BC_WEBSITE_NAME` + `VITE_BC_WEBSITE_NAME` (build arg) |
+| Storefront identity (name, taglines, address, phone/WhatsApp, email, socials, logo, banner) | `VITE_BC_BRAND_*` (build args, written by the provision script; production build fails loud while a required one is missing/TODO) |
 | Document numbers | `BC_DOCUMENT_PREFIX` (new documents only) |
 | Hosts | `BC_API_HOST`, `BC_ADMIN_HOST`, `BC_FRONTEND_HOST`, `VITE_BC_API_HOST` (build arg) |
 | Cookie scope | `BC_AUTH_COOKIE_DOMAIN` |
@@ -41,8 +42,18 @@ existing folder and never prints secrets.
   that commit and the host gate is green-green; one redeploy, then
   verify `/health` reports the commit.
 - No TEST data, no seed supplier name, on a paying client's stack.
-  The storefront stays unlisted (`publiclyListed` unset/false)
-  until the agency is ready to be public.
+  A new agency is created hidden (`publiclyListed=false` by default;
+  legacy rows without the flag stay listed) and each new car starts
+  unlisted. Publish from the admin supplier form ("Published on the
+  public website") only when setup + go-live checklist pass; the
+  same toggle hides it again. Cars publish per car ("Listed in
+  search results").
+- Storefront identity is never a code default: the current client
+  (ZHO) values exist only as the explicit example in
+  `frontend/.env.example` / `frontend/.env.docker.example`. Before
+  the next production deploy of ANY stack, set its full
+  `VITE_BC_BRAND_*` set in Coolify env or the frontend build fails
+  (by design - the previous identity must never leak onto a copy).
 - Daily backup + off-host copy + restore drill per stack, Coolify
   env included in the backup.
 - Cash / wire / WhatsApp-confirm first; Stripe/PayPal stay disabled

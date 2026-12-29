@@ -128,12 +128,12 @@ const env = {
   isProduction: import.meta.env.VITE_NODE_ENV === 'production',
   isSafari: /^((?!chrome|android).)*safari/i.test(navigator.userAgent),
 
-  WEBSITE_NAME: (() => {
-    const raw = String(import.meta.env.VITE_BC_WEBSITE_NAME || '').trim()
-    // ZHO brand apply: the old 'Gestion Auto' build arg must not
-    // resurrect the old storefront name on the ZHO front.
-    return raw && raw !== 'Gestion Auto' && raw !== 'BookCars' ? raw : 'ZHO Luxury Car'
-  })(),
+  // Storefront identity comes from VITE_BC_BRAND_NAME (brandCore.ts);
+  // the platform name is only the neutral dev placeholder. A
+  // production build without brand env fails in vite.config.ts.
+  WEBSITE_NAME: String(import.meta.env.VITE_BC_BRAND_NAME || '').trim()
+    || String(import.meta.env.VITE_BC_WEBSITE_NAME || '').trim()
+    || 'Gestion Auto',
 
   APP_TYPE: bookcarsTypes.AppType.Frontend,
   API_HOST: resolveApiHost(),
@@ -177,7 +177,7 @@ const env = {
   SET_LANGUAGE_FROM_IP: (import.meta.env.VITE_BC_SET_LANGUAGE_FROM_IP && import.meta.env.VITE_BC_SET_LANGUAGE_FROM_IP.toLowerCase()) === 'true',
   GOOGLE_ANALYTICS_ENABLED: (import.meta.env.VITE_BC_GOOGLE_ANALYTICS_ENABLED && import.meta.env.VITE_BC_GOOGLE_ANALYTICS_ENABLED.toLowerCase()) === 'true',
   GOOGLE_ANALYTICS_ID: String(import.meta.env.VITE_BC_GOOGLE_ANALYTICS_ID),
-  CONTACT_EMAIL: import.meta.env.VITE_BC_CONTACT_EMAIL || 'zholuxurycar86@gmail.com',
+  CONTACT_EMAIL: import.meta.env.VITE_BC_CONTACT_EMAIL || import.meta.env.VITE_BC_BRAND_EMAIL || '',
   DEPOSIT_FILTER_VALUE_1: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_1), 10),
   DEPOSIT_FILTER_VALUE_2: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_2), 10),
   DEPOSIT_FILTER_VALUE_3: Number.parseInt(String(import.meta.env.VITE_BC_DEPOSIT_FILTER_VALUE_3), 10),
@@ -193,7 +193,7 @@ const env = {
   // Moroccan): the old default was Algeria (34.0268755, 1.65284),
   // and the deployed env still points at New York — neither is a
   // useful fallback for this site.
-  MAP_LATITUDE: Number(String(import.meta.env.VITE_BC_MAP_LATITUDE || '35.7595')), // Tanger (ZHO base)
+  MAP_LATITUDE: Number(String(import.meta.env.VITE_BC_MAP_LATITUDE || '35.7595')), // default map centre; per-client env overrides
   MAP_LONGITUDE: Number(String(import.meta.env.VITE_BC_MAP_LONGITUDE || '-5.8340')),
   MAP_ZOOM: Number(String(import.meta.env.VITE_BC_MAP_ZOOM || '12')),
   PASSWORD_MIN_LENGTH: 6,

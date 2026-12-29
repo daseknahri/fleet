@@ -28,6 +28,9 @@ export const makeSchema = (existingPhone?: string, existingWhatsappNumber?: stri
     priceChangeRate: z.string().refine((val) => !val || /^-?\d+(\.\d+)?$/.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
     supplierCarLimit: z.string().refine((val) => !val || /^\d+$/.test(val), { message: commonStrings.FIELD_NOT_VALID }).optional(),
     notifyAdminOnNewCar: z.boolean().optional(),
+    // Publish gate: false = agency + its cars hidden from the public
+    // storefront until published from this form.
+    publiclyListed: z.boolean().optional(),
     ice: z.string().max(50, { message: commonStrings.FIELD_NOT_VALID }).optional(),
     registreCommerce: z.string().max(100, { message: commonStrings.FIELD_NOT_VALID }).optional(),
     identifiantFiscal: z.string().max(50, { message: commonStrings.FIELD_NOT_VALID }).optional(),

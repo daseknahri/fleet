@@ -39,6 +39,7 @@ import { toast } from 'react-toastify'
 import { CircleFlag } from 'react-circle-flags'
 import * as bookcarsTypes from ':bookcars-types'
 import env from '@/config/env.config'
+import brand from '@/config/brand'
 import { strings as commonStrings } from '@/lang/common'
 import { strings as suStrings } from '@/lang/sign-up'
 import { strings } from '@/lang/header'
@@ -357,7 +358,7 @@ const Header = ({
                   <MenuIcon />
                 </IconButton>
 
-                <Button onClick={() => navigate('/')} className="logo" aria-label="ZHO Luxury Car"><img className="zho-logo" src="/zho-logo.png" alt="" width={40} height={40} /><span>{env.WEBSITE_NAME}</span></Button>
+                <Button onClick={() => navigate('/')} className="logo" aria-label={brand.name}>{brand.logoSrc && <img className="zho-logo" src={brand.logoSrc} alt="" width={40} height={40} />}<span>{env.WEBSITE_NAME}</span></Button>
 
                 {!isMobile && headerTitle && <div className="header-title" style={{ fontSize: 18, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{headerTitle}</div>}
               </>

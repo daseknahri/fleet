@@ -85,6 +85,7 @@ const UpdateSupplier = () => {
       priceChangeRate: '',
       supplierCarLimit: '',
       notifyAdminOnNewCar: false,
+      publiclyListed: false,
       ice: '',
       registreCommerce: '',
       identifiantFiscal: '',
@@ -105,6 +106,7 @@ const UpdateSupplier = () => {
   const licenseRequired = useWatch({ control, name: 'licenseRequired' })
   const notifyAdminOnNewCar = useWatch({ control, name: 'notifyAdminOnNewCar' })
   const blacklisted = useWatch({ control, name: 'blacklisted' })
+  const publiclyListed = useWatch({ control, name: 'publiclyListed' })
   const vatEnabled = useWatch({ control, name: 'vatEnabled' })
 
   const onBeforeUpload = () => {
@@ -229,6 +231,11 @@ const UpdateSupplier = () => {
               setValue('priceChangeRate', _supplier.priceChangeRate?.toString() || '')
               setValue('supplierCarLimit', _supplier.supplierCarLimit?.toString() || '')
               setValue('notifyAdminOnNewCar', !!_supplier.notifyAdminOnNewCar)
+              // Publish gate: absent flag = legacy listed, shown ON.
+              // The payload below only sends the flag when the toggle
+              // actually changed, so an unrelated edit never flips a
+              // legacy row (or the seed supplier) by accident.
+              setValue('publiclyListed', _supplier.publiclyListed !== false)
               setValue('blacklisted', !!_supplier.blacklisted)
               setValue('ice', _supplier.ice || '')
               setValue('registreCommerce', _supplier.registreCommerce || '')
@@ -310,6 +317,9 @@ const UpdateSupplier = () => {
         supplierCarLimit: data.supplierCarLimit ? Number(data.supplierCarLimit) : undefined,
         notifyAdminOnNewCar: data.notifyAdminOnNewCar,
         blacklisted: !!data.blacklisted,
+        publiclyListed: !!data.publiclyListed !== (supplier.publiclyListed !== false)
+          ? !!data.publiclyListed
+          : undefined,
         ice: data.ice?.trim() || undefined,
         registreCommerce: data.registreCommerce?.trim() || undefined,
         identifiantFiscal: data.identifiantFiscal?.trim() || undefined,
@@ -467,6 +477,23 @@ const UpdateSupplier = () => {
                   )}
                   label={commonStrings.NOTIFY_ADMIN_ON_NEW_CAR}
                 />
+              </FormControl>
+
+              <FormControl fullWidth margin="dense">
+                <FormControlLabel
+                  control={(
+                    <Switch
+                      {...register('publiclyListed')}
+                      checked={!!publiclyListed}
+                      onChange={(e) => {
+                        setValue('publiclyListed', e.target.checked)
+                      }}
+                      color="primary"
+                    />
+                  )}
+                  label={csStrings.PUBLICLY_LISTED}
+                />
+                <FormHelperText>{csStrings.PUBLICLY_LISTED_HELP}</FormHelperText>
               </FormControl>
 
               <FormControl fullWidth margin="dense">

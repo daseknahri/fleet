@@ -9,6 +9,13 @@ import { isSeedSupplier } from './seedGuard'
  * pilot agency's own supplier row, so deleting or fully hiding it
  * would empty the storefront the pilot still books through.
  *
+ * Publish gate (autopilot R2, 28 Dec 2026): a NEW agency is created
+ * hidden (`publiclyListed=false`, see newSupplierPubliclyListed and
+ * userController.create) and is published explicitly from the admin
+ * supplier form once its setup/go-live checklist passes. Legacy rows
+ * that never carried the flag keep the listed default below, so the
+ * live storefront does not break.
+ *
  * Semantics of the optional `publiclyListed` flag on the supplier:
  * - `true`  — listed publicly (even if it still carries the seed name).
  * - `false` — fully hidden: not listed AND its cars are excluded from
@@ -32,6 +39,19 @@ export const isSupplierPubliclyListed = (supplier: PublicSupplierShape): boolean
     return false
   }
   return !isSeedSupplier(supplier.fullName)
+}
+
+/**
+ * Creation-time publish gate: absent means the new agency starts
+ * HIDDEN until someone publishes it; an explicit boolean is kept.
+ * Returns null for a non-boolean value (caller rejects with 400 - a
+ * 'false' string is truthy and would list a hidden agency).
+ */
+export const newSupplierPubliclyListed = (value: unknown): boolean | null => {
+  if (value === undefined) {
+    return false
+  }
+  return typeof value === 'boolean' ? value : null
 }
 
 /** Explicit opt-out only: cars of a fully hidden supplier leave public search. */

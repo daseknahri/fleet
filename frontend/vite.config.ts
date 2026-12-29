@@ -3,10 +3,31 @@ import { defineConfig, loadEnv } from 'vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { createHtmlPlugin } from 'vite-plugin-html'
 import babelPlugin from '@rolldown/plugin-babel'
+import { missingBrandEnv, resolveBrand } from './src/config/brandCore'
 
 // https://vitejs.dev/config/
 export default ({ mode }: { mode: string }) => {
   process.env = { ...process.env, ...loadEnv(mode, process.cwd(), '') }
+
+  // Storefront identity is env-driven (brandCore.ts): a production
+  // build without the client's VITE_BC_BRAND_* values must fail here,
+  // never publish the previous client's name/phone/logo by default.
+  // Current-client (ZHO) example values: frontend/.env.example.
+  // New agencies: scripts/provision-client.mjs writes the full set.
+  if (mode === 'production') {
+    const missing = missingBrandEnv(process.env)
+    if (missing.length > 0) {
+      throw new Error(
+        `Missing storefront brand env for production build: ${missing.join(', ')}. `
+        + 'Set every VITE_BC_BRAND_* value for THIS client (see frontend/.env.example '
+        + 'for the current-client example, or generate a pack with scripts/provision-client.mjs).',
+      )
+    }
+  }
+  const brand = resolveBrand(process.env)
+  const ogImage = brand.ogImageSrc
+    ? (/^https?:\/\//.test(brand.ogImageSrc) ? brand.ogImageSrc : `${brand.siteUrl}${brand.ogImageSrc}`)
+    : ''
 
   return defineConfig({
     plugins: [
@@ -22,7 +43,15 @@ export default ({ mode }: { mode: string }) => {
       createHtmlPlugin({
         inject: {
           data: {
-            WEBSITE_NAME: process.env.VITE_BC_WEBSITE_NAME || 'ZHO Luxury Car',
+            WEBSITE_NAME: brand.name,
+            BRAND_NAME: brand.name,
+            BRAND_TITLE: `${brand.name} \u2014 ${brand.taglineFr}`,
+            BRAND_DESCRIPTION: brand.descriptionFr,
+            BRAND_TWITTER_DESCRIPTION: brand.twitterDescriptionFr,
+            BRAND_SITE_URL: brand.siteUrl,
+            BRAND_OG_IMAGE: ogImage,
+            BRAND_LOGO_SRC: brand.logoSrc,
+            BRAND_BANNER_SRC: brand.bannerSrc,
           },
         },
       }),

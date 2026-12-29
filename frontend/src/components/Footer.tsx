@@ -35,8 +35,8 @@ const Footer = () => {
 
   return (
     <div className="footer">
-      <div className="header"><img className="zho-logo" src={brand.logoSrc} alt="" width={48} height={48} /><span>{env.WEBSITE_NAME}</span></div>
-      <div className="footer-tagline">{brand.taglineFr} · Tanger</div>
+      <div className="header">{brand.logoSrc && <img className="zho-logo" src={brand.logoSrc} alt="" width={48} height={48} />}<span>{env.WEBSITE_NAME}</span></div>
+      <div className="footer-tagline">{brand.taglineFr}{brand.city ? ` \u00b7 ${brand.city}` : ''}</div>
       <section className="main">
         <div className="main-section">
           <div className="title">{strings.CORPORATE}</div>
@@ -51,14 +51,14 @@ const Footer = () => {
         </div>
         <div className="main-section">
           <div className="title">Contact</div>
-          <p className="footer-address">{brand.address}</p>
+          {brand.address && <p className="footer-address">{brand.address}</p>}
           <ul className="links">
-            <li><Link href={brand.phoneHref} underline="hover" color="inherit">{brand.phoneDisplay}</Link></li>
-            <li><Link href={brand.whatsappHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">WhatsApp</Link></li>
-            <li><Link href={`mailto:${brand.email}`} underline="hover" color="inherit">{brand.email}</Link></li>
-            <li><Link href={brand.mapsHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">Google Maps</Link></li>
-            <li><Link href={brand.youtubeHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">YouTube @ZhoLuxurycar</Link></li>
-            <li><Link href={brand.facebookHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">Facebook</Link></li>
+            {brand.phoneHref && <li><Link href={brand.phoneHref} underline="hover" color="inherit">{brand.phoneDisplay}</Link></li>}
+            {brand.whatsappHref && <li><Link href={brand.whatsappHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">WhatsApp</Link></li>}
+            {brand.email && <li><Link href={`mailto:${brand.email}`} underline="hover" color="inherit">{brand.email}</Link></li>}
+            {brand.mapsHref && <li><Link href={brand.mapsHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">Google Maps</Link></li>}
+            {brand.youtubeHref && <li><Link href={brand.youtubeHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">{brand.youtubeLabel}</Link></li>}
+            {brand.facebookHref && <li><Link href={brand.facebookHref} target="_blank" rel="noopener noreferrer" underline="hover" color="inherit">Facebook</Link></li>}
           </ul>
         </div>
         <div className="main-section">

@@ -27,6 +27,8 @@ const strings = new LocalizedStrings({
     TERMS_HEADING: 'Conditions du contrat (PDF du contrat)',
     TERMS_FR_LABEL: 'Conditions en français',
     TERMS_AR_LABEL: 'Conditions en arabe',
+    PUBLICLY_LISTED: 'Publiée sur le site public',
+    PUBLICLY_LISTED_HELP: 'Désactivé : l\'agence et ses voitures sont cachées du site public. Publiez seulement quand la configuration et la liste de lancement sont prêtes (WhatsApp, RIB, voitures, prix).',
     TERMS_HINT: 'Ces conditions sont copiées dans chaque PDF de contrat au moment de son émission. Modifier le texte ne change pas les contrats déjà émis.',
   },
   en: {
@@ -53,6 +55,8 @@ const strings = new LocalizedStrings({
     TERMS_HEADING: 'Contract terms (contract PDF)',
     TERMS_FR_LABEL: 'Terms in French',
     TERMS_AR_LABEL: 'Terms in Arabic',
+    PUBLICLY_LISTED: 'Published on the public website',
+    PUBLICLY_LISTED_HELP: 'Off: the agency and its cars are hidden from the public website. Publish only when setup and the go-live checklist are ready (WhatsApp, RIB, cars, prices).',
     TERMS_HINT: 'These terms are copied into each contract PDF when it is issued. Editing the text does not change contracts already issued.',
   },
   ar: {
@@ -79,6 +83,8 @@ const strings = new LocalizedStrings({
     TERMS_HEADING: 'شروط العقد (PDF العقد)',
     TERMS_FR_LABEL: 'الشروط بالفرنسية',
     TERMS_AR_LABEL: 'الشروط بالعربية',
+    PUBLICLY_LISTED: 'منشورة في الموقع العام',
+    PUBLICLY_LISTED_HELP: 'معطّل: الوكالة وسياراتها مخفية عن الموقع العام. انشر فقط عندما يكون الإعداد وقائمة الإطلاق جاهزين (واتساب، RIB، السيارات، الأسعار).',
     TERMS_HINT: 'تُنسخ هذه الشروط في كل ملف PDF للعقد عند إصداره. تعديل النص لا يغيّر العقود الصادرة من قبل.',
   },
   es: {
@@ -105,6 +111,8 @@ const strings = new LocalizedStrings({
     TERMS_HEADING: 'Condiciones del contrato (PDF del contrato)',
     TERMS_FR_LABEL: 'Condiciones en francés',
     TERMS_AR_LABEL: 'Condiciones en árabe',
+    PUBLICLY_LISTED: 'Publicada en el sitio web público',
+    PUBLICLY_LISTED_HELP: 'Desactivado: la agencia y sus coches están ocultos del sitio web público. Publica solo cuando la configuración y la lista de lanzamiento estén listas (WhatsApp, RIB, coches, precios).',
     TERMS_HINT: 'Estas condiciones se copian en cada PDF de contrato cuando se emite. Editar el texto no cambia los contratos ya emitidos.',
   },
 })

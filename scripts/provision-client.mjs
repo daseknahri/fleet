@@ -10,7 +10,20 @@
  *     --slug agency2 --brand "Agency Two" \
  *     --domain agency2.example.com \
  *     --admin-email owner@agency2.example.com \
- *     [--prefix A2] [--out ./provision-agency2]
+ *     [--prefix A2] [--out ./provision-agency2] \
+ *     [--phone "+212 6 00 00 00 00"] [--whatsapp "+212600000000"] \
+ *     [--email contact@agency2.example.com] \
+ *     [--address "1 Rue Exemple, 90000 Tanger, Maroc"] [--city Tanger] \
+ *     [--logo /agency2-logo.png] [--banner /agency2-banner.jpg] \
+ *     [--maps https://maps.app.goo.gl/...] [--youtube https://...] \
+ *     [--facebook https://...] [--tagline-fr "..."] [--tagline-en "..."]
+ *
+ * Storefront identity (VITE_BC_BRAND_*) is written in full: values not
+ * supplied here become explicit TODO placeholders and the production
+ * frontend build FAILS LOUD while any required one is missing/TODO,
+ * so a copy can never silently publish another client's identity
+ * (the previous hardcode showed the first client's name, phone and
+ * WhatsApp on every copy).
  *
  * Output folder (refuses to overwrite):
  *   coolify-env.txt   every env var the stack needs, with fresh
@@ -60,6 +73,38 @@ export const validateProvisionArgs = (args) => {
   if (args.prefix && !/^[A-Za-z0-9]{1,8}$/.test(args.prefix)) {
     errors.push('--prefix must be 1-8 letters/digits (document-number prefix)')
   }
+  // Brand identity checks: supplied values must be usable as-is on
+  // the public storefront, and another client's identity must never
+  // ride along in a copy (ZHO is the current client, not a default).
+  const digits = (v) => String(v || '').replace(/\D/g, '')
+  if (args.phone && (digits(args.phone).length < 9 || digits(args.phone).length > 15)) {
+    errors.push('--phone must carry 9-15 digits (public storefront phone)')
+  }
+  if (args.whatsapp && (digits(args.whatsapp).length < 9 || digits(args.whatsapp).length > 15)) {
+    errors.push('--whatsapp must carry 9-15 digits (public WhatsApp number)')
+  }
+  if (args.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(args.email)) {
+    errors.push('--email must be a valid public contact email')
+  }
+  for (const key of ['maps', 'youtube', 'facebook']) {
+    if (args[key] && !/^https:\/\/[^\s]+$/.test(args[key])) {
+      errors.push(`--${key} must be an https:// URL`)
+    }
+  }
+  for (const key of ['logo', 'banner']) {
+    if (args[key] && !/^(https:\/\/[^\s]+|\/[^\s]+)$/.test(args[key])) {
+      errors.push(`--${key} must be an https:// URL or a /public path shipped with the frontend`)
+    }
+  }
+  const brandIsZho = /zho/i.test(args.brand || '')
+  if (!brandIsZho) {
+    const leaked = Object.entries(args)
+      .filter(([, v]) => /zho/i.test(String(v)) || digits(v).includes('665671263'))
+      .map(([k]) => `--${k}`)
+    if (leaked.length > 0) {
+      errors.push(`brand values still carry the previous client identity (${leaked.join(', ')}): replace them with this agency's own`)
+    }
+  }
   return errors
 }
 
@@ -75,6 +120,13 @@ export const buildProvisionFiles = (args, secrets = {}) => {
   const adminHost = `https://admin.${domain}`
   const frontendHost = `https://${domain}`
   const cookieDomain = domain.split('.').slice(-2).join('.')
+  const brandDigits = (v) => String(v || '').replace(/\D/g, '')
+  const phoneDisplay = (args.phone || '').trim()
+  const whatsappDigits = brandDigits(args.whatsapp || args.phone)
+  const brandEmail = (args.email || adminEmail).trim()
+  const city = (args.city || '').trim()
+  const taglineFr = (args['tagline-fr'] || `Location de voitures${city ? ` \u00e0 ${city}` : ' au Maroc'}`).trim()
+  const taglineEn = (args['tagline-en'] || `Car rental${city ? ` in ${city}` : ' in Morocco'}`).trim()
   const jwtSecret = secrets.jwtSecret || secret()
   const cookieSecret = secrets.cookieSecret || secret()
   const mongoPassword = secrets.mongoPassword || secret()
@@ -98,6 +150,31 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     `BC_ADMIN_EMAIL=${adminEmail}`,
     `BC_CONTACT_EMAIL=${adminEmail}`,
     `VITE_BC_CONTACT_EMAIL=${adminEmail}`,
+    '',
+    '# --- storefront brand identity (VITE_BC_BRAND_*, build-time) ---',
+    '# EVERY required value must be this agency\'s own before deploy:',
+    '# the production frontend build fails loud while any is missing',
+    '# or still TODO, so the previous client identity can never leak',
+    '# onto this storefront. Logo/banner files must ship in',
+    '# frontend/public/ (or be https URLs) in the deployed build.',
+    `VITE_BC_BRAND_NAME=${brand}`,
+    `VITE_BC_BRAND_TAGLINE_FR=${taglineFr}`,
+    `VITE_BC_BRAND_TAGLINE_EN=${taglineEn}`,
+    `VITE_BC_BRAND_DESCRIPTION_FR=${brand} \u2014 ${taglineFr}.`,
+    `VITE_BC_BRAND_ADDRESS=${(args.address || 'TODO-agency-address').trim()}`,
+    `VITE_BC_BRAND_CITY=${city || 'TODO-agency-city'}`,
+    `VITE_BC_BRAND_PHONE_DISPLAY=${phoneDisplay || 'TODO-agency-phone'}`,
+    `VITE_BC_BRAND_PHONE_HREF=${phoneDisplay ? `tel:+${brandDigits(phoneDisplay)}` : 'TODO-agency-phone'}`,
+    `VITE_BC_BRAND_WHATSAPP_HREF=${whatsappDigits ? `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(`Bonjour ${brand}, je veux louer une voiture. Dates: \u2026 / Ville: \u2026`)}` : 'TODO-agency-whatsapp'}`,
+    `VITE_BC_BRAND_EMAIL=${brandEmail}`,
+    `VITE_BC_BRAND_MAPS_HREF=${(args.maps || '').trim()}`,
+    `VITE_BC_BRAND_YOUTUBE_HREF=${(args.youtube || '').trim()}`,
+    'VITE_BC_BRAND_YOUTUBE_LABEL=',
+    `VITE_BC_BRAND_FACEBOOK_HREF=${(args.facebook || '').trim()}`,
+    `VITE_BC_BRAND_SITE_URL=${frontendHost}`,
+    `VITE_BC_BRAND_LOGO_SRC=${(args.logo || 'TODO-agency-logo').trim()}`,
+    `VITE_BC_BRAND_BANNER_SRC=${(args.banner || 'TODO-agency-banner').trim()}`,
+    'VITE_BC_BRAND_OG_IMAGE_SRC=',
     '',
     '# --- generated secrets (unique to this client, never reuse) ---',
     `BC_JWT_SECRET=${jwtSecret}`,
@@ -174,8 +251,10 @@ export const buildProvisionFiles = (args, secrets = {}) => {
     '- [ ] Deploy ONCE on a green-green host gate; verify `/health` commit + storefront/admin 200',
     '',
     '## 3. Seed the agency (no TEST data on a paying client)',
-    '- [ ] Create the supplier/agency account with the real agency name (never the seed name)',
-    '- [ ] Set `publiclyListed=true` only when the storefront is meant to be public',
+    '- [ ] Fill EVERY `VITE_BC_BRAND_*` value in Coolify env with THIS agency identity (no TODO left) and ship its logo/banner files; the production build fails loud until then - that is the guard, do not bypass it',
+    '- [ ] Create the supplier/agency account with the real agency name (never the seed name); a new agency is created HIDDEN from the public storefront by default',
+    '- [ ] Publish only when setup + go-live checklist pass: admin supplier form, "Published on the public website" toggle ON (same toggle hides it again, reversible)',
+    '- [ ] Each car starts unlisted too: turn on "Listed in search results" per car when its photos/price/papers are ready',
     '- [ ] Real WhatsApp number + RIB, fiscal identity (ICE/RC/IF/patente), insurance list the agency actually sells',
     '- [ ] Locations, fleet, prices, deposit rule; staff accounts with roles (money-confirm: Manager+Accountant)',
     '- [ ] Typed login test as owner + one staff role, fresh browser, phone width',
@@ -210,7 +289,7 @@ const main = () => {
   const errors = validateProvisionArgs(args)
   if (errors.length > 0) {
     console.error(errors.map((e) => `error: ${e}`).join('\n'))
-    console.error('usage: node scripts/provision-client.mjs --slug <slug> --brand "<name>" --domain <host> --admin-email <email> [--prefix XX] [--out <dir>]')
+    console.error('usage: node scripts/provision-client.mjs --slug <slug> --brand "<name>" --domain <host> --admin-email <email> [--prefix XX] [--out <dir>] [--phone "+212..."] [--whatsapp "+212..."] [--email <public email>] [--address "..."] [--city <city>] [--logo /logo.png] [--banner /banner.jpg] [--maps <https url>] [--youtube <https url>] [--facebook <https url>]')
     process.exit(2)
   }
   const outDir = args.out || join(process.cwd(), `provision-${args.slug}`)

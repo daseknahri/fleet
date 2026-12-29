@@ -164,14 +164,14 @@ const Home = () => {
         <div className="home-content">
 
           <div className="video">
-            <img className="zho-banner" src={brand.bannerSrc} alt="ZHO Luxury Car - Location de Voitures de Luxe au Maroc, Tanger" />
+            {brand.bannerSrc && <img className="zho-banner" src={brand.bannerSrc} alt={`${brand.name} - ${brand.taglineFr}${brand.city ? `, ${brand.city}` : ''}`} />}
           </div>
 
           <h1 className="home-title">{strings.TITLE}</h1>
           <div className="home-cover">{coverText}</div>
           <div className="zho-hero-actions">
-            <Button variant="contained" className="btn-primary" href={brand.whatsappHref} target="_blank" rel="noopener noreferrer">WhatsApp {brand.phoneDisplay}</Button>
-            <Button variant="outlined" className="zho-call-btn" href={brand.phoneHref}>{language === 'en' ? 'Call us' : 'Nous appeler'}</Button>
+            {brand.whatsappHref && <Button variant="contained" className="btn-primary" href={brand.whatsappHref} target="_blank" rel="noopener noreferrer">WhatsApp {brand.phoneDisplay}</Button>}
+            {brand.phoneHref && <Button variant="outlined" className="zho-call-btn" href={brand.phoneHref}>{language === 'en' ? 'Call us' : 'Nous appeler'}</Button>}
           </div>
           {/* <div className="home-subtitle">{strings.SUBTITLE}</div> */}
 

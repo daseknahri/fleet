@@ -1,0 +1,112 @@
+/**
+ * Storefront brand identity, env-driven (autopilot R2, 28 Dec 2026).
+ *
+ * One codebase serves every agency copy, so NO client identity may be
+ * baked into source: name, taglines, address, phone/WhatsApp, email,
+ * socials, logo and banner all come from VITE_BC_BRAND_* build-time
+ * env. The current client (ZHO Luxury Car) values live only as the
+ * explicit example in frontend/.env.example and
+ * frontend/.env.docker.example; a new agency gets its own values from
+ * scripts/provision-client.mjs.
+ *
+ * Production builds fail loud (vite.config.ts) when a required brand
+ * var is missing or still a TODO placeholder, so a copy for agency #2
+ * can never silently publish the previous client's identity. In dev,
+ * absent vars resolve to the neutral platform placeholder below and
+ * empty contact fields are hidden by the components.
+ */
+export interface BrandEnv {
+  [key: string]: string | undefined
+}
+
+/** Identity vars a production storefront build must carry. */
+export const REQUIRED_BRAND_ENV = [
+  'VITE_BC_BRAND_NAME',
+  'VITE_BC_BRAND_TAGLINE_FR',
+  'VITE_BC_BRAND_TAGLINE_EN',
+  'VITE_BC_BRAND_DESCRIPTION_FR',
+  'VITE_BC_BRAND_ADDRESS',
+  'VITE_BC_BRAND_CITY',
+  'VITE_BC_BRAND_PHONE_DISPLAY',
+  'VITE_BC_BRAND_EMAIL',
+  'VITE_BC_BRAND_SITE_URL',
+  'VITE_BC_BRAND_LOGO_SRC',
+  'VITE_BC_BRAND_BANNER_SRC',
+] as const
+
+const clean = (value: string | undefined): string => {
+  const text = String(value ?? '').trim()
+  if (!text || text === 'undefined' || text === 'null' || /^TODO[-_ ]/i.test(text)) {
+    return ''
+  }
+  return text
+}
+
+/** Required brand vars that are absent, empty or still TODO. */
+export const missingBrandEnv = (env: BrandEnv): string[] =>
+  REQUIRED_BRAND_ENV.filter((key) => !clean(env[key]))
+
+export interface Brand {
+  name: string
+  taglineFr: string
+  taglineEn: string
+  descriptionFr: string
+  twitterDescriptionFr: string
+  address: string
+  city: string
+  phoneDisplay: string
+  phoneHref: string
+  whatsappHref: string
+  email: string
+  mapsHref: string
+  youtubeHref: string
+  youtubeLabel: string
+  facebookHref: string
+  siteUrl: string
+  logoSrc: string
+  bannerSrc: string
+  ogImageSrc: string
+  colors: { black: string, gold: string, lightGold: string, card: string, white: string }
+  emptyFleetFr: string
+  emptyFleetEn: string
+}
+
+export const resolveBrand = (env: BrandEnv): Brand => {
+  const name = clean(env.VITE_BC_BRAND_NAME) || clean(env.VITE_BC_WEBSITE_NAME) || 'Gestion Auto'
+  const taglineFr = clean(env.VITE_BC_BRAND_TAGLINE_FR) || 'Location de voitures au Maroc'
+  const taglineEn = clean(env.VITE_BC_BRAND_TAGLINE_EN) || 'Car rental in Morocco'
+  const city = clean(env.VITE_BC_BRAND_CITY)
+  const phoneDisplay = clean(env.VITE_BC_BRAND_PHONE_DISPLAY)
+  const digits = phoneDisplay.replace(/\D/g, '')
+  const descriptionFr = clean(env.VITE_BC_BRAND_DESCRIPTION_FR) || `${name} \u2014 ${taglineFr}`
+  return {
+    name,
+    taglineFr,
+    taglineEn,
+    descriptionFr,
+    twitterDescriptionFr: clean(env.VITE_BC_BRAND_TWITTER_DESCRIPTION_FR) || descriptionFr,
+    address: clean(env.VITE_BC_BRAND_ADDRESS),
+    city,
+    phoneDisplay,
+    phoneHref: clean(env.VITE_BC_BRAND_PHONE_HREF) || (digits ? `tel:+${digits}` : ''),
+    whatsappHref: clean(env.VITE_BC_BRAND_WHATSAPP_HREF)
+      || (digits
+        ? `https://wa.me/${digits}?text=${encodeURIComponent(`Bonjour ${name}, je veux louer une voiture. Dates: \u2026 / Ville: \u2026`)}`
+        : ''),
+    email: clean(env.VITE_BC_BRAND_EMAIL) || clean(env.VITE_BC_CONTACT_EMAIL),
+    mapsHref: clean(env.VITE_BC_BRAND_MAPS_HREF),
+    youtubeHref: clean(env.VITE_BC_BRAND_YOUTUBE_HREF),
+    youtubeLabel: clean(env.VITE_BC_BRAND_YOUTUBE_LABEL) || 'YouTube',
+    facebookHref: clean(env.VITE_BC_BRAND_FACEBOOK_HREF),
+    siteUrl: clean(env.VITE_BC_BRAND_SITE_URL).replace(/\/$/, ''),
+    logoSrc: clean(env.VITE_BC_BRAND_LOGO_SRC),
+    bannerSrc: clean(env.VITE_BC_BRAND_BANNER_SRC),
+    ogImageSrc: clean(env.VITE_BC_BRAND_OG_IMAGE_SRC),
+    // Theme tokens (black/gold), not client identity text.
+    colors: { black: '#0A0A0A', gold: '#C9A227', lightGold: '#E8C766', card: '#1A1A1A', white: '#FFFFFF' },
+    emptyFleetFr: clean(env.VITE_BC_BRAND_EMPTY_FLEET_FR)
+      || `Nos v\u00e9hicules arrivent bient\u00f4t${city ? ` \u00e0 ${city}` : ''}. Contactez-nous sur WhatsApp pour conna\u00eetre les disponibilit\u00e9s et les tarifs.`,
+    emptyFleetEn: clean(env.VITE_BC_BRAND_EMPTY_FLEET_EN)
+      || `Our vehicles are coming soon${city ? ` to ${city}` : ''}. Message us on WhatsApp for availability and rates.`,
+  }
+}

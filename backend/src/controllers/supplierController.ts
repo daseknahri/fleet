@@ -610,6 +610,7 @@ export const getSupplier = async (req: Request, res: Response) => {
       supplierCarLimit,
       notifyAdminOnNewCar,
       blacklisted,
+      publiclyListed,
       ice,
       registreCommerce,
       identifiantFiscal,
@@ -641,6 +642,9 @@ export const getSupplier = async (req: Request, res: Response) => {
       supplierCarLimit,
       notifyAdminOnNewCar,
       blacklisted,
+      // Publish gate state for the admin toggle; absent = legacy
+      // listed (the form only sends it back when actually changed).
+      publiclyListed,
       ice,
       registreCommerce,
       identifiantFiscal,

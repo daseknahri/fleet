@@ -45,6 +45,7 @@ import ClientCredit from '../models/ClientCredit'
 import Quote from '../models/Quote'
 import Rating from '../models/Rating'
 import { isSeedSupplier } from '../utils/seedGuard'
+import { newSupplierPubliclyListed } from '../utils/publicSupplier'
 import { supportsTransactions } from '../utils/ledger'
 import { resolveStoredFilePath, unlinkStoredFile } from '../utils/storedFile'
 import { issueAccountToken, peekAccountToken, consumeAccountToken, revokeAccountTokens, hashAccountToken } from '../utils/accountToken'
@@ -711,6 +712,16 @@ export const create = async (req: Request, res: Response) => {
       'fullName', 'phone', 'location', 'bio', 'birthDate', 'language',
       'enableEmailNotifications',
     ]
+    // Publish gate: a new agency starts hidden (publiclyListed=false)
+    // unless the creator explicitly publishes it; legacy rows without
+    // the flag stay listed. Non-boolean values are refused.
+    const createdPubliclyListed = targetType === bookcarsTypes.UserType.Supplier
+      ? newSupplierPubliclyListed(body.publiclyListed)
+      : undefined
+    if (createdPubliclyListed === null) {
+      res.status(400).send('Invalid publiclyListed')
+      return
+    }
     const targetFields = targetType === bookcarsTypes.UserType.Supplier
       ? [
         'payLater', 'licenseRequired', 'minimumRentalDays', 'notifyAdminOnNewCar',
@@ -732,6 +743,7 @@ export const create = async (req: Request, res: Response) => {
       ...(normalizedSupplierWhatsapp?.ok && normalizedSupplierWhatsapp.value
         ? { whatsappNumber: normalizedSupplierWhatsapp.value }
         : {}),
+      ...(createdPubliclyListed !== undefined ? { publiclyListed: createdPubliclyListed } : {}),
       // Absent email stays absent on a phone-only client (never ''
       // or an invented address) so the partial unique index and
       // every mail path see "no email", not a fake one.

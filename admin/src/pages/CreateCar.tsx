@@ -113,7 +113,10 @@ const CreateCar = () => {
       monthlyPrice: '',
       discountedMonthlyPrice: '',
       deposit: '1500', // 5x the 300 MAD/day prefill, clamped 1,500-5,000 (HELP_DEPOSIT_DEFAULT)
-      available: true,
+      // Publish gate: a new car starts OFF the public storefront;
+      // the operator turns "Listed in search results" on when the
+      // car (photos, price, papers) is ready to be booked.
+      available: false,
       // Fleet statuses (scorecard #15): operator-set state of the car.
       operationalStatus: bookcarsTypes.CarOperationalStatus.InService,
       fullyBooked: false,
