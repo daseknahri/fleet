@@ -20,13 +20,12 @@ import Location from '../models/Location'
 import { isValidLicenseCapabilityFilename } from '../utils/tempFileCapability'
 import { issueAccountToken } from '../utils/accountToken'
 import Notification from '../models/Notification'
-import NotificationCounter from '../models/NotificationCounter'
 import PushToken from '../models/PushToken'
 import AdditionalDriver from '../models/AdditionalDriver'
 import * as helper from '../utils/helper'
 import { isPlausiblePhone, phoneChangeAllowed, INVALID_PHONE_MESSAGE } from '../utils/clientAttention'
 import * as mailHelper from '../utils/mailHelper'
-import { deliverNotification } from '../utils/reminderNotify'
+import { deliverNotification, incrementNotificationCounter } from '../utils/reminderNotify'
 import { notifyAgencyStaff } from '../utils/staffNotify'
 import * as env from '../config/env.config'
 import * as logger from '../utils/logger'
@@ -768,14 +767,9 @@ export const notify = async (driver: env.User, bookingId: string, user: env.User
   })
 
   await notification.save()
-  let counter = await NotificationCounter.findOne({ user: user._id })
-  if (counter && typeof counter.count !== 'undefined') {
-    counter.count += 1
-    await counter.save()
-  } else {
-    counter = new NotificationCounter({ user: user._id, count: 1 })
-    await counter.save()
-  }
+  // R24 (gap-hunt #9) - atomic $inc upsert; the find-then-save copy
+  // lost counts and could throw E11000 on concurrent first rows.
+  await incrementNotificationCounter(user._id)
 
   // mail (a phone-only record has no address to mail)
   if (user.enableEmailNotifications && user.email) {
@@ -814,13 +808,7 @@ return
 }
     const notification = new Notification({ user: driver._id, message, booking: booking._id })
     await notification.save()
-    const counter = await NotificationCounter.findOne({ user: driver._id })
-    if (counter && typeof counter.count !== 'undefined') {
-      counter.count += 1
-      await counter.save()
-    } else {
-      await new NotificationCounter({ user: driver._id, count: 1 }).save()
-    }
+    await incrementNotificationCounter(driver._id)
     if (driver.enableEmailNotifications !== false && driver.email) {
       await mailHelper.sendMail({
         from: env.SMTP_FROM,
@@ -3076,15 +3064,7 @@ export const notifyDriver = async (booking: env.Booking) => {
     booking: booking._id,
   })
   await notification.save()
-
-  let counter = await NotificationCounter.findOne({ user: driver._id })
-  if (counter && typeof counter.count !== 'undefined') {
-    counter.count += 1
-    await counter.save()
-  } else {
-    counter = new NotificationCounter({ user: driver._id, count: 1 })
-    await counter.save()
-  }
+  await incrementNotificationCounter(driver._id)
 
   // mail (phone-only client: in-app notification above still lands)
   if (driver.enableEmailNotifications && driver.email) {

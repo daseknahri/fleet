@@ -12,7 +12,7 @@ import * as bookingController from './bookingController'
 import { BookingConflictError } from '../utils/bookingReservationHelper'
 import { currencyExponent, toMinorUnits } from '../utils/paymentAmount'
 import { LedgerError, refreshBookingPaymentStatus, reverseRentalPayment } from '../utils/ledger'
-import { createInAppNotification, resolveReminderRecipients } from '../utils/reminderNotify'
+import { createInAppNotification, resolveOwnerManagerRecipients } from '../utils/reminderNotify'
 import * as mailHelper from '../utils/mailHelper'
 import { reconcileStripeIntent, reconcileStripeSession } from '../utils/checkoutReconciliation'
 import { claimProcessedWebhookEvent, releaseProcessedWebhookEvent } from '../utils/webhookEventDedupe'
@@ -100,12 +100,15 @@ const findBookingForCharge = async (charge: Stripe.Charge): Promise<{ booking: e
 }
 
 // Notify the agency's Owner/Manager staff about a dispute event:
-// in-app notification + email per recipient (resolveReminderRecipients
-// is the same resolution the reminder fanout uses). Best-effort per
+// in-app notification + email per recipient. R24 (gap-hunt #1): the
+// reminder fan-out resolution used before never read the membership
+// role, so dispute mail leaked to mechanic/counter/read-only staff;
+// resolveOwnerManagerRecipients matches the stated audience.
+// Best-effort per
 // recipient — a notification failure never fails the webhook.
 const notifyDisputeStaff = async (booking: env.Booking, subject: string, body: string): Promise<void> => {
   try {
-    const recipients = await resolveReminderRecipients(booking.supplier.toString())
+    const recipients = await resolveOwnerManagerRecipients(booking.supplier.toString())
     for (const recipient of recipients) {
       try {
         await createInAppNotification(recipient._id, `${subject} — ${body}`, {

@@ -227,7 +227,17 @@ export const recordNotificationDelivery = async (
   }
 }
 
-export const resolveReminderRecipients = async (supplierId: string): Promise<env.User[]> => {
+/**
+ * R24 (gap-hunt #1) - agency recipient resolution, optionally scoped
+ * to membership roles. The owner row always resolves (the supplier
+ * user is the agency owner whether or not they also hold a
+ * membership); staff resolve through ACTIVE memberships, filtered to
+ * `roles` when given. Before this, every caller got every active
+ * staff member because the membership role was never read - approval
+ * and dispute mail naming amounts/reasons leaked to mechanic,
+ * counter and read-only staff.
+ */
+export const resolveAgencyRecipients = async (supplierId: string, roles?: bookcarsTypes.AgencyRole[]): Promise<env.User[]> => {
   const recipients: env.User[] = []
   const owner = await User.findById(supplierId)
   if (owner) {
@@ -236,6 +246,7 @@ export const resolveReminderRecipients = async (supplierId: string): Promise<env
   const memberships = await AgencyMembership.find({
     supplier: supplierId,
     status: bookcarsTypes.AgencyMembershipStatus.Active,
+    ...(roles && roles.length > 0 ? { role: { $in: roles } } : {}),
   }).select('user').lean()
   const staffIds = memberships.map((m) => m.user).filter((id) => String(id) !== String(supplierId))
   if (staffIds.length > 0) {
@@ -249,17 +260,54 @@ export const resolveReminderRecipients = async (supplierId: string): Promise<env
   return recipients
 }
 
+/**
+ * Reminder / operational fan-out: owner + ALL active staff, unchanged
+ * (reminders and checkout-sweeper alerts are operational, and their
+ * in-app text carries no amount). Money-bearing alerts must use
+ * resolveOwnerManagerRecipients instead.
+ */
+export const resolveReminderRecipients = async (supplierId: string): Promise<env.User[]> => resolveAgencyRecipients(supplierId)
+
+/**
+ * Owner + Manager only - the decider audience for money-bearing
+ * alerts (approval requests, Stripe disputes). Mechanic / counter /
+ * accountant / read-only staff never resolve here.
+ */
+export const resolveOwnerManagerRecipients = async (supplierId: string): Promise<env.User[]> => resolveAgencyRecipients(supplierId, [
+  bookcarsTypes.AgencyRole.Owner,
+  bookcarsTypes.AgencyRole.Manager,
+])
+
+/**
+ * R24 (gap-hunt #9) - atomic unread-counter increment. The old
+ * find-then-increment-save lost counts under concurrency, and two
+ * first notifications raced to create the unique-per-user row: the
+ * loser threw E11000 after its Notification row had saved (in
+ * approval decide that throw also swallowed the requester email,
+ * which shared the try). One $inc upsert; the upsert-create race
+ * itself can still surface E11000, so that one case retries as a
+ * plain $inc update against the row the winner created.
+ */
+export const incrementNotificationCounter = async (userId: Types.ObjectId | string): Promise<void> => {
+  try {
+    await NotificationCounter.findOneAndUpdate(
+      { user: userId },
+      { $inc: { count: 1 } },
+      { upsert: true },
+    )
+  } catch (err) {
+    if ((err as { code?: number })?.code === 11000) {
+      await NotificationCounter.updateOne({ user: userId }, { $inc: { count: 1 } })
+      return
+    }
+    throw err
+  }
+}
+
 export const createInAppNotification = async (userId: Types.ObjectId, message: string, subject?: { subjectType?: string, subjectId?: string, booking?: Types.ObjectId | string, car?: Types.ObjectId | string }) => {
   const notification = new Notification({ user: userId, message, ...(subject || {}) })
   await notification.save()
-  let counter = await NotificationCounter.findOne({ user: userId })
-  if (counter && typeof counter.count !== 'undefined') {
-    counter.count += 1
-    await counter.save()
-  } else {
-    counter = new NotificationCounter({ user: userId, count: 1 })
-    await counter.save()
-  }
+  await incrementNotificationCounter(userId)
 }
 
 // GH-23 - dead-token pruning. N = 3 consecutive failures (same count as

@@ -272,6 +272,187 @@ export const create = async (req: Request, res: Response) => {
  logger.error('[approval.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
 }
 }
+type ApprovalDoc = NonNullable<Awaited<ReturnType<typeof Approval.findOne>>>
+
+/**
+ * R24 (gap-hunt #4) - settle the domain record behind a decided
+ * approval: rejected invoice auto-void (M12), rejected refund debit
+ * deletion (R10-A05), contract-charge status sync. Each subjectType
+ * has exactly ONE domain settle, and each settle is a single-document
+ * atomic write, so a failure leaves the domain untouched and the
+ * caller can revert the queue claim and let the operator retry -
+ * the old shape claimed + notified first, settled best-effort after,
+ * and a charge save throw 500ed with the approval already decided,
+ * the charge Pending forever and every retry 404ing.
+ *
+ * Throws on settle failure (never log-and-continue: silent divergence
+ * is the bug). Returns true when this call changed the domain record,
+ * false when there was nothing left to settle (already settled to the
+ * same decision, or the subject record is gone) - the decide retry
+ * path uses that to tell a recoverable divergence from a plain
+ * already-decided 404. A charge already decided the OTHER way throws:
+ * queue and charge disagree and a human must look, so the claim
+ * reverts instead of papering over it.
+ */
+const settleApprovalDomain = async (approval: ApprovalDoc, decidedBy: mongoose.Types.ObjectId, decidedAt: Date): Promise<boolean> => {
+  // M12 (Wave 1.4) - a rejected invoice approval auto-voids the
+  // invoice: an Issued invoice whose approval was rejected must not
+  // sit looking payable while every payment attempt 409s. The void
+  // mirrors the manual voidInvoice path (paid state snapshotted,
+  // then cleared).
+  if (approval.status === bookcarsTypes.ApprovalDecision.Rejected
+    && approval.subjectType === 'invoice' && mongoose.isValidObjectId(approval.subject)) {
+    const invoice = await Invoice.findOne({ _id: approval.subject, supplier: approval.supplier })
+    if (invoice && invoice.status === bookcarsTypes.InvoiceStatus.Issued) {
+      invoice.voidedPaidAmount = invoice.paidAmount
+      invoice.voidedPaymentStatus = invoice.paymentStatus
+      invoice.paidAmount = 0
+      invoice.paymentStatus = 'unpaid'
+      invoice.payments = []
+      invoice.status = bookcarsTypes.InvoiceStatus.Voided
+      invoice.voidedAt = new Date()
+      invoice.voidedBy = decidedBy
+      invoice.voidReason = `Approval rejected${approval.decisionReason ? `: ${approval.decisionReason}` : ''}`.slice(0, 1000)
+      await invoice.save()
+      return true
+    }
+    return false
+  }
+  // R10-A05 - a rejected gated refund deletes its Pending debit:
+  // the debit was created Pending by rentalPayment.create and
+  // confirm() refuses it once the gate is Rejected, so without
+  // this it would sit counting in getCumulativeRefundTotal
+  // forever and the same refund could never be re-requested at
+  // the same amount. Pending entries never link cash/bank
+  // movements (the link functions require status Posted), so
+  // deleting is safe.
+  if (approval.status === bookcarsTypes.ApprovalDecision.Rejected
+    && approval.subjectType === 'rental-payment' && mongoose.isValidObjectId(approval.subject)) {
+    const pendingDebit = await RentalPayment.findOne({ _id: approval.subject, direction: bookcarsTypes.RentalPaymentDirection.Debit, status: bookcarsTypes.RentalPaymentStatus.Pending })
+    if (pendingDebit) {
+      await pendingDebit.deleteOne()
+      return true
+    }
+    return false
+  }
+  // Contract charges decided here also settle their domain record, so
+  // the queue decision and the charge workflow never diverge. The
+  // settle is a conditional findOneAndUpdate on Pending (idempotent:
+  // a retry after a partial failure finds the charge already at the
+  // decided status and succeeds), never find-then-save.
+  if (approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {
+    const settled = await ContractCharge.findOneAndUpdate(
+      { _id: approval.subject, supplier: approval.supplier, status: bookcarsTypes.ApprovalDecision.Pending },
+      {
+        $set: {
+          status: approval.status,
+          decidedBy,
+          decidedAt,
+          ...(approval.decisionReason ? { decisionNote: approval.decisionReason } : {}),
+        },
+      },
+      { new: true },
+    )
+    if (settled) {
+      return true
+    }
+    const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier }).select('status').lean()
+    if (!charge || charge.status === approval.status) {
+      return false
+    }
+    throw new Error(`Contract charge ${approval.subject} is already ${charge.status} but the queue decision is ${approval.status}`)
+  }
+  return false
+}
+
+/**
+ * R13-ADM-04 - notify the requester of the decision (in-app + email,
+ * best-effort). R23: rendered in the requester's language from
+ * decisionReasonCode/params, with the stored prose as the
+ * manual/legacy fallback (approvalNotification); the audit prose
+ * itself is unchanged. R24: called only AFTER the domain settle
+ * succeeds (the requester was told "approved" before the charge
+ * settled), and the in-app create and the email sit in separate
+ * tries so a notification-counter failure can no longer swallow
+ * the email (gap-hunt #9).
+ */
+const notifyRequesterDecided = async (approval: ApprovalDoc): Promise<void> => {
+  if (!approval.requestedBy) {
+    return
+  }
+  let subject = ''
+  let body = ''
+  let openLabel = ''
+  let requesterEmail: string | undefined
+  try {
+    const requester = await User.findById(approval.requestedBy).select('email language').lean()
+    requesterEmail = requester?.email
+    const rendered = approvalDecidedNotification(
+      approval,
+      approval.status === bookcarsTypes.ApprovalDecision.Approved,
+      requester?.language,
+      env.BASE_CURRENCY,
+    )
+    subject = rendered.subject
+    body = rendered.body
+    openLabel = rendered.openLabel
+  } catch (notifyErr) {
+    logger.error('[approval.decide] Requester notification could not be rendered', notifyErr)
+    return
+  }
+  try {
+    await createInAppNotification(new mongoose.Types.ObjectId(approval.requestedBy), `${subject} — ${body}`, {
+      subjectType: 'approval',
+      subjectId: approval._id.toString(),
+    })
+  } catch (notifyErr) {
+    logger.error('[approval.decide] Requester in-app notification failed', notifyErr)
+  }
+  if (requesterEmail) {
+    try {
+      await mailHelper.sendMail({
+        from: env.SMTP_FROM,
+        to: requesterEmail,
+        subject,
+        html: `<p>${escapeApprovalNotificationHtml(body)}</p><p><a href="${env.ADMIN_HOST}/approbations">${openLabel}</a></p>`,
+      })
+    } catch (mailErr) {
+      logger.error('[approval.decide] Requester email failed', mailErr)
+    }
+  }
+}
+
+/**
+ * R8-25 - the queue decision syncs the charge record, but the
+ * booking status followed only when decideCharge ran the refresh:
+ * a Paid booking with a newly approved charge kept claiming Paid
+ * until some other refresh ran. Mirror decideCharge (best-effort:
+ * the decision itself already succeeded). A rejection leaves the
+ * status unchanged, as before.
+ */
+const afterChargeApproved = async (approval: ApprovalDoc): Promise<void> => {
+  if (approval.status !== bookcarsTypes.ApprovalDecision.Approved
+    || approval.subjectType !== 'contract-charge' || !mongoose.isValidObjectId(approval.subject)) {
+    return
+  }
+  try {
+    const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier }).lean()
+    if (charge?.booking) {
+      await refreshBookingPaymentStatus(charge.booking)
+      // R7: a queue approval is an approval - the driver email
+      // decideCharge sends (R10-C03) must not be skipped here.
+      // Deduped per charge, best-effort like the refresh.
+      const chargeBooking = await Booking.findById(charge.booking)
+        .select('_id reference supplier car driver').lean()
+      if (chargeBooking) {
+        await emailChargeApproved(chargeBooking, charge)
+      }
+    }
+  } catch (refreshErr) {
+    logger.error('[approval.decide] booking payment status could not be refreshed', refreshErr)
+  }
+}
+
 export const decide = async (req: Request, res: Response) => {
   try {
     const user = req.user
@@ -289,6 +470,36 @@ export const decide = async (req: Request, res: Response) => {
     // 404 (already decided).
     const existing = await Approval.findOne({ _id: req.params.id, ...scope(req), status: bookcarsTypes.ApprovalDecision.Pending })
     if (!existing) {
+      // R24 (gap-hunt #4) - recoverable retry: a row decided before
+      // this fix (or whose claim-revert failed) can sit decided while
+      // its domain record never settled; the old code 404ed every
+      // retry and the divergence was permanent. A retry carrying the
+      // SAME decision re-runs the idempotent domain settle and
+      // answers the decided row; anything else stays the plain
+      // already-decided 404.
+      const decided = await Approval.findOne({
+        _id: req.params.id,
+        ...scope(req),
+        status: decision === 'approved' ? bookcarsTypes.ApprovalDecision.Approved : bookcarsTypes.ApprovalDecision.Rejected,
+      })
+      if (decided) {
+        try {
+          const settledNow = await settleApprovalDomain(
+            decided,
+            decided.decidedBy ? new mongoose.Types.ObjectId(decided.decidedBy) : new mongoose.Types.ObjectId(user._id),
+            decided.decidedAt || new Date(),
+          )
+          if (settledNow) {
+            logger.info(`[approval.decide] recovered unsettled domain record for approval ${decided._id}`)
+            await notifyRequesterDecided(decided)
+            await afterChargeApproved(decided)
+            res.json((await withSubjectUrls(await withNames([decided.toObject()]), resolveRequestLanguage(req)))[0]); return
+          }
+        } catch (settleErr) {
+          logger.error('[approval.decide] recovery settle failed', settleErr)
+          res.status(500).send('Approval decision could not be applied to its record; please retry'); return
+        }
+      }
  res.sendStatus(404); return 
 }
     // Approvals policy, decision 1.4 rethought 2026-12-22 (owner
@@ -365,120 +576,35 @@ res.status(400).send('SELF_APPROVAL_REASON: Approving your own request as owner 
         logger.error('[approval.decide] admin access log failed', logErr)
       }
     }
-    // R13-ADM-04 — notify the requester of the decision (in-app + email,
-    // best-effort like the create fanout). R23: rendered in the
-    // requester's language from decisionReasonCode/params, with the
-    // stored prose as the manual/legacy fallback (approvalNotification);
-    // the audit prose itself is unchanged.
-    if (approval.requestedBy) {
+    // R24 (gap-hunt #4) - settle the domain record BEFORE notifying
+    // anyone, and treat a settle failure as a failed decide: the
+    // claim reverts to Pending (conditional on this exact claim, so
+    // a concurrent mirror/recovery is never clobbered) and the
+    // operator gets an honest 500 they can retry, instead of a
+    // decided approval, a Pending charge forever and a 404 retry.
+    try {
+      await settleApprovalDomain(approval, decidedBy, decidedAt)
+    } catch (settleErr) {
+      logger.error('[approval.decide] domain settle failed; reverting the claim', settleErr)
       try {
-        const requester = await User.findById(approval.requestedBy).select('email language').lean()
-        const { subject, body, openLabel } = approvalDecidedNotification(
-          approval,
-          approval.status === bookcarsTypes.ApprovalDecision.Approved,
-          requester?.language,
-          env.BASE_CURRENCY,
+        const reverted = await Approval.findOneAndUpdate(
+          { _id: approval._id, status: approval.status, decidedBy, decidedAt },
+          {
+            $set: { status: bookcarsTypes.ApprovalDecision.Pending },
+            $unset: { decidedBy: '', decidedAt: '', decisionReason: '', decisionReasonCode: '', decisionReasonParams: '' },
+          },
+          { new: true },
         )
-        await createInAppNotification(new mongoose.Types.ObjectId(approval.requestedBy), `${subject} — ${body}`, {
-          subjectType: 'approval',
-          subjectId: approval._id.toString(),
-        })
-        if (requester?.email) {
-          try {
-            await mailHelper.sendMail({
-              from: env.SMTP_FROM,
-              to: requester.email,
-              subject,
-              html: `<p>${escapeApprovalNotificationHtml(body)}</p><p><a href="${env.ADMIN_HOST}/approbations">${openLabel}</a></p>`,
-            })
-          } catch (mailErr) {
-            logger.error('[approval.decide] Requester email failed', mailErr)
-          }
+        if (!reverted) {
+          logger.error(`[approval.decide] claim revert matched nothing for approval ${approval._id}; a same-decision retry will re-settle`)
         }
-      } catch (notifyErr) {
-        logger.error('[approval.decide] Requester notification failed', notifyErr)
+      } catch (revertErr) {
+        logger.error('[approval.decide] claim revert failed; a same-decision retry will re-settle', revertErr)
       }
+      res.status(500).send('Approval decision could not be applied to its record; nothing was decided - please retry'); return
     }
-    // M12 (Wave 1.4) — a rejected invoice approval auto-voids the
-    // invoice: an Issued invoice whose approval was rejected must not
-    // sit looking payable while every payment attempt 409s. The void
-    // mirrors the manual voidInvoice path (paid state snapshotted,
-    // then cleared). A void failure is logged, not thrown — the
-    // decision itself is already recorded.
-    if (approval.status === bookcarsTypes.ApprovalDecision.Rejected
-      && approval.subjectType === 'invoice' && mongoose.isValidObjectId(approval.subject)) {
-      try {
-        const invoice = await Invoice.findOne({ _id: approval.subject, supplier: approval.supplier })
-        if (invoice && invoice.status === bookcarsTypes.InvoiceStatus.Issued) {
-          invoice.voidedPaidAmount = invoice.paidAmount
-          invoice.voidedPaymentStatus = invoice.paymentStatus
-          invoice.paidAmount = 0
-          invoice.paymentStatus = 'unpaid'
-          invoice.payments = []
-          invoice.status = bookcarsTypes.InvoiceStatus.Voided
-          invoice.voidedAt = new Date()
-          invoice.voidedBy = decidedBy
-          invoice.voidReason = `Approval rejected${approval.decisionReason ? `: ${approval.decisionReason}` : ''}`.slice(0, 1000)
-          await invoice.save()
-        }
-      } catch (voidErr) {
-        logger.error('[approval.decide] rejected invoice could not be auto-voided', voidErr)
-      }
-    }
-    // R10-A05 — a rejected gated refund deletes its Pending debit:
-    // the debit was created Pending by rentalPayment.create and
-    // confirm() refuses it once the gate is Rejected, so without
-    // this it would sit counting in getCumulativeRefundTotal
-    // forever and the same refund could never be re-requested at
-    // the same amount. Pending entries never link cash/bank
-    // movements (the link functions require status Posted), so
-    // deleting is safe. A deletion failure is logged, not thrown
-    // — the decision itself is already recorded.
-    if (approval.status === bookcarsTypes.ApprovalDecision.Rejected
-      && approval.subjectType === 'rental-payment' && mongoose.isValidObjectId(approval.subject)) {
-      try {
-        const pendingDebit = await RentalPayment.findOne({ _id: approval.subject, direction: bookcarsTypes.RentalPaymentDirection.Debit, status: bookcarsTypes.RentalPaymentStatus.Pending })
-        if (pendingDebit) {
-          await pendingDebit.deleteOne()
-        }
-      } catch (deleteErr) {
-        logger.error('[approval.decide] rejected refund debit could not be deleted', deleteErr)
-      }
-    }
-    // Contract charges decided here also settle their domain record, so
-    // the queue decision and the charge workflow never diverge.
-    if (approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {
-      const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier, status: bookcarsTypes.ApprovalDecision.Pending })
-      if (charge) {
-        charge.status = approval.status; charge.decidedBy = decidedBy; charge.decidedAt = decidedAt; charge.decisionNote = approval.decisionReason || undefined
-        await charge.save()
-      }
-    }
-    // R8-25 — the queue decision syncs the charge record, but the
-    // booking status followed only when decideCharge ran the refresh:
-    // a Paid booking with a newly approved charge kept claiming Paid
-    // until some other refresh ran. Mirror decideCharge (best-effort:
-    // the decision itself already succeeded). A rejection leaves the
-    // status unchanged, as before.
-    if (approval.status === bookcarsTypes.ApprovalDecision.Approved
-      && approval.subjectType === 'contract-charge' && mongoose.isValidObjectId(approval.subject)) {
-      try {
-        const charge = await ContractCharge.findOne({ _id: approval.subject, supplier: approval.supplier }).lean()
-        if (charge?.booking) {
-          await refreshBookingPaymentStatus(charge.booking)
-          // R7: a queue approval is an approval - the driver email
-          // decideCharge sends (R10-C03) must not be skipped here.
-          // Deduped per charge, best-effort like the refresh.
-          const chargeBooking = await Booking.findById(charge.booking)
-            .select('_id reference supplier car driver').lean()
-          if (chargeBooking) {
-            await emailChargeApproved(chargeBooking, charge)
-          }
-        }
-      } catch (refreshErr) {
-        logger.error('[approval.decide] booking payment status could not be refreshed', refreshErr)
-      }
-    }
+    await notifyRequesterDecided(approval)
+    await afterChargeApproved(approval)
     res.json((await withSubjectUrls(await withNames([approval.toObject()]), resolveRequestLanguage(req)))[0])
   } catch (err) {
  logger.error('[approval.decide]', err); sendCaughtError(res, err, i18n.t('ERROR'))

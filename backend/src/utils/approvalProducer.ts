@@ -4,7 +4,7 @@ import Approval from '../models/Approval'
 import * as env from '../config/env.config'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
-import { createInAppNotification, resolveReminderRecipients } from './reminderNotify'
+import { createInAppNotification, resolveOwnerManagerRecipients } from './reminderNotify'
 import { ApprovalReasonCode, ApprovalReasonParams, isApprovalReasonCode, sanitizeApprovalReasonParams } from './approvalPolicy'
 import { approvalCreatedNotification, escapeApprovalNotificationHtml } from './approvalNotification'
 
@@ -42,12 +42,14 @@ export interface ProduceApprovalInput {
 /**
  * R13-ADM-04 — notify the supplier's Owner/Manager staff that an approval
  * request was created. In-app via createInAppNotification + email via
- * mailHelper.sendMail, recipients via resolveReminderRecipients (the same
- * resolution the reminder fanout uses; Group A PAY-03 used the same shape
- * for dispute staff notifications). Best-effort: a notify failure must
- * never fail the producer. Called only on CREATE — an idempotent return
- * of an existing pending request notifies nobody, or the deciders would
- * be spammed on every retry. R23: subject/body render per recipient
+ * mailHelper.sendMail. R24 (gap-hunt #1): recipients resolve via
+ * resolveOwnerManagerRecipients - the reminder fan-out resolution used
+ * before never read the membership role, so the amount + reason leaked
+ * to mechanic/counter/read-only staff. Best-effort: a notify failure
+ * must never fail the producer. Called on CREATE and on an amount
+ * change to an existing pending request (R24 stale-amount refresh);
+ * an unchanged idempotent return notifies nobody, or the deciders
+ * would be spammed on every retry. R23: subject/body render per recipient
  * from reasonCode + recipient.language (approvalNotification); the
  * stored English audit prose is unchanged and remains the fallback
  * for manual/legacy rows.
@@ -66,7 +68,7 @@ export const notifyApprovalCreated = async (approval: {
   reasonParams?: ApprovalReasonParams | Record<string, unknown> | null
 }): Promise<void> => {
   try {
-    const recipients = await resolveReminderRecipients(approval.supplier.toString())
+    const recipients = await resolveOwnerManagerRecipients(approval.supplier.toString())
     for (const recipient of recipients) {
       const { subject, body, openLabel } = approvalCreatedNotification(approval, recipient.language, env.BASE_CURRENCY)
       try {
@@ -96,10 +98,78 @@ export const notifyApprovalCreated = async (approval: {
 }
 
 /**
+ * R24 (gap-hunt #6) - refresh an existing pending request when the
+ * gated facts moved since it was opened. The old idempotent return
+ * handed deciders the STALE amount/reason (charge edited, refund
+ * topped up, invoice total changed) and nobody was re-notified.
+ * Now: a changed amount/currency/reason/reasonCode updates the
+ * pending row in place (conditional on it still being Pending, so a
+ * concurrent decide wins) and an amount/currency change re-notifies
+ * the Owner/Manager deciders with the new figures. An unchanged
+ * re-produce returns the row untouched and notifies nobody (the
+ * anti-spam contract). Returns null when the row was decided between
+ * the read and the refresh - the caller then opens a fresh request
+ * for the new gated action instead of resurrecting the decided one.
+ */
+const refreshPendingApproval = async (
+  existing: { _id: mongoose.Types.ObjectId, amount?: number | null, currency?: string | null, reason?: string | null, reasonCode?: string | null, reasonParams?: unknown },
+  input: ProduceApprovalInput,
+) => {
+  const nextCurrency = input.currency || undefined
+  const nextReason = input.reason || undefined
+  const nextReasonCode = isApprovalReasonCode(input.reasonCode) ? input.reasonCode : undefined
+  const nextReasonParams = nextReasonCode ? sanitizeApprovalReasonParams(input.reasonParams) : undefined
+  const amountChanged = (existing.amount ?? undefined) !== input.amount
+    || (existing.currency || undefined) !== nextCurrency
+  const reasonChanged = (existing.reason || undefined) !== nextReason
+    || (existing.reasonCode || undefined) !== nextReasonCode
+    || JSON.stringify(existing.reasonParams ?? null) !== JSON.stringify(nextReasonParams ?? null)
+  if (!amountChanged && !reasonChanged) {
+    return existing
+  }
+  const $set: Record<string, unknown> = { amount: input.amount }
+  const $unset: Record<string, ''> = {}
+  if (nextCurrency) {
+    $set.currency = nextCurrency
+  } else {
+    $unset.currency = ''
+  }
+  if (nextReason) {
+    $set.reason = nextReason
+  } else {
+    $unset.reason = ''
+  }
+  if (nextReasonCode) {
+    $set.reasonCode = nextReasonCode
+    $set.reasonParams = nextReasonParams
+  } else {
+    $unset.reasonCode = ''
+    $unset.reasonParams = ''
+  }
+  if (input.requestedBy) {
+    $set.requestedBy = new mongoose.Types.ObjectId(input.requestedBy.toString())
+  }
+  const updated = await Approval.findOneAndUpdate(
+    { _id: existing._id, status: bookcarsTypes.ApprovalDecision.Pending },
+    { $set, ...(Object.keys($unset).length > 0 ? { $unset } : {}) },
+    { new: true },
+  )
+  if (!updated) {
+    return null
+  }
+  if (amountChanged) {
+    await notifyApprovalCreated(updated)
+  }
+  return updated
+}
+
+/**
  * Idempotent producer: returns the existing pending request for the same
  * supplier + subject + subjectType instead of creating a duplicate (the
  * manual create endpoint keeps its 409 contract; producers never fail a
- * domain flow just because a request is already open).
+ * domain flow just because a request is already open). R24: the existing
+ * row is refreshed first when the amount/reason moved (see
+ * refreshPendingApproval) - idempotent must not mean stale.
  */
 export const produceApprovalRequest = async (input: ProduceApprovalInput) => {
   const query = {
@@ -110,7 +180,12 @@ export const produceApprovalRequest = async (input: ProduceApprovalInput) => {
   }
   const existing = await Approval.findOne(query)
   if (existing) {
-    return existing
+    const refreshed = await refreshPendingApproval(existing, input)
+    if (refreshed) {
+      return refreshed
+    }
+    // Decided between the read and the refresh: fall through and open
+    // a fresh request for this gated action.
   }
   try {
     const created = await Approval.create({
@@ -126,16 +201,20 @@ export const produceApprovalRequest = async (input: ProduceApprovalInput) => {
         ? { reasonCode: input.reasonCode, reasonParams: sanitizeApprovalReasonParams(input.reasonParams) }
         : {}),
     })
-    // R13-ADM-04 — notify only on CREATE (see notifyApprovalCreated).
+    // R13-ADM-04 — notify on CREATE (see notifyApprovalCreated).
     await notifyApprovalCreated(created)
     return created
   } catch (err) {
     // Unique partial index on pending supplier+subject+subjectType: a
-    // concurrent producer won the race; return its record.
+    // concurrent producer won the race; return its record, refreshed
+    // to this call's amount/reason if they moved (R24).
     if ((err as { code?: number })?.code === 11000) {
       const winner = await Approval.findOne(query)
       if (winner) {
-        return winner
+        const refreshed = await refreshPendingApproval(winner, input)
+        if (refreshed) {
+          return refreshed
+        }
       }
     }
     throw err
@@ -169,34 +248,48 @@ export const mirrorApprovalDecision = async (input: {
   // its rejected queue record too, so queue and charge never diverge.
   recoverRejected?: boolean
 }) => {
-  const approval = await Approval.findOne({
-    supplier: input.supplier,
-    subjectType: input.subjectType,
-    subject: input.subject,
-    status: input.recoverRejected
-      ? { $in: [bookcarsTypes.ApprovalDecision.Pending, bookcarsTypes.ApprovalDecision.Rejected] }
-      : bookcarsTypes.ApprovalDecision.Pending,
-  }).sort({ createdAt: -1 })
-  if (!approval) {
-    return null
+  // R24 (gap-hunt #6) - atomic conditional claim, the same shape the
+  // queue decide uses. The old find-then-save had no status guard in
+  // the write, so a concurrent queue decide + domain mirror could
+  // overwrite each other; now exactly one wins and the loser gets
+  // null. R13-ADM-03 preserved: the decision note goes to
+  // decisionReason; `reason` keeps the requester's justification.
+  const $set: Record<string, unknown> = {
+    status: input.status,
+    decidedAt: new Date(),
   }
-  approval.status = input.status
-  approval.decidedBy = input.decidedBy
-    ? new mongoose.Types.ObjectId(input.decidedBy)
-    : undefined
-  approval.decidedAt = new Date()
-  // R13-ADM-03 — the decision note goes to decisionReason; `reason`
-  // keeps the requester's justification forever.
-  approval.decisionReason = (input.reason || '').trim() || undefined
-  if (isApprovalReasonCode(input.reasonCode)) {
-    approval.decisionReasonCode = input.reasonCode
-    approval.decisionReasonParams = sanitizeApprovalReasonParams(input.reasonParams)
+  const $unset: Record<string, ''> = {}
+  if (input.decidedBy) {
+    $set.decidedBy = new mongoose.Types.ObjectId(input.decidedBy)
   } else {
-    approval.decisionReasonCode = undefined
-    approval.decisionReasonParams = undefined
+    $unset.decidedBy = ''
   }
-  await approval.save()
-  return approval
+  const decisionReason = (input.reason || '').trim()
+  if (decisionReason) {
+    $set.decisionReason = decisionReason
+  } else {
+    $unset.decisionReason = ''
+  }
+  if (isApprovalReasonCode(input.reasonCode)) {
+    $set.decisionReasonCode = input.reasonCode
+    $set.decisionReasonParams = sanitizeApprovalReasonParams(input.reasonParams)
+  } else {
+    // Absent code clears any stale code from a previous decision.
+    $unset.decisionReasonCode = ''
+    $unset.decisionReasonParams = ''
+  }
+  return Approval.findOneAndUpdate(
+    {
+      supplier: input.supplier,
+      subjectType: input.subjectType,
+      subject: input.subject,
+      status: input.recoverRejected
+        ? { $in: [bookcarsTypes.ApprovalDecision.Pending, bookcarsTypes.ApprovalDecision.Rejected] }
+        : bookcarsTypes.ApprovalDecision.Pending,
+    },
+    { $set, ...(Object.keys($unset).length > 0 ? { $unset } : {}) },
+    { new: true, sort: { createdAt: -1 } },
+  )
 }
 
 /**

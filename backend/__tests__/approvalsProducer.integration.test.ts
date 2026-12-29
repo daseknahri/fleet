@@ -1025,8 +1025,10 @@ describe('R13-ADM-02/03/04 — approval decisions: audit, reason split, notifica
       reason: 'R13 ADM-04 produce',
     })
     const createdNotes = await Notification.find({ subjectType: 'approval', subjectId: created._id.toString() }).lean()
-    // Owner (supplierA) + the 3 active staff (manager, accountant, counter)
-    expect(createdNotes.length).toBe(4)
+    // R24 (gap-hunt #1): Owner (supplierA) + Manager ONLY. The accountant
+    // and counter staff who used to receive the amount + reason no
+    // longer resolve as approval recipients.
+    expect(createdNotes.length).toBe(2)
     expect(createdNotes.map((n) => n.user.toString())).toContain(supplierA._id.toString())
     expect(createdNotes[0].message).toContain('Approval requested')
     expect(createdNotes[0].message).toContain('12000 MAD')
@@ -1042,7 +1044,7 @@ describe('R13-ADM-02/03/04 — approval decisions: audit, reason split, notifica
     })
     expect(again._id.toString()).toBe(created._id.toString())
     const afterReproduce = await Notification.find({ subjectType: 'approval', subjectId: created._id.toString() }).lean()
-    expect(afterReproduce.length).toBe(4)
+    expect(afterReproduce.length).toBe(2)
 
     // Decide as a non-requester: the requester (supplierA) is notified
     // of the decision; the deciders are not notified again.
@@ -1054,6 +1056,6 @@ describe('R13-ADM-02/03/04 — approval decisions: audit, reason split, notifica
     expect(requesterNotes[1].message).toContain('approved')
     expect(requesterNotes[1].message).toContain('R13 ADM-04 decision note')
     const totalNotes = await Notification.find({ subjectType: 'approval', subjectId: created._id.toString() }).lean()
-    expect(totalNotes.length).toBe(5)
+    expect(totalNotes.length).toBe(3)
   })
 })

@@ -30,7 +30,7 @@ import DateBasedPrice from '../models/DateBasedPrice'
 import AgencyReturnSettings from '../models/AgencyReturnSettings'
 import User from '../models/User'
 import Notification from '../models/Notification'
-import NotificationCounter from '../models/NotificationCounter'
+import { incrementNotificationCounter } from '../utils/reminderNotify'
 import * as mailHelper from '../utils/mailHelper'
 import Location from '../models/Location'
 import { applyRestore, applyTrash, isValidTrashReason, liveBookingTrashFilter, persistRestore, persistTrash, trashedMessage } from '../utils/trash'
@@ -1005,14 +1005,8 @@ export const create = async (req: Request, res: Response) => {
             })
 
             await notification.save()
-            let counter = await NotificationCounter.findOne({ user: admin._id })
-            if (counter && typeof counter.count !== 'undefined') {
-              counter.count += 1
-              await counter.save()
-            } else {
-              counter = new NotificationCounter({ user: admin._id, count: 1 })
-              await counter.save()
-            }
+            // R24 (gap-hunt #9) - atomic $inc upsert (see reminderNotify).
+            await incrementNotificationCounter(admin._id)
 
             // mail
             if (admin.enableEmailNotifications) {

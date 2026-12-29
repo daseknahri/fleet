@@ -8,12 +8,11 @@ import Booking from '../models/Booking'
 import Invoice from '../models/Invoice'
 import Notification from '../models/Notification'
 import RentalPayment from '../models/RentalPayment'
-import NotificationCounter from '../models/NotificationCounter'
 import User from '../models/User'
 import * as logger from './logger'
 import { createNonOverlappingTick } from './nonOverlappingTick'
 import * as mailHelper from './mailHelper'
-import { createInAppNotification, deliverNotification, resolveReminderRecipients } from './reminderNotify'
+import { createInAppNotification, deliverNotification, incrementNotificationCounter, resolveReminderRecipients } from './reminderNotify'
 import { sweepExpiredTempLicenses } from './tempLicenseSweep'
 import { getContractReceivable } from './contractReceivable'
 import { flagWhatsAppClaimsRefundOwed } from './ledger'
@@ -1012,14 +1011,8 @@ const notifyHoldExpired = async (hold: { _id: mongoose.Types.ObjectId, driver: m
       booking: hold._id,
     })
     await notification.save()
-    let counter = await NotificationCounter.findOne({ user: driver._id })
-    if (counter && typeof counter.count !== 'undefined') {
-      counter.count += 1
-      await counter.save()
-    } else {
-      counter = new NotificationCounter({ user: driver._id, count: 1 })
-      await counter.save()
-    }
+    // R24 (gap-hunt #9) - atomic $inc upsert (see reminderNotify).
+    await incrementNotificationCounter(driver._id)
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: driver.email,

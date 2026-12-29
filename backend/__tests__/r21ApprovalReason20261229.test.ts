@@ -95,7 +95,9 @@ describe('R21 producer + model wiring (source pins)', () => {
   it('producer validates codes and clears stale decision codes', () => {
     const producer = read('backend/src/utils/approvalProducer.ts')
     expect(producer).toContain('isApprovalReasonCode(input.reasonCode)')
-    expect(producer).toContain('approval.decisionReasonCode = undefined')
+    // R24: the mirror is an atomic conditional findOneAndUpdate, so a
+    // stale decision code is cleared via $unset, not field assignment.
+    expect(producer).toContain("$unset.decisionReasonCode = ''")
   })
 })
 
