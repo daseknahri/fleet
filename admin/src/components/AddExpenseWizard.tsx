@@ -102,7 +102,7 @@ const kindHelp = (kind: ExpenseKind, scope: ExpenseScope): string => {
         ? `${strings.KIND_PAPER_HELP} ${strings.AGENCY_PAPER_REMINDER}`
         : strings.KIND_PAPER_HELP
     case 'credit': return strings.KIND_CREDIT_HELP
-    case 'recurrent': return strings.KIND_RECURRENT_HELP
+    case 'recurrent': return scope === 'car' ? strings.KIND_RECURRENT_HELP_CAR : strings.KIND_RECURRENT_HELP_AGENCY
     default: return strings.KIND_FIXED_HELP
   }
 }
