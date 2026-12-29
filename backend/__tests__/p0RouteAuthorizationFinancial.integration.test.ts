@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
@@ -184,7 +184,7 @@ describe('Mongo-backed P0 two-agency route authorization and financial integrati
       statuses: [bookcarsTypes.BookingStatus.Reserved],
     }
 
-    const response = await request(app)
+    const response = await appRequest(app)
       .post('/api/bookings/1/30/en')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send(payload)
@@ -195,7 +195,7 @@ describe('Mongo-backed P0 two-agency route authorization and financial integrati
   })
 
   it('denies cross-agency booking detail access', async () => {
-    const response = await request(app)
+    const response = await appRequest(app)
       .get(`/api/booking/${bookingB._id.toString()}/en`)
       .set(env.X_ACCESS_TOKEN, tokenA)
 
@@ -203,7 +203,7 @@ describe('Mongo-backed P0 two-agency route authorization and financial integrati
   })
 
   it('rejects cross-agency booking creation even when the body names another supplier', async () => {
-    const response = await request(app)
+    const response = await appRequest(app)
       .post('/api/create-booking')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({
@@ -226,7 +226,7 @@ describe('Mongo-backed P0 two-agency route authorization and financial integrati
 
   it('denies cross-agency booking updates without changing the stored booking', async () => {
     const before = await Booking.findById(bookingB._id).lean()
-    const response = await request(app)
+    const response = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({
@@ -252,7 +252,7 @@ describe('Mongo-backed P0 two-agency route authorization and financial integrati
   it('denies cross-agency payment posting and keeps the ledger unchanged', async () => {
     const key = `p0-cross-agency-${suffix}`
     const before = await RentalPayment.countDocuments({ booking: bookingB._id })
-    const response = await request(app)
+    const response = await appRequest(app)
       .post('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({
@@ -282,14 +282,14 @@ describe('Mongo-backed P0 two-agency route authorization and financial integrati
       reference: 'P0 integration fixture',
     }
 
-    const first = await request(app)
+    const first = await appRequest(app)
       .post('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send(payload)
     expect(first.status).toBe(201)
     expect(first.body.supplier._id.toString()).toBe(supplierA._id.toString())
 
-    const replay = await request(app)
+    const replay = await appRequest(app)
       .post('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send(payload)
@@ -305,7 +305,7 @@ createdIds.payments.push(payment._id)
   })
 
   it('keeps the financial read route isolated by agency', async () => {
-    const response = await request(app)
+    const response = await appRequest(app)
       .get('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, tokenB)
 
@@ -345,7 +345,7 @@ createdIds.payments.push(payment._id)
     const completionSnapshot = await new ContractSnapshot({ supplier: supplierA._id, booking: completionBooking._id, version: 1, pdfFile: `p0-${suffix}.pdf`, contentHash: 'a'.repeat(64), generatedAt: new Date() }).save()
     createdIds.snapshots.push(completionSnapshot._id)
 
-    const payment = await request(app)
+    const payment = await appRequest(app)
       .post('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({
@@ -359,7 +359,7 @@ createdIds.payments.push(payment._id)
     expect(payment.status).toBe(201)
     createdIds.payments.push(payment.body._id)
 
-    const response = await request(app)
+    const response = await appRequest(app)
       .post(`/api/contract-operations/${completionBooking._id.toString()}/complete`)
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({
@@ -404,7 +404,7 @@ createdIds.payments.push(payment._id)
     await allocationBooking.save()
     createdIds.bookings.push(allocationBooking._id)
 
-    const rent = await request(app)
+    const rent = await appRequest(app)
       .post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA).send({
         booking: allocationBooking._id.toString(), date: new Date().toISOString(), amount: 1000,
         currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
@@ -413,7 +413,7 @@ createdIds.payments.push(payment._id)
     expect(rent.status).toBe(201)
     createdIds.payments.push(rent.body._id)
 
-    const deposit = await request(app)
+    const deposit = await appRequest(app)
       .post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA).send({
         booking: allocationBooking._id.toString(), date: new Date().toISOString(), amount: 500,
         currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
@@ -423,7 +423,7 @@ createdIds.payments.push(payment._id)
     expect(deposit.body.purpose).toBe(bookcarsTypes.RentalPaymentPurpose.Deposit)
     createdIds.payments.push(deposit.body._id)
 
-    const overpayment = await request(app)
+    const overpayment = await appRequest(app)
       .post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA).send({
         booking: allocationBooking._id.toString(), date: new Date().toISOString(), amount: 0.01,
         currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
@@ -447,10 +447,10 @@ createdIds.payments.push(payment._id)
       currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash, purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
       idempotencyKey: key,
     }
-    const first = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA).send(payload)
+    const first = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA).send(payload)
     expect(first.status).toBe(201)
     createdIds.payments.push(first.body._id)
-    const mismatch = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA).send({
+    const mismatch = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA).send({
       ...payload, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
     })
     expect(mismatch.status).toBe(409)
@@ -465,7 +465,7 @@ createdIds.payments.push(payment._id)
       rentalTotal: 1000, depositAmount: 500, amountDueNow: 500, amountDueNowInPaymentCurrency: 500, quotedAt: new Date(),
     }
     await reversalBooking.save()
-    const post = await request(app)
+    const post = await appRequest(app)
       .post('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({
@@ -482,7 +482,7 @@ createdIds.payments.push(payment._id)
 
     const key = `p0-reversal-${suffix}`
     const payload = { idempotencyKey: key, note: 'P0 refundable deposit return fixture' }
-    const first = await request(app)
+    const first = await appRequest(app)
       .post(`/api/rental-payments/${post.body._id}/reverse`)
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send(payload)
@@ -492,7 +492,7 @@ createdIds.payments.push(payment._id)
     expect(first.body.reversedFrom).toBe(post.body._id)
     createdIds.payments.push(first.body._id)
 
-    const replay = await request(app)
+    const replay = await appRequest(app)
       .post(`/api/rental-payments/${post.body._id}/reverse`)
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send(payload)
@@ -513,20 +513,20 @@ createdIds.payments.push(payment._id)
     invoiceBooking.from = new Date(Date.now() + 30 * 86400000)
     invoiceBooking.to = new Date(Date.now() + 32 * 86400000)
     await invoiceBooking.save()
-    const created = await request(app)
+    const created = await appRequest(app)
       .post('/api/invoices')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: invoiceBooking._id.toString(), taxAmount: 0 })
     expect(created.status).toBe(201)
     createdIds.invoices.push(created.body._id)
 
-    const issued = await request(app)
+    const issued = await appRequest(app)
       .post(`/api/invoices/${created.body._id}/issue`)
       .set(env.X_ACCESS_TOKEN, tokenA)
     expect(issued.status).toBe(200)
     expect(issued.body.status).toBe(bookcarsTypes.InvoiceStatus.Issued)
 
-    const partialPayment = await request(app)
+    const partialPayment = await appRequest(app)
       .post('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({
@@ -540,25 +540,25 @@ createdIds.payments.push(payment._id)
 
     // GA5: a rent payment posted after issue joins the invoice at once,
     // so the manual link is a duplicate and is refused (409).
-    const partial = await request(app)
+    const partial = await appRequest(app)
       .post(`/api/invoices/${created.body._id}/payments`)
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({ payment: partialPayment.body._id })
     expect(partial.status).toBe(409)
-    const afterPartial = await request(app)
+    const afterPartial = await appRequest(app)
       .get('/api/invoices')
       .set(env.X_ACCESS_TOKEN, tokenA)
     const partialRow = afterPartial.body.find((item: { _id: string }) => item._id === created.body._id)
     expect(partialRow.paidAmount).toBe(400)
     expect(partialRow.paymentStatus).toBe('partial')
 
-    const duplicate = await request(app)
+    const duplicate = await appRequest(app)
       .post(`/api/invoices/${created.body._id}/payments`)
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({ payment: partialPayment.body._id })
     expect(duplicate.status).toBe(409)
 
-    const fullPayment = await request(app)
+    const fullPayment = await appRequest(app)
       .post('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({
@@ -572,25 +572,25 @@ createdIds.payments.push(payment._id)
 
     // GA5: the second rent payment joins the invoice at posting time
     // too, so this manual link is also a duplicate (409).
-    const paid = await request(app)
+    const paid = await appRequest(app)
       .post(`/api/invoices/${created.body._id}/payments`)
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({ payment: fullPayment.body._id })
     expect(paid.status).toBe(409)
-    const afterFull = await request(app)
+    const afterFull = await appRequest(app)
       .get('/api/invoices')
       .set(env.X_ACCESS_TOKEN, tokenA)
     const fullRow = afterFull.body.find((item: { _id: string }) => item._id === created.body._id)
     expect(fullRow.paidAmount).toBe(1000)
     expect(fullRow.paymentStatus).toBe('paid')
 
-    const reversed = await request(app)
+    const reversed = await appRequest(app)
       .post(`/api/rental-payments/${fullPayment.body._id}/reverse`)
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({ idempotencyKey: `p0-invoice-reversal-${suffix}`, note: 'P0 invoice reversal fixture' })
     expect(reversed.status).toBe(201)
     createdIds.payments.push(reversed.body._id)
-    const invoicesAfterReversal = await request(app)
+    const invoicesAfterReversal = await appRequest(app)
       .get('/api/invoices')
       .set(env.X_ACCESS_TOKEN, tokenA)
     expect(invoicesAfterReversal.status).toBe(200)
@@ -598,7 +598,7 @@ createdIds.payments.push(payment._id)
     expect(recalculated.paidAmount).toBe(400)
     expect(recalculated.paymentStatus).toBe('partial')
 
-    const crossAgencyPayment = await request(app)
+    const crossAgencyPayment = await appRequest(app)
       .post('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, tokenB)
       .send({
@@ -609,7 +609,7 @@ createdIds.payments.push(payment._id)
     expect(crossAgencyPayment.status).toBe(201)
     createdIds.payments.push(crossAgencyPayment.body._id)
 
-    const crossAgencyLink = await request(app)
+    const crossAgencyLink = await appRequest(app)
       .post(`/api/invoices/${created.body._id}/payments`)
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({ payment: crossAgencyPayment.body._id })
@@ -617,14 +617,14 @@ createdIds.payments.push(payment._id)
   })
 
   it('allows a platform admin to open a cash session only with an explicit agency selector', async () => {
-    const missingSelector = await request(app)
+    const missingSelector = await appRequest(app)
       .post('/api/cash/sessions')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ account: bookcarsTypes.CashAccountType.Cash, openingBalance: 25 })
     expect(missingSelector.status).toBe(400)
     expect(missingSelector.body.message).toBe('Agency is required')
 
-    const explicit = await request(app)
+    const explicit = await appRequest(app)
       .post('/api/cash/sessions')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -636,7 +636,7 @@ createdIds.payments.push(payment._id)
     expect(explicit.body.supplier).toBe(supplierA._id.toString())
     createdIds.cashSessions.push(explicit.body._id)
 
-    const closed = await request(app)
+    const closed = await appRequest(app)
       .post(`/api/cash/sessions/${explicit.body._id}/close`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ supplier: supplierA._id.toString(), countedClosingBalance: 25 })
@@ -645,7 +645,7 @@ createdIds.payments.push(payment._id)
   })
 
   it('creates paired cash transfers, protects the source, replays idempotently and reconciles close', async () => {
-    const source = await request(app)
+    const source = await appRequest(app)
       .post('/api/cash/sessions')
       .set(env.X_ACCESS_TOKEN, tokenA)
       // F6 / W3 C-1 chained opening: the earlier test in this file closed
@@ -656,7 +656,7 @@ createdIds.payments.push(payment._id)
     expect(source.status).toBe(201)
     createdIds.cashSessions.push(source.body._id)
 
-    const destination = await request(app)
+    const destination = await appRequest(app)
       .post('/api/cash/sessions')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({ account: bookcarsTypes.CashAccountType.Bank, openingBalance: 0 })
@@ -672,7 +672,7 @@ createdIds.payments.push(payment._id)
       idempotencyKey: key,
       reference: 'P0 transfer fixture',
     }
-    const transfer = await request(app)
+    const transfer = await appRequest(app)
       .post('/api/cash/transfers')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send(transferPayload)
@@ -683,10 +683,10 @@ createdIds.payments.push(payment._id)
     expect(transfer.body.to.transferId).toBe(transfer.body.from._id)
     createdIds.cashMovements.push(transfer.body.from._id, transfer.body.to._id)
 
-    const sourceMovements = await request(app)
+    const sourceMovements = await appRequest(app)
       .get(`/api/cash/sessions/${source.body._id}/movements`)
       .set(env.X_ACCESS_TOKEN, tokenA)
-    const destinationMovements = await request(app)
+    const destinationMovements = await appRequest(app)
       .get(`/api/cash/sessions/${destination.body._id}/movements`)
       .set(env.X_ACCESS_TOKEN, tokenA)
     expect(sourceMovements.status).toBe(200)
@@ -696,7 +696,7 @@ createdIds.payments.push(payment._id)
     expect(sourceMovements.body[0].amount).toBe(40)
     expect(destinationMovements.body[0].amount).toBe(40)
 
-    const replay = await request(app)
+    const replay = await appRequest(app)
       .post('/api/cash/transfers')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send(transferPayload)
@@ -705,19 +705,19 @@ createdIds.payments.push(payment._id)
     expect(replay.body.to._id).toBe(transfer.body.to._id)
     expect(await CashMovement.countDocuments({ idempotencyKey: key })).toBe(1)
 
-    const insufficient = await request(app)
+    const insufficient = await appRequest(app)
       .post('/api/cash/transfers')
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({ ...transferPayload, amount: 61, idempotencyKey: `p0-cash-over-${suffix}` })
     expect(insufficient.status).toBe(409)
 
-    const crossAgency = await request(app)
+    const crossAgency = await appRequest(app)
       .post('/api/cash/transfers')
       .set(env.X_ACCESS_TOKEN, tokenB)
       .send({ ...transferPayload, idempotencyKey: `p0-cash-cross-${suffix}` })
     expect(crossAgency.status).toBe(404)
 
-    const close = await request(app)
+    const close = await appRequest(app)
       .post(`/api/cash/sessions/${source.body._id}/close`)
       .set(env.X_ACCESS_TOKEN, tokenA)
       .send({ countedClosingBalance: 60, closingNote: 'P0 balanced close' })
@@ -734,13 +734,13 @@ createdIds.payments.push(payment._id)
     // still returns the original pair; a replay dated another day, or
     // with a different reference/note, is a conflicting write (409)
     // and creates no second pair.
-    const source = await request(app)
+    const source = await appRequest(app)
       .post('/api/cash/sessions')
       .set(env.X_ACCESS_TOKEN, tokenB)
       .send({ account: bookcarsTypes.CashAccountType.Cash, openingBalance: 100 })
     expect(source.status).toBe(201)
     createdIds.cashSessions.push(source.body._id)
-    const destination = await request(app)
+    const destination = await appRequest(app)
       .post('/api/cash/sessions')
       .set(env.X_ACCESS_TOKEN, tokenB)
       .send({ account: bookcarsTypes.CashAccountType.Bank, openingBalance: 0 })
@@ -756,32 +756,32 @@ createdIds.payments.push(payment._id)
       reference: 'R8-34 transfer',
       note: 'R8-34 note',
     }
-    const transfer = await request(app)
+    const transfer = await appRequest(app)
       .post('/api/cash/transfers')
       .set(env.X_ACCESS_TOKEN, tokenB)
       .send(payload)
     expect(transfer.status).toBe(201)
     createdIds.cashMovements.push(transfer.body.from._id, transfer.body.to._id)
-    const replay = await request(app)
+    const replay = await appRequest(app)
       .post('/api/cash/transfers')
       .set(env.X_ACCESS_TOKEN, tokenB)
       .send(payload)
     expect(replay.status).toBe(201)
     expect(replay.body.from._id).toBe(transfer.body.from._id)
     expect(replay.body.to._id).toBe(transfer.body.to._id)
-    const otherDay = await request(app)
+    const otherDay = await appRequest(app)
       .post('/api/cash/transfers')
       .set(env.X_ACCESS_TOKEN, tokenB)
       .send({ ...payload, date: new Date(Date.now() + 86400000).toISOString() })
     expect(otherDay.status).toBe(409)
     expect(String(otherDay.text)).toContain('idempotency')
-    const otherReference = await request(app)
+    const otherReference = await appRequest(app)
       .post('/api/cash/transfers')
       .set(env.X_ACCESS_TOKEN, tokenB)
       .send({ ...payload, reference: 'R8-34 different reference' })
     expect(otherReference.status).toBe(409)
     expect(String(otherReference.text)).toContain('idempotency')
-    const otherNote = await request(app)
+    const otherNote = await appRequest(app)
       .post('/api/cash/transfers')
       .set(env.X_ACCESS_TOKEN, tokenB)
       .send({ ...payload, note: 'R8-34 different note' })

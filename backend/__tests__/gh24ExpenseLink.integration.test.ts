@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -68,7 +68,7 @@ afterAll(async () => {
 })
 
 describe('GH-24 expense payment link', () => {
-  const recordPayment = (method: bookcarsTypes.RentalPaymentMethod, amount: number) => request(app)
+  const recordPayment = (method: bookcarsTypes.RentalPaymentMethod, amount: number) => appRequest(app)
     .post(`/api/maintenance-expenses/${expenseId}/payments`)
     .set(env.X_ACCESS_TOKEN, adminToken)
     .send({ date: new Date().toISOString(), amount, method })
@@ -79,7 +79,7 @@ describe('GH-24 expense payment link', () => {
     if (openSessions[account]) {
       return openSessions[account] as string
     }
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/cash/sessions')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ account, supplier: supplierId })
@@ -98,7 +98,7 @@ describe('GH-24 expense payment link', () => {
     const paymentId = res.body.payment._id as string
     fixturePaymentIds.push(new mongoose.Types.ObjectId(paymentId))
 
-    const link = await request(app)
+    const link = await appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${paymentId}/link-bank-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ bankSessionId: new mongoose.Types.ObjectId().toString() })
@@ -113,7 +113,7 @@ describe('GH-24 expense payment link', () => {
     fixturePaymentIds.push(new mongoose.Types.ObjectId(paymentId))
     expect(res.body.payment.bankMovement).toBeFalsy()
 
-    const list = await request(app)
+    const list = await appRequest(app)
       .get('/api/maintenance-expenses/unlinked-payments')
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(list.status).toBe(200)
@@ -122,7 +122,7 @@ describe('GH-24 expense payment link', () => {
   })
 
   test('link-bank-session links it into the named session; a second link to the same session returns the movement', async () => {
-    const list = await request(app)
+    const list = await appRequest(app)
       .get('/api/maintenance-expenses/unlinked-payments')
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(list.status).toBe(200)
@@ -131,7 +131,7 @@ describe('GH-24 expense payment link', () => {
     const paymentId = row!._id
 
     const bankSessionId = await openSession(bookcarsTypes.CashAccountType.Bank)
-    const link = await request(app)
+    const link = await appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${paymentId}/link-bank-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ bankSessionId })
@@ -150,7 +150,7 @@ describe('GH-24 expense payment link', () => {
     expect(stored?.bankMovement?.toString()).toBe(link.body.movement._id)
 
     // The payment no longer appears in the unlinked list.
-    const listAfter = await request(app)
+    const listAfter = await appRequest(app)
       .get('/api/maintenance-expenses/unlinked-payments')
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect((listAfter.body as Array<{ _id: string }>).some((r) => r._id === paymentId)).toBe(false)
@@ -158,7 +158,7 @@ describe('GH-24 expense payment link', () => {
     // R8-17 — a second link to the SAME session now returns the
     // existing movement (200), mirroring the R7-03 rental fix; the
     // 409 stays for a different session (see below).
-    const again = await request(app)
+    const again = await appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${paymentId}/link-bank-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ bankSessionId })
@@ -177,7 +177,7 @@ describe('GH-24 expense payment link', () => {
     expect(res.body.payment.cashMovement).toBeTruthy()
 
     const bankSessionId = await openSession(bookcarsTypes.CashAccountType.Bank)
-    const link = await request(app)
+    const link = await appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${paymentId}/link-bank-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ bankSessionId })
@@ -207,7 +207,7 @@ describe('GH-24 expense payment link', () => {
       date: new Date().toISOString(), amount: 100,
       method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey,
     }
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/maintenance-expenses/${catExpense._id.toString()}/payments`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(payload)
@@ -220,7 +220,7 @@ describe('GH-24 expense payment link', () => {
     expect(res.body.expense.category.name).toBe('GH-34 Brakes')
     expect(res.body.expense.category.color).toBe('#123456')
 
-    const replay = await request(app)
+    const replay = await appRequest(app)
       .post(`/api/maintenance-expenses/${catExpense._id.toString()}/payments`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(payload)
@@ -248,7 +248,7 @@ describe('GH-24 expense payment link', () => {
   test('R3-12 concurrent double-link (bank) both 200, same movement, one movement', async () => {
     const paymentId = await seedUnlinkedExpensePayment(bookcarsTypes.RentalPaymentMethod.BankTransfer, 250)
     const bankSessionId = await openSession(bookcarsTypes.CashAccountType.Bank)
-    const link = () => request(app)
+    const link = () => appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${paymentId}/link-bank-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ bankSessionId })
@@ -264,7 +264,7 @@ describe('GH-24 expense payment link', () => {
   test('R3-12 concurrent double-link (cash) both 200, same movement, one movement', async () => {
     const paymentId = await seedUnlinkedExpensePayment(bookcarsTypes.RentalPaymentMethod.Cash, 175)
     const cashSessionId = await openSession(bookcarsTypes.CashAccountType.Cash)
-    const link = () => request(app)
+    const link = () => appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${paymentId}/link-cash-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ cashSessionId })
@@ -296,7 +296,7 @@ describe('GH-24 expense payment link', () => {
 
     const bankPaymentId = await seedLinkedExpensePayment(bookcarsTypes.RentalPaymentMethod.BankTransfer, bookcarsTypes.CashAccountType.Bank)
     const bankSessionId = await openSession(bookcarsTypes.CashAccountType.Bank)
-    const bankAgain = await request(app)
+    const bankAgain = await appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${bankPaymentId}/link-bank-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ bankSessionId })
@@ -305,7 +305,7 @@ describe('GH-24 expense payment link', () => {
 
     const cashPaymentId = await seedLinkedExpensePayment(bookcarsTypes.RentalPaymentMethod.Cash, bookcarsTypes.CashAccountType.Cash)
     const cashSessionId = await openSession(bookcarsTypes.CashAccountType.Cash)
-    const cashAgain = await request(app)
+    const cashAgain = await appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${cashPaymentId}/link-cash-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ cashSessionId })
@@ -321,7 +321,7 @@ describe('GH-24 expense payment link', () => {
   test('R8-17 sequential double-link, same session (bank): both 200, same movement, one movement', async () => {
     const paymentId = await seedUnlinkedExpensePayment(bookcarsTypes.RentalPaymentMethod.BankTransfer, 260)
     const bankSessionId = await openSession(bookcarsTypes.CashAccountType.Bank)
-    const link = () => request(app)
+    const link = () => appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${paymentId}/link-bank-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ bankSessionId })
@@ -337,7 +337,7 @@ describe('GH-24 expense payment link', () => {
   test('R8-17 sequential double-link, same session (cash): both 200, same movement, one movement', async () => {
     const paymentId = await seedUnlinkedExpensePayment(bookcarsTypes.RentalPaymentMethod.Cash, 165)
     const cashSessionId = await openSession(bookcarsTypes.CashAccountType.Cash)
-    const link = () => request(app)
+    const link = () => appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${paymentId}/link-cash-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ cashSessionId })

@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -116,7 +116,7 @@ const postPayment = async (bookingId: mongoose.Types.ObjectId, amount: number, p
     actorId: adminId,
   })
 
-const getOverdue = (query = '') => request(app).get(`/api/rental-payments/overdue${query}`).set(env.X_ACCESS_TOKEN, adminToken)
+const getOverdue = (query = '') => appRequest(app).get(`/api/rental-payments/overdue${query}`).set(env.X_ACCESS_TOKEN, adminToken)
 
 type Row = {
   booking: { _id: string }

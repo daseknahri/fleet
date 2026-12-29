@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
@@ -183,21 +183,21 @@ afterAll(async () => {
 })
 
 const listApprovals = async (token: string) => {
-  const res = await request(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, token)
+  const res = await appRequest(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, token)
   expect(res.status).toBe(200)
   return res.body as any[]
 }
 
 describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
   it('invoice issued at/above threshold produces a request; payments block until the request is approved', async () => {
-    const created = await request(app).post('/api/invoices').set(env.X_ACCESS_TOKEN, tokenA)
+    const created = await appRequest(app).post('/api/invoices').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: bookingBig._id.toString() })
     expect(created.status).toBe(201)
     const invoiceId = created.body._id
     ids.invoices.push(invoiceId)
     expect(created.body.total).toBe(20000)
 
-    const issued = await request(app).post(`/api/invoices/${invoiceId}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
+    const issued = await appRequest(app).post(`/api/invoices/${invoiceId}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(issued.status).toBe(200)
     expect(issued.body.status).toBe(bookcarsTypes.InvoiceStatus.Issued)
 
@@ -210,7 +210,7 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     const storedInvoice = await Invoice.findById(invoiceId)
     expect(storedInvoice?.approvalDecision).toBeFalsy()
 
-    const payment = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const payment = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({
         booking: bookingBig._id.toString(), date: new Date().toISOString(), amount: 15000,
         method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `ga-q10-inv-pay-${suffix}`,
@@ -218,11 +218,11 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     expect(payment.status).toBe(201)
     ids.payments.push(payment.body._id)
 
-    const blocked = await request(app).post(`/api/invoices/${invoiceId}/payments`).set(env.X_ACCESS_TOKEN, tokenA)
+    const blocked = await appRequest(app).post(`/api/invoices/${invoiceId}/payments`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ payment: payment.body._id })
     expect(blocked.status).toBe(409)
 
-    const foreignDecide = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, tokenB)
+    const foreignDecide = await appRequest(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, tokenB)
       .send({ decision: 'approved', reason: 'foreign attempt' })
     expect(foreignDecide.status).toBe(404)
 
@@ -230,7 +230,7 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     // request (a solo agency has no second person), with a reason,
     // stamped as self-approval. Manager/counter self-decide stays
     // refused (covered by the policy tests below).
-    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
+    const decided = await appRequest(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ decision: 'approved', reason: 'producer-02 owner approve' })
     expect(decided.status).toBe(200)
     expect(String(decided.body.decisionReason || '')).toContain('[Owner self-approval]')
@@ -238,26 +238,26 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     expect(decided.body.decidedBy).toBeTruthy()
     expect(decided.body.decidedAt).toBeTruthy()
 
-    const linked = await request(app).post(`/api/invoices/${invoiceId}/payments`).set(env.X_ACCESS_TOKEN, tokenA)
+    const linked = await appRequest(app).post(`/api/invoices/${invoiceId}/payments`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ payment: payment.body._id })
     expect(linked.status).toBe(200)
     expect(linked.body.paymentStatus).toBe('partial')
   })
 
   it('invoice below threshold produces no request and takes payments immediately', async () => {
-    const created = await request(app).post('/api/invoices').set(env.X_ACCESS_TOKEN, tokenA)
+    const created = await appRequest(app).post('/api/invoices').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: bookingSmall._id.toString() })
     expect(created.status).toBe(201)
     const invoiceId = created.body._id
     ids.invoices.push(invoiceId)
 
-    const issued = await request(app).post(`/api/invoices/${invoiceId}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
+    const issued = await appRequest(app).post(`/api/invoices/${invoiceId}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(issued.status).toBe(200)
 
     const list = await listApprovals(tokenA)
     expect(list.some((row) => row.subject === invoiceId)).toBe(false)
 
-    const payment = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const payment = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({
         booking: bookingSmall._id.toString(), date: new Date().toISOString(), amount: 500,
         method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `ga-q10-small-pay-${suffix}`,
@@ -268,17 +268,17 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     // GA5: a rent payment posted after issue joins the invoice at once,
     // so the manual link is a duplicate and is refused (409) - the
     // below-threshold invoice still takes the payment immediately.
-    const linked = await request(app).post(`/api/invoices/${invoiceId}/payments`).set(env.X_ACCESS_TOKEN, tokenA)
+    const linked = await appRequest(app).post(`/api/invoices/${invoiceId}/payments`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ payment: payment.body._id })
     expect(linked.status).toBe(409)
-    const listed = await request(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, tokenA)
+    const listed = await appRequest(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, tokenA)
     const row = (listed.body as Array<{ _id: string; paidAmount: number; paymentStatus: string }>).find((inv) => inv._id === invoiceId)
     expect(row?.paidAmount).toBe(500)
     expect(row?.paymentStatus).toBe('paid')
   })
 
   it('contract charge at/above threshold produces a request; decisions mirror both ways', async () => {
-    const charge = await request(app).post(`/api/contract-operations/${bookingBig._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
+    const charge = await appRequest(app).post(`/api/contract-operations/${bookingBig._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ type: bookcarsTypes.ContractChargeType.Damage, reason: 'GA Q10 producer charge one', amount: 12000, currency: 'MAD' })
     expect(charge.status).toBe(201)
     ids.charges.push(charge.body._id)
@@ -289,21 +289,21 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     expect(approval.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
 
     // Decide in the domain workflow -> queue record mirrors the decision
-    const decidedCharge = await request(app).post(`/api/contract-operations/${bookingBig._id}/charges/${charge.body._id}/decide`)
+    const decidedCharge = await appRequest(app).post(`/api/contract-operations/${bookingBig._id}/charges/${charge.body._id}/decide`)
       .set(env.X_ACCESS_TOKEN, managerToken).send({ decision: 'approved', note: 'domain decision' })
     expect(decidedCharge.status).toBe(200)
     const afterDomain = await listApprovals(tokenA)
     expect(afterDomain.find((row) => row._id === approval._id)?.status).toBe(bookcarsTypes.ApprovalDecision.Approved)
 
     // Decide in the queue -> domain record mirrors the decision
-    const charge2 = await request(app).post(`/api/contract-operations/${bookingBig._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
+    const charge2 = await appRequest(app).post(`/api/contract-operations/${bookingBig._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ type: bookcarsTypes.ContractChargeType.Fee, reason: 'GA Q10 producer charge two', amount: 13000, currency: 'MAD' })
     expect(charge2.status).toBe(201)
     ids.charges.push(charge2.body._id)
     const list2 = await listApprovals(tokenA)
     const approval2 = list2.find((row) => row.subject === charge2.body._id && row.subjectType === 'contract-charge')
     expect(approval2).toBeTruthy()
-    const decidedQueue = await request(app).post(`/api/approvals/${approval2._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+    const decidedQueue = await appRequest(app).post(`/api/approvals/${approval2._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
       .send({ decision: 'rejected', reason: 'queue decision' })
     expect(decidedQueue.status).toBe(200)
     const storedCharge = await ContractCharge.findById(charge2.body._id)
@@ -311,7 +311,7 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     expect(storedCharge?.decidedBy).toBeTruthy()
 
     // Below-threshold charge produces no queue request
-    const charge3 = await request(app).post(`/api/contract-operations/${bookingBig._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
+    const charge3 = await appRequest(app).post(`/api/contract-operations/${bookingBig._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ type: bookcarsTypes.ContractChargeType.Fee, reason: 'GA Q10 small charge', amount: 250, currency: 'MAD' })
     expect(charge3.status).toBe(201)
     ids.charges.push(charge3.body._id)
@@ -322,7 +322,7 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
   it('counter-agent payment entries post immediately (Q15: four-eyes dropped); only approval-gated refunds stay pending', async () => {
     // Q15 (owner decision 2026-11-21): one person is good â€” a counter
     // agent's credit posts at once, no Confirm step.
-    const counter = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, counterToken)
+    const counter = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, counterToken)
       .send({
         booking: bookingCashier._id.toString(), date: new Date().toISOString(), amount: 300,
         method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `ga-q10-counter-pay-${suffix}`,
@@ -331,7 +331,7 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     expect(counter.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
     ids.payments.push(counter.body._id)
 
-    const full = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const full = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({
         booking: bookingCashier._id.toString(), date: new Date().toISOString(), amount: 700,
         method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `ga-q10-owner-pay-${suffix}`,
@@ -346,7 +346,7 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     // fresh booking: bookingBig already carries a 15000 rent payment
     // from the invoice test above, so only 5000 of rent remains there.
     const refundBooking = await makeBooking(20000, 'q15-refund')
-    const funded = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const funded = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({
         booking: refundBooking._id.toString(), date: new Date().toISOString(), amount: 15000,
         method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `ga-q10-big-fund-${suffix}`,
@@ -354,7 +354,7 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     expect(funded.status).toBe(201)
     ids.payments.push(funded.body._id)
 
-    const refund = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const refund = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({
         booking: refundBooking._id.toString(), date: new Date().toISOString(), amount: 12000,
         method: bookcarsTypes.RentalPaymentMethod.Cash, direction: bookcarsTypes.RentalPaymentDirection.Debit,
@@ -365,11 +365,11 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     ids.payments.push(refund.body._id)
 
     // Counter agents never confirm, not even other entries
-    const selfConfirm = await request(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, counterToken).send({})
+    const selfConfirm = await appRequest(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, counterToken).send({})
     expect(selfConfirm.status).toBe(403)
 
     // Confirming before the approval lands refuses
-    const earlyConfirm = await request(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    const earlyConfirm = await appRequest(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
     expect(earlyConfirm.status).toBe(409)
     expect(String(earlyConfirm.text)).toContain('pending')
 
@@ -377,28 +377,28 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     const list = await listApprovals(tokenA)
     const approval = list.find((row) => row.subject === refund.body._id && row.subjectType === 'rental-payment')
     expect(approval).toBeTruthy()
-    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+    const decided = await appRequest(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
       .send({ decision: 'approved', reason: 'GA Q10 approve big refund' })
     expect(decided.status).toBe(200)
 
-    const confirmed = await request(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    const confirmed = await appRequest(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
     expect(confirmed.status).toBe(200)
     expect(confirmed.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
     expect(confirmed.body.confirmedBy).toBeTruthy()
     expect(confirmed.body.confirmedAt).toBeTruthy()
 
-    const reconfirm = await request(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    const reconfirm = await appRequest(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
     expect(reconfirm.status).toBe(409)
   })
 
   it('counter-agent cash entries stay pending and out of the balance until confirmed', async () => {
-    const open = await request(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, tokenA)
+    const open = await appRequest(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ account: bookcarsTypes.CashAccountType.Cash, openingBalance: 1000 })
     expect(open.status).toBe(201)
     const sessionId = open.body._id
     ids.cashSessions.push(sessionId)
 
-    const movement = await request(app).post(`/api/cash/sessions/${sessionId}/movements`).set(env.X_ACCESS_TOKEN, counterToken)
+    const movement = await appRequest(app).post(`/api/cash/sessions/${sessionId}/movements`).set(env.X_ACCESS_TOKEN, counterToken)
       .send({
         date: new Date().toISOString(), direction: bookcarsTypes.CashMovementDirection.In, amount: 500,
         source: bookcarsTypes.CashMovementSource.Manual, idempotencyKey: `ga-q10-counter-cash-${suffix}`, reference: 'GA Q10 counter cash',
@@ -411,23 +411,23 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     // bare close (acknowledgePending + carry reason required, the
     // cashController close gate); carried explicitly, the pending
     // entry stays out of the expected balance.
-    const refused = await request(app).post(`/api/cash/sessions/${sessionId}/close`).set(env.X_ACCESS_TOKEN, tokenA)
+    const refused = await appRequest(app).post(`/api/cash/sessions/${sessionId}/close`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ countedClosingBalance: 1000 })
     expect(refused.status).toBe(409)
-    const closed = await request(app).post(`/api/cash/sessions/${sessionId}/close`).set(env.X_ACCESS_TOKEN, tokenA)
+    const closed = await appRequest(app).post(`/api/cash/sessions/${sessionId}/close`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ countedClosingBalance: 1000, acknowledgePending: true, pendingCarryReason: 'Counter entry awaiting confirmation' })
     expect(closed.status).toBe(200)
     expect(closed.body.expectedClosingBalance).toBe(1000)
     expect(closed.body.discrepancy).toBe(0)
 
     // Second session: confirm first, then the entry counts
-    const open2 = await request(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, tokenA)
+    const open2 = await appRequest(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ account: bookcarsTypes.CashAccountType.Bank, openingBalance: 1000 })
     expect(open2.status).toBe(201)
     const session2Id = open2.body._id
     ids.cashSessions.push(session2Id)
 
-    const movement2 = await request(app).post(`/api/cash/sessions/${session2Id}/movements`).set(env.X_ACCESS_TOKEN, counterToken)
+    const movement2 = await appRequest(app).post(`/api/cash/sessions/${session2Id}/movements`).set(env.X_ACCESS_TOKEN, counterToken)
       .send({
         date: new Date().toISOString(), direction: bookcarsTypes.CashMovementDirection.In, amount: 500,
         source: bookcarsTypes.CashMovementSource.Manual, idempotencyKey: `ga-q10-counter-cash2-${suffix}`, reference: 'GA Q10 counter cash 2',
@@ -435,12 +435,12 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
     expect(movement2.status).toBe(201)
     ids.cashMovements.push(movement2.body._id)
 
-    const confirm = await request(app).post(`/api/cash/sessions/${session2Id}/movements/${movement2.body._id}/confirm`).set(env.X_ACCESS_TOKEN, managerToken).send({})
+    const confirm = await appRequest(app).post(`/api/cash/sessions/${session2Id}/movements/${movement2.body._id}/confirm`).set(env.X_ACCESS_TOKEN, managerToken).send({})
     expect(confirm.status).toBe(200)
     expect(confirm.body.status).toBe('confirmed')
     expect(confirm.body.confirmedBy).toBeTruthy()
 
-    const closed2 = await request(app).post(`/api/cash/sessions/${session2Id}/close`).set(env.X_ACCESS_TOKEN, tokenA)
+    const closed2 = await appRequest(app).post(`/api/cash/sessions/${session2Id}/close`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ countedClosingBalance: 1500 })
     expect(closed2.status).toBe(200)
     expect(closed2.body.expectedClosingBalance).toBe(1500)
@@ -449,20 +449,20 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
 
   describe('Approvals policy defaults 2026-11-17 (GA-P10-DECISIONS-01 + owner approval)', () => {
     it('a charge requester cannot decide their own charge; another decider can', async () => {
-      const charge = await request(app).post(`/api/contract-operations/${bookingBig._id}/charges`).set(env.X_ACCESS_TOKEN, managerToken)
+      const charge = await appRequest(app).post(`/api/contract-operations/${bookingBig._id}/charges`).set(env.X_ACCESS_TOKEN, managerToken)
         .send({ type: bookcarsTypes.ContractChargeType.Fee, reason: 'GA Q10 policy self-decide', amount: 11000, currency: 'MAD' })
       expect(charge.status).toBe(201)
       ids.charges.push(charge.body._id)
 
       // Self-decide as the same manager who created the charge -> 403
-      const self = await request(app).post(`/api/contract-operations/${bookingBig._id}/charges/${charge.body._id}/decide`)
+      const self = await appRequest(app).post(`/api/contract-operations/${bookingBig._id}/charges/${charge.body._id}/decide`)
         .set(env.X_ACCESS_TOKEN, managerToken).send({ decision: 'approved', note: 'self attempt' })
       expect(self.status).toBe(403)
       const stillPending = await ContractCharge.findById(charge.body._id)
       expect(stillPending?.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
 
       // The Owner, a different decider, can decide it
-      const decided = await request(app).post(`/api/contract-operations/${bookingBig._id}/charges/${charge.body._id}/decide`)
+      const decided = await appRequest(app).post(`/api/contract-operations/${bookingBig._id}/charges/${charge.body._id}/decide`)
         .set(env.X_ACCESS_TOKEN, tokenA).send({ decision: 'approved', note: 'owner decision' })
       expect(decided.status).toBe(200)
       expect(decided.body.status).toBe(bookcarsTypes.ApprovalDecision.Approved)
@@ -470,13 +470,13 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
 
     it('a manual refund at/above 10,000 MAD stays pending until approved; the owner may self-approve (2026-12-22 ruling)', async () => {
       const booking = await makeBooking(20000, 'refund')
-      const rent = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      const rent = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
         .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 20000, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `ga-q10-refund-rent-${suffix}` })
       expect(rent.status).toBe(201)
       expect(rent.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
       ids.payments.push(rent.body._id)
 
-      const refund = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      const refund = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
         .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 12000, direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: 'GA Q10 policy refund', idempotencyKey: `ga-q10-refund-debit-${suffix}` })
       expect(refund.status).toBe(201)
       expect(refund.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Pending)
@@ -488,32 +488,32 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
       expect(approval.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
       expect(approval.amount).toBe(12000)
 
-      const blocked = await request(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+      const blocked = await appRequest(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
       expect(blocked.status).toBe(409)
 
       // 2026-12-22 owner ruling: tokenA is the agency owner (the
       // principal) - self-approval is allowed and stamped, a solo
       // agency has no second person. Manager self-approval stays
       // refused (charge test above).
-      const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
+      const decided = await appRequest(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
         .send({ decision: 'approved', reason: 'owner self approve' })
       expect(decided.status).toBe(200)
       expect(decided.body.status).toBe(bookcarsTypes.ApprovalDecision.Approved)
       expect(decided.body.decisionReason).toContain('[Owner self-approval]')
 
-      const confirmed = await request(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+      const confirmed = await appRequest(app).post(`/api/rental-payments/${refund.body._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
       expect(confirmed.status).toBe(200)
       expect(confirmed.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
     })
 
     it('a manual refund below 10,000 MAD posts immediately with no queue request', async () => {
       const booking = await makeBooking(20000, 'refundsmall')
-      const rent = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      const rent = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
         .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 20000, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `ga-q10-refundsmall-rent-${suffix}` })
       expect(rent.status).toBe(201)
       ids.payments.push(rent.body._id)
 
-      const refund = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+      const refund = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
         .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 500, direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: 'GA Q10 small refund', idempotencyKey: `ga-q10-refundsmall-debit-${suffix}` })
       expect(refund.status).toBe(201)
       expect(refund.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
@@ -525,7 +525,7 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
 
     it('a price reduction of 10,000 MAD or more needs approval before it can be saved', async () => {
       const booking = await makeBooking(20000, 'pricegate')
-      const fetched = await request(app).get(`/api/booking/${booking._id}/en`).set(env.X_ACCESS_TOKEN, tokenA)
+      const fetched = await appRequest(app).get(`/api/booking/${booking._id}/en`).set(env.X_ACCESS_TOKEN, tokenA)
       expect(fetched.status).toBe(200)
       // GET returns populated refs; the update endpoint expects ids, as
       // the admin client sends them - convert before resubmitting.
@@ -537,19 +537,19 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
         price: 8000,
       }
 
-      const blocked = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, tokenA)
+      const blocked = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, tokenA)
         .send({ booking: payload })
       expect(blocked.status).toBe(409)
 
-      const created = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
+      const created = await appRequest(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
         .send({ supplier: supplierA._id.toString(), subject: booking._id.toString(), subjectType: 'booking', amount: 12000, currency: 'MAD', reason: 'GA Q10 policy price override' })
       expect(created.status).toBe(201)
 
-      const decided = await request(app).post(`/api/approvals/${created.body._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+      const decided = await appRequest(app).post(`/api/approvals/${created.body._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
         .send({ decision: 'approved', reason: 'policy price approve' })
       expect(decided.status).toBe(200)
 
-      const updated = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, tokenA)
+      const updated = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, tokenA)
         .send({ booking: payload })
       expect(updated.status).toBe(200)
       expect(updated.body.price).toBe(8000)
@@ -560,14 +560,14 @@ describe('Approvals producer wiring (GA-P1-APPROVALS-PRODUCER-02)', () => {
 describe('R7-05 + R7-06 — approval-amount bypass and Void/Cancelled confirm guard', () => {
   const fundBooking = async (label: string, rent: number) => {
     const booking = await makeBooking(20000, label)
-    const funded = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const funded = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: rent, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `r705-fund-${label}-${suffix}` })
     expect(funded.status).toBe(201)
     ids.payments.push(funded.body._id)
     return booking
   }
   const openRefund = async (booking: any, amount: number, key: string) => {
-    const refund = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const refund = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount, direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: `R7-05 ${key}`, idempotencyKey: key })
     expect(refund.status).toBe(201)
     expect(refund.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Pending)
@@ -578,7 +578,7 @@ describe('R7-05 + R7-06 — approval-amount bypass and Void/Cancelled confirm gu
     const list = await listApprovals(tokenA)
     const approval = list.find((row) => row.subject === paymentId && row.subjectType === 'rental-payment')
     expect(approval).toBeTruthy()
-    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+    const decided = await appRequest(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
       .send({ decision: 'approved', reason: 'R7-05 approve' })
     expect(decided.status).toBe(200)
     return approval
@@ -591,7 +591,7 @@ describe('R7-05 + R7-06 — approval-amount bypass and Void/Cancelled confirm gu
     // The pre-fix edit path (update() now refuses this — see (b)):
     // simulate the edited amount directly, as the old code allowed.
     await RentalPayment.updateOne({ _id: refund._id }, { $set: { amount: 50000 } })
-    const confirmed = await request(app).post(`/api/rental-payments/${refund._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    const confirmed = await appRequest(app).post(`/api/rental-payments/${refund._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
     expect(confirmed.status).toBe(409)
     expect(String(confirmed.text)).toContain('insufficient')
     const list = await listApprovals(tokenA)
@@ -607,21 +607,21 @@ describe('R7-05 + R7-06 — approval-amount bypass and Void/Cancelled confirm gu
     const refund = await openRefund(booking, 10000, `r705-refund-b-${suffix}`)
     // Pending request: increase refused (the cap passes — 15,000 fits
     // the 20,000 recorded — so the 409 is the approval guard, not the cap).
-    const upPending = await request(app).patch(`/api/rental-payments/${refund._id}`).set(env.X_ACCESS_TOKEN, tokenA)
+    const upPending = await appRequest(app).patch(`/api/rental-payments/${refund._id}`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ amount: 15000 })
     expect(upPending.status).toBe(409)
     // Approved request: increase still refused.
     await approveFor(refund._id)
-    const upApproved = await request(app).patch(`/api/rental-payments/${refund._id}`).set(env.X_ACCESS_TOKEN, tokenA)
+    const upApproved = await appRequest(app).patch(`/api/rental-payments/${refund._id}`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ amount: 15000 })
     expect(upApproved.status).toBe(409)
     // Decrease stays allowed, and the smaller refund then confirms
     // without a gate (below threshold).
-    const down = await request(app).patch(`/api/rental-payments/${refund._id}`).set(env.X_ACCESS_TOKEN, tokenA)
+    const down = await appRequest(app).patch(`/api/rental-payments/${refund._id}`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ amount: 9000 })
     expect(down.status).toBe(200)
     expect(down.body.amount).toBe(9000)
-    const confirmed = await request(app).post(`/api/rental-payments/${refund._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    const confirmed = await appRequest(app).post(`/api/rental-payments/${refund._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
     expect(confirmed.status).toBe(200)
     expect(confirmed.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
   })
@@ -638,7 +638,7 @@ describe('R7-05 + R7-06 — approval-amount bypass and Void/Cancelled confirm gu
     // The pay-later hold expired: the sweeper voided the booking
     // after the entry was recorded.
     await Booking.updateOne({ _id: booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Void } })
-    const confirmed = await request(app).post(`/api/rental-payments/${entry._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    const confirmed = await appRequest(app).post(`/api/rental-payments/${entry._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
     // BOOKING_NOT_FOUND, as postWithinSession maps it (controller: 404).
     expect(confirmed.status).toBe(404)
     const stored = await RentalPayment.findById(entry._id).lean()
@@ -655,7 +655,7 @@ describe('R7-05 + R7-06 — approval-amount bypass and Void/Cancelled confirm gu
     })
     ids.payments.push(entry._id)
     await Booking.updateOne({ _id: booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Cancelled } })
-    const confirmed = await request(app).post(`/api/rental-payments/${entry._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    const confirmed = await appRequest(app).post(`/api/rental-payments/${entry._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
     expect(confirmed.status).toBe(404)
     const stored = await RentalPayment.findById(entry._id).lean()
     expect(stored?.status).toBe(bookcarsTypes.RentalPaymentStatus.Pending)
@@ -669,14 +669,14 @@ describe('R8-06 — the 10,000 MAD refund threshold is read cumulatively', () =>
   // and the queue request carries the cumulative figure.
   const fundBooking = async (label: string, rent: number) => {
     const booking = await makeBooking(20000, label)
-    const funded = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const funded = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: rent, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `r806-fund-${label}-${suffix}` })
     expect(funded.status).toBe(201)
     ids.payments.push(funded.body._id)
     return booking
   }
   const postDebit = async (booking: any, amount: number, keySuffix: string, label: string) => {
-    const res = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const res = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount, direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: `R8-06 ${keySuffix}`, idempotencyKey: `r806-${label}-${keySuffix}-${suffix}` })
     expect(res.status).toBe(201)
     ids.payments.push(res.body._id)
@@ -699,7 +699,7 @@ describe('R8-06 — the 10,000 MAD refund threshold is read cumulatively', () =>
     expect(approval.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
     // Pre-fix this confirmed straight through: 9,999 alone is below
     // the threshold, so no gate was ever checked.
-    const confirmed = await request(app).post(`/api/rental-payments/${second._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    const confirmed = await appRequest(app).post(`/api/rental-payments/${second._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
     expect(confirmed.status).toBe(409)
     expect(String(confirmed.text)).toContain('pending')
   })
@@ -713,10 +713,10 @@ describe('R8-06 — the 10,000 MAD refund threshold is read cumulatively', () =>
     const approval = await findRefundRequest(second._id)
     expect(approval).toBeTruthy()
     expect(approval.amount).toBe(19998)
-    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+    const decided = await appRequest(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
       .send({ decision: 'approved', reason: 'R8-06 approve cumulative' })
     expect(decided.status).toBe(200)
-    const confirmed = await request(app).post(`/api/rental-payments/${second._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
+    const confirmed = await appRequest(app).post(`/api/rental-payments/${second._id}/confirm`).set(env.X_ACCESS_TOKEN, accountantToken).send({})
     expect(confirmed.status).toBe(200)
     expect(confirmed.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
     const debits = await RentalPayment.find({ booking: booking._id, direction: bookcarsTypes.RentalPaymentDirection.Debit }).lean()
@@ -740,7 +740,7 @@ describe('R8-07 — price reductions are measured against a fixed original-price
   // discounted) price. The reduction is now cumulative from the
   // booking's original price, captured lazily on the first edit.
   const toUpdatePayload = async (bookingId: mongoose.Types.ObjectId, price: number) => {
-    const fetched = await request(app).get(`/api/booking/${bookingId.toString()}/en`).set(env.X_ACCESS_TOKEN, tokenA)
+    const fetched = await appRequest(app).get(`/api/booking/${bookingId.toString()}/en`).set(env.X_ACCESS_TOKEN, tokenA)
     expect(fetched.status).toBe(200)
     const b = fetched.body
     return {
@@ -751,7 +751,7 @@ describe('R8-07 — price reductions are measured against a fixed original-price
     }
   }
   const putPrice = async (bookingId: mongoose.Types.ObjectId, price: number) =>
-    request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, tokenA)
+    appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: await toUpdatePayload(bookingId, price) })
 
   it('30,000 to 21,000 is allowed and captures the baseline; to 12,000 needs the cumulative 18,000 approved', async () => {
@@ -765,10 +765,10 @@ describe('R8-07 — price reductions are measured against a fixed original-price
     // cumulative reduction from the 30,000 baseline is 18,000.
     const blocked = await putPrice(booking._id, 12000)
     expect(blocked.status).toBe(409)
-    const created = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
+    const created = await appRequest(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ supplier: supplierA._id.toString(), subject: booking._id.toString(), subjectType: 'booking', amount: 18000, currency: 'MAD', reason: 'R8-07 cumulative price reduction' })
     expect(created.status).toBe(201)
-    const decided = await request(app).post(`/api/approvals/${created.body._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+    const decided = await appRequest(app).post(`/api/approvals/${created.body._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
       .send({ decision: 'approved', reason: 'R8-07 approve cumulative' })
     expect(decided.status).toBe(200)
     const updated = await putPrice(booking._id, 12000)
@@ -788,14 +788,14 @@ describe('R8-25 — deciding a charge via the approvals queue refreshes the book
   // until some other refresh ran.
   const makePaidBooking = async (label: string) => {
     const booking = await makeBooking(1000, label)
-    const funded = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const funded = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 1000, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `r825-fund-${label}-${suffix}` })
     expect(funded.status).toBe(201)
     ids.payments.push(funded.body._id)
     // R15-B5: the snapshot-less fixture owes the car deposit (500)
     // clamped to 1,500; record it so the Deposit downgrade landing
     // is earned (R13-PAY-04: deposit-unpaid falls back to Pending).
-    const deposit = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const deposit = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({
         booking: booking._id.toString(), date: new Date().toISOString(), amount: 1500,
         method: bookcarsTypes.RentalPaymentMethod.Cash,
@@ -809,7 +809,7 @@ describe('R8-25 — deciding a charge via the approvals queue refreshes the book
     return booking
   }
   const createCharge = async (booking: any, label: string) => {
-    const charge = await request(app).post(`/api/contract-operations/${booking._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
+    const charge = await appRequest(app).post(`/api/contract-operations/${booking._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ type: bookcarsTypes.ContractChargeType.Fee, reason: `R8-25 ${label}`, amount: 12000, currency: 'MAD' })
     expect(charge.status).toBe(201)
     ids.charges.push(charge.body._id)
@@ -821,7 +821,7 @@ describe('R8-25 — deciding a charge via the approvals queue refreshes the book
   it('approve a charge via the queue → booking status falls back to Deposit', async () => {
     const booking = await makePaidBooking('r825-approve')
     const { approval } = await createCharge(booking, 'approve')
-    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+    const decided = await appRequest(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
       .send({ decision: 'approved', reason: 'R8-25 queue approval' })
     expect(decided.status).toBe(200)
     const stored = await Booking.findById(booking._id).lean()
@@ -831,7 +831,7 @@ describe('R8-25 — deciding a charge via the approvals queue refreshes the book
   it('reject a charge via the queue → booking status unchanged', async () => {
     const booking = await makePaidBooking('r825-reject')
     const { approval } = await createCharge(booking, 'reject')
-    const decided = await request(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+    const decided = await appRequest(app).post(`/api/approvals/${approval._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
       .send({ decision: 'rejected', reason: 'R8-25 queue rejection' })
     expect(decided.status).toBe(200)
     const stored = await Booking.findById(booking._id).lean()
@@ -847,11 +847,11 @@ describe('R8-38 — a manual approval request needs a positive amount', () => {
       currency: 'MAD', reason: 'R8-38 amount validation',
     }
     for (const amount of [0, -5]) {
-      const refused = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
+      const refused = await appRequest(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
         .send({ ...base, amount })
       expect(refused.status).toBe(400)
     }
-    const created = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
+    const created = await appRequest(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ ...base, amount: 100 })
     expect(created.status).toBe(201)
   })
@@ -863,7 +863,7 @@ describe('R13-ADM-01 — the approval threshold is currency-aware', () => {
   // check and only the approval gate is under test.
   const fundBooking = async (label: string, rent: number) => {
     const booking = await makeBooking(20000, label)
-    const funded = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const funded = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: rent, method: bookcarsTypes.RentalPaymentMethod.Cash, idempotencyKey: `r13adm-fund-${label}-${suffix}` })
     expect(funded.status).toBe(201)
     ids.payments.push(funded.body._id)
@@ -878,7 +878,7 @@ describe('R13-ADM-01 — the approval threshold is currency-aware', () => {
     // read the raw figure; the contract — refused, nothing recorded,
     // no queue request — is unchanged.)
     const booking = await fundBooking('r13adm-a', 20000)
-    const res = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const res = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 9500, currency: 'EUR', direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: 'R13-ADM-01 EUR refund', idempotencyKey: `r13adm-a-${suffix}` })
     expect(res.status).toBe(400)
     expect(await RentalPayment.countDocuments({ booking: booking._id, direction: bookcarsTypes.RentalPaymentDirection.Debit })).toBe(0)
@@ -904,14 +904,14 @@ describe('R13-ADM-01 — the approval threshold is currency-aware', () => {
     expect(await getCumulativeRefundTotal(booking._id)).toBeCloseTo(462.96, 2)
     // A 5,000 MAD debit: the raw sum would read 10,000 and gate it; the
     // converted total is ~5,463, so it posts immediately.
-    const mad = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const mad = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 5000, direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: 'R13-ADM-01 MAD leg', idempotencyKey: `r13adm-b-mad-${suffix}` })
     expect(mad.status).toBe(201)
     ids.payments.push(mad.body._id)
     expect(mad.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
     expect(await getCumulativeRefundTotal(booking._id)).toBeCloseTo(5462.96, 2)
     // A further 4,000 MAD debit stays below the threshold too.
-    const more = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
+    const more = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ booking: booking._id.toString(), date: new Date().toISOString(), amount: 4000, direction: bookcarsTypes.RentalPaymentDirection.Debit, method: bookcarsTypes.RentalPaymentMethod.Cash, reason: 'R13-ADM-01 MAD leg 2', idempotencyKey: `r13adm-b-mad2-${suffix}` })
     expect(more.status).toBe(201)
     expect(more.body.status).toBe(bookcarsTypes.RentalPaymentStatus.Posted)
@@ -934,7 +934,7 @@ describe('R13-ADM-01 — the approval threshold is currency-aware', () => {
       actor: supplierA._id, note: 'R13-ADM-01 EUR credit, no rate',
     })
     ids.payments.push(eurCredit._id)
-    const res = await request(app).post(`/api/rental-payments/${eurCredit._id.toString()}/reverse`).set(env.X_ACCESS_TOKEN, tokenA)
+    const res = await appRequest(app).post(`/api/rental-payments/${eurCredit._id.toString()}/reverse`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ idempotencyKey: `r13adm-c-rev-${suffix}`, note: 'R13-ADM-01 reverse EUR' })
     expect(res.status).toBe(409)
     expect(String(res.text)).toContain('approval request')
@@ -949,7 +949,7 @@ describe('R13-ADM-01 — the approval threshold is currency-aware', () => {
 
   it('a EUR contract charge still 400s (base-currency rule preserved)', async () => {
     const booking = await makeBooking(1000, 'r13adm-d')
-    const res = await request(app).post(`/api/contract-operations/${booking._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
+    const res = await appRequest(app).post(`/api/contract-operations/${booking._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ type: bookcarsTypes.ContractChargeType.Fee, reason: 'R13-ADM-01 EUR charge', amount: 100, currency: 'EUR' })
     expect(res.status).toBe(400)
   })
@@ -957,7 +957,7 @@ describe('R13-ADM-01 — the approval threshold is currency-aware', () => {
 
 describe('R13-ADM-02/03/04 — approval decisions: audit, reason split, notifications', () => {
   const createManual = async (reason: string) => {
-    const res = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
+    const res = await appRequest(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
       .send({ supplier: supplierA._id.toString(), subject: bookingBig._id.toString(), subjectType: 'booking', amount: 15000, currency: 'MAD', reason })
     expect(res.status).toBe(201)
     return res.body as any
@@ -965,7 +965,7 @@ describe('R13-ADM-02/03/04 — approval decisions: audit, reason split, notifica
 
   it('ADM-03: queue decide keeps the request reason and records the decision reason; an empty decide leaves decisionReason undefined', async () => {
     const created = await createManual('R13 ADM-03 request reason')
-    const decided = await request(app).post(`/api/approvals/${created._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+    const decided = await appRequest(app).post(`/api/approvals/${created._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
       .send({ decision: 'approved', reason: 'R13 ADM-03 decision note' })
     expect(decided.status).toBe(200)
     const stored = await Approval.findById(created._id).lean()
@@ -973,7 +973,7 @@ describe('R13-ADM-02/03/04 — approval decisions: audit, reason split, notifica
     expect(stored?.decisionReason).toBe('R13 ADM-03 decision note')
 
     const created2 = await createManual('R13 ADM-03 second request')
-    const decided2 = await request(app).post(`/api/approvals/${created2._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+    const decided2 = await appRequest(app).post(`/api/approvals/${created2._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
       .send({ decision: 'rejected' })
     expect(decided2.status).toBe(200)
     const stored2 = await Approval.findById(created2._id).lean()
@@ -982,11 +982,11 @@ describe('R13-ADM-02/03/04 — approval decisions: audit, reason split, notifica
   })
 
   it('ADM-03 (mirror): deciding a charge in the domain workflow keeps the request reason and records the decision reason', async () => {
-    const charge = await request(app).post(`/api/contract-operations/${bookingBig._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
+    const charge = await appRequest(app).post(`/api/contract-operations/${bookingBig._id}/charges`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ type: bookcarsTypes.ContractChargeType.Fee, reason: 'R13 ADM-03 mirror request', amount: 11000, currency: 'MAD' })
     expect(charge.status).toBe(201)
     ids.charges.push(charge.body._id)
-    const decided = await request(app).post(`/api/contract-operations/${bookingBig._id}/charges/${charge.body._id}/decide`)
+    const decided = await appRequest(app).post(`/api/contract-operations/${bookingBig._id}/charges/${charge.body._id}/decide`)
       .set(env.X_ACCESS_TOKEN, managerToken).send({ decision: 'approved', note: 'R13 ADM-03 mirror decision' })
     expect(decided.status).toBe(200)
     const stored = await Approval.findOne({ subject: charge.body._id, subjectType: 'contract-charge' }).lean()
@@ -999,13 +999,13 @@ describe('R13-ADM-02/03/04 — approval decisions: audit, reason split, notifica
   it('ADM-02: a platform-admin decide leaves an AdminAccessLog row; a manager decide leaves none', async () => {
     const beforeCount = await AdminAccessLog.countDocuments({ action: 'approval:decide' })
     const created = await createManual('R13 ADM-02 manager-decided request')
-    const decided = await request(app).post(`/api/approvals/${created._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+    const decided = await appRequest(app).post(`/api/approvals/${created._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
       .send({ decision: 'approved', reason: 'R13 ADM-02 manager decision' })
     expect(decided.status).toBe(200)
     expect(await AdminAccessLog.countDocuments({ action: 'approval:decide' })).toBe(beforeCount)
 
     const created2 = await createManual('R13 ADM-02 admin-decided request')
-    const decided2 = await request(app).post(`/api/approvals/${created2._id}/decide`).set(env.X_ACCESS_TOKEN, adminToken)
+    const decided2 = await appRequest(app).post(`/api/approvals/${created2._id}/decide`).set(env.X_ACCESS_TOKEN, adminToken)
       .send({ decision: 'rejected', reason: 'R13 ADM-02 admin decision' })
     expect(decided2.status).toBe(200)
     const row = await AdminAccessLog.findOne({ actor: adminUser._id, action: 'approval:decide', agency: supplierA._id }).lean()
@@ -1046,7 +1046,7 @@ describe('R13-ADM-02/03/04 — approval decisions: audit, reason split, notifica
 
     // Decide as a non-requester: the requester (supplierA) is notified
     // of the decision; the deciders are not notified again.
-    const decided = await request(app).post(`/api/approvals/${created._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
+    const decided = await appRequest(app).post(`/api/approvals/${created._id}/decide`).set(env.X_ACCESS_TOKEN, managerToken)
       .send({ decision: 'approved', reason: 'R13 ADM-04 decision note' })
     expect(decided.status).toBe(200)
     const requesterNotes = await Notification.find({ user: supplierA._id, subjectType: 'approval', subjectId: created._id.toString() }).lean()

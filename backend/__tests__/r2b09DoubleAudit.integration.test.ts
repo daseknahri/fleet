@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
@@ -109,7 +109,7 @@ describe('R2-B09 - admin booking update double-log', () => {
     // R2-B15 - the middleware no longer logs resource-id calls, so the
     // controller is the sole logger: one row, resource agency.
     const before = new Date()
-    const res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(updateBody(true))
+    const res = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(updateBody(true))
     expect(res.status).toBe(200)
     const rows = await rowsSince(before, admin._id)
     expect(rows).toHaveLength(1)
@@ -150,7 +150,7 @@ describe('R2-B09 - admin booking update double-log', () => {
     // 400. The controller logs booking:update-booking, then the
     // update itself refuses 400 (no supplier submitted).
     const before = new Date()
-    const res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(updateBody(false))
+    const res = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(updateBody(false))
     expect(res.status).toBe(400)
     expect(res.text).toBe('Booking agency, vehicle, or location is invalid')
     const rows = await rowsSince(before, admin._id)
@@ -161,7 +161,7 @@ describe('R2-B09 - admin booking update double-log', () => {
 
   it('agency manager update logs zero admin rows', async () => {
     const before = new Date()
-    const res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, supplierToken).send(updateBody(true))
+    const res = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, supplierToken).send(updateBody(true))
     expect(res.status).toBe(200)
     const rows = await rowsSince(before, supplier._id)
     expect(rows).toHaveLength(0)
@@ -169,7 +169,7 @@ describe('R2-B09 - admin booking update double-log', () => {
 
   it('bulk status update logs exactly one booking:update-booking-status row', async () => {
     const before = new Date()
-    const res = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({ ids: [booking._id.toString()], status: bookcarsTypes.BookingStatus.Pending })
+    const res = await appRequest(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({ ids: [booking._id.toString()], status: bookcarsTypes.BookingStatus.Pending })
     expect(res.status).toBe(200)
     const rows = await rowsSince(before, admin._id)
     expect(rows).toHaveLength(1)

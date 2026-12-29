@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -70,7 +70,7 @@ const createPayload = async (overrides: Record<string, unknown> = {}) => ({
 })
 
 const create = async (overrides: Record<string, unknown> = {}) => {
-  const res = await request(app).post('/api/create-booking')
+  const res = await appRequest(app).post('/api/create-booking')
     .set(env.X_ACCESS_TOKEN, ownerToken).send(await createPayload(overrides))
   if (res.body?._id) {
     fixtureBookingIds.push(new mongoose.Types.ObjectId(res.body._id))
@@ -79,7 +79,7 @@ const create = async (overrides: Record<string, unknown> = {}) => {
 }
 
 const updateWith = async (bookingId: string, legs: Record<string, unknown>) => {
-  const fetched = await request(app).get(`/api/booking/${bookingId}/en`).set(env.X_ACCESS_TOKEN, ownerToken)
+  const fetched = await appRequest(app).get(`/api/booking/${bookingId}/en`).set(env.X_ACCESS_TOKEN, ownerToken)
   expect(fetched.status).toBe(200)
   const b = fetched.body
   const payload = {
@@ -88,7 +88,7 @@ const updateWith = async (bookingId: string, legs: Record<string, unknown>) => {
     pickupLocation: b.pickupLocation._id, dropOffLocation: b.dropOffLocation._id,
     ...legs,
   }
-  return request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, ownerToken).send({ booking: payload })
+  return appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, ownerToken).send({ booking: payload })
 }
 
 beforeAll(async () => {
@@ -225,7 +225,7 @@ describe('delivery to customer', () => {
     expect(created.body.price).toBe(250)
     const id = created.body._id
     const to = new Date(Date.now() + 13 * DAY)
-    const amended = await request(app).post(`/api/bookings/${id}/amend`)
+    const amended = await appRequest(app).post(`/api/bookings/${id}/amend`)
       .set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ to, reason: 'Client extends one day' })
     expect(amended.status).toBe(200)

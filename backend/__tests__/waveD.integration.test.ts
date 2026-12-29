@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
@@ -141,13 +141,13 @@ describe('Wave D B20 — quote totals validation', () => {
   it('tax above subtotal and negative days/rate are refused 400', async () => {
     const agency = await makeAgency('quote')
     const token = await tokenFor(agency.staff)
-    const tax = await request(app).post('/api/quotes').set(env.X_ACCESS_TOKEN, token)
+    const tax = await appRequest(app).post('/api/quotes').set(env.X_ACCESS_TOKEN, token)
       .send({ days: 2, dailyRate: 100, taxAmount: 500 })
     expect(tax.status).toBe(400)
-    const neg = await request(app).post('/api/quotes').set(env.X_ACCESS_TOKEN, token)
+    const neg = await appRequest(app).post('/api/quotes').set(env.X_ACCESS_TOKEN, token)
       .send({ days: -2, dailyRate: -100 })
     expect(neg.status).toBe(400)
-    const ok = await request(app).post('/api/quotes').set(env.X_ACCESS_TOKEN, token)
+    const ok = await appRequest(app).post('/api/quotes').set(env.X_ACCESS_TOKEN, token)
       .send({ days: 2, dailyRate: 100, taxAmount: 40 })
     expect(ok.status).toBe(201)
     cleanup.push(() => Quote.deleteOne({ _id: ok.body._id }))
@@ -159,7 +159,7 @@ describe('Wave D B26/B19/R14#5 — payment date, deadline, bulk cancel', () => {
     const agency = await makeAgency('paydate')
     const booking = await makeBooking(agency, 'paydate')
     const token = await tokenFor(agency.staff)
-    const res = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, token)
+    const res = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, token)
       .send({
         booking: booking._id.toString(),
         date: new Date(Date.now() + 30 * 86400000).toISOString(),
@@ -173,17 +173,17 @@ describe('Wave D B26/B19/R14#5 — payment date, deadline, bulk cancel', () => {
     const agency = await makeAgency('deadline')
     const booking = await makeBooking(agency, 'deadline')
     const token = await tokenFor(agency.staff)
-    const late = await request(app)
+    const late = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/confirm-reservation`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ paymentDueBy: new Date(Date.now() + 11 * 86400000).toISOString() })
     expect(late.status).toBe(400)
-    const ok = await request(app)
+    const ok = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/confirm-reservation`)
       .set(env.X_ACCESS_TOKEN, token).send({})
     expect(ok.status).toBe(200)
     const due = new Date(Date.now() + 3 * 86400000)
-    const again = await request(app)
+    const again = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/confirm-reservation`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ paymentDueBy: due.toISOString() })
@@ -204,7 +204,7 @@ describe('Wave D B26/B19/R14#5 — payment date, deadline, bulk cancel', () => {
       status: bookcarsTypes.RentalPaymentStatus.Posted,
     } as any))
     const token = await tokenFor(agency.staff)
-    const res = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, token)
+    const res = await appRequest(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, token)
       .send({ ids: [booking._id.toString()], status: bookcarsTypes.BookingStatus.Cancelled, reason: 'Bulk cancel test' })
     expect(res.status).toBe(409)
     expect(res.text).toContain('BULK_CANCEL_PAID')
@@ -223,7 +223,7 @@ describe('Wave D auth P3-6/8/11 + R14#15/#22 — guards', () => {
       method: bookcarsTypes.AgentSettlementMethod.Cash,
     } as any))
     const token = await tokenFor(agency.staff)
-    const res = await request(app).delete(`/api/agents/${agent._id.toString()}`)
+    const res = await appRequest(app).delete(`/api/agents/${agent._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(409)
     expect(res.text).toContain('AGENT_IN_USE')
@@ -232,7 +232,7 @@ describe('Wave D auth P3-6/8/11 + R14#15/#22 — guards', () => {
   it('deleteUsers refuses self-delete', async () => {
     const admin = await makeUser('selfdel', bookcarsTypes.UserType.Admin)
     const token = await tokenFor(admin)
-    const res = await request(app).post('/api/delete-users').set(env.X_ACCESS_TOKEN, token)
+    const res = await appRequest(app).post('/api/delete-users').set(env.X_ACCESS_TOKEN, token)
       .send([admin._id.toString()])
     expect(res.status).toBe(409)
     expect(res.text).toContain('SELF_DELETE')
@@ -247,8 +247,8 @@ describe('Wave D auth P3-6/8/11 + R14#15/#22 — guards', () => {
       showBankDetailsPage: true,
     }
     const [a, b] = await Promise.all([
-      request(app).post('/api/upsert-bank-details').set(env.X_ACCESS_TOKEN, token).send(payload),
-      request(app).post('/api/upsert-bank-details').set(env.X_ACCESS_TOKEN, token).send(payload),
+      appRequest(app).post('/api/upsert-bank-details').set(env.X_ACCESS_TOKEN, token).send(payload),
+      appRequest(app).post('/api/upsert-bank-details').set(env.X_ACCESS_TOKEN, token).send(payload),
     ])
     expect([a.status, b.status].sort()).toEqual([200, 200])
     const rows = await BankDetails.find({ supplier: agency.supplier._id }).lean()
@@ -257,7 +257,7 @@ describe('Wave D auth P3-6/8/11 + R14#15/#22 — guards', () => {
   })
 
   it('JSON body over 1MB is refused by the parser', async () => {
-    const res = await request(app).post('/api/send-email')
+    const res = await appRequest(app).post('/api/send-email')
       .set('Origin', env.FRONTEND_HOST)
       .send({ from: 'visitor@example.com', subject: 'x', message: 'y'.repeat(1200000) })
     // R18: app error handler maps PayloadTooLargeError to 413
@@ -265,7 +265,7 @@ describe('Wave D auth P3-6/8/11 + R14#15/#22 — guards', () => {
   })
 
   it('verify-recaptcha accepts the token in the body', async () => {
-    const res = await request(app).post('/api/verify-recaptcha').send({ token: 'bogus' })
+    const res = await appRequest(app).post('/api/verify-recaptcha').send({ token: 'bogus' })
     expect(res.status).not.toBe(404)
   })
 })

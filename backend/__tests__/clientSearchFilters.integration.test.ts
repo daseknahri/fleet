@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import { nanoid } from 'nanoid'
 import * as bookcarsTypes from ':bookcars-types'
 import * as databaseHelper from '../src/utils/databaseHelper'
@@ -43,7 +43,7 @@ const buildCreatePayload = (
 })
 
 const createClient = async (payload: bookcarsTypes.CreateUserPayload) => {
-  const res = await request(app)
+  const res = await appRequest(app)
     .post('/api/create-user')
     .set(env.X_ACCESS_TOKEN, TOKEN)
     .send(payload)
@@ -61,7 +61,7 @@ const getClientId = async (email: string) => {
   return stored?._id.toString() || ''
 }
 
-const listUsers = async (keyword: string, filters?: bookcarsTypes.ClientListFilters) => request(app)
+const listUsers = async (keyword: string, filters?: bookcarsTypes.ClientListFilters) => appRequest(app)
   .post(`/api/users/1/30?s=${encodeURIComponent(keyword)}`)
   .set(env.X_ACCESS_TOKEN, TOKEN)
   .send({ user: '', types: [bookcarsTypes.UserType.User], filters } as bookcarsTypes.GetUsersBody)

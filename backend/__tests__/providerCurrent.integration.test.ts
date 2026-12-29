@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -136,7 +136,7 @@ describe('current server-priced provider callback contract', () => {
       metadata: { bookingId: oid().toString() },
       payment_intent: 'pi_current_mismatch',
     })
-    const response = await request(app).post(`/api/check-checkout-session/${booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${booking.sessionId}`)
     expect(response.status).toBe(409)
     // GAP-05: a paid session with mismatched metadata is refund-checked
     // before answering — the intent IS retrieved to see whether it
@@ -149,7 +149,7 @@ describe('current server-priced provider callback contract', () => {
   it('returns manual-review status when Stripe is unavailable', async () => {
     const booking = await makeBooking()
     stripeSessionRetrieve.mockRejectedValue(new Error('stripe timeout'))
-    const response = await request(app).post(`/api/check-checkout-session/${booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${booking.sessionId}`)
     expect(response.status).toBe(503)
     expect(response.text).toContain('support review')
     expect(await Booking.exists({ _id: booking._id })).toBeTruthy()
@@ -168,7 +168,7 @@ describe('current server-priced provider callback contract', () => {
       id: 'pi_current_replay', status: 'succeeded', metadata: { bookingId: booking._id.toString() },
       currency: 'MAD', amount_received: 100000,
     })
-    const response = await request(app).post(`/api/check-checkout-session/${booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${booking.sessionId}`)
     expect(response.status).toBe(200)
     expect(stripeRefundCreate).not.toHaveBeenCalled()
     // The fixture members do not exist (random ids): a replay must
@@ -185,7 +185,7 @@ describe('current server-priced provider callback contract', () => {
       currency: 'mad',
       amount_total: 100000,
     })
-    const response = await request(app).post(`/api/check-checkout-session/${booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${booking.sessionId}`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('support review')
     expect(await Booking.exists({ _id: booking._id })).toBeTruthy()
@@ -197,7 +197,7 @@ describe('current server-priced provider callback contract', () => {
       id: 'order-current-no-capture', status: 'COMPLETED',
       purchase_units: [{ invoice_id: booking._id.toString(), amount: { currency_code: 'MAD', value: '1000.00' }, payments: { captures: [] } }],
     })
-    const response = await request(app).post(`/api/check-paypal-order/${booking._id}/order-current-no-capture`)
+    const response = await appRequest(app).post(`/api/check-paypal-order/${booking._id}/order-current-no-capture`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('support review')
     expect(paypalRefundCapture).not.toHaveBeenCalled()
@@ -207,7 +207,7 @@ describe('current server-priced provider callback contract', () => {
   it('returns manual-review status when PayPal is unavailable', async () => {
     const booking = await makeBooking({ paypalOrderId: 'order-current-timeout' })
     paypalGetOrder.mockRejectedValue(new Error('paypal timeout'))
-    const response = await request(app).post(`/api/check-paypal-order/${booking._id}/order-current-timeout`)
+    const response = await appRequest(app).post(`/api/check-paypal-order/${booking._id}/order-current-timeout`)
     expect(response.status).toBe(503)
     expect(response.text).toContain('support review')
     expect(await Booking.exists({ _id: booking._id })).toBeTruthy()
@@ -224,7 +224,7 @@ describe('current server-priced provider callback contract', () => {
       metadata: { bookingId: fixture.booking._id.toString() }, currency: 'MAD', amount_received: 100000,
     })
     stripeRefundCreate.mockRejectedValue(new Error('refund unavailable'))
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(500)
     expect(response.text).toContain('support review')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -244,7 +244,7 @@ describe('current server-priced provider callback contract', () => {
         payments: { captures: [{ id: 'cap-current-conflict', status: 'COMPLETED', amount: { currency_code: 'MAD', value: '1000.00' } }] } }],
     })
     paypalRefundCapture.mockRejectedValue(new Error('refund unavailable'))
-    const response = await request(app).post(`/api/check-paypal-order/${fixture.booking._id}/${orderId}`)
+    const response = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id}/${orderId}`)
     expect(response.status).toBe(500)
     expect(response.text).toContain('support review')
     expect(paypalRefundCapture).toHaveBeenCalledWith('cap-current-conflict', `bc-refund-${fixture.booking._id}`)
@@ -259,7 +259,7 @@ describe('current server-priced provider callback contract', () => {
       id: 'order-current-unlinked', status: 'COMPLETED',
       purchase_units: [{ invoice_id: booking._id.toString(), amount: { currency_code: 'MAD', value: '1000.00' }, payments: { captures: [{ id: 'cap-current', status: 'COMPLETED', amount: { currency_code: 'MAD', value: '1000.00' } }] } }],
     })
-    const response = await request(app).post(`/api/check-paypal-order/${booking._id}/${'order-current-unlinked'}`)
+    const response = await appRequest(app).post(`/api/check-paypal-order/${booking._id}/${'order-current-unlinked'}`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(paypalRefundCapture).toHaveBeenCalledWith('cap-current', 'refund-cap-current-mismatch')

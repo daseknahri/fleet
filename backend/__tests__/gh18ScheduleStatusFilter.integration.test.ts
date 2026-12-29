@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -89,7 +89,7 @@ afterAll(async () => {
 })
 
 describe('GH-18 schedule status filter', () => {
-  const list = (qs = '') => request(app)
+  const list = (qs = '') => appRequest(app)
     .get(`/api/maintenance-schedules${qs}`)
     .set(env.X_ACCESS_TOKEN, adminToken)
 

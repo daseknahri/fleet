@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -106,7 +106,7 @@ afterAll(async () => {
 })
 
 const dueList = async () => {
-  const res = await request(app)
+  const res = await appRequest(app)
     .get(`/api/recurring-obligations/due?month=${monthKey}`)
     .set(env.X_ACCESS_TOKEN, token)
   expect(res.status).toBe(200)
@@ -139,7 +139,7 @@ describe('recurring obligations + cash flow', () => {
       method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
       date: new Date().toISOString(),
     }
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/recurring-obligations/record-payment')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -152,7 +152,7 @@ describe('recurring obligations + cash flow', () => {
     expect(movements[0].account).toBe(bookcarsTypes.CashAccountType.Bank)
     expect(movements[0].amount).toBe(3200)
 
-    const again = await request(app)
+    const again = await appRequest(app)
       .post('/api/recurring-obligations/record-payment')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -171,7 +171,7 @@ describe('recurring obligations + cash flow', () => {
   it('assurance paid in cash leaves the drawer; cash-flow groups it, deposit excluded', async () => {
     const items = await dueList()
     const insurance = items.find((i) => i.kind === 'insurance' && !i.needsAmount)!
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/recurring-obligations/record-payment')
       .set(env.X_ACCESS_TOKEN, token)
       .send({
@@ -195,7 +195,7 @@ describe('recurring obligations + cash flow', () => {
     await RentalPayment.create({ ...base, amount: 18000, purpose: bookcarsTypes.RentalPaymentPurpose.Rent } as any)
     await RentalPayment.create({ ...base, amount: 3000, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit } as any)
 
-    const cf = await request(app)
+    const cf = await appRequest(app)
       .get(`/api/recurring-obligations/cashflow?month=${monthKey}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(cf.status).toBe(200)
@@ -208,7 +208,7 @@ describe('recurring obligations + cash flow', () => {
   })
 
   it('partial payment tops up the same expense, then the period closes', async () => {
-    const created = await request(app)
+    const created = await appRequest(app)
       .post('/api/recurring-obligations')
       .set(env.X_ACCESS_TOKEN, token)
       .send({
@@ -218,7 +218,7 @@ describe('recurring obligations + cash flow', () => {
     expect(created.status).toBe(201)
     const key = `obl:${created.body._id}`
     const period = String(now.getFullYear())
-    const pay = (amount: number) => request(app)
+    const pay = (amount: number) => appRequest(app)
       .post('/api/recurring-obligations/record-payment')
       .set(env.X_ACCESS_TOKEN, token)
       .send({
@@ -254,7 +254,7 @@ describe('recurring obligations + cash flow', () => {
       frequency: bookcarsTypes.RecurringFrequency.Annual,
       firstDueDate: dueDay, active: true,
     })
-    const due = await request(app)
+    const due = await appRequest(app)
       .get(`/api/recurring-obligations/due?month=${monthKey}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(due.status).toBe(200)
@@ -269,20 +269,20 @@ describe('recurring obligations + cash flow', () => {
       method: bookcarsTypes.RentalPaymentMethod.Cash,
       date: new Date().toISOString(),
     }
-    const noAgency = await request(app)
+    const noAgency = await appRequest(app)
       .post('/api/recurring-obligations/record-payment')
       .set(env.X_ACCESS_TOKEN, adminToken).send(payload)
     expect(noAgency.status).toBe(400)
     expect(String(noAgency.body?.message || noAgency.text)).toContain('Agency is required')
 
-    const wrongAgency = await request(app)
+    const wrongAgency = await appRequest(app)
       .post('/api/recurring-obligations/record-payment')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ ...payload, supplier: admin._id.toString() })
     expect(wrongAgency.status).toBe(404)
     expect(String(wrongAgency.text)).toContain('RECURRING_NOT_FOUND')
 
-    const paid = await request(app)
+    const paid = await appRequest(app)
       .post('/api/recurring-obligations/record-payment')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ ...payload, supplier: item!.supplier })

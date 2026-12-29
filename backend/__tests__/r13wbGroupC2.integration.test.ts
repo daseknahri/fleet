@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import fs from 'node:fs'
 import path from 'node:path'
 import * as bookcarsTypes from ':bookcars-types'
@@ -83,7 +83,7 @@ describe('R13-ROB-06 provider failure is a server error', () => {
     const booking = await makeVoidBooking(true)
     try {
       mockCreateOrder.mockImplementation(() => Promise.reject(new Error('Simulated provider failure')))
-      const res = await request(app)
+      const res = await appRequest(app)
         .post('/api/create-paypal-order')
         .send({
           amount: 234,
@@ -106,7 +106,7 @@ describe('R13-ROB-06 DB failure is a server error', () => {
       throw new Error('DB failure')
     })
     try {
-      const res = await request(app)
+      const res = await appRequest(app)
         .get('/api/bank-details')
         .set(env.X_ACCESS_TOKEN, token)
       expect(res.statusCode).toBe(500)
@@ -124,7 +124,7 @@ describe('R13-ROB-06 validation failures still answer 400', () => {
   it('create-paypal-order with no payable amount still answers 400 with the specific message', async () => {
     const booking = await makeVoidBooking(false)
     try {
-      const res = await request(app)
+      const res = await appRequest(app)
         .post('/api/create-paypal-order')
         .send({
           amount: 234,
@@ -141,7 +141,7 @@ describe('R13-ROB-06 validation failures still answer 400', () => {
   })
 
   it('validate-email with an invalid email still answers 400', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/validate-email')
       .send({ email: 'not-an-email' })
     expect(res.statusCode).toBe(400)
@@ -162,7 +162,7 @@ describe('R13-ROB-04 error log carries no IBAN', () => {
       throw new Error('DB failure')
     })
     try {
-      const res = await request(app)
+      const res = await appRequest(app)
         .post('/api/upsert-bank-details')
         .set(env.X_ACCESS_TOKEN, token)
         .send({

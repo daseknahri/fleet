@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as bookcarsTypes from ':bookcars-types'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import app from '../src/app'
@@ -34,8 +34,8 @@ afterAll(async () => {
   await databaseHelper.close()
 })
 
-const post = (path: string, body: object) => request(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN).send(body)
-const get = (path: string) => request(app).get(path).set(env.X_ACCESS_TOKEN, TOKEN)
+const post = (path: string, body: object) => appRequest(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN).send(body)
+const get = (path: string) => appRequest(app).get(path).set(env.X_ACCESS_TOKEN, TOKEN)
 
 describe('R22 strict pagination and caps', () => {
   it('rejects non-integer page/size and oversize on path lists', async () => {
@@ -89,7 +89,7 @@ describe('R22 strict pagination and caps', () => {
     const ar = await post('/api/users/abc/10', { types: [] }).set('Accept-Language', 'ar')
     expect(ar.body.code).toBe('INVALID_PAGE_OR_SIZE')
     expect(ar.body.message).not.toBe('Invalid page or size')
-    const es = await request(app).post('/api/activate').set('Accept-Language', 'es').send({})
+    const es = await appRequest(app).post('/api/activate').set('Accept-Language', 'es').send({})
     expect(es.status).toBe(400)
     expect(es.body).toEqual({ message: 'Identificador de usuario no válido', code: 'INVALID_USER_ID' })
     const suppliers = await post('/api/bookings/1/10/fr', { statuses: [], suppliers: 'x', filter: {} })

@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -181,7 +181,7 @@ describe('GH-23 dead push token cleanup', () => {
   it('re-registration upserts and resets the counter', async () => {
     const tokenA = 'ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]'
     const tokenB = 'ExponentPushToken[bbbbbbbbbbbbbbbbbbbbbb]'
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/create-push-token/${user._id}/${encodeURIComponent(tokenA)}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.statusCode).toBe(200)
@@ -189,7 +189,7 @@ describe('GH-23 dead push token cleanup', () => {
     expect(row?.token).toBe(tokenA)
 
     await PushToken.updateOne({ user: user._id }, { $set: { consecutiveFailures: 2 } })
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/create-push-token/${user._id}/${encodeURIComponent(tokenB)}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.statusCode).toBe(200)

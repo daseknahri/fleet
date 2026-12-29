@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import crypto from 'node:crypto'
 import Stripe from 'stripe'
@@ -221,7 +221,7 @@ const signPayload = (payload: string, secret: string = WEBHOOK_SECRET) => {
 
 const postWebhookEvent = (type: string, object: any, signature?: string | null, eventId?: string) => {
   const payload = JSON.stringify({ id: eventId ?? `evt-f2-${rand()}`, type, data: { object } })
-  const req = request(app).post('/api/stripe/webhook').set('Content-Type', 'application/json')
+  const req = appRequest(app).post('/api/stripe/webhook').set('Content-Type', 'application/json')
   if (signature === undefined) {
     req.set('stripe-signature', signPayload(payload))
   } else if (signature !== null) {
@@ -727,7 +727,7 @@ describe('F2 — checkout sweeper reconciles expired Void bookings (W4 GAP-04)',
 
 describe('R7-02 — confirmPaymentIntent treats only paid statuses as already-finalised', () => {
   const postConfirmPaymentIntent = (bookingId: string, paymentIntentId: string) =>
-    request(app).post('/api/confirm-payment-intent').send({ bookingId, paymentIntentId })
+    appRequest(app).post('/api/confirm-payment-intent').send({ bookingId, paymentIntentId })
 
   it('(a) a Void booking staff-cancelled while its payment is in flight answers 409 + refund, not 200', async () => {
     const fixture = await makeFixture('r702-cancelled', bookcarsTypes.CheckoutPaymentMode.Rental,
@@ -928,7 +928,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
   }
 
   const paidUnconfirmedRows = async (adminToken: string): Promise<PaidUnconfirmedRow[]> => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get('/api/rental-payments/overdue')
       .query({ filter: 'paid-unconfirmed' })
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -940,7 +940,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     rows.find((r) => String((r.booking as any)?._id || r.booking) === id.toString())
 
   const holdsExpiringRows = async (adminToken: string): Promise<PaidUnconfirmedRow[]> => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get('/api/rental-payments/overdue')
       .query({ filter: 'holds-expiring' })
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -1020,7 +1020,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     })
     fixtureUserIds.push(admin._id)
     const adminToken = await authHelper.encryptJWT({ id: admin._id.toString() })
-    const watchlist = await request(app)
+    const watchlist = await appRequest(app)
       .post('/api/confirmed-unpaid-bookings/1/10/en')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ suppliers: [held.supplier._id.toString()] })
@@ -1150,7 +1150,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     })
     fixtureUserIds.push(admin._id)
     const adminToken = await authHelper.encryptJWT({ id: admin._id.toString() })
-    const res = await request(app)
+    const res = await appRequest(app)
       .get('/api/rental-payments/overdue')
       .query({ filter: 'paid-unconfirmed' })
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -1240,7 +1240,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     })
     fixtureUserIds.push(admin._id)
     const adminToken = await authHelper.encryptJWT({ id: admin._id.toString() })
-    const res = await request(app)
+    const res = await appRequest(app)
       .get('/api/rental-payments/overdue')
       .query({ filter: 'paid-unconfirmed' })
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -1255,7 +1255,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     expect(row?.paidRent).toBe(1000)
 
     // No other filter serves it: Void holds live in their own list.
-    const paidInFull = await request(app)
+    const paidInFull = await appRequest(app)
       .get('/api/rental-payments/overdue')
       .query({ filter: 'paid-in-full' })
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -1285,7 +1285,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     const adminToken = await authHelper.encryptJWT({ id: admin._id.toString() })
 
     // Still blocked: the retry re-reconciles, re-holds, and reports the conflict.
-    const blocked = await request(app)
+    const blocked = await appRequest(app)
       .post(`/api/bookings/${fixture.booking._id.toString()}/refresh-payment-status`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(blocked.status).toBe(200)
@@ -1295,7 +1295,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
 
     // The blocker clears; the retry finalises instead of refunding.
     await MaintenanceSchedule.deleteOne({ _id: schedule._id })
-    const retried = await request(app)
+    const retried = await appRequest(app)
       .post(`/api/bookings/${fixture.booking._id.toString()}/refresh-payment-status`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(retried.status).toBe(200)
@@ -1313,7 +1313,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     expect(payments[0].amount).toBe(1000)
 
     // The row leaves the paid-unconfirmed queue.
-    const res = await request(app)
+    const res = await appRequest(app)
       .get('/api/rental-payments/overdue')
       .query({ filter: 'paid-unconfirmed' })
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -1950,7 +1950,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
 
     // The blocker clears; the retry finalises and clears the stamp.
     await MaintenanceSchedule.deleteOne({ _id: schedule._id })
-    const retried = await request(app)
+    const retried = await appRequest(app)
       .post(`/api/bookings/${held.booking._id.toString()}/refresh-payment-status`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(retried.status).toBe(200)
@@ -2210,7 +2210,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     await Booking.updateOne({ _id: pending.booking._id }, {
       $set: { status: bookcarsTypes.BookingStatus.Pending, lifecycle: bookcarsTypes.ContractLifecycle.Draft },
     })
-    const all = await request(app)
+    const all = await appRequest(app)
       .get('/api/rental-payments/overdue')
       .query({ filter: 'all' })
       .set(env.X_ACCESS_TOKEN, adminToken)
@@ -2282,7 +2282,7 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     // The blocker clears; the retry finalises — and the stamp clears with it.
     await MaintenanceSchedule.deleteOne({ _id: schedule._id })
     const adminToken = await makeAdminToken('r505-clear-admin')
-    const retried = await request(app)
+    const retried = await appRequest(app)
       .post(`/api/bookings/${fixture.booking._id.toString()}/refresh-payment-status`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(retried.status).toBe(200)
@@ -2488,7 +2488,7 @@ describe('R8-01 — browser/mobile return never finalises a refunded payment', (
     mockStripeIntentWithCharge('pi_r801_stripe_full', fixture.booking._id.toString(), 125000,
       { id: 'ch_r801_stripe_full', refunded: true, amount_refunded: 125000, amount: 125000 })
     stripeRefundCreate.mockResolvedValue({ id: 're_r801_stripe_full' })
-    const res = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const res = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(res.status).toBe(409)
     expect(res.text).toMatch(/already refunded/)
     expect(stripeRefundCreate).not.toHaveBeenCalled()
@@ -2505,7 +2505,7 @@ describe('R8-01 — browser/mobile return never finalises a refunded payment', (
     mockStripeIntentWithCharge('pi_r801_stripe_partial', fixture.booking._id.toString(), 125000,
       { id: 'ch_r801_stripe_partial', refunded: false, amount_refunded: 50000, amount: 125000 })
     stripeRefundCreate.mockResolvedValue({ id: 're_r801_stripe_partial' })
-    const res = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const res = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(res.status).toBe(409)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_r801_stripe_partial' },
@@ -2523,7 +2523,7 @@ describe('R8-01 — browser/mobile return never finalises a refunded payment', (
     mockStripeIntentWithCharge('pi_r801_confirm_full', fixture.booking._id.toString(), 125000,
       { id: 'ch_r801_confirm_full', refunded: true, amount_refunded: 125000, amount: 125000 })
     stripeRefundCreate.mockResolvedValue({ id: 're_r801_confirm_full' })
-    const res = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_r801_confirm_full' })
+    const res = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_r801_confirm_full' })
     expect(res.status).toBe(409)
     expect(res.text).toMatch(/already refunded/)
     expect(stripeRefundCreate).not.toHaveBeenCalled()
@@ -2539,7 +2539,7 @@ describe('R8-01 — browser/mobile return never finalises a refunded payment', (
     mockStripeIntentWithCharge('pi_r801_confirm_partial', fixture.booking._id.toString(), 125000,
       { id: 'ch_r801_confirm_partial', refunded: false, amount_refunded: 50000, amount: 125000 })
     stripeRefundCreate.mockResolvedValue({ id: 're_r801_confirm_partial' })
-    const res = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_r801_confirm_partial' })
+    const res = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_r801_confirm_partial' })
     expect(res.status).toBe(409)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_r801_confirm_partial' },
@@ -2569,7 +2569,7 @@ describe('R8-01 — browser/mobile return never finalises a refunded payment', (
     expect(afterWebhook?.status).toBe(bookcarsTypes.BookingStatus.Void)
     expect(await paymentsOf(fixture.booking._id)).toHaveLength(0)
     // The browser return then still refuses to finalise.
-    const res = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const res = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(res.status).toBe(409)
     expect(stripeRefundCreate).not.toHaveBeenCalled()
     const booking = await Booking.findById(fixture.booking._id).lean()
@@ -2590,7 +2590,7 @@ describe('R8-01 — browser/mobile return never finalises a refunded payment', (
     })
     stripeChargeRetrieve.mockRejectedValue(new Error('Stripe API blip'))
     stripeRefundCreate.mockResolvedValue({ id: 're_r801_charge_blip' })
-    const res = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const res = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(res.status).toBe(503)
     expect(stripeRefundCreate).not.toHaveBeenCalled()
     const booking = await Booking.findById(fixture.booking._id).lean()
@@ -2610,7 +2610,7 @@ describe('R8-01 — browser/mobile return never finalises a refunded payment', (
     })
     stripeChargeRetrieve.mockRejectedValue(new Error('Stripe API blip'))
     stripeRefundCreate.mockResolvedValue({ id: 're_r801_charge_blip_cpi' })
-    const res = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_r801_charge_blip_cpi' })
+    const res = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_r801_charge_blip_cpi' })
     expect(res.status).toBe(503)
     expect(stripeRefundCreate).not.toHaveBeenCalled()
     const booking = await Booking.findById(fixture.booking._id).lean()
@@ -2629,7 +2629,7 @@ describe('R8-02 — browser returns treat only paid statuses as already-finalise
     mockStripeSessionPaid(fixture.booking, 'pi_r802_stripe_cancelled', 'MAD', 100000)
     stripeRefundCreate.mockResolvedValue({ id: 're_r802_stripe_cancelled' })
     await Booking.updateOne({ _id: fixture.booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Cancelled } })
-    const res = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const res = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(res.status).toBe(409)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_r802_stripe_cancelled' },
@@ -2646,7 +2646,7 @@ describe('R8-02 — browser returns treat only paid statuses as already-finalise
     mockStripeSessionPaid(fixture.booking, 'pi_r802_stripe_pending', 'MAD', 100000)
     stripeRefundCreate.mockResolvedValue({ id: 're_r802_stripe_pending' })
     await Booking.updateOne({ _id: fixture.booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Pending } })
-    const res = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const res = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(res.status).toBe(409)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_r802_stripe_pending' },
@@ -2670,7 +2670,7 @@ describe('R8-02 — browser returns treat only paid statuses as already-finalise
         currency: 'MAD', amount_received: 100000,
       }
     })
-    const res = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const res = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(res.status).toBe(409)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_r802_stripe_midreq' },
@@ -2695,7 +2695,7 @@ describe('R8-02 — browser returns treat only paid statuses as already-finalise
         currency: 'MAD', amount_received: 100000,
       }
     })
-    const res = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const res = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(res.status).toBe(409)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_r802_stripe_catch' },
@@ -2713,7 +2713,7 @@ describe('R8-02 — browser returns treat only paid statuses as already-finalise
     mockPayPalOrder('order-r802-paypal-cancelled', fixture.booking._id.toString(), 'COMPLETED', '1250.00')
     paypalRefundCapture.mockResolvedValue({})
     await Booking.updateOne({ _id: fixture.booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Cancelled } })
-    const res = await request(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r802-paypal-cancelled`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r802-paypal-cancelled`)
     expect(res.status).toBe(409)
     expect(paypalRefundCapture).toHaveBeenCalledTimes(1)
     const refundCall = (paypalRefundCapture as any).mock.calls[0]
@@ -2730,7 +2730,7 @@ describe('R8-02 — browser returns treat only paid statuses as already-finalise
     mockPayPalOrder('order-r802-paypal-pending', fixture.booking._id.toString(), 'COMPLETED', '1250.00')
     paypalRefundCapture.mockResolvedValue({})
     await Booking.updateOne({ _id: fixture.booking._id }, { $set: { status: bookcarsTypes.BookingStatus.Pending } })
-    const res = await request(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r802-paypal-pending`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r802-paypal-pending`)
     expect(res.status).toBe(409)
     expect(paypalRefundCapture).toHaveBeenCalledTimes(1)
     const refundCall = (paypalRefundCapture as any).mock.calls[0]
@@ -2758,7 +2758,7 @@ describe('R8-02 — browser returns treat only paid statuses as already-finalise
       return order
     })
     paypalRefundCapture.mockResolvedValue({})
-    const res = await request(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r802-paypal-midreq`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r802-paypal-midreq`)
     expect(res.status).toBe(409)
     expect(paypalRefundCapture).toHaveBeenCalledWith(captureId, `bc-unavailable-${fixture.booking._id.toString()}`)
     const booking = await Booking.findById(fixture.booking._id).lean()
@@ -2785,7 +2785,7 @@ describe('R8-02 — browser returns treat only paid statuses as already-finalise
       return order
     })
     paypalRefundCapture.mockResolvedValue({})
-    const res = await request(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r802-paypal-catch`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r802-paypal-catch`)
     expect(res.status).toBe(409)
     expect(paypalRefundCapture).toHaveBeenCalledWith(captureId, `refund-${captureId}-finalize-failed`)
     const booking = await Booking.findById(fixture.booking._id).lean()
@@ -2806,7 +2806,7 @@ describe('R8-03 — browser return checks the PayPal refunds array before finali
       refunds: [{ id: 'ref-r803-full', status: 'COMPLETED', amount: { currency_code: 'MAD', value: '1250.00' } }],
     })
     paypalRefundCapture.mockResolvedValue({})
-    const res = await request(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r803-full`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r803-full`)
     expect(res.status).toBe(409)
     expect(res.text).toMatch(/already refunded/)
     expect(paypalRefundCapture).not.toHaveBeenCalled()
@@ -2823,7 +2823,7 @@ describe('R8-03 — browser return checks the PayPal refunds array before finali
       refunds: [{ id: 'ref-r803-partial', status: 'COMPLETED', amount: { currency_code: 'MAD', value: '500.00' } }],
     })
     paypalRefundCapture.mockResolvedValue({})
-    const res = await request(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r803-partial`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r803-partial`)
     expect(res.status).toBe(409)
     expect(paypalRefundCapture).toHaveBeenCalledTimes(1)
     const refundCall = (paypalRefundCapture as any).mock.calls[0]
@@ -2910,7 +2910,7 @@ describe('R8-19 — PayPal orphan branches admit PARTIALLY_REFUNDED', () => {
       }],
     })
     paypalRefundCapture.mockResolvedValue({})
-    const res = await request(app).post(`/api/check-paypal-order/${bookingId}/${orderId}`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${bookingId}/${orderId}`)
     expect(res.status).toBe(410)
     expect(paypalRefundCapture).toHaveBeenCalledWith(captureId, `bc-orphan-${captureId}`)
   })
@@ -2944,7 +2944,7 @@ describe('R8-20 — already-refunded is success in browser/mobile refund calls',
       id: 'pi_r820_orphan', status: 'succeeded', metadata: { bookingId },
     })
     stripeRefundCreate.mockRejectedValue(alreadyRefundedStripe())
-    const res = await request(app).post('/api/confirm-payment-intent').send({ bookingId, paymentIntentId: 'pi_r820_orphan' })
+    const res = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId, paymentIntentId: 'pi_r820_orphan' })
     expect(res.status).toBe(410)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_r820_orphan' },
@@ -2965,7 +2965,7 @@ describe('R8-20 — already-refunded is success in browser/mobile refund calls',
       }
     })
     stripeRefundCreate.mockRejectedValue(alreadyRefundedStripe())
-    const res = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_r820_confirm_finalise' })
+    const res = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_r820_confirm_finalise' })
     expect(res.status).toBe(409)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_r820_confirm_finalise' },
@@ -2983,7 +2983,7 @@ describe('R8-20 — already-refunded is success in browser/mobile refund calls',
     await blockCarR820(fixture.supplier._id, fixture.car._id)
     mockStripeIntentSuccess('pi_r820_confirm_conflict', fixture.booking._id.toString(), 'MAD', 100000)
     stripeRefundCreate.mockRejectedValue(alreadyRefundedStripe())
-    const res = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_r820_confirm_conflict' })
+    const res = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_r820_confirm_conflict' })
     expect(res.status).toBe(409)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_r820_confirm_conflict' },
@@ -3005,7 +3005,7 @@ describe('R8-20 — already-refunded is success in browser/mobile refund calls',
       id: 'pi_r820_cs_orphan', status: 'succeeded', metadata: { bookingId },
     })
     stripeRefundCreate.mockRejectedValue(alreadyRefundedStripe())
-    const res = await request(app).post(`/api/check-checkout-session/${sessionId}`)
+    const res = await appRequest(app).post(`/api/check-checkout-session/${sessionId}`)
     expect(res.status).toBe(410)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_r820_cs_orphan' },
@@ -3019,7 +3019,7 @@ describe('R8-20 — already-refunded is success in browser/mobile refund calls',
     await blockCarR820(fixture.supplier._id, fixture.car._id)
     mockStripeSessionPaid(fixture.booking, 'pi_r820_cs_conflict', 'MAD', 100000)
     stripeRefundCreate.mockRejectedValue(alreadyRefundedStripe())
-    const res = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const res = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(res.status).toBe(409)
     expect(stripeRefundCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_r820_cs_conflict' },
@@ -3040,7 +3040,7 @@ describe('R8-20 — already-refunded is success in browser/mobile refund calls',
       }],
     })
     paypalRefundCapture.mockRejectedValue(new Error('Capture has already been refunded'))
-    const res = await request(app).post(`/api/check-paypal-order/${bookingId}/${orderId}`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${bookingId}/${orderId}`)
     expect(res.status).toBe(410)
     expect(paypalRefundCapture).toHaveBeenCalledWith(captureId, `bc-orphan-${captureId}`)
   })
@@ -3063,7 +3063,7 @@ describe('R8-20 — already-refunded is success in browser/mobile refund calls',
       return order
     })
     paypalRefundCapture.mockRejectedValue(new Error('Capture has already been refunded'))
-    const res = await request(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r820-paypal-finalise`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r820-paypal-finalise`)
     expect(res.status).toBe(409)
     expect(paypalRefundCapture).toHaveBeenCalledWith(captureId, `bc-unavailable-${fixture.booking._id.toString()}`)
     const booking = await Booking.findById(fixture.booking._id).lean()
@@ -3078,7 +3078,7 @@ describe('R8-20 — already-refunded is success in browser/mobile refund calls',
     await blockCarR820(fixture.supplier._id, fixture.car._id)
     mockPayPalOrder('order-r820-paypal-conflict', fixture.booking._id.toString(), 'COMPLETED', '1250.00')
     paypalRefundCapture.mockRejectedValue(new Error('Capture has already been refunded'))
-    const res = await request(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r820-paypal-conflict`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r820-paypal-conflict`)
     expect(res.status).toBe(409)
     expect(paypalRefundCapture).toHaveBeenCalledTimes(1)
     const refundCall = (paypalRefundCapture as any).mock.calls[0]
@@ -3092,7 +3092,7 @@ describe('R8-20 — already-refunded is success in browser/mobile refund calls',
     await Booking.updateOne({ _id: fixture.booking._id }, { $set: { 'financialSnapshot.amountDueNow': 900 } })
     mockPayPalOrder('order-r820-paypal-catch', fixture.booking._id.toString(), 'COMPLETED', '1250.00')
     paypalRefundCapture.mockRejectedValue(new Error('Capture has already been refunded'))
-    const res = await request(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r820-paypal-catch`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id.toString()}/order-r820-paypal-catch`)
     expect(res.status).toBe(409)
     expect(paypalRefundCapture).toHaveBeenCalledTimes(1)
     const refundCall = (paypalRefundCapture as any).mock.calls[0]
@@ -3149,7 +3149,7 @@ describe('R8-21 — sweeper not-paid path clears a stale hold stamp', () => {
     })
     // The stamp is the only refusal ground here (no payment intent id,
     // no PayPal order id, amountDueNow 0).
-    const refused = await request(app).delete(`/api/delete-temp-booking/${fixture.booking._id.toString()}/${fixture.booking.sessionId}`)
+    const refused = await appRequest(app).delete(`/api/delete-temp-booking/${fixture.booking._id.toString()}/${fixture.booking.sessionId}`)
     expect(refused.status).toBe(409)
     // The session never paid → the next tick reconciles to not-paid and clears the stamp.
     stripeSessionRetrieve.mockResolvedValue({ id: fixture.booking.sessionId, payment_status: 'unpaid' })
@@ -3158,7 +3158,7 @@ describe('R8-21 — sweeper not-paid path clears a stale hold stamp', () => {
     const cleared = await Booking.findById(fixture.booking._id).lean()
     expect(cleared?.reconciliationStatus ?? null).toBeNull()
     expect(cleared?.holdDetail ?? null).toBeNull()
-    const released = await request(app).delete(`/api/delete-temp-booking/${fixture.booking._id.toString()}/${fixture.booking.sessionId}`)
+    const released = await appRequest(app).delete(`/api/delete-temp-booking/${fixture.booking._id.toString()}/${fixture.booking.sessionId}`)
     expect(released.status).toBe(200)
     expect(await Booking.findById(fixture.booking._id).lean()).toBeNull()
   })

@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import url from 'url'
 import path from 'path'
 import asyncFs from 'node:fs/promises'
@@ -100,7 +100,7 @@ describe('POST /api/validate-location', () => {
       language,
       name,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/validate-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -108,7 +108,7 @@ describe('POST /api/validate-location', () => {
 
     // test success (location not found)
     payload.name = nanoid()
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/validate-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -118,14 +118,14 @@ describe('POST /api/validate-location', () => {
 
     // test failure (wrong language: unknown language is a 400)
     payload.language = 'unknown'
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/validate-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
     expect(res.statusCode).toBe(400)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/validate-location')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(500)
@@ -147,7 +147,7 @@ describe('POST /api/create-location', () => {
       image: `${nanoid()}.jpg`,
       supplier: SUPPLIER_ID,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -155,7 +155,7 @@ describe('POST /api/create-location', () => {
 
     // test success (no image)
     payload.image = undefined
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -188,7 +188,7 @@ describe('POST /api/create-location', () => {
       await asyncFs.copyFile(IMAGE0_PATH, tempImage)
     }
     payload.image = IMAGE0
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -201,7 +201,7 @@ describe('POST /api/create-location', () => {
     LOCATION_ID = res.body?._id
 
     // test failure (wrong payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send({})
@@ -212,7 +212,7 @@ describe('POST /api/create-location', () => {
     // (reference data, no selector in the admin form), so the gate does
     // not fire here; the controller 500s on an empty body, as before
     // Wave 2. The 500 is the controller's, not the gate's.
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(500)
@@ -277,7 +277,7 @@ describe('PUT /api/update-location/:id', () => {
       ],
     }
 
-    let res = await request(app)
+    let res = await appRequest(app)
       .put(`/api/update-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -291,7 +291,7 @@ describe('PUT /api/update-location/:id', () => {
     // test success (no parkingSpots)
     payload.parkingSpots = undefined
     payload.parentLocation = PARENT_LOCATION_ID
-    res = await request(app)
+    res = await appRequest(app)
       .put(`/api/update-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -314,7 +314,7 @@ describe('PUT /api/update-location/:id', () => {
         values: [{ language: 'en', value: 'Parking spot 1' }, { language: 'fr', value: 'Parking 1' }, { language: 'es', value: 'Parking 1' }],
       },
     ]
-    res = await request(app)
+    res = await appRequest(app)
       .put(`/api/update-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -326,14 +326,14 @@ describe('PUT /api/update-location/:id', () => {
     expect(res.body?.parkingSpots.length).toBe(1)
 
     // test success (location not found)
-    res = await request(app)
+    res = await appRequest(app)
       .put(`/api/update-location/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
     expect(res.statusCode).toBe(204)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .put(`/api/update-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(500)
@@ -348,18 +348,18 @@ describe('GET /api/location-id/:name/:language', () => {
     const name = 'test-en'
 
     // test success (location found)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/location-id/${name}/${language}`)
     expect(res.statusCode).toBe(200)
     expect(res.body).toBeDefined()
 
     // test success (location not found)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/location-id/unknown/${language}`)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong language)
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/location-id/unknown/english')
     expect(res.statusCode).toBe(500)
   })
@@ -370,7 +370,7 @@ describe('POST /api/create-location-image', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-location-image')
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE1_PATH)
@@ -382,7 +382,7 @@ describe('POST /api/create-location-image', () => {
     await asyncFs.unlink(filePath)
 
     // test failure (no image attached)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-location-image')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(500)
@@ -396,7 +396,7 @@ describe('POST /api/update-location-image/:id', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/update-location-image/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE2_PATH)
@@ -413,7 +413,7 @@ describe('POST /api/update-location-image/:id', () => {
     await asyncFs.unlink(imageFile)
     location!.image = undefined
     await location?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-location-image/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE2_PATH)
@@ -422,7 +422,7 @@ describe('POST /api/update-location-image/:id', () => {
     // test success (initial image not found)
     location!.image = `${nanoid()}.jpg`
     await location?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-location-image/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE2_PATH)
@@ -431,27 +431,27 @@ describe('POST /api/update-location-image/:id', () => {
     await location?.save()
 
     // test failure (no image attached)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-location-image/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
 
     // test success (location not found)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-location-image/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE1_PATH)
     expect(res.statusCode).toBe(204)
 
     // test success (location found)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-location-image/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE1_PATH)
     expect(res.statusCode).toBe(200)
 
     // test failure (wrong location id)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/update-location-image/0')
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE1_PATH)
@@ -472,7 +472,7 @@ describe('POST /api/delete-location-image/:id', () => {
     const filename = location?.image as string
     let imageExists = await helper.pathExists(path.join(env.CDN_LOCATIONS, filename))
     expect(imageExists).toBeTruthy()
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/delete-location-image/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -482,7 +482,7 @@ describe('POST /api/delete-location-image/:id', () => {
     expect(location?.image).toBeNull()
 
     // test success (no image)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-location-image/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -491,19 +491,19 @@ describe('POST /api/delete-location-image/:id', () => {
     location = await Location.findById(LOCATION_ID)
     location!.image = `${nanoid()}.jpg`
     await location!.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-location-image/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
 
     // test success (location not found)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-location-image/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong location id)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/delete-location-image/invalid-id')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -521,7 +521,7 @@ describe('POST /api/delete-temp-location-image/:image', () => {
     if (!(await helper.pathExists(tempImage))) {
       await asyncFs.copyFile(IMAGE1_PATH, tempImage)
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/delete-temp-location-image/${IMAGE1}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -529,13 +529,13 @@ describe('POST /api/delete-temp-location-image/:image', () => {
     expect(tempImageExists).toBeFalsy()
 
     // test success (image not found)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/delete-temp-location-image/unknown.jpg')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
 
     // test success (wrong image filename)
-    // res = await request(app)
+    // res = await appRequest(app)
     //   .post('/api/delete-temp-location-image/unknown')
     //   .set(env.X_ACCESS_TOKEN, token)
     // expect(res.statusCode).toBe(400)
@@ -549,7 +549,7 @@ describe('GET /api/location/:id/:language', () => {
     const language = 'en'
 
     // test success (LOCATION_ID)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/location/${LOCATION_ID}/${language}`)
     expect(res.statusCode).toBe(200)
     expect(res.body?.name).toBe(LOCATION_NAMES.filter((v) => v.language === language)[0].name)
@@ -558,7 +558,7 @@ describe('GET /api/location/:id/:language', () => {
     const loc = await Location.findById(LOCATION_ID)
     loc!.parentLocation = new mongoose.Types.ObjectId(PARENT_LOCATION_ID)
     await loc!.save()
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/location/${LOCATION_ID}/${language}`)
     expect(res.statusCode).toBe(200)
     expect(res.body?.name).toBe(LOCATION_NAMES.filter((v) => v.language === language)[0].name)
@@ -567,7 +567,7 @@ describe('GET /api/location/:id/:language', () => {
 
     // test success (new location)
     const locationId = await testHelper.createLocation('loc1-en', 'loc1-fr')
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/location/${locationId}/${language}`)
     expect(res.statusCode).toBe(200)
     expect(res.body?.name).toBe('loc1-en')
@@ -576,12 +576,12 @@ describe('GET /api/location/:id/:language', () => {
     await LocationValue.deleteMany({ _id: { $in: location!.values } })
 
     // test success (location not found)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/location/${testHelper.GetRandromObjectIdAsString()}/${language}`)
     expect(res.statusCode).toBe(204)
 
     // test failure (language not found)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/location/${LOCATION_ID}/zh`)
     expect(res.statusCode).toBe(500)
   })
@@ -592,13 +592,13 @@ describe('GET /api/locations/:page/:size/:language', () => {
     const language = 'en'
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/locations/${testHelper.PAGE}/${testHelper.SIZE}/${language}?s=${LOCATION_NAMES[0].name}`)
     expect(res.statusCode).toBe(200)
     expect(res.body.length).toBe(1)
 
     // test failure (wrong page number: non-numeric page is a 400)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/locations/unknown/${testHelper.SIZE}/${language}`)
     expect(res.statusCode).toBe(400)
   })
@@ -609,19 +609,19 @@ describe('GET /api/locations-with-position/:language', () => {
     const language = 'en'
 
     // test success (expect result)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/locations-with-position/${language}`)
     expect(res.statusCode).toBe(200)
     expect(res.body.length).toBeGreaterThanOrEqual(1)
 
     // test success (expect no result)
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/locations-with-position/pt')
     expect(res.statusCode).toBe(200)
     expect(res.body.length).toBe(0)
 
     // test failure (wrong language)
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/locations-with-position/english')
     expect(res.statusCode).toBe(500)
   })
@@ -658,7 +658,7 @@ describe('GET /api/check-location/:id', () => {
       range: bookcarsTypes.CarRange.Midi,
     })
     await car.save()
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/check-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -666,7 +666,7 @@ describe('GET /api/check-location/:id', () => {
     // R13-DATA-08 - a trashed car does not count: the location is free
     car.deletedAt = new Date()
     await car.save()
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/check-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
@@ -674,7 +674,7 @@ describe('GET /api/check-location/:id', () => {
     // test success (location not related to a car)
     await Car.deleteOne({ _id: car._id })
     await testHelper.deleteSupplier(supplierId)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/check-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
@@ -686,14 +686,14 @@ describe('GET /api/check-location/:id', () => {
       values: [testHelper.GetRandromObjectIdAsString(), testHelper.GetRandromObjectIdAsString()]
     })
     await childLocation.save()
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/check-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
     await childLocation.deleteOne()
 
     // test failure (wrong location id)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/check-location/${nanoid()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -718,7 +718,7 @@ describe('DELETE /api/delete-location/:id', () => {
       location!.image = IMAGE0
       await location!.save()
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .delete(`/api/delete-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -727,7 +727,7 @@ describe('DELETE /api/delete-location/:id', () => {
 
     // test success (new location)
     let locationId = await testHelper.createLocation('loc1-en', 'loc1-fr')
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-location/${locationId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -737,19 +737,19 @@ describe('DELETE /api/delete-location/:id', () => {
     location = await Location.findById(locationId)
     location!.image = `${nanoid()}.jpg`
     await location!.save()
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-location/${locationId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
 
     // test success (location not found)
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-location/${LOCATION_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong location id)
-    res = await request(app)
+    res = await appRequest(app)
       .delete('/api/delete-location/0')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -826,7 +826,7 @@ describe('H-043 country ownership (two-agency regression)', () => {
       longitude: 1.6528399999999976,
       supplier: supplierBId,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -837,7 +837,7 @@ describe('H-043 country ownership (two-agency regression)', () => {
 
     // test failure (owner B creates on agency A's country)
     const supplierBToken = await testHelper.generateToken(supplierBId)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, supplierBToken)
       .send({ country: countryAId, names, latitude: 28.0268755, longitude: 1.6528399999999976 })
@@ -853,7 +853,7 @@ describe('H-043 country ownership (two-agency regression)', () => {
       longitude: 1.6528399999999976,
       supplier: supplierAId,
     }
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -868,7 +868,7 @@ describe('H-043 country ownership (two-agency regression)', () => {
       longitude: 1.6528399999999976,
       supplier: supplierBId,
     }
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -884,7 +884,7 @@ describe('H-043 country ownership (two-agency regression)', () => {
       longitude: 1.6528399999999976,
       supplier: supplierAId,
     }
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -897,7 +897,7 @@ describe('H-043 country ownership (two-agency regression)', () => {
       latitude: 29.0268755,
       longitude: 2.6528399999999976,
     }
-    res = await request(app)
+    res = await appRequest(app)
       .put(`/api/update-location/${locationId}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(updatePayload)
@@ -907,7 +907,7 @@ describe('H-043 country ownership (two-agency regression)', () => {
 
     // test success (update keeping the own country)
     updatePayload.country = countryAId
-    res = await request(app)
+    res = await appRequest(app)
       .put(`/api/update-location/${locationId}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(updatePayload)
@@ -949,7 +949,7 @@ describe('F5b (W2-20) coordinate range validation', () => {
     const token = await testHelper.signinAsAdmin()
     const before = await Location.countDocuments()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(buildCreatePayload({ latitude: 91 }))
@@ -964,7 +964,7 @@ describe('F5b (W2-20) coordinate range validation', () => {
     const token = await testHelper.signinAsAdmin()
     const before = await Location.countDocuments()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(buildCreatePayload({ longitude: 181 }))
@@ -978,7 +978,7 @@ describe('F5b (W2-20) coordinate range validation', () => {
   it('should accept a create at the latitude/longitude boundaries', async () => {
     const token = await testHelper.signinAsAdmin()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(buildCreatePayload({ latitude: -90, longitude: -180 }))
@@ -995,7 +995,7 @@ describe('F5b (W2-20) coordinate range validation', () => {
     const token = await testHelper.signinAsAdmin()
     const before = await Location.countDocuments()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(buildCreatePayload({ latitude: 'abc' as unknown as number }))
@@ -1010,7 +1010,7 @@ describe('F5b (W2-20) coordinate range validation', () => {
     const token = await testHelper.signinAsAdmin()
     const before = await Location.countDocuments()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(buildCreatePayload({
@@ -1030,7 +1030,7 @@ describe('F5b (W2-20) coordinate range validation', () => {
   it('should accept a create with no coordinates', async () => {
     const token = await testHelper.signinAsAdmin()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(buildCreatePayload({ latitude: undefined, longitude: undefined }))
@@ -1045,14 +1045,14 @@ describe('F5b (W2-20) coordinate range validation', () => {
   it('should reject an update with latitude above 90 and leave the stored value unchanged', async () => {
     const token = await testHelper.signinAsAdmin()
 
-    const created = await request(app)
+    const created = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(buildCreatePayload())
     expect(created.statusCode).toBe(200)
     const locationId = created.body._id as string
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .put(`/api/update-location/${locationId}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({
@@ -1074,7 +1074,7 @@ describe('F5b (W2-20) coordinate range validation', () => {
   it('should reject an update with an out-of-range parking-spot longitude', async () => {
     const token = await testHelper.signinAsAdmin()
 
-    const created = await request(app)
+    const created = await appRequest(app)
       .post('/api/create-location')
       .set(env.X_ACCESS_TOKEN, token)
       .send(buildCreatePayload({
@@ -1089,7 +1089,7 @@ describe('F5b (W2-20) coordinate range validation', () => {
     const storedBefore = await Location.findById(locationId)
     expect(storedBefore?.parkingSpots?.length).toBe(1)
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .put(`/api/update-location/${locationId}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({
@@ -1151,7 +1151,7 @@ describe('R13-DATA-05 delete-location usage guard', () => {
     await car.save()
 
     // live car references the location -> 409, nothing deleted
-    let res = await request(app)
+    let res = await appRequest(app)
       .delete(`/api/delete-location/${locationId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(409)
@@ -1160,7 +1160,7 @@ describe('R13-DATA-05 delete-location usage guard', () => {
 
     // trashed car does not block -> 200
     await Car.updateOne({ _id: car._id }, { $set: { deletedAt: new Date() } })
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-location/${locationId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)

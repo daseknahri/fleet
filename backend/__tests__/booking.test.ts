@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import url from 'url'
 import path from 'path'
 import asyncFs from 'node:fs/promises'
@@ -212,7 +212,7 @@ describe('POST /api/create-booking', () => {
       },
       additionalDriver: ADDITIONAL_DRIVER,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -228,7 +228,7 @@ describe('POST /api/create-booking', () => {
     payload.booking!.additionalDriver = false
     payload.booking!.from = new Date(Date.now() + 370 * 24 * 60 * 60 * 1000)
     payload.booking!.to = new Date(Date.now() + 373 * 24 * 60 * 60 * 1000)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -236,7 +236,7 @@ describe('POST /api/create-booking', () => {
     payload.booking!.additionalDriver = true
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-booking')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -383,7 +383,7 @@ describe('POST /api/checkout', () => {
       await Invoice.deleteMany({ booking: bookingId })
       await Booking.deleteOne({ _id: bookingId })
     }
-    const checkoutAsDriver = async (body: bookcarsTypes.CheckoutPayload) => request(app)
+    const checkoutAsDriver = async (body: bookcarsTypes.CheckoutPayload) => appRequest(app)
       .post('/api/checkout')
       .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(body)
@@ -469,7 +469,7 @@ describe('POST /api/checkout', () => {
     // test failure (client-created payment intent door is closed:
     // payment sessions/intents are created from the server-priced
     // checkout, never from a client-supplied amount)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-payment-intent')
       .send({
         amount: 234, currency: 'usd', receiptEmail: testHelper.GetRandomEmail(),
@@ -480,7 +480,7 @@ describe('POST /api/checkout', () => {
 
     // test failure (car not found)
     payload.booking!.car = testHelper.GetRandromObjectIdAsString()
-    res = await request(app).post('/api/checkout').send(payload)
+    res = await appRequest(app).post('/api/checkout').send(payload)
     expect(res.statusCode).toBe(400)
     payload.booking!.car = CAR1_ID
 
@@ -686,7 +686,7 @@ describe('POST /api/checkout', () => {
     payload.booking = savedBooking
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/checkout')
       .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send({ booking: { driver: DRIVER1_ID } })
@@ -733,12 +733,12 @@ describe('R7-12 — checkout refuses a non-bookable car', () => {
     let createdBookingId: string | undefined
     try {
       await Car.updateOne({ _id: CAR1_ID }, { operationalStatus: bookcarsTypes.CarOperationalStatus.Maintenance })
-      let res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
+      let res = await appRequest(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
       expect(res.statusCode).toBe(403)
       expect(String(res.text)).toContain('CAR_NOT_BOOKABLE')
       await Car.updateOne({ _id: CAR1_ID }, { operationalStatus: bookcarsTypes.CarOperationalStatus.InService })
       await Car.updateOne({ _id: CAR1_ID }, { available: false })
-      res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
+      res = await appRequest(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
       expect(res.statusCode).toBe(409)
       expect(String(res.text)).toContain('CAR_NOT_BOOKABLE')
     } finally {
@@ -746,7 +746,7 @@ describe('R7-12 — checkout refuses a non-bookable car', () => {
     }
     // Neither refused checkout created a hold: the window is still
     // free for a normal checkout.
-    const res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
+    const res = await appRequest(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
     expect(res.statusCode).toBe(200)
     expect(res.body.bookingId).toBeTruthy()
     createdBookingId = res.body.bookingId as string
@@ -789,7 +789,7 @@ describe('R7-27 — checkout refuses a car with an expired document', () => {
     let createdBookingId: string | undefined
     try {
       await Car.updateOne({ _id: CAR1_ID }, { insuranceExpiryDate: new Date(Date.now() - 24 * 60 * 60 * 1000), available: true })
-      const res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
+      const res = await appRequest(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
       expect(res.statusCode).toBe(409)
       expect(String(res.text)).toContain('expired document')
       expect(String(res.text)).toContain('Insurance')
@@ -797,7 +797,7 @@ describe('R7-27 — checkout refuses a car with an expired document', () => {
       await Car.updateOne({ _id: CAR1_ID }, { $unset: { insuranceExpiryDate: 1 } })
     }
     // Renewed: the window re-books (same TEMP_BOOKING hygiene as R7-12).
-    const res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
+    const res = await appRequest(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(checkoutPayload())
     expect(res.statusCode).toBe(200)
     expect(res.body.bookingId).toBeTruthy()
     createdBookingId = res.body.bookingId as string
@@ -842,7 +842,7 @@ describe('Security Regression Tests - Issue #28 Checkout Payment Binding', () =>
     const payload = makePayload(210, 3000)
     payload.booking!.status = bookcarsTypes.BookingStatus.Paid // Client attempting to tamper with status
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/checkout')
       .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
@@ -861,7 +861,7 @@ describe('Security Regression Tests - Issue #28 Checkout Payment Binding', () =>
   it('should not let a client-supplied amount bind the checkout price', async () => {
     // The old door (create a $10 intent, check out a 3000 booking
     // against it) is closed: intents are server-created.
-    const piRes = await request(app)
+    const piRes = await appRequest(app)
       .post('/api/create-payment-intent')
       .send({
         amount: 10, currency: 'usd', receiptEmail: testHelper.GetRandomEmail(),
@@ -869,7 +869,7 @@ describe('Security Regression Tests - Issue #28 Checkout Payment Binding', () =>
       })
     expect(piRes.statusCode).toBe(410)
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/checkout')
       .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(makePayload(220, 10))
@@ -882,7 +882,7 @@ describe('Security Regression Tests - Issue #28 Checkout Payment Binding', () =>
   it('should not double-book the car when a checkout is replayed', async () => {
     const payload = makePayload(230, 234)
 
-    const firstRes = await request(app)
+    const firstRes = await appRequest(app)
       .post('/api/checkout')
       .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
@@ -892,7 +892,7 @@ describe('Security Regression Tests - Issue #28 Checkout Payment Binding', () =>
     // Replay of the identical checkout: the pay-later hold already
     // reserves the car, so the second attempt conflicts and no
     // second booking is created.
-    const secondRes = await request(app)
+    const secondRes = await appRequest(app)
       .post('/api/checkout')
       .set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID))
       .send(payload)
@@ -942,7 +942,7 @@ describe('POST /api/update-booking', () => {
       },
       additionalDriver: ADDITIONAL_DRIVER,
     }
-    let lockedRes = await request(app)
+    let lockedRes = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(lockedPayload)
@@ -981,7 +981,7 @@ describe('POST /api/update-booking', () => {
       },
       additionalDriver: ADDITIONAL_DRIVER,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -999,7 +999,7 @@ describe('POST /api/update-booking', () => {
     const driver = await User.findById(DRIVER1_ID)
     driver!.enableEmailNotifications = false
     await driver!.save()
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1013,7 +1013,7 @@ describe('POST /api/update-booking', () => {
     expect(booking).not.toBeNull()
     booking!._additionalDriver = testHelper.GetRandromObjectId()
     await booking?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1024,7 +1024,7 @@ describe('POST /api/update-booking', () => {
     payload.additionalDriver = undefined
     booking!._additionalDriver = new mongoose.Types.ObjectId(ADDITIONAL_DRIVER_ID)
     await booking?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1036,7 +1036,7 @@ describe('POST /api/update-booking', () => {
     payload.additionalDriver = ADDITIONAL_DRIVER
     booking!._additionalDriver = undefined
     await booking?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1046,7 +1046,7 @@ describe('POST /api/update-booking', () => {
 
     // test failure (wrong booking id)
     payload.booking._id = testHelper.GetRandromObjectIdAsString()
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1075,7 +1075,7 @@ describe('POST /api/update-booking', () => {
     })
     await notifyDriver.save()
     payload.booking.driver = notifyDriver._id.toString()
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1090,7 +1090,7 @@ describe('POST /api/update-booking', () => {
     payload.booking.status = bookcarsTypes.BookingStatus.Void
     let pushToken = new PushToken({ user: payload.booking.driver, token: 'ExponentPushToken[qQ8j_gFiDjl4MKuFxBYLW3]' })
     await pushToken.save()
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1102,7 +1102,7 @@ describe('POST /api/update-booking', () => {
     payload.booking.status = bookcarsTypes.BookingStatus.Deposit
     pushToken = new PushToken({ user: payload.booking.driver, token: 'ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]' })
     await pushToken.save()
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1113,7 +1113,7 @@ describe('POST /api/update-booking', () => {
     payload.booking.status = bookcarsTypes.BookingStatus.Cancelled
     pushToken = new PushToken({ user: payload.booking.driver, token: '0' })
     await pushToken.save()
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1121,7 +1121,7 @@ describe('POST /api/update-booking', () => {
     await PushToken.deleteOne({ _id: pushToken._id })
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -1190,7 +1190,7 @@ describe('R7-12 — staff update() refuses a re-select to a non-bookable car', (
           additionalDriver: stored!.additionalDriver ?? false,
         },
       }
-      const res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, token).send(payload)
+      const res = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, token).send(payload)
       expect(res.statusCode).toBe(409)
       const after = await Booking.findById(hold._id).lean()
       expect(after?.car.toString()).not.toBe(maintenanceCar._id.toString())
@@ -1212,7 +1212,7 @@ describe('POST /api/update-booking-status', () => {
       ids: [BOOKING_ID],
       status: bookcarsTypes.BookingStatus.Reserved,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/update-booking-status')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1221,7 +1221,7 @@ describe('POST /api/update-booking-status', () => {
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
 
     // test failure (Reserved again — still refused)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/update-booking-status')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1230,7 +1230,7 @@ describe('POST /api/update-booking-status', () => {
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/update-booking-status')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -1241,7 +1241,7 @@ describe('POST /api/update-booking-status', () => {
 
 describe('GET /api/booking/:id/:language', () => {
   it('should deny unauthenticated access', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/booking/${BOOKING_ID}/${testHelper.LANGUAGE}`)
     expect(res.statusCode).toBe(403)
   })
@@ -1249,7 +1249,7 @@ describe('GET /api/booking/:id/:language', () => {
   it('should deny unauthorized user (IDOR prevention)', async () => {
     // Sign in as a different user who is neither driver, supplier, nor admin
     const token = await testHelper.signinAsUser()
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/booking/${BOOKING_ID}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(403)
@@ -1262,21 +1262,21 @@ describe('GET /api/booking/:id/:language', () => {
     const supplierToken = await testHelper.generateToken(SUPPLIER_ID)
 
     // test success (admin)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/booking/${BOOKING_ID}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.statusCode).toBe(200)
     expect(res.body.car._id).toBe(CAR2_ID)
 
     // test success (driver owner)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking/${BOOKING_ID}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, driverToken)
     expect(res.statusCode).toBe(200)
     expect(res.body._id).toBe(BOOKING_ID)
 
     // test success (assigned supplier)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking/${BOOKING_ID}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(res.statusCode).toBe(200)
@@ -1288,18 +1288,18 @@ describe('GET /api/booking/:id/:language', () => {
     booking!.sessionId = sessionId
     await booking!.save()
 
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking/${BOOKING_ID}/${testHelper.LANGUAGE}?sessionId=${sessionId}`)
     expect(res.statusCode).toBe(200)
     expect(res.body._id).toBe(BOOKING_ID)
 
     // test failure (unauthenticated guest without sessionId)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking/${BOOKING_ID}/${testHelper.LANGUAGE}`)
     expect(res.statusCode).toBe(403)
 
     // test failure (unauthenticated guest with wrong sessionId)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking/${BOOKING_ID}/${testHelper.LANGUAGE}?sessionId=${nanoid()}`)
     expect(res.statusCode).toBe(403)
 
@@ -1313,7 +1313,7 @@ describe('GET /api/booking/:id/:language', () => {
     await unrelatedDriver.save()
     const unrelatedToken = await testHelper.generateToken(unrelatedDriver._id.toString())
 
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking/${BOOKING_ID}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, unrelatedToken)
     expect(res.statusCode).toBe(403)
@@ -1321,13 +1321,13 @@ describe('GET /api/booking/:id/:language', () => {
 
     // test failure (booking not found: R-2 - a nonexistent booking
     // is a 404, not a 204 empty success)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking/${testHelper.GetRandromObjectIdAsString()}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.statusCode).toBe(404)
 
     // test failure (wrong booking id)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking/${nanoid()}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.statusCode).toBe(400)
@@ -1364,7 +1364,7 @@ describe('R13-CX-02 — getBooking attaches postedPayments + refundableDeposit',
         additionalDriver: false,
       },
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(payload)
@@ -1375,7 +1375,7 @@ describe('R13-CX-02 — getBooking attaches postedPayments + refundableDeposit',
     // refundable deposit falls back to the car's deposit clamped
     // into [1,500-5,000] (the fixture car's deposit is below the
     // floor, so the clamped figure is 1,500).
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking/${bookingId}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.statusCode).toBe(200)
@@ -1418,7 +1418,7 @@ describe('R13-CX-02 — getBooking attaches postedPayments + refundableDeposit',
 
     // Paid in full: rent posted, deposit held, nothing outstanding.
     // The receipt composes Paid = postedPayments + depositHeld.
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking/${bookingId}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.statusCode).toBe(200)
@@ -1441,19 +1441,19 @@ describe('GET /api/booking-id/:sessionId', () => {
     const sessionId = nanoid()
     booking!.sessionId = sessionId
     await booking!.save()
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/booking-id/${sessionId}`)
     expect(res.statusCode).toBe(200)
     expect(res.body).toBe(booking!._id.toString())
 
     // test success (booking not found)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking-id/${nanoid()}`)
     expect(res.statusCode).toBe(204)
 
     // test failure (lost db connection)
     await databaseHelper.close()
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/booking-id/${nanoid()}`)
     expect(res.statusCode).toBe(500)
     const connRes = await databaseHelper.connect(env.DB_URI, false, false)
@@ -1480,7 +1480,7 @@ describe('POST /api/bookings/:page/:size/:language', () => {
       car: CAR2_ID,
     }
 
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/bookings/${testHelper.PAGE}/${testHelper.SIZE}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1491,7 +1491,7 @@ describe('POST /api/bookings/:page/:size/:language', () => {
     payload.filter!.from = undefined
     payload.filter!.to = undefined
     payload.filter!.dateBetween = new Date(Date.now() + 366 * 24 * 60 * 60 * 1000)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/bookings/${testHelper.PAGE}/${testHelper.SIZE}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1507,7 +1507,7 @@ describe('POST /api/bookings/:page/:size/:language', () => {
     payload.filter!.dropOffLocation = undefined
     payload.filter!.keyword = undefined
     payload.filter!.dateBetween = undefined
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/bookings/${testHelper.PAGE}/${testHelper.SIZE}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1516,7 +1516,7 @@ describe('POST /api/bookings/:page/:size/:language', () => {
 
     // test success (keyword filter)
     payload.filter!.keyword = BOOKING_ID
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/bookings/${testHelper.PAGE}/${testHelper.SIZE}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1524,7 +1524,7 @@ describe('POST /api/bookings/:page/:size/:language', () => {
     expect(res.body[0].resultData.length).toBe(1)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/bookings/${testHelper.PAGE}/${testHelper.SIZE}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -1538,13 +1538,13 @@ describe('GET /api/has-bookings/:driver', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success (200)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/has-bookings/${DRIVER1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
 
     // test success (204)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/has-bookings/${SUPPLIER_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
@@ -1552,7 +1552,7 @@ describe('GET /api/has-bookings/:driver', () => {
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
 
     // test failure (wrong user id)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/has-bookings/${nanoid()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -1578,7 +1578,7 @@ describe('POST /api/cancel-booking/:id', () => {
     let booking = await Booking.findById(BOOKING_ID)
     expect(booking?.cancelRequest).toBeFalsy()
 
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/cancel-booking/${BOOKING_ID}`)
       .set(env.X_ACCESS_TOKEN, unrelatedToken)
     expect(res.statusCode).toBe(403)
@@ -1589,7 +1589,7 @@ describe('POST /api/cancel-booking/:id', () => {
     // test failure (already cancelled: the update test left this
     // booking Cancelled, and R8-42 refuses a cancel request on a
     // dead booking instead of filing junk into the queue)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cancel-booking/${BOOKING_ID}`)
       .set(env.X_ACCESS_TOKEN, driverToken)
     expect(res.statusCode).toBe(409)
@@ -1602,7 +1602,7 @@ describe('POST /api/cancel-booking/:id', () => {
       status: bookcarsTypes.BookingStatus.Pending,
       lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
     })
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cancel-booking/${BOOKING_ID}`)
       .set(env.X_ACCESS_TOKEN, driverToken)
     expect(res.statusCode).toBe(200)
@@ -1616,7 +1616,7 @@ describe('POST /api/cancel-booking/:id', () => {
     const supplierId = booking!.supplier
     booking!.supplier = testHelper.GetRandromObjectId()
     await booking!.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cancel-booking/${BOOKING_ID}`)
       .set(env.X_ACCESS_TOKEN, driverToken)
     expect(res.statusCode).toBe(204)
@@ -1624,13 +1624,13 @@ describe('POST /api/cancel-booking/:id', () => {
     await booking!.save()
 
     // test failure (booking not found)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cancel-booking/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, driverToken)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong booking id)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cancel-booking/${nanoid()}`)
       .set(env.X_ACCESS_TOKEN, driverToken)
     expect(res.statusCode).toBe(400)
@@ -1661,12 +1661,12 @@ describe('POST /api/delete-bookings', () => {
     await ContractSnapshot.deleteMany({ booking: { $in: ids } })
     await ContractInspection.deleteMany({ booking: { $in: ids } })
     await AgentSettlement.deleteMany({ bookingRefs: { $in: ids } })
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/trash-bookings')
       .set(env.X_ACCESS_TOKEN, token)
       .send({ ids, reason: 'test cleanup' })
     expect(res.statusCode).toBe(200)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/delete-bookings')
       .set(env.X_ACCESS_TOKEN, token)
       .send({ ids, reason: 'test cleanup' })
@@ -1677,7 +1677,7 @@ describe('POST /api/delete-bookings', () => {
     expect(additionalDriver).toBeNull()
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/delete-bookings')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -1723,7 +1723,7 @@ describe('DELETE /api/delete-temp-booking', () => {
     await booking.save()
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .delete(`/api/delete-temp-booking/${booking._id.toString()}/${sessionId}`)
     expect(res.statusCode).toBe(200)
     const _booking = await Booking.findById(booking._id)
@@ -1732,14 +1732,14 @@ describe('DELETE /api/delete-temp-booking', () => {
     expect(_driver).toBeNull()
 
     // test success (booking not found)
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-temp-booking/${testHelper.GetRandromObjectIdAsString()}/${sessionId}`)
     expect(res.statusCode).toBe(200)
 
     // test failure (lost db connection)
     try {
       await databaseHelper.close()
-      res = await request(app)
+      res = await appRequest(app)
         .delete(`/api/delete-temp-booking/${booking._id.toString()}/${sessionId}`)
       // A lost DB connection is a server error (500), same as the
       // booking-id lost-connection case above - this expectation
@@ -1799,7 +1799,7 @@ describe('DELETE /api/delete-temp-booking', () => {
     })
     await booking.save()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .delete(`/api/delete-temp-booking/${booking._id.toString()}/${sessionId}`)
     expect(res.statusCode).toBe(409)
     expect(res.text).toContain('review queue')
@@ -1845,7 +1845,7 @@ describe('DELETE /api/delete-temp-booking', () => {
     })
     await booking.save()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .delete(`/api/delete-temp-booking/${booking._id.toString()}/${sessionId}`)
     expect(res.statusCode).toBe(409)
     const _booking = await Booking.findById(booking._id)
@@ -1891,7 +1891,7 @@ describe('R7-18 — deleteTempBooking releases an unpaid Pending pay-later hold'
     })
     await booking.save()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .delete(`/api/delete-temp-booking/${booking._id.toString()}/${sessionId}`)
     expect(res.statusCode).toBe(200)
     expect(await Booking.findById(booking._id)).toBeNull()
@@ -1921,7 +1921,7 @@ describe('R7-18 — deleteTempBooking releases an unpaid Pending pay-later hold'
       currency: 'MAD',
       paymentGateway: bookcarsTypes.PaymentGateway.Stripe,
     }
-    const rebook = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(payload)
+    const rebook = await appRequest(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(payload)
     expect(rebook.statusCode).toBe(200)
     expect(rebook.body.bookingId).toBeTruthy()
     // Same TEMP_BOOKING hygiene as the R7-12 test: do not leave a
@@ -1974,7 +1974,7 @@ describe('R7-33 — a checkout that fails after the guest is created leaves no o
     // not); restore in finally.
     await Car.updateOne({ _id: CAR1_ID }, { operationalStatus: bookcarsTypes.CarOperationalStatus.InService, available: true })
     try {
-      const res = await request(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(payload)
+      const res = await appRequest(app).post('/api/checkout').set(env.X_ACCESS_TOKEN, await testHelper.generateToken(DRIVER1_ID)).send(payload)
       expect(res.statusCode).toBe(400)
       expect(await User.findOne({ email: guestEmail })).toBeNull()
     } finally {
@@ -2063,7 +2063,7 @@ describe('Security Regression Tests - Issue #124', () => {
       statuses: [bookcarsTypes.BookingStatus.Reserved],
     }
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${testHelper.PAGE}/${testHelper.SIZE}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, supplierAToken)
       .send(payload)
@@ -2079,7 +2079,7 @@ describe('Security Regression Tests - Issue #124', () => {
       statuses: [bookcarsTypes.BookingStatus.Reserved],
     }
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${testHelper.PAGE}/${testHelper.SIZE}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, supplierBToken)
       .send(payload)
@@ -2092,7 +2092,7 @@ describe('Security Regression Tests - Issue #124', () => {
   })
 
   it('should not disclose driver password in GET /api/booking/:id detail endpoint', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/booking/${bookingBId}/${testHelper.LANGUAGE}`)
       .set(env.X_ACCESS_TOKEN, supplierBToken)
 

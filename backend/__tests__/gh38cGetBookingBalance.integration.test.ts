@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import mongoose from 'mongoose'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
 import * as databaseHelper from '../src/utils/databaseHelper'
@@ -97,7 +97,7 @@ afterAll(async () => {
 describe('GH-38c(ii) — getBooking balance fields', () => {
   it('driver reads their own booking with ledger-correct balance fields', async () => {
     const expected = await getContractReceivable(await Booking.findById(booking._id) as any)
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/booking/${booking._id}/en`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(driver))
     expect(res.status).toBe(200)
@@ -114,7 +114,7 @@ describe('GH-38c(ii) — getBooking balance fields', () => {
   })
 
   it('another user is still refused (403) — no balance leak', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/booking/${booking._id}/en`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(otherUser))
     expect(res.status).toBe(403)

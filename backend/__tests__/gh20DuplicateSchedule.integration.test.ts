@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -90,7 +90,7 @@ afterAll(async () => {
 })
 
 describe('GH-20 duplicate active schedule', () => {
-  const createSchedule = (car: string, title: string, type: string, category?: string | null) => request(app)
+  const createSchedule = (car: string, title: string, type: string, category?: string | null) => appRequest(app)
     .post('/api/maintenance-schedules')
     .set(env.X_ACCESS_TOKEN, adminToken)
     .send({
@@ -98,7 +98,7 @@ describe('GH-20 duplicate active schedule', () => {
       ...(category === undefined ? {} : { category }),
     })
 
-  const updateSchedule = (id: string, body: Record<string, unknown>) => request(app)
+  const updateSchedule = (id: string, body: Record<string, unknown>) => appRequest(app)
     .put(`/api/maintenance-schedules/${id}`)
     .set(env.X_ACCESS_TOKEN, adminToken)
     .send(body)

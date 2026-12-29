@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
@@ -63,34 +63,34 @@ describe('Approvals end-to-end (manual producer, agency scoped)', () => {
       return booking
     }
     const subject1 = (await makeSubjectBooking(2000))._id.toString()
-    const created = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
+    const created = await appRequest(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
       .send({ supplier: supplierA._id.toString(), subject: subject1, subjectType: 'booking', amount: 1250, currency: 'MAD', reason: 'producer-01 e2e proof' })
     expect(created.status).toBe(201)
     expect(created.body.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
     const id1 = created.body._id
 
-    const duplicate = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
+    const duplicate = await appRequest(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
       .send({ supplier: supplierA._id.toString(), subject: subject1, subjectType: 'booking', amount: 1250, currency: 'MAD' })
     expect(duplicate.status).toBe(409)
 
-    const listA = await request(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
+    const listA = await appRequest(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
     expect(listA.status).toBe(200)
     expect(listA.body.some((row: any) => row._id === id1)).toBe(true)
-    const listB = await request(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, tokenB)
+    const listB = await appRequest(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, tokenB)
     expect(listB.status).toBe(200)
     expect(listB.body.some((row: any) => row._id === id1)).toBe(false)
 
-    const foreignDecide = await request(app).post(`/api/approvals/${id1}/decide`).set(env.X_ACCESS_TOKEN, tokenB)
+    const foreignDecide = await appRequest(app).post(`/api/approvals/${id1}/decide`).set(env.X_ACCESS_TOKEN, tokenB)
       .send({ decision: 'approved', reason: 'foreign attempt' })
     expect(foreignDecide.status).toBe(404)
 
     // Decision 1.4 (GA-P10-DECISIONS-01): the requester (admin) cannot
     // decide their own request.
-    const selfDecide = await request(app).post(`/api/approvals/${id1}/decide`).set(env.X_ACCESS_TOKEN, adminToken)
+    const selfDecide = await appRequest(app).post(`/api/approvals/${id1}/decide`).set(env.X_ACCESS_TOKEN, adminToken)
       .send({ decision: 'approved', reason: 'self attempt' })
     expect(selfDecide.status).toBe(403)
 
-    const approved = await request(app).post(`/api/approvals/${id1}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
+    const approved = await appRequest(app).post(`/api/approvals/${id1}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ decision: 'approved', reason: 'producer-01 e2e approve' })
     expect(approved.status).toBe(200)
     expect(approved.body.status).toBe(bookcarsTypes.ApprovalDecision.Approved)
@@ -98,15 +98,15 @@ describe('Approvals end-to-end (manual producer, agency scoped)', () => {
     expect(approved.body.decidedAt).toBeTruthy()
 
     const subject2 = (await makeSubjectBooking(500))._id.toString()
-    const created2 = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
+    const created2 = await appRequest(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
       .send({ supplier: supplierA._id.toString(), subject: subject2, subjectType: 'booking', amount: 300, currency: 'MAD', reason: 'producer-01 e2e proof' })
     expect(created2.status).toBe(201)
-    const rejected = await request(app).post(`/api/approvals/${created2.body._id}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
+    const rejected = await appRequest(app).post(`/api/approvals/${created2.body._id}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ decision: 'rejected', reason: 'producer-01 e2e reject' })
     expect(rejected.status).toBe(200)
     expect(rejected.body.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
 
-    const finalList = await request(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
+    const finalList = await appRequest(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
     const row1 = finalList.body.find((row: any) => row._id === id1)
     const row2 = finalList.body.find((row: any) => row._id === created2.body._id)
     expect(row1?.status).toBe(bookcarsTypes.ApprovalDecision.Approved)

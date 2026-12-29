@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -155,10 +155,10 @@ const paymentsOf = async (bookingId: mongoose.Types.ObjectId) =>
   RentalPayment.find({ booking: bookingId }).sort({ date: 1, createdAt: 1 }).lean()
 
 const cancelAsAdmin = (bookingId: string, body: object) =>
-  request(app).post(`/api/bookings/${bookingId}/cancel`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
+  appRequest(app).post(`/api/bookings/${bookingId}/cancel`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
 
 const refundPlanAsAdmin = (bookingId: string) =>
-  request(app).get(`/api/bookings/${bookingId}/refund-plan`).set(env.X_ACCESS_TOKEN, adminToken)
+  appRequest(app).get(`/api/bookings/${bookingId}/refund-plan`).set(env.X_ACCESS_TOKEN, adminToken)
 
 beforeAll(async () => {
   app = (await import('../src/app')).default

@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import app from '../src/app'
 import * as env from '../src/config/env.config'
@@ -31,8 +31,8 @@ afterAll(async () => {
   await databaseHelper.close()
 })
 
-const post = (path: string, body: unknown) => request(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN).send(body as object)
-const get = (path: string) => request(app).get(path).set(env.X_ACCESS_TOKEN, TOKEN)
+const post = (path: string, body: unknown) => appRequest(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN).send(body as object)
+const get = (path: string) => appRequest(app).get(path).set(env.X_ACCESS_TOKEN, TOKEN)
 
 describe('R27 validation (HTTP)', () => {
   it('customer invoice malformed ids answer 204/404, never 500', async () => {
@@ -95,7 +95,7 @@ describe('R27 validation (HTTP)', () => {
   })
 
   it('settings reject absurd pickup/rental hour counts', async () => {
-    const res = await request(app).put('/api/update-settings').set(env.X_ACCESS_TOKEN, TOKEN).send({ minPickupHours: 999999999 })
+    const res = await appRequest(app).put('/api/update-settings').set(env.X_ACCESS_TOKEN, TOKEN).send({ minPickupHours: 999999999 })
     expect(res.status).toBe(400)
   })
 })

@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import url from 'url'
 import path from 'path'
 import asyncFs from 'node:fs/promises'
@@ -52,7 +52,7 @@ const buildCreatePayload = (
 })
 
 const createClient = async (payload: bookcarsTypes.CreateUserPayload) => {
-  const res = await request(app)
+  const res = await appRequest(app)
     .post('/api/create-user')
     .set(env.X_ACCESS_TOKEN, TOKEN)
     .send(payload)
@@ -80,22 +80,22 @@ const buildUpdatePayload = (
   ...overrides,
 })
 
-const updateClient = async (payload: bookcarsTypes.UpdateUserPayload) => request(app)
+const updateClient = async (payload: bookcarsTypes.UpdateUserPayload) => appRequest(app)
   .post('/api/update-user')
   .set(env.X_ACCESS_TOKEN, TOKEN)
   .send(payload)
 
-const getClient = async (clientId: string) => request(app)
+const getClient = async (clientId: string) => appRequest(app)
   .get(`/api/user/${clientId}`)
   .set(env.X_ACCESS_TOKEN, TOKEN)
 
-const uploadDocument = async (clientId: string, kind: string) => request(app)
+const uploadDocument = async (clientId: string, kind: string) => appRequest(app)
   .post(`/api/client-documents/${clientId}`)
   .set(env.X_ACCESS_TOKEN, TOKEN)
   .attach('file', IMAGE1_PATH)
   .field('kind', kind)
 
-const verifyDocument = async (clientId: string, file: string, status: string) => request(app)
+const verifyDocument = async (clientId: string, file: string, status: string) => appRequest(app)
   .post(`/api/verify-client-document/${clientId}/${encodeURIComponent(file)}`)
   .set(env.X_ACCESS_TOKEN, TOKEN)
   .send({ status })
@@ -412,7 +412,7 @@ describe('W2-17 blocking precedence data', () => {
     const blacklistedId = await getClientId(emailBlacklisted)
     await User.updateOne({ _id: blacklistedId }, { blacklisted: true })
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/users/${testHelper.PAGE}/${testHelper.SIZE}?s=${encodeURIComponent(emailBlacklisted)}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .send({ user: '', types: [bookcarsTypes.UserType.User] })
@@ -422,7 +422,7 @@ describe('W2-17 blocking precedence data', () => {
     expect(row?.blacklisted).toBe(true)
     expect(row?.clientStatus).toBe(bookcarsTypes.ClientStatus.Active)
 
-    const res2 = await request(app)
+    const res2 = await appRequest(app)
       .post(`/api/users/${testHelper.PAGE}/${testHelper.SIZE}?s=${encodeURIComponent(emailBlocked)}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .send({ user: '', types: [bookcarsTypes.UserType.User] })

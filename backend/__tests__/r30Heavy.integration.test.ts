@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as types from ':bookcars-types'
 import app from '../src/app'
@@ -94,14 +94,14 @@ describe('R30 all-suppliers public listing (HTTP)', () => {
     const seed = await makeUser('seed', types.UserType.Supplier, { fullName: 'GA Qualification Agency' })
     const hidden = await makeUser('hidden', types.UserType.Supplier, { publiclyListed: false })
 
-    const anon = await request(app).get('/api/all-suppliers')
+    const anon = await appRequest(app).get('/api/all-suppliers')
     expect(anon.status).toBe(200)
     const anonIds = anon.body.map((s: { _id: string }) => s._id)
     expect(anonIds).toContain(supplier._id.toString())
     expect(anonIds).not.toContain(seed._id.toString())
     expect(anonIds).not.toContain(hidden._id.toString())
 
-    const agency = await request(app).get('/api/all-suppliers').set(env.X_ACCESS_TOKEN, token)
+    const agency = await appRequest(app).get('/api/all-suppliers').set(env.X_ACCESS_TOKEN, token)
     expect(agency.status).toBe(200)
     const agencyIds = agency.body.map((s: { _id: string }) => s._id)
     expect(agencyIds).toContain(seed._id.toString())
@@ -192,7 +192,7 @@ describe('R30 fleet analytics + monthly value (HTTP)', () => {
     }).save()
     ids.bookings.push(booking._id)
 
-    const fleet = await request(app)
+    const fleet = await appRequest(app)
       .get('/api/reports/fleet-analytics?from=2026-12-01&to=2026-12-10')
       .set(env.X_ACCESS_TOKEN, token)
     expect(fleet.status).toBe(200)
@@ -205,7 +205,7 @@ describe('R30 fleet analytics + monthly value (HTTP)', () => {
     expect(rented.contractAmount).toBe(300)
     expect(fleet.body.fleetOccupancyPct).toBeGreaterThan(0)
 
-    const monthly = await request(app)
+    const monthly = await appRequest(app)
       .get('/api/reports/monthly-value?month=2026-12')
       .set(env.X_ACCESS_TOKEN, token)
     expect(monthly.status).toBe(200)
@@ -214,7 +214,7 @@ describe('R30 fleet analytics + monthly value (HTTP)', () => {
     expect(monthly.body.current.bookings).toBe(1)
     expect(monthly.body.current.fleetSize).toBe(2)
 
-    const invalid = await request(app)
+    const invalid = await appRequest(app)
       .get('/api/reports/monthly-value?month=2026-13-99')
       .set(env.X_ACCESS_TOKEN, token)
     expect(invalid.status).toBe(400)

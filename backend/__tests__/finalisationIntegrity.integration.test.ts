@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -174,7 +174,7 @@ describe('F1 — provider checkout posting splits rent and deposit (W3 P-2)', ()
   it('finalises a Full-mode Stripe checkout with deposit: rent and deposit post under their own purposes', async () => {
     const fixture = await makeFixture('full-stripe', bookcarsTypes.CheckoutPaymentMode.Full, { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 })
     mockStripeSuccess(fixture.booking, 'pi_f1_full', 125000)
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(200)
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.PaidInFull)
@@ -199,7 +199,7 @@ describe('F1 — provider checkout posting splits rent and deposit (W3 P-2)', ()
   it('finalises a Deposit-mode Stripe checkout: only a Deposit posting, no rent', async () => {
     const fixture = await makeFixture('deposit-stripe', bookcarsTypes.CheckoutPaymentMode.Deposit, { rentalTotal: 1000, depositAmount: 250, amountDueNow: 250 })
     mockStripeSuccess(fixture.booking, 'pi_f1_deposit', 25000)
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(200)
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Deposit)
@@ -212,7 +212,7 @@ describe('F1 — provider checkout posting splits rent and deposit (W3 P-2)', ()
   it('finalises a Rental-mode Stripe checkout: only a Rent posting', async () => {
     const fixture = await makeFixture('rental-stripe', bookcarsTypes.CheckoutPaymentMode.Rental, { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1000 })
     mockStripeSuccess(fixture.booking, 'pi_f1_rental', 100000)
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(200)
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Paid)
@@ -227,7 +227,7 @@ describe('F1 — provider checkout posting splits rent and deposit (W3 P-2)', ()
     const orderId = 'order-f1-full'
     await Booking.updateOne({ _id: fixture.booking._id }, { paypalOrderId: orderId })
     mockPayPalCompleted(fixture.booking, orderId, 'cap-f1-full', '1250.00')
-    const response = await request(app).post(`/api/check-paypal-order/${fixture.booking._id}/${orderId}`)
+    const response = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id}/${orderId}`)
     expect(response.status).toBe(200)
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.PaidInFull)
@@ -252,7 +252,7 @@ describe('F1 — post-payment verification mismatch refunds first (W4 GAP-05)', 
       currency: 'MAD', amount_received: 99900,
     })
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_mismatch_amount' })
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -277,7 +277,7 @@ describe('F1 — post-payment verification mismatch refunds first (W4 GAP-05)', 
       currency: 'EUR', amount_received: 125000,
     })
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_mismatch_currency' })
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -295,7 +295,7 @@ describe('F1 — post-payment verification mismatch refunds first (W4 GAP-05)', 
       currency: 'MAD', amount_received: 120000,
     })
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_mismatch_intent' })
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -308,7 +308,7 @@ describe('F1 — post-payment verification mismatch refunds first (W4 GAP-05)', 
     const fixture = await makeFixture('stripe-finalize-throw', bookcarsTypes.CheckoutPaymentMode.Full, { rentalTotal: 1000, depositAmount: 250, amountDueNow: 900 })
     mockStripeSuccess(fixture.booking, 'pi_f1_finalize_throw', 90000)
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_finalize_throw' })
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -331,7 +331,7 @@ describe('F1 — post-payment verification mismatch refunds first (W4 GAP-05)', 
         payments: { captures: [{ id: 'cap-f1-capture', status: 'COMPLETED', amount: { currency_code: 'MAD', value: '1200.00' } }] },
       }],
     })
-    const response = await request(app).post(`/api/check-paypal-order/${fixture.booking._id}/${orderId}`)
+    const response = await appRequest(app).post(`/api/check-paypal-order/${fixture.booking._id}/${orderId}`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(paypalRefundCapture).toHaveBeenCalledWith('cap-f1-capture', 'refund-cap-f1-capture-mismatch')
@@ -348,7 +348,7 @@ describe('F1 — post-payment verification mismatch refunds first (W4 GAP-05)', 
       currency: 'MAD', amount_received: 120000,
     })
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_mobile' })
-    const response = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_mobile' })
+    const response = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_mobile' })
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -363,7 +363,7 @@ describe('F1 — failed confirmation email never fails a paid booking (W4 GAP-06
     const fixture = await makeFixture('email-failure', bookcarsTypes.CheckoutPaymentMode.Full, { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 })
     mockStripeSuccess(fixture.booking, 'pi_f1_email', 125000)
     mailSendMock.mockRejectedValueOnce(new Error('smtp down'))
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(200)
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.PaidInFull)
@@ -376,13 +376,13 @@ describe('F1 — failed confirmation email never fails a paid booking (W4 GAP-06
   it('resolves location names for an Arabic-language customer whose locations have no Arabic value', async () => {
     const fixture = await makeFixture('ar-location', bookcarsTypes.CheckoutPaymentMode.Full, { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 }, 'ar')
     mockStripeSuccess(fixture.booking, 'pi_f1_ar', 125000)
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(200)
     expect(mailSendMock).toHaveBeenCalled()
     const sentMail = mailSendMock.mock.calls.map((call: any[]) => call[0]).find((options: any) => options?.to === fixture.driver.email)
     expect(sentMail).toBeDefined()
     expect(sentMail.html).toContain('F1 Casablanca Airport ar-location')
-    const read = await request(app).get(`/api/booking/${fixture.booking._id}/ar?sessionId=${fixture.booking.sessionId}`)
+    const read = await appRequest(app).get(`/api/booking/${fixture.booking._id}/ar?sessionId=${fixture.booking.sessionId}`)
     expect(read.status).toBe(200)
     expect(read.body.pickupLocation.name).toBe('F1 Casablanca Airport ar-location')
     expect(read.body.dropOffLocation.name).toBe('F1 Casablanca Airport ar-location')
@@ -393,7 +393,7 @@ describe('F1 — reversing a provider payment refunds at the provider (W3 P-5)',
   it('refunds at Stripe before reversing the books and records the refund reference', async () => {
     const fixture = await makeFixture('reversal-stripe', bookcarsTypes.CheckoutPaymentMode.Full, { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1250 })
     mockStripeSuccess(fixture.booking, 'pi_f1_reversal', 125000)
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(200)
     const original = await RentalPayment.findOne({ booking: fixture.booking._id, purpose: bookcarsTypes.RentalPaymentPurpose.Rent }).lean()
     expect(original).toBeTruthy()
@@ -416,7 +416,7 @@ describe('F1 — reversing a provider payment refunds at the provider (W3 P-5)',
   it('refuses the reversal when the provider refund fails and leaves the books untouched', async () => {
     const fixture = await makeFixture('reversal-failure', bookcarsTypes.CheckoutPaymentMode.Rental, { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1000 })
     mockStripeSuccess(fixture.booking, 'pi_f1_reversal_fail', 100000)
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(200)
     const original = await RentalPayment.findOne({ booking: fixture.booking._id }).lean()
     expect(original).toBeTruthy()
@@ -475,7 +475,7 @@ describe('F1 fix-up — attribution branches refund a succeeded payment before a
       currency: 'MAD', amount_received: 125000,
     })
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_meta' })
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -500,7 +500,7 @@ describe('F1 fix-up — attribution branches refund a succeeded payment before a
       currency: 'MAD', amount_received: 125000,
     })
     stripeRefundCreate.mockRejectedValue(new Error('refund down'))
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(500)
     expect(response.text).toContain('refund')
   })
@@ -512,7 +512,7 @@ describe('F1 fix-up — attribution branches refund a succeeded payment before a
       metadata: { bookingId: oid().toString() },
       currency: 'mad', amount_total: 125000, payment_intent: 'pi_f1_meta_unpaid',
     })
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('manual review')
     expect(response.text).not.toContain('refunded')
@@ -536,7 +536,7 @@ describe('F1 fix-up — attribution branches refund a succeeded payment before a
       currency: 'MAD', amount_received: 125000,
     })
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_nosnap' })
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -553,7 +553,7 @@ describe('F1 fix-up — attribution branches refund a succeeded payment before a
       currency: 'MAD', amount_received: 125000,
     })
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_unlinked' })
-    const response = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_unlinked' })
+    const response = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_unlinked' })
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -572,7 +572,7 @@ describe('F1 fix-up — attribution branches refund a succeeded payment before a
       currency: 'MAD', amount_received: 125000,
     })
     stripeRefundCreate.mockRejectedValue(new Error('refund down'))
-    const response = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_unlinked_fail' })
+    const response = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_unlinked_fail' })
     expect(response.status).toBe(500)
     expect(response.text).toContain('refund')
   })
@@ -584,7 +584,7 @@ describe('F1 fix-up — attribution branches refund a succeeded payment before a
       metadata: { bookingId: oid().toString() },
       currency: 'MAD', amount_received: 0,
     })
-    const response = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_unlinked_unpaid' })
+    const response = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_unlinked_unpaid' })
     expect(response.status).toBe(409)
     expect(response.text).toBe('Payment intent is not linked to this booking')
     expect(stripeRefundCreate).not.toHaveBeenCalled()
@@ -602,7 +602,7 @@ describe('F1 fix-up — attribution branches refund a succeeded payment before a
       currency: 'MAD', amount_received: 125000,
     })
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_expired_stray' })
-    const response = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_expired_stray' })
+    const response = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_expired_stray' })
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -623,7 +623,7 @@ describe('F1 fix-up — attribution branches refund a succeeded payment before a
       currency: 'MAD', amount_received: 125000,
     })
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_expired_match' })
-    const response = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_expired_match' })
+    const response = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_expired_match' })
     expect(response.status).toBe(410)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -644,7 +644,7 @@ describe('F1 fix-up — attribution branches refund a succeeded payment before a
       currency: 'MAD', amount_received: 125000,
     })
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_second' })
-    const response = await request(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_second' })
+    const response = await appRequest(app).post('/api/confirm-payment-intent').send({ bookingId: fixture.booking._id.toString(), paymentIntentId: 'pi_f1_second' })
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(
@@ -662,7 +662,7 @@ describe('F1 fix-up — deposit leg is validated against its cap before any post
     const fixture = await makeFixture('deposit-cap', bookcarsTypes.CheckoutPaymentMode.Full, { rentalTotal: 1000, depositAmount: 250, amountDueNow: 1300 })
     mockStripeSuccess(fixture.booking, 'pi_f1_deposit_cap', 130000)
     stripeRefundCreate.mockResolvedValue({ id: 're_f1_deposit_cap' })
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(409)
     expect(response.text).toContain('refunded')
     expect(stripeRefundCreate).toHaveBeenCalledWith(

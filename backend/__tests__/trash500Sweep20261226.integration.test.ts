@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -72,7 +72,7 @@ const oid = () => new mongoose.Types.ObjectId()
 const missingId = () => oid().toString()
 const DAY = 86400000
 
-const signin = (email: string, password: string) => request(app)
+const signin = (email: string, password: string) => appRequest(app)
   .post('/api/sign-in/admin').send({ email, password, stayConnected: true, mobile: true })
 const tokenOf = (res: any): string => {
   const cookies = ([] as string[]).concat(res.headers['set-cookie'] || [])
@@ -120,13 +120,13 @@ beforeAll(async () => {
   expect(S.adminToken.length).toBeGreaterThan(10)
   expect(S.ownerToken.length).toBeGreaterThan(10)
 
-  const country = await request(app).post('/api/create-country').set(auth(S.ownerToken)).send({
+  const country = await appRequest(app).post('/api/create-country').set(auth(S.ownerToken)).send({
     names: [{ language: 'en', name: `Morocco ${suffix}` }],
     supplier: S.agencyId,
   })
   expect(country.status).toBe(200)
   S.countryId = country.body._id
-  const location = await request(app).post('/api/create-location').set(auth(S.ownerToken)).send({
+  const location = await appRequest(app).post('/api/create-location').set(auth(S.ownerToken)).send({
     country: S.countryId,
     names: [{ language: 'en', name: `Fes ${suffix}` }],
     latitude: 34.02, longitude: -5.0, supplier: S.agencyId,
@@ -170,7 +170,7 @@ const insertLegacyCar = async (plate: string) => {
 describe('trash500 - legacy car trash/restore/purge (prod bug)', () => {
   it('trashes, restores, re-trashes and purges a car missing doors/aircon/gearbox', async () => {
     const carId = await insertLegacyCar(`T500-${suffix.slice(0, 6)}-1`)
-    const trashed = await request(app).post(`/api/trash-car/${carId}`)
+    const trashed = await appRequest(app).post(`/api/trash-car/${carId}`)
       .set(auth(S.ownerToken)).send({ reason: 'Owner wants it gone' })
     expectNot500('trash legacy car', trashed)
     expect(trashed.status).toBe(200)
@@ -182,11 +182,11 @@ describe('trash500 - legacy car trash/restore/purge (prod bug)', () => {
     expect(stored.doors).toBeUndefined()
     expect(stored.dailyPrice).toBe(0)
 
-    const again = await request(app).post(`/api/trash-car/${carId}`)
+    const again = await appRequest(app).post(`/api/trash-car/${carId}`)
       .set(auth(S.ownerToken)).send({ reason: 'again please' })
     expect(again.status).toBe(409)
 
-    const restored = await request(app).post(`/api/restore-car/${carId}`)
+    const restored = await appRequest(app).post(`/api/restore-car/${carId}`)
       .set(auth(S.ownerToken)).send({ reason: 'back again' })
     expectNot500('restore legacy car', restored)
     expect(restored.status).toBe(200)
@@ -194,17 +194,17 @@ describe('trash500 - legacy car trash/restore/purge (prod bug)', () => {
     expect(stored.deletedAt).toBeFalsy()
     expect(stored.trashHistory).toHaveLength(2)
 
-    const restoreLive = await request(app).post(`/api/restore-car/${carId}`)
+    const restoreLive = await appRequest(app).post(`/api/restore-car/${carId}`)
       .set(auth(S.ownerToken)).send({})
     expect(restoreLive.status).toBe(409)
 
-    const purgeLive = await request(app).delete(`/api/delete-car/${carId}`)
+    const purgeLive = await appRequest(app).delete(`/api/delete-car/${carId}`)
       .set(auth(S.ownerToken)).send({ reason: 'purge it now' })
     expect(purgeLive.status).toBe(409)
 
-    expect((await request(app).post(`/api/trash-car/${carId}`)
+    expect((await appRequest(app).post(`/api/trash-car/${carId}`)
       .set(auth(S.ownerToken)).send({ reason: 'gone for good' })).status).toBe(200)
-    const purged = await request(app).delete(`/api/delete-car/${carId}`)
+    const purged = await appRequest(app).delete(`/api/delete-car/${carId}`)
       .set(auth(S.ownerToken)).send({ reason: 'purge it now' })
     expectNot500('purge legacy car', purged)
     expect(purged.status).toBe(200)
@@ -213,11 +213,11 @@ describe('trash500 - legacy car trash/restore/purge (prod bug)', () => {
 
   it('admin can trash the legacy car too (prod caller was platform admin)', async () => {
     const carId = await insertLegacyCar(`T500-${suffix.slice(0, 6)}-2`)
-    const res = await request(app).post(`/api/trash-car/${carId}`)
+    const res = await appRequest(app).post(`/api/trash-car/${carId}`)
       .set(auth(S.adminToken)).send({ reason: 'admin cleanup' })
     expectNot500('admin trash legacy car', res)
     expect(res.status).toBe(200)
-    expect((await request(app).delete(`/api/delete-car/${carId}`)
+    expect((await appRequest(app).delete(`/api/delete-car/${carId}`)
       .set(auth(S.adminToken)).send({ reason: 'admin purge' })).status).toBe(200)
   })
 
@@ -235,7 +235,7 @@ describe('trash500 - legacy car trash/restore/purge (prod bug)', () => {
       price: 600, trashHistory: [],
       createdAt: new Date(), updatedAt: new Date(),
     } as any)
-    const blocked = await request(app).post(`/api/trash-car/${carId}`)
+    const blocked = await appRequest(app).post(`/api/trash-car/${carId}`)
       .set(auth(S.ownerToken)).send({ reason: 'try trash' })
     expectNot500('trash car live booking', blocked)
     expect(blocked.status).toBe(409)
@@ -249,10 +249,10 @@ describe('trash500 - legacy car trash/restore/purge (prod bug)', () => {
       title: 'Vidange', amount: 300, paidAmount: 0,
       date: new Date(), createdAt: new Date(), updatedAt: new Date(),
     } as any)
-    const trashed = await request(app).post(`/api/trash-car/${carId}`)
+    const trashed = await appRequest(app).post(`/api/trash-car/${carId}`)
       .set(auth(S.ownerToken)).send({ reason: 'retire it' })
     expect(trashed.status).toBe(200)
-    const purge = await request(app).delete(`/api/delete-car/${carId}`)
+    const purge = await appRequest(app).delete(`/api/delete-car/${carId}`)
       .set(auth(S.ownerToken)).send({ reason: 'purge it' })
     expectNot500('purge car with maintenance', purge)
     expect(purge.status).toBe(409)
@@ -262,19 +262,19 @@ describe('trash500 - legacy car trash/restore/purge (prod bug)', () => {
   it('car trash/restore/delete: malformed, missing, no-reason, wrong agency, unauth never 500', async () => {
     const carId = await insertLegacyCar(`T500-${suffix.slice(0, 6)}-4`)
     const probes: Array<[string, any]> = [
-      ['trash malformed', await request(app).post('/api/trash-car/not-an-id').set(auth(S.ownerToken)).send({ reason: 'valid reason' })],
-      ['restore malformed', await request(app).post('/api/restore-car/not-an-id').set(auth(S.ownerToken)).send({})],
-      ['delete malformed', await request(app).delete('/api/delete-car/not-an-id').set(auth(S.ownerToken)).send({ reason: 'valid reason' })],
-      ['trash missing', await request(app).post(`/api/trash-car/${missingId()}`).set(auth(S.ownerToken)).send({ reason: 'valid reason' })],
-      ['restore missing', await request(app).post(`/api/restore-car/${missingId()}`).set(auth(S.ownerToken)).send({})],
-      ['delete missing', await request(app).delete(`/api/delete-car/${missingId()}`).set(auth(S.ownerToken)).send({ reason: 'valid reason' })],
-      ['trash no reason', await request(app).post(`/api/trash-car/${carId}`).set(auth(S.ownerToken)).send({})],
-      ['trash short reason', await request(app).post(`/api/trash-car/${carId}`).set(auth(S.ownerToken)).send({ reason: 'x' })],
-      ['trash wrong agency', await request(app).post(`/api/trash-car/${carId}`).set(auth(S.otherToken)).send({ reason: 'not mine' })],
-      ['trash unauth', await request(app).post(`/api/trash-car/${carId}`).send({ reason: 'no token' })],
-      ['warning malformed', await request(app).get('/api/cars/not-an-id/trash-warning').set(auth(S.ownerToken))],
-      ['warning missing', await request(app).get(`/api/cars/${missingId()}/trash-warning`).set(auth(S.ownerToken))],
-      ['trashed list bad page', await request(app).post('/api/trashed-cars/abc/xyz').set(auth(S.ownerToken)).send({ suppliers: [S.agencyId] })],
+      ['trash malformed', await appRequest(app).post('/api/trash-car/not-an-id').set(auth(S.ownerToken)).send({ reason: 'valid reason' })],
+      ['restore malformed', await appRequest(app).post('/api/restore-car/not-an-id').set(auth(S.ownerToken)).send({})],
+      ['delete malformed', await appRequest(app).delete('/api/delete-car/not-an-id').set(auth(S.ownerToken)).send({ reason: 'valid reason' })],
+      ['trash missing', await appRequest(app).post(`/api/trash-car/${missingId()}`).set(auth(S.ownerToken)).send({ reason: 'valid reason' })],
+      ['restore missing', await appRequest(app).post(`/api/restore-car/${missingId()}`).set(auth(S.ownerToken)).send({})],
+      ['delete missing', await appRequest(app).delete(`/api/delete-car/${missingId()}`).set(auth(S.ownerToken)).send({ reason: 'valid reason' })],
+      ['trash no reason', await appRequest(app).post(`/api/trash-car/${carId}`).set(auth(S.ownerToken)).send({})],
+      ['trash short reason', await appRequest(app).post(`/api/trash-car/${carId}`).set(auth(S.ownerToken)).send({ reason: 'x' })],
+      ['trash wrong agency', await appRequest(app).post(`/api/trash-car/${carId}`).set(auth(S.otherToken)).send({ reason: 'not mine' })],
+      ['trash unauth', await appRequest(app).post(`/api/trash-car/${carId}`).send({ reason: 'no token' })],
+      ['warning malformed', await appRequest(app).get('/api/cars/not-an-id/trash-warning').set(auth(S.ownerToken))],
+      ['warning missing', await appRequest(app).get(`/api/cars/${missingId()}/trash-warning`).set(auth(S.ownerToken))],
+      ['trashed list bad page', await appRequest(app).post('/api/trashed-cars/abc/xyz').set(auth(S.ownerToken)).send({ suppliers: [S.agencyId] })],
     ]
     for (const [label, res] of probes) expectNot500(label, res)
     const byLabel = Object.fromEntries(probes)
@@ -307,17 +307,17 @@ describe('trash500 - legacy booking + client trash/restore/purge', () => {
       trashHistory: [], createdAt: new Date(), updatedAt: new Date(),
     } as any)
     const id = bookingId.toString()
-    const trashed = await request(app).post('/api/trash-bookings')
+    const trashed = await appRequest(app).post('/api/trash-bookings')
       .set(auth(S.ownerToken)).send({ ids: [id], reason: 'cleanup booking' })
     expectNot500('trash legacy booking', trashed)
     expect(trashed.status).toBe(200)
-    const restored = await request(app).post('/api/restore-bookings')
+    const restored = await appRequest(app).post('/api/restore-bookings')
       .set(auth(S.ownerToken)).send({ ids: [id], reason: 'undo' })
     expectNot500('restore legacy booking', restored)
     expect(restored.status).toBe(200)
-    expect((await request(app).post('/api/trash-bookings')
+    expect((await appRequest(app).post('/api/trash-bookings')
       .set(auth(S.ownerToken)).send({ ids: [id], reason: 'cleanup again' })).status).toBe(200)
-    const purged = await request(app).post('/api/delete-bookings')
+    const purged = await appRequest(app).post('/api/delete-bookings')
       .set(auth(S.ownerToken)).send({ ids: [id], reason: 'purge booking' })
     expectNot500('purge legacy booking', purged)
     expect(purged.status).toBe(200)
@@ -335,17 +335,17 @@ describe('trash500 - legacy booking + client trash/restore/purge', () => {
       trashHistory: [], createdAt: new Date(), updatedAt: new Date(),
     } as any)
     const id = clientId.toString()
-    const trashed = await request(app).post('/api/trash-users')
+    const trashed = await appRequest(app).post('/api/trash-users')
       .set(auth(S.ownerToken)).send({ ids: [id], reason: 'cleanup client' })
     expectNot500('trash legacy client', trashed)
     expect(trashed.status).toBe(200)
-    const restored = await request(app).post('/api/restore-users')
+    const restored = await appRequest(app).post('/api/restore-users')
       .set(auth(S.ownerToken)).send({ ids: [id], reason: 'undo' })
     expectNot500('restore legacy client', restored)
     expect(restored.status).toBe(200)
-    expect((await request(app).post('/api/trash-users')
+    expect((await appRequest(app).post('/api/trash-users')
       .set(auth(S.ownerToken)).send({ ids: [id], reason: 'cleanup again' })).status).toBe(200)
-    const purged = await request(app).post('/api/delete-users')
+    const purged = await appRequest(app).post('/api/delete-users')
       .set(auth(S.ownerToken)).send({ ids: [id], reason: 'purge client' })
     expectNot500('purge legacy client', purged)
     expect(purged.status).toBe(200)
@@ -354,19 +354,19 @@ describe('trash500 - legacy booking + client trash/restore/purge', () => {
 
   it('booking/client bulk trash/restore/delete malformed+missing+wrong-agency never 500', async () => {
     const probes: Array<[string, any]> = [
-      ['trash-bookings malformed', await request(app).post('/api/trash-bookings').set(auth(S.ownerToken)).send({ ids: ['nope'], reason: 'valid reason' })],
-      ['trash-bookings missing', await request(app).post('/api/trash-bookings').set(auth(S.ownerToken)).send({ ids: [missingId()], reason: 'valid reason' })],
-      ['restore-bookings missing', await request(app).post('/api/restore-bookings').set(auth(S.ownerToken)).send({ ids: [missingId()] })],
-      ['delete-bookings missing', await request(app).post('/api/delete-bookings').set(auth(S.ownerToken)).send({ ids: [missingId()], reason: 'valid reason' })],
-      ['trash-bookings no ids', await request(app).post('/api/trash-bookings').set(auth(S.ownerToken)).send({ reason: 'valid reason' })],
-      ['trash-users malformed', await request(app).post('/api/trash-users').set(auth(S.ownerToken)).send({ ids: ['nope'], reason: 'valid reason' })],
-      ['trash-users missing', await request(app).post('/api/trash-users').set(auth(S.ownerToken)).send({ ids: [missingId()], reason: 'valid reason' })],
-      ['restore-users missing', await request(app).post('/api/restore-users').set(auth(S.ownerToken)).send({ ids: [missingId()] })],
-      ['delete-users missing', await request(app).post('/api/delete-users').set(auth(S.ownerToken)).send({ ids: [missingId()], reason: 'valid reason' })],
-      ['booking warning malformed', await request(app).get('/api/bookings/not-an-id/trash-warning').set(auth(S.ownerToken))],
-      ['user warning malformed', await request(app).get('/api/users/not-an-id/trash-warning').set(auth(S.ownerToken))],
-      ['trashed-bookings bad page', await request(app).post('/api/trashed-bookings/abc/xyz/en').set(auth(S.ownerToken)).send({ suppliers: [S.agencyId] })],
-      ['trashed-users bad page', await request(app).post('/api/trashed-users/abc/xyz/en').set(auth(S.ownerToken)).send({})],
+      ['trash-bookings malformed', await appRequest(app).post('/api/trash-bookings').set(auth(S.ownerToken)).send({ ids: ['nope'], reason: 'valid reason' })],
+      ['trash-bookings missing', await appRequest(app).post('/api/trash-bookings').set(auth(S.ownerToken)).send({ ids: [missingId()], reason: 'valid reason' })],
+      ['restore-bookings missing', await appRequest(app).post('/api/restore-bookings').set(auth(S.ownerToken)).send({ ids: [missingId()] })],
+      ['delete-bookings missing', await appRequest(app).post('/api/delete-bookings').set(auth(S.ownerToken)).send({ ids: [missingId()], reason: 'valid reason' })],
+      ['trash-bookings no ids', await appRequest(app).post('/api/trash-bookings').set(auth(S.ownerToken)).send({ reason: 'valid reason' })],
+      ['trash-users malformed', await appRequest(app).post('/api/trash-users').set(auth(S.ownerToken)).send({ ids: ['nope'], reason: 'valid reason' })],
+      ['trash-users missing', await appRequest(app).post('/api/trash-users').set(auth(S.ownerToken)).send({ ids: [missingId()], reason: 'valid reason' })],
+      ['restore-users missing', await appRequest(app).post('/api/restore-users').set(auth(S.ownerToken)).send({ ids: [missingId()] })],
+      ['delete-users missing', await appRequest(app).post('/api/delete-users').set(auth(S.ownerToken)).send({ ids: [missingId()], reason: 'valid reason' })],
+      ['booking warning malformed', await appRequest(app).get('/api/bookings/not-an-id/trash-warning').set(auth(S.ownerToken))],
+      ['user warning malformed', await appRequest(app).get('/api/users/not-an-id/trash-warning').set(auth(S.ownerToken))],
+      ['trashed-bookings bad page', await appRequest(app).post('/api/trashed-bookings/abc/xyz/en').set(auth(S.ownerToken)).send({ suppliers: [S.agencyId] })],
+      ['trashed-users bad page', await appRequest(app).post('/api/trashed-users/abc/xyz/en').set(auth(S.ownerToken)).send({})],
     ]
     for (const [label, res] of probes) expectNot500(label, res)
   })
@@ -383,12 +383,12 @@ describe('trash500 - main CRUD delete/update surfaces never 500 on client faults
     ]
     for (const [label, base] of surfaces) {
       const probes: Array<[string, any]> = [
-        [`${label} delete malformed`, await request(app).delete(`${base}/not-an-id`).set(auth(S.ownerToken))],
-        [`${label} delete missing`, await request(app).delete(`${base}/${missingId()}`).set(auth(S.ownerToken))],
-        [`${label} update malformed`, await request(app).put(`${base}/not-an-id`).set(auth(S.ownerToken)).send({})],
-        [`${label} update missing`, await request(app).put(`${base}/${missingId()}`).set(auth(S.ownerToken)).send({})],
-        [`${label} create empty`, await request(app).post(base).set(auth(S.ownerToken)).send({})],
-        [`${label} list`, await request(app).get(base).set(auth(S.ownerToken))],
+        [`${label} delete malformed`, await appRequest(app).delete(`${base}/not-an-id`).set(auth(S.ownerToken))],
+        [`${label} delete missing`, await appRequest(app).delete(`${base}/${missingId()}`).set(auth(S.ownerToken))],
+        [`${label} update malformed`, await appRequest(app).put(`${base}/not-an-id`).set(auth(S.ownerToken)).send({})],
+        [`${label} update missing`, await appRequest(app).put(`${base}/${missingId()}`).set(auth(S.ownerToken)).send({})],
+        [`${label} create empty`, await appRequest(app).post(base).set(auth(S.ownerToken)).send({})],
+        [`${label} list`, await appRequest(app).get(base).set(auth(S.ownerToken))],
       ]
       for (const [l, res] of probes) expectNot500(l, res)
     }
@@ -396,72 +396,72 @@ describe('trash500 - main CRUD delete/update surfaces never 500 on client faults
 
   it('invoices + payments', async () => {
     const probes: Array<[string, any]> = [
-      ['invoice create empty', await request(app).post('/api/invoices').set(auth(S.ownerToken)).send({})],
-      ['invoice issue malformed', await request(app).post('/api/invoices/not-an-id/issue').set(auth(S.ownerToken)).send({})],
-      ['invoice issue missing', await request(app).post(`/api/invoices/${missingId()}/issue`).set(auth(S.ownerToken)).send({})],
-      ['invoice void malformed', await request(app).post('/api/invoices/not-an-id/void').set(auth(S.ownerToken)).send({})],
-      ['invoice void-draft missing', await request(app).post(`/api/invoices/${missingId()}/void-draft`).set(auth(S.ownerToken)).send({})],
-      ['invoice pdf malformed', await request(app).get('/api/invoices/not-an-id/pdf').set(auth(S.ownerToken))],
-      ['invoice list', await request(app).get('/api/invoices').set(auth(S.ownerToken))],
-      ['payment create empty', await request(app).post('/api/rental-payments').set(auth(S.ownerToken)).send({})],
-      ['payment delete malformed', await request(app).delete('/api/rental-payments/not-an-id').set(auth(S.ownerToken))],
-      ['payment delete missing', await request(app).delete(`/api/rental-payments/${missingId()}`).set(auth(S.ownerToken))],
-      ['payment update malformed', await request(app).patch('/api/rental-payments/not-an-id').set(auth(S.ownerToken)).send({})],
-      ['payment reverse missing', await request(app).post(`/api/rental-payments/${missingId()}/reverse`).set(auth(S.ownerToken)).send({})],
-      ['payment confirm missing', await request(app).post(`/api/rental-payments/${missingId()}/confirm`).set(auth(S.ownerToken)).send({})],
-      ['payment list', await request(app).get('/api/rental-payments').set(auth(S.ownerToken))],
+      ['invoice create empty', await appRequest(app).post('/api/invoices').set(auth(S.ownerToken)).send({})],
+      ['invoice issue malformed', await appRequest(app).post('/api/invoices/not-an-id/issue').set(auth(S.ownerToken)).send({})],
+      ['invoice issue missing', await appRequest(app).post(`/api/invoices/${missingId()}/issue`).set(auth(S.ownerToken)).send({})],
+      ['invoice void malformed', await appRequest(app).post('/api/invoices/not-an-id/void').set(auth(S.ownerToken)).send({})],
+      ['invoice void-draft missing', await appRequest(app).post(`/api/invoices/${missingId()}/void-draft`).set(auth(S.ownerToken)).send({})],
+      ['invoice pdf malformed', await appRequest(app).get('/api/invoices/not-an-id/pdf').set(auth(S.ownerToken))],
+      ['invoice list', await appRequest(app).get('/api/invoices').set(auth(S.ownerToken))],
+      ['payment create empty', await appRequest(app).post('/api/rental-payments').set(auth(S.ownerToken)).send({})],
+      ['payment delete malformed', await appRequest(app).delete('/api/rental-payments/not-an-id').set(auth(S.ownerToken))],
+      ['payment delete missing', await appRequest(app).delete(`/api/rental-payments/${missingId()}`).set(auth(S.ownerToken))],
+      ['payment update malformed', await appRequest(app).patch('/api/rental-payments/not-an-id').set(auth(S.ownerToken)).send({})],
+      ['payment reverse missing', await appRequest(app).post(`/api/rental-payments/${missingId()}/reverse`).set(auth(S.ownerToken)).send({})],
+      ['payment confirm missing', await appRequest(app).post(`/api/rental-payments/${missingId()}/confirm`).set(auth(S.ownerToken)).send({})],
+      ['payment list', await appRequest(app).get('/api/rental-payments').set(auth(S.ownerToken))],
     ]
     for (const [label, res] of probes) expectNot500(label, res)
   })
 
   it('locations, countries, users, supplier delete/update malformed+missing', async () => {
     const probes: Array<[string, any]> = [
-      ['location delete malformed', await request(app).delete('/api/delete-location/not-an-id').set(auth(S.ownerToken))],
-      ['location delete missing', await request(app).delete(`/api/delete-location/${missingId()}`).set(auth(S.ownerToken))],
-      ['location update malformed', await request(app).put('/api/update-location/not-an-id').set(auth(S.ownerToken)).send({})],
-      ['country delete malformed', await request(app).delete('/api/delete-country/not-an-id').set(auth(S.ownerToken))],
-      ['country delete missing', await request(app).delete(`/api/delete-country/${missingId()}`).set(auth(S.ownerToken))],
-      ['country update malformed', await request(app).put('/api/update-country/not-an-id').set(auth(S.ownerToken)).send({})],
-      ['user update malformed id', await request(app).post('/api/update-user').set(auth(S.ownerToken)).send({ _id: 'not-an-id' })],
-      ['user create empty', await request(app).post('/api/create-user').set(auth(S.ownerToken)).send({})],
-      ['car create empty', await request(app).post('/api/create-car').set(auth(S.ownerToken)).send({})],
-      ['car update malformed id', await request(app).put('/api/update-car').set(auth(S.ownerToken)).send({ _id: 'not-an-id' })],
-      ['supplier delete malformed', await request(app).delete('/api/delete-supplier/not-an-id').set(auth(S.adminToken))],
-      ['supplier delete missing', await request(app).delete(`/api/delete-supplier/${missingId()}`).set(auth(S.adminToken))],
-      ['supplier update malformed id', await request(app).put('/api/update-supplier').set(auth(S.ownerToken)).send({ _id: 'not-an-id' })],
-      ['booking create empty', await request(app).post('/api/create-booking').set(auth(S.ownerToken)).send({})],
-      ['booking update empty', await request(app).post('/api/update-booking').set(auth(S.ownerToken)).send({})],
+      ['location delete malformed', await appRequest(app).delete('/api/delete-location/not-an-id').set(auth(S.ownerToken))],
+      ['location delete missing', await appRequest(app).delete(`/api/delete-location/${missingId()}`).set(auth(S.ownerToken))],
+      ['location update malformed', await appRequest(app).put('/api/update-location/not-an-id').set(auth(S.ownerToken)).send({})],
+      ['country delete malformed', await appRequest(app).delete('/api/delete-country/not-an-id').set(auth(S.ownerToken))],
+      ['country delete missing', await appRequest(app).delete(`/api/delete-country/${missingId()}`).set(auth(S.ownerToken))],
+      ['country update malformed', await appRequest(app).put('/api/update-country/not-an-id').set(auth(S.ownerToken)).send({})],
+      ['user update malformed id', await appRequest(app).post('/api/update-user').set(auth(S.ownerToken)).send({ _id: 'not-an-id' })],
+      ['user create empty', await appRequest(app).post('/api/create-user').set(auth(S.ownerToken)).send({})],
+      ['car create empty', await appRequest(app).post('/api/create-car').set(auth(S.ownerToken)).send({})],
+      ['car update malformed id', await appRequest(app).put('/api/update-car').set(auth(S.ownerToken)).send({ _id: 'not-an-id' })],
+      ['supplier delete malformed', await appRequest(app).delete('/api/delete-supplier/not-an-id').set(auth(S.adminToken))],
+      ['supplier delete missing', await appRequest(app).delete(`/api/delete-supplier/${missingId()}`).set(auth(S.adminToken))],
+      ['supplier update malformed id', await appRequest(app).put('/api/update-supplier').set(auth(S.ownerToken)).send({ _id: 'not-an-id' })],
+      ['booking create empty', await appRequest(app).post('/api/create-booking').set(auth(S.ownerToken)).send({})],
+      ['booking update empty', await appRequest(app).post('/api/update-booking').set(auth(S.ownerToken)).send({})],
     ]
     for (const [label, res] of probes) expectNot500(label, res)
   })
 
   it('disposable location + country + type create then delete cleanly', async () => {
-    const country = await request(app).post('/api/create-country').set(auth(S.ownerToken)).send({
+    const country = await appRequest(app).post('/api/create-country').set(auth(S.ownerToken)).send({
       names: [{ language: 'en', name: `Disposable ${suffix}` }], supplier: S.agencyId,
     })
     expectNot500('disposable country create', country)
     if (country.status === 200) {
-      const loc = await request(app).post('/api/create-location').set(auth(S.ownerToken)).send({
+      const loc = await appRequest(app).post('/api/create-location').set(auth(S.ownerToken)).send({
         country: country.body._id,
         names: [{ language: 'en', name: `Disposable loc ${suffix}` }],
         latitude: 34, longitude: -5, supplier: S.agencyId,
       })
       expectNot500('disposable location create', loc)
       if (loc.status === 200) {
-        const delLoc = await request(app).delete(`/api/delete-location/${loc.body._id}`).set(auth(S.ownerToken))
+        const delLoc = await appRequest(app).delete(`/api/delete-location/${loc.body._id}`).set(auth(S.ownerToken))
         expectNot500('disposable location delete', delLoc)
         expect([200, 204, 409]).toContain(delLoc.status)
       }
-      const delCountry = await request(app).delete(`/api/delete-country/${country.body._id}`).set(auth(S.ownerToken))
+      const delCountry = await appRequest(app).delete(`/api/delete-country/${country.body._id}`).set(auth(S.ownerToken))
       expectNot500('disposable country delete', delCountry)
       expect([200, 204, 409]).toContain(delCountry.status)
     }
-    const cat = await request(app).post('/api/maintenance-categories').set(auth(S.ownerToken)).send({
+    const cat = await appRequest(app).post('/api/maintenance-categories').set(auth(S.ownerToken)).send({
       name: `Disposable type ${suffix}`,
     })
     expectNot500('disposable type create', cat)
     if ([200, 201].includes(cat.status) && (cat.body?._id || cat.body?.id)) {
-      const del = await request(app).delete(`/api/maintenance-categories/${cat.body._id || cat.body.id}`)
+      const del = await appRequest(app).delete(`/api/maintenance-categories/${cat.body._id || cat.body.id}`)
         .set(auth(S.ownerToken)).send({ reason: 'disposable cleanup' })
       expectNot500('disposable type delete', del)
       expect([200, 204, 409]).toContain(del.status)
@@ -479,13 +479,13 @@ describe('trash500 - file-delete surfaces on legacy rows', () => {
         documents: [{ kind: 'insurance', file: 'legacy-doc.pdf' }],
       },
     })
-    const cover = await request(app).post(`/api/delete-car-image/${carId}`).set(auth(S.ownerToken))
+    const cover = await appRequest(app).post(`/api/delete-car-image/${carId}`).set(auth(S.ownerToken))
     expectNot500('legacy car cover delete', cover)
     expect(cover.status).toBe(200)
-    const gallery = await request(app).post(`/api/delete-car-gallery-image/${carId}/legacy-gallery.jpg`).set(auth(S.ownerToken))
+    const gallery = await appRequest(app).post(`/api/delete-car-gallery-image/${carId}/legacy-gallery.jpg`).set(auth(S.ownerToken))
     expectNot500('legacy car gallery delete', gallery)
     expect(gallery.status).toBe(200)
-    const doc = await request(app).delete(`/api/delete-car-document/${carId}/legacy-doc.pdf`).set(auth(S.ownerToken))
+    const doc = await appRequest(app).delete(`/api/delete-car-document/${carId}/legacy-doc.pdf`).set(auth(S.ownerToken))
     expectNot500('legacy car document delete', doc)
     expect(doc.status).toBe(200)
     const stored = await Car.findById(carId).lean() as any
@@ -493,15 +493,15 @@ describe('trash500 - file-delete surfaces on legacy rows', () => {
     expect(stored.images).toHaveLength(0)
     expect(stored.documents).toHaveLength(0)
     const probes: Array<[string, any]> = [
-      ['cover malformed', await request(app).post('/api/delete-car-image/not-an-id').set(auth(S.ownerToken))],
-      ['gallery malformed', await request(app).post('/api/delete-car-gallery-image/not-an-id/x.jpg').set(auth(S.ownerToken))],
-      ['doc malformed', await request(app).delete('/api/delete-car-document/not-an-id/x.pdf').set(auth(S.ownerToken))],
-      ['location image malformed', await request(app).post('/api/delete-location-image/not-an-id').set(auth(S.ownerToken))],
-      ['avatar malformed', await request(app).post('/api/delete-avatar/not-an-id').set(auth(S.ownerToken))],
-      ['license malformed', await request(app).post('/api/delete-license/not-an-id').set(auth(S.ownerToken))],
-      ['client doc malformed', await request(app).post('/api/delete-client-document/not-an-id/x.pdf').set(auth(S.ownerToken))],
-      ['supplier contract malformed', await request(app).post('/api/delete-contract/not-an-id/en').set(auth(S.ownerToken))],
-      ['supplier stamp malformed', await request(app).post('/api/delete-supplier-stamp/not-an-id').set(auth(S.ownerToken))],
+      ['cover malformed', await appRequest(app).post('/api/delete-car-image/not-an-id').set(auth(S.ownerToken))],
+      ['gallery malformed', await appRequest(app).post('/api/delete-car-gallery-image/not-an-id/x.jpg').set(auth(S.ownerToken))],
+      ['doc malformed', await appRequest(app).delete('/api/delete-car-document/not-an-id/x.pdf').set(auth(S.ownerToken))],
+      ['location image malformed', await appRequest(app).post('/api/delete-location-image/not-an-id').set(auth(S.ownerToken))],
+      ['avatar malformed', await appRequest(app).post('/api/delete-avatar/not-an-id').set(auth(S.ownerToken))],
+      ['license malformed', await appRequest(app).post('/api/delete-license/not-an-id').set(auth(S.ownerToken))],
+      ['client doc malformed', await appRequest(app).post('/api/delete-client-document/not-an-id/x.pdf').set(auth(S.ownerToken))],
+      ['supplier contract malformed', await appRequest(app).post('/api/delete-contract/not-an-id/en').set(auth(S.ownerToken))],
+      ['supplier stamp malformed', await appRequest(app).post('/api/delete-supplier-stamp/not-an-id').set(auth(S.ownerToken))],
     ]
     for (const [label, res] of probes) expectNot500(label, res)
   })
@@ -520,13 +520,13 @@ describe('trash500 - file-delete surfaces on legacy rows', () => {
       trashHistory: [], createdAt: new Date(), updatedAt: new Date(),
     } as any)
     const id = clientId.toString()
-    const avatar = await request(app).post(`/api/delete-avatar/${id}`).set(auth(S.ownerToken))
+    const avatar = await appRequest(app).post(`/api/delete-avatar/${id}`).set(auth(S.ownerToken))
     expectNot500('legacy avatar delete', avatar)
     expect(avatar.status).toBe(200)
-    const license = await request(app).post(`/api/delete-license/${id}`).set(auth(S.ownerToken))
+    const license = await appRequest(app).post(`/api/delete-license/${id}`).set(auth(S.ownerToken))
     expectNot500('legacy license delete', license)
     expect(license.status).toBe(200)
-    const doc = await request(app).post(`/api/delete-client-document/${id}/legacy-cin.pdf`).set(auth(S.ownerToken))
+    const doc = await appRequest(app).post(`/api/delete-client-document/${id}/legacy-cin.pdf`).set(auth(S.ownerToken))
     expectNot500('legacy client document delete', doc)
     expect(doc.status).toBe(200)
   })

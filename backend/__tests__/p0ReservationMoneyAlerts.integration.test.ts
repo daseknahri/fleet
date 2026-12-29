@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -86,7 +86,7 @@ const approvedCharge = async (bookingId: unknown, amount: number) => track(await
   status: bookcarsTypes.ApprovalDecision.Approved, reason: 'damage test',
 } as any))
 
-const pay = (bookingId: unknown, amount: number, purpose: string) => request(app)
+const pay = (bookingId: unknown, amount: number, purpose: string) => appRequest(app)
   .post('/api/rental-payments').set(env.X_ACCESS_TOKEN, supplierToken)
   .send({
     booking: String(bookingId), date: new Date(), amount, method: 'cash', purpose,
@@ -142,7 +142,7 @@ afterAll(async () => {
 
 describe('P0 money: charge cash vs deposit-kept', () => {
   it('staff create carries a financial snapshot with clamped deposit', async () => {
-    const res = await request(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, supplierToken).send({
+    const res = await appRequest(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, supplierToken).send({
       booking: {
         supplier: supplier._id.toString(), car: car._id.toString(), driver: driver._id.toString(),
         pickupLocation: location._id.toString(), dropOffLocation: location._id.toString(),
@@ -166,7 +166,7 @@ describe('P0 money: charge cash vs deposit-kept', () => {
     const movements = await CashMovement.find({ rentalPayment: cash.body._id })
     expect(movements.length).toBe(1)
     // Deposit-kept allowance is now 0.
-    const remaining = await request(app)
+    const remaining = await appRequest(app)
       .get(`/api/rental-payments/bookings/${booking._id}/purpose-remaining?purpose=charge`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(remaining.body.remaining).toBe(0)
@@ -188,7 +188,7 @@ describe('P0 money: charge cash vs deposit-kept', () => {
     const booking = await makeBooking({ price: 800, financialSnapshot: snapshot(800, 3000) })
     await postLedger(booking._id, 1000, bookcarsTypes.RentalPaymentPurpose.Rent)
     await approvedCharge(booking._id, 300)
-    const remaining = await request(app)
+    const remaining = await appRequest(app)
       .get(`/api/rental-payments/bookings/${booking._id}/purpose-remaining?purpose=chargeCash`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(remaining.body.remaining).toBe(100)
@@ -205,7 +205,7 @@ describe('P0 extension conflict', () => {
       lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
     })
     await Booking.updateOne({ _id: b._id }, { $set: { reference: 'GA-P0-B' } })
-    const conflict = await request(app).post(`/api/bookings/${a._id}/amend`)
+    const conflict = await appRequest(app).post(`/api/bookings/${a._id}/amend`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ from: at(-1), to: at(4), reason: 'client wants extension' })
     expect(conflict.status).toBe(409)
@@ -213,7 +213,7 @@ describe('P0 extension conflict', () => {
     expect(conflict.body.conflict.reference).toBe('GA-P0-B')
     expect(conflict.body.conflict.clientName).toBe('P0 Driver')
     expect(new Date(conflict.body.maxFreeTo).getTime()).toBe(at(2).getTime())
-    const partial = await request(app).post(`/api/bookings/${a._id}/amend`)
+    const partial = await appRequest(app).post(`/api/bookings/${a._id}/amend`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ from: at(-1), to: conflict.body.maxFreeTo, reason: 'partial extension to max free' })
     expect(partial.status).toBe(200)
@@ -229,7 +229,7 @@ describe('P0 extension conflict', () => {
     const booking = await makeBooking({ car: snapCar._id, financialSnapshot: undefined, price: 900, from: at(-1), to: at(2) })
     await Booking.updateOne({ _id: booking._id }, { $unset: { financialSnapshot: 1 } })
     await postLedger(booking._id, 3000, bookcarsTypes.RentalPaymentPurpose.Deposit)
-    const res = await request(app).post(`/api/bookings/${booking._id}/amend`)
+    const res = await appRequest(app).post(`/api/bookings/${booking._id}/amend`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ from: at(-1), to: at(3), reason: 'extend one day' })
     expect(res.status).toBe(200)
@@ -244,7 +244,7 @@ describe('P0 extension conflict', () => {
       from: at(3), to: at(5),
       amendRequest: true, amendRequestFrom: at(3), amendRequestTo: at(7), amendRequestReason: 'please extend',
     })
-    const res = await request(app).post(`/api/bookings/${booking._id}/decide-amend-request`)
+    const res = await appRequest(app).post(`/api/bookings/${booking._id}/decide-amend-request`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ decision: 'deny', reason: 'car reserved for next client' })
     expect(res.status).toBe(200)
@@ -266,7 +266,7 @@ describe('P0 return alerts', () => {
       lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
       status: bookcarsTypes.BookingStatus.Pending, from: at(0, 12), to: at(1),
     })
-    const list = await request(app).get('/api/return-alerts').set(env.X_ACCESS_TOKEN, supplierToken)
+    const list = await appRequest(app).get('/api/return-alerts').set(env.X_ACCESS_TOKEN, supplierToken)
     expect(list.status).toBe(200)
     const byBooking = new Map<string, any>(list.body.alerts.map((a: any) => [a.bookingId, a]))
     expect(byBooking.get(String(tomorrow._id))?.stage).toBe('tomorrow')
@@ -275,16 +275,16 @@ describe('P0 return alerts', () => {
     expect(byBooking.get(String(late._id))?.cashToCollect).toBe(0)
     expect(byBooking.has(String(notActive._id))).toBe(false)
 
-    const ack = await request(app).post(`/api/bookings/${late._id}/return-alert/ack`)
+    const ack = await appRequest(app).post(`/api/bookings/${late._id}/return-alert/ack`)
       .set(env.X_ACCESS_TOKEN, supplierToken).send({ outcome: 'client confirmed returning 18:00' })
     expect({ status: ack.status, body: ack.text }).toEqual({ status: 200, body: ack.text })
-    const contact = await request(app).post(`/api/bookings/${today._id}/return-alert/contact-log`)
+    const contact = await appRequest(app).post(`/api/bookings/${today._id}/return-alert/contact-log`)
       .set(env.X_ACCESS_TOKEN, supplierToken).send({ channel: 'call', outcome: 'confirmed 17:00' })
     expect(contact.status).toBe(200)
-    const snooze = await request(app).post(`/api/bookings/${tomorrow._id}/return-alert/snooze`)
+    const snooze = await appRequest(app).post(`/api/bookings/${tomorrow._id}/return-alert/snooze`)
       .set(env.X_ACCESS_TOKEN, supplierToken).send({ minutes: 60 })
     expect(snooze.status).toBe(200)
-    const list2 = await request(app).get('/api/return-alerts').set(env.X_ACCESS_TOKEN, supplierToken)
+    const list2 = await appRequest(app).get('/api/return-alerts').set(env.X_ACCESS_TOKEN, supplierToken)
     const ids2 = list2.body.alerts.map((a: any) => a.bookingId)
     expect(ids2).not.toContain(String(late._id))
     expect(ids2).not.toContain(String(tomorrow._id))
@@ -298,7 +298,7 @@ describe('P0 return alerts', () => {
       lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
       status: bookcarsTypes.BookingStatus.Pending, from: at(2), to: at(4),
     })
-    const res = await request(app).post(`/api/bookings/${booking._id}/contact-log`)
+    const res = await appRequest(app).post(`/api/bookings/${booking._id}/contact-log`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ channel: 'call', outcome: 'confirmed by phone', context: 'confirm-queue' })
     expect(res.status).toBe(200)

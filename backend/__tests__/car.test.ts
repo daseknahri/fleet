@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import url from 'url'
 import path from 'path'
 import asyncFs from 'node:fs/promises'
@@ -131,7 +131,7 @@ describe('POST /api/create-car', () => {
       isDateBasedPrice: false,
       dateBasedPrices: [],
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -208,7 +208,7 @@ describe('POST /api/create-car', () => {
       // Simulate the unfinished draft row submitted by the admin editor.
       { startDate: '', endDate: '', dailyPrice: '' } as any,
     ]
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -244,7 +244,7 @@ describe('POST /api/create-car', () => {
     // PLATE_IN_USE instead of exercising the image validation.
     payload.licensePlate = 'ABC-1236'
     payload.image = undefined
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -255,7 +255,7 @@ describe('POST /api/create-car', () => {
     // Unknown temp image is a client fault: 400 Invalid image (R8
     // five-hundreds fix; was a generic throw -> 500, pinned in R7).
     payload.image = 'unknown.jpg'
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -349,7 +349,7 @@ describe('PUT /api/update-car', () => {
       dateBasedPrices,
       blockOnPay: false,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .put('/api/update-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -433,7 +433,7 @@ describe('PUT /api/update-car', () => {
       endDate: endDate1,
       dailyPrice: 23,
     }
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -445,7 +445,7 @@ describe('PUT /api/update-car', () => {
 
     // test success (booking not found)
     payload._id = testHelper.GetRandromObjectIdAsString()
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -453,7 +453,7 @@ describe('PUT /api/update-car', () => {
 
     // test failure (wrong id: malformed ObjectId is a 400)
     payload._id = '0'
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -463,7 +463,7 @@ describe('PUT /api/update-car', () => {
     // Wave 2.11 fix — the agency gate refuses an admin call with no
     // payload (and no selector) with 400 before the controller's 500;
     // the refusal is the gate, not a server error.
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-car')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -481,7 +481,7 @@ describe('POST /api/delete-car-image/:id', () => {
     const image = path.join(env.CDN_CARS, car?.image as string)
     let imageExists = await helper.pathExists(image)
     expect(imageExists).toBeTruthy()
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/delete-car-image/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -491,7 +491,7 @@ describe('POST /api/delete-car-image/:id', () => {
     // test success (no image)
     car!.image = ''
     await car?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-car-image/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -499,19 +499,19 @@ describe('POST /api/delete-car-image/:id', () => {
     // test success (image not found)
     car!.image = `${nanoid()}.jpg`
     await car?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-car-image/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
 
     // test success (car not found)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-car-image/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong car id)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/delete-car-image/0')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -525,7 +525,7 @@ describe('POST /api/create-car-image', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-car-image')
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE1_PATH)
@@ -537,7 +537,7 @@ describe('POST /api/create-car-image', () => {
     await asyncFs.unlink(filePath)
 
     // test failure (image file not attached)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-car-image')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(500)
@@ -551,7 +551,7 @@ describe('POST /api/update-car-image/:id', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/update-car-image/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE2_PATH)
@@ -566,7 +566,7 @@ describe('POST /api/update-car-image/:id', () => {
     // test success (image not found)
     car!.image = `${nanoid()}.jpg`
     await car?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-car-image/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE2_PATH)
@@ -575,27 +575,27 @@ describe('POST /api/update-car-image/:id', () => {
     await car?.save()
 
     // test failure (image not attached)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-car-image/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
 
     // test success (car not found)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-car-image/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE1_PATH)
     expect(res.statusCode).toBe(204)
 
     // test success (car found)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-car-image/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE1_PATH)
     expect(res.statusCode).toBe(200)
 
     // test failure (wrong car id)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/update-car-image/0')
       .set(env.X_ACCESS_TOKEN, token)
       .attach('image', IMAGE1_PATH)
@@ -614,7 +614,7 @@ describe('POST /api/delete-temp-car-image/:image', () => {
     if (!(await helper.pathExists(tempImage))) {
       await asyncFs.copyFile(IMAGE1_PATH, tempImage)
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/delete-temp-car-image/${IMAGE1}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -624,7 +624,7 @@ describe('POST /api/delete-temp-car-image/:image', () => {
     // test failure (image not found)
     // Unknown temp image -> 404 Temp image not found (R8
     // five-hundreds fix; was a generic throw -> 500).
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/delete-temp-car-image/unknown.jpg')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(404)
@@ -636,23 +636,23 @@ describe('POST /api/delete-temp-car-image/:image', () => {
 describe('GET /api/car/:id/:language', () => {
   it('should return a car', async () => {
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/car/${CAR1_ID}/${testHelper.LANGUAGE}`)
     expect(res.statusCode).toBe(200)
     expect(res.body.name).toBe('BMW X1')
 
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/car/${CAR2_ID}/${testHelper.LANGUAGE}`)
     expect(res.statusCode).toBe(200)
     expect(res.body.name).toBe('BMW X5')
 
     // test success (car not found)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/car/${testHelper.GetRandromObjectIdAsString()}/${testHelper.LANGUAGE}`)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong car id: malformed ObjectId is a 400)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/car/0/${testHelper.LANGUAGE}`)
     expect(res.statusCode).toBe(400)
   })
@@ -688,7 +688,7 @@ describe('POST /api/cars/:page/:size', () => {
       },
       fuelPolicy: [bookcarsTypes.FuelPolicy.LikeForLike],
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -704,7 +704,7 @@ describe('POST /api/cars/:page/:size', () => {
     payload.carSpecs!.moreThanFourDoors = undefined
     payload.carSpecs!.moreThanFiveSeats = undefined
     payload.seats = -1
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -723,7 +723,7 @@ describe('POST /api/cars/:page/:size', () => {
     // test success (no seats no carSpecs)
     payload.seats = undefined
     payload.carSpecs = undefined
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -736,7 +736,7 @@ describe('POST /api/cars/:page/:size', () => {
 
     // test success (seats no carSpecs)
     payload.seats = 5
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -749,7 +749,7 @@ describe('POST /api/cars/:page/:size', () => {
     payload.gearbox = undefined
     payload.mileage = undefined
     payload.availability = undefined
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -757,14 +757,14 @@ describe('POST /api/cars/:page/:size', () => {
     expect(res.body[0].resultData.length).toBeGreaterThan(0)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
 
     // test success (mileage)
     payload.mileage = [bookcarsTypes.Mileage.Unlimited]
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -773,7 +773,7 @@ describe('POST /api/cars/:page/:size', () => {
 
     // test success (mileage)
     payload.mileage = [bookcarsTypes.Mileage.Limited]
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -782,7 +782,7 @@ describe('POST /api/cars/:page/:size', () => {
 
     // test success (no mileage)
     payload.mileage = []
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -792,7 +792,7 @@ describe('POST /api/cars/:page/:size', () => {
     // test success (deposit)
     payload.mileage = [bookcarsTypes.Mileage.Limited]
     payload.deposit = 12000
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -801,7 +801,7 @@ describe('POST /api/cars/:page/:size', () => {
 
     // test success (availability)
     payload.availability = [bookcarsTypes.Availablity.Available]
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -810,7 +810,7 @@ describe('POST /api/cars/:page/:size', () => {
 
     // test success (availability)
     payload.availability = [bookcarsTypes.Availablity.Unavailable]
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -819,7 +819,7 @@ describe('POST /api/cars/:page/:size', () => {
 
     // test success (no availability)
     payload.availability = []
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -849,7 +849,7 @@ describe('R13-CX-01 — getCars attaches oneWayFee per car', () => {
     const payload: bookcarsTypes.GetCarsPayload = {
       suppliers: [SUPPLIER1_ID],
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -861,7 +861,7 @@ describe('R13-CX-01 — getCars attaches oneWayFee per car', () => {
 
     // supplier with no fee configured -> 0, never undefined
     payload.suppliers = [SUPPLIER2_ID]
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -906,7 +906,7 @@ describe('R13-CX-01 — getFrontendCars attaches oneWayFee per car', () => {
       from: new Date(2027, 0, 1),
       to: new Date(2027, 1, 1),
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -920,7 +920,7 @@ describe('R13-CX-01 — getFrontendCars attaches oneWayFee per car', () => {
       { supplier: SUPPLIER2_ID },
       { oneWayFee: 0 },
     )
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -996,7 +996,7 @@ describe('R13-CX-07 — getFrontendCars sorts server-side', () => {
   })
 
   it('should return price-desc with the dearer probe car first', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send({ ...basePayload(), sort: 'price-desc' })
     expect(res.statusCode).toBe(200)
@@ -1008,7 +1008,7 @@ describe('R13-CX-07 — getFrontendCars sorts server-side', () => {
   })
 
   it('should return rating with the better-rated probe car first', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send({ ...basePayload(), sort: 'rating' })
     expect(res.statusCode).toBe(200)
@@ -1020,7 +1020,7 @@ describe('R13-CX-07 — getFrontendCars sorts server-side', () => {
   })
 
   it('should refuse an unknown sort with 400', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send({ ...basePayload(), sort: 'newest' as bookcarsTypes.CarSortKey })
     expect(res.statusCode).toBe(400)
@@ -1036,7 +1036,7 @@ describe('POST /api/booking-cars/:page/:size', () => {
       supplier: SUPPLIER2_ID,
       pickupLocation: LOCATION2_ID,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/booking-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1044,7 +1044,7 @@ describe('POST /api/booking-cars/:page/:size', () => {
     expect(res.body.length).toBeGreaterThan(0)
 
     // test failure (wrong page: non-numeric page is a 400)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/booking-cars/unknown/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1086,7 +1086,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
       from: new Date(2027, 0, 1),
       to: new Date(2027, 1, 1),
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -1094,7 +1094,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
 
     payload.includeAlreadyBookedCars = true
     payload.includeComingSoonCars = true
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -1111,7 +1111,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
     payload.carSpecs!.moreThanFourDoors = undefined
     payload.carSpecs!.moreThanFiveSeats = undefined
     payload.seats = -1
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -1129,7 +1129,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
     // test success (no seats no carSpecs)
     payload.seats = undefined
     payload.carSpecs = undefined
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -1141,7 +1141,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
 
     // test success (seats no carSpecs)
     payload.seats = 5
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -1150,7 +1150,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
 
     // test success (no mileage)
     payload.mileage = undefined
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -1158,7 +1158,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
 
     // test failure (from missing)
     payload.from = undefined
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(500)
@@ -1166,20 +1166,20 @@ describe('POST /api/frontend-cars/:page/:size', () => {
 
     // test failure (to missing)
     payload.to = undefined
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(500)
     payload.to = new Date(2027, 1, 1)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
     expect(res.statusCode).toBe(500)
 
     // test success (mileage)
     payload.mileage = [bookcarsTypes.Mileage.Unlimited]
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -1187,7 +1187,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
 
     // test success (mileage)
     payload.mileage = [bookcarsTypes.Mileage.Limited]
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -1195,7 +1195,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
 
     // test success (no mileage)
     payload.mileage = []
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -1204,7 +1204,7 @@ describe('POST /api/frontend-cars/:page/:size', () => {
     // test success (deposit)
     payload.mileage = [bookcarsTypes.Mileage.Limited]
     payload.deposit = 12000
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/frontend-cars/${testHelper.PAGE}/${testHelper.SIZE}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -1217,7 +1217,7 @@ describe('GET /api/check-car/:id', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success (car related not to a booking)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/check-car/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
@@ -1241,7 +1241,7 @@ describe('GET /api/check-car/:id', () => {
       additionalDriver: true,
     })
     await booking.save()
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/check-car/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -1249,14 +1249,14 @@ describe('GET /api/check-car/:id', () => {
     // R13-DATA-08 - a trashed booking does not count: the car is free
     booking.deletedAt = new Date()
     await booking.save()
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/check-car/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
     await Booking.deleteOne({ _id: booking._id })
 
     // test failure (wrong car id)
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/check-car/0')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -1267,7 +1267,7 @@ describe('GET /api/check-car/:id', () => {
 
 describe('GET /api/frontend-fleet-summary', () => {
   it('should exclude fully-booked and coming-soon cars (R13-CX-06)', async () => {
-    const base = await request(app).get('/api/frontend-fleet-summary')
+    const base = await appRequest(app).get('/api/frontend-fleet-summary')
     expect(base.statusCode).toBe(200)
     const before = base.body.totalCars
 
@@ -1299,7 +1299,7 @@ describe('GET /api/frontend-fleet-summary', () => {
     // a bookable car counts
     const bookable = mkCar({})
     await bookable.save()
-    let res = await request(app).get('/api/frontend-fleet-summary')
+    let res = await appRequest(app).get('/api/frontend-fleet-summary')
     expect(res.statusCode).toBe(200)
     expect(res.body.totalCars).toBe(before + 1)
 
@@ -1308,7 +1308,7 @@ describe('GET /api/frontend-fleet-summary', () => {
     await fullyBooked.save()
     const comingSoon = mkCar({ name: 'Fleet Summary Probe CS', comingSoon: true })
     await comingSoon.save()
-    res = await request(app).get('/api/frontend-fleet-summary')
+    res = await appRequest(app).get('/api/frontend-fleet-summary')
     expect(res.statusCode).toBe(200)
     expect(res.body.totalCars).toBe(before + 1)
 
@@ -1321,7 +1321,7 @@ describe('GET /api/validate-license-plate/:licensePlate', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success (valid license plate)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/validate-license-plate/${`LP-${nanoid()}`}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -1331,7 +1331,7 @@ describe('GET /api/validate-license-plate/:licensePlate', () => {
     const car = await Car.findById(CAR1_ID)
     car!.licensePlate = lp
     await car?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/validate-license-plate/${lp}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
@@ -1343,7 +1343,7 @@ describe('GET /api/validate-license-plate/:licensePlate', () => {
       throw new Error('DB failure')
     })
 
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/validate-license-plate/${`LP-${nanoid()}`}`)
       .set(env.X_ACCESS_TOKEN, token)
 
@@ -1366,7 +1366,7 @@ describe('GET /api/validate-license-plate/:id/:licensePlate', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success (valid license plate for update)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/validate-license-plate/${CAR1_ID}/${`LP-${nanoid()}`}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -1376,7 +1376,7 @@ describe('GET /api/validate-license-plate/:id/:licensePlate', () => {
     const car = await Car.findById(CAR2_ID)
     car!.licensePlate = lp
     await car?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/validate-license-plate/${CAR1_ID}/${lp}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
@@ -1388,7 +1388,7 @@ describe('GET /api/validate-license-plate/:id/:licensePlate', () => {
       throw new Error('DB failure')
     })
 
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/validate-license-plate/${CAR1_ID}/${`LP-${nanoid()}`}`)
       .set(env.X_ACCESS_TOKEN, token)
 
@@ -1413,7 +1413,7 @@ describe('DELETE /api/delete-car/:id', () => {
     // GA-PAR-22: deleteCar is purge-from-trash ONLY — a live car
     // refuses 409 NOT_TRASHED, and a purge without a reason 400s
     // PURGE_REASON. Probe both guards on CAR1 first.
-    let res = await request(app)
+    let res = await appRequest(app)
       .delete(`/api/delete-car/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test purge' })
@@ -1421,19 +1421,19 @@ describe('DELETE /api/delete-car/:id', () => {
     expect(res.text).toContain('NOT_TRASHED')
 
     // test success (trash first, then purge with a reason)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/trash-car/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test trash' })
     expect(res.statusCode).toBe(200)
 
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-car/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
     expect(res.text).toContain('PURGE_REASON')
 
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-car/${CAR1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test purge' })
@@ -1443,12 +1443,12 @@ describe('DELETE /api/delete-car/:id', () => {
     let car = await Car.findById(CAR2_ID)
     let dbps = await DateBasedPrice.find({ _id: { $in: car?.dateBasedPrices } })
     expect(dbps.length).toBe(3)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/trash-car/${CAR2_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test trash' })
     expect(res.statusCode).toBe(200)
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-car/${CAR2_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test purge' })
@@ -1482,12 +1482,12 @@ describe('DELETE /api/delete-car/:id', () => {
       range: bookcarsTypes.CarRange.Midi,
     })
     await car.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/trash-car/${car._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test trash' })
     expect(res.statusCode).toBe(200)
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-car/${car._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test purge' })
@@ -1519,12 +1519,12 @@ describe('DELETE /api/delete-car/:id', () => {
       range: bookcarsTypes.CarRange.Midi,
     })
     await car.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/trash-car/${car._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test trash' })
     expect(res.statusCode).toBe(200)
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-car/${car._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test purge' })
@@ -1533,7 +1533,7 @@ describe('DELETE /api/delete-car/:id', () => {
     // test failure (car not found): purge of a missing car is a
     // truthful 400 PURGE_NOT_FOUND, never a silent 204. The reason
     // is validated before the lookup, so send a valid one.
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-car/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test purge' })
@@ -1543,7 +1543,7 @@ describe('DELETE /api/delete-car/:id', () => {
     // test failure (wrong car id)
     // A valid reason is sent so the 400 comes from the invalid id
     // (CastError), not from the missing-reason guard.
-    res = await request(app)
+    res = await appRequest(app)
       .delete('/api/delete-car/0')
       .set(env.X_ACCESS_TOKEN, token)
       .send({ reason: 'test purge' })

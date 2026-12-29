@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
@@ -108,13 +108,13 @@ const createBookingCall = (from: Date, to: Date, token: string, extra?: Record<s
     additionalDriver: false,
     ...(extra || {}),
   }
-  return request(app)
+  return appRequest(app)
     .post('/api/create-booking')
     .set(env.X_ACCESS_TOKEN, token)
     .send({ booking })
 }
 
-const checkoutCall = (from: Date, to: Date) => request(app)
+const checkoutCall = (from: Date, to: Date) => appRequest(app)
   .post('/api/checkout')
   .send({
     // R15 driver proof: send the driver object, as guest checkout does.
@@ -290,7 +290,7 @@ describe('R9-61 - reserved-periods endpoint', () => {
     } as any).save()
     ids.bookings.push(otherCar._id)
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/car/${carA._id.toString()}/reserved-periods`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.statusCode).toBe(200)
@@ -310,11 +310,11 @@ describe('R9-61 - reserved-periods endpoint', () => {
     // period starts there (this car's draft), so it is not leaked in.
     expect(periods.filter((p) => new Date(p.from).getTime() === new Date(created.body.from).getTime())).toHaveLength(1)
 
-    const unknown = await request(app)
+    const unknown = await appRequest(app)
       .get(`/api/car/${oid().toString()}/reserved-periods`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(unknown.statusCode).toBe(404)
-    const invalid = await request(app)
+    const invalid = await appRequest(app)
       .get('/api/car/not-an-id/reserved-periods')
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(invalid.statusCode).toBe(400)
@@ -327,7 +327,7 @@ describe('R10-A02 - conflicted draft must not go Active', () => {
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9])
   // The agency owner posts the payment / photo / handover (staff flow);
   // the admin token is only used for the admin create above.
-  const postPayment = (bookingId: string, amount: number, purpose: bookcarsTypes.RentalPaymentPurpose) => request(app)
+  const postPayment = (bookingId: string, amount: number, purpose: bookcarsTypes.RentalPaymentPurpose) => appRequest(app)
     .post('/api/rental-payments')
     .set(env.X_ACCESS_TOKEN, supplierToken)
     .send({
@@ -342,14 +342,14 @@ describe('R10-A02 - conflicted draft must not go Active', () => {
       note: 'R9W5 A02 test payment',
     })
   const uploadPhoto = async (bookingId: string) => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/contract-operations/${bookingId}/files`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .attach('file', jpeg, 'handover.jpg')
     expect(res.statusCode).toBe(201)
     return res.body.filename as string
   }
-  const handoverCall = (bookingId: string, photoFile: string) => request(app)
+  const handoverCall = (bookingId: string, photoFile: string) => appRequest(app)
     .post(`/api/contract-operations/${bookingId}/handover`)
     .set(env.X_ACCESS_TOKEN, supplierToken)
     .send({ occurredAt: new Date(), odometer: 12345, fuelLevel: 80, photoFiles: [photoFile] })

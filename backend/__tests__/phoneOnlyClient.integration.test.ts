@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -45,10 +45,10 @@ const clientPayload = (overrides: Record<string, unknown> = {}) => ({
 })
 
 const createAs = (token: string, payload: object) =>
-  request(app).post('/api/create-user').set(env.X_ACCESS_TOKEN, token).send(payload)
+  appRequest(app).post('/api/create-user').set(env.X_ACCESS_TOKEN, token).send(payload)
 
 const updateAs = (token: string, payload: object) =>
-  request(app).post('/api/update-user').set(env.X_ACCESS_TOKEN, token).send(payload)
+  appRequest(app).post('/api/update-user').set(env.X_ACCESS_TOKEN, token).send(payload)
 
 const findClient = async (fullName: string) => {
   const created = await User.findOne({ fullName }).lean() as any
@@ -146,7 +146,7 @@ describe('phone-only walk-in client', () => {
     const created = await findClient(payload.fullName)
 
     for (const keyword of ['0677000111', '+212677000111']) {
-      const res = await request(app)
+      const res = await appRequest(app)
         .post(`/api/users/1/10/?s=${encodeURIComponent(keyword)}`)
         .set(env.X_ACCESS_TOKEN, ownerToken)
         .send({ types: [bookcarsTypes.RecordType.User], supplier: ownerId, bookableOnly: true })
@@ -160,10 +160,10 @@ describe('phone-only walk-in client', () => {
   })
 
   test('phone-only client cannot sign in (phone is not a login)', async () => {
-    const byPhone = await request(app).post('/api/sign-in/frontend')
+    const byPhone = await appRequest(app).post('/api/sign-in/frontend')
       .send({ email: '0612345678', password: 'Secret123' })
     expect(byPhone.status).toBe(204)
-    const unknown = await request(app).post('/api/sign-in/frontend')
+    const unknown = await appRequest(app).post('/api/sign-in/frontend')
       .send({ email: `${prefix}-nobody@test.bookcars.ma`, password: 'Secret123' })
     expect(unknown.status).toBe(204)
   })

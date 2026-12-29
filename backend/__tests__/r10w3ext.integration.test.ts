@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -262,20 +262,20 @@ const settle = async (fixture: any) => {
   await writeInspectionPhoto(fixture.booking._id, 'return.jpg')
   const base = `/api/contract-operations/${fixture.booking._id.toString()}`
   const header = { [env.X_ACCESS_TOKEN]: fixture.supplierToken }
-  const handed = await request(app).post(`${base}/handover`).set(header)
+  const handed = await appRequest(app).post(`${base}/handover`).set(header)
     .send({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'], latePickupConfirmed: true }) // R13 final gate: LIFE-10 escape hatch — settle fixtures hand over "now" with to today/past; their intent is return/late-fee/location, not handover timing
   expect(handed.status).toBe(201)
   fixtureInspectionIds.push(handed.body.inspection._id)
-  const returned = await request(app).post(`${base}/return`).set(header)
+  const returned = await appRequest(app).post(`${base}/return`).set(header)
     .send({ occurredAt: new Date().toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Small bumper mark', photoFiles: ['return.jpg'] })
   expect(returned.status).toBe(201)
   fixtureInspectionIds.push(returned.body.inspection._id)
-  const preview = () => request(app).get(`${base}/settlement-preview`).set(header)
+  const preview = () => appRequest(app).get(`${base}/settlement-preview`).set(header)
   return { handed, returned, preview }
 }
 
 const searchCars = (supplier: any, location: any, from?: Date, to?: Date) =>
-  request(app)
+  appRequest(app)
     .post('/api/frontend-cars/1/20')
     .send({
       suppliers: [supplier._id.toString()],
@@ -384,8 +384,8 @@ describe('R10-A03 — concurrent restore of two overlapping trashed bookings', (
     await Booking.updateOne({ _id: f.booking._id }, { deletedAt: new Date() })
     await Booking.updateOne({ _id: other._id }, { deletedAt: new Date() })
     const [first, second] = await Promise.all([
-      request(app).post('/api/restore-bookings').set(env.X_ACCESS_TOKEN, f.supplierToken).send({ ids: [f.booking._id.toString()] }),
-      request(app).post('/api/restore-bookings').set(env.X_ACCESS_TOKEN, f.supplierToken).send({ ids: [other._id.toString()] }),
+      appRequest(app).post('/api/restore-bookings').set(env.X_ACCESS_TOKEN, f.supplierToken).send({ ids: [f.booking._id.toString()] }),
+      appRequest(app).post('/api/restore-bookings').set(env.X_ACCESS_TOKEN, f.supplierToken).send({ ids: [other._id.toString()] }),
     ])
     expect([first.status, second.status].sort()).toEqual([200, 409])
     const restored = await Booking.find({ _id: { $in: [f.booking._id, other._id] }, deletedAt: null }).lean()
@@ -428,7 +428,7 @@ describe('R10-A04 — car-version CAS: concurrent non-overlapping saves', () => 
 describe('R10-A05 — a rejected gated refund leaves no dead Pending debit', () => {
   it('reject resets the cumulative total; a sub-threshold refund then posts, and a re-request gates again', async () => {
     const f = await makeFixture('a05', { price: 12000, amountDueNow: 12000 })
-    const pay = (body: object) => request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, f.supplierToken).send({ idempotencyKey: `w3ext-pay-${rand()}`, ...body })
+    const pay = (body: object) => appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, f.supplierToken).send({ idempotencyKey: `w3ext-pay-${rand()}`, ...body })
     const rent = await pay({
       booking: f.booking._id.toString(), date: new Date().toISOString(),
       amount: 12000, currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
@@ -448,7 +448,7 @@ describe('R10-A05 — a rejected gated refund leaves no dead Pending debit', () 
       supplier: f.supplier._id, subjectType: 'rental-payment', subject: String(gated.body._id),
     }).lean()
     expect(approval?.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
-    const decided = await request(app).post(`/api/approvals/${String(approval?._id)}/decide`)
+    const decided = await appRequest(app).post(`/api/approvals/${String(approval?._id)}/decide`)
       .set(env.X_ACCESS_TOKEN, admin2Token)
       .send({ decision: 'rejected', reason: 'A05 test reject' })
     expect(decided.status).toBe(200)
@@ -523,7 +523,7 @@ describe('R10-B-02 + NEW-04 — Reports builder universe and the negative collec
     // the +1d contract and the +5d hold are in, any day of the year.
     const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
     const range = `from=${dayKey(at(-10))}&to=${dayKey(at(10))}`
-    const summary = await request(app).get(`/api/reports/summary?${range}`).set(env.X_ACCESS_TOKEN, f.supplierToken)
+    const summary = await appRequest(app).get(`/api/reports/summary?${range}`).set(env.X_ACCESS_TOKEN, f.supplierToken)
     expect(summary.status).toBe(200)
     // rent is net of in-universe refunds by design (2000 - 600 = 1400);
     // the out-of-period 4,100 refund must NOT drag it (it no longer nets).
@@ -531,7 +531,7 @@ describe('R10-B-02 + NEW-04 — Reports builder universe and the negative collec
     expect(summary.body.metrics.rentRefunded).toBe(600)
     expect(summary.body.metrics.revenueCollected).toBeGreaterThanOrEqual(0)
     expect(summary.body.metrics.contracts).toBe(2)
-    const builder = await request(app).get(`/api/reports/builder?${range}`).set(env.X_ACCESS_TOKEN, f.supplierToken)
+    const builder = await appRequest(app).get(`/api/reports/builder?${range}`).set(env.X_ACCESS_TOKEN, f.supplierToken)
     expect(builder.status).toBe(200)
     expect(builder.body.metricDictionaryVersion).toBe('2026-12-28.2')
     expect(builder.body.totals.collected).toBe(1400)
@@ -540,7 +540,7 @@ describe('R10-B-02 + NEW-04 — Reports builder universe and the negative collec
     expect(builder.body.totals.contractAmount).toBe(5000)
     expect(summary.body.metrics.accruedMargin).toBe(builder.body.totals.netAccrued)
     expect(summary.body.metrics.estimatedMargin).toBe(builder.body.totals.net)
-    const dashboard = await request(app).get(`/api/dashboard/summary?${range}`).set(env.X_ACCESS_TOKEN, f.supplierToken)
+    const dashboard = await appRequest(app).get(`/api/dashboard/summary?${range}`).set(env.X_ACCESS_TOKEN, f.supplierToken)
     expect(dashboard.status).toBe(200)
     expect(dashboard.body.metricDictionaryVersion).toBe('2026-12-28.2')
     expect(dashboard.body.collected).toBe(summary.body.metrics.revenueCollected)
@@ -565,15 +565,15 @@ describe('NEW-05 — Reminders page read path for the platform admin', () => {
       subject: 'W3Ext delivery', body: 'W3Ext delivery body', status: 'sent',
     })
     fixtureDeliveryIds.push(delivery._id)
-    const reminders = await request(app).get('/api/reminders').set(env.X_ACCESS_TOKEN, admin2Token)
+    const reminders = await appRequest(app).get('/api/reminders').set(env.X_ACCESS_TOKEN, admin2Token)
     expect(reminders.status).toBe(200)
     expect(Array.isArray(reminders.body)).toBe(true)
     expect((reminders.body as any[]).map((r: any) => String(r._id))).toContain(String(reminder._id))
-    const log = await request(app).get('/api/notification-deliveries').set(env.X_ACCESS_TOKEN, admin2Token)
+    const log = await appRequest(app).get('/api/notification-deliveries').set(env.X_ACCESS_TOKEN, admin2Token)
     expect(log.status).toBe(200)
     expect(JSON.stringify(log.body)).toContain(String(delivery._id))
     // The supplier-scoped read still works too.
-    const own = await request(app).get('/api/reminders').set(env.X_ACCESS_TOKEN, f.supplierToken)
+    const own = await appRequest(app).get('/api/reminders').set(env.X_ACCESS_TOKEN, f.supplierToken)
     expect(own.status).toBe(200)
     expect((own.body as any[]).map((r: any) => String(r._id))).toContain(String(reminder._id))
   })
@@ -582,7 +582,7 @@ describe('NEW-05 — Reminders page read path for the platform admin', () => {
 describe('NEW-06 — a conflicted payment refresh still persists the money-derived status', () => {
   it('an Active booking with posted money keeps its Paid status even when the refresh conflicts', async () => {
     const f = await makeFixture('new06', { fromOffsetDays: 1, toOffsetDays: 3, price: 2400, amountDueNow: 2400 })
-    const pay = (body: object) => request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, f.supplierToken).send({ idempotencyKey: `w3ext-pay-${rand()}`, ...body })
+    const pay = (body: object) => appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, f.supplierToken).send({ idempotencyKey: `w3ext-pay-${rand()}`, ...body })
     // A second, overlapping live booking for the same car, forced in
     // through the model (the API would refuse the overlap) — it must
     // exist BEFORE the payment that flips A to Paid, so the flip's
@@ -611,14 +611,14 @@ describe('NEW-06 — a conflicted payment refresh still persists the money-deriv
 describe('NEW-09 — sign-up refuses a 3-character password', () => {
   it('400s on a 3-character password and creates no account; a 6-character password signs up', async () => {
     const weakEmail = `r10w3ext-weak-${suffix}-${rand()}@test.bookcars.ma`
-    const weak = await request(app).post('/api/sign-up').send({
+    const weak = await appRequest(app).post('/api/sign-up').send({
       email: weakEmail, password: '123', fullName: 'W3Ext Weak', language: 'en',
     })
     expect(weak.status).toBe(400)
     expect(String(weak.text)).toContain('Password must be at least 6 characters long')
     expect(await User.findOne({ email: weakEmail }).lean()).toBeNull()
     const okEmail = `r10w3ext-ok-${suffix}-${rand()}@test.bookcars.ma`
-    const ok = await request(app).post('/api/sign-up').send({
+    const ok = await appRequest(app).post('/api/sign-up').send({
       email: okEmail, password: '123456', fullName: 'W3Ext Ok', language: 'en',
     })
     expect(ok.status).toBe(200)
@@ -634,12 +634,12 @@ describe('NEW-10 — change-password refuses a 3-character password', () => {
   it('400s on a 3-character new password; a 6-character change succeeds', async () => {
     const user = await makeUser('new10-user', bookcarsTypes.UserType.User, 'OldPass1')
     const userToken = await tokenFor(user._id)
-    const weak = await request(app).post('/api/change-password')
+    const weak = await appRequest(app).post('/api/change-password')
       .set(env.X_ACCESS_TOKEN, userToken)
       .send({ _id: user._id.toString(), password: 'OldPass1', newPassword: '123' })
     expect(weak.status).toBe(400)
     expect(String(weak.text)).toContain('Password must be at least 6 characters long')
-    const ok = await request(app).post('/api/change-password')
+    const ok = await appRequest(app).post('/api/change-password')
       .set(env.X_ACCESS_TOKEN, userToken)
       .send({ _id: user._id.toString(), password: 'OldPass1', newPassword: 'NewPass9' })
     expect(ok.status).toBe(200)
@@ -654,7 +654,7 @@ describe('NEW-11 — the agency owner updates their own booking settings', () =>
     const f = await makeFixture('new11')
     const current = (await Setting.findOne({}).lean() as any)?.minPickupHours ?? 1
     try {
-      const res = await request(app).put('/api/update-settings')
+      const res = await appRequest(app).put('/api/update-settings')
         .set(env.X_ACCESS_TOKEN, f.supplierToken)
         .send({ minPickupHours: 2 })
       expect(res.status).toBe(200)
@@ -676,7 +676,7 @@ describe('R10-C04 — receipt, refund-notice and invoice-PDF emails', () => {
     })
     fixtureInvoiceIds.push(invoice._id)
     mailSendMock.mockClear()
-    const issued = await request(app).post(`/api/invoices/${invoice._id.toString()}/issue`)
+    const issued = await appRequest(app).post(`/api/invoices/${invoice._id.toString()}/issue`)
       .set(env.X_ACCESS_TOKEN, f.supplierToken).send()
     expect(issued.status).toBe(200)
     const pdfCall = mailSendMock.mock.calls.find((c: any[]) => {
@@ -687,7 +687,7 @@ describe('R10-C04 — receipt, refund-notice and invoice-PDF emails', () => {
     expect(pdfCall[0]?.to).toBe(f.driver.email)
     // Receipt on a posted payment.
     mailSendMock.mockClear()
-    const paid = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, f.supplierToken).send({
+    const paid = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, f.supplierToken).send({
       booking: f.booking._id.toString(), date: new Date().toISOString(), idempotencyKey: `w3ext-c04-${rand()}`,
       amount: 100, currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
       purpose: bookcarsTypes.RentalPaymentPurpose.Rent, direction: bookcarsTypes.RentalPaymentDirection.Credit,
@@ -696,7 +696,7 @@ describe('R10-C04 — receipt, refund-notice and invoice-PDF emails', () => {
     expect(mailSendMock.mock.calls.some((c: any[]) => c[0]?.to === f.driver.email)).toBe(true)
     // Refund notice on reversal of that credit.
     mailSendMock.mockClear()
-    const reversed = await request(app).post(`/api/rental-payments/${paid.body._id}/reverse`)
+    const reversed = await appRequest(app).post(`/api/rental-payments/${paid.body._id}/reverse`)
       .set(env.X_ACCESS_TOKEN, f.supplierToken)
       .send({ idempotencyKey: `w3ext-rev-${rand()}`, note: 'C04 test reversal' })
     expect(reversed.status).toBe(201)
@@ -736,7 +736,7 @@ describe('R10-C06 — booking settings are enforced server-side', () => {
       const searched = await searchCars(f.supplier, f.locationA, from, to)
       expect(searched.status).toBe(400)
       expect(String(searched.text)).toContain('BOOKING_TOO_SOON')
-      const checkedOut = await request(app).post('/api/checkout').send({
+      const checkedOut = await appRequest(app).post('/api/checkout').send({
         // R15 driver proof: send the driver object, as guest checkout does.
         driver: {
           email: f.driver.email, fullName: f.driver.fullName,
@@ -754,7 +754,7 @@ describe('R10-C06 — booking settings are enforced server-side', () => {
       })
       expect(checkedOut.status).toBe(400)
       expect(String(checkedOut.text)).toContain('BOOKING_TOO_SOON')
-      const created = await request(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, admin2Token).send({
+      const created = await appRequest(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, admin2Token).send({
         booking: {
           supplier: f.supplier._id.toString(), car: f.car._id.toString(), driver: f.driver._id.toString(),
           pickupLocation: f.locationA._id.toString(), dropOffLocation: f.locationA._id.toString(),
@@ -781,7 +781,7 @@ describe('R10-C06 — booking settings are enforced server-side', () => {
 describe('R10-C07 — return settings are seeded at agency setup and warned when missing', () => {
   it('a fresh supplier gets default return rates; a supplier without them sees the settlement warning', async () => {
     const createdEmail = `r10w3ext-c07-${suffix}-${rand()}@test.bookcars.ma`
-    const created = await request(app).post('/api/create-user').set(env.X_ACCESS_TOKEN, admin2Token).send({
+    const created = await appRequest(app).post('/api/create-user').set(env.X_ACCESS_TOKEN, admin2Token).send({
       email: createdEmail,
       fullName: 'R10W3Ext C07 Supplier', type: bookcarsTypes.UserType.Supplier,
       password: 'SeedPass1', language: 'en',
@@ -842,11 +842,11 @@ describe('R10-C09 — a charge on a Completed booking is allowed with a second-p
     await postPaid(f.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 200)
     await Booking.updateOne({ _id: f.booking._id }, { lifecycle: bookcarsTypes.ContractLifecycle.Completed })
     const base = `/api/contract-operations/${f.booking._id.toString()}`
-    const created = await request(app).post(`${base}/charges`).set(env.X_ACCESS_TOKEN, f.supplierToken)
+    const created = await appRequest(app).post(`${base}/charges`).set(env.X_ACCESS_TOKEN, f.supplierToken)
       .send({ type: bookcarsTypes.ContractChargeType.Damage, amount: 300, currency: 'MAD', reason: 'Bumper scratch - W3Ext C09' })
     expect(created.status).toBe(201)
     fixtureChargeIds.push(created.body._id)
-    const decided = await request(app).post(`${base}/charges/${created.body._id}/decide`)
+    const decided = await appRequest(app).post(`${base}/charges/${created.body._id}/decide`)
       .set(env.X_ACCESS_TOKEN, admin2Token)
       .send({ decision: bookcarsTypes.ApprovalDecision.Approved, note: 'Reviewed with return inspection' })
     expect(decided.status).toBe(200)
@@ -881,10 +881,10 @@ describe('R10-C11 — a flat one-way fee shows at checkout and in the settlement
     await AgencyReturnSettings.findOneAndUpdate(
       { supplier: f.supplier._id }, { oneWayFee: 500 }, { upsert: true, new: true },
     )
-    const car = await request(app).get(`/api/car/${f.car._id.toString()}/en`)
+    const car = await appRequest(app).get(`/api/car/${f.car._id.toString()}/en`)
     expect(car.status).toBe(200)
     expect(car.body.oneWayFee).toBe(500)
-    const checkedOut = await request(app).post('/api/checkout').send({
+    const checkedOut = await appRequest(app).post('/api/checkout').send({
       // R15 driver proof: send the driver object, as guest checkout does.
       driver: {
         email: f.driver.email, fullName: f.driver.fullName,
@@ -940,7 +940,7 @@ describe('R10-C12 — a Manager can record payments', () => {
     const f = await makeFixture('c12')
     const manager = await makeStaff('c12-manager', f.supplier, bookcarsTypes.AgencyRole.Manager)
     const managerToken = await tokenFor(manager._id)
-    const res = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, managerToken).send({
+    const res = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, managerToken).send({
       booking: f.booking._id.toString(), date: new Date().toISOString(), idempotencyKey: `w3ext-c12-${rand()}`,
       amount: 100, currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.Cash,
       purpose: bookcarsTypes.RentalPaymentPurpose.Rent, direction: bookcarsTypes.RentalPaymentDirection.Credit,
@@ -955,7 +955,7 @@ describe('R10-C13 — staff cancel with a partial refund, and marking a manual r
     const f = await makeFixture('c13', { status: bookcarsTypes.BookingStatus.Paid, price: 2000, amountDueNow: 2000 })
     const leg1 = await postPaid(f.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 100)
     const leg2 = await postPaid(f.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 1900)
-    const cancelled = await request(app).post(`/api/bookings/${f.booking._id.toString()}/cancel`)
+    const cancelled = await appRequest(app).post(`/api/bookings/${f.booking._id.toString()}/cancel`)
       .set(env.X_ACCESS_TOKEN, admin2Token)
       .send({
         reason: 'Customer cancelled - W3Ext C13',
@@ -976,7 +976,7 @@ describe('R10-C13 — staff cancel with a partial refund, and marking a manual r
     const f = await makeFixture('c13b', { status: bookcarsTypes.BookingStatus.Paid, price: 2000, amountDueNow: 2000 })
     await postPaid(f.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 100)
     await postPaid(f.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 1900)
-    const refused = await request(app).post(`/api/bookings/${f.booking._id.toString()}/cancel`)
+    const refused = await appRequest(app).post(`/api/bookings/${f.booking._id.toString()}/cancel`)
       .set(env.X_ACCESS_TOKEN, admin2Token)
       .send({
         reason: 'Customer cancelled - W3Ext C13b',
@@ -990,12 +990,12 @@ describe('R10-C13 — staff cancel with a partial refund, and marking a manual r
   it('a manual refund stays pending until marked done', async () => {
     const f = await makeFixture('c13c', { status: bookcarsTypes.BookingStatus.Paid, price: 2000, amountDueNow: 2000 })
     await postPaid(f.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 2000)
-    const cancelled = await request(app).post(`/api/bookings/${f.booking._id.toString()}/cancel`)
+    const cancelled = await appRequest(app).post(`/api/bookings/${f.booking._id.toString()}/cancel`)
       .set(env.X_ACCESS_TOKEN, admin2Token)
       .send({ reason: 'Customer cancelled - W3Ext C13c', refundDecision: 'manual' })
     expect(cancelled.status).toBe(200)
     expect((await Booking.findById(f.booking._id).lean())?.cancellationRecord?.refundStatus).toBe('pending')
-    const done = await request(app).post(`/api/bookings/${f.booking._id.toString()}/mark-manual-refund-done`)
+    const done = await appRequest(app).post(`/api/bookings/${f.booking._id.toString()}/mark-manual-refund-done`)
       .set(env.X_ACCESS_TOKEN, admin2Token).send({ refundedAmount: 1000 })
     expect(done.status).toBe(200)
     const stored = await Booking.findById(f.booking._id).lean()
@@ -1008,7 +1008,7 @@ describe('R10-C14 + ruling 21 Dec 2026 — a no-show keeps at most the first day
   it('deposit-only no-show keeps the top-up toward the first day; a configured fee lowers it and the rest is refunded', async () => {
     const f = await makeFixture('c14', { fromOffsetDays: -1, toOffsetDays: 2 })
     await postPaid(f.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250)
-    const marked = await request(app).post(`/api/bookings/${f.booking._id.toString()}/mark-no-show`)
+    const marked = await appRequest(app).post(`/api/bookings/${f.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, admin2Token).send()
     expect(marked.status).toBe(200)
     const stored = await Booking.findById(f.booking._id).lean()
@@ -1025,7 +1025,7 @@ describe('R10-C14 + ruling 21 Dec 2026 — a no-show keeps at most the first day
       { supplier: g.supplier._id }, { noShowFeeAmount: 100 }, { upsert: true, new: true },
     )
     await postPaid(g.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250)
-    const marked2 = await request(app).post(`/api/bookings/${g.booking._id.toString()}/mark-no-show`)
+    const marked2 = await appRequest(app).post(`/api/bookings/${g.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, admin2Token).send()
     expect(marked2.status).toBe(200)
     const storedG = await Booking.findById(g.booking._id).lean()
@@ -1059,11 +1059,11 @@ describe('R10-C15 — the car location is tracked at handover and return', () =>
     await writeInspectionPhoto(next._id, 'handover.jpg')
     const base = `/api/contract-operations/${next._id.toString()}`
     const header = { [env.X_ACCESS_TOKEN]: f.supplierToken }
-    const refused = await request(app).post(`${base}/handover`).set(header)
+    const refused = await appRequest(app).post(`${base}/handover`).set(header)
       .send({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] })
     expect(refused.status).toBe(409)
     expect(String(refused.text)).toContain('CAR_LOCATION_MISMATCH')
-    const confirmed = await request(app).post(`${base}/handover`).set(header)
+    const confirmed = await appRequest(app).post(`${base}/handover`).set(header)
       .send({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'], confirmDifferentLocation: true })
     expect(confirmed.status).toBe(201)
     fixtureInspectionIds.push(confirmed.body.inspection._id)
@@ -1080,19 +1080,19 @@ describe('R10-C16 — a customer amend request flows through the staff queue', (
     })
     const newFrom = at(6)
     const newTo = at(8)
-    const filed = await request(app).post(`/api/bookings/${f.booking._id.toString()}/request-amend`)
+    const filed = await appRequest(app).post(`/api/bookings/${f.booking._id.toString()}/request-amend`)
       .set(env.X_ACCESS_TOKEN, f.driverToken)
       .send({ from: newFrom, to: newTo, reason: 'Need a day later' })
     expect([200, 204]).toContain(filed.status)
     const stored = await Booking.findById(f.booking._id).lean()
     expect(stored?.amendRequest).toBe(true)
     expect(new Date(stored?.amendRequestFrom as Date).getTime()).toBe(newFrom.getTime())
-    const queue = await request(app).post('/api/amend-requests/1/10/en')
+    const queue = await appRequest(app).post('/api/amend-requests/1/10/en')
       .set(env.X_ACCESS_TOKEN, f.supplierToken)
       .send({ suppliers: [f.supplier._id.toString()] })
     expect(queue.status).toBe(200)
     expect(JSON.stringify(queue.body)).toContain(String(f.booking._id))
-    const denied = await request(app).post(`/api/bookings/${f.booking._id.toString()}/decide-amend-request`)
+    const denied = await appRequest(app).post(`/api/bookings/${f.booking._id.toString()}/decide-amend-request`)
       .set(env.X_ACCESS_TOKEN, f.supplierToken)
       .send({ decision: 'deny', reason: 'Too late to change' })
     expect(denied.status).toBe(200)
@@ -1104,11 +1104,11 @@ describe('R10-C16 — a customer amend request flows through the staff queue', (
     const second = await makeBooking(f.supplier, car2, f.driver, f.locationA, {
       from: at(5), to: at(7), amendments: true, status: bookcarsTypes.BookingStatus.Deposit,
     })
-    const filed2 = await request(app).post(`/api/bookings/${second._id.toString()}/request-amend`)
+    const filed2 = await appRequest(app).post(`/api/bookings/${second._id.toString()}/request-amend`)
       .set(env.X_ACCESS_TOKEN, f.driverToken)
       .send({ from: newFrom, to: newTo, reason: 'Need a day later' })
     expect([200, 204]).toContain(filed2.status)
-    const approved = await request(app).post(`/api/bookings/${second._id.toString()}/decide-amend-request`)
+    const approved = await appRequest(app).post(`/api/bookings/${second._id.toString()}/decide-amend-request`)
       .set(env.X_ACCESS_TOKEN, f.supplierToken)
       .send({ decision: 'approve', reason: 'Approved' })
     expect(approved.status).toBe(200)
@@ -1133,7 +1133,7 @@ describe('Carry-2 — the admin fleet list uses the late-return predicate', () =
       lifecycle: bookcarsTypes.ContractLifecycle.Active,
     })
     const supplierToken = await tokenFor(supplier._id)
-    const res = await request(app).post('/api/cars/1/20').set(env.X_ACCESS_TOKEN, supplierToken)
+    const res = await appRequest(app).post('/api/cars/1/20').set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ suppliers: [supplier._id.toString()] })
     expect(res.status).toBe(200)
     const rows = res.body[0].resultData as Array<{ _id: string, fleetStatus?: string }>

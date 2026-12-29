@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -179,19 +179,19 @@ const paymentsOf = async (bookingId: mongoose.Types.ObjectId) =>
   RentalPayment.find({ booking: bookingId }).sort({ date: 1, createdAt: 1 }).lean()
 
 const rateAsGuest = (bookingId: string, body: object) =>
-  request(app).post(`/api/bookings/${bookingId}/rate`).send(body)
+  appRequest(app).post(`/api/bookings/${bookingId}/rate`).send(body)
 
 const confirmPayBalanceAsDriver = (bookingId: string, token: string, paymentIntentId: string) =>
-  request(app).post(`/api/bookings/${bookingId}/confirm-pay-balance`).set(env.X_ACCESS_TOKEN, token).send({ paymentIntentId })
+  appRequest(app).post(`/api/bookings/${bookingId}/confirm-pay-balance`).set(env.X_ACCESS_TOKEN, token).send({ paymentIntentId })
 
 const overdueBookingsAsAdmin = (body: object) =>
-  request(app).post('/api/overdue-bookings/1/10/en').set(env.X_ACCESS_TOKEN, adminToken).send(body)
+  appRequest(app).post('/api/overdue-bookings/1/10/en').set(env.X_ACCESS_TOKEN, adminToken).send(body)
 
 const overduePaymentsAsAdmin = () =>
-  request(app).get('/api/rental-payments/overdue?filter=all').set(env.X_ACCESS_TOKEN, adminToken)
+  appRequest(app).get('/api/rental-payments/overdue?filter=all').set(env.X_ACCESS_TOKEN, adminToken)
 
 const lookupGuestBooking = (body: object) =>
-  request(app).post('/api/guest-booking-lookup').send(body)
+  appRequest(app).post('/api/guest-booking-lookup').send(body)
 
 const alreadyRefundedError = () => Object.assign(
   new Error('Charge ch_r11w11b has already been refunded'),
@@ -476,18 +476,18 @@ describe('R11-N12 — unattributed cash reversal is flagged, never silently abso
     expect((pay1050 as any).cashSession).toBeFalsy()
     expect(await CashMovement.find({ payment: { $in: [pay107._id, pay1050._id] } }).countDocuments()).toBe(0)
     // The session opens AFTER the payments: the originals stay unlinked.
-    const open = await request(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, supplierToken).send({ account: 'cash' })
+    const open = await appRequest(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, supplierToken).send({ account: 'cash' })
     expect(open.status).toBe(201)
     const sessionId = open.body._id as string
     // Reverse the 107: compensating Out lands in the session, flagged 107.
-    const rev107 = await request(app).post(`/api/rental-payments/${pay107._id}/reverse`).set(env.X_ACCESS_TOKEN, supplierToken).send({ idempotencyKey: 'r11w11b-rev-107', note: 'R11-N12 test' })
+    const rev107 = await appRequest(app).post(`/api/rental-payments/${pay107._id}/reverse`).set(env.X_ACCESS_TOKEN, supplierToken).send({ idempotencyKey: 'r11w11b-rev-107', note: 'R11-N12 test' })
     expect(rev107.status).toBe(201)
     let session: any = await CashSession.findById(sessionId).lean()
     expect(session?.reversalShortfall).toBe(107)
     // Reverse the 1,050: the flag grows by the amount minus the balance
     // already in the red (1,050 - (-107) = 1,157) — the B4 11,607 at
     // 1,050/107 scale, under the 10,000 MAD approval gate.
-    const rev1050 = await request(app).post(`/api/rental-payments/${pay1050._id}/reverse`).set(env.X_ACCESS_TOKEN, supplierToken).send({ idempotencyKey: 'r11w11b-rev-1050', note: 'R11-N12 test' })
+    const rev1050 = await appRequest(app).post(`/api/rental-payments/${pay1050._id}/reverse`).set(env.X_ACCESS_TOKEN, supplierToken).send({ idempotencyKey: 'r11w11b-rev-1050', note: 'R11-N12 test' })
     expect(rev1050.status).toBe(201)
     session = await CashSession.findById(sessionId).lean()
     expect(session?.reversalShortfall).toBe(1157)
@@ -496,13 +496,13 @@ describe('R11-N12 — unattributed cash reversal is flagged, never silently abso
     const movements = await CashMovement.find({ session: sessionId }).lean()
     expect(movements.filter((m: any) => m.unattributedReversal)).toHaveLength(2)
     // Close is blocked while the session is in the red.
-    const blocked = await request(app).post(`/api/cash/sessions/${sessionId}/close`).set(env.X_ACCESS_TOKEN, supplierToken).send({ countedClosingBalance: 0, closingNote: 'R11-N12 test' })
+    const blocked = await appRequest(app).post(`/api/cash/sessions/${sessionId}/close`).set(env.X_ACCESS_TOKEN, supplierToken).send({ countedClosingBalance: 0, closingNote: 'R11-N12 test' })
     expect(blocked.status).toBe(409)
     expect(String(blocked.text)).toMatch(/negative/i)
     // A manual cash-in top-up of the shortfall, then the close goes through.
-    const topUp = await request(app).post(`/api/cash/sessions/${sessionId}/movements`).set(env.X_ACCESS_TOKEN, supplierToken).send({ date: new Date().toISOString(), direction: 'in', amount: 1157, source: 'manual', note: 'R11-N12 top-up' })
+    const topUp = await appRequest(app).post(`/api/cash/sessions/${sessionId}/movements`).set(env.X_ACCESS_TOKEN, supplierToken).send({ date: new Date().toISOString(), direction: 'in', amount: 1157, source: 'manual', note: 'R11-N12 top-up' })
     expect(topUp.status).toBe(201)
-    const closed = await request(app).post(`/api/cash/sessions/${sessionId}/close`).set(env.X_ACCESS_TOKEN, supplierToken).send({ countedClosingBalance: 0, closingNote: 'R11-N12 test' })
+    const closed = await appRequest(app).post(`/api/cash/sessions/${sessionId}/close`).set(env.X_ACCESS_TOKEN, supplierToken).send({ countedClosingBalance: 0, closingNote: 'R11-N12 test' })
     expect(closed.status).toBe(200)
     // The flag persists as audit after the close (R8-10 pin).
     session = await CashSession.findById(sessionId).lean()

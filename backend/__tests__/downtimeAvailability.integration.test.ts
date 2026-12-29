@@ -3,7 +3,7 @@ import { jest } from '@jest/globals'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as databaseHelper from '../src/utils/databaseHelper'
@@ -84,7 +84,7 @@ const record = (step: string, data: any) => { evidence.steps.push({ step, ...dat
 // the car. Staff create() cannot produce one anymore (Reserved is
 // closed, a staff Pending holds no car, payment statuses need a
 // verified payment workflow).
-const tryCheckoutHold = (from: string, to: string, extra: Record<string, unknown> = {}) => request(app)
+const tryCheckoutHold = (from: string, to: string, extra: Record<string, unknown> = {}) => appRequest(app)
   .post('/api/checkout')
   .send({
     ...extra,
@@ -118,7 +118,7 @@ const tryCheckoutHold = (from: string, to: string, extra: Record<string, unknown
 
 // Staff create (non-reserving Pending only) — used by the (a-note)
 // test, which proves a Pending booking holds no car.
-const tryStaffBooking = (from: string, to: string, status: string = bookcarsTypes.BookingStatus.Pending) => request(app)
+const tryStaffBooking = (from: string, to: string, status: string = bookcarsTypes.BookingStatus.Pending) => appRequest(app)
   .post('/api/create-booking')
   .set(env.X_ACCESS_TOKEN, token)
   .send({
@@ -203,7 +203,7 @@ afterAll(async () => {
 
 describe('GA-P0-EVIDENCE-AVAILABILITY-01 - maintenance downtime blocks availability (fixture-isolated)', () => {
   it('creates the scheduled downtime work order through the real API', async () => {
-    const res = await request(app).post('/api/maintenance-work-orders').set(env.X_ACCESS_TOKEN, token).send(workOrderPayload(D1, bookcarsTypes.WorkOrderStatus.Scheduled))
+    const res = await appRequest(app).post('/api/maintenance-work-orders').set(env.X_ACCESS_TOKEN, token).send(workOrderPayload(D1, bookcarsTypes.WorkOrderStatus.Scheduled))
     record('create-work-order-scheduled', { status: res.status, workOrder: res.body?._id, window: D1, workOrderStatus: res.body?.status })
     expect(res.status).toBe(201)
     wo1 = res.body
@@ -261,7 +261,7 @@ describe('GA-P0-EVIDENCE-AVAILABILITY-01 - maintenance downtime blocks availabil
   }, 30000)
 
   it('(c) completing the work order restores availability for the previously denied window', async () => {
-    const put = await request(app).put(`/api/maintenance-work-orders/${wo1._id}`).set(env.X_ACCESS_TOKEN, token).send(workOrderPayload(D1, bookcarsTypes.WorkOrderStatus.Completed))
+    const put = await appRequest(app).put(`/api/maintenance-work-orders/${wo1._id}`).set(env.X_ACCESS_TOKEN, token).send(workOrderPayload(D1, bookcarsTypes.WorkOrderStatus.Completed))
     record('c-complete-work-order', { status: put.status, workOrderStatus: put.body?.status })
     expect(put.status).toBe(200)
     expect(put.body.status).toBe(bookcarsTypes.WorkOrderStatus.Completed)
@@ -274,7 +274,7 @@ describe('GA-P0-EVIDENCE-AVAILABILITY-01 - maintenance downtime blocks availabil
   }, 30000)
 
   it('(c-cancelled) a cancelled work order does not block an overlapping booking', async () => {
-    const put = await request(app).put(`/api/maintenance-work-orders/${wo1._id}`).set(env.X_ACCESS_TOKEN, token).send(workOrderPayload(D1, bookcarsTypes.WorkOrderStatus.Cancelled))
+    const put = await appRequest(app).put(`/api/maintenance-work-orders/${wo1._id}`).set(env.X_ACCESS_TOKEN, token).send(workOrderPayload(D1, bookcarsTypes.WorkOrderStatus.Cancelled))
     record('c-cancel-work-order', { status: put.status, workOrderStatus: put.body?.status })
     expect(put.status).toBe(200)
     expect(put.body.status).toBe(bookcarsTypes.WorkOrderStatus.Cancelled)
@@ -285,7 +285,7 @@ describe('GA-P0-EVIDENCE-AVAILABILITY-01 - maintenance downtime blocks availabil
   }, 30000)
 
   it('(c-removal) an in-progress work order blocks, and deleting it restores availability', async () => {
-    const created = await request(app).post('/api/maintenance-work-orders').set(env.X_ACCESS_TOKEN, token).send(workOrderPayload(D2, bookcarsTypes.WorkOrderStatus.InProgress))
+    const created = await appRequest(app).post('/api/maintenance-work-orders').set(env.X_ACCESS_TOKEN, token).send(workOrderPayload(D2, bookcarsTypes.WorkOrderStatus.InProgress))
     record('c-create-work-order-inprogress', { status: created.status, workOrder: created.body?._id, window: D2 })
     expect(created.status).toBe(201)
     wo2 = created.body
@@ -299,7 +299,7 @@ describe('GA-P0-EVIDENCE-AVAILABILITY-01 - maintenance downtime blocks availabil
     expect(denied.status).toBe(409)
     expect(persisted).toBe(0)
     // GH-09 — work-order deletes require a recorded reason.
-    const removed = await request(app).delete(`/api/maintenance-work-orders/${wo2._id}`).set(env.X_ACCESS_TOKEN, token).send({ reason: 'P0 evidence cleanup' })
+    const removed = await appRequest(app).delete(`/api/maintenance-work-orders/${wo2._id}`).set(env.X_ACCESS_TOKEN, token).send({ reason: 'P0 evidence cleanup' })
     record('c-delete-work-order', { status: removed.status })
     expect(removed.status).toBe(200)
     const res = await tryCheckoutHold(W2.from, W2.to)
@@ -313,9 +313,9 @@ describe('GA-P0-EVIDENCE-AVAILABILITY-01 - maintenance downtime blocks availabil
 
   it('deletes the remaining work order through the API and reads back an empty list for the fixture car', async () => {
     // GH-09 — work-order deletes require a recorded reason.
-    const removed = await request(app).delete(`/api/maintenance-work-orders/${wo1._id}`).set(env.X_ACCESS_TOKEN, token).send({ reason: 'P0 evidence cleanup' })
+    const removed = await appRequest(app).delete(`/api/maintenance-work-orders/${wo1._id}`).set(env.X_ACCESS_TOKEN, token).send({ reason: 'P0 evidence cleanup' })
     expect(removed.status).toBe(200)
-    const list = await request(app).get('/api/maintenance-work-orders').set(env.X_ACCESS_TOKEN, token)
+    const list = await appRequest(app).get('/api/maintenance-work-orders').set(env.X_ACCESS_TOKEN, token)
     const forCar = (list.body as any[]).filter((row) => (row.car?._id || row.car) === car._id.toString())
     record('delete-wo1-and-list-readback', { deleteStatus: removed.status, listStatus: list.status, workOrdersForFixtureCar: forCar.length })
     expect(list.status).toBe(200)

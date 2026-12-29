@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -246,7 +246,7 @@ afterAll(async () => {
 
 
 const postPayment = (body: Record<string, unknown>, token = supplierToken) =>
-  request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, token).send(body)
+  appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, token).send(body)
 
 const paymentBody = (bookingId: mongoose.Types.ObjectId, key?: string) => ({
   booking: String(bookingId),
@@ -260,7 +260,7 @@ const paymentBody = (bookingId: mongoose.Types.ObjectId, key?: string) => ({
 })
 
 const frontendCars = async (body: Record<string, unknown>) => {
-  const res = await request(app).post('/api/frontend-cars/1/10').send(body)
+  const res = await appRequest(app).post('/api/frontend-cars/1/10').send(body)
   return res
 }
 
@@ -387,7 +387,7 @@ describe('B NEW-B02 — the invoice list explains the held rent, payment by paym
       status: bookcarsTypes.InvoiceStatus.Draft, currency: 'MAD',
       subtotal: 200, taxAmount: 0, total: 200, payments: [elsewhere._id],
     })
-    const res = await request(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, supplierToken)
+    const res = await appRequest(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, supplierToken)
     expect(res.statusCode).toBe(200)
     const rows = res.body as any[]
     const row = rows.find((item) => String(item._id) === String(first._id))

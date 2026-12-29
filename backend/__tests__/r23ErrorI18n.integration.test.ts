@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import app from '../src/app'
 import * as env from '../src/config/env.config'
@@ -32,7 +32,7 @@ afterAll(async () => {
 })
 
 const post = (path: string, body: object, lang?: string) => {
-  const req = request(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN)
+  const req = appRequest(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN)
   if (lang) {
 req.set('Accept-Language', lang)
 }
@@ -81,17 +81,17 @@ describe('R23 error localization (http)', () => {
   })
 
   it('auth middleware { message } bodies localize too', async () => {
-    const res = await request(app).get('/api/agents').set('Accept-Language', 'fr')
+    const res = await appRequest(app).get('/api/agents').set('Accept-Language', 'fr')
     expect([401, 403]).toContain(res.status)
     expect(res.body.message).not.toMatch(/Unauthorized|No token/)
     expect(typeof res.body.code).toBe('string')
   })
 
   it('sendStatus errors localize for fr, stay plain for en', async () => {
-    const fr = await request(app).get(`/api/quotes/${FAKE_ID}`).set(env.X_ACCESS_TOKEN, TOKEN).set('Accept-Language', 'fr')
+    const fr = await appRequest(app).get(`/api/quotes/${FAKE_ID}`).set(env.X_ACCESS_TOKEN, TOKEN).set('Accept-Language', 'fr')
     expect(fr.status).toBe(404)
     expect(fr.body).toEqual({ message: 'Introuvable.', code: 'HTTP_404' })
-    const en = await request(app).get(`/api/quotes/${FAKE_ID}`).set(env.X_ACCESS_TOKEN, TOKEN)
+    const en = await appRequest(app).get(`/api/quotes/${FAKE_ID}`).set(env.X_ACCESS_TOKEN, TOKEN)
     expect(en.status).toBe(404)
     expect(en.text).toBe('Not Found')
   })

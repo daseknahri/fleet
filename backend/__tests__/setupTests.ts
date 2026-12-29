@@ -2,6 +2,19 @@ import { afterAll } from '@jest/globals'
 
 // Cleanly close the Redis TCP socket after all tests finish
 afterAll(async () => {
+  // R23 - close the shared keep-alive app request servers/agents
+  // (appRequest.ts) so pooled sockets never leak suite to suite
+  // inside a shard. Same globalThis-closer pattern as the mail
+  // pool below: never import the helper here, suites that never
+  // loaded it (or left a stale no-op closer) stay safe.
+  try {
+    const closeAppRequests = (globalThis as { __gaCloseAppRequests?: () => Promise<void> }).__gaCloseAppRequests
+    if (typeof closeAppRequests === 'function') {
+      await closeAppRequests()
+    }
+  } catch {
+    // Best-effort teardown only, same reasoning as Redis below.
+  }
   // NOTE (L4d / F4 W1 #8): redis is imported LAZILY here, not at the
   // top of this file. A static import would load the real client
   // before any test file evaluates, and a later

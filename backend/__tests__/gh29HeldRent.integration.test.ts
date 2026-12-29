@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -136,7 +136,7 @@ describe('GH-29 held rent on invoices', () => {
     const payment = await postRent(booking._id, 10500)
     const invoice = await makeDraftInvoice(booking._id, 10500)
 
-    const issued = await request(app)
+    const issued = await appRequest(app)
       .post(`/api/invoices/${invoice._id.toString()}/issue`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({})
@@ -155,7 +155,7 @@ describe('GH-29 held rent on invoices', () => {
     expect(approval?.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
     await Approval.updateOne({ _id: approval!._id }, { status: bookcarsTypes.ApprovalDecision.Approved })
 
-    const linked = await request(app)
+    const linked = await appRequest(app)
       .post(`/api/invoices/${invoice._id.toString()}/payments`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ payment: payment._id.toString() })
@@ -170,7 +170,7 @@ describe('GH-29 held rent on invoices', () => {
     await postRent(booking._id, 1350)
     const invoice = await makeDraftInvoice(booking._id, 1350)
 
-    const issued = await request(app)
+    const issued = await appRequest(app)
       .post(`/api/invoices/${invoice._id.toString()}/issue`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({})
@@ -179,7 +179,7 @@ describe('GH-29 held rent on invoices', () => {
     expect(issued.body.paymentStatus).toBe('paid')
     expect(issued.body.heldRentAmount).toBe(0)
 
-    const listed = await request(app)
+    const listed = await appRequest(app)
       .get('/api/invoices')
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(listed.status).toBe(200)
@@ -195,7 +195,7 @@ describe('R13-PAY-02 — recordPayment refuses an Approved-but-insufficient gate
     const payment = await postRent(booking._id, 15000)
     const invoice = await makeDraftInvoice(booking._id, 15000)
 
-    const issued = await request(app)
+    const issued = await appRequest(app)
       .post(`/api/invoices/${invoice._id.toString()}/issue`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({})
@@ -208,7 +208,7 @@ describe('R13-PAY-02 — recordPayment refuses an Approved-but-insufficient gate
     expect(approval).toBeTruthy()
     await Approval.updateOne({ _id: approval!._id }, { status: bookcarsTypes.ApprovalDecision.Approved, amount: 1 })
 
-    const refused = await request(app)
+    const refused = await appRequest(app)
       .post(`/api/invoices/${invoice._id.toString()}/payments`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ payment: payment._id.toString() })
@@ -230,7 +230,7 @@ describe('R13-PAY-02 — recordPayment refuses an Approved-but-insufficient gate
     const payment = await postRent(booking._id, 15000)
     const invoice = await makeDraftInvoice(booking._id, 15000)
 
-    const issued = await request(app)
+    const issued = await appRequest(app)
       .post(`/api/invoices/${invoice._id.toString()}/issue`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({})
@@ -240,7 +240,7 @@ describe('R13-PAY-02 — recordPayment refuses an Approved-but-insufficient gate
     expect(approval).toBeTruthy()
     await Approval.updateOne({ _id: approval!._id }, { status: bookcarsTypes.ApprovalDecision.Approved })
 
-    const linked = await request(app)
+    const linked = await appRequest(app)
       .post(`/api/invoices/${invoice._id.toString()}/payments`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ payment: payment._id.toString() })
@@ -268,7 +268,7 @@ describe('R8-30 — heldRentFor nets unlinked rent debits in', () => {
     const invoice = await makeDraftInvoice(booking._id, 10500)
     // Above-threshold issue refuses the auto-link, so both legs stay
     // unlinked and the held figure is the net of the two.
-    const issued = await request(app)
+    const issued = await appRequest(app)
       .post(`/api/invoices/${invoice._id.toString()}/issue`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({})

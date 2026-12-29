@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as bookcarsTypes from ':bookcars-types'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import app from '../src/app'
@@ -28,8 +28,8 @@ afterAll(async () => {
   await databaseHelper.close()
 })
 
-const post = (path: string, body: object) => request(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN).send(body)
-const get = (path: string) => request(app).get(path).set(env.X_ACCESS_TOKEN, TOKEN)
+const post = (path: string, body: object) => appRequest(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN).send(body)
+const get = (path: string) => appRequest(app).get(path).set(env.X_ACCESS_TOKEN, TOKEN)
 
 describe('R20 malformed input validation', () => {
   it('getUsers rejects missing/non-array types and bad page/user', async () => {
@@ -53,7 +53,7 @@ describe('R20 malformed input validation', () => {
   })
 
   it('detail endpoints reject malformed ids', async () => {
-    expect((await request(app).get('/api/car/not-an-id/en')).status).toBe(400)
+    expect((await appRequest(app).get('/api/car/not-an-id/en')).status).toBe(400)
     expect((await get('/api/country/not-an-id/en')).status).toBe(400)
     expect((await get('/api/location/not-an-id/en')).status).toBe(400)
   })

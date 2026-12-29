@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -119,7 +119,7 @@ const approveCharge = async (booking: any, amount: number, label: string) =>
   } as any)
 
 const declare = (booking: any, body: Record<string, unknown> = {}) =>
-  request(app).post(`/api/bookings/${booking._id}/whatsapp-payment`).send({ sessionId: booking.sessionId, ...body })
+  appRequest(app).post(`/api/bookings/${booking._id}/whatsapp-payment`).send({ sessionId: booking.sessionId, ...body })
 
 beforeAll(async () => {
   app = (await import('../src/app')).default
@@ -199,18 +199,18 @@ describe('R16 P1-1 — multi-charge deposit settlement completes', () => {
       })
     }
     const base = `/api/contract-operations/${booking._id}`
-    const handed = await request(app).post(`${base}/handover`).set(env.X_ACCESS_TOKEN, supplierToken)
+    const handed = await appRequest(app).post(`${base}/handover`).set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ occurredAt: new Date(Date.now() - 4 * 86400000).toISOString(), odometer: 100, fuelLevel: 80, photoFiles: ['handover.jpg'] })
     expect(handed.status).toBe(201)
-    const returned = await request(app).post(`${base}/return`).set(env.X_ACCESS_TOKEN, supplierToken)
+    const returned = await appRequest(app).post(`${base}/return`).set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ occurredAt: new Date(Date.now() - 86400000).toISOString(), odometer: 130, fuelLevel: 70, photoFiles: ['return.jpg'] })
     expect(returned.status).toBe(201)
     const charge1 = await approveCharge(booking, 250, 'km')
     const charge2 = await approveCharge(booking, 250, 'fuel')
-    const snapshot = await request(app).post(`${base}/snapshots`).set(env.X_ACCESS_TOKEN, supplierToken)
+    const snapshot = await appRequest(app).post(`${base}/snapshots`).set(env.X_ACCESS_TOKEN, supplierToken)
     expect(snapshot.status).toBe(201)
 
-    const res = await request(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, supplierToken)
+    const res = await appRequest(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ depositSettlement: { heldAmount: 500, keptAmount: 500, returnedAmount: 0, method: 'cash' } })
     expect({ status: res.status, text: res.text }).toMatchObject({ status: 200 })
     expect(res.body.booking.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Completed)
@@ -256,7 +256,7 @@ describe('R16 P1-2 — pay-balance partial-post compensation', () => {
       metadata: { bookingId: booking._id.toString(), kind: 'pay-balance' },
     })
     stripeRefundCreate.mockClear()
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${booking._id}/confirm-pay-balance`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send({ paymentIntentId: 'pi_r16_pb' })
@@ -280,7 +280,7 @@ describe('R16 P1-3 / P2-1 / P2-2 — WhatsApp declare', () => {
         guestAccessExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
       },
     })
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${booking._id}/whatsapp-payment`)
       .send({ sessionId: rawToken })
     expect(res.status).toBe(201)
@@ -291,7 +291,7 @@ describe('R16 P1-3 / P2-1 / P2-2 — WhatsApp declare', () => {
     const booking = await makeBooking('cap')
     await postManual(booking, bookcarsTypes.RentalPaymentPurpose.Rent, 400)
     await approveCharge(booking, 250, 'cap')
-    const detail = await request(app).get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
+    const detail = await appRequest(app).get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
     expect(detail.status).toBe(200)
     expect(detail.body.whatsappPayment.amountDue).toBe(500)
     expect(detail.body.whatsappPayment.chargeAmountDue).toBe(250)
@@ -307,7 +307,7 @@ describe('R16 P1-3 / P2-1 / P2-2 — WhatsApp declare', () => {
     const booking = await makeBooking('charge-only')
     await postManual(booking, bookcarsTypes.RentalPaymentPurpose.Rent, 900)
     await approveCharge(booking, 250, 'only')
-    const detail = await request(app).get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
+    const detail = await appRequest(app).get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
     expect(detail.body.whatsappPayment.amountDue).toBe(0)
     expect(detail.body.whatsappPayment.chargeAmountDue).toBe(250)
     expect(detail.body.whatsappPayment.bankDetails).toBeNull()
@@ -335,18 +335,18 @@ describe('R16 P2-3 / P2-5 / P2-6 — claim lifecycle', () => {
     const booking = await makeBooking('orphan')
     const declared = await declare(booking)
     expect(declared.status).toBe(201)
-    const cancelled = await request(app).post(`/api/bookings/${booking._id}/cancel`)
+    const cancelled = await appRequest(app).post(`/api/bookings/${booking._id}/cancel`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ reason: 'Customer asked to cancel', refundDecision: 'none' })
     expect(cancelled.status).toBe(200)
     const claim = await RentalPayment.findById(declared.body._id).lean()
     expect(claim?.status).toBe(bookcarsTypes.RentalPaymentStatus.RefundOwed)
     expect(claim?.refundOwedReason).toMatch(/cancelled/i)
-    const queue = await request(app).get('/api/rental-payments/whatsapp-queue').set(env.X_ACCESS_TOKEN, supplierToken)
+    const queue = await appRequest(app).get('/api/rental-payments/whatsapp-queue').set(env.X_ACCESS_TOKEN, supplierToken)
     const row = queue.body.rows.find((r: any) => r.payment._id === declared.body._id)
     expect(row).toBeDefined()
     expect(row.needsReview).toBe(true)
-    const cleared = await request(app).post(`/api/rental-payments/${declared.body._id}/reject-whatsapp`)
+    const cleared = await appRequest(app).post(`/api/rental-payments/${declared.body._id}/reject-whatsapp`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ reason: 'Transfer refunded to the customer' })
     expect(cleared.status).toBe(200)
@@ -357,10 +357,10 @@ describe('R16 P2-3 / P2-5 / P2-6 — claim lifecycle', () => {
     const booking = await makeBooking('guard-edit')
     const declared = await declare(booking)
     expect(declared.status).toBe(201)
-    const edited = await request(app).patch(`/api/rental-payments/${declared.body._id}`)
+    const edited = await appRequest(app).patch(`/api/rental-payments/${declared.body._id}`)
       .set(env.X_ACCESS_TOKEN, supplierToken).send({ amount: 1 })
     expect(edited.status).toBe(409)
-    const deleted = await request(app).delete(`/api/rental-payments/${declared.body._id}`)
+    const deleted = await appRequest(app).delete(`/api/rental-payments/${declared.body._id}`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(deleted.status).toBe(409)
     const debit = await RentalPayment.create({
@@ -371,7 +371,7 @@ describe('R16 P2-3 / P2-5 / P2-6 — claim lifecycle', () => {
       source: bookcarsTypes.RentalPaymentSource.Adjustment,
       status: bookcarsTypes.RentalPaymentStatus.Pending,
     } as any)
-    const counterEdit = await request(app).patch(`/api/rental-payments/${debit._id}`)
+    const counterEdit = await appRequest(app).patch(`/api/rental-payments/${debit._id}`)
       .set(env.X_ACCESS_TOKEN, counterToken).send({ amount: 50 })
     expect(counterEdit.status).toBe(403)
   })
@@ -388,7 +388,7 @@ describe('R16 P2-3 / P2-5 / P2-6 — claim lifecycle', () => {
       status: bookcarsTypes.CashSessionStatus.Open,
     } as any))
     cleanup.push(() => CashMovement.deleteMany({ session: session._id }))
-    const confirmed = await request(app).post(`/api/rental-payments/${declared.body._id}/confirm`)
+    const confirmed = await appRequest(app).post(`/api/rental-payments/${declared.body._id}/confirm`)
       .set(env.X_ACCESS_TOKEN, supplierToken).send({ amount: 880 })
     expect(confirmed.status).toBe(200)
     expect(confirmed.body.amount).toBe(880)
@@ -420,7 +420,7 @@ describe('R16 P2-4 — overpaid shortfall counts only disposition debits', () =>
     } as any)
     await leg(1500, bookcarsTypes.RentalPaymentDirection.Credit)
     await leg(300, bookcarsTypes.RentalPaymentDirection.Debit)
-    const done = await request(app).post(`/api/bookings/${booking._id}/mark-manual-refund-done`)
+    const done = await appRequest(app).post(`/api/bookings/${booking._id}/mark-manual-refund-done`)
       .set(env.X_ACCESS_TOKEN, supplierToken).send({ refundedAmount: 200 })
     expect(done.status).toBe(200)
     const receivable = await getContractReceivable(booking as any)
@@ -443,10 +443,10 @@ describe('R16 P2-7 — WhatsApp number normalisation', () => {
       _id: supplier._id.toString(), fullName: supplier.fullName, phone: '', location: '',
       bio: '', payLater: true, licenseRequired: false, minimumRentalDays: 1,
     }
-    const bad = await request(app).put('/api/update-supplier').set(env.X_ACCESS_TOKEN, supplierToken)
+    const bad = await appRequest(app).put('/api/update-supplier').set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ...body, whatsappNumber: '123' })
     expect(bad.status).toBe(400)
-    const ok = await request(app).put('/api/update-supplier').set(env.X_ACCESS_TOKEN, supplierToken)
+    const ok = await appRequest(app).put('/api/update-supplier').set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ...body, whatsappNumber: '0612345678' })
     expect(ok.status).toBe(200)
     expect(ok.body.whatsappNumber).toBe('+212612345678')
@@ -462,17 +462,17 @@ describe('R16 P2-8 — signature kind binding', () => {
     const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])
     const photoBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xd9])
 
-    const noType = await request(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, supplierToken)
+    const noType = await appRequest(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, supplierToken)
       .field('kind', 'signature')
       .attach('file', pngBytes, { filename: 'sig.png', contentType: 'image/png' })
     expect(noType.status).toBe(400)
 
-    const sigUpload = await request(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, supplierToken)
+    const sigUpload = await appRequest(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, supplierToken)
       .field('kind', 'signature').field('inspectionType', 'handover')
       .attach('file', pngBytes, { filename: 'sig.png', contentType: 'image/png' })
     expect(sigUpload.status).toBe(201)
     expect(sigUpload.body.filename).toMatch(/^signature-handover-/)
-    const photoUpload = await request(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, supplierToken)
+    const photoUpload = await appRequest(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, supplierToken)
       .field('kind', 'photo')
       .attach('file', photoBytes, { filename: 'car.jpg', contentType: 'image/jpeg' })
     expect(photoUpload.status).toBe(201)
@@ -488,11 +488,11 @@ describe('R16 P2-8 — signature kind binding', () => {
     }
 
     // Signature file referenced as a photo: refused.
-    const misuse = await request(app).post(`${base}/handover`).set(env.X_ACCESS_TOKEN, supplierToken)
+    const misuse = await appRequest(app).post(`${base}/handover`).set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, photoFiles: [sigUpload.body.filename] })
     expect(misuse.status).toBe(400)
 
-    const handed = await request(app).post(`${base}/handover`).set(env.X_ACCESS_TOKEN, supplierToken)
+    const handed = await appRequest(app).post(`${base}/handover`).set(env.X_ACCESS_TOKEN, supplierToken)
       .send({
         occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80,
         photoFiles: [photoUpload.body.filename], signatureFile: sigUpload.body.filename,
@@ -500,7 +500,7 @@ describe('R16 P2-8 — signature kind binding', () => {
     expect(handed.status).toBe(201)
 
     // The handover signature cannot be re-attached to the return.
-    const photo2 = await request(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, supplierToken)
+    const photo2 = await appRequest(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, supplierToken)
       .field('kind', 'photo')
       .attach('file', photoBytes, { filename: 'car2.jpg', contentType: 'image/jpeg' })
     expect(photo2.status).toBe(201)
@@ -511,7 +511,7 @@ describe('R16 P2-8 — signature kind binding', () => {
         /* gone */
       }
     })
-    const reuse = await request(app).post(`${base}/return`).set(env.X_ACCESS_TOKEN, supplierToken)
+    const reuse = await appRequest(app).post(`${base}/return`).set(env.X_ACCESS_TOKEN, supplierToken)
       .send({
         occurredAt: new Date().toISOString(), odometer: 130, fuelLevel: 70,
         photoFiles: [photo2.body.filename], signatureFile: sigUpload.body.filename,

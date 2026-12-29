@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import url from 'url'
 import path from 'path'
 import asyncFs from 'node:fs/promises'
@@ -113,7 +113,7 @@ const stageImage = async () => {
 
 const createCar = async (payload: bookcarsTypes.CreateCarPayload) => {
   await stageImage()
-  const res = await request(app)
+  const res = await appRequest(app)
     .post('/api/create-car')
     .set(env.X_ACCESS_TOKEN, TOKEN)
     .send(payload)
@@ -129,7 +129,7 @@ const createCar = async (payload: bookcarsTypes.CreateCarPayload) => {
   return res
 }
 
-const updateCar = async (payload: bookcarsTypes.UpdateCarPayload) => request(app)
+const updateCar = async (payload: bookcarsTypes.UpdateCarPayload) => appRequest(app)
   .put('/api/update-car')
   .set(env.X_ACCESS_TOKEN, TOKEN)
   .send(payload)

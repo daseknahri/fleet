@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -117,7 +117,7 @@ describe('GH-13 — snapshot list endpoint', () => {
     const fixture = await makeFixture('list')
     await makeSnapshot(fixture, 1, false, 'v1.pdf')
     await makeSnapshot(fixture, 2, true, 'v2.pdf')
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/contract-operations/${fixture.booking._id}/snapshots`)
       .set(env.X_ACCESS_TOKEN, tokenA)
     expect(res.status).toBe(200)
@@ -134,7 +134,7 @@ describe('GH-13 — snapshot list endpoint', () => {
 
   it('returns an empty list for a booking with no snapshots', async () => {
     const fixture = await makeFixture('empty')
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/contract-operations/${fixture.booking._id}/snapshots`)
       .set(env.X_ACCESS_TOKEN, tokenA)
     expect(res.status).toBe(200)
@@ -144,11 +144,11 @@ describe('GH-13 — snapshot list endpoint', () => {
   it('returns 404 for an unknown booking and for another agency’s booking', async () => {
     const fixture = await makeFixture('scoped')
     await makeSnapshot(fixture, 1, false, 'v1.pdf')
-    const unknown = await request(app)
+    const unknown = await appRequest(app)
       .get(`/api/contract-operations/${new mongoose.Types.ObjectId()}/snapshots`)
       .set(env.X_ACCESS_TOKEN, tokenA)
     expect(unknown.status).toBe(404)
-    const otherAgency = await request(app)
+    const otherAgency = await appRequest(app)
       .get(`/api/contract-operations/${fixture.booking._id}/snapshots`)
       .set(env.X_ACCESS_TOKEN, tokenB)
     expect(otherAgency.status).toBe(404)

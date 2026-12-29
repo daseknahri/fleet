@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import { nanoid } from 'nanoid'
 import * as bookcarsTypes from ':bookcars-types'
 import * as databaseHelper from '../src/utils/databaseHelper'
@@ -97,7 +97,7 @@ describe('POST /api/create-paypal-order', () => {
       description: 'BMW X1',
       bookingId: booking._id.toString(),
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-paypal-order')
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -105,7 +105,7 @@ describe('POST /api/create-paypal-order', () => {
 
     // test failure (create paypal order with non-existent booking)
     payload.bookingId = testHelper.GetRandromObjectIdAsString()
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-paypal-order')
       .send(payload)
     expect(res.statusCode).toBe(204)
@@ -120,7 +120,7 @@ describe('POST /api/create-paypal-order', () => {
     mockCreateOrder.mockImplementation(() => Promise.resolve('ORDER-MOCK-123'))
     payload.bookingId = booking._id.toString()
     payload.currency = 'xxxxxxxxxxxxxxx'
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-paypal-order')
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -257,7 +257,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
       await expect(paypal.getOrder('123')).resolves.toStrictEqual(mockPayPalOrder())
       expect(paypal.getOrder).toHaveBeenCalledWith('123')
 
-      let res = await request(app)
+      let res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
       expect(res.statusCode).toBe(200)
       await testHelper.deleteNotifications(booking._id.toString())
@@ -299,7 +299,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         amount: { value: '1.00', currency_code: env.BASE_CURRENCY },
       })))
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
       // Mismatch with a completed capture refunds first: 409
       // refunded (respondMismatch), not the old bare 400.
@@ -312,7 +312,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         amount: { value: '312.00', currency_code: 'EUR' },
       })))
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
       expect(res.statusCode).toBe(409)
       expect(res.text).toContain('Payment currency mismatch; the payment was refunded')
@@ -322,7 +322,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         invoice_id: testHelper.GetRandromObjectIdAsString(),
       })))
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
       expect(res.statusCode).toBe(409)
       expect(res.text).toContain('Booking ID mismatch; the payment was refunded')
@@ -364,7 +364,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         invoice_id: booking._id.toString(),
       })))
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
       expect(res.statusCode).toBe(200)
       await testHelper.deleteNotifications(booking._id.toString())
@@ -406,7 +406,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
       await expect(paypal.getOrder('123')).rejects.toThrow('Simulated error')
       expect(paypal.getOrder).toHaveBeenCalledWith('123')
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
       // Provider lookup failure is 503 unavailable + support
       // review (deliberate), not the old silent 204.
@@ -415,7 +415,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
       // test failure (booking exists, order does not exist)
       mockGetOrder.mockImplementation(() => Promise.resolve(undefined))
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking._id.toString()}/${testHelper.GetRandromObjectIdAsString()}`)
       expect(res.statusCode).toBe(204)
 
@@ -455,7 +455,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         { invoice_id: booking2!._id.toString() }
       )))
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking2._id.toString()}/${orderId}`)
       expect(res.statusCode).toBe(400)
       const b = await Booking.findById(booking2._id.toString())
@@ -502,7 +502,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
       expect(paypal.getOrder).toHaveBeenCalledWith('123')
 
       // car missing
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking3._id.toString()}/${orderId}`)
       expect(res.statusCode).toBe(400)
 
@@ -543,7 +543,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         { invoice_id: booking3!._id.toString() }
       )))
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking3._id.toString()}/${orderId}`)
       expect(res.statusCode).toBe(400)
 
@@ -584,7 +584,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         { invoice_id: booking3!._id.toString() }
       )))
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking3._id.toString()}/${orderId}`)
       expect(res.statusCode).toBe(400)
 
@@ -625,7 +625,7 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
         { invoice_id: booking3!._id.toString() }
       )))
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${booking3._id.toString()}/${orderId}`)
       expect(res.statusCode).toBe(400)
     } catch (err) {
@@ -652,14 +652,14 @@ describe('POST /api/check-paypal-order/:bookingId/:orderId', () => {
     }
 
     // test failure (booking does not exist)
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/check-paypal-order/${testHelper.GetRandromObjectIdAsString()}/${testHelper.GetRandromObjectIdAsString()}`)
     expect(res.statusCode).toBe(204)
 
     // test failure (lost db connection)
     try {
       databaseHelper.close()
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-paypal-order/${testHelper.GetRandromObjectIdAsString()}/${testHelper.GetRandromObjectIdAsString()}`)
       expect(res.statusCode).toBe(400)
     } catch (err) {

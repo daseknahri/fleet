@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -74,7 +74,7 @@ const snapshot = {
   amountDueNowInPaymentCurrency: 900, quotedAt: new Date(),
 }
 
-const postBookings = (page: number, size: number, body: Record<string, unknown>) => request(app)
+const postBookings = (page: number, size: number, body: Record<string, unknown>) => appRequest(app)
   .post(`/api/bookings/${page}/${size}/en`)
   .set(env.X_ACCESS_TOKEN, adminToken)
   .send(body)

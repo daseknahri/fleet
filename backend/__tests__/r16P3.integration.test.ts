@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -88,7 +88,7 @@ const makeBooking = async (label: string, rentalTotal = 900) => {
   return booking
 }
 
-const declare = (booking: any, amount?: number) => request(app)
+const declare = (booking: any, amount?: number) => appRequest(app)
   .post(`/api/bookings/${booking._id}/whatsapp-payment`)
   .send({ sessionId: booking.sessionId, ...(amount !== undefined ? { amount } : {}) })
 
@@ -150,27 +150,27 @@ describe('R16 P3-2 — WhatsApp queue pagination + batched receivable', () => {
       const res = await declare(booking)
       expect(res.status).toBe(201)
     }
-    const page1 = await request(app).get('/api/rental-payments/whatsapp-queue?page=1&size=2').set(env.X_ACCESS_TOKEN, supplierToken)
+    const page1 = await appRequest(app).get('/api/rental-payments/whatsapp-queue?page=1&size=2').set(env.X_ACCESS_TOKEN, supplierToken)
     expect(page1.status).toBe(200)
     expect(page1.body.rows).toHaveLength(2)
     expect(page1.body.total).toBeGreaterThanOrEqual(3)
     expect(page1.body.count).toBe(page1.body.total)
     expect(page1.body.page).toBe(1)
     expect(page1.body.size).toBe(2)
-    const page2 = await request(app).get('/api/rental-payments/whatsapp-queue?page=2&size=2').set(env.X_ACCESS_TOKEN, supplierToken)
+    const page2 = await appRequest(app).get('/api/rental-payments/whatsapp-queue?page=2&size=2').set(env.X_ACCESS_TOKEN, supplierToken)
     expect(page2.status).toBe(200)
     expect(page2.body.rows.length).toBeGreaterThanOrEqual(1)
     const ids1 = page1.body.rows.map((r: any) => r.payment._id)
     const ids2 = page2.body.rows.map((r: any) => r.payment._id)
     expect(ids1.filter((id: string) => ids2.includes(id))).toHaveLength(0)
     // No params: sane default page, still rows + count.
-    const dflt = await request(app).get('/api/rental-payments/whatsapp-queue').set(env.X_ACCESS_TOKEN, supplierToken)
+    const dflt = await appRequest(app).get('/api/rental-payments/whatsapp-queue').set(env.X_ACCESS_TOKEN, supplierToken)
     expect(dflt.status).toBe(200)
     expect(dflt.body.size).toBe(50)
     expect(dflt.body.count).toBe(dflt.body.total)
-    const invalid = await request(app).get('/api/rental-payments/whatsapp-queue?size=0').set(env.X_ACCESS_TOKEN, supplierToken)
+    const invalid = await appRequest(app).get('/api/rental-payments/whatsapp-queue?size=0').set(env.X_ACCESS_TOKEN, supplierToken)
     expect(invalid.status).toBe(400)
-    const tooBig = await request(app).get('/api/rental-payments/whatsapp-queue?size=5000').set(env.X_ACCESS_TOKEN, supplierToken)
+    const tooBig = await appRequest(app).get('/api/rental-payments/whatsapp-queue?size=5000').set(env.X_ACCESS_TOKEN, supplierToken)
     expect(tooBig.status).toBe(400)
   })
 
@@ -220,12 +220,12 @@ describe('R16 P3-3 — stale rejection + pending claim expiry', () => {
     const booking = await makeBooking('stale-rejection')
     const declared = await declare(booking)
     expect(declared.status).toBe(201)
-    const rejected = await request(app)
+    const rejected = await appRequest(app)
       .post(`/api/rental-payments/${declared.body._id}/reject-whatsapp`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ reason: 'Transfer not received' })
     expect(rejected.status).toBe(200)
-    const detail1 = await request(app).get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
+    const detail1 = await appRequest(app).get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
     expect(detail1.body.whatsappPayment.lastRejection.reason).toBe('Transfer not received')
     // Customer pays part at the counter after the rejection.
     await RentalPayment.create({
@@ -234,7 +234,7 @@ describe('R16 P3-3 — stale rejection + pending claim expiry', () => {
       direction: bookcarsTypes.RentalPaymentDirection.Credit, source: bookcarsTypes.RentalPaymentSource.Manual,
       status: bookcarsTypes.RentalPaymentStatus.Posted,
     } as any)
-    const detail2 = await request(app).get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
+    const detail2 = await appRequest(app).get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
     expect(detail2.body.whatsappPayment.lastRejection).toBeNull()
     expect(detail2.body.whatsappPayment.amountDue).toBe(800)
   })
@@ -253,12 +253,12 @@ describe('R16 P3-3 — stale rejection + pending claim expiry', () => {
       { _id: new mongoose.Types.ObjectId(declared.body._id) },
       { $set: { createdAt: new Date(Date.now() - (env.WHATSAPP_CLAIM_EXPIRY_DAYS + 1) * 86400000) } },
     )
-    const queue = await request(app).get('/api/rental-payments/whatsapp-queue?size=100').set(env.X_ACCESS_TOKEN, supplierToken)
+    const queue = await appRequest(app).get('/api/rental-payments/whatsapp-queue?size=100').set(env.X_ACCESS_TOKEN, supplierToken)
     const row = queue.body.rows.find((r: any) => r.payment._id === declared.body._id)
     expect(row).toBeDefined()
     expect(row.stale).toBe(true)
     expect(row.needsReview).toBe(true)
-    const detail = await request(app).get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
+    const detail = await appRequest(app).get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
     expect(detail.body.whatsappPayment.pendingClaim.stale).toBe(true)
     // Redeclare with a different amount: new Pending claim, old one
     // explicitly refund-owed (never silently rejected).
@@ -339,7 +339,7 @@ describe('R16 P3-6 — quote convert stickiness + tied/consumed approval', () =>
     quoteIds.push(quote._id)
     return quote
   }
-  const convert = (quote: any) => request(app)
+  const convert = (quote: any) => appRequest(app)
     .post(`/api/quotes/${quote._id}/convert`)
     .set(env.X_ACCESS_TOKEN, supplierToken)
     .send({})
@@ -420,7 +420,7 @@ describe('R16 P3-6 — quote convert stickiness + tied/consumed approval', () =>
 describe('R16 P3-7 — deadline override audit + bounds', () => {
   it('rejects zero/fractional/string/both, audits overrides, bounds repeats', async () => {
     const booking = await makeBooking('deadline', 900)
-    const confirm = (body: Record<string, unknown>) => request(app)
+    const confirm = (body: Record<string, unknown>) => appRequest(app)
       .post(`/api/bookings/${booking._id}/confirm-reservation`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send(body)

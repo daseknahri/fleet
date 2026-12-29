@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -110,7 +110,7 @@ afterAll(async () => {
 })
 
 describe('GH-37 guest checkout account match', () => {
-  const checkout = (carIndex: number, fromDays: number, toDays: number, driver: object) => request(app)
+  const checkout = (carIndex: number, fromDays: number, toDays: number, driver: object) => appRequest(app)
     .post('/api/checkout')
     .send({
       booking: {

@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -151,7 +151,7 @@ afterAll(async () => {
 describe('WhatsApp payment flow', () => {
   it('customer declares by sessionId; retry is idempotent; a different amount while pending is 409', async () => {
     const booking = await makeBooking('declare')
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${booking._id}/whatsapp-payment`)
       .send({ sessionId: booking.sessionId })
     expect(res.status).toBe(201)
@@ -160,19 +160,19 @@ describe('WhatsApp payment flow', () => {
     expect(res.body.source).toBe(bookcarsTypes.RentalPaymentSource.WhatsApp)
     expect(res.body.amount).toBe(900)
 
-    const retry = await request(app)
+    const retry = await appRequest(app)
       .post(`/api/bookings/${booking._id}/whatsapp-payment`)
       .send({ sessionId: booking.sessionId, amount: 900 })
     expect(retry.status).toBe(200)
     expect(retry.body._id).toBe(res.body._id)
 
-    const different = await request(app)
+    const different = await appRequest(app)
       .post(`/api/bookings/${booking._id}/whatsapp-payment`)
       .send({ sessionId: booking.sessionId, amount: 450 })
     expect(different.status).toBe(409)
 
     // The claim is in the staff queue with the money in view.
-    const queue = await request(app).get('/api/rental-payments/whatsapp-queue').set(env.X_ACCESS_TOKEN, supplierToken)
+    const queue = await appRequest(app).get('/api/rental-payments/whatsapp-queue').set(env.X_ACCESS_TOKEN, supplierToken)
     expect(queue.status).toBe(200)
     const row = queue.body.rows.find((r: any) => r.payment._id === res.body._id)
     expect(row).toBeDefined()
@@ -183,12 +183,12 @@ describe('WhatsApp payment flow', () => {
 
   it('rejects declarations without owner identity and over the outstanding balance', async () => {
     const booking = await makeBooking('guard')
-    const anon = await request(app)
+    const anon = await appRequest(app)
       .post(`/api/bookings/${booking._id}/whatsapp-payment`)
       .send({ sessionId: 'wrong-session' })
     expect(anon.status).toBe(403)
 
-    const over = await request(app)
+    const over = await appRequest(app)
       .post(`/api/bookings/${booking._id}/whatsapp-payment`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send({ amount: 901 })
@@ -197,26 +197,26 @@ describe('WhatsApp payment flow', () => {
 
   it('counter agents never confirm or reject; supplier confirm posts and confirms the booking', async () => {
     const booking = await makeBooking('confirm')
-    const declared = await request(app)
+    const declared = await appRequest(app)
       .post(`/api/bookings/${booking._id}/whatsapp-payment`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send({})
     expect(declared.status).toBe(201)
     const paymentId = declared.body._id
 
-    const counterConfirm = await request(app)
+    const counterConfirm = await appRequest(app)
       .post(`/api/rental-payments/${paymentId}/confirm`)
       .set(env.X_ACCESS_TOKEN, counterToken)
       .send({})
     expect(counterConfirm.status).toBe(403)
 
-    const counterReject = await request(app)
+    const counterReject = await appRequest(app)
       .post(`/api/rental-payments/${paymentId}/reject-whatsapp`)
       .set(env.X_ACCESS_TOKEN, counterToken)
       .send({ reason: 'Not received yet' })
     expect(counterReject.status).toBe(403)
 
-    const confirmed = await request(app)
+    const confirmed = await appRequest(app)
       .post(`/api/rental-payments/${paymentId}/confirm`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({})
@@ -229,7 +229,7 @@ describe('WhatsApp payment flow', () => {
     expect(fresh?.status).toBe(bookcarsTypes.BookingStatus.Paid)
     expect(fresh?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
 
-    const again = await request(app)
+    const again = await appRequest(app)
       .post(`/api/rental-payments/${paymentId}/confirm`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({})
@@ -238,13 +238,13 @@ describe('WhatsApp payment flow', () => {
 
   it('double-confirm race posts exactly once', async () => {
     const booking = await makeBooking('race')
-    const declared = await request(app)
+    const declared = await appRequest(app)
       .post(`/api/bookings/${booking._id}/whatsapp-payment`)
       .send({ sessionId: booking.sessionId })
     expect(declared.status).toBe(201)
     const [a, b] = await Promise.all([
-      request(app).post(`/api/rental-payments/${declared.body._id}/confirm`).set(env.X_ACCESS_TOKEN, supplierToken).send({}),
-      request(app).post(`/api/rental-payments/${declared.body._id}/confirm`).set(env.X_ACCESS_TOKEN, supplierToken).send({}),
+      appRequest(app).post(`/api/rental-payments/${declared.body._id}/confirm`).set(env.X_ACCESS_TOKEN, supplierToken).send({}),
+      appRequest(app).post(`/api/rental-payments/${declared.body._id}/confirm`).set(env.X_ACCESS_TOKEN, supplierToken).send({}),
     ])
     expect([a.status, b.status].sort()).toEqual([200, 409])
     const posted = await RentalPayment.countDocuments({
@@ -255,18 +255,18 @@ describe('WhatsApp payment flow', () => {
 
   it('reject records who/when/why, shows on the booking, and the customer may declare again', async () => {
     const booking = await makeBooking('reject')
-    const declared = await request(app)
+    const declared = await appRequest(app)
       .post(`/api/bookings/${booking._id}/whatsapp-payment`)
       .send({ sessionId: booking.sessionId })
     expect(declared.status).toBe(201)
 
-    const noReason = await request(app)
+    const noReason = await appRequest(app)
       .post(`/api/rental-payments/${declared.body._id}/reject-whatsapp`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({})
     expect(noReason.status).toBe(400)
 
-    const rejected = await request(app)
+    const rejected = await appRequest(app)
       .post(`/api/rental-payments/${declared.body._id}/reject-whatsapp`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ reason: 'Transfer not received on our account' })
@@ -275,7 +275,7 @@ describe('WhatsApp payment flow', () => {
     expect(rejected.body.rejectionReason).toBe('Transfer not received on our account')
     expect(String(rejected.body.rejectedBy)).toBe(supplier._id.toString())
 
-    const detail = await request(app)
+    const detail = await appRequest(app)
       .get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
     expect(detail.status).toBe(200)
     expect(detail.body.whatsappPayment.enabled).toBe(true)
@@ -285,7 +285,7 @@ describe('WhatsApp payment flow', () => {
     expect(detail.body.whatsappPayment.pendingClaim).toBeNull()
     expect(detail.body.whatsappPayment.lastRejection.reason).toBe('Transfer not received on our account')
 
-    const again = await request(app)
+    const again = await appRequest(app)
       .post(`/api/bookings/${booking._id}/whatsapp-payment`)
       .send({ sessionId: booking.sessionId })
     expect(again.status).toBe(201)
@@ -301,12 +301,12 @@ describe('WhatsApp payment flow', () => {
     userIds.push(otherSupplier._id)
     const booking = await makeBooking('disabled', { supplierId: otherSupplier._id })
 
-    const detail = await request(app)
+    const detail = await appRequest(app)
       .get(`/api/booking/${booking._id}/en?sessionId=${booking.sessionId}`)
     expect(detail.status).toBe(200)
     expect(detail.body.whatsappPayment.enabled).toBe(false)
 
-    const declared = await request(app)
+    const declared = await appRequest(app)
       .post(`/api/bookings/${booking._id}/whatsapp-payment`)
       .send({ sessionId: booking.sessionId })
     expect(declared.status).toBe(409)

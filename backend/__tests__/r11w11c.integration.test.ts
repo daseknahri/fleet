@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -288,7 +288,7 @@ describe('R11-N06 — approval rows for cash-session-close + booking-cancel carr
       supplier: fixture.supplier._id, subjectType: 'cash-session-close', subject: session._id.toString(),
       amount: 12000, currency: 'MAD', status: bookcarsTypes.ApprovalDecision.Pending, requestedBy: adminId,
     })
-    const response = await request(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
+    const response = await appRequest(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
     expect(response.status).toBe(200)
     const rows = response.body as any[]
     const cancelRow = rows.find((r) => r.subjectType === 'booking-cancel' && String(r.subject) === fixture.booking._id.toString())
@@ -320,7 +320,7 @@ describe('R11-N07 — partial-cancel progress is recorded before a non-REFUND_FA
       undefined,
       `cancel-refund-${fixture.booking._id.toString()}-${pay2._id.toString()}`,
     )
-    const response = await request(app)
+    const response = await appRequest(app)
       .post(`/api/bookings/${fixture.booking._id.toString()}/cancel`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -404,7 +404,7 @@ describe('R11-N09 — concurrent post-close confirms past the threshold: exactly
     })
     // Close with the pendings explicitly carried; counted == expected
     // (pendings never count), so the close-time discrepancy is 0.
-    const closed = await request(app)
+    const closed = await appRequest(app)
       .post(`/api/cash/sessions/${session._id.toString()}/close`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ countedClosingBalance: 100000, closingNote: 'R11-N09 test', acknowledgePending: true, pendingCarryReason: 'R11-N09 carried pendings' })
@@ -420,8 +420,8 @@ describe('R11-N09 — concurrent post-close confirms past the threshold: exactly
     const confirmUrl = (movementId: mongoose.Types.ObjectId) =>
       `/api/cash/sessions/${session._id.toString()}/movements/${movementId.toString()}/confirm`
     const [r1, r2] = await Promise.all([
-      request(app).post(confirmUrl(mov1._id)).set(env.X_ACCESS_TOKEN, supplierToken).send({}),
-      request(app).post(confirmUrl(mov2._id)).set(env.X_ACCESS_TOKEN, supplierToken).send({}),
+      appRequest(app).post(confirmUrl(mov1._id)).set(env.X_ACCESS_TOKEN, supplierToken).send({}),
+      appRequest(app).post(confirmUrl(mov2._id)).set(env.X_ACCESS_TOKEN, supplierToken).send({}),
     ])
     const statuses = [r1.status, r2.status].sort()
     expect(statuses).toEqual([200, 409])
@@ -439,7 +439,7 @@ describe('R11-N09 — concurrent post-close confirms past the threshold: exactly
 
 describe('R11-N11 — identical idempotency replay returns 201 with the original; a mutated retry answers 409', () => {
   const postPayment = (supplierToken: string, body: object) =>
-    request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, supplierToken).send(body)
+    appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, supplierToken).send(body)
 
   it('same key + same payload: 201 twice, same _id, no second ledger row; different amount: 409', async () => {
     const fixture = await makeFixture('n11')
@@ -475,7 +475,7 @@ describe('R11-N13 — getRating is rate-limited like submitRating', () => {
     const capacity = env.RATE_LIMIT_CAPACITY
     const statuses: number[] = []
     for (let i = 0; i < capacity + 5; i++) {
-      const res = await request(app)
+      const res = await appRequest(app)
         .get(`/api/bookings/${fixture.booking._id.toString()}/rating?sessionId=${fixture.booking.sessionId}`)
         .set('x-test-rate-limit', '1')
       statuses.push(res.status)
@@ -504,7 +504,7 @@ describe('R11-N18 — supplier car count excludes trashed cars', () => {
     } as any)
     fixtureCarIds.push(trashed._id)
     await Car.updateOne({ _id: trashed._id }, { $set: { deletedAt: new Date(), deleteReason: 'R11-N18 test retire' } })
-    const response = await request(app)
+    const response = await appRequest(app)
       .get('/api/suppliers/1/10/')
       .query({ s: 'R11 W11-C Supplier n18' })
       .set(env.X_ACCESS_TOKEN, adminToken)

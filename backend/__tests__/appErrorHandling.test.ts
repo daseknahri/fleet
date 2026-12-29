@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as env from '../src/config/env.config'
 import app from '../src/app'
 import * as databaseHelper from '../src/utils/databaseHelper'
@@ -32,7 +32,7 @@ afterAll(async () => {
 
 describe('F-10 / malformed request body', () => {
   test('a literal JSON null body gets a JSON 400 with CORS headers', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(CANCEL_URL)
       .set('Origin', ORIGIN)
       .set('Content-Type', 'application/json')
@@ -45,7 +45,7 @@ describe('F-10 / malformed request body', () => {
   })
 
   test('malformed JSON gets the same JSON 400 with CORS headers', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(CANCEL_URL)
       .set('Origin', ORIGIN)
       .set('Content-Type', 'application/json')
@@ -57,7 +57,7 @@ describe('F-10 / malformed request body', () => {
   })
 
   test('a well-formed empty body still reaches the route (204, missing booking)', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(CANCEL_URL)
       .set('Origin', ORIGIN)
       .set('Content-Type', 'application/json')

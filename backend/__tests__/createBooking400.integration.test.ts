@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -79,7 +79,7 @@ const createPayload = (overrides: Record<string, unknown> = {}) => ({
 })
 
 const create = (payload: object) =>
-  request(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, ownerToken).send(payload)
+  appRequest(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, ownerToken).send(payload)
 
 beforeAll(async () => {
   await databaseHelper.connect(env.DB_URI, false, false)
@@ -222,7 +222,7 @@ describe('CreateBooking 400 fix', () => {
   })
 
   test('location picker scope: agency + shared/car locations only, other agency excluded', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/locations/1/100/en?s=${encodeURIComponent(prefix)}&supplier=${supplierId}`)
       .set(env.X_ACCESS_TOKEN, ownerToken)
     expect(res.status).toBe(200)
@@ -233,7 +233,7 @@ describe('CreateBooking 400 fix', () => {
   })
 
   test('driver picker scope: bookable agency clients only', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/users/1/100/?s=${encodeURIComponent(prefix)}`)
       .set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ types: [bookcarsTypes.UserType.User], supplier: supplierId, bookableOnly: true })
@@ -247,7 +247,7 @@ describe('CreateBooking 400 fix', () => {
   })
 
   test('admin driver picker: unlinked new client shows after agency selected, foreign/blocked hidden', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/users/1/100/?s=${encodeURIComponent(prefix)}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ types: [bookcarsTypes.UserType.User], supplier: supplierId, bookableOnly: true })
@@ -260,7 +260,7 @@ describe('CreateBooking 400 fix', () => {
   })
 
   test('plain clients list stays agency-strict: unlinked client hidden without bookableOnly', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/users/1/100/?s=${encodeURIComponent(prefix)}`)
       .set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ types: [bookcarsTypes.UserType.User], supplier: supplierId })
@@ -271,7 +271,7 @@ describe('CreateBooking 400 fix', () => {
   })
 
   test('driver picker scope for another agency is refused for agency callers', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/users/1/100/?s=${encodeURIComponent(prefix)}`)
       .set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ types: [bookcarsTypes.UserType.User], supplier: otherSupplierId, bookableOnly: true })

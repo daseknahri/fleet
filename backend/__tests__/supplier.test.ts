@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import url from 'url'
 import path from 'path'
 import asyncFs from 'node:fs/promises'
@@ -148,7 +148,7 @@ describe('POST /api/validate-supplier', () => {
 
     // test success (supplier not found)
     let payload: bookcarsTypes.ValidateSupplierPayload = { fullName: SUPPLIER1_NAME }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/validate-supplier')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -156,14 +156,14 @@ describe('POST /api/validate-supplier', () => {
 
     // test success (supplier found)
     payload = { fullName: testHelper.getSupplierName() }
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/validate-supplier')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
     expect(res.statusCode).toBe(200)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/validate-supplier')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(500)
@@ -217,7 +217,7 @@ describe('POST /api/validate-supplier', () => {
       }
 
       const newToken = await testHelper.signinAsAdmin()
-      res = await request(newApp)
+      res = await appRequest(newApp)
         .post('/api/validate-supplier')
         .set(env.X_ACCESS_TOKEN, newToken)
         .send(payload)
@@ -257,7 +257,7 @@ describe('PUT /api/update-supplier', () => {
       supplierCarLimit: 3,
       notifyAdminOnNewCar: true,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .put('/api/update-supplier')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -275,7 +275,7 @@ describe('PUT /api/update-supplier', () => {
 
     // test success (supplier not found)
     payload._id = testHelper.GetRandromObjectIdAsString()
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-supplier')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -283,7 +283,7 @@ describe('PUT /api/update-supplier', () => {
 
     // test failure (wrong id)
     payload._id = '0'
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-supplier')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -293,7 +293,7 @@ describe('PUT /api/update-supplier', () => {
     // Wave 2.11 fix — update-supplier is not flagged: an empty body
     // names no resource id, so the agency gate refuses 400 before the
     // controller's 500. The refusal is the gate, not a server error.
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-supplier')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -307,20 +307,20 @@ describe('GET /api/supplier/:id', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success (supplier found)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/supplier/${SUPPLIER1_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
     expect(res.body.fullName).toBe(SUPPLIER1_NAME)
 
     // test success (supplier not found)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/supplier/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong supplier id)
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/supplier/0')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -334,20 +334,20 @@ describe('GET /api/suppliers/:page/:size', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/suppliers/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
     expect(res.body[0].resultData.length).toBeGreaterThan(1)
 
     // test failure (wrong page number)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/suppliers/unknown/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
 
     // test success (expect no result)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/suppliers/${testHelper.PAGE}/${testHelper.SIZE}?s=${nanoid()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -360,7 +360,7 @@ describe('GET /api/suppliers/:page/:size', () => {
 describe('GET /api/all-suppliers', () => {
   it('should get all suppliers', async () => {
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .get('/api/all-suppliers')
     expect(res.statusCode).toBe(200)
     expect(res.body.length).toBeGreaterThan(1)
@@ -371,7 +371,7 @@ describe('GET /api/all-suppliers', () => {
     // suite cascades on "Client must be connected".
     await databaseHelper.close()
     try {
-      res = await request(app)
+      res = await appRequest(app)
         .get('/api/all-suppliers')
       // R18 — DB down is a server error (500), not a client error.
       expect(res.statusCode).toBe(500)
@@ -393,7 +393,7 @@ describe('DELETE /api/delete-supplier/:id', () => {
     supplier!.avatar = ''
     supplier!.contracts = undefined
     await supplier!.save()
-    let res = await request(app)
+    let res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -407,7 +407,7 @@ describe('DELETE /api/delete-supplier/:id', () => {
     expect(supplier).toBeTruthy()
     supplier!.contracts = [{ language: 'en', file: null }]
     await supplier!.save()
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -421,7 +421,7 @@ describe('DELETE /api/delete-supplier/:id', () => {
     expect(supplier).toBeTruthy()
     supplier!.contracts = [{ language: 'en', file: `${nanoid()}.pdf` }]
     await supplier!.save()
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -531,7 +531,7 @@ describe('DELETE /api/delete-supplier/:id', () => {
     await booking.save()
     // R13-DATA-01 — a supplier with a booking cannot be deleted: the
     // guard answers 409 naming the blocker and nothing is deleted.
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(409)
@@ -543,7 +543,7 @@ describe('DELETE /api/delete-supplier/:id', () => {
     // Once the booking is gone the delete succeeds and the cascade
     // runs as before (cars, date-based prices, avatar, contract file).
     await Booking.deleteOne({ _id: booking._id })
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -560,13 +560,13 @@ describe('DELETE /api/delete-supplier/:id', () => {
     await AdditionalDriver.deleteOne({ _id: additionalDriver._id })
 
     // test success (supplier not found)
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong supplier id)
-    res = await request(app)
+    res = await appRequest(app)
       .delete('/api/delete-supplier/0')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -577,7 +577,7 @@ describe('DELETE /api/delete-supplier/:id', () => {
     supplier = await User.findById(supplierId)
     expect(supplier).not.toBeNull()
     await supplier?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -617,7 +617,7 @@ describe('DELETE /api/delete-supplier/:id', () => {
       range: bookcarsTypes.CarRange.Midi,
     })
     await car.save()
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -664,7 +664,7 @@ describe('DELETE /api/delete-supplier/:id', () => {
       range: bookcarsTypes.CarRange.Midi,
     })
     await car.save()
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -757,7 +757,7 @@ describe('DELETE /api/delete-supplier/:id — R13-DATA-01 purge guards', () => {
     await cashSession.save()
 
     // The booking is the first blocker in guard order.
-    let res = await request(app)
+    let res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(409)
@@ -767,7 +767,7 @@ describe('DELETE /api/delete-supplier/:id — R13-DATA-01 purge guards', () => {
 
     // With the booking gone the rental payment blocks next.
     await Booking.deleteOne({ _id: booking._id })
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(409)
@@ -776,7 +776,7 @@ describe('DELETE /api/delete-supplier/:id — R13-DATA-01 purge guards', () => {
 
     // With the payment gone the invoice blocks.
     await RentalPayment.deleteOne({ _id: payment._id })
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(409)
@@ -784,7 +784,7 @@ describe('DELETE /api/delete-supplier/:id — R13-DATA-01 purge guards', () => {
 
     // With the invoice gone the open cash session blocks.
     await Invoice.deleteOne({ _id: invoice._id })
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(409)
@@ -793,14 +793,14 @@ describe('DELETE /api/delete-supplier/:id — R13-DATA-01 purge guards', () => {
     // R18 — ANY cash session (open or closed) blocks the purge: the
     // closed session is money history and is never cascade-deleted.
     await CashSession.updateOne({ _id: cashSession._id }, { status: bookcarsTypes.CashSessionStatus.Closed })
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(409)
     expect(res.text).toContain('PURGE_BLOCKED_CASH_SESSION')
     // Only once the session row itself is gone does the delete succeed.
     await CashSession.deleteOne({ _id: cashSession._id })
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -855,7 +855,7 @@ describe('DELETE /api/delete-supplier/:id — R13-DATA-01 purge guards', () => {
     const spy = jest.spyOn(Car, 'deleteMany').mockImplementationOnce(() => {
       throw new Error('R13-DATA-01 forced mid-cascade failure')
     })
-    const res = await request(app)
+    const res = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -866,7 +866,7 @@ describe('DELETE /api/delete-supplier/:id — R13-DATA-01 purge guards', () => {
     expect(await Car.findById(car._id)).not.toBeNull()
 
     // Retry without the fault: the delete succeeds.
-    const res2 = await request(app)
+    const res2 = await appRequest(app)
       .delete(`/api/delete-supplier/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res2.statusCode).toBe(200)
@@ -902,7 +902,7 @@ describe('POST /api/frontend-suppliers', () => {
       from: new Date(2024, 0, 1),
       to: new Date(2024, 1, 1),
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/frontend-suppliers')
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -912,7 +912,7 @@ describe('POST /api/frontend-suppliers', () => {
 
     // test failure (from missing)
     payload.from = undefined
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/frontend-suppliers')
       .send(payload)
     expect(res.statusCode).toBe(400)
@@ -920,14 +920,14 @@ describe('POST /api/frontend-suppliers', () => {
 
     // test failure (to missing)
     payload.to = undefined
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/frontend-suppliers')
       .send(payload)
     expect(res.statusCode).toBe(400)
     payload.to = new Date(2024, 1, 1)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/frontend-suppliers')
     expect(res.statusCode).toBe(400)
 
@@ -937,7 +937,7 @@ describe('POST /api/frontend-suppliers', () => {
     payload.carSpecs!.moreThanFiveSeats = undefined
     payload.seats = -1
     payload.mileage = [bookcarsTypes.Mileage.Unlimited]
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/frontend-suppliers')
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -949,7 +949,7 @@ describe('POST /api/frontend-suppliers', () => {
 
     // test success (carSpecs, seats)
     payload.mileage = [bookcarsTypes.Mileage.Limited]
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/frontend-suppliers')
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -957,7 +957,7 @@ describe('POST /api/frontend-suppliers', () => {
 
     // test success (no mileage)
     payload.mileage = []
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/frontend-suppliers')
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -966,7 +966,7 @@ describe('POST /api/frontend-suppliers', () => {
     // test success (mileage)
     payload.mileage = [bookcarsTypes.Mileage.Limited, bookcarsTypes.Mileage.Unlimited]
     payload.deposit = 1200
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/frontend-suppliers')
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -974,7 +974,7 @@ describe('POST /api/frontend-suppliers', () => {
 
     // test success (seats)
     payload.seats = 3
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/frontend-suppliers')
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -1039,11 +1039,11 @@ describe('R7-16 — a soft-deleted car does not surface in the frontend supplier
       to: new Date(2024, 1, 1),
     }
     try {
-      let res = await request(app).post('/api/frontend-suppliers').send(payload)
+      let res = await appRequest(app).post('/api/frontend-suppliers').send(payload)
       expect(res.statusCode).toBe(200)
       expect(res.body.length).toBe(3)
       await Car.updateOne({ _id: car._id }, { deletedAt: new Date() })
-      res = await request(app).post('/api/frontend-suppliers').send(payload)
+      res = await appRequest(app).post('/api/frontend-suppliers').send(payload)
       expect(res.statusCode).toBe(200)
       expect(res.body.length).toBe(2)
       expect(res.body.some((row: any) => String(row._id) === supplier._id.toString())).toBe(false)
@@ -1079,7 +1079,7 @@ describe('POST /api/admin-suppliers', () => {
       from: new Date(2024, 0, 1),
       to: new Date(2024, 1, 1),
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/admin-suppliers')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1087,7 +1087,7 @@ describe('POST /api/admin-suppliers', () => {
     expect(res.body.length).toBeGreaterThan(0)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/admin-suppliers')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -1098,7 +1098,7 @@ describe('POST /api/admin-suppliers', () => {
     payload.carSpecs!.moreThanFiveSeats = undefined
     payload.seats = -1
     payload.mileage = [bookcarsTypes.Mileage.Unlimited]
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/admin-suppliers')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1111,7 +1111,7 @@ describe('POST /api/admin-suppliers', () => {
 
     // test success (carSpecs, seats)
     payload.mileage = [bookcarsTypes.Mileage.Limited]
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/admin-suppliers')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1120,7 +1120,7 @@ describe('POST /api/admin-suppliers', () => {
 
     // test success (no mileage)
     payload.mileage = []
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/admin-suppliers')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1130,7 +1130,7 @@ describe('POST /api/admin-suppliers', () => {
     // test success (no mileage)
     payload.mileage = [bookcarsTypes.Mileage.Limited, bookcarsTypes.Mileage.Unlimited]
     payload.deposit = 1200
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/admin-suppliers')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1139,7 +1139,7 @@ describe('POST /api/admin-suppliers', () => {
 
     // test success (seats)
     payload.seats = 3
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/admin-suppliers')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1149,7 +1149,7 @@ describe('POST /api/admin-suppliers', () => {
 
     // test success (availability)
     payload.availability = [bookcarsTypes.Availablity.Available]
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/admin-suppliers')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1158,7 +1158,7 @@ describe('POST /api/admin-suppliers', () => {
 
     // test success (availability)
     payload.availability = [bookcarsTypes.Availablity.Unavailable]
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/admin-suppliers')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1167,7 +1167,7 @@ describe('POST /api/admin-suppliers', () => {
 
     // test success (availability)
     payload.availability = [bookcarsTypes.Availablity.Available, bookcarsTypes.Availablity.Unavailable]
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/admin-suppliers')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1177,7 +1177,7 @@ describe('POST /api/admin-suppliers', () => {
 
     // test success (no availability)
     payload.availability = []
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/admin-suppliers')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -1193,7 +1193,7 @@ describe('POST /api/create-contract', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-contract/en')
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', CONTRACT1_PATH)
@@ -1205,7 +1205,7 @@ describe('POST /api/create-contract', () => {
     await asyncFs.unlink(filePath)
 
     // test failure (file not sent)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-contract/en')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -1213,7 +1213,7 @@ describe('POST /api/create-contract', () => {
     // test failure (filename not valid)
     const invalidContract = path.join(env.CDN_TEMP_CONTRACTS, `${nanoid()}`)
     await asyncFs.copyFile(CONTRACT1_PATH, invalidContract)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-contract/en')
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', invalidContract)
@@ -1221,7 +1221,7 @@ describe('POST /api/create-contract', () => {
     await asyncFs.unlink(invalidContract)
 
     // test failure (language not valid)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-contract/english')
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', CONTRACT1_PATH)
@@ -1237,7 +1237,7 @@ describe('POST /api/update-contract/:id', () => {
 
     // test success (no initial contract)
     let supplier = await User.findById(SUPPLIER1_ID)
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/update-contract/${SUPPLIER1_ID}/en`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', CONTRACT1_PATH)
@@ -1250,7 +1250,7 @@ describe('POST /api/update-contract/:id', () => {
     expect(supplier?.contracts?.find((c) => c.language === 'en')?.file).toBe(filename)
 
     // test success (initial contract)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-contract/${SUPPLIER1_ID}/en`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', CONTRACT2_PATH)
@@ -1264,7 +1264,7 @@ describe('POST /api/update-contract/:id', () => {
     // test success (contract file does not exist)
     supplier!.contracts!.find((c) => c.language === 'en')!.file = `${nanoid()}.pdf`
     await supplier?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-contract/${SUPPLIER1_ID}/en`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', CONTRACT1_PATH)
@@ -1278,7 +1278,7 @@ describe('POST /api/update-contract/:id', () => {
     await supplier?.save()
 
     // test failure (file not sent)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-contract/${SUPPLIER1_ID}/en`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -1286,7 +1286,7 @@ describe('POST /api/update-contract/:id', () => {
     // test failure (filename not valid)
     const invalidContract = path.join(env.CDN_TEMP_CONTRACTS, `${nanoid()}`)
     await asyncFs.copyFile(CONTRACT1_PATH, invalidContract)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-contract/${SUPPLIER1_ID}/en`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', invalidContract)
@@ -1294,21 +1294,21 @@ describe('POST /api/update-contract/:id', () => {
     await asyncFs.unlink(invalidContract)
 
     // test failure (supplier not found)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-contract/${testHelper.GetRandromObjectIdAsString()}/en`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', CONTRACT1_PATH)
     expect(res.statusCode).toBe(204)
 
     // test failure (supplier id not valid)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/update-contract/0/en')
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', CONTRACT1_PATH)
     expect(res.statusCode).toBe(400)
 
     // test failure (language not valid)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/update-contract/${testHelper.GetRandromObjectIdAsString()}/english`)
       .set(env.X_ACCESS_TOKEN, token)
       .attach('file', CONTRACT1_PATH)
@@ -1329,7 +1329,7 @@ describe('POST /api/delete-contract/:id', () => {
     const filename = supplier?.contracts?.find((c) => c.language === 'en')?.file as string
     let imageExists = await helper.pathExists(path.join(env.CDN_CONTRACTS, filename))
     expect(imageExists).toBeTruthy()
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/delete-contract/${SUPPLIER1_ID}/en`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -1343,7 +1343,7 @@ describe('POST /api/delete-contract/:id', () => {
     expect(supplier).toBeTruthy()
     supplier!.contracts = undefined
     await supplier!.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-contract/${SUPPLIER1_ID}/en`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -1353,7 +1353,7 @@ describe('POST /api/delete-contract/:id', () => {
     expect(supplier).toBeTruthy()
     supplier!.contracts = [{ language: 'en', file: null }]
     await supplier!.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-contract/${SUPPLIER1_ID}/en`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -1363,25 +1363,25 @@ describe('POST /api/delete-contract/:id', () => {
     expect(supplier).toBeTruthy()
     supplier!.contracts = [{ language: 'en', file: `${nanoid()}.pdf` }]
     await supplier!.save()
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-contract/${SUPPLIER1_ID}/en`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
 
     // test failure (supplier not found)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-contract/${testHelper.GetRandromObjectIdAsString()}/en`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
 
     // test failure (supplier id not valid)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/delete-contract/invalid-id/en')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
 
     // test failure (language id not valid)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-contract/${testHelper.GetRandromObjectIdAsString()}/english`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -1401,7 +1401,7 @@ describe('POST /api/delete-temp-contract/:image', () => {
     }
 
     // test success (temp file exists)
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/delete-temp-contract/${CONTRACT1}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -1409,13 +1409,13 @@ describe('POST /api/delete-temp-contract/:image', () => {
     expect(tempImageExists).toBeFalsy()
 
     // test success (temp file not found)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/delete-temp-contract/unknown.pdf')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
 
     // test failure (temp file not valid)
-    // res = await request(app)
+    // res = await appRequest(app)
     //   .post('/api/delete-temp-contract/unknown')
     //   .set(env.X_ACCESS_TOKEN, token)
     // expect(res.statusCode).toBe(400)

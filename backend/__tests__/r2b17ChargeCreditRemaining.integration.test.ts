@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -102,10 +102,10 @@ const postPayment = async (bookingId: mongoose.Types.ObjectId, amount: number, p
   return p
 }
 
-const getDashboard = () => request(app).get('/api/dashboard/summary')
+const getDashboard = () => appRequest(app).get('/api/dashboard/summary')
   .query({ supplier: supplier._id.toString(), from: dstr(-30), to: dstr(30) })
   .set(env.X_ACCESS_TOKEN, adminToken)
-const getCollections = () => request(app).get('/api/rental-payments/collections-summary')
+const getCollections = () => appRequest(app).get('/api/rental-payments/collections-summary')
   .query({ supplier: supplier._id.toString() })
   .set(env.X_ACCESS_TOKEN, adminToken)
 
@@ -226,12 +226,12 @@ describe('R6-13 — Charge purpose cap in the payment dialog', () => {
   let chargeId: mongoose.Types.ObjectId
 
   const postHttp = (body: Record<string, unknown>) =>
-    request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
+    appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
       date: new Date().toISOString(), currency: 'MAD',
       method: bookcarsTypes.RentalPaymentMethod.Cash, ...body,
     })
   const purposeRemaining = (purpose: string) =>
-    request(app).get(`/api/rental-payments/bookings/${bookingId.toString()}/purpose-remaining`)
+    appRequest(app).get(`/api/rental-payments/bookings/${bookingId.toString()}/purpose-remaining`)
       .query({ purpose }).set(env.X_ACCESS_TOKEN, adminToken)
 
   beforeAll(async () => {
@@ -304,7 +304,7 @@ describe('R6-26 — Rent cap ignores Charge credits; VAT-inclusive Rent cap', ()
   let vatBookingId: mongoose.Types.ObjectId | undefined
 
   const purposeRemaining = (id: mongoose.Types.ObjectId, purpose: string) =>
-    request(app).get(`/api/rental-payments/bookings/${id.toString()}/purpose-remaining`)
+    appRequest(app).get(`/api/rental-payments/bookings/${id.toString()}/purpose-remaining`)
       .query({ purpose }).set(env.X_ACCESS_TOKEN, adminToken)
 
   beforeAll(async () => {
@@ -390,7 +390,7 @@ describe('R7-08 — collections summary adds VAT', () => {
   const vatBookingIds: mongoose.Types.ObjectId[] = []
   const vatPaymentIds: mongoose.Types.ObjectId[] = []
 
-  const getVatCollections = () => request(app).get('/api/rental-payments/collections-summary')
+  const getVatCollections = () => appRequest(app).get('/api/rental-payments/collections-summary')
     .set(env.X_ACCESS_TOKEN, vatSupplierToken)
 
   beforeAll(async () => {
@@ -496,12 +496,12 @@ describe('R8-08 — Charge credits are capped at the posted deposit net', () => 
   const chargeIds: mongoose.Types.ObjectId[] = []
 
   const postHttp = (body: Record<string, unknown>) =>
-    request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
+    appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
       date: new Date().toISOString(), currency: 'MAD',
       method: bookcarsTypes.RentalPaymentMethod.Cash, ...body,
     })
   const purposeRemaining = (id: mongoose.Types.ObjectId, purpose: string) =>
-    request(app).get(`/api/rental-payments/bookings/${id.toString()}/purpose-remaining`)
+    appRequest(app).get(`/api/rental-payments/bookings/${id.toString()}/purpose-remaining`)
       .query({ purpose }).set(env.X_ACCESS_TOKEN, adminToken)
   const makeChargeFixture = async (label: string, approvedAmount: number, depositPosted: number) => {
     const booking = await makeBooking(label, 1000)
@@ -576,12 +576,12 @@ describe('R8-35 — the Charge cap counts approved charges in the booking curren
   const chargeIds: mongoose.Types.ObjectId[] = []
 
   const postHttp = (body: Record<string, unknown>) =>
-    request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
+    appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
       date: new Date().toISOString(), currency: 'MAD',
       method: bookcarsTypes.RentalPaymentMethod.Cash, ...body,
     })
   const purposeRemaining = (id: mongoose.Types.ObjectId, purpose: string) =>
-    request(app).get(`/api/rental-payments/bookings/${id.toString()}/purpose-remaining`)
+    appRequest(app).get(`/api/rental-payments/bookings/${id.toString()}/purpose-remaining`)
       .query({ purpose }).set(env.X_ACCESS_TOKEN, adminToken)
 
   afterAll(async () => {

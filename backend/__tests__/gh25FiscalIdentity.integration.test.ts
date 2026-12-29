@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import zlib from 'zlib'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -77,7 +77,7 @@ const makeDraftInvoice = async (supplierId: mongoose.Types.ObjectId, bookingId: 
 }
 
 const issueInvoice = async (invoiceId: mongoose.Types.ObjectId) => {
-  const res = await request(app)
+  const res = await appRequest(app)
     .post(`/api/invoices/${invoiceId.toString()}/issue`)
     .set(env.X_ACCESS_TOKEN, adminToken)
     .send({})
@@ -89,7 +89,7 @@ const issueInvoice = async (invoiceId: mongoose.Types.ObjectId) => {
 // as a raw Buffer; pdf-lib Flate-compresses content streams, so search the
 // inflated streams too.
 const fetchPdf = async (invoiceId: mongoose.Types.ObjectId) => {
-  const res = await request(app)
+  const res = await appRequest(app)
     .get(`/api/invoices/${invoiceId.toString()}/pdf`)
     .set(env.X_ACCESS_TOKEN, adminToken)
     .buffer(true)
@@ -182,7 +182,7 @@ describe('GH-25 fiscal identity snapshot', () => {
     expect(res.body.status).toBe(bookcarsTypes.InvoiceStatus.Issued)
     expect(res.body.fiscalIdentity).toMatchObject(fiscal)
     // The list JSON exposes the supplier fiscal fields via populate too.
-    const listed = await request(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, adminToken)
+    const listed = await appRequest(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, adminToken)
     expect(listed.status).toBe(200)
     const row = (listed.body as any[]).find((item) => item._id === invoice._id.toString())
     expect(row).toBeTruthy()

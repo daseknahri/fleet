@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
@@ -48,65 +48,65 @@ afterAll(async () => {
 
 describe('Next pass - maintenance categories', () => {
   it('creates, lists, updates and deactivates categories, agency-isolated', async () => {
-    const created = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Entretien courant', color: '#2e7d32' })
+    const created = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Entretien courant', color: '#2e7d32' })
     expect(created.status).toBe(201); expect(created.body.name).toBe('Entretien courant'); expect(created.body.color).toBe('#2e7d32'); expect(created.body.active).toBe(true)
     ids.categories.push(created.body._id)
-    const listA = await request(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA)
+    const listA = await appRequest(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA)
     expect(listA.status).toBe(200); expect(listA.body.some((row: any) => row._id === created.body._id)).toBe(true)
-    const listB = await request(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenB)
+    const listB = await appRequest(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenB)
     expect(listB.status).toBe(200); expect(listB.body.some((row: any) => row._id === created.body._id)).toBe(false)
-    const adminList = await request(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, adminToken)
+    const adminList = await appRequest(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, adminToken)
     expect(adminList.status).toBe(200); expect(adminList.body.some((row: any) => row._id === created.body._id)).toBe(true)
-    const updated = await request(app).put(`/api/maintenance-categories/${created.body._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Entretien courant', color: '#1b5e20', active: false })
+    const updated = await appRequest(app).put(`/api/maintenance-categories/${created.body._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Entretien courant', color: '#1b5e20', active: false })
     expect(updated.status).toBe(200); expect(updated.body.color).toBe('#1b5e20'); expect(updated.body.active).toBe(false)
-    const activeOnly = await request(app).get('/api/maintenance-categories?active=true').set(env.X_ACCESS_TOKEN, tokenA)
+    const activeOnly = await appRequest(app).get('/api/maintenance-categories?active=true').set(env.X_ACCESS_TOKEN, tokenA)
     expect(activeOnly.status).toBe(200); expect(activeOnly.body.some((row: any) => row._id === created.body._id)).toBe(false)
-    const all = await request(app).get('/api/maintenance-categories?active=false').set(env.X_ACCESS_TOKEN, tokenA)
+    const all = await appRequest(app).get('/api/maintenance-categories?active=false').set(env.X_ACCESS_TOKEN, tokenA)
     expect(all.body.some((row: any) => row._id === created.body._id)).toBe(true)
   })
 
   it('refuses duplicate names in the same agency (case-insensitive) but allows the same name in another agency', async () => {
-    const first = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Pneus' })
+    const first = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Pneus' })
     expect(first.status).toBe(201); ids.categories.push(first.body._id)
-    const dup = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'pneus' })
+    const dup = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'pneus' })
     expect(dup.status).toBe(409)
-    const other = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenB).send({ name: 'Pneus' })
+    const other = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenB).send({ name: 'Pneus' })
     expect(other.status).toBe(201); ids.categories.push(other.body._id)
   })
 
   it('refuses an empty name and a bad colour', async () => {
-    expect((await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: '   ' })).status).toBe(400)
-    expect((await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Freins', color: 'red' })).status).toBe(400)
-    expect((await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Freins', color: '#12' })).status).toBe(400)
+    expect((await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: '   ' })).status).toBe(400)
+    expect((await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Freins', color: 'red' })).status).toBe(400)
+    expect((await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Freins', color: '#12' })).status).toBe(400)
   })
 
   it('wires a category onto expenses and schedules, and refuses another agency category', async () => {
-    const cat = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Moteur' })
+    const cat = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Moteur' })
     expect(cat.status).toBe(201); ids.categories.push(cat.body._id)
-    const otherCat = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenB).send({ name: 'Moteur B' })
+    const otherCat = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenB).send({ name: 'Moteur B' })
     expect(otherCat.status).toBe(201); ids.categories.push(otherCat.body._id)
-    const expense = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Repair, amount: 450, category: cat.body._id })
+    const expense = await appRequest(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Repair, amount: 450, category: cat.body._id })
     expect(expense.status).toBe(201); expect(expense.body.category?.name).toBe('Moteur'); ids.expenses.push(expense.body._id)
-    const foreignExpense = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Repair, amount: 10, category: otherCat.body._id })
+    const foreignExpense = await appRequest(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Repair, amount: 10, category: otherCat.body._id })
     expect(foreignExpense.status).toBe(400)
     // Merge (25 Dec): category:null re-resolves from the type - an
     // expense is never uncategorised in the one-list world.
-    const cleared = await request(app).put(`/api/maintenance-expenses/${expense.body._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Repair, amount: 450, category: null })
+    const cleared = await appRequest(app).put(`/api/maintenance-expenses/${expense.body._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Repair, amount: 450, category: null })
     expect(cleared.status).toBe(200); expect(cleared.body.category?.systemKey).toBe('repair')
-    const schedule = await request(app).post('/api/maintenance-schedules').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), type: bookcarsTypes.MaintenanceExpenseType.Maintenance, title: 'Vidange', nextDueDate: new Date(Date.now() + 86400000).toISOString(), intervalDays: 90, category: cat.body._id })
+    const schedule = await appRequest(app).post('/api/maintenance-schedules').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), type: bookcarsTypes.MaintenanceExpenseType.Maintenance, title: 'Vidange', nextDueDate: new Date(Date.now() + 86400000).toISOString(), intervalDays: 90, category: cat.body._id })
     expect(schedule.status).toBe(201); expect(schedule.body.category?.name).toBe('Moteur'); ids.schedules.push(schedule.body._id)
-    const foreignSchedule = await request(app).post('/api/maintenance-schedules').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), type: bookcarsTypes.MaintenanceExpenseType.Maintenance, title: 'Freins', nextDueDate: new Date(Date.now() + 86400000).toISOString(), intervalDays: 90, category: otherCat.body._id })
+    const foreignSchedule = await appRequest(app).post('/api/maintenance-schedules').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), type: bookcarsTypes.MaintenanceExpenseType.Maintenance, title: 'Freins', nextDueDate: new Date(Date.now() + 86400000).toISOString(), intervalDays: 90, category: otherCat.body._id })
     expect(foreignSchedule.status).toBe(400)
   })
 
   it('reports expenses by category (legacy type-only rows mapped to system categories)', async () => {
-    const cat = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenC).send({ name: 'Carrosserie' })
+    const cat = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenC).send({ name: 'Carrosserie' })
     expect(cat.status).toBe(201); ids.categories.push(cat.body._id)
-    const inCat = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenC).send({ car: carC._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Bodywork, amount: 111.11, category: cat.body._id })
+    const inCat = await appRequest(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenC).send({ car: carC._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Bodywork, amount: 111.11, category: cat.body._id })
     expect(inCat.status).toBe(201); ids.expenses.push(inCat.body._id)
-    const noCat = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenC).send({ car: carC._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Fuel, amount: 222.22 })
+    const noCat = await appRequest(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenC).send({ car: carC._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Fuel, amount: 222.22 })
     expect(noCat.status).toBe(201); ids.expenses.push(noCat.body._id)
-    const report = await request(app).get('/api/maintenance-expenses/report').set(env.X_ACCESS_TOKEN, tokenC)
+    const report = await appRequest(app).get('/api/maintenance-expenses/report').set(env.X_ACCESS_TOKEN, tokenC)
     expect(report.status).toBe(200)
     expect(report.body.byCategory).toEqual(expect.arrayContaining([
       expect.objectContaining({ category: cat.body._id, name: 'Carrosserie', total: 111.11, count: 1 }),
@@ -116,19 +116,19 @@ describe('Next pass - maintenance categories', () => {
   })
 
   it('refuses to delete a category in use, and deletes an unused one', async () => {
-    const used = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Utilisee' })
+    const used = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Utilisee' })
     expect(used.status).toBe(201); ids.categories.push(used.body._id)
-    const expense = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Repair, amount: 50, category: used.body._id })
+    const expense = await appRequest(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, tokenA).send({ car: carA._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Repair, amount: 50, category: used.body._id })
     expect(expense.status).toBe(201); ids.expenses.push(expense.body._id)
     // GH-36 fix-forward: category delete requires a reason (>= 3 chars);
     // a bare DELETE is refused 400 before the in-use 409 is reached.
-    const blocked = await request(app).delete(`/api/maintenance-categories/${used.body._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'category in use by an expense' })
+    const blocked = await appRequest(app).delete(`/api/maintenance-categories/${used.body._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'category in use by an expense' })
     expect(blocked.status).toBe(409)
-    const free = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Libre' })
+    const free = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: 'Libre' })
     expect(free.status).toBe(201); ids.categories.push(free.body._id)
-    const removed = await request(app).delete(`/api/maintenance-categories/${free.body._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'unused category cleanup' })
+    const removed = await appRequest(app).delete(`/api/maintenance-categories/${free.body._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'unused category cleanup' })
     expect(removed.status).toBe(200)
-    const list = await request(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA)
+    const list = await appRequest(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA)
     expect(list.body.some((row: any) => row._id === free.body._id)).toBe(false)
   })
 })

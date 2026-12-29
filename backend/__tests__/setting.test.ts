@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as settingController from '../src/controllers/settingController'
@@ -70,7 +70,7 @@ describe('Initialize settings', () => {
 describe('GET /api/settings', () => {
   it('should get settings', async () => {
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .get('/api/settings')
     expect(res.statusCode).toBe(200)
     expect(res.body.minPickupHours).toBeGreaterThanOrEqual(1)
@@ -88,7 +88,7 @@ describe('GET /api/settings', () => {
     jest.spyOn(Setting, 'findOne').mockImplementation(() => {
       throw new Error('DB error')
     })
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/settings')
     expect(res.statusCode).toBe(500)
     jest.restoreAllMocks()
@@ -117,7 +117,7 @@ describe('PUT /api/update-settings', () => {
       maxPickupDropoffHour: 19,
     }
 
-    let res = await request(app)
+    let res = await appRequest(app)
       .put('/api/update-settings')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -137,7 +137,7 @@ describe('PUT /api/update-settings', () => {
     // (Lane C 26 Dec) - 200 with the saved values, never a silent
     // 204 that stores nothing.
     await Setting.deleteMany({})
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-settings')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -156,7 +156,7 @@ describe('PUT /api/update-settings', () => {
     jest.spyOn(Setting, 'findOne').mockImplementation(() => {
       throw new Error('DB error')
     })
-    res = await request(app)
+    res = await appRequest(app)
       .put('/api/update-settings')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)

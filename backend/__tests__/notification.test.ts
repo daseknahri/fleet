@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as bookcarsTypes from ':bookcars-types'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import * as testHelper from './testHelper'
@@ -122,21 +122,21 @@ describe('GET /api/notification-counter/:userId', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success (expect result)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/notification-counter/${ADMIN_USER_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
     expect(res.body.count).toBe(2)
 
     // test success (expect no result)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/notification-counter/${SUPPLIER_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
     expect(res.body.count).toBe(0)
 
     // test failure (wrong user id)
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/notification-counter/0')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -150,14 +150,14 @@ describe('GET /api/notifications/:userId/:page/:size', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/notifications/${ADMIN_USER_ID}/${testHelper.PAGE}/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
     expect(res.body[0].resultData.length).toBe(2)
 
     // test failure (wrong page number)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/notifications/${ADMIN_USER_ID}/unkown/${testHelper.SIZE}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -172,7 +172,7 @@ describe('POST /api/mark-notifications-as-read/:userId', () => {
 
     // test success
     const payload = { ids: [NOTIFICATION1_ID, NOTIFICATION2_ID] }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/mark-notifications-as-read/${ADMIN_USER_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -182,14 +182,14 @@ describe('POST /api/mark-notifications-as-read/:userId', () => {
 
     // test success (no ids: empty mark is a plain 200, not 204)
     payload.ids = []
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/mark-notifications-as-read/${testHelper.getUserId()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
     expect(res.statusCode).toBe(200)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/mark-notifications-as-read/${testHelper.getUserId()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -204,7 +204,7 @@ describe('POST /api/mark-notifications-as-unread/:userId', () => {
 
     // test success
     const payload = { ids: [NOTIFICATION1_ID, NOTIFICATION2_ID] }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/mark-notifications-as-unread/${ADMIN_USER_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -214,14 +214,14 @@ describe('POST /api/mark-notifications-as-unread/:userId', () => {
 
     // test success (no ids: empty mark is a plain 200, not 204)
     payload.ids = []
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/mark-notifications-as-unread/${testHelper.getUserId()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
     expect(res.statusCode).toBe(200)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/mark-notifications-as-unread/${testHelper.getUserId()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -238,7 +238,7 @@ describe('POST /api/delete-notifications/:userId', () => {
     let notifications = await Notification.find({ user: ADMIN_USER_ID })
     expect(notifications.length).toBe(2)
     const payload = { ids: [NOTIFICATION1_ID, NOTIFICATION2_ID] }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/delete-notifications/${ADMIN_USER_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -249,14 +249,14 @@ describe('POST /api/delete-notifications/:userId', () => {
     expect(counter?.count).toBe(0)
 
     // test success (NotificationCounter not found: plain 200)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-notifications/${testHelper.getUserId()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
     expect(res.statusCode).toBe(200)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-notifications/${testHelper.getUserId()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -268,7 +268,7 @@ describe('POST /api/delete-notifications/:userId', () => {
 describe('Notification Broken Access Control & IDOR regression tests', () => {
   it('allows an authenticated user to read and count their own notifications', async () => {
     // 1. Get notifications
-    const resNotifs = await request(app)
+    const resNotifs = await appRequest(app)
       .get(`/api/notifications/${USER_A_ID}/1/10`)
       .set(env.X_ACCESS_TOKEN, USER_A_TOKEN)
     expect(resNotifs.statusCode).toBe(200)
@@ -276,7 +276,7 @@ describe('Notification Broken Access Control & IDOR regression tests', () => {
     expect(resNotifs.body[0].pageInfo[0].totalRecords).toBe(2)
 
     // 2. Get counter
-    const resCounter = await request(app)
+    const resCounter = await appRequest(app)
       .get(`/api/notification-counter/${USER_A_ID}`)
       .set(env.X_ACCESS_TOKEN, USER_A_TOKEN)
     expect(resCounter.statusCode).toBe(200)
@@ -285,13 +285,13 @@ describe('Notification Broken Access Control & IDOR regression tests', () => {
 
   it('prevents User A from reading User B notifications or counter by changing :userId', async () => {
     // User A attempts to read User B's notifications
-    const resNotifs = await request(app)
+    const resNotifs = await appRequest(app)
       .get(`/api/notifications/${USER_B_ID}/1/10`)
       .set(env.X_ACCESS_TOKEN, USER_A_TOKEN)
     expect(resNotifs.statusCode).toBe(403)
 
     // User A attempts to read User B's counter
-    const resCounter = await request(app)
+    const resCounter = await appRequest(app)
       .get(`/api/notification-counter/${USER_B_ID}`)
       .set(env.X_ACCESS_TOKEN, USER_A_TOKEN)
     expect(resCounter.statusCode).toBe(403)
@@ -299,7 +299,7 @@ describe('Notification Broken Access Control & IDOR regression tests', () => {
 
   it('prevents User A from marking User B notifications as read or unread', async () => {
     // User A attempts to mark User B's notifications as read by targeting User B's endpoint
-    const resRead = await request(app)
+    const resRead = await appRequest(app)
       .post(`/api/mark-notifications-as-read/${USER_B_ID}`)
       .set(env.X_ACCESS_TOKEN, USER_A_TOKEN)
       .send({ ids: [NOTIF_B1_ID] })
@@ -310,7 +310,7 @@ describe('Notification Broken Access Control & IDOR regression tests', () => {
     expect(notifB1?.isRead).toBe(false)
 
     // User A attempts to mark User B's notifications as unread
-    const resUnread = await request(app)
+    const resUnread = await appRequest(app)
       .post(`/api/mark-notifications-as-unread/${USER_B_ID}`)
       .set(env.X_ACCESS_TOKEN, USER_A_TOKEN)
       .send({ ids: [NOTIF_B1_ID] })
@@ -319,7 +319,7 @@ describe('Notification Broken Access Control & IDOR regression tests', () => {
 
   it('prevents User A from deleting User B notifications', async () => {
     // User A attempts to delete User B's notifications by targeting User B's endpoint
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/delete-notifications/${USER_B_ID}`)
       .set(env.X_ACCESS_TOKEN, USER_A_TOKEN)
       .send({ ids: [NOTIF_B1_ID] })
@@ -332,7 +332,7 @@ describe('Notification Broken Access Control & IDOR regression tests', () => {
 
   it('prevents bulk requests with mixed owned and foreign IDs from mutating foreign notifications', async () => {
     // User A sends mark-as-read for their own endpoint, but includes User B's notification ID
-    const resRead = await request(app)
+    const resRead = await appRequest(app)
       .post(`/api/mark-notifications-as-read/${USER_A_ID}`)
       .set(env.X_ACCESS_TOKEN, USER_A_TOKEN)
       .send({ ids: [NOTIF_A1_ID, NOTIF_B1_ID] })
@@ -351,7 +351,7 @@ describe('Notification Broken Access Control & IDOR regression tests', () => {
     expect(counterAAfterRead?.count).toBe(1)
 
     // User A sends mark-as-unread including User B's notification
-    const resUnread = await request(app)
+    const resUnread = await appRequest(app)
       .post(`/api/mark-notifications-as-unread/${USER_A_ID}`)
       .set(env.X_ACCESS_TOKEN, USER_A_TOKEN)
       .send({ ids: [NOTIF_A1_ID, NOTIF_B2_ID] })
@@ -364,7 +364,7 @@ describe('Notification Broken Access Control & IDOR regression tests', () => {
     expect(counterAAfterUnread?.count).toBe(2)
 
     // User A attempts to delete with mixed IDs (NOTIF_A1_ID and NOTIF_B1_ID)
-    const resDelete = await request(app)
+    const resDelete = await appRequest(app)
       .post(`/api/delete-notifications/${USER_A_ID}`)
       .set(env.X_ACCESS_TOKEN, USER_A_TOKEN)
       .send({ ids: [NOTIF_A1_ID, NOTIF_B1_ID] })
@@ -385,29 +385,29 @@ describe('Notification Broken Access Control & IDOR regression tests', () => {
 
   it('rejects notification endpoints when authentication is missing or invalid', async () => {
     // Missing token
-    let res = await request(app).get(`/api/notifications/${USER_A_ID}/1/10`)
+    let res = await appRequest(app).get(`/api/notifications/${USER_A_ID}/1/10`)
     expect(res.statusCode).toBe(403)
 
-    res = await request(app).get(`/api/notification-counter/${USER_A_ID}`)
+    res = await appRequest(app).get(`/api/notification-counter/${USER_A_ID}`)
     expect(res.statusCode).toBe(403)
 
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/mark-notifications-as-read/${USER_A_ID}`)
       .send({ ids: [NOTIF_A2_ID] })
     expect(res.statusCode).toBe(403)
 
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/mark-notifications-as-unread/${USER_A_ID}`)
       .send({ ids: [NOTIF_A2_ID] })
     expect(res.statusCode).toBe(403)
 
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/delete-notifications/${USER_A_ID}`)
       .send({ ids: [NOTIF_A2_ID] })
     expect(res.statusCode).toBe(403)
 
     // Invalid token
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/notifications/${USER_A_ID}/1/10`)
       .set(env.X_ACCESS_TOKEN, 'invalid-jwt-token')
     expect(res.statusCode).toBe(401)

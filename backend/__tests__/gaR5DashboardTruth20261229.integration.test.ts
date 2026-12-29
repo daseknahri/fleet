@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -74,7 +74,7 @@ const snapshot = (rentalTotal: number, depositAmount: number) => ({
   quotedAt: new Date(),
 })
 
-const get = (path: string) => request(app).get(path).set(env.X_ACCESS_TOKEN, adminToken)
+const get = (path: string) => appRequest(app).get(path).set(env.X_ACCESS_TOKEN, adminToken)
 
 beforeAll(async () => {
   app = (await import('../src/app')).default
@@ -203,7 +203,7 @@ afterAll(async () => {
 
 describe('R5 dashboard truth', () => {
   it('booking list read-model: unpaid approved damage is outstanding, never paid-in-full', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/bookings/1/10/en')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({

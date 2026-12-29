@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -179,7 +179,7 @@ describe('GH-39 search entry guards', () => {
   })
 
   test('getFrontendCars with to before from returns 400 Invalid rental dates', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/frontend-cars/1/10')
       .send(carsPayload(new Date(Date.now() + 3 * DAY), new Date(Date.now() + 1 * DAY)))
     expect(res.status).toBe(400)
@@ -187,14 +187,14 @@ describe('GH-39 search entry guards', () => {
   })
 
   test('getFrontendCars with a valid range returns 200', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/frontend-cars/1/10')
       .send(carsPayload(new Date(Date.now() + 1 * DAY), new Date(Date.now() + 3 * DAY)))
     expect(res.status).toBe(200)
   })
 
   test('getFrontendSuppliers with to before from returns 400 Invalid rental dates', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/frontend-suppliers')
       .send(carsPayload(new Date(Date.now() + 3 * DAY), new Date(Date.now() + 1 * DAY)))
     expect(res.status).toBe(400)
@@ -202,14 +202,14 @@ describe('GH-39 search entry guards', () => {
   })
 
   test('getFrontendSuppliers with a valid range returns 200', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/frontend-suppliers')
       .send(carsPayload(new Date(Date.now() + 1 * DAY), new Date(Date.now() + 3 * DAY)))
     expect(res.status).toBe(200)
   })
 
   test('amend with inverted dates returns 400 (regression lock)', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${bookingId}/amend`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ reason: 'GH-39 regression test', from: new Date(Date.now() + 3 * DAY), to: new Date(Date.now() + 1 * DAY) })

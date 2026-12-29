@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -37,9 +37,9 @@ let location: any
 let locationValue: any
 const userIds: mongoose.Types.ObjectId[] = []
 
-const post = (path: string) => request(app).post(path).set(env.X_ACCESS_TOKEN, ownerToken)
-const put = (path: string) => request(app).put(path).set(env.X_ACCESS_TOKEN, ownerToken)
-const get = (path: string) => request(app).get(path).set(env.X_ACCESS_TOKEN, ownerToken)
+const post = (path: string) => appRequest(app).post(path).set(env.X_ACCESS_TOKEN, ownerToken)
+const put = (path: string) => appRequest(app).put(path).set(env.X_ACCESS_TOKEN, ownerToken)
+const get = (path: string) => appRequest(app).get(path).set(env.X_ACCESS_TOKEN, ownerToken)
 
 beforeAll(async () => {
   await databaseHelper.connect(env.DB_URI, false, false)

@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -68,7 +68,7 @@ const snapshot = {
 }
 
 const allStatuses = Object.values(bookcarsTypes.BookingStatus)
-const postPicker = (body: Record<string, unknown>, token = adminToken) => request(app)
+const postPicker = (body: Record<string, unknown>, token = adminToken) => appRequest(app)
   .post('/api/bookings/picker')
   .set(env.X_ACCESS_TOKEN, token)
   .send(body)
@@ -270,7 +270,7 @@ describe('R19 slim booking picker', () => {
     }
     expect((await postPicker({ suppliers: ['nope'] })).status).toBe(400)
     expect((await postPicker({ suppliers: [], statuses: ['nope'] })).status).toBe(400)
-    const anon = await request(app).post('/api/bookings/picker').send({ suppliers: [] })
+    const anon = await appRequest(app).post('/api/bookings/picker').send({ suppliers: [] })
     expect([401, 403]).toContain(anon.status)
   }, 60000)
 
@@ -278,7 +278,7 @@ describe('R19 slim booking picker', () => {
     const picker = await postPicker({
       suppliers: [supplierA._id.toString()], statuses: allStatuses, page: 1, size: 1000,
     })
-    const full = await request(app)
+    const full = await appRequest(app)
       .post('/api/bookings/1/1000/en')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ suppliers: [supplierA._id.toString()], statuses: allStatuses })
@@ -300,7 +300,7 @@ describe('R19 slim booking picker', () => {
     expect(missing.map((m) => m.indexName)).toContain('booking_supplier_payment_due')
 
     databaseHelper.setMissingPerfIndexes(missing)
-    const health = await request(app).get('/health')
+    const health = await appRequest(app).get('/health')
     expect(health.body.indexes).toBe('missing')
     expect(health.body.missingPerfIndexes).toContain('Booking.booking_supplier_payment_due')
     expect(health.body.missingIndexes).toContain('Booking.booking_supplier_payment_due')

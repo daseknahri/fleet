@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -153,7 +153,7 @@ const paymentsOf = async (bookingId: mongoose.Types.ObjectId) =>
   RentalPayment.find({ booking: bookingId }).sort({ purpose: 1, createdAt: 1 }).lean()
 
 const cancelAsAdmin = (bookingId: string, body: object) =>
-  request(app).post(`/api/bookings/${bookingId}/cancel`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
+  appRequest(app).post(`/api/bookings/${bookingId}/cancel`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
 
 const mockPayPalOrderWithCapture = (orderId: string, captureId: string, amount: string) => {
   paypalGetOrder.mockResolvedValue({
@@ -401,7 +401,7 @@ describe('F3 / W1 #1 — staff cancel of paid/deposit bookings', () => {
     await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 1000, 'stripe', 'pi_f3_frees_car')
     const cancelled = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled', refundDecision: 'none' })
     expect(cancelled.status).toBe(200)
-    const rebook = await request(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const rebook = await appRequest(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
       booking: {
         supplier: fixture.supplier._id.toString(), car: fixture.car._id.toString(), driver: fixture.driver._id.toString(),
         pickupLocation: fixture.location._id.toString(), dropOffLocation: fixture.location._id.toString(),
@@ -423,11 +423,11 @@ describe('F3 / W1 #1 — staff cancel of paid/deposit bookings', () => {
     })
     fixtureUserIds.push(otherSupplier._id)
     const otherToken = await authHelper.encryptJWT({ id: otherSupplier._id.toString() })
-    const cross = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/cancel`)
+    const cross = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/cancel`)
       .set(env.X_ACCESS_TOKEN, otherToken).send({ reason: 'Customer cancelled', refundDecision: 'none' })
     expect(cross.status).toBe(403)
     const driverToken = await authHelper.encryptJWT({ id: fixture.driver._id.toString() })
-    const customer = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/cancel`)
+    const customer = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/cancel`)
       .set(env.X_ACCESS_TOKEN, driverToken).send({ reason: 'Customer cancelled', refundDecision: 'none' })
     expect(customer.status).toBe(403)
     const booking = await Booking.findById(fixture.booking._id).lean()
@@ -438,7 +438,7 @@ describe('F3 / W1 #1 — staff cancel of paid/deposit bookings', () => {
 describe('F3 / W1 #18 — Cancelled is no longer a bare 400 dead-end', () => {
   it('updateStatus to Cancelled from Paid refuses with the cancel-workflow redirect', async () => {
     const fixture = await makeFixture('status-paid-cancel', { status: bookcarsTypes.BookingStatus.Paid })
-    const response = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const response = await appRequest(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
       ids: [fixture.booking._id.toString()], status: bookcarsTypes.BookingStatus.Cancelled,
     })
     expect(response.status).toBe(400)
@@ -449,7 +449,7 @@ describe('F3 / W1 #18 — Cancelled is no longer a bare 400 dead-end', () => {
 
   it('update to Cancelled from Paid refuses with the cancel-workflow redirect', async () => {
     const fixture = await makeFixture('update-paid-cancel', { status: bookcarsTypes.BookingStatus.Paid })
-    const response = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const response = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
       booking: {
         _id: fixture.booking._id.toString(), supplier: fixture.supplier._id.toString(),
         car: fixture.car._id.toString(), driver: fixture.driver._id.toString(),
@@ -466,7 +466,7 @@ describe('F3 / W1 #18 — Cancelled is no longer a bare 400 dead-end', () => {
 
   it('updateStatus to Cancelled from Pending succeeds and sets lifecycle Cancelled', async () => {
     const fixture = await makeFixture('status-pending-cancel')
-    const response = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const response = await appRequest(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
       ids: [fixture.booking._id.toString()], status: bookcarsTypes.BookingStatus.Cancelled, reason: 'Pending cancel test',
     })
     expect(response.status).toBe(200)
@@ -482,7 +482,7 @@ describe('F3 / W1 #3 — one payment path (Wave 1.1: confirmManualPayment delete
   // money: it posts with a UUID idempotency key and derives the booking
   // status from the ledger via refreshBookingPaymentStatus.
   const postCash = (bookingId: mongoose.Types.ObjectId, amount: number, purpose: bookcarsTypes.RentalPaymentPurpose, key: string) =>
-    request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
+    appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
       booking: bookingId.toString(), date: new Date(), amount,
       method: bookcarsTypes.RentalPaymentMethod.Cash, purpose, idempotencyKey: key,
     })
@@ -505,7 +505,7 @@ describe('F3 / W1 #3 — one payment path (Wave 1.1: confirmManualPayment delete
     expect(response.status).toBe(201)
     const booking = await Booking.findById(fixture.booking._id).lean()
     expect(booking?.status).toBe(bookcarsTypes.BookingStatus.Pending)
-    const overdue = await request(app).get('/api/rental-payments/overdue').set(env.X_ACCESS_TOKEN, adminToken)
+    const overdue = await appRequest(app).get('/api/rental-payments/overdue').set(env.X_ACCESS_TOKEN, adminToken)
     expect(overdue.status).toBe(200)
     const row = (overdue.body.rows as any[]).find((r) => r.booking._id === fixture.booking._id.toString())
     expect(row?.outstandingBalance).toBe(600)
@@ -546,7 +546,7 @@ describe('F3 / W1 #3 — one payment path (Wave 1.1: confirmManualPayment delete
   })
   it('a full rent posting on the Payments page flips the booking to Paid by itself', async () => {
     const fixture = await makeFixture('confirm-via-payments-page')
-    const response = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const response = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
       booking: fixture.booking._id.toString(), date: new Date(), amount: 1000, idempotencyKey: `w1-confirm-${rand()}`,
       method: bookcarsTypes.RentalPaymentMethod.Cash, purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
     })
@@ -559,11 +559,11 @@ describe('F3 / W1 #3 — one payment path (Wave 1.1: confirmManualPayment delete
 describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of a paid booking', () => {
   const requestCancelAsDriver = async (fixture: any) => {
     const driverToken = await authHelper.encryptJWT({ id: fixture.driver._id.toString() })
-    return request(app).post(`/api/cancel-booking/${fixture.booking._id.toString()}`).set(env.X_ACCESS_TOKEN, driverToken)
+    return appRequest(app).post(`/api/cancel-booking/${fixture.booking._id.toString()}`).set(env.X_ACCESS_TOKEN, driverToken)
   }
 
   const queueAsAdmin = async (supplierId: string) =>
-    request(app).post('/api/cancel-requests/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({ suppliers: [supplierId] })
+    appRequest(app).post('/api/cancel-requests/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({ suppliers: [supplierId] })
 
   it('customer cancel request lands in the queue with the amounts at stake; approve cancels it', async () => {
     const fixture = await makeFixture('queue-approve', { status: bookcarsTypes.BookingStatus.Paid })
@@ -579,7 +579,7 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
     expect(rows[0].depositPaid).toBe(0)
     expect(rows[0].outstandingBalance).toBe(0)
     expect(rows[0].requestedAt).toBeTruthy()
-    const decided = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
+    const decided = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
       .set(env.X_ACCESS_TOKEN, adminToken).send({ decision: 'approve', reason: 'Customer cancelled before pickup', refundDecision: 'none' })
     expect(decided.status).toBe(200)
     expect(decided.body.booking.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
@@ -592,7 +592,7 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
     const fixture = await makeFixture('queue-deny', { status: bookcarsTypes.BookingStatus.Paid })
     const requested = await requestCancelAsDriver(fixture)
     expect(requested.status).toBe(200)
-    const denied = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
+    const denied = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
       .set(env.X_ACCESS_TOKEN, adminToken).send({ decision: 'deny', reason: 'Outside the cancellation window' })
     expect(denied.status).toBe(200)
     expect(denied.body.status).toBe(bookcarsTypes.BookingStatus.Paid)
@@ -622,12 +622,12 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
 
   it('decide without a pending request refuses 409, and approve without a refund decision defaults to D2 full (NEW-P2-05)', async () => {
     const fixture = await makeFixture('queue-no-request', { status: bookcarsTypes.BookingStatus.Paid })
-    const noRequest = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
+    const noRequest = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
       .set(env.X_ACCESS_TOKEN, adminToken).send({ decision: 'approve', reason: 'Customer cancelled', refundDecision: 'none' })
     expect(noRequest.status).toBe(409)
     expect(noRequest.text).toContain('NO_CANCEL_REQUEST')
     await requestCancelAsDriver(fixture)
-    const noDecision = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
+    const noDecision = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
       .set(env.X_ACCESS_TOKEN, adminToken).send({ decision: 'approve', reason: 'Customer cancelled' })
     // NEW-P2-05 (D2): an omitted refund decision defaults to 'full' (full-per-policy) instead of 400ing.
     expect(noDecision.status).toBe(200)
@@ -641,7 +641,7 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
     await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 1000, 'paypal', 'order_f3_paypal_full')
     mockPayPalOrderWithCapture('order_f3_paypal_full', 'cap_f3_paypal_full', '1000')
     await requestCancelAsDriver(fixture)
-    const decided = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
+    const decided = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/decide-cancel-request`)
       .set(env.X_ACCESS_TOKEN, adminToken).send({ decision: 'approve', reason: 'Customer cancelled', refundDecision: 'full' })
     expect(decided.status).toBe(200)
     expect(decided.body.refund.status).toBe('refunded')
@@ -659,7 +659,7 @@ describe('F3 / W1 #9 + W4 GAP-11 — cancel-request queue and customer cancel of
     })
     fixtureUserIds.push(otherSupplier._id)
     const otherToken = await authHelper.encryptJWT({ id: otherSupplier._id.toString() })
-    const queue = await request(app).post('/api/cancel-requests/1/30/en')
+    const queue = await appRequest(app).post('/api/cancel-requests/1/30/en')
       .set(env.X_ACCESS_TOKEN, otherToken).send({ suppliers: [otherSupplier._id.toString()] })
     expect(queue.status).toBe(200)
     expect((queue.body[0].resultData as any[])).toHaveLength(0)
@@ -670,7 +670,7 @@ describe('F3 / W1 #11 — handover payment gate', () => {
   // GA5: a handover now requires its readings (odometer + fuel) - the
   // payment-gate tests hand over with a realistic body.
   const handoverAsAdmin = (fixture: any, body: object = { occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, photoFiles: ['handover.jpg'] }) =>
-    request(app).post(`/api/contract-operations/${fixture.booking._id.toString()}/handover?supplier=${fixture.supplier._id.toString()}`)
+    appRequest(app).post(`/api/contract-operations/${fixture.booking._id.toString()}/handover?supplier=${fixture.supplier._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, adminToken).send(body)
 
   it('refuses handover on an unpaid Pending booking, naming the outstanding balance', async () => {
@@ -685,7 +685,7 @@ describe('F3 / W1 #11 — handover payment gate', () => {
 
   it('allows handover once the payment is confirmed (cash at the counter, then handover)', async () => {
     const fixture = await makeFixture('handover-after-confirm')
-    const confirmed = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const confirmed = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
       booking: fixture.booking._id.toString(), date: new Date(), amount: 1000,
       method: bookcarsTypes.RentalPaymentMethod.Cash, purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
       idempotencyKey: `w1-handover-${rand()}`,
@@ -695,7 +695,7 @@ describe('F3 / W1 #11 — handover payment gate', () => {
     expect(paid?.status).toBe(bookcarsTypes.BookingStatus.Paid)
     // 2.2: handover also requires the refundable deposit collected —
     // the counter takes rent + deposit together before the keys.
-    const deposit = await request(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const deposit = await appRequest(app).post('/api/rental-payments').set(env.X_ACCESS_TOKEN, adminToken).send({
       booking: fixture.booking._id.toString(), date: new Date(), amount: 250,
       method: bookcarsTypes.RentalPaymentMethod.Cash, purpose: bookcarsTypes.RentalPaymentPurpose.Deposit,
       idempotencyKey: `w1-handover-deposit-${rand()}`,

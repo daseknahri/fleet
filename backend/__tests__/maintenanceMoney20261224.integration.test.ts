@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -97,7 +97,7 @@ afterAll(async () => {
 })
 
 describe('maintenance expense money integrity (Track B)', () => {
-  const recordPayment = (method: bookcarsTypes.RentalPaymentMethod, amount: number) => request(app)
+  const recordPayment = (method: bookcarsTypes.RentalPaymentMethod, amount: number) => appRequest(app)
     .post(`/api/maintenance-expenses/${expenseId}/payments`)
     .set(env.X_ACCESS_TOKEN, adminToken)
     .send({ date: new Date().toISOString(), amount, method })
@@ -109,20 +109,20 @@ describe('maintenance expense money integrity (Track B)', () => {
     ids.payments.push(new mongoose.Types.ObjectId(cardPaymentId))
     expect(res.body.payment.bankMovement ?? null).toBeNull()
 
-    const unlinked = await request(app)
+    const unlinked = await appRequest(app)
       .get('/api/maintenance-expenses/unlinked-payments')
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(unlinked.status).toBe(200)
     expect(unlinked.body.some((row: { _id: string }) => row._id === cardPaymentId)).toBe(true)
 
-    const session = await request(app)
+    const session = await appRequest(app)
       .post('/api/cash/sessions')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ account: bookcarsTypes.CashAccountType.Bank, supplier: supplierId })
     expect(session.status).toBe(201)
     ids.sessions.push(new mongoose.Types.ObjectId(session.body._id))
 
-    const link = await request(app)
+    const link = await appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${cardPaymentId}/link-bank-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ bankSessionId: session.body._id })
@@ -130,7 +130,7 @@ describe('maintenance expense money integrity (Track B)', () => {
     expect(link.body.movement.direction).toBe(bookcarsTypes.CashMovementDirection.Out)
     expect(link.body.movement.account).toBe(bookcarsTypes.CashAccountType.Bank)
 
-    const after = await request(app)
+    const after = await appRequest(app)
       .get('/api/maintenance-expenses/unlinked-payments')
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(after.body.some((row: { _id: string }) => row._id === cardPaymentId)).toBe(false)
@@ -148,7 +148,7 @@ describe('maintenance expense money integrity (Track B)', () => {
   })
 
   test('editing the amount below already-paid is blocked plainly', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .put(`/api/maintenance-expenses/${expenseId}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -160,7 +160,7 @@ describe('maintenance expense money integrity (Track B)', () => {
   })
 
   test('changing a money field with payments requires a reason, then succeeds with one', async () => {
-    const noReason = await request(app)
+    const noReason = await appRequest(app)
       .put(`/api/maintenance-expenses/${expenseId}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -170,7 +170,7 @@ describe('maintenance expense money integrity (Track B)', () => {
     expect(noReason.status).toBe(400)
     expect(noReason.text).toContain('EXPENSE_EDIT_REASON_REQUIRED')
 
-    const withReason = await request(app)
+    const withReason = await appRequest(app)
       .put(`/api/maintenance-expenses/${expenseId}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -183,7 +183,7 @@ describe('maintenance expense money integrity (Track B)', () => {
   })
 
   test('deleting a paid expense is blocked with a coded plain refusal', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .delete(`/api/maintenance-expenses/${expenseId}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ reason: 'entered by mistake' })
@@ -193,14 +193,14 @@ describe('maintenance expense money integrity (Track B)', () => {
   })
 
   test('reversing a payment nets the journal, recomputes paid, and replays idempotently', async () => {
-    const noReason = await request(app)
+    const noReason = await appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${cardPaymentId}/reverse`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({})
     expect(noReason.status).toBe(400)
     expect(noReason.text).toContain('EXPENSE_REVERSAL_REASON_REQUIRED')
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${cardPaymentId}/reverse`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ reason: 'card payment was a duplicate' })
@@ -210,7 +210,7 @@ describe('maintenance expense money integrity (Track B)', () => {
     expect(res.body.movement.direction).toBe(bookcarsTypes.CashMovementDirection.In)
     expect(res.body.movement.amount).toBe(100)
 
-    const replay = await request(app)
+    const replay = await appRequest(app)
       .post(`/api/maintenance-expenses/${expenseId}/payments/${cardPaymentId}/reverse`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ reason: 'card payment was a duplicate' })
@@ -242,7 +242,7 @@ describe('maintenance expense money integrity (Track B)', () => {
     })
     ids.schedules.push(schedule._id)
 
-    const mechanicDelete = await request(app)
+    const mechanicDelete = await appRequest(app)
       .delete(`/api/maintenance-schedules/${schedule._id.toString()}?supplier=${supplierId}`)
       .set(env.X_ACCESS_TOKEN, mechanicToken)
       .send({ reason: 'mechanic trying to unblock the car' })
@@ -250,13 +250,13 @@ describe('maintenance expense money integrity (Track B)', () => {
     expect(mechanicDelete.text).toContain('SCHEDULE_DELETE_FORBIDDEN')
     expect(await MaintenanceSchedule.findById(schedule._id)).toBeTruthy()
 
-    const noReason = await request(app)
+    const noReason = await appRequest(app)
       .delete(`/api/maintenance-schedules/${schedule._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({})
     expect(noReason.status).toBe(400)
 
-    const ownerDelete = await request(app)
+    const ownerDelete = await appRequest(app)
       .delete(`/api/maintenance-schedules/${schedule._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ reason: 'car sold, schedule no longer needed' })

@@ -2,7 +2,7 @@ import 'dotenv/config'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -51,8 +51,8 @@ const makeCar = async (name: string, extra: Record<string, unknown>) => {
   carIds.push(car._id)
   return car
 }
-const post = (p: string) => request(app).post(p).set(env.X_ACCESS_TOKEN, ownerToken)
-const get = (p: string) => request(app).get(p).set(env.X_ACCESS_TOKEN, ownerToken)
+const post = (p: string) => appRequest(app).post(p).set(env.X_ACCESS_TOKEN, ownerToken)
+const get = (p: string) => appRequest(app).get(p).set(env.X_ACCESS_TOKEN, ownerToken)
 
 beforeAll(async () => {
   await databaseHelper.connect(env.DB_URI, false, false)

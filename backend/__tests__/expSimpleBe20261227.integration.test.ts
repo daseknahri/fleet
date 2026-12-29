@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import * as bookcarsTypes from ':bookcars-types'
@@ -54,8 +54,8 @@ const iso = (d: Date) => d.toISOString()
 let supplier: any
 let ownerToken: string
 let car: any
-const post = (path: string) => request(app).post(path).set(env.X_ACCESS_TOKEN, ownerToken)
-const get = (path: string) => request(app).get(path).set(env.X_ACCESS_TOKEN, ownerToken)
+const post = (path: string) => appRequest(app).post(path).set(env.X_ACCESS_TOKEN, ownerToken)
+const get = (path: string) => appRequest(app).get(path).set(env.X_ACCESS_TOKEN, ownerToken)
 const dueItems = async (month: string) => {
   const res = await get(`/api/recurring-obligations/due?month=${month}`)
   expect(res.status).toBe(200)

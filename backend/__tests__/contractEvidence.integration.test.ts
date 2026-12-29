@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -63,21 +63,21 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
   // GA-P2-SEC-FIX-01: real JFIF bytes - the previous plain-text fixture was itself
   // the extension-spoof pattern that F-SEC-2 content validation now rejects.
   const photoBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xd9])
-  const upload = await request(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, token)
+  const upload = await appRequest(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, token)
     .attach('file', photoBytes, { filename: 'evidence.jpg', contentType: 'image/jpeg' })
   expect(upload.status).toBe(201); expect(upload.body.kind).toBe('photo'); ownedFiles.push(upload.body.filename)
-  const fetched = await request(app).get(`${base}/files/${upload.body.filename}`).set(env.X_ACCESS_TOKEN, token)
+  const fetched = await appRequest(app).get(`${base}/files/${upload.body.filename}`).set(env.X_ACCESS_TOKEN, token)
   expect(fetched.status).toBe(200); expect(Buffer.from(fetched.body).toString('hex')).toBe(photoBytes.toString('hex'))
-  const otherDenied = await request(app).get(`${base}/files/${upload.body.filename}`).set(env.X_ACCESS_TOKEN, otherToken)
+  const otherDenied = await appRequest(app).get(`${base}/files/${upload.body.filename}`).set(env.X_ACCESS_TOKEN, otherToken)
   expect(otherDenied.status).toBe(404)
-  const deleted = await request(app).delete(`${base}/files/${upload.body.filename}`).set(env.X_ACCESS_TOKEN, token)
+  const deleted = await appRequest(app).delete(`${base}/files/${upload.body.filename}`).set(env.X_ACCESS_TOKEN, token)
   expect(deleted.status).toBe(200); ownedFiles.pop()
   // Next pass - the inspections below need a photo each: upload one per
   // leg (the returned filename is the stored name).
-  const handoverUpload = await request(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, token)
+  const handoverUpload = await appRequest(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, token)
     .attach('file', photoBytes, { filename: 'handover.jpg', contentType: 'image/jpeg' })
   expect(handoverUpload.status).toBe(201); ownedFiles.push(handoverUpload.body.filename)
-  const returnUpload = await request(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, token)
+  const returnUpload = await appRequest(app).post(`${base}/files`).set(env.X_ACCESS_TOKEN, token)
     .attach('file', photoBytes, { filename: 'return.jpg', contentType: 'image/jpeg' })
   expect(returnUpload.status).toBe(201); ownedFiles.push(returnUpload.body.filename)
   // 2.2: handover is balance-based now — the fixture's Paid status
@@ -97,29 +97,29 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
     purpose: types.RentalPaymentPurpose.Deposit,
     source: types.RentalPaymentSource.Manual, actorId: supplier._id,
   })
-  const handover = await request(app).post(`${base}/handover`).set(env.X_ACCESS_TOKEN, token).send({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: [handoverUpload.body.filename] })
+  const handover = await appRequest(app).post(`${base}/handover`).set(env.X_ACCESS_TOKEN, token).send({ occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: [handoverUpload.body.filename] })
   expect(handover.status).toBe(201); ids.inspections.push(handover.body.inspection._id)
-  const returned = await request(app).post(`${base}/return`).set(env.X_ACCESS_TOKEN, token).send({ occurredAt: new Date().toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Small bumper mark', photoFiles: [returnUpload.body.filename] })
+  const returned = await appRequest(app).post(`${base}/return`).set(env.X_ACCESS_TOKEN, token).send({ occurredAt: new Date().toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Small bumper mark', photoFiles: [returnUpload.body.filename] })
   expect(returned.status).toBe(201); ids.inspections.push(returned.body.inspection._id); expect(returned.body.booking.lifecycle).toBe(types.ContractLifecycle.ReturnReview)
-  const charge = await request(app).post(`${base}/charges`).set(env.X_ACCESS_TOKEN, token).send({ type: types.ContractChargeType.Damage, amount: 150, currency: 'MAD', reason: 'Bumper mark review' })
+  const charge = await appRequest(app).post(`${base}/charges`).set(env.X_ACCESS_TOKEN, token).send({ type: types.ContractChargeType.Damage, amount: 150, currency: 'MAD', reason: 'Bumper mark review' })
   expect(charge.status).toBe(201); ids.charges.push(charge.body._id)
   // 2026-12-23 owner ruling: an Owner-created charge below the
   // approvals threshold is auto-approved at creation (who/when
   // stamped); deciding it again is idempotent, never a flip.
   expect(charge.body.status).toBe(types.ApprovalDecision.Approved)
-  const decision = await request(app).post(`${base}/charges/${charge.body._id}/decide`).set(env.X_ACCESS_TOKEN, adminToken).send({ decision: types.ApprovalDecision.Approved, note: 'Reviewed with return inspection' })
+  const decision = await appRequest(app).post(`${base}/charges/${charge.body._id}/decide`).set(env.X_ACCESS_TOKEN, adminToken).send({ decision: types.ApprovalDecision.Approved, note: 'Reviewed with return inspection' })
   expect(decision.status).toBe(200); expect(decision.body.status).toBe(types.ApprovalDecision.Approved)
-  const snapshot = await request(app).post(`${base}/snapshots`).set(env.X_ACCESS_TOKEN, token)
+  const snapshot = await appRequest(app).post(`${base}/snapshots`).set(env.X_ACCESS_TOKEN, token)
   expect(snapshot.status).toBe(201); ids.snapshots.push(snapshot.body._id); expect(snapshot.body.version).toBe(1); expect(snapshot.body.pdfFile).toMatch(/\.pdf$/); expect(snapshot.body.contentHash).toHaveLength(64)
-  const pdf = await request(app).get(`${base}/snapshots/${snapshot.body.pdfFile}`).set(env.X_ACCESS_TOKEN, token)
+  const pdf = await appRequest(app).get(`${base}/snapshots/${snapshot.body.pdfFile}`).set(env.X_ACCESS_TOKEN, token)
   expect(pdf.status).toBe(200); expect(pdf.headers['content-type']).toContain('application/pdf'); expect(pdf.body.subarray(0, 4).toString()).toBe('%PDF')
   // A counter-created charge stays Pending for a second person.
-  const pending = await request(app).post(`${base}/charges`).set(env.X_ACCESS_TOKEN, counterToken).send({ type: types.ContractChargeType.Fee, amount: 25, currency: 'MAD', reason: 'Pending admin review' })
+  const pending = await appRequest(app).post(`${base}/charges`).set(env.X_ACCESS_TOKEN, counterToken).send({ type: types.ContractChargeType.Fee, amount: 25, currency: 'MAD', reason: 'Pending admin review' })
   expect(pending.status).toBe(201); ids.charges.push(pending.body._id)
   expect(pending.body.status).toBe(types.ApprovalDecision.Pending)
-  const blocked = await request(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, token)
+  const blocked = await appRequest(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, token)
   expect(blocked.status).toBe(409)
-  const rejected = await request(app).post(`${base}/charges/${pending.body._id}/decide`).set(env.X_ACCESS_TOKEN, adminToken).send({ decision: types.ApprovalDecision.Rejected, note: 'Not chargeable' })
+  const rejected = await appRequest(app).post(`${base}/charges/${pending.body._id}/decide`).set(env.X_ACCESS_TOKEN, adminToken).send({ decision: types.ApprovalDecision.Rejected, note: 'Not chargeable' })
   expect(rejected.status).toBe(200)
   // The approved 150 MAD charge stands: it is collected at the counter
   // before completion (the 2.2 balance gate blocks a close with an
@@ -134,9 +134,9 @@ test('persists inspections, reviews charges, and creates a versioned PDF snapsho
   // (OVERPAYMENT). Completion nets it; no Charge post here.
   // The pending charge was decided (rejected) after the first snapshot,
   // so completion demands a fresh one (Wave 2.8 C5).
-  const snapshot2 = await request(app).post(`${base}/snapshots`).set(env.X_ACCESS_TOKEN, token)
+  const snapshot2 = await appRequest(app).post(`${base}/snapshots`).set(env.X_ACCESS_TOKEN, token)
   expect(snapshot2.status).toBe(201); ids.snapshots.push(snapshot2.body._id); expect(snapshot2.body.version).toBe(2)
-  const completed = await request(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, token).send({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
+  const completed = await appRequest(app).post(`${base}/complete`).set(env.X_ACCESS_TOKEN, token).send({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, overpaidDisposition: { action: 'keep', reason: 'Customer agreed the agency keeps the unused rent' } })
   expect(completed.status).toBe(200); expect(completed.body.booking.lifecycle).toBe(types.ContractLifecycle.Completed)
 })
 

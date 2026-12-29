@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as types from ':bookcars-types'
 import app from '../src/app'
@@ -37,7 +37,7 @@ afterAll(async () => {
 })
 describe('Mongo-backed report reconciliation and export', () => {
   it('reconciles aggregate metrics to the synthetic ledger and expense fixture', async () => {
-    const response = await request(app).get('/api/reports/summary').set(env.X_ACCESS_TOKEN, token)
+    const response = await appRequest(app).get('/api/reports/summary').set(env.X_ACCESS_TOKEN, token)
     expect(response.status).toBe(200)
     expect(response.body.currency).toBe(env.BASE_CURRENCY.toUpperCase())
     expect(response.body.timezone).toBe(env.TIMEZONE)
@@ -57,7 +57,7 @@ describe('Mongo-backed report reconciliation and export', () => {
     expect(response.body.metrics.accruedMargin).toBe(250)
   })
   it('exports the selected aggregate metrics without identity fields', async () => {
-    const response = await request(app).get('/api/reports/summary.csv').set(env.X_ACCESS_TOKEN, token)
+    const response = await appRequest(app).get('/api/reports/summary.csv').set(env.X_ACCESS_TOKEN, token)
     expect(response.status).toBe(200)
     expect(response.headers['content-type']).toContain('text/csv')
     expect(response.text).toContain('metric,value,currency,timezone')

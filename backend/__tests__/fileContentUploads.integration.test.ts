@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
@@ -37,62 +37,62 @@ afterAll(async () => {
 
 describe('F-SEC-2 content validation on raw-upload endpoints', () => {
   it('avatar: spoofed text .png rejected, real PNG accepted and cleaned up', async () => {
-    const spoof = await request(app).post('/api/create-avatar').set(env.X_ACCESS_TOKEN, token)
+    const spoof = await appRequest(app).post('/api/create-avatar').set(env.X_ACCESS_TOKEN, token)
       .attach('image', text, { filename: 'avatar.png', contentType: 'image/png' })
     expect(spoof.status).toBe(400)
-    const ok = await request(app).post('/api/create-avatar').set(env.X_ACCESS_TOKEN, token)
+    const ok = await appRequest(app).post('/api/create-avatar').set(env.X_ACCESS_TOKEN, token)
       .attach('image', pngBytes, { filename: 'avatar.png', contentType: 'image/png' })
     expect(ok.status).toBe(200)
-    const removed = await request(app).post(`/api/delete-temp-avatar/${ok.body}`).set(env.X_ACCESS_TOKEN, token)
+    const removed = await appRequest(app).post(`/api/delete-temp-avatar/${ok.body}`).set(env.X_ACCESS_TOKEN, token)
     expect(removed.status).toBe(200)
   })
 
   it('license: spoofed text .pdf rejected, real PDF and real PNG accepted and cleaned up', async () => {
-    const spoof = await request(app).post('/api/create-license')
+    const spoof = await appRequest(app).post('/api/create-license')
       .attach('file', text, { filename: 'license.pdf', contentType: 'application/pdf' })
     expect(spoof.status).toBe(400)
-    const okPdf = await request(app).post('/api/create-license')
+    const okPdf = await appRequest(app).post('/api/create-license')
       .attach('file', pdfBytes, { filename: 'license.pdf', contentType: 'application/pdf' })
     expect(okPdf.status).toBe(200)
-    const removedPdf = await request(app).post(`/api/delete-temp-license/${okPdf.body}`)
+    const removedPdf = await appRequest(app).post(`/api/delete-temp-license/${okPdf.body}`)
     expect(removedPdf.status).toBe(200)
-    const okPng = await request(app).post('/api/create-license')
+    const okPng = await appRequest(app).post('/api/create-license')
       .attach('file', pngBytes, { filename: 'license.png', contentType: 'image/png' })
     expect(okPng.status).toBe(200)
-    const removedPng = await request(app).post(`/api/delete-temp-license/${okPng.body}`)
+    const removedPng = await appRequest(app).post(`/api/delete-temp-license/${okPng.body}`)
     expect(removedPng.status).toBe(200)
   })
 
   it('supplier contract: spoofed text .pdf rejected, real PDF accepted and cleaned up', async () => {
-    const spoof = await request(app).post('/api/create-contract/en').set(env.X_ACCESS_TOKEN, token)
+    const spoof = await appRequest(app).post('/api/create-contract/en').set(env.X_ACCESS_TOKEN, token)
       .attach('file', text, { filename: 'contract.pdf', contentType: 'application/pdf' })
     expect(spoof.status).toBe(400)
-    const ok = await request(app).post('/api/create-contract/en').set(env.X_ACCESS_TOKEN, token)
+    const ok = await appRequest(app).post('/api/create-contract/en').set(env.X_ACCESS_TOKEN, token)
       .attach('file', pdfBytes, { filename: 'contract.pdf', contentType: 'application/pdf' })
     expect(ok.status).toBe(200)
-    const removed = await request(app).post(`/api/delete-temp-contract/${ok.body}`).set(env.X_ACCESS_TOKEN, token)
+    const removed = await appRequest(app).post(`/api/delete-temp-contract/${ok.body}`).set(env.X_ACCESS_TOKEN, token)
     expect(removed.status).toBe(200)
   })
 
   it('car image: spoofed text .png rejected, real JPEG accepted and cleaned up', async () => {
-    const spoof = await request(app).post('/api/create-car-image').set(env.X_ACCESS_TOKEN, token)
+    const spoof = await appRequest(app).post('/api/create-car-image').set(env.X_ACCESS_TOKEN, token)
       .attach('image', text, { filename: 'car.png', contentType: 'image/png' })
     expect(spoof.status).toBe(400)
-    const ok = await request(app).post('/api/create-car-image').set(env.X_ACCESS_TOKEN, token)
+    const ok = await appRequest(app).post('/api/create-car-image').set(env.X_ACCESS_TOKEN, token)
       .attach('image', jpegBytes, { filename: 'car.jpg', contentType: 'image/jpeg' })
     expect(ok.status).toBe(200)
-    const removed = await request(app).post(`/api/delete-temp-car-image/${ok.body}`).set(env.X_ACCESS_TOKEN, token)
+    const removed = await appRequest(app).post(`/api/delete-temp-car-image/${ok.body}`).set(env.X_ACCESS_TOKEN, token)
     expect(removed.status).toBe(200)
   })
 
   it('location image: spoofed text .png rejected, real PNG accepted and cleaned up', async () => {
-    const spoof = await request(app).post('/api/create-location-image').set(env.X_ACCESS_TOKEN, token)
+    const spoof = await appRequest(app).post('/api/create-location-image').set(env.X_ACCESS_TOKEN, token)
       .attach('image', text, { filename: 'location.png', contentType: 'image/png' })
     expect(spoof.status).toBe(400)
-    const ok = await request(app).post('/api/create-location-image').set(env.X_ACCESS_TOKEN, token)
+    const ok = await appRequest(app).post('/api/create-location-image').set(env.X_ACCESS_TOKEN, token)
       .attach('image', pngBytes, { filename: 'location.png', contentType: 'image/png' })
     expect(ok.status).toBe(200)
-    const removed = await request(app).post(`/api/delete-temp-location-image/${ok.body}`).set(env.X_ACCESS_TOKEN, token)
+    const removed = await appRequest(app).post(`/api/delete-temp-location-image/${ok.body}`).set(env.X_ACCESS_TOKEN, token)
     expect(removed.status).toBe(200)
   })
 })

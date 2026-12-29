@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import url from 'url'
 import path from 'path'
@@ -47,9 +47,9 @@ let carId: string
 const docFiles: string[] = []
 const carImages: string[] = []
 
-const post = (p: string) => request(app).post(p).set(env.X_ACCESS_TOKEN, ownerToken)
-const put = (p: string) => request(app).put(p).set(env.X_ACCESS_TOKEN, ownerToken)
-const get = (p: string) => request(app).get(p).set(env.X_ACCESS_TOKEN, ownerToken)
+const post = (p: string) => appRequest(app).post(p).set(env.X_ACCESS_TOKEN, ownerToken)
+const put = (p: string) => appRequest(app).put(p).set(env.X_ACCESS_TOKEN, ownerToken)
+const get = (p: string) => appRequest(app).get(p).set(env.X_ACCESS_TOKEN, ownerToken)
 
 const payload = (overrides: Record<string, unknown> = {}) => ({
   name: `PaperC car ${suffix}`,

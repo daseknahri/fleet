@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as types from ':bookcars-types'
 import app from '../src/app'
@@ -40,8 +40,8 @@ let ownerToken: string
 let booking: env.Booking
 const ids: mongoose.Types.ObjectId[] = []
 
-const get = (url: string) => request(app).get(url).set(env.X_ACCESS_TOKEN, ownerToken)
-const post = (url: string, body: unknown) => request(app).post(url).set(env.X_ACCESS_TOKEN, ownerToken).send(body as object)
+const get = (url: string) => appRequest(app).get(url).set(env.X_ACCESS_TOKEN, ownerToken)
+const post = (url: string, body: unknown) => appRequest(app).post(url).set(env.X_ACCESS_TOKEN, ownerToken).send(body as object)
 
 const makePayment = async (overrides: Record<string, unknown>) => {
   const payment = await new RentalPayment({

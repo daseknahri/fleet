@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -120,14 +120,14 @@ const searchBody = () => ({
 })
 
 const searchCars = async () => {
-  const res = await request(app).post('/api/frontend-cars/1/10').send(searchBody())
+  const res = await appRequest(app).post('/api/frontend-cars/1/10').send(searchBody())
   expect(res.status).toBe(200)
   const rows = res.body[0].resultData as Array<{ _id: string }>
   return rows.map((row) => row._id.toString())
 }
 
 const searchSuppliers = async () => {
-  const res = await request(app).post('/api/frontend-suppliers').send(searchBody())
+  const res = await appRequest(app).post('/api/frontend-suppliers').send(searchBody())
   expect(res.status).toBe(200)
   const rows = res.body as Array<{ _id: string, carCount: number }>
   return rows.find((row) => row._id.toString() === supplier._id.toString())

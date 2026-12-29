@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -185,7 +185,7 @@ const succeededIntent = (id: string, bookingId: mongoose.Types.ObjectId, amountM
 })
 
 const searchCars = (supplier: any, location: any) =>
-  request(app)
+  appRequest(app)
     .post('/api/frontend-cars/1/20')
     .send({
       suppliers: [supplier._id.toString()],
@@ -291,7 +291,7 @@ describe('R10-C01 — late-return car stays bookable until the return inspection
   it('dashboard fleet counts the late-return car as on rent (9 available / 1 on rent)', async () => {
     const { supplier } = await makeLateReturnFixture()
     const supplierToken = await tokenFor(supplier._id)
-    const res = await request(app)
+    const res = await appRequest(app)
       .get('/api/dashboard/summary?from=2026-11-10&to=2026-11-19')
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(res.status).toBe(200)
@@ -353,7 +353,7 @@ describe('R10-C02 — the driver pays the outstanding balance online', () => {
     const { supplier, booking, driverToken } = await makeDepositFixture(300)
     const invoice = await makeInvoice(supplier, booking, 300)
     stripeIntentCreate.mockResolvedValue({ id: 'pi_w6_dep', client_secret: 'pi_w6_dep_secret' })
-    const created = await request(app)
+    const created = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/pay-balance-intent`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send()
@@ -364,7 +364,7 @@ describe('R10-C02 — the driver pays the outstanding balance online', () => {
     expect(created.body.currency).toBe('MAD')
     expect((await Booking.findById(booking._id).lean())?.payBalancePaymentIntentId).toBe('pi_w6_dep')
     stripeIntentRetrieve.mockResolvedValue(succeededIntent('pi_w6_dep', booking._id, 30000))
-    const confirmed = await request(app)
+    const confirmed = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/confirm-pay-balance`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send({ paymentIntentId: 'pi_w6_dep' })
@@ -397,13 +397,13 @@ describe('R10-C02 — the driver pays the outstanding balance online', () => {
     })
     const driverToken = await tokenFor(driver._id)
     stripeIntentCreate.mockResolvedValue({ id: 'pi_w6_hold', client_secret: 'pi_w6_hold_secret' })
-    const created = await request(app)
+    const created = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/pay-balance-intent`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send()
     expect(created.status).toBe(200)
     stripeIntentRetrieve.mockResolvedValue(succeededIntent('pi_w6_hold', booking._id, 30000))
-    const confirmed = await request(app)
+    const confirmed = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/confirm-pay-balance`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send({ paymentIntentId: 'pi_w6_hold' })
@@ -427,7 +427,7 @@ describe('R10-C02 — the driver pays the outstanding balance online', () => {
       status: bookcarsTypes.RentalPaymentStatus.Posted,
       providerReference: `pi_w6_paid_${rand()}`,
     })
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/pay-balance-intent`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send()
@@ -438,14 +438,14 @@ describe('R10-C02 — the driver pays the outstanding balance online', () => {
   it('amount-mismatched intent is refunded and refused with 409', async () => {
     const { booking, driverToken } = await makeDepositFixture(300)
     stripeIntentCreate.mockResolvedValue({ id: 'pi_w6_mismatch', client_secret: 'pi_w6_mismatch_secret' })
-    const created = await request(app)
+    const created = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/pay-balance-intent`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send()
     expect(created.status).toBe(200)
     // The provider took 299 MAD for a 300 MAD balance.
     stripeIntentRetrieve.mockResolvedValue(succeededIntent('pi_w6_mismatch', booking._id, 29900))
-    const confirmed = await request(app)
+    const confirmed = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/confirm-pay-balance`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send({ paymentIntentId: 'pi_w6_mismatch' })
@@ -463,7 +463,7 @@ describe('R10-C02 — the driver pays the outstanding balance online', () => {
     const { booking } = await makeDepositFixture(300)
     const stranger = await makeUser('c02-stranger', bookcarsTypes.UserType.User)
     const strangerToken = await tokenFor(stranger._id)
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/pay-balance-intent`)
       .set(env.X_ACCESS_TOKEN, strangerToken)
       .send()
@@ -473,7 +473,7 @@ describe('R10-C02 — the driver pays the outstanding balance online', () => {
   it('double-create reuses the same open intent', async () => {
     const { booking, driverToken } = await makeDepositFixture(300)
     stripeIntentCreate.mockResolvedValue({ id: 'pi_w6_reuse', client_secret: 'pi_w6_reuse_secret' })
-    const first = await request(app)
+    const first = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/pay-balance-intent`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send()
@@ -484,7 +484,7 @@ describe('R10-C02 — the driver pays the outstanding balance online', () => {
       amount: 30000, client_secret: 'pi_w6_reuse_secret',
       metadata: { bookingId: booking._id.toString(), kind: 'pay-balance' },
     })
-    const second = await request(app)
+    const second = await appRequest(app)
       .post(`/api/bookings/${booking._id.toString()}/pay-balance-intent`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send()
@@ -510,12 +510,12 @@ describe('R10-C03 — charges and overdue reach the driver by email', () => {
     // is created by the supplier and decided by a different admin
     // (four-eyes: the requester can never decide their own charge).
     const supplierToken = await tokenFor(supplier._id)
-    const created = await request(app)
+    const created = await appRequest(app)
       .post(`/api/contract-operations/${booking._id.toString()}/charges`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ type: bookcarsTypes.ContractChargeType.Damage, amount: 300, currency: 'MAD', reason: 'Bumper scratch - W6 test' })
     expect(created.status).toBe(201)
-    const decided = await request(app)
+    const decided = await appRequest(app)
       .post(`/api/contract-operations/${booking._id.toString()}/charges/${created.body._id}/decide?supplier=${supplier._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, admin2Token)
       .send({ decision: bookcarsTypes.ApprovalDecision.Approved, note: 'Reviewed with return inspection' })

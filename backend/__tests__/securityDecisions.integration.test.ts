@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import bcrypt from 'bcrypt'
 import * as bookcarsTypes from ':bookcars-types'
@@ -66,7 +66,7 @@ describe('Security decisions (GA-P2-SEC-DECISIONS-01)', () => {
     }).save()
     membershipIds.push(membership._id)
 
-    const deleted = await request(app).post('/api/delete-users').set(env.X_ACCESS_TOKEN, adminToken)
+    const deleted = await appRequest(app).post('/api/delete-users').set(env.X_ACCESS_TOKEN, adminToken)
       .send([staff._id.toString()])
     expect(deleted.status).toBe(200)
     expect(await AgencyMembership.countDocuments({ _id: membership._id })).toBe(0)
@@ -80,7 +80,7 @@ describe('Security decisions (GA-P2-SEC-DECISIONS-01)', () => {
       status: bookcarsTypes.AgencyMembershipStatus.Active,
     }).save()
     membershipIds.push(membership2._id)
-    const deletedOwner = await request(app).post('/api/delete-users').set(env.X_ACCESS_TOKEN, adminToken)
+    const deletedOwner = await appRequest(app).post('/api/delete-users').set(env.X_ACCESS_TOKEN, adminToken)
       .send([owner._id.toString()])
     expect(deletedOwner.status).toBe(200)
     expect(await AgencyMembership.countDocuments({ supplier: owner._id })).toBe(0)
@@ -88,24 +88,24 @@ describe('Security decisions (GA-P2-SEC-DECISIONS-01)', () => {
 
   it('F-SEC-7: unverified self-signup cannot sign in; admin-created and legacy accounts can', async () => {
     const selfUser = await makeUser('self', bookcarsTypes.UserType.User, { verified: false, signupOrigin: 'self' })
-    const denied = await request(app).post('/api/sign-in/frontend')
+    const denied = await appRequest(app).post('/api/sign-in/frontend')
       .send({ email: selfUser.email, password, mobile: true })
     expect(denied.status).toBe(204)
 
     const adminCreated = await makeUser('created', bookcarsTypes.UserType.Supplier, { verified: false, signupOrigin: 'admin' })
-    const allowedAdmin = await request(app).post('/api/sign-in/admin')
+    const allowedAdmin = await appRequest(app).post('/api/sign-in/admin')
       .send({ email: adminCreated.email, password, mobile: true })
     expect(allowedAdmin.status).toBe(200)
     expect(allowedAdmin.body.accessToken).toBeTruthy()
 
     const legacy = await makeUser('legacy', bookcarsTypes.UserType.Supplier, { verified: false })
     await User.updateOne({ _id: legacy._id }, { $unset: { signupOrigin: 1 } })
-    const allowedLegacy = await request(app).post('/api/sign-in/admin')
+    const allowedLegacy = await appRequest(app).post('/api/sign-in/admin')
       .send({ email: legacy.email, password, mobile: true })
     expect(allowedLegacy.status).toBe(200)
 
     const verifiedSelf = await makeUser('verified-self', bookcarsTypes.UserType.User, { verified: true, signupOrigin: 'self' })
-    const allowedVerified = await request(app).post('/api/sign-in/frontend')
+    const allowedVerified = await appRequest(app).post('/api/sign-in/frontend')
       .send({ email: verifiedSelf.email, password, mobile: true })
     expect(allowedVerified.status).toBe(200)
     expect(allowedVerified.body.accessToken).toBeTruthy()
@@ -113,7 +113,7 @@ describe('Security decisions (GA-P2-SEC-DECISIONS-01)', () => {
 
   it('F-SEC-7: the authenticated create flow marks accounts admin-created (exempt)', async () => {
     const email = `ga-q10-sec-flow-${suffix}@test.bookcars.ma`
-    const created = await request(app).post('/api/create-user').set(env.X_ACCESS_TOKEN, adminToken)
+    const created = await appRequest(app).post('/api/create-user').set(env.X_ACCESS_TOKEN, adminToken)
       .send({
         fullName: 'GA Q10 Sec Flow', email, language: 'en', password,
         type: bookcarsTypes.UserType.Supplier,
@@ -125,7 +125,7 @@ describe('Security decisions (GA-P2-SEC-DECISIONS-01)', () => {
     expect((stored as { signupOrigin?: string }).signupOrigin).toBe('admin')
     expect(stored!.verified).toBe(false)
 
-    const signin = await request(app).post('/api/sign-in/admin')
+    const signin = await appRequest(app).post('/api/sign-in/admin')
       .send({ email, password, mobile: true })
     expect(signin.status).toBe(200)
   })

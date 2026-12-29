@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import { jest } from '@jest/globals'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
@@ -122,7 +122,7 @@ const openSession = async (supplierId: mongoose.Types.ObjectId, account: bookcar
 }
 
 const getJournal = async (sessionId: mongoose.Types.ObjectId) => {
-  const res = await request(app)
+  const res = await appRequest(app)
     .get('/api/cash/journal')
     .query({ sessionId: sessionId.toString() })
     .set(env.X_ACCESS_TOKEN, adminToken)
@@ -172,7 +172,7 @@ describe('GH-33 relink + reversal fallback', () => {
     expect(before.unlinkedCashTotal).toBe(500)
     expect(before.totals.expectedBalance).toBe(0)
 
-    const linked = await request(app)
+    const linked = await appRequest(app)
       .post(`/api/rental-payments/${payment._id.toString()}/link-cash-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ cashSessionId: session._id.toString() })
@@ -207,7 +207,7 @@ describe('GH-33 relink + reversal fallback', () => {
     expect(before.unlinkedBankTotal).toBe(700)
     expect(before.unlinkedCashPayments.map((row: any) => row.id)).not.toContain(payment._id.toString())
 
-    const linked = await request(app)
+    const linked = await appRequest(app)
       .post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ bankSessionId: session._id.toString() })
@@ -253,7 +253,7 @@ describe('GH-33 relink + reversal fallback', () => {
     const { supplier, booking } = await makeAgency('twice')
     const payment = await postRent(booking._id, 100, bookcarsTypes.RentalPaymentMethod.Cash)
     const session = await openSession(supplier._id, bookcarsTypes.CashAccountType.Cash)
-    const first = await request(app)
+    const first = await appRequest(app)
       .post(`/api/rental-payments/${payment._id.toString()}/link-cash-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ cashSessionId: session._id.toString() })
@@ -263,7 +263,7 @@ describe('GH-33 relink + reversal fallback', () => {
     // cash session for the same supplier cannot exist — unique partial
     // index — so the other session is a valid but unlinked id; the
     // existing-check fires before the session lookup.)
-    const second = await request(app)
+    const second = await appRequest(app)
       .post(`/api/rental-payments/${payment._id.toString()}/link-cash-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ cashSessionId: new mongoose.Types.ObjectId().toString() })
@@ -341,7 +341,7 @@ describe('R3-08 unlinked totals net + true count', () => {
     const payment = await postRent(booking._id, 500, bookcarsTypes.RentalPaymentMethod.Cash)
     expect(payment.idempotencyKey).toBeFalsy()
     const session = await openSession(supplier._id, bookcarsTypes.CashAccountType.Cash)
-    const link = () => request(app)
+    const link = () => appRequest(app)
       .post(`/api/rental-payments/${payment._id.toString()}/link-cash-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ cashSessionId: session._id.toString() })
@@ -367,7 +367,7 @@ describe('R3-08 unlinked totals net + true count', () => {
     })
     fixturePaymentIds.push(payment._id)
     const session = await openSession(supplier._id, bookcarsTypes.CashAccountType.Cash)
-    const link = () => request(app)
+    const link = () => appRequest(app)
       .post(`/api/rental-payments/${payment._id.toString()}/link-cash-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ cashSessionId: session._id.toString() })
@@ -388,7 +388,7 @@ describe('R3-08 unlinked totals net + true count', () => {
     const { supplier, booking } = await makeAgency('r703-seq')
     const payment = await postRent(booking._id, 500, bookcarsTypes.RentalPaymentMethod.Cash)
     const session = await openSession(supplier._id, bookcarsTypes.CashAccountType.Cash)
-    const link = () => request(app)
+    const link = () => appRequest(app)
       .post(`/api/rental-payments/${payment._id.toString()}/link-cash-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ cashSessionId: session._id.toString() })
@@ -405,7 +405,7 @@ describe('R3-08 unlinked totals net + true count', () => {
     const { supplier, booking } = await makeAgency('r703-bank')
     const payment = await postRent(booking._id, 500, bookcarsTypes.RentalPaymentMethod.BankTransfer)
     const session = await openSession(supplier._id, bookcarsTypes.CashAccountType.Bank)
-    const link = () => request(app)
+    const link = () => appRequest(app)
       .post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ bankSessionId: session._id.toString() })

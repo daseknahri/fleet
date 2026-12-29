@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import path from 'node:path'
 import url from 'node:url'
@@ -206,7 +206,7 @@ describe('R13-SEC-04 — license upload rate limiter + temp-license sweep', () =
     const statuses: number[] = []
     const createdFiles: string[] = []
     for (let i = 0; i < 6; i++) {
-      const res = await request(app)
+      const res = await appRequest(app)
         .post('/api/create-license')
         .set('x-test-rate-limit', '1')
         .attach('file', LICENSE_PATH)
@@ -362,8 +362,8 @@ describe('R13-DATA-03 — concurrent pay-balance creates open one intent', () =>
     }))
 
     const [first, second] = await Promise.all([
-      request(app).post(`/api/bookings/${booking._id.toString()}/pay-balance-intent`).set(env.X_ACCESS_TOKEN, driverToken).send(),
-      request(app).post(`/api/bookings/${booking._id.toString()}/pay-balance-intent`).set(env.X_ACCESS_TOKEN, driverToken).send(),
+      appRequest(app).post(`/api/bookings/${booking._id.toString()}/pay-balance-intent`).set(env.X_ACCESS_TOKEN, driverToken).send(),
+      appRequest(app).post(`/api/bookings/${booking._id.toString()}/pay-balance-intent`).set(env.X_ACCESS_TOKEN, driverToken).send(),
     ])
     expect(first.status).toBe(200)
     expect(second.status).toBe(200)

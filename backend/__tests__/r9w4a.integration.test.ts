@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -266,7 +266,7 @@ describe('R9-30 — already-refunded charge is a successful refund, not a 500', 
       new Error('Charge ch_w4a has already been refunded'),
       { code: 'charge_already_refunded' },
     ))
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/confirm-payment-intent')
       .send({ bookingId: String(booking._id), paymentIntentId: 'pi_stray_w4a' })
     expect(res.statusCode).toBe(409)
@@ -387,7 +387,7 @@ describe('R9-34 — reminder counts count events, not delivery rows', () => {
     expect(rows.some((row) => String(row.body || '').includes('reminder #2'))).toBe(true)
     expect(rows.some((row) => String(row.body || '').includes('reminder #4'))).toBe(false)
     // The receivables row counts the same two events, not the ~5 rows/week.
-    const res = await request(app)
+    const res = await appRequest(app)
       .get('/api/rental-payments/overdue')
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(res.statusCode).toBe(200)
@@ -457,7 +457,7 @@ describe('R9-36 — overdue list covers money-overdue rows, kinds distinguished'
     // The route is POST (bookingRoutes: .post(authJwt, agencyAuth...)) —
     // a GET 404s. Empty body: the handler derives the supplier scope
     // from the signed-in supplier user.
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/overdue-bookings/1/10/en')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({})
@@ -473,7 +473,7 @@ describe('R9-36 — overdue list covers money-overdue rows, kinds distinguished'
 
 describe('R9-37 — post-close restamp needs a second-person approval over threshold', () => {
   const openCashSession = async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/cash/sessions')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ account: bookcarsTypes.CashAccountType.Cash, openingBalance: 20000 })
@@ -492,13 +492,13 @@ describe('R9-37 — post-close restamp needs a second-person approval over thres
       source: bookcarsTypes.CashMovementSource.Manual, status: 'pending',
     })
     fixtureMovementIds.push(movement._id)
-    const closeRes = await request(app)
+    const closeRes = await appRequest(app)
       .post(`/api/cash/sessions/${sessionId}/close`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ countedClosingBalance: 20000, acknowledgePending: true, pendingCarryReason: 'R9-37 test carry' })
     expect(closeRes.statusCode).toBe(200)
     const confirmUrl = `/api/cash/sessions/${sessionId}/movements/${movement._id}/confirm`
-    const refused = await request(app)
+    const refused = await appRequest(app)
       .post(confirmUrl)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({})
@@ -511,7 +511,7 @@ describe('R9-37 — post-close restamp needs a second-person approval over thres
       reason: 'R9-37 test approval',
     })
     fixtureApprovalIds.push(approval._id)
-    const allowed = await request(app)
+    const allowed = await appRequest(app)
       .post(confirmUrl)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({})
@@ -524,9 +524,9 @@ describe('R9-37 — post-close restamp needs a second-person approval over thres
 describe('R9-38 — concurrent double-open answers 409, never a generic 400', () => {
   test('two concurrent opens: one 201, one 409 with the existing wording', async () => {
     const [first, second] = await Promise.allSettled([
-      request(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, supplierToken)
+      appRequest(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, supplierToken)
         .send({ account: bookcarsTypes.CashAccountType.Bank, openingBalance: 0 }),
-      request(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, supplierToken)
+      appRequest(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, supplierToken)
         .send({ account: bookcarsTypes.CashAccountType.Bank, openingBalance: 0 }),
     ])
     const statuses = [first, second].map((r) => (r.status === 'fulfilled' ? r.value.statusCode : -1)).sort()
@@ -559,12 +559,12 @@ describe('R9-39 — return before the rental starts re-prices as one day', () =>
       fs.writeFileSync(path.resolve(env.CDN_CONTRACTS, filename), photoBytes)
       fixtureSnapshotFiles.push(filename)
     }
-    const handover = await request(app)
+    const handover = await appRequest(app)
       .post(`/api/contract-operations/${booking._id}/handover`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ occurredAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(), odometer: 100, fuelLevel: 80, photoFiles: ['handover.jpg'] })
     expect(handover.statusCode).toBe(201)
-    const ret = await request(app)
+    const ret = await appRequest(app)
       .post(`/api/contract-operations/${booking._id}/return`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ occurredAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(), odometer: 120, photoFiles: ['return.jpg'] })
@@ -675,7 +675,7 @@ describe('R9-33 — legacy null-status rows count as posted', () => {
     // Legacy row: the status field predates the enum — unset it
     // directly (the model default would re-apply 'posted').
     await RentalPayment.updateOne({ _id: reversal._id }, { $set: { status: null } })
-    const res = await request(app)
+    const res = await appRequest(app)
       .get('/api/rental-payments/pending-refunds')
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(res.statusCode).toBe(200)

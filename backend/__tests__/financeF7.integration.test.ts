@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as types from ':bookcars-types'
 import * as databaseHelper from '../src/utils/databaseHelper'
@@ -59,10 +59,10 @@ const ids: mongoose.Types.ObjectId[] = []
 const invoiceIds: mongoose.Types.ObjectId[] = []
 const quoteIds: mongoose.Types.ObjectId[] = []
 
-const get = (token: string, url: string) => request(app).get(url).set(env.X_ACCESS_TOKEN, token)
-const post = (token: string, url: string, body: unknown) => request(app).post(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
-const put = (token: string, url: string, body: unknown) => request(app).put(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
-const del = (token: string, url: string, body?: unknown) => request(app).delete(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
+const get = (token: string, url: string) => appRequest(app).get(url).set(env.X_ACCESS_TOKEN, token)
+const post = (token: string, url: string, body: unknown) => appRequest(app).post(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
+const put = (token: string, url: string, body: unknown) => appRequest(app).put(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
+const del = (token: string, url: string, body?: unknown) => appRequest(app).delete(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
 
 const utc = (s: string) => new Date(`${s}Z`)
 

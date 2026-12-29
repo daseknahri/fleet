@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -216,7 +216,7 @@ describe('GH-17 isPayedInFull from the ledger', () => {
     // Force the legacy lie: stored false while the ledger is fully paid.
     await Booking.updateOne({ _id: booking._id }, { $set: { isPayedInFull: false } })
     expect(await storedFlag(booking._id)).toBe(false)
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/booking/${booking._id.toString()}/en`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(200)

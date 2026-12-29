@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
 import app from '../src/app'
@@ -64,7 +64,7 @@ describe('POST /api/upsert-bank-details', () => {
       showBankDetailsPage: false,
     }
 
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/upsert-bank-details')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -86,7 +86,7 @@ describe('POST /api/upsert-bank-details', () => {
       swiftBic: 'DEUTDEFF',
       showBankDetailsPage: true,
     }
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/upsert-bank-details')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -98,7 +98,7 @@ describe('POST /api/upsert-bank-details', () => {
     expect(res.body.showBankDetailsPage).toBe(payload.showBankDetailsPage)
 
     // an invalid IBAN is refused 400 and stores nothing new
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/upsert-bank-details')
       .set(env.X_ACCESS_TOKEN, token)
       .send({ ...payload, iban: 'FR00INVALIDIBAN' })
@@ -108,7 +108,7 @@ describe('POST /api/upsert-bank-details', () => {
     jest.spyOn(BankDetails, 'findById').mockImplementation(() => {
       throw new Error('DB failure')
     })
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/upsert-bank-details')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -128,7 +128,7 @@ describe('GET /api/bank-details', () => {
     const token = await testHelper.signinAsAdmin()
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .get('/api/bank-details')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -142,7 +142,7 @@ describe('GET /api/bank-details', () => {
     jest.spyOn(BankDetails, 'findOne').mockImplementation(() => {
       throw new Error('DB failure')
     })
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/bank-details')
       .set(env.X_ACCESS_TOKEN, token)
     // R13-ROB-06 — a DB failure is a server error now (500), not a

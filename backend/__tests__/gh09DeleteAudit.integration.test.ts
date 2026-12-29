@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -123,11 +123,11 @@ afterAll(async () => {
 describe('GH-09 — audited maintenance deletes', () => {
   it('requires a reason to delete a schedule, then audits the delete before removing it', async () => {
     const schedule = await makeSchedule(supplierA, carA, 'reason')
-    const bare = await request(app).delete(`/api/maintenance-schedules/${schedule._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({})
+    const bare = await appRequest(app).delete(`/api/maintenance-schedules/${schedule._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(bare.status).toBe(400)
-    const short = await request(app).delete(`/api/maintenance-schedules/${schedule._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'ab' })
+    const short = await appRequest(app).delete(`/api/maintenance-schedules/${schedule._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'ab' })
     expect(short.status).toBe(400)
-    const removed = await request(app).delete(`/api/maintenance-schedules/${schedule._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'No longer needed' })
+    const removed = await appRequest(app).delete(`/api/maintenance-schedules/${schedule._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'No longer needed' })
     expect(removed.status).toBe(200)
     expect(await MaintenanceSchedule.findById(schedule._id)).toBeNull()
     const audit = await MaintenanceScheduleAudit.findOne({ schedule: schedule._id })
@@ -141,9 +141,9 @@ describe('GH-09 — audited maintenance deletes', () => {
 
   it('requires a reason to delete a work order, then audits the delete before removing it', async () => {
     const workOrder = await makeWorkOrder(supplierA, carA, 'reason')
-    const bare = await request(app).delete(`/api/maintenance-work-orders/${workOrder._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({})
+    const bare = await appRequest(app).delete(`/api/maintenance-work-orders/${workOrder._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(bare.status).toBe(400)
-    const removed = await request(app).delete(`/api/maintenance-work-orders/${workOrder._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'Job cancelled by vendor' })
+    const removed = await appRequest(app).delete(`/api/maintenance-work-orders/${workOrder._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'Job cancelled by vendor' })
     expect(removed.status).toBe(200)
     expect(await MaintenanceWorkOrder.findById(workOrder._id)).toBeNull()
     const audit = await MaintenanceWorkOrderAudit.findOne({ workOrder: workOrder._id })
@@ -161,7 +161,7 @@ describe('GH-09 — audited maintenance deletes', () => {
       amount: 100, vendor: 'GH-09 Garage',
     } as any)
     ids.expenses.push(expense._id)
-    const refused = await request(app).delete(`/api/maintenance-work-orders/${workOrder._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'Try to delete anyway' })
+    const refused = await appRequest(app).delete(`/api/maintenance-work-orders/${workOrder._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'Try to delete anyway' })
     expect(refused.status).toBe(409)
     expect(await MaintenanceWorkOrder.findById(workOrder._id)).not.toBeNull()
     expect(await MaintenanceWorkOrderAudit.countDocuments({ workOrder: workOrder._id })).toBe(0)
@@ -169,7 +169,7 @@ describe('GH-09 — audited maintenance deletes', () => {
 
   it('keeps schedule deletes agency-scoped: another agency gets 404 and no audit row', async () => {
     const schedule = await makeSchedule(supplierB, carA, 'scoped')
-    const denied = await request(app).delete(`/api/maintenance-schedules/${schedule._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'Not my schedule' })
+    const denied = await appRequest(app).delete(`/api/maintenance-schedules/${schedule._id}`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'Not my schedule' })
     expect(denied.status).toBe(404)
     expect(await MaintenanceSchedule.findById(schedule._id)).not.toBeNull()
     expect(await MaintenanceScheduleAudit.countDocuments({ schedule: schedule._id })).toBe(0)

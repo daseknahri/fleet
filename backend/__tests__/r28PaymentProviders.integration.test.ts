@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import app from '../src/app'
 import * as env from '../src/config/env.config'
@@ -23,7 +23,7 @@ afterAll(async () => {
 
 describe('R28 payment providers in public settings (HTTP)', () => {
   it('GET /api/settings without a token exposes provider booleans and no secrets', async () => {
-    const res = await request(app).get('/api/settings')
+    const res = await appRequest(app).get('/api/settings')
     expect(res.status).toBe(200)
     expect(typeof res.body.paymentProviders?.stripe).toBe('boolean')
     expect(typeof res.body.paymentProviders?.paypal).toBe('boolean')

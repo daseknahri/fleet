@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -54,7 +54,7 @@ const makeCar = async (label: string, odometerKm: number) => {
   return car._id.toString()
 }
 
-const createSchedule = (body: Record<string, unknown>) => request(app)
+const createSchedule = (body: Record<string, unknown>) => appRequest(app)
   .post('/api/maintenance-schedules')
   .set(env.X_ACCESS_TOKEN, adminToken)
   .send(body)
@@ -72,12 +72,12 @@ const oilSchedule = (car: string, extra: Record<string, unknown> = {}) => create
   ...extra,
 })
 
-const createWorkOrder = (body: Record<string, unknown>) => request(app)
+const createWorkOrder = (body: Record<string, unknown>) => appRequest(app)
   .post('/api/maintenance-work-orders')
   .set(env.X_ACCESS_TOKEN, adminToken)
   .send(body)
 
-const updateWorkOrder = (id: string, body: Record<string, unknown>) => request(app)
+const updateWorkOrder = (id: string, body: Record<string, unknown>) => appRequest(app)
   .put(`/api/maintenance-work-orders/${id}`)
   .set(env.X_ACCESS_TOKEN, adminToken)
   .send(body)
@@ -254,7 +254,7 @@ describe('maintenance loop 2026-12-24', () => {
       nextDueMileage: 50000,
       status: bookcarsTypes.MaintenanceScheduleStatus.Completed,
     }
-    const updated = await request(app)
+    const updated = await appRequest(app)
       .put(`/api/maintenance-schedules/${scheduleId}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(body)
@@ -263,7 +263,7 @@ describe('maintenance loop 2026-12-24', () => {
     expect(rows).toHaveLength(2)
     expect(rows[1].nextDueMileage).toBe(60020)
 
-    const again = await request(app)
+    const again = await appRequest(app)
       .put(`/api/maintenance-schedules/${scheduleId}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(body)
@@ -276,7 +276,7 @@ describe('maintenance loop 2026-12-24', () => {
     const car = await makeCar('F', 52000)
     const schedule = await oilSchedule(car)
     const scheduleId = (schedule.body as any)._id as string
-    const complete = (odometerKm: number) => request(app)
+    const complete = (odometerKm: number) => appRequest(app)
       .post(`/api/maintenance-schedules/${scheduleId}/complete-service`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ serviceDate: iso(0), odometerKm })
@@ -300,7 +300,7 @@ describe('maintenance loop 2026-12-24', () => {
     const schedule = await oilSchedule(car, { nextDueDate: iso(300) })
     expect(schedule.status).toBe(201)
     const scheduleId = (schedule.body as any)._id as string
-    const list = await request(app)
+    const list = await appRequest(app)
       .get('/api/maintenance-schedules?status=due')
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(list.status).toBe(200)

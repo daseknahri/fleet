@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -80,7 +80,7 @@ const snapshot = {
   amountDueNowInPaymentCurrency: 900, quotedAt: new Date(),
 }
 
-const postQueue = (token: string, suppliers: string[]) => request(app)
+const postQueue = (token: string, suppliers: string[]) => appRequest(app)
   .post('/api/dashboard/queue')
   .set(env.X_ACCESS_TOKEN, token)
   .send({ suppliers })
@@ -445,13 +445,13 @@ describe('R16 dashboard aggregate queue', () => {
     expect(res.body.departures.count).toBe(3)
     expect(refs(res.body.upcoming.rows)).not.toContain('R16BUP-0')
 
-    const bad = await request(app)
+    const bad = await appRequest(app)
       .post('/api/dashboard/queue')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ suppliers: ['not-an-id'] })
     expect(bad.status).toBe(400)
 
-    const anon = await request(app)
+    const anon = await appRequest(app)
       .post('/api/dashboard/queue')
       .send({ suppliers: [] })
     expect([401, 403]).toContain(anon.status)
@@ -462,7 +462,7 @@ describe('R16 dashboard aggregate queue', () => {
     expect(queueRes.status).toBe(200)
     const queueBytes = Buffer.byteLength(JSON.stringify(queueRes.body))
     const pageStarted = Date.now()
-    const pageRes = await request(app)
+    const pageRes = await appRequest(app)
       .post('/api/bookings/1/1000/en')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({

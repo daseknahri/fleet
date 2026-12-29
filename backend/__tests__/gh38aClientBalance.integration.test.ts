@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import mongoose from 'mongoose'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
 import * as databaseHelper from '../src/utils/databaseHelper'
@@ -131,7 +131,7 @@ afterAll(async () => {
 
 describe('GH-38a — client balance endpoint access', () => {
   it('customer reads their own balance (200, five fields, real figures)', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/users/${customerA._id}/balance`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(customerA))
     expect(res.status).toBe(200)
@@ -143,23 +143,23 @@ describe('GH-38a — client balance endpoint access', () => {
   })
 
   it('customer reading another client is refused (403)', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/users/${customerB._id}/balance`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(customerA))
     expect(res.status).toBe(403)
   })
 
   it('no token is refused (403 No token provided) and a garbage token is 401', async () => {
-    const noToken = await request(app).get(`/api/users/${customerA._id}/balance`)
+    const noToken = await appRequest(app).get(`/api/users/${customerA._id}/balance`)
     expect(noToken.status).toBe(403)
-    const garbage = await request(app)
+    const garbage = await appRequest(app)
       .get(`/api/users/${customerA._id}/balance`)
       .set(env.X_ACCESS_TOKEN, 'not-a-token')
     expect(garbage.status).toBe(401)
   })
 
   it('platform admin reads any client (200)', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/users/${customerA._id}/balance`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(admin))
     expect(res.status).toBe(200)
@@ -167,7 +167,7 @@ describe('GH-38a — client balance endpoint access', () => {
   })
 
   it('owning supplier reads their client (200)', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/users/${customerA._id}/balance`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(supplier))
     expect(res.status).toBe(200)
@@ -175,12 +175,12 @@ describe('GH-38a — client balance endpoint access', () => {
   })
 
   it('agency staff with ReadClients reads the client (200); without it is refused (403)', async () => {
-    const manager = await request(app)
+    const manager = await appRequest(app)
       .get(`/api/users/${customerA._id}/balance`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(staffManager))
     expect(manager.status).toBe(200)
     expect(manager.body.outstanding).toBe(300)
-    const mechanic = await request(app)
+    const mechanic = await appRequest(app)
       .get(`/api/users/${customerA._id}/balance`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(staffMechanic))
     expect(mechanic.status).toBe(403)

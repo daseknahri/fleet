@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -103,13 +103,13 @@ const makeBooking = async (
   return booking
 }
 
-const getDashboard = () => request(app).get('/api/dashboard/summary')
+const getDashboard = () => appRequest(app).get('/api/dashboard/summary')
   .query({ supplier: supplier._id.toString(), from: dstr(-30), to: dstr(30) })
   .set(env.X_ACCESS_TOKEN, adminToken)
-const getCollections = () => request(app).get('/api/rental-payments/collections-summary')
+const getCollections = () => appRequest(app).get('/api/rental-payments/collections-summary')
   .query({ supplier: supplier._id.toString() })
   .set(env.X_ACCESS_TOKEN, adminToken)
-const getOverdue = () => request(app).get('/api/rental-payments/overdue')
+const getOverdue = () => appRequest(app).get('/api/rental-payments/overdue')
   .set(env.X_ACCESS_TOKEN, adminToken)
 
 beforeAll(async () => {
@@ -183,7 +183,7 @@ describe('R2-B18 \u2014 pay-later hold universe', () => {
     expect(coll.body.contractAmount).toBe(1500)
     expect(coll.body.bookingsCount).toBe(2)
     // R6-15 — the client balance counts it too (1000 confirmed + 500 hold).
-    const balance = await request(app).get(`/api/users/${driver._id.toString()}/balance`)
+    const balance = await appRequest(app).get(`/api/users/${driver._id.toString()}/balance`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(balance.status).toBe(200)
     expect(balance.body.outstanding).toBe(1500)

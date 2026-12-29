@@ -173,3 +173,17 @@ scheduled-task PowerShell inside the worktree; ad-hoc SSH `npx jest`
 can resolve a cached Jest outside the worktree and die in
 `globalSetup`, and junctioned modules can read as an untrusted mount
 point from SSH.
+
+In backend tests, never call plain supertest against the app
+function: each such call opens an ephemeral server + client socket
+and drains the Windows ephemeral budget (the R22 financeF7
+`ENOBUFS` flake). Use the shared keep-alive helper instead -
+`import { appRequest } from './appRequest'`, then
+`appRequest(app).get(...)` with the usual supertest chains. It
+keeps one listening server per app identity plus one pooled
+`http.Agent` (no cookie jar, so no cookie persistence - parity with
+the plain call), and `setupTests` closes it after every suite; a
+pin test (`r23Socket20261229.test.ts`) fails if the per-request
+shape creeps back. The runner cooldown between shards is adaptive
+(minimum `-CooldownSeconds`, extended while system TimeWait stays
+above the threshold, capped by `-MaxCooldownSeconds`).

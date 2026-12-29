@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -83,7 +83,7 @@ const makeFixture = async (label: string, lifecycle: bookcarsTypes.ContractLifec
 }
 
 const amendAsAdmin = (bookingId: string, body: object) =>
-  request(app).post(`/api/bookings/${bookingId}/amend`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
+  appRequest(app).post(`/api/bookings/${bookingId}/amend`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
 
 beforeAll(async () => {
   await databaseHelper.connect(env.DB_URI, false, false)

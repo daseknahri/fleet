@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -228,11 +228,11 @@ describe('F4 / W1 #4 — back-to-back rentals do not conflict', () => {
       payLater: true,
     })
     // Touching: pickup exactly at the previous return (same-day turnaround).
-    const touching = await request(app).post('/api/checkout').send(payload(aTo, new Date(Date.now() + 5 * DAY)))
+    const touching = await appRequest(app).post('/api/checkout').send(payload(aTo, new Date(Date.now() + 5 * DAY)))
     expect(touching.status).toBe(200)
     fixtureBookingIds.push(touching.body.bookingId)
     // Real overlap: pickup one hour before the previous return.
-    const overlapping = await request(app).post('/api/checkout')
+    const overlapping = await appRequest(app).post('/api/checkout')
       .send(payload(new Date(aTo.getTime() - 3600000), new Date(Date.now() + 5 * DAY)))
     expect(overlapping.status).toBe(409)
   })
@@ -244,7 +244,7 @@ describe('F4 / W1 #4 — back-to-back rentals do not conflict', () => {
     await makeBooking(fixture, { from: aFrom, to: aTo })
     // getFrontendCars is a public POST; the car is blockOnPay, so the
     // search $lookup is what decides whether it is listed.
-    const search = (from: Date, to: Date) => request(app).post('/api/frontend-cars/1/10').send({
+    const search = (from: Date, to: Date) => appRequest(app).post('/api/frontend-cars/1/10').send({
       suppliers: [fixture.supplier._id.toString()],
       pickupLocation: fixture.location._id.toString(),
       carType: [bookcarsTypes.CarType.Diesel],
@@ -309,7 +309,7 @@ describe('F4 / W1 #5 — the lifecycle middle has a producer', () => {
       },
     } as any)
     fixtureBookingIds.push(booking._id)
-    const response = await request(app).post('/api/rental-payments')
+    const response = await appRequest(app).post('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, adminToken).send({
         booking: booking._id.toString(), date: new Date(), amount: 1000,
         method: bookcarsTypes.RentalPaymentMethod.Cash, purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
@@ -344,7 +344,7 @@ describe('F4 / W1 #8 — the public checkout surface is rate-limited', () => {
     const capacity = env.RATE_LIMIT_CAPACITY
     const statuses: number[] = []
     for (let i = 0; i < capacity + 5; i++) {
-      const res = await request(app).post(url).set('x-test-rate-limit', '1').send({})
+      const res = await appRequest(app).post(url).set('x-test-rate-limit', '1').send({})
       statuses.push(res.status)
     }
     return { statuses, capacity }
@@ -376,7 +376,7 @@ describe('F4 / W1 #10 — a checkout conflict leaves no orphan guest', () => {
     const guestEmail = `f4-guest-${rand()}@test.bookcars.ma`
     const extraDriverEmail = `f4-extra-${rand()}@test.bookcars.ma`
     const tokensBefore = await Token.countDocuments()
-    const response = await request(app).post('/api/checkout').send({
+    const response = await appRequest(app).post('/api/checkout').send({
       driver: { fullName: 'F4 Guest Driver', email: guestEmail, phone: '+212600000000', birthDate: '1990-01-01' },
       booking: {
         car: fixture.car._id.toString(),
@@ -430,7 +430,7 @@ describe('F4 / W1 #16 — getBooking falls back when a language value is missing
   it('returns the English location name for an Arabic read of an English-only location', async () => {
     const fixture = await makeFixture('location-fallback')
     const booking = await makeBooking(fixture)
-    const response = await request(app).get(`/api/booking/${booking._id.toString()}/ar`).set(env.X_ACCESS_TOKEN, adminToken)
+    const response = await appRequest(app).get(`/api/booking/${booking._id.toString()}/ar`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(response.status).toBe(200)
     expect(response.body.pickupLocation.name).toBe('F4 Airport location-fallback')
     expect(response.body.dropOffLocation.name).toBe('F4 Airport location-fallback')

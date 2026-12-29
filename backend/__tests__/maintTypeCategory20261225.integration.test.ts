@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
@@ -73,7 +73,7 @@ afterAll(async () => {
 })
 
 const listCategories = async (token = ownerToken) => {
-  const res = await request(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, token)
+  const res = await appRequest(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, token)
   expect(res.status).toBe(200)
   return res.body as any[]
 }
@@ -106,7 +106,7 @@ describe('maint type/category merge', () => {
   it('creates an expense from category alone and derives the legacy type', async () => {
     const rows = await listCategories()
     const tyres = rows.find((row) => row.systemKey === 'tyres')
-    const res = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, ownerToken)
+    const res = await appRequest(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ date: new Date().toISOString(), amount: 800, category: tyres._id })
     expect(res.status).toBe(201)
     expect(res.body.type).toBe('tyres')
@@ -116,12 +116,12 @@ describe('maint type/category merge', () => {
   })
 
   it('custom category (Freins) lives in the same list; type mirror is other', async () => {
-    const created = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, managerToken)
+    const created = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, managerToken)
       .send({ name: 'Freins' })
     expect(created.status).toBe(201)
     expect(created.body.systemKey).toBeUndefined()
     ids.categories.push(created.body._id)
-    const expense = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, mechanicToken)
+    const expense = await appRequest(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, mechanicToken)
       .send({ date: new Date().toISOString(), amount: 450, category: created.body._id })
     expect(expense.status).toBe(201)
     expect(expense.body.type).toBe('other')
@@ -130,7 +130,7 @@ describe('maint type/category merge', () => {
   })
 
   it('legacy type-only payload maps to the system category', async () => {
-    const res = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, ownerToken)
+    const res = await appRequest(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ date: new Date().toISOString(), amount: 120, type: bookcarsTypes.MaintenanceExpenseType.Fuel })
     expect(res.status).toBe(201)
     expect(res.body.category?.systemKey).toBe('fuel')
@@ -139,7 +139,7 @@ describe('maint type/category merge', () => {
 
   it('only Owner/Manager manage categories; staff still record bills', async () => {
     for (const token of [accountantToken, mechanicToken]) {
-      const res = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, token)
+      const res = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, token)
         .send({ name: 'Interdite' })
       expect(res.status).toBe(403)
     }
@@ -154,25 +154,25 @@ describe('maint type/category merge', () => {
   it('system defaults rename/archive but never delete; archived refuses new bills', async () => {
     const rows = await listCategories()
     const glass = rows.find((row) => row.systemKey === 'glass')
-    const renamed = await request(app).put(`/api/maintenance-categories/${glass._id}`).set(env.X_ACCESS_TOKEN, ownerToken)
+    const renamed = await appRequest(app).put(`/api/maintenance-categories/${glass._id}`).set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ name: 'Pare-brise', active: false })
     expect(renamed.status).toBe(200)
     expect(renamed.body.name).toBe('Pare-brise')
     expect(renamed.body.systemKey).toBe('glass')
-    const deleted = await request(app).delete(`/api/maintenance-categories/${glass._id}`).set(env.X_ACCESS_TOKEN, ownerToken)
+    const deleted = await appRequest(app).delete(`/api/maintenance-categories/${glass._id}`).set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ reason: 'trying to delete a default' })
     expect(deleted.status).toBe(409)
-    const bill = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, ownerToken)
+    const bill = await appRequest(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ date: new Date().toISOString(), amount: 900, category: glass._id })
     expect(bill.status).toBe(400)
     // Forged systemKey on create is refused.
-    const forged = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, ownerToken)
+    const forged = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ name: 'Fausse', systemKey: 'oil' })
     expect(forged.status).toBe(400)
   })
 
   it('report groups by the one category list with systemKey', async () => {
-    const report = await request(app).get('/api/maintenance-expenses/report').set(env.X_ACCESS_TOKEN, ownerToken)
+    const report = await appRequest(app).get('/api/maintenance-expenses/report').set(env.X_ACCESS_TOKEN, ownerToken)
     expect(report.status).toBe(200)
     expect(report.body.byCategory).toEqual(expect.arrayContaining([
       expect.objectContaining({ systemKey: 'oil', total: 300 }),

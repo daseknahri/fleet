@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -186,7 +186,7 @@ describe('R15 supplier update scoping (P1-1/P2-6)', () => {
     const a = await makeAgency('sup-a')
     const b = await makeAgency('sup-b')
     const staffToken = await tokenFor(a.staff)
-    const foreign = await request(app).put('/api/update-supplier')
+    const foreign = await appRequest(app).put('/api/update-supplier')
       .set(env.X_ACCESS_TOKEN, staffToken)
       .send({ _id: b.supplier._id.toString(), fullName: 'Hijacked', blacklisted: true, supplierCarLimit: 999 })
     expect(foreign.status).toBe(403)
@@ -196,7 +196,7 @@ describe('R15 supplier update scoping (P1-1/P2-6)', () => {
 
     // Manager lacks ManageAgencyProfile at the route; the supplier
     // itself exercises the controller platform-field guard.
-    const own = await request(app).put('/api/update-supplier')
+    const own = await appRequest(app).put('/api/update-supplier')
       .set(env.X_ACCESS_TOKEN, await tokenFor(a.supplier))
       .send({
         _id: a.supplier._id.toString(), fullName: 'Agency A Renamed',
@@ -211,7 +211,7 @@ describe('R15 supplier update scoping (P1-1/P2-6)', () => {
 
     // target must be a supplier: admin aiming at a client gets no write
     const admin = await makeUser('admin-sup', bookcarsTypes.UserType.Admin)
-    const wrongTarget = await request(app).put('/api/update-supplier')
+    const wrongTarget = await appRequest(app).put('/api/update-supplier')
       .set(env.X_ACCESS_TOKEN, await tokenFor(admin))
       .send({ _id: a.client._id.toString(), fullName: 'Nope', blacklisted: true })
     expect([204, 403, 404]).toContain(wrongTarget.status)
@@ -224,7 +224,7 @@ describe('R15 mass assignment allowlists', () => {
     const a = await makeAgency('signup')
     const forgedId = oid()
     const email = `R15Auth-Signup-${rand()}@Test.Bookcars.MA`
-    const res = await request(app).post('/api/sign-up').send({
+    const res = await appRequest(app).post('/api/sign-up').send({
       _id: forgedId.toString(), email, password: 'Secret123', fullName: 'New Client',
       phone: '+212600000002', language: 'en', supplier: a.supplier._id.toString(),
       verified: true, blacklisted: true, type: 'admin', customerId: 'cus_forged',
@@ -236,7 +236,7 @@ describe('R15 mass assignment allowlists', () => {
     expect(res.status).toBe(400)
     expect(await User.findOne({ email: email.toLowerCase() })).toBeNull()
 
-    const ok = await request(app).post('/api/sign-up').send({
+    const ok = await appRequest(app).post('/api/sign-up').send({
       _id: forgedId.toString(), email, password: 'Secret123', fullName: 'New Client',
       phone: '+212600000002', language: 'en', supplier: a.supplier._id.toString(),
       verified: true, type: 'admin', customerId: 'cus_forged', tokenVersion: 99,
@@ -266,7 +266,7 @@ describe('R15 mass assignment allowlists', () => {
   it('agency user-create drops forged verification/documents; password create is active', async () => {
     const a = await makeAgency('ucreate')
     const email = `r15auth-ucreate-${rand()}@test.bookcars.ma`
-    const res = await request(app).post('/api/create-user')
+    const res = await appRequest(app).post('/api/create-user')
       .set(env.X_ACCESS_TOKEN, await tokenFor(a.staff))
       .send({
         email, fullName: 'Created Client', phone: '+212600000003', language: 'en',
@@ -284,7 +284,7 @@ describe('R15 mass assignment allowlists', () => {
       cleanup.push(() => User.deleteOne({ _id: user!._id }))
     } else {
       expect(res.status).toBe(403)
-      const ok = await request(app).post('/api/create-user')
+      const ok = await appRequest(app).post('/api/create-user')
         .set(env.X_ACCESS_TOKEN, await tokenFor(a.staff))
         .send({
           email, fullName: 'Created Client', phone: '+212600000003', language: 'en',
@@ -321,11 +321,11 @@ describe('R15 mass assignment allowlists', () => {
         sessionId: 'cs_forged', paymentIntentId: 'pi_forged2',
       },
     })
-    const foreign = await request(app).post('/api/create-booking')
+    const foreign = await appRequest(app).post('/api/create-booking')
       .set(env.X_ACCESS_TOKEN, staffToken).send(payload(b.client._id.toString()))
     expect(foreign.status).toBe(400)
 
-    const res = await request(app).post('/api/create-booking')
+    const res = await appRequest(app).post('/api/create-booking')
       .set(env.X_ACCESS_TOKEN, staffToken).send(payload(a.client._id.toString()))
     expect(res.status).toBe(200)
     const booking = await Booking.findById(res.body._id).select('+signingNonce').lean() as any
@@ -344,7 +344,7 @@ describe('R15 mass assignment allowlists', () => {
 
   it('car update cannot forge rating; car create allowlist is covered by update path', async () => {
     const a = await makeAgency('car')
-    const res = await request(app).put('/api/update-car')
+    const res = await appRequest(app).put('/api/update-car')
       .set(env.X_ACCESS_TOKEN, await tokenFor(a.staff))
       .send({
         _id: a.car._id.toString(), supplier: a.supplier._id.toString(),
@@ -380,7 +380,7 @@ describe('R15 token lifecycle + account state', () => {
     expect(await consumeAccountToken(user._id, 'legacy-plain-token-value', ['activate'])).toBeNull()
 
     const first = await issueAccountToken(user._id, 'password-reset')
-    const resend = await request(app).post(`/api/resend/frontend/${encodeURIComponent(user.email as string)}/true`)
+    const resend = await appRequest(app).post(`/api/resend/frontend/${encodeURIComponent(user.email as string)}/true`)
     expect(resend.status).toBe(200)
     expect((await User.findById(user._id).lean())?.active).toBe(true)
     expect(await peekAccountToken(user._id, first, ['password-reset'])).toBeNull()
@@ -391,84 +391,84 @@ describe('R15 token lifecycle + account state', () => {
 
     // activate with too-short password does not burn token; then single-use
     const raw = await issueAccountToken(user._id, 'password-reset')
-    const short = await request(app).post('/api/activate')
+    const short = await appRequest(app).post('/api/activate')
       .send({ userId: user._id.toString(), token: raw, password: '123' })
     expect(short.status).toBe(400)
-    const ok = await request(app).post('/api/activate')
+    const ok = await appRequest(app).post('/api/activate')
       .send({ userId: user._id.toString(), token: raw, password: 'NewSecret123' })
     expect(ok.status).toBe(200)
-    const replay = await request(app).post('/api/activate')
+    const replay = await appRequest(app).post('/api/activate')
       .send({ userId: user._id.toString(), token: raw, password: 'OtherSecret123' })
     expect(replay.status).toBe(204)
   })
 
   it('blacklisted/deactivated cannot sign in; legacy active:false can; staff active:false cannot; verifyToken rejects mustChange', async () => {
     const blacklisted = await makeUser('blacklisted', bookcarsTypes.UserType.User, { blacklisted: true })
-    const res1 = await request(app).post('/api/sign-in/frontend')
+    const res1 = await appRequest(app).post('/api/sign-in/frontend')
       .send({ email: (blacklisted.email as string).toUpperCase(), password: 'Secret123' })
     expect(res1.status).toBe(204)
     // Legacy row: active defaults false and no deactivation stamp —
     // the customer must not be locked out (gate repair decision).
     const legacy = await makeUser('legacy-inactive', bookcarsTypes.UserType.User, { active: false })
-    const resLegacy = await request(app).post('/api/sign-in/frontend')
+    const resLegacy = await appRequest(app).post('/api/sign-in/frontend')
       .send({ email: legacy.email, password: 'Secret123' })
     expect(resLegacy.status).toBe(200)
-    const resLegacyToken = await request(app).get(`/api/user/${legacy._id}`)
+    const resLegacyToken = await appRequest(app).get(`/api/user/${legacy._id}`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(legacy))
     expect(resLegacyToken.status).toBe(200)
     // Explicitly deactivated customer: sign-in and live JWT refused.
     const deactivated = await makeUser('deactivated', bookcarsTypes.UserType.User, {
       active: false, deactivatedAt: new Date(),
     })
-    const res2 = await request(app).post('/api/sign-in/frontend')
+    const res2 = await appRequest(app).post('/api/sign-in/frontend')
       .send({ email: deactivated.email, password: 'Secret123' })
     expect(res2.status).toBe(204)
-    const resDeactivatedToken = await request(app).get(`/api/user/${deactivated._id}`)
+    const resDeactivatedToken = await appRequest(app).get(`/api/user/${deactivated._id}`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(deactivated))
     expect(resDeactivatedToken.status).toBe(401)
     // Staff keep the pre-existing active:false wall.
     const inactiveStaff = await makeUser('inactive-staff', bookcarsTypes.UserType.Staff, { active: false })
-    const resStaff = await request(app).post('/api/sign-in/admin')
+    const resStaff = await appRequest(app).post('/api/sign-in/admin')
       .send({ email: inactiveStaff.email, password: 'Secret123' })
     expect(resStaff.status).toBe(204)
     const flagged = await makeUser('flagged', bookcarsTypes.UserType.User, { mustChangePassword: true })
-    const res3 = await request(app).get(`/api/user/${flagged._id}`)
+    const res3 = await appRequest(app).get(`/api/user/${flagged._id}`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(flagged))
     expect(res3.status).toBe(401)
   })
   it('admin active toggle stamps/clears deactivatedAt; membership suspend/reactivate does the same for staff', async () => {
     const admin = await makeUser('toggle-admin', bookcarsTypes.UserType.Admin)
     const client = await makeUser('toggle-client', bookcarsTypes.UserType.User, { active: false })
-    const off = await request(app).post('/api/update-user')
+    const off = await appRequest(app).post('/api/update-user')
       .set(env.X_ACCESS_TOKEN, await tokenFor(admin))
       .send({ _id: client._id.toString(), fullName: client.fullName, active: false })
     expect(off.status).toBe(200)
     const offRow = await User.findById(client._id).lean() as any
     expect(offRow.active).toBe(false)
     expect(offRow.deactivatedAt).toBeTruthy()
-    const refused = await request(app).post('/api/sign-in/frontend')
+    const refused = await appRequest(app).post('/api/sign-in/frontend')
       .send({ email: client.email, password: 'Secret123' })
     expect(refused.status).toBe(204)
-    const on = await request(app).post('/api/update-user')
+    const on = await appRequest(app).post('/api/update-user')
       .set(env.X_ACCESS_TOKEN, await tokenFor(admin))
       .send({ _id: client._id.toString(), fullName: client.fullName, active: true })
     expect(on.status).toBe(200)
     const onRow = await User.findById(client._id).lean() as any
     expect(onRow.active).toBe(true)
     expect(onRow.deactivatedAt).toBeFalsy()
-    const allowed = await request(app).post('/api/sign-in/frontend')
+    const allowed = await appRequest(app).post('/api/sign-in/frontend')
       .send({ email: client.email, password: 'Secret123' })
     expect(allowed.status).toBe(200)
 
     const a = await makeAgency('toggle')
     const membership = await AgencyMembership.findOne({ supplier: a.supplier._id, user: a.staff._id }).lean() as any
-    const suspend = await request(app)
+    const suspend = await appRequest(app)
       .put(`/api/agency-memberships/${a.supplier._id}/${membership._id}`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(a.supplier))
       .send({ status: bookcarsTypes.AgencyMembershipStatus.Suspended })
     expect(suspend.status).toBe(200)
     expect((await User.findById(a.staff._id).lean() as any).deactivatedAt).toBeTruthy()
-    const reactivate = await request(app)
+    const reactivate = await appRequest(app)
       .put(`/api/agency-memberships/${a.supplier._id}/${membership._id}`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(a.supplier))
       .send({ status: bookcarsTypes.AgencyMembershipStatus.Active })
@@ -490,11 +490,11 @@ describe('R15 checkout driver proof + guest capability', () => {
         from: future(3).toISOString(), to: future(5).toISOString(),
       },
     }
-    const anon = await request(app).post('/api/checkout').send(base)
+    const anon = await appRequest(app).post('/api/checkout').send(base)
     expect(anon.status).toBe(403)
     expect(String(anon.text)).toMatch(/CHECKOUT_DRIVER_PROOF_REQUIRED/)
 
-    const supplierEmail = await request(app).post('/api/checkout').send({
+    const supplierEmail = await appRequest(app).post('/api/checkout').send({
       ...base,
       driver: { email: a.supplier.email, fullName: a.supplier.fullName, phone: '+212600000009', birthDate: '1990-01-01', language: 'en' },
       booking: { ...base.booking, driver: undefined },
@@ -511,14 +511,14 @@ describe('R15 checkout driver proof + guest capability', () => {
       price: 600, reference: `GA-R15-${rand()}`.slice(0, 24), sessionId: 'cs_real_session_secret',
       paymentIntentId: 'pi_secret', customerId: 'cus_secret',
     } as any))
-    const lookup = await request(app).post('/api/guest-booking-lookup')
+    const lookup = await appRequest(app).post('/api/guest-booking-lookup')
       .send({ reference: booking.reference, email: a.client.email })
     expect(lookup.status).toBe(200)
     expect(lookup.body.sessionId).not.toBe('cs_real_session_secret')
     expect(lookup.body.guestToken).toBe(lookup.body.sessionId)
     expect(lookup.body.guestAccessExpiresAt).toBeTruthy()
 
-    const read = await request(app)
+    const read = await appRequest(app)
       .get(`/api/booking/${booking._id}/en?sessionId=${encodeURIComponent(lookup.body.guestToken)}`)
     expect(read.status).toBe(200)
     expect(read.body.reference).toBe(booking.reference)
@@ -534,7 +534,7 @@ describe('R15 checkout driver proof + guest capability', () => {
 
     // expired token refused
     await Booking.updateOne({ _id: booking._id }, { $set: { guestAccessExpiresAt: new Date(Date.now() - 1000) } })
-    const expired = await request(app)
+    const expired = await appRequest(app)
       .get(`/api/booking/${booking._id}/en?sessionId=${encodeURIComponent(lookup.body.guestToken)}`)
     expect(expired.status).toBe(403)
   })
@@ -554,7 +554,7 @@ describe('R15 admin selector + shared location', () => {
       supplier: b.supplier._id, number: `DV-R15-${rand()}`, status: 'draft',
       currency: 'MAD', subtotal: 200, taxAmount: 0, total: 200,
     } as any))
-    const list = await request(app).get(`/api/quotes?supplier=${a.supplier._id}`)
+    const list = await appRequest(app).get(`/api/quotes?supplier=${a.supplier._id}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(list.status).toBe(200)
     const ids = list.body.map((q: any) => q._id)
@@ -562,7 +562,7 @@ describe('R15 admin selector + shared location', () => {
     expect(ids).not.toContain(qb._id.toString())
 
     const before = await AdminAccessLog.countDocuments({ actor: admin._id, agency: a.supplier._id })
-    const one = await request(app).get(`/api/quotes/${qa._id}`).set(env.X_ACCESS_TOKEN, adminToken)
+    const one = await appRequest(app).get(`/api/quotes/${qa._id}`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(one.status).toBe(200)
     const after = await AdminAccessLog.countDocuments({ actor: admin._id, agency: a.supplier._id })
     expect(after).toBeGreaterThan(before)
@@ -576,7 +576,7 @@ describe('R15 admin selector + shared location', () => {
     const shared = track(Location, await Location.create({
       country: a.country._id, values: [sharedValue._id], supplier: null, parkingSpots: [],
     } as any))
-    const res = await request(app).put(`/api/update-location/${shared._id}`)
+    const res = await appRequest(app).put(`/api/update-location/${shared._id}`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(a.staff))
       .send({
         country: a.country._id.toString(), names: [{ language: 'en', name: 'Hijacked shared' }],
@@ -584,7 +584,7 @@ describe('R15 admin selector + shared location', () => {
       })
     expect(res.status).toBe(403)
 
-    const foreignParent = await request(app).put(`/api/update-location/${a.location._id}`)
+    const foreignParent = await appRequest(app).put(`/api/update-location/${a.location._id}`)
       .set(env.X_ACCESS_TOKEN, await tokenFor(a.staff))
       .send({
         country: a.country._id.toString(), names: [{ language: 'en', name: 'Loc A' }],
@@ -594,7 +594,7 @@ describe('R15 admin selector + shared location', () => {
   })
 
   it('health reports db/redis/indexes fields', async () => {
-    const res = await request(app).get('/health')
+    const res = await appRequest(app).get('/health')
     expect([200, 503]).toContain(res.status)
     expect(res.body.db).toBeDefined()
     expect(res.body.redis).toBeDefined()

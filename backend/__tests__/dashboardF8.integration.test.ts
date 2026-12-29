@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as types from ':bookcars-types'
 import app from '../src/app'
@@ -58,10 +58,10 @@ const ids: mongoose.Types.ObjectId[] = []
 const approvalIds: mongoose.Types.ObjectId[] = []
 const membershipIds: mongoose.Types.ObjectId[] = []
 
-const get = (token: string, url: string) => request(app).get(url).set(env.X_ACCESS_TOKEN, token)
-const post = (token: string, url: string, body: unknown) => request(app).post(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
-const put = (token: string, url: string, body: unknown) => request(app).put(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
-const del = (token: string, url: string, body?: unknown) => request(app).delete(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
+const get = (token: string, url: string) => appRequest(app).get(url).set(env.X_ACCESS_TOKEN, token)
+const post = (token: string, url: string, body: unknown) => appRequest(app).post(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
+const put = (token: string, url: string, body: unknown) => appRequest(app).put(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
+const del = (token: string, url: string, body?: unknown) => appRequest(app).delete(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
 
 const utc = (s: string) => new Date(`${s}Z`)
 
@@ -411,7 +411,7 @@ describe('F8 / W5 S1 + AU4 — connections endpoint returns booleans only; setti
   // user.test.ts 'rejects ordinary, unauthenticated, and invalid-token
   // callers'). The F8 AU4 write-up said 401; the implementation never did.
   it('GET /api/settings/connections without a token is 403', async () => {
-    const res = await request(app).get('/api/settings/connections')
+    const res = await appRequest(app).get('/api/settings/connections')
     expect(res.status).toBe(403)
   })
 
@@ -424,7 +424,7 @@ describe('F8 / W5 S1 + AU4 — connections endpoint returns booleans only; setti
   // four numeric limits in the body.
   it('GET /api/settings without a token is 200 with only public limits', async () => {
     await Setting.updateOne({}, { $set: { minPickupHours: 1, minRentalHours: 1, minPickupDropoffHour: 0, maxPickupDropoffHour: 23 } }, { upsert: true })
-    const res = await request(app).get('/api/settings')
+    const res = await appRequest(app).get('/api/settings')
     expect(res.status).toBe(200)
     expect(JSON.stringify(res.body)).not.toMatch(/secret|token|password|key/i)
     for (const key of ['minPickupHours', 'minRentalHours', 'minPickupDropoffHour', 'maxPickupDropoffHour']) {

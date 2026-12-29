@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -108,7 +108,7 @@ const makeBooking = async (
 }
 
 const confirmAs = (bookingId: string) =>
-  request(app).post(`/api/bookings/${bookingId}/confirm-reservation`).set(env.X_ACCESS_TOKEN, supplierToken).send({})
+  appRequest(app).post(`/api/bookings/${bookingId}/confirm-reservation`).set(env.X_ACCESS_TOKEN, supplierToken).send({})
 
 beforeAll(async () => {
   app = (await import('../src/app')).default
@@ -187,7 +187,7 @@ describe('R6-20 — refuse past-dated re-entry', () => {
       status: bookcarsTypes.BookingStatus.Cancelled,
       lifecycle: bookcarsTypes.ContractLifecycle.Cancelled,
     })
-    const res = await request(app).post('/api/update-booking-status')
+    const res = await appRequest(app).post('/api/update-booking-status')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [booking._id.toString()], status: bookcarsTypes.BookingStatus.Pending, reason: 'Customer asked to reactivate' })
     expect(res.status).toBe(409)
@@ -203,7 +203,7 @@ describe('R6-20 — refuse past-dated re-entry', () => {
       status: bookcarsTypes.BookingStatus.Cancelled,
       lifecycle: bookcarsTypes.ContractLifecycle.Cancelled,
     })
-    const res = await request(app).post('/api/update-booking-status')
+    const res = await appRequest(app).post('/api/update-booking-status')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [booking._id.toString()], status: bookcarsTypes.BookingStatus.Pending, reason: 'Customer asked to reactivate' })
     expect(res.status).toBe(200)
@@ -215,7 +215,7 @@ describe('R6-20 — refuse past-dated re-entry', () => {
 
   it('restoring a trashed booking with past dates → 409, stays trashed', async () => {
     const booking = await makeBooking('restore-past', { fromOffsetDays: -1, toOffsetDays: 2, trashed: true })
-    const res = await request(app).post('/api/restore-bookings')
+    const res = await appRequest(app).post('/api/restore-bookings')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [booking._id.toString()] })
     expect(res.status).toBe(409)
@@ -254,7 +254,7 @@ describe('R6-20 — refuse past-dated re-entry', () => {
       },
       reason: 'Customer asked to reactivate',
     }
-    const res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(payload)
+    const res = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(payload)
     expect(res.status).toBe(409)
     expect(String(res.text)).toContain('REACTIVATION_PAST_PICKUP')
     const after = await Booking.findById(booking._id).lean()
@@ -276,7 +276,7 @@ describe('R6-20 — refuse past-dated re-entry', () => {
       },
     })
     // updateStatus() path
-    let res = await request(app).post('/api/update-booking-status')
+    let res = await appRequest(app).post('/api/update-booking-status')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [booking._id.toString()], status: bookcarsTypes.BookingStatus.Pending, reason: 'Customer asked to reactivate' })
     expect(res.status).toBe(409)
@@ -306,7 +306,7 @@ describe('R6-20 — refuse past-dated re-entry', () => {
       },
       reason: 'Customer asked to reactivate',
     }
-    res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(payload)
+    res = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(payload)
     expect(res.status).toBe(409)
     expect(String(res.text)).toContain('REACTIVATION_PENDING_REFUND')
     let after = await Booking.findById(booking._id).lean()
@@ -315,7 +315,7 @@ describe('R6-20 — refuse past-dated re-entry', () => {
     expect(after?.cancellationRecord?.refundStatus).toBe('pending')
     // Resolve the refund, then the same reactivation succeeds.
     await Booking.updateOne({ _id: booking._id }, { 'cancellationRecord.refundStatus': 'refunded', 'cancellationRecord.refundedRent': 1000, 'cancellationRecord.refundedDeposit': 250 })
-    res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(payload)
+    res = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(payload)
     expect(res.status).toBe(200)
     after = await Booking.findById(booking._id).lean()
     expect(after?.status).toBe(bookcarsTypes.BookingStatus.Pending)
@@ -325,7 +325,7 @@ describe('R6-20 — refuse past-dated re-entry', () => {
 
   it('restoring a future-dated trashed booking still works', async () => {
     const booking = await makeBooking('restore-future', { fromOffsetDays: 1, toOffsetDays: 3, trashed: true })
-    const res = await request(app).post('/api/restore-bookings')
+    const res = await appRequest(app).post('/api/restore-bookings')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [booking._id.toString()] })
     expect(res.status).toBe(200)

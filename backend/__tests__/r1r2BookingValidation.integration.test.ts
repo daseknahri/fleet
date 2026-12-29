@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -37,7 +37,7 @@ const listPayload = () => ({
 })
 
 const list = (page: string, size: string, body: object) =>
-  request(app).post(`/api/bookings/${page}/${size}/en`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
+  appRequest(app).post(`/api/bookings/${page}/${size}/en`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
 
 beforeAll(async () => {
   await databaseHelper.connect(env.DB_URI, false, false)
@@ -109,13 +109,13 @@ afterAll(async () => {
 
 describe('R-1/R-2 booking read + list validation', () => {
   test('getBooking with a malformed id returns a specific 400, not "Internal Error: "', async () => {
-    const res = await request(app).get('/api/booking/not-an-id/en').set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get('/api/booking/not-an-id/en').set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(400)
     expect(res.text).toBe('Invalid booking id')
   })
 
   test('getBooking with a valid but unknown id returns 404, not 204', async () => {
-    const res = await request(app).get(`/api/booking/${oid().toString()}/en`).set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get(`/api/booking/${oid().toString()}/en`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(404)
   })
 

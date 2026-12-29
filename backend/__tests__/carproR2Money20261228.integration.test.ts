@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -117,7 +117,7 @@ const postPayment = async (
   actorId: adminId,
 } as any)
 
-const get = (path: string) => request(app).get(path).set(env.X_ACCESS_TOKEN, adminToken)
+const get = (path: string) => appRequest(app).get(path).set(env.X_ACCESS_TOKEN, adminToken)
 
 beforeAll(async () => {
   app = (await import('../src/app')).default
@@ -267,7 +267,7 @@ describe('Car-Pro R2 money surface', () => {
 
   it('whatsapp chase logs a contact (not a payment) and shows as last-reminded', async () => {
     const before = await RentalPayment.countDocuments({ booking: B.active })
-    const log = await request(app)
+    const log = await appRequest(app)
       .post(`/api/bookings/${B.active.toString()}/contact-log`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ channel: 'whatsapp', outcome: 'whatsapp-chase', context: 'receivables-chase' })
@@ -284,7 +284,7 @@ describe('Car-Pro R2 money surface', () => {
   })
 
   it('expense contract link: same-car accepted + costs view; wrong-car refused; totals stay separate', async () => {
-    const created = await request(app)
+    const created = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -296,7 +296,7 @@ describe('Car-Pro R2 money surface', () => {
     expect(String(created.body.booking?._id || created.body.booking)).toBe(B.completed.toString())
 
     // Replay with the same key + payload: one expense, duplicate flag.
-    const replay = await request(app)
+    const replay = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -311,7 +311,7 @@ describe('Car-Pro R2 money surface', () => {
       await MaintenanceExpense.deleteOne({ _id: replay.body._id })
     }
 
-    const wrongCar = await request(app)
+    const wrongCar = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({

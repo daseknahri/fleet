@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'fs'
 import path from 'path'
@@ -208,7 +208,7 @@ const payInFull = async (fixture: any) => {
 }
 
 const openSession = async (token: string, account: bookcarsTypes.CashAccountType, openingBalance = 0) => {
-  const res = await request(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, token).send({
+  const res = await appRequest(app).post('/api/cash/sessions').set(env.X_ACCESS_TOKEN, token).send({
     account, openingBalance, openingDifferenceReason: 'W2 fixture',
   })
   expect(res.status).toBe(201)
@@ -216,10 +216,10 @@ const openSession = async (token: string, account: bookcarsTypes.CashAccountType
 }
 
 const confirmAs = (token: string, bookingId: string) =>
-  request(app).post(`/api/bookings/${bookingId}/confirm-reservation`).set(env.X_ACCESS_TOKEN, token).send({})
+  appRequest(app).post(`/api/bookings/${bookingId}/confirm-reservation`).set(env.X_ACCESS_TOKEN, token).send({})
 
 const cancelAsAdmin = (bookingId: string, body: object) =>
-  request(app).post(`/api/bookings/${bookingId}/cancel`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
+  appRequest(app).post(`/api/bookings/${bookingId}/cancel`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
 
 const ops = (fixture: any) => {
   const base = `/api/contract-operations/${fixture.booking._id.toString()}`
@@ -227,17 +227,17 @@ const ops = (fixture: any) => {
   const adminHeader = { [env.X_ACCESS_TOKEN]: adminToken }
   return {
     handover: (body: object = { occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, photoFiles: ['handover.jpg'] }) =>
-      request(app).post(`${base}/handover`).set(header).send(body),
+      appRequest(app).post(`${base}/handover`).set(header).send(body),
     return: (body: object = { occurredAt: new Date().toISOString(), odometer: 130, fuelLevel: 70, photoFiles: ['return.jpg'] }) =>
-      request(app).post(`${base}/return`).set(header).send(body),
+      appRequest(app).post(`${base}/return`).set(header).send(body),
     // decideCharge forbids self-approval: the supplier requested the
     // charge, so the decision comes from the admin.
     decideCharge: (chargeId: string, body: object) =>
-      request(app).post(`${base}/charges/${chargeId}/decide`).set(adminHeader).send(body),
-    createCharge: (body: object) => request(app).post(`${base}/charges`).set(header).send(body),
-    disputeCharge: (chargeId: string, body: object) => request(app).post(`${base}/charges/${chargeId}/dispute`).set(header).send(body),
-    snapshot: () => request(app).post(`${base}/snapshots`).set(header),
-    complete: (body?: object) => request(app).post(`${base}/complete`).set(header).send(body || {}),
+      appRequest(app).post(`${base}/charges/${chargeId}/decide`).set(adminHeader).send(body),
+    createCharge: (body: object) => appRequest(app).post(`${base}/charges`).set(header).send(body),
+    disputeCharge: (chargeId: string, body: object) => appRequest(app).post(`${base}/charges/${chargeId}/dispute`).set(header).send(body),
+    snapshot: () => appRequest(app).post(`${base}/snapshots`).set(header),
+    complete: (body?: object) => appRequest(app).post(`${base}/complete`).set(header).send(body || {}),
   }
 }
 
@@ -348,7 +348,7 @@ describe('W2 2.1 â€” confirm reservation', () => {
     // Deadline override stays Owner/Manager.
     const fixture3 = await makeFixture('confirm-counter-deadline')
     const counter3 = await makeStaff(fixture3.supplier, bookcarsTypes.AgencyRole.CounterAgent)
-    const override = await request(app)
+    const override = await appRequest(app)
       .post(`/api/bookings/${fixture3.booking._id.toString()}/confirm-reservation`)
       .set(env.X_ACCESS_TOKEN, counter3.token)
       .send({ paymentDueInDays: 1 })
@@ -388,7 +388,7 @@ describe('W2 2.1 â€” confirm reservation', () => {
       createdAt: new Date(Date.now() - 3 * 86400000),
     } as any)
     fixtureBookingIds.push(legacy._id)
-    const res = await request(app).post('/api/confirmed-unpaid-bookings/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({ suppliers: [unpaid.supplier._id.toString()] })
+    const res = await appRequest(app).post('/api/confirmed-unpaid-bookings/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({ suppliers: [unpaid.supplier._id.toString()] })
     expect(res.status).toBe(200)
     const rows = res.body[0].resultData as any[]
     const unpaidRow = rows.find((row) => row.booking._id === unpaid.booking._id.toString())
@@ -407,7 +407,7 @@ describe('W2 2.1 â€” confirm reservation', () => {
 describe('W2 2.5 â€” Reserved closed as a staff status', () => {
   it('create with Reserved returns 400', async () => {
     const fixture = await makeFixture('reserved-create')
-    const res = await request(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const res = await appRequest(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
       booking: {
         supplier: fixture.supplier._id.toString(), car: fixture.car._id.toString(), driver: fixture.driver._id.toString(),
         pickupLocation: fixture.location._id.toString(), dropOffLocation: fixture.location._id.toString(),
@@ -422,11 +422,11 @@ describe('W2 2.5 â€” Reserved closed as a staff status', () => {
 
   it('updateStatus to Reserved returns 400 and update to Reserved returns 400', async () => {
     const fixture = await makeFixture('reserved-status')
-    const byStatus = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const byStatus = await appRequest(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
       ids: [fixture.booking._id.toString()], status: bookcarsTypes.BookingStatus.Reserved, suppliers: [fixture.supplier._id.toString()],
     })
     expect(byStatus.status).toBe(400)
-    const byUpdate = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const byUpdate = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
       booking: {
         _id: fixture.booking._id.toString(), supplier: fixture.supplier._id.toString(), car: fixture.car._id.toString(),
         driver: fixture.driver._id.toString(), pickupLocation: fixture.location._id.toString(), dropOffLocation: fixture.location._id.toString(),
@@ -449,15 +449,15 @@ describe('W2 2.6 â€” journal = close formula, bank linkage, per-agency RIB'
     // an open session, so linking afterwards would 409 as already linked.
     const deposit = await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250, bookcarsTypes.RentalPaymentMethod.Cash)
     const session = await openSession(fixture.supplierToken, bookcarsTypes.CashAccountType.Cash, 0)
-    const linked = await request(app).post(`/api/rental-payments/${deposit._id.toString()}/link-cash-session`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ cashSessionId: session._id })
+    const linked = await appRequest(app).post(`/api/rental-payments/${deposit._id.toString()}/link-cash-session`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ cashSessionId: session._id })
     expect(linked.status).toBe(200)
     await reverseRentalPayment({ paymentId: deposit._id.toString(), idempotencyKey: 'w2-journal-rev-1', actorId: adminId })
-    const journal = await request(app).get(`/api/cash/journal?sessionId=${session._id}`).set(env.X_ACCESS_TOKEN, fixture.supplierToken)
+    const journal = await appRequest(app).get(`/api/cash/journal?sessionId=${session._id}`).set(env.X_ACCESS_TOKEN, fixture.supplierToken)
     expect(journal.status).toBe(200)
     expect(journal.body.totals.deposits).toBe(250)
     expect(journal.body.totals.depositRefunds).toBe(250)
     expect(journal.body.totals.expectedBalance).toBe(0)
-    const closed = await request(app).post(`/api/cash/sessions/${session._id}/close`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ countedClosingBalance: 0, closingNote: 'W2 journal check' })
+    const closed = await appRequest(app).post(`/api/cash/sessions/${session._id}/close`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ countedClosingBalance: 0, closingNote: 'W2 journal check' })
     expect(closed.status).toBe(200)
     expect(closed.body.expectedClosingBalance).toBe(journal.body.totals.expectedBalance)
   })
@@ -466,19 +466,19 @@ describe('W2 2.6 â€” journal = close formula, bank linkage, per-agency RIB'
     const a = await makeFixture('rib-a')
     const b = await makeFixture('rib-b')
     const rib = { accountHolder: 'W2 RIB A', bankName: 'W2 Bank', iban: 'DE89370400440532013000', swiftBic: 'DEUTDEFF', showBankDetailsPage: true }
-    const upserted = await request(app).post('/api/upsert-bank-details').set(env.X_ACCESS_TOKEN, a.supplierToken).send(rib)
+    const upserted = await appRequest(app).post('/api/upsert-bank-details').set(env.X_ACCESS_TOKEN, a.supplierToken).send(rib)
     expect(upserted.status).toBe(200)
     expect(upserted.body.supplier?.toString() || upserted.body.supplier).toBe(a.supplier._id.toString())
-    const own = await request(app).get('/api/bank-details').set(env.X_ACCESS_TOKEN, a.supplierToken)
+    const own = await appRequest(app).get('/api/bank-details').set(env.X_ACCESS_TOKEN, a.supplierToken)
     expect(own.status).toBe(200)
     expect(own.body.iban).toBe('DE89370400440532013000')
-    const other = await request(app).get('/api/bank-details').set(env.X_ACCESS_TOKEN, b.supplierToken)
+    const other = await appRequest(app).get('/api/bank-details').set(env.X_ACCESS_TOKEN, b.supplierToken)
     expect(other.status).toBe(200)
     expect(other.body).toBeNull()
-    const adminGlobal = await request(app).get('/api/bank-details').set(env.X_ACCESS_TOKEN, adminToken)
+    const adminGlobal = await appRequest(app).get('/api/bank-details').set(env.X_ACCESS_TOKEN, adminToken)
     expect(adminGlobal.status).toBe(200)
     expect(adminGlobal.body).toBeNull()
-    const adminScoped = await request(app).get(`/api/bank-details?supplier=${a.supplier._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
+    const adminScoped = await appRequest(app).get(`/api/bank-details?supplier=${a.supplier._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(adminScoped.status).toBe(200)
     expect(adminScoped.body.iban).toBe('DE89370400440532013000')
   })
@@ -486,17 +486,17 @@ describe('W2 2.6 â€” journal = close formula, bank linkage, per-agency RIB'
   it('linkBankSession links a posted wire payment into an open Bank session, 404s without one, 409s on relink', async () => {
     const fixture = await makeFixture('link-bank', { status: bookcarsTypes.BookingStatus.Paid })
     const payment = await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250, bookcarsTypes.RentalPaymentMethod.BankTransfer)
-    const missing = await request(app).post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ bankSessionId: oid().toString() })
+    const missing = await appRequest(app).post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ bankSessionId: oid().toString() })
     expect(missing.status).toBe(404)
     const session = await openSession(fixture.supplierToken, bookcarsTypes.CashAccountType.Bank, 0)
-    const linked = await request(app).post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ bankSessionId: session._id })
+    const linked = await appRequest(app).post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ bankSessionId: session._id })
     expect(linked.status).toBe(200)
     // R7-03 — same-session relink now returns 200 (the same link), so
     // the 409 case names a different session (a second open bank
     // session cannot exist — unique partial index — so the other
     // session is a valid but unlinked id; the existing-check fires
     // before the session lookup).
-    const again = await request(app).post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ bankSessionId: oid().toString() })
+    const again = await appRequest(app).post(`/api/rental-payments/${payment._id.toString()}/link-bank-session`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ bankSessionId: oid().toString() })
     expect(again.status).toBe(409)
     const stored = await RentalPayment.findById(payment._id).lean()
     expect(stored?.bankSession?.toString()).toBe(session._id)
@@ -510,7 +510,7 @@ describe('W2 2.3 â€” cancel + refund as one action (core)', () => {
     const fixture = await makeFixture('refund-plan', { status: bookcarsTypes.BookingStatus.Paid, fromOffsetDays: 2, toOffsetDays: 4 })
     await postPaid(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Rent, 1000, 'stripe', 'pi_w2_plan_rent')
     await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Deposit, 250, bookcarsTypes.RentalPaymentMethod.Cash)
-    const res = await request(app).get(`/api/bookings/${fixture.booking._id.toString()}/refund-plan`).set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get(`/api/bookings/${fixture.booking._id.toString()}/refund-plan`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(200)
     expect(res.body.rentPaid).toBe(1000)
     expect(res.body.depositPaid).toBe(250)
@@ -538,7 +538,7 @@ describe('W2 2.3 â€” cancel + refund as one action (core)', () => {
       reason: 'R8-36 test charge', amount: 1000, currency: 'MAD', status: bookcarsTypes.ApprovalDecision.Approved,
     } as any)
     await postManual(fixture.booking, bookcarsTypes.RentalPaymentPurpose.Charge, 1000, bookcarsTypes.RentalPaymentMethod.Cash)
-    const res = await request(app).get(`/api/bookings/${fixture.booking._id.toString()}/refund-plan`).set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get(`/api/bookings/${fixture.booking._id.toString()}/refund-plan`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(200)
     expect(res.body.rentPaid).toBe(5000)
     expect(res.body.depositPaid).toBe(3000)
@@ -629,7 +629,7 @@ const makeSecondCar = async (fixture: any, label: string, dailyPrice = 150, depo
 }
 
 const amendAsAdmin = (bookingId: string, body: object) =>
-  request(app).post(`/api/bookings/${bookingId}/amend`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
+  appRequest(app).post(`/api/bookings/${bookingId}/amend`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
 
 describe('W2 2.4 â€” deposit settlement posts in complete()', () => {
   const settleFixture = async (label: string, rentPaid = 500) => {
@@ -815,12 +815,12 @@ describe('W2 2.8 â€” contract guards', () => {
   it('reactivation needs a reason and clears the cancellation record; without one it is 400', async () => {
     const fixture = await makeFixture('c13-react')
     await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'Customer cancelled', refundDecision: 'none' })
-    const noReason = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const noReason = await appRequest(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
       ids: [fixture.booking._id.toString()], status: bookcarsTypes.BookingStatus.Pending, suppliers: [fixture.supplier._id.toString()],
     })
     expect(noReason.status).toBe(400)
     expect(String(noReason.text)).toContain('REACTIVATION_REASON')
-    const withReason = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const withReason = await appRequest(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
       ids: [fixture.booking._id.toString()], status: bookcarsTypes.BookingStatus.Pending, reason: 'Customer changed their mind', suppliers: [fixture.supplier._id.toString()],
     })
     expect(withReason.status).toBe(200)
@@ -837,7 +837,7 @@ describe('W2 2.8 â€” contract guards', () => {
     const api = ops(fixture)
     const handed = await api.handover()
     expect(handed.status).toBe(201)
-    const res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const res = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
       booking: {
         _id: fixture.booking._id.toString(), supplier: fixture.supplier._id.toString(), car: fixture.car._id.toString(),
         driver: fixture.driver._id.toString(), pickupLocation: fixture.location._id.toString(), dropOffLocation: fixture.location._id.toString(),
@@ -902,7 +902,7 @@ describe('W2 2.8 â€” contract guards', () => {
 describe('W2 2.9 â€” windows + customer cancel + PayPal order reuse', () => {
   it('a customer cancel request is accepted on every booking; the paid cancellation option only affects refund terms (R15)', async () => {
     const fixture = await makeFixture('cust-cancel', { cancellation: false })
-    const res = await request(app).post(`/api/cancel-booking/${fixture.booking._id.toString()}`).set(env.X_ACCESS_TOKEN, fixture.driverToken).send({})
+    const res = await appRequest(app).post(`/api/cancel-booking/${fixture.booking._id.toString()}`).set(env.X_ACCESS_TOKEN, fixture.driverToken).send({})
     expect(res.status).toBe(200)
     const booking = await Booking.findById(fixture.booking._id).lean()
     // A request, not a cancellation: staff still decide (D2 terms
@@ -919,7 +919,7 @@ describe('W2 2.9 â€” windows + customer cancel + PayPal order reuse', () =>
       paypalOrderId: 'ORDER-OLD',
     })
     paypalGetOrder.mockResolvedValue({ id: 'ORDER-OLD', status: 'COMPLETED' })
-    const res = await request(app).post('/api/create-paypal-order').send({
+    const res = await appRequest(app).post('/api/create-paypal-order').send({
       bookingId: fixture.booking._id.toString(), name: 'W2 rental', description: 'W2 PayPal order',
     })
     expect(res.status).toBe(200)
@@ -937,7 +937,7 @@ describe('W2 2.9 â€” windows + customer cancel + PayPal order reuse', () =>
       paypalOrderId: 'ORDER-OLD',
     })
     paypalGetOrder.mockResolvedValue({ id: 'ORDER-OLD', status: 'CREATED' })
-    const res = await request(app).post('/api/create-paypal-order').send({
+    const res = await appRequest(app).post('/api/create-paypal-order').send({
       bookingId: fixture.booking._id.toString(), name: 'W2 rental', description: 'W2 PayPal order',
     })
     expect(res.status).toBe(200)
@@ -948,7 +948,7 @@ describe('W2 2.9 â€” windows + customer cancel + PayPal order reuse', () =>
 
 describe('W2 2.10 â€” cash discipline on expenses', () => {
   const makeExpense = async (fixture: any, amount = 500) => {
-    const res = await request(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({
+    const res = await appRequest(app).post('/api/maintenance-expenses').set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({
       car: fixture.car._id.toString(), date: new Date().toISOString(), type: bookcarsTypes.MaintenanceExpenseType.Repair,
       amount, vendor: 'W2 Vendor',
     })
@@ -956,7 +956,7 @@ describe('W2 2.10 â€” cash discipline on expenses', () => {
     return res.body._id as string
   }
   const payExpense = (token: string, expenseId: string, body: object) =>
-    request(app).post(`/api/maintenance-expenses/${expenseId}/payments`).set(env.X_ACCESS_TOKEN, token).send(body)
+    appRequest(app).post(`/api/maintenance-expenses/${expenseId}/payments`).set(env.X_ACCESS_TOKEN, token).send(body)
 
   it('caps payments at the expense amount, replays an idempotency key, and refuses cash with no open session', async () => {
     const fixture = await makeFixture('expense-cap')
@@ -1004,7 +1004,7 @@ describe('W2 2.10 â€” cash discipline on expenses', () => {
     })
     expect(wire.status).toBe(201)
     expect(wire.body.payment.bankMovement).toBeUndefined()
-    const blocked = await request(app).delete(`/api/maintenance-expenses/${expenseId}`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ reason: 'W2 test â€” payments exist' })
+    const blocked = await appRequest(app).delete(`/api/maintenance-expenses/${expenseId}`).set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({ reason: 'W2 test â€” payments exist' })
     expect(blocked.status).toBe(409)
   })
 })
@@ -1017,12 +1017,12 @@ describe('W2 2.11 â€” admin bypass audit', () => {
     // list reads every agency. A MISSING suppliers field is a
     // malformed payload and still 400s, now with the R21 validation
     // message instead of the old Wave 2.11 selector refusal.
-    const res = await request(app).post('/api/bookings/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const res = await appRequest(app).post('/api/bookings/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({
       statuses: [bookcarsTypes.BookingStatus.Pending],
     })
     expect(res.status).toBe(400)
     expect(res.body.message).toBe('Invalid booking suppliers')
-    const aggregate = await request(app).post('/api/bookings/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const aggregate = await appRequest(app).post('/api/bookings/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({
       suppliers: [], statuses: [bookcarsTypes.BookingStatus.Pending],
     })
     expect(aggregate.status).toBe(200)
@@ -1030,7 +1030,7 @@ describe('W2 2.11 â€” admin bypass audit', () => {
 
   it('an admin collection call with a selector succeeds and writes an AdminAccessLog row', async () => {
     const fixture = await makeFixture('admin-log')
-    const res = await request(app).post('/api/bookings/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const res = await appRequest(app).post('/api/bookings/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({
       suppliers: [fixture.supplier._id.toString()], statuses: [bookcarsTypes.BookingStatus.Pending],
     })
     expect(res.status).toBe(200)
@@ -1048,25 +1048,25 @@ describe('W2 2.11 â€” admin bypass audit', () => {
     // Platform admin, no selector: the unscoped list the Dashboard
     // Treasury widget relies on (Dashboard.tsx keeps scope undefined
     // for the platform admin).
-    const adminList = await request(app).get('/api/cash/sessions').set(env.X_ACCESS_TOKEN, adminToken)
+    const adminList = await appRequest(app).get('/api/cash/sessions').set(env.X_ACCESS_TOKEN, adminToken)
     expect(adminList.status).toBe(200)
     const adminIds = (adminList.body as Array<{ _id: string }>).map((s) => s._id)
     expect(adminIds).toContain(sessionA._id)
     expect(adminIds).toContain(sessionB._id)
 
     // Admin with an explicit selector still scopes to that agency.
-    const scoped = await request(app).get(`/api/cash/sessions?supplier=${a.supplier._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
+    const scoped = await appRequest(app).get(`/api/cash/sessions?supplier=${a.supplier._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(scoped.status).toBe(200)
     expect((scoped.body as Array<{ _id: string }>).map((s) => s._id)).toEqual([sessionA._id])
 
     // Agency user, no selector: only its own agency's sessions.
-    const agencyList = await request(app).get('/api/cash/sessions').set(env.X_ACCESS_TOKEN, a.supplierToken)
+    const agencyList = await appRequest(app).get('/api/cash/sessions').set(env.X_ACCESS_TOKEN, a.supplierToken)
     expect(agencyList.status).toBe(200)
     expect((agencyList.body as Array<{ _id: string }>).map((s) => s._id)).toEqual([sessionA._id])
 
     // Treasury movements for the admin, no selector: 200 (the session
     // id attributes the call, as before).
-    const movements = await request(app).get(`/api/cash/sessions/${sessionA._id}/movements`).set(env.X_ACCESS_TOKEN, adminToken)
+    const movements = await appRequest(app).get(`/api/cash/sessions/${sessionA._id}/movements`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(movements.status).toBe(200)
     expect(movements.body).toEqual([])
   })
@@ -1080,29 +1080,29 @@ describe('W2 2.11 â€” admin bypass audit', () => {
     // Current session, no selector: the CashJournal onLoad calls this
     // alongside listSessions; before the fix it 400d and the page
     // showed "Could not load journal entries" with no session open.
-    const current = await request(app).get('/api/cash/sessions/current?account=cash').set(env.X_ACCESS_TOKEN, adminToken)
+    const current = await appRequest(app).get('/api/cash/sessions/current?account=cash').set(env.X_ACCESS_TOKEN, adminToken)
     expect(current.status).toBe(200)
     expect([sessionA._id, sessionB._id]).toContain(current.body?._id)
 
     // Journal for one session, no selector: the controller scopes by
     // the session id, so the unscoped admin read is valid.
-    const journal = await request(app).get(`/api/cash/journal?sessionId=${sessionA._id}`).set(env.X_ACCESS_TOKEN, adminToken)
+    const journal = await appRequest(app).get(`/api/cash/journal?sessionId=${sessionA._id}`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(journal.status).toBe(200)
     expect(journal.body.session._id).toBe(sessionA._id)
     expect(journal.body.rows).toEqual([])
 
     // Invoice list, no selector: the controller already returns the
     // unscoped view for admins; the middleware blocked it before.
-    const createdA = await request(app).post('/api/invoices').set(env.X_ACCESS_TOKEN, a.supplierToken).send({ booking: a.booking._id.toString() })
+    const createdA = await appRequest(app).post('/api/invoices').set(env.X_ACCESS_TOKEN, a.supplierToken).send({ booking: a.booking._id.toString() })
     expect(createdA.status).toBe(201)
-    const createdB = await request(app).post('/api/invoices').set(env.X_ACCESS_TOKEN, b.supplierToken).send({ booking: b.booking._id.toString() })
+    const createdB = await appRequest(app).post('/api/invoices').set(env.X_ACCESS_TOKEN, b.supplierToken).send({ booking: b.booking._id.toString() })
     expect(createdB.status).toBe(201)
-    const adminList = await request(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, adminToken)
+    const adminList = await appRequest(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, adminToken)
     expect(adminList.status).toBe(200)
     const adminIds = (adminList.body as Array<{ _id: string }>).map((inv) => inv._id)
     expect(adminIds).toContain(createdA.body._id)
     expect(adminIds).toContain(createdB.body._id)
-    const agencyList = await request(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, a.supplierToken)
+    const agencyList = await appRequest(app).get('/api/invoices').set(env.X_ACCESS_TOKEN, a.supplierToken)
     expect(agencyList.status).toBe(200)
     expect((agencyList.body as Array<{ _id: string }>).map((inv) => inv._id)).toEqual([createdA.body._id])
   })
@@ -1379,7 +1379,7 @@ describe('Staff-situations 18 Dec - booking delete is Owner/Manager only', () =>
     const counter = await makeStaff(fixture.supplier, bookcarsTypes.AgencyRole.CounterAgent)
     const manager = await makeStaff(fixture.supplier, bookcarsTypes.AgencyRole.Manager)
     const id = fixture.booking._id.toString()
-    const call = (token: string, route: string) => request(app)
+    const call = (token: string, route: string) => appRequest(app)
       .post(route).set(env.X_ACCESS_TOKEN, token)
       .send({ ids: [id], reason: 'staff situations delete gate test' })
 

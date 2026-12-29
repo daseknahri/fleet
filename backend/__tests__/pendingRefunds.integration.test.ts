@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -226,7 +226,7 @@ type PendingRow = {
 
 describe('GH-11 — pending wire/manual refunds list', () => {
   it('lists pending refunds with booking, amount, method, reason, since', async () => {
-    const res = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(200)
     expect(res.body.count).toBe(2)
     expect(res.body.total).toBe(950)
@@ -249,7 +249,7 @@ describe('GH-11 — pending wire/manual refunds list', () => {
   })
 
   it('flags a wire reversal with no bank movement as wire-pending', async () => {
-    const res = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
     const rows = res.body.rows as PendingRow[]
     const wire = rows.find((r) => r.booking._id === B.wire.toString())
     expect(wire).toBeDefined()
@@ -263,7 +263,7 @@ describe('GH-11 — pending wire/manual refunds list', () => {
   })
 
   it('excludes refunded bookings and zero-amount pendings', async () => {
-    const res = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
     const rows = res.body.rows as PendingRow[]
     const ids = rows.map((r) => r.booking._id)
     expect(ids).not.toContain(B.refunded.toString())
@@ -271,13 +271,13 @@ describe('GH-11 — pending wire/manual refunds list', () => {
   })
 
   it('is agency-scoped for the supplier token', async () => {
-    const res = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, supplierToken)
+    const res = await appRequest(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, supplierToken)
     expect(res.status).toBe(200)
     expect(res.body.count).toBe(2)
   })
 
   it('requires a token', async () => {
-    const res = await request(app).get('/api/rental-payments/pending-refunds')
+    const res = await appRequest(app).get('/api/rental-payments/pending-refunds')
     expect(res.status).toBe(403)
   })
 
@@ -300,7 +300,7 @@ describe('GH-11 — pending wire/manual refunds list', () => {
       status: bookcarsTypes.RentalPaymentStatus.Posted, note: 'R6-33 manual refund debit',
     } as any)
     fixturePaymentIds.push(debit._id)
-    const res = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(200)
     const rows = res.body.rows as PendingRow[]
     const row = rows.find((r) => r.booking._id === B['r633-debit'].toString())
@@ -321,7 +321,7 @@ describe('GH-11 — pending wire/manual refunds list', () => {
       pendingRefundAmount: 150, keptPerD2: 333.33, forfeitedAmount: 100,
       cancelledAt: new Date('2026-11-23T10:00:00.000Z'),
     })
-    const res = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(200)
     const rows = res.body.rows as PendingRow[]
     const row = rows.find((r) => r.booking._id === B['life02-remainder'].toString())
@@ -343,7 +343,7 @@ describe('GH-11 — pending wire/manual refunds list', () => {
       rentPaid: 500, depositPaid: 250, refundedRent: 0, refundedDeposit: 0, refundedCharge: 100,
       cancelledAt: new Date('2026-11-22T10:00:00.000Z'),
     })
-    const res = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(200)
     const rows = res.body.rows as PendingRow[]
     const row = rows.find((r) => r.booking._id === B['r818-charge'].toString())

@@ -2,7 +2,7 @@ import 'dotenv/config'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as bookcarsHelper from ':bookcars-helper'
@@ -52,10 +52,10 @@ let car: any
 let parkingCategory: any
 let parkingObligation: any
 
-const post = (p: string) => request(app).post(p).set(env.X_ACCESS_TOKEN, ownerToken)
-const put = (p: string) => request(app).put(p).set(env.X_ACCESS_TOKEN, ownerToken)
-const get = (p: string) => request(app).get(p).set(env.X_ACCESS_TOKEN, ownerToken)
-const del = (p: string) => request(app).delete(p).set(env.X_ACCESS_TOKEN, ownerToken)
+const post = (p: string) => appRequest(app).post(p).set(env.X_ACCESS_TOKEN, ownerToken)
+const put = (p: string) => appRequest(app).put(p).set(env.X_ACCESS_TOKEN, ownerToken)
+const get = (p: string) => appRequest(app).get(p).set(env.X_ACCESS_TOKEN, ownerToken)
+const del = (p: string) => appRequest(app).delete(p).set(env.X_ACCESS_TOKEN, ownerToken)
 const dueItems = async () => {
   const res = await get(`/api/recurring-obligations/due?month=${monthKey()}`)
   expect(res.status).toBe(200)

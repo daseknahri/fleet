@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as databaseHelper from '../src/utils/databaseHelper'
@@ -37,7 +37,7 @@ describe('POST /api/sign-in/admin', () => {
       email: ADMIN_EMAIL,
       password: testHelper.PASSWORD,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/sign-in/${bookcarsTypes.AppType.Admin}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -46,14 +46,14 @@ describe('POST /api/sign-in/admin', () => {
     const cookie = cookies[1].replace(env.X_ACCESS_TOKEN, env.ADMIN_AUTH_COOKIE_NAME)
 
     // test success (admin auth with origin)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/sign-in/${bookcarsTypes.AppType.Admin}`)
       .set('Origin', env.ADMIN_HOST)
       .send(payload)
     expect(res.statusCode).toBe(200)
 
     // test success (cookie)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/user/${USER_ID}`)
       .set('Origin', env.ADMIN_HOST)
       .set('Cookie', cookie)
@@ -61,7 +61,7 @@ describe('POST /api/sign-in/admin', () => {
     expect(res.body.email).toBe(USER_EMAIL)
 
     // test failure (not allowed by CORS: clean 403 denial, F-SEC-4)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/sign-in/${bookcarsTypes.AppType.Admin}`)
       .set('Origin', 'http://unknow/')
       .send(payload)
@@ -76,7 +76,7 @@ describe('POST /api/sign-in/frontend', () => {
       email: USER_EMAIL,
       password: testHelper.PASSWORD,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post(`/api/sign-in/${bookcarsTypes.AppType.Frontend}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
@@ -85,20 +85,20 @@ describe('POST /api/sign-in/frontend', () => {
     const cookie = cookies[1].replace(env.X_ACCESS_TOKEN, env.FRONTEND_AUTH_COOKIE_NAME)
 
     // test success (admin auth wit origin)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/sign-in/${bookcarsTypes.AppType.Frontend}`)
       .set('Origin', env.FRONTEND_HOST)
       .send(payload)
     expect(res.statusCode).toBe(200)
 
     // test success
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/sign-in/${bookcarsTypes.AppType.Frontend}`)
       .send(payload)
     expect(res.statusCode).toBe(200)
 
     // test success (cookie)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/user/${USER_ID}`)
       .set('Origin', env.FRONTEND_HOST)
       .set('Cookie', cookie)
@@ -106,7 +106,7 @@ describe('POST /api/sign-in/frontend', () => {
     expect(res.body.email).toBe(USER_EMAIL)
 
     // test failure (not allowed by CORS: clean 403 denial, F-SEC-4)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/sign-in/${bookcarsTypes.AppType.Frontend}`)
       .set('Origin', 'http://unknow/')
       .send(payload)
@@ -119,7 +119,7 @@ describe('GET /api/user/:id', () => {
     let token = await testHelper.signinAsAdmin()
 
     // test success (admin)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/user/${USER_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -128,19 +128,19 @@ describe('GET /api/user/:id', () => {
     // test success (user)
     token = await testHelper.signinAsUser()
 
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/user/${USER_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
     expect(res.body.email).toBe(USER_EMAIL)
 
     // test failure (token not found)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/user/${USER_ID}`)
     expect(res.statusCode).toBe(403)
 
     // test failure (token not valid)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/user/${USER_ID}`)
       .set(env.X_ACCESS_TOKEN, 'unknown')
     expect(res.statusCode).toBe(401)
@@ -149,7 +149,7 @@ describe('GET /api/user/:id', () => {
     // const user = await User.findById(USER_ID)
     // user!.blacklisted = true
     // await user?.save()
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/user/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(403)
@@ -163,7 +163,7 @@ describe('GET /api/user/:id authorization (IDOR & Supplier check)', () => {
     const userToken = await testHelper.signinAsUser()
     const adminId = testHelper.getAdminUserId()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/user/${adminId}`)
       .set(env.X_ACCESS_TOKEN, userToken)
 
@@ -178,7 +178,7 @@ describe('GET /api/user/:id authorization (IDOR & Supplier check)', () => {
   it('should allow a regular user to read their own profile', async () => {
     const userToken = await testHelper.signinAsUser()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/user/${USER_ID}`)
       .set(env.X_ACCESS_TOKEN, userToken)
 
@@ -191,7 +191,7 @@ describe('GET /api/user/:id authorization (IDOR & Supplier check)', () => {
   it('should allow an admin to read any user profile', async () => {
     const adminToken = await testHelper.signinAsAdmin()
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/user/${USER_ID}`)
       .set(env.X_ACCESS_TOKEN, adminToken)
 
@@ -208,7 +208,7 @@ describe('GET /api/user/:id authorization (IDOR & Supplier check)', () => {
     const supplierToken = await testHelper.signin(supplierEmail, bookcarsTypes.AppType.Admin)
 
     // 1. Supplier reads self profile -> 200
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/user/${supplierId}`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(res.statusCode).toBe(200)
@@ -222,14 +222,14 @@ describe('GET /api/user/:id authorization (IDOR & Supplier check)', () => {
     })
 
     // Supplier reads assigned user profile -> 200
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/user/${createdUserId}`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(res.statusCode).toBe(200)
     expect(res.body.fullName).toBe('Assigned User')
 
     // 3. Supplier attempts to read an unassigned user -> 403
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/user/${USER_ID}`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(res.statusCode).toBe(403)
@@ -247,7 +247,7 @@ describe('PATCH /api/user/:id', () => {
 
     // PATCH is in ALLOWED_METHODS (other resources use it); there is
     // simply no PATCH /api/user/:id route, so this is a 404, not 405.
-    const res = await request(app)
+    const res = await appRequest(app)
       .patch(`/api/user/${USER_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(404)

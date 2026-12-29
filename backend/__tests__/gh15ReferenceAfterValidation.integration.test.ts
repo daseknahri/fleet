@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -129,7 +129,7 @@ describe('GH-15 reference after validation', () => {
     additionalDriver: false,
   })
 
-  const checkout = (from: Date, to: Date) => request(app).post('/api/checkout').send({
+  const checkout = (from: Date, to: Date) => appRequest(app).post('/api/checkout').send({
     // R15 driver proof: send the driver object, as guest checkout does.
     driver: {
       email: driverEmail, fullName: 'GH-15 Driver',
@@ -141,7 +141,7 @@ describe('GH-15 reference after validation', () => {
     currency: 'MAD',
   })
 
-  const adminCreate = (from: Date, to: Date) => request(app)
+  const adminCreate = (from: Date, to: Date) => appRequest(app)
     .post('/api/create-booking')
     .set(env.X_ACCESS_TOKEN, adminToken)
     .send({ booking: bookingFields(from, to) })
@@ -227,7 +227,7 @@ describe('GH-15 reference after validation', () => {
     }
 
     // Clean checkout on the other car: exactly one higher, no gap.
-    const resB = await request(app).post('/api/checkout').send({
+    const resB = await appRequest(app).post('/api/checkout').send({
       driver: {
         email: driverEmail, fullName: 'GH-15 Driver',
         phone: '+212600000000', birthDate: '1990-01-01', language: 'en',
@@ -254,7 +254,7 @@ describe('GH-15 reference after validation', () => {
     // Move only `to` (extend). Staff create now stamps a financial
     // snapshot (P0 18 Dec), so the checkout-terms lock refuses a direct
     // date move (409, use Amend/Extend) and burns no reference.
-    const res = await request(app)
+    const res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -277,7 +277,7 @@ describe('GH-15 reference after validation', () => {
     fixtureBookingIds.push(new mongoose.Types.ObjectId(bookingId))
     const referenceBefore = resA.body.reference as string
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${bookingId}/amend`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({

@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -128,7 +128,7 @@ const makePostedCredit = async (
 }
 
 const reversePayment = (paymentId: string, token: string, key: string) =>
-  request(app).post(`/api/rental-payments/${paymentId}/reverse`).set(env.X_ACCESS_TOKEN, token)
+  appRequest(app).post(`/api/rental-payments/${paymentId}/reverse`).set(env.X_ACCESS_TOKEN, token)
     .send({ idempotencyKey: key, note: 'R9W3 test reversal' })
 
 const photoBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xd9])
@@ -160,7 +160,7 @@ const ops = (bookingId: mongoose.Types.ObjectId, token: string) => {
   const base = `/api/contract-operations/${bookingId.toString()}`
   const header = { [env.X_ACCESS_TOKEN]: token }
   return {
-    handover: (body: object) => request(app).post(`${base}/handover`).set(header).send(body),
+    handover: (body: object) => appRequest(app).post(`${base}/handover`).set(header).send(body),
   }
 }
 

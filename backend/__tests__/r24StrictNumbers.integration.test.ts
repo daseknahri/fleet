@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as bookcarsTypes from ':bookcars-types'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import app from '../src/app'
@@ -61,18 +61,18 @@ describe('R24 strict numbers (unit)', () => {
 describe('R24 strict numbers (HTTP)', () => {
   it('agency return-settings rates reject coerced types, accept numbers', async () => {
     for (const bad of [true, [100], '100', { value: 100 }]) {
-      const res = await request(app).put('/api/agency-return-settings').set(env.X_ACCESS_TOKEN, TOKEN).send({ oneWayFee: bad })
+      const res = await appRequest(app).put('/api/agency-return-settings').set(env.X_ACCESS_TOKEN, TOKEN).send({ oneWayFee: bad })
       expect(res.status).toBe(400)
     }
-    const ok = await request(app).put('/api/agency-return-settings').set(env.X_ACCESS_TOKEN, TOKEN).send({ oneWayFee: 25 })
+    const ok = await appRequest(app).put('/api/agency-return-settings').set(env.X_ACCESS_TOKEN, TOKEN).send({ oneWayFee: 25 })
     expect(ok.status).toBe(200)
-    const cleared = await request(app).put('/api/agency-return-settings').set(env.X_ACCESS_TOKEN, TOKEN).send({ oneWayFee: null })
+    const cleared = await appRequest(app).put('/api/agency-return-settings').set(env.X_ACCESS_TOKEN, TOKEN).send({ oneWayFee: null })
     expect(cleared.status).toBe(200)
   })
 
   it('booking create rejects a coerced price type', async () => {
     for (const bad of [true, [100], '100', '']) {
-      const res = await request(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, TOKEN).send({
+      const res = await appRequest(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, TOKEN).send({
         booking: {
           supplier: SUPPLIER_ID,
           car: FAKE_ID,

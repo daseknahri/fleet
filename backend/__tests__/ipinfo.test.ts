@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as env from '../src/config/env.config'
 import * as databaseHelper from '../src/utils/databaseHelper'
 
@@ -54,27 +54,27 @@ afterAll(async () => {
 describe('GET /api/country-code', () => {
   it('should get country from ip', async () => {
     // test without x-forwarded-for
-    let res = await request(app)
+    let res = await appRequest(app)
       .get('/api/country-code')
     expect(res.statusCode).toBe(200)
     expect(res.body).toBe('US')
 
     // test with x-forwarded-for
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/country-code')
       .set('x-forwarded-for', ip)
     expect(res.statusCode).toBe(200)
     expect(res.body).toBe('FR')
 
     // test with x-forwarded-for IPv6-mapped IPv4 address
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/country-code')
       .set('x-forwarded-for', '::ffff:51.91.60.241')
     expect(res.statusCode).toBe(200)
     expect(res.body).toBe('FR')
 
     // test wrong ip address
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/country-code')
       .set('x-forwarded-for', 'wrong ip address')
     expect(res.statusCode).toBe(200)
@@ -85,7 +85,7 @@ describe('GET /api/country-code', () => {
     // drives the mock's throw; the old shape re-imported the helper
     // in isolateModules with a mocked env, which trips the Jest ESM
     // module-cache teardown race (suite failed, tests passing).
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/country-code')
       .set('x-forwarded-for', '203.0.113.99')
     expect(res.statusCode).toBe(200)

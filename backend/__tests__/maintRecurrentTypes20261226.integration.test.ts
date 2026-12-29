@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -100,9 +100,9 @@ const makeCar = async (name: string) => Car.create({
   odometerKm: 50000,
 } as any)
 
-const post = (path: string, token = ownerToken) => request(app).post(path).set(env.X_ACCESS_TOKEN, token)
-const put = (path: string, token = ownerToken) => request(app).put(path).set(env.X_ACCESS_TOKEN, token)
-const get = (path: string, token = ownerToken) => request(app).get(path).set(env.X_ACCESS_TOKEN, token)
+const post = (path: string, token = ownerToken) => appRequest(app).post(path).set(env.X_ACCESS_TOKEN, token)
+const put = (path: string, token = ownerToken) => appRequest(app).put(path).set(env.X_ACCESS_TOKEN, token)
+const get = (path: string, token = ownerToken) => appRequest(app).get(path).set(env.X_ACCESS_TOKEN, token)
 
 beforeAll(async () => {
   await databaseHelper.connect(env.DB_URI, false, false)
@@ -462,7 +462,7 @@ describe('recurrent owner types (one list)', () => {
   })
 
   it('delete guard counts obligations/work orders; archived GPS still pays its next period', async () => {
-    const deleted = await request(app)
+    const deleted = await appRequest(app)
       .delete(`/api/maintenance-categories/${gpsCategory._id}`)
       .set(env.X_ACCESS_TOKEN, ownerToken)
       .send({ reason: 'trying to delete GPS in use' })

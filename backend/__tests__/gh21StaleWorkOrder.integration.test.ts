@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -119,7 +119,7 @@ afterAll(async () => {
 })
 
 describe('GH-21 stale work order list', () => {
-  const list = (qs = '') => request(app)
+  const list = (qs = '') => appRequest(app)
     .get(`/api/maintenance-work-orders${qs}`)
     .set(env.X_ACCESS_TOKEN, adminToken)
 

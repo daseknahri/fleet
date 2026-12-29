@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import url from 'url'
 import path from 'path'
 import asyncFs from 'node:fs/promises'
@@ -96,7 +96,7 @@ const stageImage = async () => {
 
 const createCar = async (payload: bookcarsTypes.CreateCarPayload) => {
   await stageImage()
-  const res = await request(app)
+  const res = await appRequest(app)
     .post('/api/create-car')
     .set(env.X_ACCESS_TOKEN, TOKEN)
     .send(payload)
@@ -112,7 +112,7 @@ const createCar = async (payload: bookcarsTypes.CreateCarPayload) => {
   return res
 }
 
-const updateCar = async (payload: bookcarsTypes.UpdateCarPayload) => request(app)
+const updateCar = async (payload: bookcarsTypes.UpdateCarPayload) => appRequest(app)
   .put('/api/update-car')
   .set(env.X_ACCESS_TOKEN, TOKEN)
   .send(payload)
@@ -362,7 +362,7 @@ describe('W2-14 gallery', () => {
     expect(created.statusCode).toBe(200)
     const carId = created.body._id as string
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/upload-car-image/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .attach('image', IMAGE1_PATH)
@@ -385,14 +385,14 @@ describe('W2-14 gallery', () => {
     const carId = created.body._id as string
 
     for (let i = 0; i < 8; i += 1) {
-      const res = await request(app)
+      const res = await appRequest(app)
         .post(`/api/upload-car-image/${carId}`)
         .set(env.X_ACCESS_TOKEN, TOKEN)
         .attach('image', IMAGE1_PATH)
       expect(res.statusCode).toBe(200)
       createdImages.push(res.body as string)
     }
-    const ninth = await request(app)
+    const ninth = await appRequest(app)
       .post(`/api/upload-car-image/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .attach('image', IMAGE1_PATH)
@@ -407,7 +407,7 @@ describe('W2-14 gallery', () => {
     expect(created.statusCode).toBe(200)
     const carId = created.body._id as string
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/upload-car-image/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .attach('image', Buffer.from('not an image'), 'notes.txt')
@@ -422,7 +422,7 @@ describe('W2-14 gallery', () => {
     expect(created.statusCode).toBe(200)
     const carId = created.body._id as string
 
-    const uploaded = await request(app)
+    const uploaded = await appRequest(app)
       .post(`/api/upload-car-image/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .attach('image', IMAGE1_PATH)
@@ -430,14 +430,14 @@ describe('W2-14 gallery', () => {
     const filename = uploaded.body as string
     createdImages.push(filename)
 
-    const deleted = await request(app)
+    const deleted = await appRequest(app)
       .post(`/api/delete-car-gallery-image/${carId}/${encodeURIComponent(filename)}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
     expect(deleted.statusCode).toBe(200)
     expect((await Car.findById(carId).lean())?.images || []).not.toContain(filename)
     expect(await helper.pathExists(path.join(env.CDN_CARS, filename))).toBe(false)
 
-    const again = await request(app)
+    const again = await appRequest(app)
       .post(`/api/delete-car-gallery-image/${carId}/${encodeURIComponent(filename)}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
     expect(again.statusCode).toBe(404)
@@ -450,7 +450,7 @@ describe('W2-14 gallery', () => {
     const carId = created.body._id as string
     const cover = created.body.image as string
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/delete-car-gallery-image/${carId}/${encodeURIComponent(cover)}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
     expect(res.statusCode).toBe(404)
@@ -462,13 +462,13 @@ describe('W2-14 gallery', () => {
     const created = await createCar(buildCreatePayload(SUPPLIER1_ID, plate))
     expect(created.statusCode).toBe(200)
     const carId = created.body._id as string
-    const trash = await request(app)
+    const trash = await appRequest(app)
       .post(`/api/trash-car/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .send({ reason: 'F5B test trash' })
     expect(trash.statusCode).toBe(200)
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/upload-car-image/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .attach('image', IMAGE1_PATH)
@@ -483,7 +483,7 @@ describe('W2-14 car documents', () => {
     expect(created.statusCode).toBe(200)
     const carId = created.body._id as string
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/upload-car-document/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .attach('file', IMAGE1_PATH)
@@ -500,7 +500,7 @@ describe('W2-14 car documents', () => {
     expect(stored?.documents?.map((d) => d.file)).toContain(doc.file)
     expect(await helper.pathExists(path.join(env.CDN_CAR_DOCUMENTS, doc.file))).toBe(true)
 
-    const download = await request(app)
+    const download = await appRequest(app)
       .get(`/api/car-document/${carId}/${encodeURIComponent(doc.file)}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
     expect(download.statusCode).toBe(200)
@@ -513,7 +513,7 @@ describe('W2-14 car documents', () => {
     expect(created.statusCode).toBe(200)
     const carId = created.body._id as string
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/upload-car-document/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .attach('file', IMAGE1_PATH)
@@ -531,7 +531,7 @@ describe('W2-14 car documents', () => {
     expect(created.statusCode).toBe(200)
     const carId = created.body._id as string
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/upload-car-document/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .attach('file', IMAGE1_PATH)
@@ -548,7 +548,7 @@ describe('W2-14 car documents', () => {
     expect(created.statusCode).toBe(200)
     const carId = created.body._id as string
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/upload-car-document/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .attach('file', Buffer.from('MZ...'), 'malware.exe')
@@ -563,7 +563,7 @@ describe('W2-14 car documents', () => {
     expect(created.statusCode).toBe(200)
     const carId = created.body._id as string
 
-    const uploaded = await request(app)
+    const uploaded = await appRequest(app)
       .post(`/api/upload-car-document/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .attach('file', IMAGE1_PATH)
@@ -572,14 +572,14 @@ describe('W2-14 car documents', () => {
     const doc = uploaded.body as bookcarsTypes.CarDocument
     createdDocFiles.push(doc.file)
 
-    const deleted = await request(app)
+    const deleted = await appRequest(app)
       .delete(`/api/delete-car-document/${carId}/${encodeURIComponent(doc.file)}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
     expect(deleted.statusCode).toBe(200)
     expect((await Car.findById(carId).lean())?.documents || []).not.toContainEqual(expect.objectContaining({ file: doc.file }))
     expect(await helper.pathExists(path.join(env.CDN_CAR_DOCUMENTS, doc.file))).toBe(false)
 
-    const again = await request(app)
+    const again = await appRequest(app)
       .delete(`/api/delete-car-document/${carId}/${encodeURIComponent(doc.file)}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
     expect(again.statusCode).toBe(404)
@@ -591,7 +591,7 @@ describe('W2-14 car documents', () => {
     expect(created.statusCode).toBe(200)
     const carId = created.body._id as string
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/car-document/${carId}/${encodeURIComponent('cardoc_nope.jpg')}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
     expect(res.statusCode).toBe(404)

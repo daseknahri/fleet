@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -64,7 +64,7 @@ const missingId = () => oid().toString()
 const FROM = '2026-12-01'
 const TO = '2026-12-31'
 
-const signin = (email: string, password: string) => request(app)
+const signin = (email: string, password: string) => appRequest(app)
   .post('/api/sign-in/admin').send({ email, password, stayConnected: true, mobile: true })
 const tokenOf = (res: any): string => {
   const cookies = ([] as string[]).concat(res.headers['set-cookie'] || [])
@@ -119,7 +119,7 @@ beforeAll(async () => {
 
   // Team members through the real Team-page endpoint (setup step 6).
   for (const role of ['counterAgent', 'accountant', 'mechanic', 'readOnly', 'manager']) {
-    const res = await request(app).post(`/api/agency-memberships/${S.agencyId}`)
+    const res = await appRequest(app).post(`/api/agency-memberships/${S.agencyId}`)
       .set(auth(S.ownerToken))
       .send({
         email: `lanec-${role}-${suffix}@test.bookcars.ma`,
@@ -158,24 +158,24 @@ describe('laneC users/roles (Team page)', () => {
       ['counter creating staff', { email: `x8-${suffix}@test.bookcars.ma`, fullName: 'X Eight', password: 'StaffPass123', role: 'manager' }, S.counterAgentToken],
     ]
     for (const [label, body, token] of cases) {
-      let req = request(app).post(`/api/agency-memberships/${S.agencyId}`)
+      let req = appRequest(app).post(`/api/agency-memberships/${S.agencyId}`)
       if (token) req = req.set(auth(token))
       const res = await req.send(body)
       expect4xx(`membership ${label}`, res)
     }
     // Wrong agency: other owner cannot add staff to this agency.
-    const wrong = await request(app).post(`/api/agency-memberships/${S.agencyId}`)
+    const wrong = await appRequest(app).post(`/api/agency-memberships/${S.agencyId}`)
       .set(auth(S.otherToken))
       .send({ email: `x9-${suffix}@test.bookcars.ma`, fullName: 'X Nine', password: 'StaffPass123', role: 'manager' })
     expect4xx('membership wrong agency', wrong)
-    const malformed = await request(app).post('/api/agency-memberships/not-an-id')
+    const malformed = await appRequest(app).post('/api/agency-memberships/not-an-id')
       .set(auth(S.ownerToken))
       .send({ email: `xa-${suffix}@test.bookcars.ma`, fullName: 'X A', password: 'StaffPass123', role: 'manager' })
     expect4xx('membership malformed supplier', malformed)
   })
 
   it('membership list/update/remove: valid flow + malformed never 500', async () => {
-    const list = await request(app).get(`/api/agency-memberships/${S.agencyId}`).set(auth(S.ownerToken))
+    const list = await appRequest(app).get(`/api/agency-memberships/${S.agencyId}`).set(auth(S.ownerToken))
     expect(list.status).toBe(200)
     const rows = Array.isArray(list.body) ? list.body : list.body?.memberships || []
     expect(rows.length).toBeGreaterThanOrEqual(5)
@@ -188,40 +188,40 @@ describe('laneC users/roles (Team page)', () => {
       ['object role', { role: { $set: 'owner' } }],
       ['empty', {}],
     ] as Array<[string, any]>) {
-      const res = await request(app).put(`/api/agency-memberships/${S.agencyId}/${target._id}`)
+      const res = await appRequest(app).put(`/api/agency-memberships/${S.agencyId}/${target._id}`)
         .set(auth(S.ownerToken)).send(body)
       expectNot500(`membership update ${label}`, res)
     }
-    const missing = await request(app).put(`/api/agency-memberships/${S.agencyId}/${missingId()}`)
+    const missing = await appRequest(app).put(`/api/agency-memberships/${S.agencyId}/${missingId()}`)
       .set(auth(S.ownerToken)).send({ role: 'manager' })
     expect4xx('membership update missing', missing)
-    const malformed = await request(app).put(`/api/agency-memberships/${S.agencyId}/junk`)
+    const malformed = await appRequest(app).put(`/api/agency-memberships/${S.agencyId}/junk`)
       .set(auth(S.ownerToken)).send({ role: 'manager' })
     expect4xx('membership update malformed', malformed)
-    const counterList = await request(app).get(`/api/agency-memberships/${S.agencyId}`).set(auth(S.counterAgentToken))
+    const counterList = await appRequest(app).get(`/api/agency-memberships/${S.agencyId}`).set(auth(S.counterAgentToken))
     expectNot500('counter list memberships', counterList)
-    const me = await request(app).get('/api/agency-memberships/me').set(auth(S.managerToken))
+    const me = await appRequest(app).get('/api/agency-memberships/me').set(auth(S.managerToken))
     expectNot500('memberships me manager', me)
     expect(me.status).toBe(200)
   })
 
   it('users list/detail: pagination + malformed never 500; counter cannot enumerate', async () => {
-    const ok = await request(app).post('/api/users/1/10').set(auth(S.ownerToken)).send({})
+    const ok = await appRequest(app).post('/api/users/1/10').set(auth(S.ownerToken)).send({})
     expectNot500('users list', ok)
     for (const p of ['/api/users/0/10', '/api/users/-1/10', '/api/users/abc/10', '/api/users/1/0', '/api/users/1/999999', '/api/users/1.5/10']) {
-      const res = await request(app).post(p).set(auth(S.ownerToken)).send({})
+      const res = await appRequest(app).post(p).set(auth(S.ownerToken)).send({})
       expectNot500(`users ${p}`, res)
     }
-    const detail = await request(app).get(`/api/user/${S.agencyId}`).set(auth(S.ownerToken))
+    const detail = await appRequest(app).get(`/api/user/${S.agencyId}`).set(auth(S.ownerToken))
     expectNot500('user detail self', detail)
-    const junk = await request(app).get('/api/user/junk-id').set(auth(S.ownerToken))
+    const junk = await appRequest(app).get('/api/user/junk-id').set(auth(S.ownerToken))
     expect4xx('user detail junk', junk)
-    const unauth = await request(app).post('/api/users/1/10').send({})
+    const unauth = await appRequest(app).post('/api/users/1/10').send({})
     expect4xx('users unauth', unauth)
   })
 
   it('create-user form: valid client + field errors never 500, no admin escalation', async () => {
-    const valid = await request(app).post('/api/create-user').set(auth(S.ownerToken)).send({
+    const valid = await appRequest(app).post('/api/create-user').set(auth(S.ownerToken)).send({
       fullName: 'LaneC Client', email: `lanec-client-${suffix}@test.bookcars.ma`,
       password: 'ClientPass123', language: 'fr', type: 'user',
     })
@@ -236,7 +236,7 @@ describe('laneC users/roles (Team page)', () => {
       ['empty', {}],
     ]
     for (const [label, body] of cases) {
-      const res = await request(app).post('/api/create-user').set(auth(S.ownerToken)).send(body)
+      const res = await appRequest(app).post('/api/create-user').set(auth(S.ownerToken)).send(body)
       expectNot500(`create-user ${label}`, res)
       if (label === 'admin type by owner' && res.status < 300) {
         const created = await User.findOne({ email: `y3-${suffix}@test.bookcars.ma` }).lean() as any
@@ -258,14 +258,14 @@ describe('laneC reports (Reports page)', () => {
       '/api/reports/views',
     ]
     for (const u of urls) {
-      const res = await request(app).get(u).set(auth(S.ownerToken))
+      const res = await appRequest(app).get(u).set(auth(S.ownerToken))
       expectNot500(`report ${u}`, res)
       expect(res.status).toBe(200)
     }
-    const csv = await request(app).get(`/api/reports/summary.csv?from=${FROM}&to=${TO}`).set(auth(S.ownerToken))
+    const csv = await appRequest(app).get(`/api/reports/summary.csv?from=${FROM}&to=${TO}`).set(auth(S.ownerToken))
     expectNot500('report csv', csv)
     expect(csv.status).toBe(200)
-    const builderCsv = await request(app).get(`/api/reports/builder.csv?from=${FROM}&to=${TO}&groupBy=car`).set(auth(S.ownerToken))
+    const builderCsv = await appRequest(app).get(`/api/reports/builder.csv?from=${FROM}&to=${TO}&groupBy=car`).set(auth(S.ownerToken))
     expectNot500('builder csv', builderCsv)
     expect(builderCsv.status).toBe(200)
   })
@@ -291,19 +291,19 @@ describe('laneC reports (Reports page)', () => {
       '/api/reports/views?supplier=junk-id',
     ]
     for (const u of urls) {
-      const res = await request(app).get(u).set(auth(S.ownerToken))
+      const res = await appRequest(app).get(u).set(auth(S.ownerToken))
       expectNot500(`report malformed ${u}`, res)
     }
   })
 
   it('report views CRUD: valid cycle + malformed never 500', async () => {
-    const created = await request(app).post('/api/reports/views').set(auth(S.ownerToken))
+    const created = await appRequest(app).post('/api/reports/views').set(auth(S.ownerToken))
       .send({ name: `LaneC view ${suffix}`, config: { groupBy: 'car', from: FROM, to: TO } })
     expectNot500('create view', created)
     expect([200, 201]).toContain(created.status)
     const viewId = created.body?._id
     expect(viewId).toBeTruthy()
-    const updated = await request(app).put(`/api/reports/views/${viewId}`).set(auth(S.ownerToken))
+    const updated = await appRequest(app).put(`/api/reports/views/${viewId}`).set(auth(S.ownerToken))
       .send({ name: `LaneC view2 ${suffix}` })
     expectNot500('update view', updated)
     expect(updated.status).toBe(200)
@@ -313,29 +313,29 @@ describe('laneC reports (Reports page)', () => {
       ['huge name', { name: 'x'.repeat(5000), config: {} }],
       ['string config', { name: 'ok name', config: 'junk' }],
     ] as Array<[string, any]>) {
-      const res = await request(app).post('/api/reports/views').set(auth(S.ownerToken)).send(body)
+      const res = await appRequest(app).post('/api/reports/views').set(auth(S.ownerToken)).send(body)
       expectNot500(`create view ${label}`, res)
     }
-    const missing = await request(app).put(`/api/reports/views/${missingId()}`).set(auth(S.ownerToken)).send({ name: 'x' })
+    const missing = await appRequest(app).put(`/api/reports/views/${missingId()}`).set(auth(S.ownerToken)).send({ name: 'x' })
     expect4xx('update missing view', missing)
-    const junk = await request(app).delete('/api/reports/views/junk-id').set(auth(S.ownerToken))
+    const junk = await appRequest(app).delete('/api/reports/views/junk-id').set(auth(S.ownerToken))
     expect4xx('delete junk view', junk)
-    const removed = await request(app).delete(`/api/reports/views/${viewId}`).set(auth(S.ownerToken))
+    const removed = await appRequest(app).delete(`/api/reports/views/${viewId}`).set(auth(S.ownerToken))
     expectNot500('delete view', removed)
     expect(removed.status).toBe(204) // deleteView answers 204 by design
   })
 
   it('role gates: unauth denied; mechanic/readOnly/counter do not get owner reports', async () => {
-    const unauth = await request(app).get(`/api/reports/summary?from=${FROM}&to=${TO}`)
+    const unauth = await appRequest(app).get(`/api/reports/summary?from=${FROM}&to=${TO}`)
     expect4xx('reports unauth', unauth)
     for (const role of ['mechanic', 'readOnly', 'counterAgent']) {
-      const res = await request(app).get(`/api/reports/summary?from=${FROM}&to=${TO}`).set(auth(S[`${role}Token`]))
+      const res = await appRequest(app).get(`/api/reports/summary?from=${FROM}&to=${TO}`).set(auth(S[`${role}Token`]))
       expectNot500(`reports ${role}`, res)
       S[`report_${role}`] = res.status
     }
     // Accountant/manager may read reports by design; record exact.
     for (const role of ['accountant', 'manager']) {
-      const res = await request(app).get(`/api/reports/summary?from=${FROM}&to=${TO}`).set(auth(S[`${role}Token`]))
+      const res = await appRequest(app).get(`/api/reports/summary?from=${FROM}&to=${TO}`).set(auth(S[`${role}Token`]))
       expectNot500(`reports ${role}`, res)
       S[`report_${role}`] = res.status
     }
@@ -349,21 +349,21 @@ describe('laneC reports (Reports page)', () => {
 
 describe('laneC settings (Settings + BankDetails + return settings)', () => {
   it('public settings + connections shape; no secrets leaked', async () => {
-    const pub = await request(app).get('/api/settings')
+    const pub = await appRequest(app).get('/api/settings')
     expect(pub.status).toBe(200)
     expect(pub.body.paymentProviders).toBeTruthy()
-    const conn = await request(app).get('/api/settings/connections').set(auth(S.ownerToken))
+    const conn = await appRequest(app).get('/api/settings/connections').set(auth(S.ownerToken))
     expectNot500('connections', conn)
     if (conn.status === 200) {
       for (const v of Object.values(conn.body)) expect(typeof v).toBe('boolean')
     }
-    const unauthConn = await request(app).get('/api/settings/connections')
+    const unauthConn = await appRequest(app).get('/api/settings/connections')
     expectNot500('connections unauth', unauthConn)
   })
 
   it('update-settings: admin valid, malformed fields never 500 and never store junk', async () => {
-    const before = (await request(app).get('/api/settings')).body
-    const valid = await request(app).post('/api/update-settings').set(auth(S.adminToken)).send({
+    const before = (await appRequest(app).get('/api/settings')).body
+    const valid = await appRequest(app).post('/api/update-settings').set(auth(S.adminToken)).send({
       minPickupHours: 2, minRentalHours: 1, minPickupDropoffHour: 0, maxPickupDropoffHour: 23,
     })
     expectNot500('update settings valid', valid)
@@ -378,10 +378,10 @@ describe('laneC settings (Settings + BankDetails + return settings)', () => {
       ['nulls', { minPickupHours: null, minRentalHours: null, minPickupDropoffHour: null, maxPickupDropoffHour: null }],
     ]
     for (const [label, body] of cases) {
-      const res = await request(app).post('/api/update-settings').set(auth(S.adminToken)).send(body)
+      const res = await appRequest(app).post('/api/update-settings').set(auth(S.adminToken)).send(body)
       expectNot500(`update settings ${label}`, res)
     }
-    const after = (await request(app).get('/api/settings')).body
+    const after = (await appRequest(app).get('/api/settings')).body
     for (const k of ['minPickupHours', 'minRentalHours', 'minPickupDropoffHour', 'maxPickupDropoffHour']) {
       expect(typeof after[k]).toBe('number')
       expect(after[k]).toBeGreaterThanOrEqual(0)
@@ -389,16 +389,16 @@ describe('laneC settings (Settings + BankDetails + return settings)', () => {
     expect(after.minPickupDropoffHour).toBeLessThanOrEqual(23)
     expect(after.maxPickupDropoffHour).toBeLessThanOrEqual(23)
     // restore
-    await request(app).post('/api/update-settings').set(auth(S.adminToken)).send({
+    await appRequest(app).post('/api/update-settings').set(auth(S.adminToken)).send({
       minPickupHours: before.minPickupHours ?? 1, minRentalHours: before.minRentalHours ?? 1,
       minPickupDropoffHour: before.minPickupDropoffHour ?? 0, maxPickupDropoffHour: before.maxPickupDropoffHour ?? 23,
     })
-    const ownerTry = await request(app).post('/api/update-settings').set(auth(S.ownerToken)).send({
+    const ownerTry = await appRequest(app).post('/api/update-settings').set(auth(S.ownerToken)).send({
       minPickupHours: 3, minRentalHours: 1, minPickupDropoffHour: 0, maxPickupDropoffHour: 23,
     })
     expectNot500('update settings owner', ownerTry)
     S.settingsOwnerStatus = ownerTry.status
-    const unauth = await request(app).post('/api/update-settings').send({
+    const unauth = await appRequest(app).post('/api/update-settings').send({
       minPickupHours: 3, minRentalHours: 1, minPickupDropoffHour: 0, maxPickupDropoffHour: 23,
     })
     expect4xx('update settings unauth', unauth)
@@ -407,17 +407,17 @@ describe('laneC settings (Settings + BankDetails + return settings)', () => {
   })
 
   it('bank details + return settings: valid read, malformed write never 500', async () => {
-    const bank = await request(app).get('/api/bank-details').set(auth(S.ownerToken))
+    const bank = await appRequest(app).get('/api/bank-details').set(auth(S.ownerToken))
     expectNot500('bank get', bank)
     for (const [label, body] of [
       ['empty', {}],
       ['object rib', { rib: { $gt: '' } }],
       ['huge', { bankName: 'x'.repeat(5000), rib: '123' }],
     ] as Array<[string, any]>) {
-      const res = await request(app).post('/api/upsert-bank-details').set(auth(S.ownerToken)).send(body)
+      const res = await appRequest(app).post('/api/upsert-bank-details').set(auth(S.ownerToken)).send(body)
       expectNot500(`bank upsert ${label}`, res)
     }
-    const ret = await request(app).get('/api/agency-return-settings').set(auth(S.ownerToken))
+    const ret = await appRequest(app).get('/api/agency-return-settings').set(auth(S.ownerToken))
     expectNot500('return settings get', ret)
     for (const [label, body] of [
       ['empty', {}],
@@ -425,10 +425,10 @@ describe('laneC settings (Settings + BankDetails + return settings)', () => {
       ['string fee', { lateFeePerHour: 'abc' }],
       ['object', { lateFeePerHour: { $gt: 0 } }],
     ] as Array<[string, any]>) {
-      const res = await request(app).post('/api/agency-return-settings').set(auth(S.ownerToken)).send(body)
+      const res = await appRequest(app).post('/api/agency-return-settings').set(auth(S.ownerToken)).send(body)
       expectNot500(`return settings ${label}`, res)
     }
-    const counterBank = await request(app).get('/api/bank-details').set(auth(S.counterAgentToken))
+    const counterBank = await appRequest(app).get('/api/bank-details').set(auth(S.counterAgentToken))
     expectNot500('bank counter', counterBank)
     // eslint-disable-next-line no-console
     console.log('LANEC bank counter status', counterBank.status, 'bank owner status', bank.status)
@@ -461,24 +461,24 @@ describe('laneC trash restore/purge (Trash page: bookings + users)', () => {
       price: 600, trashHistory: [], createdAt: new Date(), updatedAt: new Date(),
     } as any)
     const id = bookingId.toString()
-    const purgeLive = await request(app).post('/api/delete-bookings').set(auth(S.ownerToken))
+    const purgeLive = await appRequest(app).post('/api/delete-bookings').set(auth(S.ownerToken))
       .send({ ids: [id], reason: 'purge live' })
     expectNot500('purge live booking', purgeLive)
-    const trashed = await request(app).post('/api/trash-bookings').set(auth(S.ownerToken))
+    const trashed = await appRequest(app).post('/api/trash-bookings').set(auth(S.ownerToken))
       .send({ ids: [id], reason: 'laneC cleanup' })
     expectNot500('trash booking', trashed)
     expect(trashed.status).toBe(200)
-    const list = await request(app).post('/api/trashed-bookings/1/10/en').set(auth(S.ownerToken)).send({})
+    const list = await appRequest(app).post('/api/trashed-bookings/1/10/en').set(auth(S.ownerToken)).send({})
     expectNot500('trashed bookings list', list)
-    const warning = await request(app).get(`/api/bookings/${id}/trash-warning`).set(auth(S.ownerToken))
+    const warning = await appRequest(app).get(`/api/bookings/${id}/trash-warning`).set(auth(S.ownerToken))
     expectNot500('booking trash warning', warning)
-    const restored = await request(app).post('/api/restore-bookings').set(auth(S.ownerToken))
+    const restored = await appRequest(app).post('/api/restore-bookings').set(auth(S.ownerToken))
       .send({ ids: [id], reason: 'back' })
     expectNot500('restore booking', restored)
     expect(restored.status).toBe(200)
-    expect((await request(app).post('/api/trash-bookings').set(auth(S.ownerToken))
+    expect((await appRequest(app).post('/api/trash-bookings').set(auth(S.ownerToken))
       .send({ ids: [id], reason: 'gone' })).status).toBe(200)
-    const purged = await request(app).post('/api/delete-bookings').set(auth(S.ownerToken))
+    const purged = await appRequest(app).post('/api/delete-bookings').set(auth(S.ownerToken))
       .send({ ids: [id], reason: 'purge' })
     expectNot500('purge booking', purged)
     expect(purged.status).toBe(200)
@@ -493,20 +493,20 @@ describe('laneC trash restore/purge (Trash page: bookings + users)', () => {
       password: await authHelper.hashPassword('ClientPass123'),
     } as any)
     const id = target._id.toString()
-    const trashed = await request(app).post('/api/trash-users').set(auth(S.ownerToken))
+    const trashed = await appRequest(app).post('/api/trash-users').set(auth(S.ownerToken))
       .send({ ids: [id], reason: 'laneC cleanup' })
     expectNot500('trash user', trashed)
     expect(trashed.status).toBe(200)
-    const listAr = await request(app).post('/api/trashed-users/1/10/ar').set(auth(S.ownerToken)).send({})
+    const listAr = await appRequest(app).post('/api/trashed-users/1/10/ar').set(auth(S.ownerToken)).send({})
     expectNot500('trashed users ar', listAr)
     expect(listAr.status).toBe(200)
-    const restored = await request(app).post('/api/restore-users').set(auth(S.ownerToken))
+    const restored = await appRequest(app).post('/api/restore-users').set(auth(S.ownerToken))
       .send({ ids: [id], reason: 'back' })
     expectNot500('restore user', restored)
     expect(restored.status).toBe(200)
-    expect((await request(app).post('/api/trash-users').set(auth(S.ownerToken))
+    expect((await appRequest(app).post('/api/trash-users').set(auth(S.ownerToken))
       .send({ ids: [id], reason: 'gone' })).status).toBe(200)
-    const purged = await request(app).post('/api/delete-users').set(auth(S.ownerToken))
+    const purged = await appRequest(app).post('/api/delete-users').set(auth(S.ownerToken))
       .send({ ids: [id], reason: 'purge' })
     expectNot500('purge user', purged)
     expect(purged.status).toBe(200)
@@ -527,23 +527,23 @@ describe('laneC trash restore/purge (Trash page: bookings + users)', () => {
       ['trash-car junk via users shape', '/api/trash-users', { ids: [123, null, {}], reason: 'x' }],
     ]
     for (const [label, url, body] of bodies) {
-      const res = await request(app).post(url).set(auth(S.ownerToken)).send(body)
+      const res = await appRequest(app).post(url).set(auth(S.ownerToken)).send(body)
       expectNot500(label, res)
     }
     for (const p of ['/api/trashed-bookings/abc/10/en', '/api/trashed-bookings/1/999999/en',
       '/api/trashed-users/abc/10/ar', '/api/trashed-users/1/10/xx', '/api/trashed-cars/abc/10']) {
-      const res = await request(app).post(p).set(auth(S.ownerToken)).send({})
+      const res = await appRequest(app).post(p).set(auth(S.ownerToken)).send({})
       expectNot500(`trashed list ${p}`, res)
     }
     for (const p of ['/api/bookings/junk/trash-warning', `/api/bookings/${missingId()}/trash-warning`,
       '/api/users/junk/trash-warning', '/api/cars/junk/trash-warning']) {
-      const res = await request(app).get(p).set(auth(S.ownerToken))
+      const res = await appRequest(app).get(p).set(auth(S.ownerToken))
       expectNot500(`warning ${p}`, res)
     }
-    const mechanicTrash = await request(app).post('/api/trash-users').set(auth(S.mechanicToken))
+    const mechanicTrash = await appRequest(app).post('/api/trash-users').set(auth(S.mechanicToken))
       .send({ ids: [missingId()], reason: 'x' })
     expectNot500('mechanic trash users', mechanicTrash)
-    const unauth = await request(app).post('/api/trash-users').send({ ids: [missingId()], reason: 'x' })
+    const unauth = await appRequest(app).post('/api/trash-users').send({ ids: [missingId()], reason: 'x' })
     expect4xx('trash unauth', unauth)
     // eslint-disable-next-line no-console
     console.log('LANEC mechanic trash-users status', mechanicTrash.status)
@@ -552,13 +552,13 @@ describe('laneC trash restore/purge (Trash page: bookings + users)', () => {
 
 describe('laneC setup/go-live + forms/fields + Arabic errors', () => {
   it('commercial pricing public; status/preflight gated; malformed transitions never 500', async () => {
-    const pricing = await request(app).get('/api/commercial/pricing')
+    const pricing = await appRequest(app).get('/api/commercial/pricing')
     expect(pricing.status).toBe(200)
     expect(pricing.body.monthlyAmount).toBe(149)
     for (const u of ['/api/commercial/status', '/api/commercial/preflight', '/api/commercial/smtp-status']) {
-      const res = await request(app).get(u).set(auth(S.ownerToken))
+      const res = await appRequest(app).get(u).set(auth(S.ownerToken))
       expectNot500(`commercial ${u}`, res)
-      const unauth = await request(app).get(u)
+      const unauth = await appRequest(app).get(u)
       expectNot500(`commercial unauth ${u}`, unauth)
     }
     for (const [label, body] of [
@@ -566,11 +566,11 @@ describe('laneC setup/go-live + forms/fields + Arabic errors', () => {
       ['object action', { action: { $set: 'active' } }],
       ['empty', {}],
     ] as Array<[string, any]>) {
-      const res = await request(app).post('/api/commercial/subscription/transition')
+      const res = await appRequest(app).post('/api/commercial/subscription/transition')
         .set(auth(S.ownerToken)).send(body)
       expectNot500(`transition ${label}`, res)
     }
-    const smtp = await request(app).post('/api/commercial/smtp-test').set(auth(S.counterAgentToken)).send({})
+    const smtp = await appRequest(app).post('/api/commercial/smtp-test').set(auth(S.counterAgentToken)).send({})
     expectNot500('smtp-test counter', smtp)
     // eslint-disable-next-line no-console
     console.log('LANEC smtp-test counter status', smtp.status)
@@ -583,7 +583,7 @@ describe('laneC setup/go-live + forms/fields + Arabic errors', () => {
       ['bad email', { fullName: 'Agency X', email: 'junk' }],
     ]
     for (const [label, body] of supplierCases) {
-      const res = await request(app).post('/api/create-supplier').set(auth(S.adminToken)).send(body)
+      const res = await appRequest(app).post('/api/create-supplier').set(auth(S.adminToken)).send(body)
       expectNot500(`create-supplier ${label}`, res)
     }
     const locCases: Array<[string, any]> = [
@@ -593,7 +593,7 @@ describe('laneC setup/go-live + forms/fields + Arabic errors', () => {
       ['names string', { country: missingId(), names: 'Tanger', latitude: 35.7, longitude: -5.8 }],
     ]
     for (const [label, body] of locCases) {
-      const res = await request(app).post('/api/create-location').set(auth(S.ownerToken)).send(body)
+      const res = await appRequest(app).post('/api/create-location').set(auth(S.ownerToken)).send(body)
       expectNot500(`create-location ${label}`, res)
     }
     const carCases: Array<[string, any]> = [
@@ -603,7 +603,7 @@ describe('laneC setup/go-live + forms/fields + Arabic errors', () => {
       ['object name', { name: { $gt: '' }, dailyPrice: 300 }],
     ]
     for (const [label, body] of carCases) {
-      const res = await request(app).post('/api/create-car').set(auth(S.ownerToken)).send(body)
+      const res = await appRequest(app).post('/api/create-car').set(auth(S.ownerToken)).send(body)
       expectNot500(`create-car ${label}`, res)
     }
   })
@@ -621,15 +621,15 @@ describe('laneC setup/go-live + forms/fields + Arabic errors', () => {
       ['sign-up object', '/api/sign-up', { email: { $gt: '' }, fullName: { $gt: '' }, password: 123 }],
     ]
     for (const [label, url, body] of cases) {
-      const res = await request(app).post(url).send(body)
+      const res = await appRequest(app).post(url).send(body)
       expectNot500(label, res)
     }
-    const signout = await request(app).post('/api/sign-out').send({})
+    const signout = await appRequest(app).post('/api/sign-out').send({})
     expectNot500('sign-out unauth', signout)
   })
 
   it('Arabic: validation error localized, no raw English-only body', async () => {
-    const res = await request(app).post('/api/create-user').set(auth(S.ownerToken))
+    const res = await appRequest(app).post('/api/create-user').set(auth(S.ownerToken))
       .set('Accept-Language', 'ar')
       .send({ fullName: 'A B', email: 'junk', password: 'ClientPass123', language: 'ar', type: 'user' })
     expectNot500('arabic create-user error', res)

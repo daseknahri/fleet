@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as types from ':bookcars-types'
 import app from '../src/app'
@@ -131,7 +131,7 @@ afterAll(async () => {
 
 describe('GA-P2-REPORT-DEFINITIONS-01 - metric dictionary v2026-12-25.1 verification', () => {
   it('matches every hand-computed metric for the date-only range the UI sends', async () => {
-    const res = await request(app).get('/api/reports/summary?from=2026-11-10&to=2026-11-19').set(env.X_ACCESS_TOKEN, token)
+    const res = await appRequest(app).get('/api/reports/summary?from=2026-11-10&to=2026-11-19').set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(200)
     // F7 / W3 R-2 + R-7 — the pin tracks the dictionary version; the
     // dictionary bumped to 2026-11-16.1 for the shared receivable
@@ -178,7 +178,7 @@ describe('GA-P2-REPORT-DEFINITIONS-01 - metric dictionary v2026-12-25.1 verifica
   })
 
   it('keeps explicit datetime ranges exact (control window Nov 15-16 UTC)', async () => {
-    const res = await request(app).get('/api/reports/summary?from=2026-11-15T00:00:00.000Z&to=2026-11-16T23:59:59.999Z').set(env.X_ACCESS_TOKEN, token)
+    const res = await appRequest(app).get('/api/reports/summary?from=2026-11-15T00:00:00.000Z&to=2026-11-16T23:59:59.999Z').set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(200)
     const m = res.body.metrics
     // R9-23 regression: the in-window 150 credit - 50 debit belong

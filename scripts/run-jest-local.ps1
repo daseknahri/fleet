@@ -17,16 +17,24 @@
      Fixed in mailHelper (loopback catcher wins over CI); this script
      also fails fast if the catcher is not listening, instead of
      silently falling back to Ethereal.
-  2. Socket budget: 2,130 request(app) call sites each open an
-     ephemeral supertest server + client socket per request; every
-     suite file gets a fresh module registry in the shard worker, so
-     Redis/mail pools and mongoose connections are per-suite. The
-     teardown now closes Redis AND the mail pool (setupTests), and
-     this script runs shards sequentially in one lane with a
-     cooldown + TimeWait snapshot between shards, so socket churn
-     from shard N drains before shard N+1 starts. Windows ephemeral
-     range here is 49152 + 16384 ports; parallel lanes double the
-     churn rate into the same range and the same Mailpit/Mongo.
+  2. Socket budget: 2,130 plain supertest call sites each opened an
+     ephemeral server + client socket per request; every suite file
+     gets a fresh module registry in the shard worker, so Redis/mail
+     pools and mongoose connections are per-suite. The teardown now
+     closes Redis, the mail pool AND the shared app-request servers
+     (setupTests), and R23 migrated every call site to the shared
+     keep-alive helper (backend/__tests__/appRequest.ts: one server
+     per app identity + one pooled http.Agent, no cookie jar), so
+     sequential requests reuse one socket instead of churning the
+     Windows ephemeral range (49152 + 16384 ports). This script
+     still runs shards sequentially in one lane, and the between-
+     shard cooldown is now adaptive: at least -CooldownSeconds,
+     then extended in 5 s steps (capped at -MaxCooldownSeconds)
+     while system TimeWait stays above -TimeWaitThreshold
+     (0 = auto: pre-run baseline + 100), so residual churn from
+     shard N drains before shard N+1 starts. Parallel lanes would
+     still double the churn rate into the same range and the same
+     Mailpit/Mongo - do not go back to 2 lanes.
   3. Plain SSH "npx jest" can resolve a cached Jest outside the
      worktree and die in globalSetup; junctioned node_modules are an
      untrusted mount point from some SSH contexts. Run this script
@@ -58,6 +66,8 @@ param(
   [int]$RedisPort = 27821,
   [int]$SmtpPort = 1025,
   [int]$CooldownSeconds = 10,
+  [int]$MaxCooldownSeconds = 60,
+  [int]$TimeWaitThreshold = 0,
   [string]$RunDir = 'D:\Temp\ga-jest-run',
   [switch]$Build,
   [switch]$KeepDocker,
@@ -66,8 +76,18 @@ param(
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 
+# Throwaway container names are port-scoped (R23): parallel lanes
+# with distinct -MongoPort/-RedisPort must not remove each other's
+# containers; fixed names cross-killed a suite mid-run.
+$mongoName = "ga-jest-mongo-$MongoPort"
+$redisName = "ga-jest-redis-$RedisPort"
+
 function Test-Listen([int]$Port) {
   return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+}
+function Get-TimeWaitCount {
+  $states = Get-NetTCPConnection -ErrorAction SilentlyContinue | Group-Object State
+  return [int]($states | Where-Object { $_.Name -eq 'TimeWait' }).Count
 }
 function Socket-Snapshot([string]$Label) {
   $states = Get-NetTCPConnection -ErrorAction SilentlyContinue | Group-Object State
@@ -122,15 +142,15 @@ if (-not (Test-Path "$Worktree\backend\dist\__tests__\globalSetup.js")) {
 foreach ($port in @($MongoPort, $RedisPort)) {
   if (Test-Listen $port) { Write-Output "FAIL: port $port already in use - pick other -MongoPort/-RedisPort"; exit 2 }
 }
-docker rm -f ga-jest-mongo ga-jest-redis 2>$null | Out-Null
-docker run -d --name ga-jest-mongo -p "127.0.0.1:${MongoPort}:27017" mongo:7.0.12 --replSet rs0 --bind_ip_all | Out-Null
+docker rm -f $mongoName $redisName 2>$null | Out-Null
+docker run -d --name $mongoName -p "127.0.0.1:${MongoPort}:27017" mongo:7.0.12 --replSet rs0 --bind_ip_all | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Output 'FAIL: mongo container did not start'; exit 1 }
-docker run -d --name ga-jest-redis -p "127.0.0.1:${RedisPort}:6379" redis:7-alpine | Out-Null
-if ($LASTEXITCODE -ne 0) { docker rm -f ga-jest-mongo | Out-Null; Write-Output 'FAIL: redis container did not start'; exit 1 }
+docker run -d --name $redisName -p "127.0.0.1:${RedisPort}:6379" redis:7-alpine | Out-Null
+if ($LASTEXITCODE -ne 0) { docker rm -f $mongoName | Out-Null; Write-Output 'FAIL: redis container did not start'; exit 1 }
 Start-Sleep -Seconds 4
-docker exec ga-jest-mongo mongosh --quiet --eval "rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27017'}]})" | Out-Null
+docker exec $mongoName mongosh --quiet --eval "rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27017'}]})" | Out-Null
 Start-Sleep -Seconds 6
-Write-Output "mongo rs ok=$(docker exec ga-jest-mongo mongosh --quiet --eval 'rs.status().ok') redis=$(docker exec ga-jest-redis redis-cli ping)"
+Write-Output "mongo rs ok=$(docker exec $mongoName mongosh --quiet --eval 'rs.status().ok') redis=$(docker exec $redisName redis-cli ping)"
 
 try {
   # --- env: .env.example shape, dummy-filled, then harness overrides ---
@@ -174,6 +194,11 @@ try {
   Write-Output "total suites=$($tests.Count) shards=$Shards (ONE lane, sequential)"
   $chunk = [math]::Ceiling($tests.Count / $Shards)
   $failed = 0
+  if ($MaxCooldownSeconds -lt $CooldownSeconds) { $MaxCooldownSeconds = $CooldownSeconds }
+  $baselineTw = Get-TimeWaitCount
+  $twThreshold = $TimeWaitThreshold
+  if ($twThreshold -le 0) { $twThreshold = $baselineTw + 100 }
+  Write-Output "cooldown min=${CooldownSeconds}s max=${MaxCooldownSeconds}s timeWaitThreshold=$twThreshold (baseline timeWait=$baselineTw)"
   Socket-Snapshot 'before'
 
   for ($n = 1; $n -le $Shards; $n++) {
@@ -183,7 +208,7 @@ try {
     # Own DB + Redis DB per shard: globalSetup drops the DB per run.
     $env:BC_DB_URI = "mongodb://127.0.0.1:${MongoPort}/bookcars-jest-test-shard$n`?replicaSet=rs0&directConnection=true"
     $env:BC_REDIS_URL = "redis://127.0.0.1:${RedisPort}/$n"
-    docker exec ga-jest-redis redis-cli -n $n FLUSHDB | Out-Null
+    docker exec $redisName redis-cli -n $n FLUSHDB | Out-Null
     Write-Output "SHARD $n start suites=$($slice.Count) first=$($slice[0]) last=$($slice[-1]) $(Get-Date -Format o)"
     $argsLine = $slice -join ' '
     cmd /c "npx jest --config jest.config.json --no-coverage --no-cache --forceExit --colors=false --json --outputFile=$RunDir\shard-$n.json --runTestsByPath $argsLine > $RunDir\shard-$n.log 2>&1"
@@ -191,9 +216,23 @@ try {
     Write-Output "SHARD $n done exit=$code $(Get-Date -Format o)"
     if ($code -ne 0) { $failed++ }
     Socket-Snapshot "after-shard-$n"
-    if ($n -lt $Shards -and $CooldownSeconds -gt 0) {
-      Write-Output "cooldown ${CooldownSeconds}s (socket drain between shards)"
-      Start-Sleep -Seconds $CooldownSeconds
+    if ($n -lt $Shards) {
+      $waited = 0
+      if ($CooldownSeconds -gt 0) {
+        Write-Output "cooldown ${CooldownSeconds}s (socket drain between shards)"
+        Start-Sleep -Seconds $CooldownSeconds
+        $waited = $CooldownSeconds
+      }
+      while ($waited -lt $MaxCooldownSeconds) {
+        $twNow = Get-TimeWaitCount
+        if ($twNow -le $twThreshold) { break }
+        $step = [math]::Min(5, $MaxCooldownSeconds - $waited)
+        Write-Output "cooldown extended +${step}s timeWait=$twNow threshold=$twThreshold waited=${waited}s max=${MaxCooldownSeconds}s"
+        Start-Sleep -Seconds $step
+        $waited += $step
+      }
+      Write-Output "cooldown done waited=${waited}s timeWait=$(Get-TimeWaitCount) threshold=$twThreshold"
+      Socket-Snapshot "after-cooldown-$n"
     }
   }
   Socket-Snapshot 'after'
@@ -205,7 +244,7 @@ try {
   exit 0
 } finally {
   if (-not $KeepDocker) {
-    docker rm -f ga-jest-mongo ga-jest-redis 2>$null | Out-Null
+    docker rm -f $mongoName $redisName 2>$null | Out-Null
     Write-Output 'throwaway mongo/redis removed'
   }
 }

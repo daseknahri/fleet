@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as types from ':bookcars-types'
 import app from '../src/app'
@@ -50,10 +50,10 @@ let bookingLegacyNoDeposit: env.Booking
 const ids: mongoose.Types.ObjectId[] = []
 const membershipIds: mongoose.Types.ObjectId[] = []
 
-const get = (token: string, url: string) => request(app).get(url).set(env.X_ACCESS_TOKEN, token)
-const post = (token: string, url: string, body: unknown) => request(app).post(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
-const patch = (token: string, url: string, body: unknown) => request(app).patch(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
-const del = (token: string, url: string) => request(app).delete(url).set(env.X_ACCESS_TOKEN, token)
+const get = (token: string, url: string) => appRequest(app).get(url).set(env.X_ACCESS_TOKEN, token)
+const post = (token: string, url: string, body: unknown) => appRequest(app).post(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
+const patch = (token: string, url: string, body: unknown) => appRequest(app).patch(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
+const del = (token: string, url: string) => appRequest(app).delete(url).set(env.X_ACCESS_TOKEN, token)
 
 const snapshot = (rentalTotal: number, depositAmount: number) => ({
   version: 1,

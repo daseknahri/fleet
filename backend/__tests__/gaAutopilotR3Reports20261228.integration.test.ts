@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as types from ':bookcars-types'
 import app from '../src/app'
@@ -111,7 +111,7 @@ afterAll(async () => {
 
 describe('R3 B3/B4/B5 reports truth', () => {
   it('collections: true rate includes charge credits, legacy counted, EUR grouped', async () => {
-    const res = await request(app).get('/api/rental-payments/collections-summary').set(env.X_ACCESS_TOKEN, token)
+    const res = await appRequest(app).get('/api/rental-payments/collections-summary').set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(200)
     expect(res.body.metricDictionaryVersion).toBe('2026-12-28.2')
     expect(res.body.contractAmount).toBe(6400)
@@ -126,7 +126,7 @@ describe('R3 B3/B4/B5 reports truth', () => {
   })
 
   it('summary: revenue/margin true excludes Adjustment credit, legacy rent counted', async () => {
-    const res = await request(app).get('/api/reports/summary?from=2026-11-10&to=2026-11-19').set(env.X_ACCESS_TOKEN, token)
+    const res = await appRequest(app).get('/api/reports/summary?from=2026-11-10&to=2026-11-19').set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(200)
     expect(res.body.metrics.revenueCollected).toBe(4400)
     expect(res.body.metrics.collectedCharges).toBe(1500)
@@ -139,14 +139,14 @@ describe('R3 B3/B4/B5 reports truth', () => {
   })
 
   it('builder + drilldown: same true figures, legacy payment visible', async () => {
-    const res = await request(app).get('/api/reports/builder?from=2026-11-10&to=2026-11-19&groupBy=car').set(env.X_ACCESS_TOKEN, token)
+    const res = await appRequest(app).get('/api/reports/builder?from=2026-11-10&to=2026-11-19&groupBy=car').set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(200)
     expect(res.body.totals.contractAmount).toBe(6400)
     expect(res.body.totals.collected).toBe(4400)
     expect(res.body.totals.collectedTrue).toBe(5900)
     expect(res.body.totals.netTrue).toBe(5400)
     expect(res.body.foreignTotals[0]).toEqual(expect.objectContaining({ currency: 'EUR', contractAmount: 100 }))
-    const drill = await request(app).get(`/api/reports/drilldown?from=2026-11-10&to=2026-11-19&groupBy=car&bucket=${carId.toString()}`).set(env.X_ACCESS_TOKEN, token)
+    const drill = await appRequest(app).get(`/api/reports/drilldown?from=2026-11-10&to=2026-11-19&groupBy=car&bucket=${carId.toString()}`).set(env.X_ACCESS_TOKEN, token)
     expect(drill.status).toBe(200)
     expect(drill.body.payments.some((p: { amount: number }) => p.amount === 400)).toBe(true)
   })

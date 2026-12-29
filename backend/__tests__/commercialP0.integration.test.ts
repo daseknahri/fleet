@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as types from ':bookcars-types'
 import app from '../src/app'
@@ -173,7 +173,7 @@ describe('Commercial config defaults (unit)', () => {
 
 describe('Commercial API (HTTP)', () => {
   it('public pricing is honest and exposes no RIB', async () => {
-    const res = await request(app).get('/api/commercial/pricing')
+    const res = await appRequest(app).get('/api/commercial/pricing')
     expect(res.status).toBe(200)
     expect(res.body.monthlyAmount).toBeGreaterThan(0)
     expect(res.body.collection).toBe('manual-cash-or-transfer')
@@ -183,21 +183,21 @@ describe('Commercial API (HTTP)', () => {
   })
 
   it('status requires agency/admin; customers and anonymous are refused', async () => {
-    expect((await request(app).get('/api/commercial/status')).status).toBe(403)
-    expect((await request(app).get('/api/commercial/status').set(env.X_ACCESS_TOKEN, customerToken)).status).toBe(403)
-    const ok = await request(app).get('/api/commercial/status').set(env.X_ACCESS_TOKEN, supplierToken)
+    expect((await appRequest(app).get('/api/commercial/status')).status).toBe(403)
+    expect((await appRequest(app).get('/api/commercial/status').set(env.X_ACCESS_TOKEN, customerToken)).status).toBe(403)
+    const ok = await appRequest(app).get('/api/commercial/status').set(env.X_ACCESS_TOKEN, supplierToken)
     expect(ok.status).toBe(200)
     expect(ok.body.config.enforcement).toBe('warn')
     expect(JSON.stringify(ok.body)).not.toContain(env.SMTP_PASS)
   })
 
   it('admin creates licence; agency cannot write its own licence', async () => {
-    const denied = await request(app)
+    const denied = await appRequest(app)
       .post('/api/commercial/subscription')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({})
     expect(denied.status).toBe(403)
-    const created = await request(app)
+    const created = await appRequest(app)
       .post('/api/commercial/subscription')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ supplier: supplierId })
@@ -208,7 +208,7 @@ describe('Commercial API (HTTP)', () => {
   })
 
   it('invoice + cash payment pays, extends and reactivates; replay is idempotent', async () => {
-    const invoiceRes = await request(app)
+    const invoiceRes = await appRequest(app)
       .post('/api/commercial/invoices')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({})
@@ -218,7 +218,7 @@ describe('Commercial API (HTTP)', () => {
     // Entity placeholders are empty in test env: honest, not invented.
     expect(invoiceRes.body.entityComplete).toBe(false)
 
-    const paused = await request(app)
+    const paused = await appRequest(app)
       .post('/api/commercial/subscription/transition')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ action: 'pause' })
@@ -231,7 +231,7 @@ describe('Commercial API (HTTP)', () => {
       reference: 'cash-001',
       idempotencyKey: `commercial-test-${suffix}`,
     }
-    const paid = await request(app)
+    const paid = await appRequest(app)
       .post('/api/commercial/payments')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(payload)
@@ -240,7 +240,7 @@ describe('Commercial API (HTTP)', () => {
     expect(paid.body.subscription.status).toBe('active')
     expect(paid.body.subscription.setupPaidAt).toBeFalsy() // setup waived: nothing to mark paid
 
-    const replay = await request(app)
+    const replay = await appRequest(app)
       .post('/api/commercial/payments')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(payload)
@@ -253,12 +253,12 @@ describe('Commercial API (HTTP)', () => {
   it('hardening 17 Dec: void/paid/overpay/currency/future payments refused, issue replay idempotent', async () => {
     // Issue with a stable key; replay returns the same invoice, no duplicate.
     const issueKey = `issue-test-${suffix}`
-    const first = await request(app)
+    const first = await appRequest(app)
       .post('/api/commercial/invoices')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ idempotencyKey: issueKey })
     expect(first.status).toBe(201)
-    const replay = await request(app)
+    const replay = await appRequest(app)
       .post('/api/commercial/invoices')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({ idempotencyKey: issueKey })
@@ -270,7 +270,7 @@ describe('Commercial API (HTTP)', () => {
 
     const invoiceId = first.body._id
     const total = first.body.totalAmount
-    const pay = (payload: Record<string, unknown>) => request(app)
+    const pay = (payload: Record<string, unknown>) => appRequest(app)
       .post('/api/commercial/payments')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(payload)
@@ -321,14 +321,14 @@ describe('Commercial API (HTTP)', () => {
       $set: { status: 'active', nextDueAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000) },
       $unset: { lastDunningAt: 1, lastDunningStage: 1 },
     })
-    const first = await request(app)
+    const first = await appRequest(app)
       .post('/api/commercial/dunning/run')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({})
     expect(first.status).toBe(200)
     expect(first.body.stage).toBe('grace')
     expect(first.body.notified).toBeGreaterThanOrEqual(1)
-    const second = await request(app)
+    const second = await appRequest(app)
       .post('/api/commercial/dunning/run')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({})
@@ -338,14 +338,14 @@ describe('Commercial API (HTTP)', () => {
   })
 
   it('preflight and smtp-status are agency-readable, secret-free', async () => {
-    const preflight = await request(app)
+    const preflight = await appRequest(app)
       .get('/api/commercial/preflight')
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(preflight.status).toBe(200)
     expect(Array.isArray(preflight.body.checks)).toBe(true)
     expect(preflight.body.checks.map((c: { id: string }) => c.id)).toContain('smtp')
     expect(JSON.stringify(preflight.body)).not.toContain(env.SMTP_PASS)
-    const smtp = await request(app)
+    const smtp = await appRequest(app)
       .get('/api/commercial/smtp-status')
       .set(env.X_ACCESS_TOKEN, supplierToken)
     expect(smtp.status).toBe(200)
@@ -354,7 +354,7 @@ describe('Commercial API (HTTP)', () => {
   })
 
   it('smtp-test is platform-admin only', async () => {
-    const denied = await request(app)
+    const denied = await appRequest(app)
       .post('/api/commercial/smtp-test')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({})

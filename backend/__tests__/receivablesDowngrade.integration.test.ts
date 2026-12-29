@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -289,12 +289,12 @@ describe('Wave 1.6 — refreshBookingPaymentStatus downgrade', () => {
     // by the supplier and decided by a different admin (four-eyes: the
     // requester can never decide their own charge).
     const supplierToken = await authHelper.encryptJWT({ id: fixture.supplier._id.toString() })
-    const created = await request(app)
+    const created = await appRequest(app)
       .post(`/api/contract-operations/${fixture.booking._id.toString()}/charges`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ type: bookcarsTypes.ContractChargeType.Damage, amount: 150, currency: 'MAD', reason: 'Bumper mark review' })
     expect(created.status).toBe(201)
-    const decided = await request(app)
+    const decided = await appRequest(app)
       .post(`/api/contract-operations/${fixture.booking._id.toString()}/charges/${created.body._id}/decide?supplier=${fixture.supplier._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, admin2Token)
       .send({ decision: bookcarsTypes.ApprovalDecision.Approved, note: 'Reviewed with return inspection' })

@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import { nanoid } from 'nanoid'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
@@ -64,7 +64,7 @@ describe('POST /api/validate-country', () => {
       language,
       name,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/validate-country')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -72,7 +72,7 @@ describe('POST /api/validate-country', () => {
 
     // test success (country not found)
     payload.name = nanoid()
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/validate-country')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -82,14 +82,14 @@ describe('POST /api/validate-country', () => {
 
     // test failure (wrong language: unknown language is a 400)
     payload.language = 'unknown'
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/validate-country')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
     expect(res.statusCode).toBe(400)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/validate-country')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(500)
@@ -107,7 +107,7 @@ describe('POST /api/create-country', () => {
       names: COUNTRY_NAMES,
       supplier: SUPPLIER_ID,
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-country')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -116,7 +116,7 @@ describe('POST /api/create-country', () => {
     COUNTRY_ID = res.body?._id
 
     // test failure (wrong payload)
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-country')
       .set(env.X_ACCESS_TOKEN, token)
       .send({})
@@ -127,7 +127,7 @@ describe('POST /api/create-country', () => {
     // (reference data, no selector in the admin form), so the gate does
     // not fire here; the controller 500s on an empty body, as before
     // Wave 2. The 500 is the controller's, not the gate's.
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-country')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(500)
@@ -155,7 +155,7 @@ describe('PUT /api/update-country/:id', () => {
         name: nanoid(),
       },
     ]
-    let res = await request(app)
+    let res = await appRequest(app)
       .put(`/api/update-country/${COUNTRY_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(COUNTRY_NAMES)
@@ -163,14 +163,14 @@ describe('PUT /api/update-country/:id', () => {
     expect(res.body.values?.length).toBe(3)
 
     // test success (country not found)
-    res = await request(app)
+    res = await appRequest(app)
       .put(`/api/update-country/${testHelper.GetRandromObjectIdAsString()}`)
       .set(env.X_ACCESS_TOKEN, token)
       .send(COUNTRY_NAMES)
     expect(res.statusCode).toBe(204)
 
     // test failure (no payload)
-    res = await request(app)
+    res = await appRequest(app)
       .put(`/api/update-country/${COUNTRY_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(500)
@@ -185,20 +185,20 @@ describe('GET /api/country/:id/:language', () => {
     const language = 'en'
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/country/${COUNTRY_ID}/${language}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
     expect(res.body?.name).toBe(COUNTRY_NAMES.filter((v) => v.language === language)[0].name)
 
     // test success (contry not found)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/country/${testHelper.GetRandromObjectIdAsString()}/${language}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong language)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/country/${COUNTRY_ID}/zh`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(500)
@@ -213,14 +213,14 @@ describe('GET /api/countries/:page/:size/:language', () => {
     const language = 'en'
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/countries/${testHelper.PAGE}/${testHelper.SIZE}/${language}?s=${COUNTRY_NAMES[0].name}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
     expect(res.body.length).toBe(1)
 
     // test failure (wrong page: non-numeric page is a 400)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/countries/unknown/${testHelper.SIZE}/${language}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -235,7 +235,7 @@ describe('GET /api/check-country/:id', () => {
 
     // test success (country related to a location)
     const locationId = await testHelper.createLocation('test-en', 'test-fr', COUNTRY_ID)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/check-country/${COUNTRY_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -244,13 +244,13 @@ describe('GET /api/check-country/:id', () => {
     const location = await Location.findById(locationId)
     await LocationValue.deleteMany({ _id: { $in: location?.values } })
     await Location.deleteOne({ _id: locationId })
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/check-country/${COUNTRY_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong country id)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/check-country/${nanoid()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -272,13 +272,13 @@ describe('GET /api/countries-with-locations/:language/:imageRequired/:minLocatio
     await location.save()
 
     // test success (image not required)
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/countries-with-locations/${language}/false/1`)
     expect(res.statusCode).toBe(200)
     expect(res.body.find((country: bookcarsTypes.Country) => country._id === COUNTRY_ID)).toBeDefined()
 
     // test success (image required)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/countries-with-locations/${language}/true/1`)
     expect(res.statusCode).toBe(200)
     expect(res.body.find((country: bookcarsTypes.Country) => country._id === COUNTRY_ID)).toBeUndefined()
@@ -288,14 +288,14 @@ describe('GET /api/countries-with-locations/:language/:imageRequired/:minLocatio
     await location.deleteOne()
 
     // test success (no related locations)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/countries-with-locations/${language}/false/1`)
     expect(res.statusCode).toBe(200)
     expect(res.body.find((country: bookcarsTypes.Country) => country._id === COUNTRY_ID)).toBeUndefined()
 
     // test failure (lost db connection)
     await databaseHelper.close()
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/countries-with-locations/${language}/false/1`)
     expect(res.statusCode).toBe(500)
     const connRes = await databaseHelper.connect(env.DB_URI, false, false)
@@ -309,20 +309,20 @@ describe('GET /api/country-id/:name/:language', () => {
     const language = 'en'
 
     // test success
-    let res = await request(app)
+    let res = await appRequest(app)
       .get(`/api/country-id/${COUNTRY_NAMES.find((n) => n.language === language)?.name}/${language}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
     expect(res.body).toBe(COUNTRY_ID)
 
     // test success (not found)
-    res = await request(app)
+    res = await appRequest(app)
       .get(`/api/country-id/unknown/${language}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong language)
-    res = await request(app)
+    res = await appRequest(app)
       .get('/api/country-id/unknown/english')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(500)
@@ -338,7 +338,7 @@ describe('DELETE /api/delete-country/:id', () => {
     // test success
     let country = await Country.findById(COUNTRY_ID)
     expect(country).not.toBeNull()
-    let res = await request(app)
+    let res = await appRequest(app)
       .delete(`/api/delete-country/${COUNTRY_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)
@@ -346,13 +346,13 @@ describe('DELETE /api/delete-country/:id', () => {
     expect(country).toBeNull()
 
     // test success (country not found)
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-country/${COUNTRY_ID}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(204)
 
     // test failure (wrong country id)
-    res = await request(app)
+    res = await appRequest(app)
       .delete('/api/delete-country/0')
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(400)
@@ -380,7 +380,7 @@ describe('R13-DATA-05 delete-country usage guard', () => {
     await location.save()
 
     // a location references the country -> 409, nothing deleted
-    let res = await request(app)
+    let res = await appRequest(app)
       .delete(`/api/delete-country/${country._id}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(409)
@@ -390,7 +390,7 @@ describe('R13-DATA-05 delete-country usage guard', () => {
     // no locations left -> 200
     await location.deleteOne()
     await locValue.deleteOne()
-    res = await request(app)
+    res = await appRequest(app)
       .delete(`/api/delete-country/${country._id}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.statusCode).toBe(200)

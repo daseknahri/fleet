@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import { nanoid } from 'nanoid'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
@@ -80,7 +80,7 @@ describe('POST /api/create-checkout-session', () => {
       name: 'BMW X1',
       description: 'BookCars Testing Service',
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-checkout-session')
       .send(payload)
     // Direct session creation is gone (410): sessions are created
@@ -90,7 +90,7 @@ describe('POST /api/create-checkout-session', () => {
 
     // test success (create checkout session with existant user)
     try {
-      res = await request(app)
+      res = await appRequest(app)
         .post('/api/create-checkout-session')
         .send(payload)
       expect(res.statusCode).toBe(410)
@@ -146,7 +146,7 @@ describe('POST /api/create-checkout-session', () => {
 
     // test success (create checkout session with non existant user)
     receiptEmail = testHelper.GetRandomEmail()
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-checkout-session')
       .send(payload)
     expect(res.statusCode).toBe(410)
@@ -183,7 +183,7 @@ describe('POST /api/create-checkout-session', () => {
     }))
     stripeAPI = (await import('../src/payment/stripe.js')).default
     payload.receiptEmail = 'xxxxxxxxxxxxxxx'
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-checkout-session')
       .send(payload)
     // Gone regardless of payload validity.
@@ -215,12 +215,12 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
     }))
 
     // test failure (checkout session does not exist)
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/check-checkout-session/xxxxxxxxxx')
     expect(res.statusCode).toBe(404)
 
     // test failure (checkout session exists but booking does not exist)
-    res = await request(app)
+    res = await appRequest(app)
       .post(`/api/check-checkout-session/${sessionId}`)
     expect(res.statusCode).toBe(204)
 
@@ -344,7 +344,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
       
       await expect(stripeAPI.checkout.sessions.retrieve('123')).resolves.toStrictEqual({ payment_status: 'paid', amount_total: 31200, currency: baseCurrency, payment_intent: 'pi_test_123', metadata: { bookingId: booking._id.toString() } })
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId}`)
       expect(res.statusCode).toBe(200)
       await testHelper.deleteNotifications(booking._id.toString())
@@ -390,7 +390,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         },
       }))
       stripeAPI = (await import('../src/payment/stripe.js')).default
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId}`)
       expect(res.statusCode).toBe(400)
       expect(res.text).toContain('Payment amount mismatch')
@@ -411,7 +411,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         },
       }))
       stripeAPI = (await import('../src/payment/stripe.js')).default
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId}`)
       expect(res.statusCode).toBe(400)
       expect(res.text).toContain('Payment currency mismatch')
@@ -419,7 +419,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
       expect(unconfirmedBooking?.status).not.toBe(bookcarsTypes.BookingStatus.Paid)
 
       // test failure (booking not found)
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${nanoid()}`)
       expect(res.statusCode).toBe(204)
 
@@ -479,7 +479,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
         },
       }))
       stripeAPI = (await import('../src/payment/stripe.js')).default
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId}`)
       expect(res.statusCode).toBe(200)
       await testHelper.deleteNotifications(booking._id.toString())
@@ -529,7 +529,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
       await expect(stripeAPI.checkout.sessions.retrieve('123')).rejects.toThrow('Simulated error')
       expect(stripeAPI.checkout.sessions.retrieve).toHaveBeenCalledWith('123')
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId}`)
       // Provider retrieve failure is 503 unavailable + support
       // review (deliberate), not the old silent 204.
@@ -548,12 +548,12 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
           refunds: { create: jest.fn(async () => ({ id: 're_test' })) },
         },
       }))
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId}`)
       expect(res.statusCode).toBe(404)
 
       // test failure (payment canceled)
-      // res = await request(app)
+      // res = await appRequest(app)
       //   .post('/api/create-checkout-session')
       //   .send(payload)
       // expect(res.statusCode).toBe(200)
@@ -602,7 +602,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
       await expect(stripeAPI.checkout.sessions.retrieve('123')).resolves.toMatchObject({ payment_status: 'canceled' })
       expect(stripeAPI.checkout.sessions.retrieve).toHaveBeenCalledWith('123')
 
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId2}`)
       expect(res.statusCode).toBe(400)
       const b = await Booking.findById(booking2._id.toString())
@@ -679,7 +679,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
       expect(stripeAPI.checkout.sessions.retrieve).toHaveBeenCalledWith('123')
 
       // car missing
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId3}`)
       expect(res.statusCode).toBe(400)
       // supplier missing
@@ -712,7 +712,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
       })
       await booking3.save()
       missingMemberBookingId = booking3._id.toString()
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId3}`)
       expect(res.statusCode).toBe(400)
       // driver missing
@@ -745,7 +745,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
       })
       await booking3.save()
       missingMemberBookingId = booking3._id.toString()
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId3}`)
       expect(res.statusCode).toBe(400)
       // pickupLocation missing
@@ -778,7 +778,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
       })
       await booking3.save()
       missingMemberBookingId = booking3._id.toString()
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId3}`)
       expect(res.statusCode).toBe(400)
       jest.resetModules()
@@ -808,7 +808,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
     // test failure (lost db connection)
     try {
       databaseHelper.close()
-      res = await request(app)
+      res = await appRequest(app)
         .post(`/api/check-checkout-session/${sessionId}`)
       expect(res.statusCode).toBe(400)
     } catch (err) {
@@ -873,7 +873,7 @@ describe('POST /api/create-payment-intent', () => {
       name: 'BookCars Testing Service',
       description: '',
     }
-    let res = await request(app)
+    let res = await appRequest(app)
       .post('/api/create-payment-intent')
       .send(payload)
     // Direct intent creation is gone (410), like checkout sessions.
@@ -884,7 +884,7 @@ describe('POST /api/create-payment-intent', () => {
     // Test create payment intent with existant user
     //
     try {
-      res = await request(app)
+      res = await appRequest(app)
         .post('/api/create-payment-intent')
         .send(payload)
       expect(res.statusCode).toBe(410)
@@ -939,7 +939,7 @@ describe('POST /api/create-payment-intent', () => {
 
     expect(customer.id).toBe('cus_new_456')
     expect(stripeAPI.customers.create).toHaveBeenCalled()
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-payment-intent')
       .send(payload)
     expect(res.statusCode).toBe(410)
@@ -976,7 +976,7 @@ describe('POST /api/create-payment-intent', () => {
     stripeAPI = (await import('../src/payment/stripe.js')).default
 
     payload.receiptEmail = 'xxxxxxxxxxxxxxx'
-    res = await request(app)
+    res = await appRequest(app)
       .post('/api/create-payment-intent')
       .send(payload)
     expect(res.statusCode).toBe(410)

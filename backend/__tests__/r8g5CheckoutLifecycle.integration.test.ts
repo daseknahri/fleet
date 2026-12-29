@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -232,7 +232,7 @@ describe('R8-13 — one blocked-client guard across checkout/update/reactivation
       currency: 'MAD',
       paymentGateway: bookcarsTypes.PaymentGateway.Stripe,
     }
-    const res = await request(app).post('/api/checkout').send(payload)
+    const res = await appRequest(app).post('/api/checkout').send(payload)
     expect(res.status).toBe(403)
     expect(String(res.text)).toContain('CLIENT_BLOCKED')
     expect(await Booking.countDocuments({ driver: blocked._id })).toBe(before)
@@ -242,7 +242,7 @@ describe('R8-13 — one blocked-client guard across checkout/update/reactivation
     const { booking } = await makeBooking('update-reselect')
     const blacklisted = await makeDriver('update-blacklisted', { blacklisted: true })
     const stored = await Booking.findById(booking._id).lean()
-    const res = await request(app).put('/api/update-booking')
+    const res = await appRequest(app).put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(updatePayload(stored!, { driver: blacklisted._id.toString() }))
     expect(res.status).toBe(403)
@@ -259,13 +259,13 @@ describe('R8-13 — one blocked-client guard across checkout/update/reactivation
     })
     // update() path
     const stored = await Booking.findById(booking._id).lean()
-    let res = await request(app).put('/api/update-booking')
+    let res = await appRequest(app).put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(updatePayload(stored!, { status: bookcarsTypes.BookingStatus.Pending, reason: 'Customer asked to reactivate' }))
     expect(res.status).toBe(403)
     expect(String(res.text)).toContain('CLIENT_BLOCKED')
     // updateStatus() path
-    res = await request(app).post('/api/update-booking-status')
+    res = await appRequest(app).post('/api/update-booking-status')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [booking._id.toString()], status: bookcarsTypes.BookingStatus.Pending, reason: 'Customer asked to reactivate' })
     expect(res.status).toBe(403)
@@ -278,7 +278,7 @@ describe('R8-13 — one blocked-client guard across checkout/update/reactivation
   it('confirming a booking whose driver was blocked since → 403, booking unchanged', async () => {
     const blocked = await makeDriver('confirm-blocked', { clientStatus: bookcarsTypes.ClientStatus.Blocked })
     const { booking } = await makeBooking('confirm-blocked', { driver: blocked })
-    const res = await request(app).post(`/api/bookings/${booking._id.toString()}/confirm-reservation`)
+    const res = await appRequest(app).post(`/api/bookings/${booking._id.toString()}/confirm-reservation`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({})
     expect(res.status).toBe(403)
@@ -294,7 +294,7 @@ describe('R8-14 — pairwise intra-batch overlap check in restoreBookings', () =
     const car = await makeCar('restore-batch')
     const first = await makeBooking('restore-batch-1', { car, fromOffsetDays: 1, toOffsetDays: 3, status: bookcarsTypes.BookingStatus.Paid, trashed: true })
     const second = await makeBooking('restore-batch-2', { car, fromOffsetDays: 2, toOffsetDays: 4, status: bookcarsTypes.BookingStatus.Paid, trashed: true })
-    const res = await request(app).post('/api/restore-bookings')
+    const res = await appRequest(app).post('/api/restore-bookings')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [first.booking._id.toString(), second.booking._id.toString()] })
     expect(res.status).toBe(409)
@@ -307,11 +307,11 @@ describe('R8-14 — pairwise intra-batch overlap check in restoreBookings', () =
     const car = await makeCar('restore-seq')
     const first = await makeBooking('restore-seq-1', { car, fromOffsetDays: 1, toOffsetDays: 3, status: bookcarsTypes.BookingStatus.Paid, trashed: true })
     const second = await makeBooking('restore-seq-2', { car, fromOffsetDays: 2, toOffsetDays: 4, status: bookcarsTypes.BookingStatus.Paid, trashed: true })
-    let res = await request(app).post('/api/restore-bookings')
+    let res = await appRequest(app).post('/api/restore-bookings')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [first.booking._id.toString()] })
     expect(res.status).toBe(200)
-    res = await request(app).post('/api/restore-bookings')
+    res = await appRequest(app).post('/api/restore-bookings')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [second.booking._id.toString()] })
     expect(res.status).toBe(409)
@@ -326,7 +326,7 @@ describe('R8-40 — restore re-validates car operational status + documents', ()
       trashed: true,
       car: await makeCar('restore-maintenance', { operationalStatus: bookcarsTypes.CarOperationalStatus.Maintenance }),
     })
-    const res = await request(app).post('/api/restore-bookings')
+    const res = await appRequest(app).post('/api/restore-bookings')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [booking._id.toString()] })
     expect(res.status).toBe(409)
@@ -339,7 +339,7 @@ describe('R8-40 — restore re-validates car operational status + documents', ()
       trashed: true,
       car: await makeCar('restore-expired-doc', { insuranceExpiryDate: new Date(Date.now() - day) }),
     })
-    const res = await request(app).post('/api/restore-bookings')
+    const res = await appRequest(app).post('/api/restore-bookings')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [booking._id.toString()] })
     expect(res.status).toBe(409)
@@ -349,7 +349,7 @@ describe('R8-40 — restore re-validates car operational status + documents', ()
 
   it('InService car with valid documents → restore still succeeds', async () => {
     const { booking } = await makeBooking('restore-ok', { trashed: true })
-    const res = await request(app).post('/api/restore-bookings')
+    const res = await appRequest(app).post('/api/restore-bookings')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({ ids: [booking._id.toString()] })
     expect(res.status).toBe(200)
@@ -361,7 +361,7 @@ describe('R8-42 — cancel requests refused on dead bookings at filing time', ()
   it('cancel request on a Void booking → 409 TEMP_BOOKING, no flag set', async () => {
     const { driver, booking } = await makeBooking('cancel-void', { status: bookcarsTypes.BookingStatus.Void })
     const token = await authHelper.encryptJWT({ id: driver._id.toString() })
-    const res = await request(app).post(`/api/cancel-booking/${booking._id.toString()}`)
+    const res = await appRequest(app).post(`/api/cancel-booking/${booking._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(409)
     expect(String(res.text)).toContain('TEMP_BOOKING')
@@ -374,7 +374,7 @@ describe('R8-42 — cancel requests refused on dead bookings at filing time', ()
       lifecycle: bookcarsTypes.ContractLifecycle.Cancelled,
     })
     const token = await authHelper.encryptJWT({ id: driver._id.toString() })
-    const res = await request(app).post(`/api/cancel-booking/${booking._id.toString()}`)
+    const res = await appRequest(app).post(`/api/cancel-booking/${booking._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(409)
     expect(String(res.text)).toContain('ALREADY_CANCELLED')
@@ -387,7 +387,7 @@ describe('R8-42 — cancel requests refused on dead bookings at filing time', ()
       lifecycle: bookcarsTypes.ContractLifecycle.Completed,
     })
     const token = await authHelper.encryptJWT({ id: driver._id.toString() })
-    const res = await request(app).post(`/api/cancel-booking/${booking._id.toString()}`)
+    const res = await appRequest(app).post(`/api/cancel-booking/${booking._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(409)
     expect(String(res.text)).toContain('CANCEL_AFTER_HANDOVER')
@@ -397,7 +397,7 @@ describe('R8-42 — cancel requests refused on dead bookings at filing time', ()
   it('live Pending booking → still files', async () => {
     const { driver, booking } = await makeBooking('cancel-live')
     const token = await authHelper.encryptJWT({ id: driver._id.toString() })
-    const res = await request(app).post(`/api/cancel-booking/${booking._id.toString()}`)
+    const res = await appRequest(app).post(`/api/cancel-booking/${booking._id.toString()}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(res.status).toBe(200)
     expect((await Booking.findById(booking._id).lean())?.cancelRequest).toBe(true)
@@ -409,7 +409,7 @@ describe('R8-44 — update() enforces available:false on vehicle (re)selection',
     const { booking } = await makeBooking('update-reselect-delisted')
     const delisted = await makeCar('update-reselect-delisted', { available: false })
     const stored = await Booking.findById(booking._id).lean()
-    const res = await request(app).put('/api/update-booking')
+    const res = await appRequest(app).put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(updatePayload(stored!, { car: delisted._id.toString() }))
     expect(res.status).toBe(409)
@@ -423,7 +423,7 @@ describe('R8-44 — update() enforces available:false on vehicle (re)selection',
     })
     const { booking } = await makeBooking('update-samecar-delisted', { car })
     const stored = await Booking.findById(booking._id).lean()
-    const res = await request(app).put('/api/update-booking')
+    const res = await appRequest(app).put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(updatePayload(stored!, { dropOffLocation: location2._id.toString() }))
     expect(res.status).toBe(200)
@@ -459,7 +459,7 @@ describe('R8-41 — deleteTempBooking voids the hold Draft invoice and cleans up
     })
     fixtureInvoiceIds.push(invoice._id)
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .delete(`/api/delete-temp-booking/${booking._id.toString()}/${sessionId}`)
     expect(res.status).toBe(200)
     expect(await Booking.findById(booking._id).lean()).toBeNull()

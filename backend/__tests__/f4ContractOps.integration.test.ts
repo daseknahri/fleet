@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -174,29 +174,29 @@ const makeSecondCar = async (fixture: any, label: string, dailyPrice = 150, depo
 }
 
 const amendAsAdmin = (bookingId: string, body: object) =>
-  request(app).post(`/api/bookings/${bookingId}/amend`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
+  appRequest(app).post(`/api/bookings/${bookingId}/amend`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
 
 const ops = (fixture: any) => {
   const base = `/api/contract-operations/${fixture.booking._id.toString()}`
   const header = { [env.X_ACCESS_TOKEN]: fixture.supplierToken }
   return {
     handover: (body: object = { occurredAt: new Date().toISOString(), odometer: 100, fuelLevel: 80, condition: 'Clean at handover', photoFiles: ['handover.jpg'] }) =>
-      request(app).post(`${base}/handover`).set(header).send(body),
+      appRequest(app).post(`${base}/handover`).set(header).send(body),
     return: (body: object = { occurredAt: new Date().toISOString(), odometer: 130, fuelLevel: 70, damageNote: 'Small bumper mark', photoFiles: ['return.jpg'] }) =>
-      request(app).post(`${base}/return`).set(header).send(body),
-    complete: () => request(app).post(`${base}/complete`).set(header),
-    completeWith: (body: object) => request(app).post(`${base}/complete`).set(header).send(body),
-    snapshot: () => request(app).post(`${base}/snapshots`).set(header),
-    preview: () => request(app).get(`${base}/settlement-preview`).set(header),
-    createCharge: (body: object) => request(app).post(`${base}/charges`).set(header).send(body),
-    decideCharge: (chargeId: string, body: object) => request(app).post(`${base}/charges/${chargeId}/decide`).set(header).send(body),
+      appRequest(app).post(`${base}/return`).set(header).send(body),
+    complete: () => appRequest(app).post(`${base}/complete`).set(header),
+    completeWith: (body: object) => appRequest(app).post(`${base}/complete`).set(header).send(body),
+    snapshot: () => appRequest(app).post(`${base}/snapshots`).set(header),
+    preview: () => appRequest(app).get(`${base}/settlement-preview`).set(header),
+    createCharge: (body: object) => appRequest(app).post(`${base}/charges`).set(header).send(body),
+    decideCharge: (chargeId: string, body: object) => appRequest(app).post(`${base}/charges/${chargeId}/decide`).set(header).send(body),
     // The supplier requested the charge, so the supplier cannot decide
     // it (self-approval is forbidden) — the platform admin decides.
-    decideChargeAsAdmin: (chargeId: string, body: object) => request(app).post(`${base}/charges/${chargeId}/decide`).set(env.X_ACCESS_TOKEN, adminToken).send(body),
-    disputeCharge: (chargeId: string, body: object) => request(app).post(`${base}/charges/${chargeId}/dispute`).set(header).send(body),
-    resolveChargeDispute: (chargeId: string, body: object) => request(app).post(`${base}/charges/${chargeId}/dispute/resolve`).set(header).send(body),
-    disputeInspection: (inspectionId: string, body: object) => request(app).post(`${base}/inspections/${inspectionId}/dispute`).set(header).send(body),
-    resolveInspectionDispute: (inspectionId: string, body: object) => request(app).post(`${base}/inspections/${inspectionId}/dispute/resolve`).set(header).send(body),
+    decideChargeAsAdmin: (chargeId: string, body: object) => appRequest(app).post(`${base}/charges/${chargeId}/decide`).set(env.X_ACCESS_TOKEN, adminToken).send(body),
+    disputeCharge: (chargeId: string, body: object) => appRequest(app).post(`${base}/charges/${chargeId}/dispute`).set(header).send(body),
+    resolveChargeDispute: (chargeId: string, body: object) => appRequest(app).post(`${base}/charges/${chargeId}/dispute/resolve`).set(header).send(body),
+    disputeInspection: (inspectionId: string, body: object) => appRequest(app).post(`${base}/inspections/${inspectionId}/dispute`).set(header).send(body),
+    resolveInspectionDispute: (inspectionId: string, body: object) => appRequest(app).post(`${base}/inspections/${inspectionId}/dispute/resolve`).set(header).send(body),
   }
 }
 
@@ -504,7 +504,7 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
       },
     } as any)
     fixtureBookingIds.push(currentBooking._id)
-    const response = await request(app).post('/api/overdue-bookings/1/30/en')
+    const response = await appRequest(app).post('/api/overdue-bookings/1/30/en')
       .set(env.X_ACCESS_TOKEN, adminToken).send({ suppliers: [fixture.supplier._id.toString()] })
     expect(response.status).toBe(200)
     const rows = response.body[0].resultData as any[]
@@ -517,13 +517,13 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
 
   it('marks a no-show, frees the car, and refuses repeats / early / handed-over markings', async () => {
     const fixture = await makeFixture('no-show', { fromOffsetDays: -1, toOffsetDays: 2 })
-    const marked = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-no-show`)
+    const marked = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(marked.status).toBe(200)
     expect(marked.body.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
     expect(marked.body.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Cancelled)
     expect(marked.body.noShowAt).toBeTruthy()
-    const again = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-no-show`)
+    const again = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(again.status).toBe(409)
     expect(again.text).toContain('ALREADY_CANCELLED')
@@ -532,7 +532,7 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     // dates — its pickup was yesterday and admin create refuses a past
     // pickup by design (no back-dating carve-out, D-2). Rebook +30d instead;
     // the rebook succeeding on the same car still proves it was freed.
-    const rebook = await request(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const rebook = await appRequest(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
       booking: {
         supplier: fixture.supplier._id.toString(), car: fixture.car._id.toString(), driver: fixture.driver._id.toString(),
         pickupLocation: fixture.locationA._id.toString(), dropOffLocation: fixture.locationA._id.toString(),
@@ -546,7 +546,7 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     fixtureBookingIds.push(rebook.body._id)
 
     const early = await makeFixture('no-show-early')
-    const tooEarly = await request(app).post(`/api/bookings/${early.booking._id.toString()}/mark-no-show`)
+    const tooEarly = await appRequest(app).post(`/api/bookings/${early.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(tooEarly.status).toBe(409)
     expect(tooEarly.text).toContain('NO_SHOW_TOO_EARLY')
@@ -556,7 +556,7 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
       lifecycle: bookcarsTypes.ContractLifecycle.Active,
       fromOffsetDays: -1, toOffsetDays: 2,
     })
-    const invalid = await request(app).post(`/api/bookings/${handed.booking._id.toString()}/mark-no-show`)
+    const invalid = await appRequest(app).post(`/api/bookings/${handed.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(invalid.status).toBe(409)
     expect(invalid.text).toContain('NO_SHOW_INVALID_STATE')
@@ -575,7 +575,7 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     })
     await openCashSession(paid)
     await payInFull(paid)
-    const marked = await request(app).post(`/api/bookings/${paid.booking._id.toString()}/mark-no-show`)
+    const marked = await appRequest(app).post(`/api/bookings/${paid.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(marked.status).toBe(200)
     const stored = await Booking.findById(paid.booking._id).lean()
@@ -597,7 +597,7 @@ describe('F4 / W1 #7 — overdue list and no-show', () => {
     })
     await openCashSession(legacy)
     await payInFull(legacy)
-    const markedLegacy = await request(app).post(`/api/bookings/${legacy.booking._id.toString()}/mark-no-show`)
+    const markedLegacy = await appRequest(app).post(`/api/bookings/${legacy.booking._id.toString()}/mark-no-show`)
       .set(env.X_ACCESS_TOKEN, adminToken)
     expect(markedLegacy.status).toBe(200)
     const storedLegacy = await Booking.findById(legacy.booking._id).lean()
@@ -618,7 +618,7 @@ const setRates = async (fixture: any, rates: Record<string, unknown>) => {
 
 describe('R13-LIFE-02 + ruling 21 Dec 2026 — a no-show keeps at most the first day and refunds the rest', () => {
   const markNoShow = (bookingId: string) =>
-    request(app).post(`/api/bookings/${bookingId}/mark-no-show`).set(env.X_ACCESS_TOKEN, adminToken)
+    appRequest(app).post(`/api/bookings/${bookingId}/mark-no-show`).set(env.X_ACCESS_TOKEN, adminToken)
 
   it('a card-paid no-show refunds rent per D2 and needs no cash session', async () => {
     // 3 days at 1000 MAD: the first day (333.33) is kept in total,
@@ -706,7 +706,7 @@ describe('R13-LIFE-02 + ruling 21 Dec 2026 — a no-show keeps at most the first
     expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
     expect(stored!.cancellationRecord?.refundStatus).toBe('refunded')
     expect(stored!.cancellationRecord?.refundedRent).toBeCloseTo(666.67, 2)
-    const rows = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    const rows = await appRequest(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
     expect(rows.status).toBe(200)
     expect((rows.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())).toBeUndefined()
   })
@@ -735,7 +735,7 @@ describe('R13-LIFE-02 + ruling 21 Dec 2026 — a no-show keeps at most the first
       actorId: adminId,
     })
     // The dialog plan carries the same capped amounts.
-    const plan = await request(app).get(`/api/bookings/${paid.booking._id.toString()}/refund-plan`).set(env.X_ACCESS_TOKEN, adminToken)
+    const plan = await appRequest(app).get(`/api/bookings/${paid.booking._id.toString()}/refund-plan`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(plan.status).toBe(200)
     expect(plan.body.noShowKeptAmount).toBeCloseTo(333.33, 2)
     expect(plan.body.noShowForfeitedAmount).toBeCloseTo(233.33, 2)
@@ -776,7 +776,7 @@ describe('R13-LIFE-02 + ruling 21 Dec 2026 — a no-show keeps at most the first
     expect(stored!.cancellationRecord?.forfeitedAmount).toBe(0)
     expect(stored!.cancellationRecord?.refundedDeposit).toBe(250)
     expect(stored!.cancellationRecord?.pendingRefundAmount).toBe(0)
-    const rows = await request(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
+    const rows = await appRequest(app).get('/api/rental-payments/pending-refunds').set(env.X_ACCESS_TOKEN, adminToken)
     expect(rows.status).toBe(200)
     const row = (rows.body.rows as any[]).find((r) => r.booking._id === paid.booking._id.toString())
     expect(row).toBeDefined()
@@ -1373,7 +1373,7 @@ describe('R13-PAY-03 — an open Stripe dispute blocks handover', () => {
 
 describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
   const updateAsAdmin = (booking: any, status: bookcarsTypes.BookingStatus, extra: Record<string, unknown> = {}, topLevel: Record<string, unknown> = {}) =>
-    request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
+    appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
       ...topLevel,
       booking: {
         _id: booking._id.toString(),
@@ -1396,11 +1396,11 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
       },
     })
   const cancelAsAdmin = (bookingId: string, body: object) =>
-    request(app).post(`/api/bookings/${bookingId}/cancel`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
+    appRequest(app).post(`/api/bookings/${bookingId}/cancel`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
   const confirmAsAdmin = (bookingId: string, body: object = {}) =>
-    request(app).post(`/api/bookings/${bookingId}/confirm-reservation`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
+    appRequest(app).post(`/api/bookings/${bookingId}/confirm-reservation`).set(env.X_ACCESS_TOKEN, adminToken).send(body)
   const confirmedUnpaidAsAdmin = (supplierId: string) =>
-    request(app).post('/api/confirmed-unpaid-bookings/1/10/en').set(env.X_ACCESS_TOKEN, adminToken).send({ suppliers: [supplierId] })
+    appRequest(app).post('/api/confirmed-unpaid-bookings/1/10/en').set(env.X_ACCESS_TOKEN, adminToken).send({ suppliers: [supplierId] })
   const makeSecondDriver = async (label: string) => {
     const driver = await User.create({
       email: `f4ops-driver2-${label}-${rand()}@test.bookcars.ma`,
@@ -1448,7 +1448,7 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     await ContractCharge.updateOne({ _id: charge.body._id }, { $set: { status: bookcarsTypes.ApprovalDecision.Pending }, $unset: { decidedBy: '', decidedAt: '', decisionNote: '' } })
     expect((await ContractCharge.findById(charge.body._id).lean())?.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
     const clean = await makeFixture('l03-bulk-clean')
-    const refused = await request(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
+    const refused = await appRequest(app).post('/api/update-booking-status').set(env.X_ACCESS_TOKEN, adminToken).send({
       ids: [blocked.booking._id.toString(), clean.booking._id.toString()],
       status: bookcarsTypes.BookingStatus.Cancelled,
       reason: 'Client cancelled by phone',
@@ -1472,7 +1472,7 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     fixtureChargeIds.push(approved.body._id)
     const decided = await api.decideChargeAsAdmin(approved.body._id, { decision: bookcarsTypes.ApprovalDecision.Approved, note: 'R13B approve' })
     expect(decided.status).toBe(200)
-    const marked = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-no-show`).set(env.X_ACCESS_TOKEN, adminToken).send()
+    const marked = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-no-show`).set(env.X_ACCESS_TOKEN, adminToken).send()
     expect(marked.status).toBe(200)
     expect((await ContractCharge.findById(pending.body._id).lean())?.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
     expect((await ContractCharge.findById(approved.body._id).lean())?.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
@@ -1507,11 +1507,11 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     const cancelled = await cancelAsAdmin(fixture.booking._id.toString(), { reason: 'R13B manual amount', refundDecision: 'manual' })
     expect(cancelled.status).toBe(200)
     expect((await Booking.findById(fixture.booking._id).lean() as any)?.cancellationRecord?.refundStatus).toBe('pending')
-    const wrong = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-manual-refund-done`).set(env.X_ACCESS_TOKEN, adminToken).send({ refundedAmount: 100 })
+    const wrong = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-manual-refund-done`).set(env.X_ACCESS_TOKEN, adminToken).send({ refundedAmount: 100 })
     expect(wrong.status).toBe(409)
     expect(String(wrong.text)).toContain('MANUAL_REFUND_AMOUNT_MISMATCH')
     expect((await Booking.findById(fixture.booking._id).lean() as any)?.cancellationRecord?.refundStatus).toBe('pending')
-    const done = await request(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-manual-refund-done`).set(env.X_ACCESS_TOKEN, adminToken).send({ refundedAmount: 1250 })
+    const done = await appRequest(app).post(`/api/bookings/${fixture.booking._id.toString()}/mark-manual-refund-done`).set(env.X_ACCESS_TOKEN, adminToken).send({ refundedAmount: 1250 })
     expect(done.status).toBe(200)
     const stored = await Booking.findById(fixture.booking._id).lean() as any
     expect(stored.cancellationRecord?.refundStatus).toBe('refunded')
@@ -1546,7 +1546,7 @@ describe('R13 Wave B group B — LIFE-03/04/05/06/07/08/09', () => {
     })
     fixtureUserIds.push(admin2._id)
     const admin2Token = await authHelper.encryptJWT({ id: admin2._id.toString() })
-    const decided = await request(app).post(`/api/approvals/${gate!._id.toString()}/decide`).set(env.X_ACCESS_TOKEN, admin2Token).send({ decision: 'approved', reason: 'R13B gate approve' })
+    const decided = await appRequest(app).post(`/api/approvals/${gate!._id.toString()}/decide`).set(env.X_ACCESS_TOKEN, admin2Token).send({ decision: 'approved', reason: 'R13B gate approve' })
     expect(decided.status).toBe(200)
     const completed = await api.completeWith({ depositDisposition: { kind: 'returned-outside-system', reason: 'Deposit returned at the counter' }, closeWithBalanceReason: 'Customer will pay at the counter later' })
     expect(completed.status).toBe(200)

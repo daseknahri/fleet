@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -61,7 +61,7 @@ const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 
 const S: Record<string, any> = {}
 const auth = (token: string) => ({ [env.X_ACCESS_TOKEN]: token })
 const key = (label: string) => `lanea-${label}-${suffix}-${rand()}`
-const signin = (email: string, password: string) => request(app)
+const signin = (email: string, password: string) => appRequest(app)
   .post('/api/sign-in/admin').send({ email, password, stayConnected: true, mobile: true })
 const tokenOf = (res: any): string => {
   const cookies = ([] as string[]).concat(res.headers['set-cookie'] || [])
@@ -100,14 +100,14 @@ const bookingPayload = (carId: string, from: Date, to: Date, price = 600) => ({
   },
 })
 const createBooking = async (carId: string, from: Date, to: Date, price = 600) => {
-  const res = await request(app).post('/api/create-booking').set(auth(S.ownerToken))
+  const res = await appRequest(app).post('/api/create-booking').set(auth(S.ownerToken))
     .send(bookingPayload(carId, from, to, price))
   expectNo500(res, 'create-booking')
   return res
 }
-const confirm = (id: string) => request(app).post(`/api/bookings/${id}/confirm-reservation`)
+const confirm = (id: string) => appRequest(app).post(`/api/bookings/${id}/confirm-reservation`)
   .set(auth(S.ownerToken)).send({})
-const pay = (bookingId: string, amount: number, purpose: string, label: string) => request(app)
+const pay = (bookingId: string, amount: number, purpose: string, label: string) => appRequest(app)
   .post('/api/rental-payments').set(auth(S.ownerToken)).send({
     booking: bookingId, date: new Date().toISOString(), amount,
     method: bookcarsTypes.RentalPaymentMethod.Cash, purpose,
@@ -140,7 +140,7 @@ beforeAll(async () => {
 }
 
   const agencyEmail = `lanea-agency-${suffix}@test.bookcars.ma`
-  const agencyRes = await request(app).post('/api/create-user').set(auth(S.adminToken)).send({
+  const agencyRes = await appRequest(app).post('/api/create-user').set(auth(S.adminToken)).send({
     email: agencyEmail, password: 'OwnerPass123', fullName: 'LaneA Agency SARL',
     language: 'fr', type: bookcarsTypes.UserType.Supplier,
     phone: '+212661234567', whatsappNumber: '+212661234567', payLater: true,
@@ -154,13 +154,13 @@ beforeAll(async () => {
  throw new Error('owner sign-in failed') 
 }
 
-  const country = await request(app).post('/api/create-country').set(auth(S.ownerToken)).send({
+  const country = await appRequest(app).post('/api/create-country').set(auth(S.ownerToken)).send({
     names: [{ language: 'en', name: `Morocco ${suffix}` }], supplier: S.agencyId,
   })
   if (country.status !== 200) {
  throw new Error(`country create ${country.status}`) 
 }
-  const location = await request(app).post('/api/create-location').set(auth(S.ownerToken)).send({
+  const location = await appRequest(app).post('/api/create-location').set(auth(S.ownerToken)).send({
     country: country.body._id,
     names: [{ language: 'en', name: `Tangier ${suffix}` }],
     latitude: 35.7595, longitude: -5.834, supplier: S.agencyId,
@@ -172,7 +172,7 @@ beforeAll(async () => {
 
   for (const [label, plate] of [['carId', 'A'], ['car2Id', 'B']] as const) {
     await fs.writeFile(path.join(path.resolve(env.CDN_TEMP_CARS), `lanea-${plate}.jpg`), jpeg)
-    const car = await request(app).post('/api/create-car').set(auth(S.ownerToken))
+    const car = await appRequest(app).post('/api/create-car').set(auth(S.ownerToken))
       .send({ ...carPayload(`LANEA-${suffix.slice(0, 6)}-${plate}`), image: `lanea-${plate}.jpg` })
     if (car.status !== 200) {
  throw new Error(`car create ${car.status}`) 
@@ -180,7 +180,7 @@ beforeAll(async () => {
     S[label] = car.body._id
   }
   const clientEmail = `lanea-client-${suffix}@test.bookcars.ma`
-  const client = await request(app).post('/api/create-user').set(auth(S.ownerToken)).send({
+  const client = await appRequest(app).post('/api/create-user').set(auth(S.ownerToken)).send({
     email: clientEmail, fullName: 'LaneA Client', language: 'fr', birthDate: '1990-05-17',
     phone: '+212612345679', type: bookcarsTypes.UserType.User, supplier: S.agencyId,
     clientType: bookcarsTypes.ClientType.Individual,
@@ -194,13 +194,13 @@ beforeAll(async () => {
 }
   S.clientId = (await User.findOne({ email: clientEmail }).lean() as any)._id.toString()
 
-  const cash = await request(app).post('/api/cash/sessions').set(auth(S.ownerToken))
+  const cash = await appRequest(app).post('/api/cash/sessions').set(auth(S.ownerToken))
     .send({ account: 'cash', openingBalance: 1000, openingDifferenceReason: 'LaneA float' })
   if (cash.status !== 201) {
  throw new Error(`cash open ${cash.status}`) 
 }
   S.cashSessionId = cash.body._id
-  const bank = await request(app).post('/api/cash/sessions').set(auth(S.ownerToken))
+  const bank = await appRequest(app).post('/api/cash/sessions').set(auth(S.ownerToken))
     .send({ account: 'bank', openingBalance: 0 })
   expectNo500(bank, 'open bank session')
   S.bankSessionId = bank.body?._id
@@ -229,7 +229,7 @@ describe('LaneA 1 - double-book, adjacent, paid cancel refund', () => {
     // Adjacent (return 10:00 = next pickup 10:00) must not be a hard
     // double-book; if policy refuses, it must say so with 4xx.
     if (adjacent.status === 200) {
-      const cancelAdj = await request(app).post(`/api/bookings/${adjacent.body._id}/cancel`)
+      const cancelAdj = await appRequest(app).post(`/api/bookings/${adjacent.body._id}/cancel`)
         .set(auth(S.ownerToken)).send({ reason: 'LaneA adjacent cleanup' })
       expectNo500(cancelAdj, 'cancel adjacent')
       expect(cancelAdj.status).toBe(200)
@@ -238,15 +238,15 @@ describe('LaneA 1 - double-book, adjacent, paid cancel refund', () => {
     expect((await pay(S.bookingA, 600, bookcarsTypes.RentalPaymentPurpose.Rent, 'rentA')).status).toBe(201)
     expect((await pay(S.bookingA, 1500, bookcarsTypes.RentalPaymentPurpose.Deposit, 'depA')).status).toBe(201)
 
-    const plan = await request(app).get(`/api/bookings/${S.bookingA}/refund-plan`).set(auth(S.ownerToken))
+    const plan = await appRequest(app).get(`/api/bookings/${S.bookingA}/refund-plan`).set(auth(S.ownerToken))
     expectNo500(plan, 'refund-plan')
     expect(plan.status).toBe(200)
 
-    const noReason = await request(app).post(`/api/bookings/${S.bookingA}/cancel`)
+    const noReason = await appRequest(app).post(`/api/bookings/${S.bookingA}/cancel`)
       .set(auth(S.ownerToken)).send({})
     expect(noReason.status).toBe(400)
 
-    const cancelled = await request(app).post(`/api/bookings/${S.bookingA}/cancel`)
+    const cancelled = await appRequest(app).post(`/api/bookings/${S.bookingA}/cancel`)
       .set(auth(S.ownerToken)).send({ reason: 'Client cancelled by phone', refundDecision: 'full' })
     expectNo500(cancelled, 'staff cancel')
     expect(cancelled.status).toBe(200)
@@ -257,7 +257,7 @@ describe('LaneA 1 - double-book, adjacent, paid cancel refund', () => {
     expect(saved.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
     expect(saved.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Cancelled)
 
-    const again = await request(app).post(`/api/bookings/${S.bookingA}/cancel`)
+    const again = await appRequest(app).post(`/api/bookings/${S.bookingA}/cancel`)
       .set(auth(S.ownerToken)).send({ reason: 'Cancel twice', refundDecision: 'full' })
     expect([400, 409]).toContain(again.status)
 
@@ -274,7 +274,7 @@ describe('LaneA 2 - invalid transitions + overpay', () => {
     const id = b.body._id
     S.bookingB = id
 
-    const earlyHandover = await request(app).post(`/api/contract-operations/${id}/handover`)
+    const earlyHandover = await appRequest(app).post(`/api/contract-operations/${id}/handover`)
       .set(auth(S.ownerToken)).send({
         occurredAt: new Date().toISOString(), odometer: 50000, fuelLevel: 90,
         condition: 'Too early', photoFiles: ['x.jpg'],
@@ -282,7 +282,7 @@ describe('LaneA 2 - invalid transitions + overpay', () => {
     expectNo500(earlyHandover, 'early handover')
     expect([400, 409]).toContain(earlyHandover.status)
 
-    const earlyReturn = await request(app).post(`/api/contract-operations/${id}/return`)
+    const earlyReturn = await appRequest(app).post(`/api/contract-operations/${id}/return`)
       .set(auth(S.ownerToken)).send({
         occurredAt: new Date().toISOString(), odometer: 50100, fuelLevel: 80,
         photoFiles: ['x.jpg'],
@@ -290,7 +290,7 @@ describe('LaneA 2 - invalid transitions + overpay', () => {
     expectNo500(earlyReturn, 'early return')
     expect([400, 409]).toContain(earlyReturn.status)
 
-    const earlyComplete = await request(app).post(`/api/contract-operations/${id}/complete`)
+    const earlyComplete = await appRequest(app).post(`/api/contract-operations/${id}/complete`)
       .set(auth(S.ownerToken)).send({})
     expectNo500(earlyComplete, 'early complete')
     expect([400, 409]).toContain(earlyComplete.status)
@@ -309,7 +309,7 @@ describe('LaneA 2 - invalid transitions + overpay', () => {
     expectNo500(overDep, 'overpay deposit')
     expect([400, 409]).toContain(overDep.status)
 
-    const remaining = await request(app)
+    const remaining = await appRequest(app)
       .get(`/api/rental-payments/bookings/${id}/purpose-remaining?purpose=rent`).set(auth(S.ownerToken))
     expectNo500(remaining, 'purpose-remaining')
     expect(remaining.status).toBe(200)
@@ -325,14 +325,14 @@ describe('LaneA 3 - extension conflict', () => {
     expectNo500(d, 'next booking')
     if (d.status === 200) {
       await confirm(d.body._id)
-      const extend = await request(app).post(`/api/bookings/${c.body._id}/amend`)
+      const extend = await appRequest(app).post(`/api/bookings/${c.body._id}/amend`)
         .set(auth(S.ownerToken)).send({ reason: 'Keep one more day', to: at(13).toISOString() })
       expectNo500(extend, 'extend into next')
       expect([400, 409]).toContain(extend.status)
       expect(new Date((await Booking.findById(c.body._id).lean() as any).to).getTime())
         .toBe(at(12).getTime())
     }
-    const invalid = await request(app).post(`/api/bookings/${c.body._id}/amend`)
+    const invalid = await appRequest(app).post(`/api/bookings/${c.body._id}/amend`)
       .set(auth(S.ownerToken)).send({ reason: 'Backwards', to: at(9).toISOString() })
     expectNo500(invalid, 'amend backwards')
     expect([400, 409]).toContain(invalid.status)
@@ -351,7 +351,7 @@ describe('LaneA 4 - clean complete, deposit return, invoice', () => {
     expect((await pay(id, 1500, bookcarsTypes.RentalPaymentPurpose.Deposit, 'depE')).status).toBe(201)
 
     await fs.writeFile(path.resolve(env.CDN_CONTRACTS, `inspection_${id}_handover.jpg`), jpeg)
-    const handed = await request(app).post(`/api/contract-operations/${id}/handover`)
+    const handed = await appRequest(app).post(`/api/contract-operations/${id}/handover`)
       .set(auth(S.ownerToken)).send({
         occurredAt: new Date().toISOString(), odometer: 50000, fuelLevel: 90,
         condition: 'Clean', photoFiles: ['handover.jpg'],
@@ -359,7 +359,7 @@ describe('LaneA 4 - clean complete, deposit return, invoice', () => {
     expect(handed.status).toBe(201)
 
     await fs.writeFile(path.resolve(env.CDN_CONTRACTS, `inspection_${id}_return.jpg`), jpeg)
-    const returned = await request(app).post(`/api/contract-operations/${id}/return`)
+    const returned = await appRequest(app).post(`/api/contract-operations/${id}/return`)
       .set(auth(S.ownerToken)).send({
         occurredAt: new Date().toISOString(), odometer: 50200, fuelLevel: 90,
         photoFiles: ['return.jpg'],
@@ -367,31 +367,31 @@ describe('LaneA 4 - clean complete, deposit return, invoice', () => {
       })
     expect(returned.status).toBe(201)
 
-    const charges = await request(app).get(`/api/contract-operations/${id}/charges`)
+    const charges = await appRequest(app).get(`/api/contract-operations/${id}/charges`)
       .set(auth(S.ownerToken))
     expectNo500(charges, 'list charges')
     const chargeRows = Array.isArray(charges.body) ? charges.body : charges.body.resultData || []
     for (const charge of chargeRows.filter((c: any) => c.status === bookcarsTypes.ApprovalDecision.Pending)) {
-      const decided = await request(app)
+      const decided = await appRequest(app)
         .post(`/api/contract-operations/${id}/charges/${charge._id}/decide`)
         .set(auth(S.ownerToken))
         .send({ decision: bookcarsTypes.ApprovalDecision.Rejected, note: 'LaneA waived on clean return' })
       expectNo500(decided, 'decide charge')
       expect([200, 201]).toContain(decided.status)
     }
-    const preview = await request(app).get(`/api/contract-operations/${id}/settlement-preview`)
+    const preview = await appRequest(app).get(`/api/contract-operations/${id}/settlement-preview`)
       .set(auth(S.ownerToken))
     expectNo500(preview, 'settlement preview')
-    const snapshot = await request(app).post(`/api/contract-operations/${id}/snapshots`)
+    const snapshot = await appRequest(app).post(`/api/contract-operations/${id}/snapshots`)
       .set(auth(S.ownerToken)).send({})
     expect([200, 201]).toContain(snapshot.status)
 
-    const keptTooMuch = await request(app).post(`/api/contract-operations/${id}/complete`)
+    const keptTooMuch = await appRequest(app).post(`/api/contract-operations/${id}/complete`)
       .set(auth(S.ownerToken)).send({ depositSettlement: { keptAmount: 2000, returnedAmount: 0 } })
     expectNo500(keptTooMuch, 'keep more than held')
     expect([400, 409]).toContain(keptTooMuch.status)
 
-    const completed = await request(app).post(`/api/contract-operations/${id}/complete`)
+    const completed = await appRequest(app).post(`/api/contract-operations/${id}/complete`)
       .set(auth(S.ownerToken)).send({ depositSettlement: { keptAmount: 0, returnedAmount: 1500 }, overpaidDisposition: { action: 'refund', reason: 'LaneA early return refund' } })
     expectNo500(completed, 'clean complete')
     if (completed.status !== 200) {
@@ -406,35 +406,35 @@ describe('LaneA 4 - clean complete, deposit return, invoice', () => {
       .reduce((sum, p) => sum + (p.direction === bookcarsTypes.RentalPaymentDirection.Debit ? -p.amount : p.amount), 0)
     expect(depositNet).toBe(0)
 
-    const complete2 = await request(app).post(`/api/contract-operations/${id}/complete`)
+    const complete2 = await appRequest(app).post(`/api/contract-operations/${id}/complete`)
       .set(auth(S.ownerToken)).send({ depositSettlement: { keptAmount: 0, returnedAmount: 1500 } })
     expectNo500(complete2, 'complete twice')
     expect([400, 409]).toContain(complete2.status)
 
     // Invoice: issue, link rent payment, duplicate link, delivery, unlink, relink.
-    const list = await request(app).get('/api/invoices').set(auth(S.ownerToken))
+    const list = await appRequest(app).get('/api/invoices').set(auth(S.ownerToken))
     expect(list.status).toBe(200)
     const draft = (list.body as any[]).find((inv) => String(inv.booking?._id || inv.booking) === id)
     expect(draft).toBeTruthy()
-    const issued = await request(app).post(`/api/invoices/${draft._id}/issue`)
+    const issued = await appRequest(app).post(`/api/invoices/${draft._id}/issue`)
       .set(auth(S.ownerToken)).send({})
     expect(issued.status).toBe(200)
     const rentPayment = payments.find((p) => p.purpose === bookcarsTypes.RentalPaymentPurpose.Rent)
     // Rent payment is auto-linked on issue; linking again is a named 409.
     expect((issued.body.payments || []).map(String)).toContain(rentPayment._id.toString())
-    const link2 = await request(app).post(`/api/invoices/${draft._id}/payments`)
+    const link2 = await appRequest(app).post(`/api/invoices/${draft._id}/payments`)
       .set(auth(S.ownerToken)).send({ payment: rentPayment._id.toString() })
     expect(link2.status).toBe(409)
     expect(String(link2.text)).toContain('already linked')
-    const delivery = await request(app).post(`/api/invoices/${draft._id}/deliveries`)
+    const delivery = await appRequest(app).post(`/api/invoices/${draft._id}/deliveries`)
       .set(auth(S.ownerToken)).send({ channel: bookcarsTypes.InvoiceDeliveryChannel.Whatsapp })
     expectNo500(delivery, 'invoice delivery')
     expect([200, 201]).toContain(delivery.status)
-    const unlink = await request(app).post(`/api/invoices/${draft._id}/payments/unlink`)
+    const unlink = await appRequest(app).post(`/api/invoices/${draft._id}/payments/unlink`)
       .set(auth(S.ownerToken)).send({ payment: rentPayment._id.toString(), reason: 'LaneA unlink test' })
     expectNo500(unlink, 'invoice unlink')
     expect([200, 201]).toContain(unlink.status)
-    const relink = await request(app).post(`/api/invoices/${draft._id}/payments`)
+    const relink = await appRequest(app).post(`/api/invoices/${draft._id}/payments`)
       .set(auth(S.ownerToken)).send({ payment: rentPayment._id.toString() })
     expectNo500(relink, 'invoice relink')
     expect([200, 201]).toContain(relink.status)
@@ -443,14 +443,14 @@ describe('LaneA 4 - clean complete, deposit return, invoice', () => {
     // Void-draft on a fresh booking's draft invoice.
     const f = await createBooking(S.car2Id, at(20), at(22))
     expect(f.status).toBe(200)
-    const list2 = await request(app).get('/api/invoices').set(auth(S.ownerToken))
+    const list2 = await appRequest(app).get('/api/invoices').set(auth(S.ownerToken))
     const draftF = (list2.body as any[]).find((inv) => String(inv.booking?._id || inv.booking) === f.body._id)
     if (draftF) {
-      const voided = await request(app).post(`/api/invoices/${draftF._id}/void-draft`)
+      const voided = await appRequest(app).post(`/api/invoices/${draftF._id}/void-draft`)
         .set(auth(S.ownerToken)).send({ reason: 'LaneA void draft test' })
       expectNo500(voided, 'void draft')
       expect(voided.status).toBe(200)
-      const issueVoided = await request(app).post(`/api/invoices/${draftF._id}/issue`)
+      const issueVoided = await appRequest(app).post(`/api/invoices/${draftF._id}/issue`)
         .set(auth(S.ownerToken)).send({})
       expectNo500(issueVoided, 'issue voided draft')
       expect([400, 409]).toContain(issueVoided.status)
@@ -466,11 +466,11 @@ describe('LaneA 5 - payment reverse', () => {
     const paid = await pay(id, 300, bookcarsTypes.RentalPaymentPurpose.Rent, 'rentF')
     expect(paid.status).toBe(201)
     const paymentId = paid.body._id || (await RentalPayment.findOne({ booking: id }).lean() as any)._id.toString()
-    const reversed = await request(app).post(`/api/rental-payments/${paymentId}/reverse`)
+    const reversed = await appRequest(app).post(`/api/rental-payments/${paymentId}/reverse`)
       .set(auth(S.ownerToken)).send({ idempotencyKey: key('reverseF'), note: 'LaneA reverse test' })
     expectNo500(reversed, 'reverse payment')
     expect([200, 201]).toContain(reversed.status)
-    const reversed2 = await request(app).post(`/api/rental-payments/${paymentId}/reverse`)
+    const reversed2 = await appRequest(app).post(`/api/rental-payments/${paymentId}/reverse`)
       .set(auth(S.ownerToken)).send({ idempotencyKey: key('reverseF2'), note: 'Reverse twice' })
     expectNo500(reversed2, 'reverse twice')
     expect([400, 409]).toContain(reversed2.status)
@@ -479,12 +479,12 @@ describe('LaneA 5 - payment reverse', () => {
 
 describe('LaneA 6 - cash movement, transfer, discrepancy close', () => {
   it('manual out needs reason, duplicate suspected, transfer to bank, close variance gated', async () => {
-    const noReason = await request(app)
+    const noReason = await appRequest(app)
       .post(`/api/cash/sessions/${S.cashSessionId}/movements`).set(auth(S.ownerToken))
       .send({ date: new Date().toISOString(), amount: 50, direction: 'out', idempotencyKey: key('mov0') })
     expect(noReason.status).toBe(400)
 
-    const movement = () => request(app)
+    const movement = () => appRequest(app)
       .post(`/api/cash/sessions/${S.cashSessionId}/movements`).set(auth(S.ownerToken))
       .send({
         date: new Date().toISOString(), amount: 50, direction: 'out',
@@ -499,7 +499,7 @@ describe('LaneA 6 - cash movement, transfer, discrepancy close', () => {
     expect(String(dup.text)).toContain('NATURAL_DUPLICATE_SUSPECTED')
 
     if (S.bankSessionId) {
-      const transfer = await request(app).post('/api/cash/transfers').set(auth(S.ownerToken))
+      const transfer = await appRequest(app).post('/api/cash/transfers').set(auth(S.ownerToken))
         .send({
           fromSession: S.cashSessionId, toSession: S.bankSessionId, amount: 200,
           date: new Date().toISOString(), idempotencyKey: key('transfer1'),
@@ -507,7 +507,7 @@ describe('LaneA 6 - cash movement, transfer, discrepancy close', () => {
         })
       expectNo500(transfer, 'cash transfer')
       expect([200, 201]).toContain(transfer.status)
-      const transferReplay = await request(app).post('/api/cash/transfers').set(auth(S.ownerToken))
+      const transferReplay = await appRequest(app).post('/api/cash/transfers').set(auth(S.ownerToken))
         .send({
           fromSession: S.cashSessionId, toSession: S.bankSessionId, amount: 200,
           date: new Date().toISOString(), idempotencyKey: key('transfer1'),
@@ -516,18 +516,18 @@ describe('LaneA 6 - cash movement, transfer, discrepancy close', () => {
       expectNo500(transferReplay, 'transfer replay diff key label same value')
     }
 
-    const journal = await request(app).get(`/api/cash/journal?sessionId=${S.cashSessionId}`)
+    const journal = await appRequest(app).get(`/api/cash/journal?sessionId=${S.cashSessionId}`)
       .set(auth(S.ownerToken))
     expect(journal.status).toBe(200)
     const expected = journal.body.totals.expectedBalance
     expect(typeof expected).toBe('number')
 
-    const closeShort = await request(app).post(`/api/cash/sessions/${S.cashSessionId}/close`)
+    const closeShort = await appRequest(app).post(`/api/cash/sessions/${S.cashSessionId}/close`)
       .set(auth(S.ownerToken)).send({ countedClosingBalance: expected - 10 })
     expectNo500(closeShort, 'close with discrepancy no approval')
     expect([400, 409]).toContain(closeShort.status)
 
-    const closed = await request(app).post(`/api/cash/sessions/${S.cashSessionId}/close`)
+    const closed = await appRequest(app).post(`/api/cash/sessions/${S.cashSessionId}/close`)
       .set(auth(S.ownerToken)).send({
         countedClosingBalance: expected - 10, discrepancyApproved: true,
         discrepancyReason: 'LaneA counted short, owner approved',
@@ -535,7 +535,7 @@ describe('LaneA 6 - cash movement, transfer, discrepancy close', () => {
     expectNo500(closed, 'close with approved discrepancy')
     expect(closed.status).toBe(200)
 
-    const movementClosed = await request(app)
+    const movementClosed = await appRequest(app)
       .post(`/api/cash/sessions/${S.cashSessionId}/movements`).set(auth(S.ownerToken))
       .send({
         date: new Date().toISOString(), amount: 10, direction: 'in',
@@ -544,12 +544,12 @@ describe('LaneA 6 - cash movement, transfer, discrepancy close', () => {
     expectNo500(movementClosed, 'movement on closed session')
     expect([400, 404, 409]).toContain(movementClosed.status)
 
-    const previous = await request(app).get('/api/cash/sessions/previous-close?account=cash')
+    const previous = await appRequest(app).get('/api/cash/sessions/previous-close?account=cash')
       .set(auth(S.ownerToken))
     expectNo500(previous, 'previous-close')
     expect(previous.status).toBe(200)
 
-    const current = await request(app).get('/api/cash/sessions/current?account=cash')
+    const current = await appRequest(app).get('/api/cash/sessions/current?account=cash')
       .set(auth(S.ownerToken))
     expectNo500(current, 'current session after close')
   })
@@ -558,67 +558,67 @@ describe('LaneA 6 - cash movement, transfer, discrepancy close', () => {
 describe('LaneA 7 - trash purge + reads', () => {
   it('purge live refused; trash then purge booking/car/client; reads sane', async () => {
     // Reads
-    const reserved = await request(app).get(`/api/car/${S.carId}/reserved-periods`)
+    const reserved = await appRequest(app).get(`/api/car/${S.carId}/reserved-periods`)
       .set(auth(S.ownerToken))
     expectNo500(reserved, 'reserved periods')
     expect(reserved.status).toBe(200)
-    const balance = await request(app).get(`/api/users/${S.clientId}/balance`)
+    const balance = await appRequest(app).get(`/api/users/${S.clientId}/balance`)
       .set(auth(S.ownerToken))
     expectNo500(balance, 'client balance')
     expect(balance.status).toBe(200)
-    const calendar = await request(app).get('/api/calendar-bookings').set(auth(S.ownerToken))
+    const calendar = await appRequest(app).get('/api/calendar-bookings').set(auth(S.ownerToken))
     expectNo500(calendar, 'calendar bookings')
 
     // Disposable trio
     await fs.writeFile(path.join(path.resolve(env.CDN_TEMP_CARS), 'lanea-trash.jpg'), jpeg)
-    const car = await request(app).post('/api/create-car').set(auth(S.ownerToken))
+    const car = await appRequest(app).post('/api/create-car').set(auth(S.ownerToken))
       .send({ ...carPayload(`LANEA-${suffix.slice(0, 6)}-T`), image: 'lanea-trash.jpg' })
     expect(car.status).toBe(200)
     const trashCarId = car.body._id
 
-    const purgeLiveCar = await request(app).delete(`/api/delete-car/${trashCarId}`)
+    const purgeLiveCar = await appRequest(app).delete(`/api/delete-car/${trashCarId}`)
       .set(auth(S.ownerToken)).send({ reason: 'LaneA purge test' })
     expectNo500(purgeLiveCar, 'purge live car')
     expect([400, 409]).toContain(purgeLiveCar.status)
     expect(await Car.findById(trashCarId).lean()).toBeTruthy()
 
-    expect((await request(app).post(`/api/trash-car/${trashCarId}`)
+    expect((await appRequest(app).post(`/api/trash-car/${trashCarId}`)
       .set(auth(S.ownerToken)).send({ reason: 'LaneA trash' })).status).toBe(200)
-    const purgedCar = await request(app).delete(`/api/delete-car/${trashCarId}`)
+    const purgedCar = await appRequest(app).delete(`/api/delete-car/${trashCarId}`)
       .set(auth(S.ownerToken)).send({ reason: 'LaneA purge test' })
     expectNo500(purgedCar, 'purge trashed car')
     expect(purgedCar.status).toBe(200)
     expect(await Car.findById(trashCarId).lean()).toBeFalsy()
-    const restorePurged = await request(app).post(`/api/restore-car/${trashCarId}`)
+    const restorePurged = await appRequest(app).post(`/api/restore-car/${trashCarId}`)
       .set(auth(S.ownerToken)).send({})
     expectNo500(restorePurged, 'restore purged car')
     // Siblings (users/bookings) refuse missing with 400 *_NOT_FOUND;
     // a purged car must not report restore success (204).
     expect(restorePurged.status).toBe(400)
     expect(String(restorePurged.text)).toContain('RESTORE_NOT_FOUND')
-    const trashPurged = await request(app).post(`/api/trash-car/${trashCarId}`)
+    const trashPurged = await appRequest(app).post(`/api/trash-car/${trashCarId}`)
       .set(auth(S.ownerToken)).send({ reason: 'LaneA trash purged' })
     expect(trashPurged.status).toBe(400)
     expect(String(trashPurged.text)).toContain('TRASH_NOT_FOUND')
-    const purgePurged = await request(app).delete(`/api/delete-car/${trashCarId}`)
+    const purgePurged = await appRequest(app).delete(`/api/delete-car/${trashCarId}`)
       .set(auth(S.ownerToken)).send({ reason: 'LaneA purge purged' })
     expect(purgePurged.status).toBe(400)
     expect(String(purgePurged.text)).toContain('PURGE_NOT_FOUND')
 
     const clientEmail = `lanea-trash-client-${suffix}@test.bookcars.ma`
-    const client = await request(app).post('/api/create-user').set(auth(S.ownerToken)).send({
+    const client = await appRequest(app).post('/api/create-user').set(auth(S.ownerToken)).send({
       email: clientEmail, fullName: 'LaneA Trash Client', language: 'fr',
       phone: '+212612345670', type: bookcarsTypes.UserType.User, supplier: S.agencyId,
     })
     expect(client.status).toBe(200)
     const trashClientId = (await User.findOne({ email: clientEmail }).lean() as any)._id.toString()
-    const purgeLiveClient = await request(app).post('/api/delete-users')
+    const purgeLiveClient = await appRequest(app).post('/api/delete-users')
       .set(auth(S.ownerToken)).send({ ids: [trashClientId], reason: 'LaneA purge test' })
     expectNo500(purgeLiveClient, 'purge live client')
     expect([400, 409]).toContain(purgeLiveClient.status)
-    expect((await request(app).post('/api/trash-users').set(auth(S.ownerToken))
+    expect((await appRequest(app).post('/api/trash-users').set(auth(S.ownerToken))
       .send({ ids: [trashClientId], reason: 'LaneA trash' })).status).toBe(200)
-    const purgedClient = await request(app).post('/api/delete-users')
+    const purgedClient = await appRequest(app).post('/api/delete-users')
       .set(auth(S.ownerToken)).send({ ids: [trashClientId], reason: 'LaneA purge test' })
     expectNo500(purgedClient, 'purge trashed client')
     expect(purgedClient.status).toBe(200)
@@ -626,13 +626,13 @@ describe('LaneA 7 - trash purge + reads', () => {
 
     const bk = await createBooking(S.car2Id, at(30), at(32))
     expect(bk.status).toBe(200)
-    const purgeLiveBooking = await request(app).post('/api/delete-bookings')
+    const purgeLiveBooking = await appRequest(app).post('/api/delete-bookings')
       .set(auth(S.ownerToken)).send({ ids: [bk.body._id], reason: 'LaneA purge test' })
     expectNo500(purgeLiveBooking, 'purge live booking')
     expect([400, 409]).toContain(purgeLiveBooking.status)
-    expect((await request(app).post('/api/trash-bookings').set(auth(S.ownerToken))
+    expect((await appRequest(app).post('/api/trash-bookings').set(auth(S.ownerToken))
       .send({ ids: [bk.body._id], reason: 'LaneA trash' })).status).toBe(200)
-    const purgedBooking = await request(app).post('/api/delete-bookings')
+    const purgedBooking = await appRequest(app).post('/api/delete-bookings')
       .set(auth(S.ownerToken)).send({ ids: [bk.body._id], reason: 'LaneA purge test' })
     expectNo500(purgedBooking, 'purge trashed booking')
     if (purgedBooking.status !== 200) {
@@ -640,14 +640,14 @@ describe('LaneA 7 - trash purge + reads', () => {
     }
     expect(await Booking.findById(bk.body._id).lean()).toBeFalsy()
     // Issued invoice still blocks purge (fiscal history).
-    const trashE = await request(app).post('/api/trash-bookings').set(auth(S.ownerToken))
+    const trashE = await appRequest(app).post('/api/trash-bookings').set(auth(S.ownerToken))
       .send({ ids: [S.bookingE], reason: 'LaneA trash completed' })
     if (trashE.status === 200) {
-      const purgeE = await request(app).post('/api/delete-bookings')
+      const purgeE = await appRequest(app).post('/api/delete-bookings')
         .set(auth(S.ownerToken)).send({ ids: [S.bookingE], reason: 'LaneA purge completed' })
       expect(purgeE.status).toBe(409)
       expect(String(purgeE.text)).toContain('PURGE_BLOCKED')
-      expect((await request(app).post('/api/restore-bookings').set(auth(S.ownerToken))
+      expect((await appRequest(app).post('/api/restore-bookings').set(auth(S.ownerToken))
         .send({ ids: [S.bookingE] })).status).toBe(200)
     }
   })

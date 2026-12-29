@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -173,7 +173,7 @@ describe('GH-16 past pickup', () => {
   })
 
   test('checkout with from yesterday returns 400 CHECKOUT_PAST_FROM', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/checkout')
       .send(checkoutPayload(new Date(Date.now() - 1 * DAY), new Date(Date.now() + 1 * DAY)))
     expect(res.status).toBe(400)
@@ -181,7 +181,7 @@ describe('GH-16 past pickup', () => {
   })
 
   test('checkout with from later today passes the date guard', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/checkout')
       .send(checkoutPayload(new Date(Date.now() + 2 * HOUR), new Date(Date.now() + 2 * DAY)))
     expect(res.status).toBe(200)
@@ -191,7 +191,7 @@ describe('GH-16 past pickup', () => {
   })
 
   test('checkout with from tomorrow passes the date guard', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/checkout')
       .send(checkoutPayload(new Date(Date.now() + 5 * DAY), new Date(Date.now() + 7 * DAY)))
     expect(res.status).toBe(200)
@@ -201,7 +201,7 @@ describe('GH-16 past pickup', () => {
   })
 
   test('admin create with from yesterday returns 400 CREATE_PAST_FROM', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/create-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -228,7 +228,7 @@ describe('GH-16 past pickup', () => {
   })
 
   test('update moving from to yesterday on a Draft booking returns 400 UPDATE_PAST_FROM', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -260,7 +260,7 @@ describe('GH-16 past pickup', () => {
     // keys on fromChanged, and a freshly-computed "2 days ago" would
     // differ by milliseconds and trip it.
     const stored = await Booking.findById(pastBookingId).lean()
-    const res = await request(app)
+    const res = await appRequest(app)
       .put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -287,7 +287,7 @@ describe('GH-16 past pickup', () => {
   })
 
   test('amend moving from to yesterday on a Draft booking returns 400 AMENDMENT_PAST_FROM', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${bookingId}/amend`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -306,7 +306,7 @@ describe('GH-16 past pickup', () => {
     // (snapToStoredMinute), and 400 AMENDMENT_NO_CHANGE depending on
     // suite timing (the R9 full-Jest red; passed isolated). Move a
     // full day later so the amendment is a real change every run.
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${bookingId}/amend`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
@@ -346,7 +346,7 @@ describe('GH-16 past pickup', () => {
       cancellation: true,
     } as any)
     fixtureBookingIds.push(controlBooking._id)
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/bookings/1/5/en')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({

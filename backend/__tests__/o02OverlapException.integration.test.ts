@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -109,7 +109,7 @@ const makeReservingBooking = async (fixture: any, fromOffset: number, toOffset: 
 
 const createViaApi = (fixture: any, fromOffset: number, toOffset: number, extra: Record<string, unknown> = {}) => {
   const now = Date.now()
-  return request(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
+  return appRequest(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, adminToken).send({
     booking: {
       supplier: fixture.supplier._id.toString(), car: fixture.car._id.toString(), driver: fixture.driver._id.toString(),
       pickupLocation: fixture.location._id.toString(), dropOffLocation: fixture.location._id.toString(),
@@ -123,14 +123,14 @@ const createViaApi = (fixture: any, fromOffset: number, toOffset: number, extra:
 }
 
 const readBooking = (id: string) =>
-  request(app).get(`/api/booking/${id}/en`).set(env.X_ACCESS_TOKEN, adminToken)
+  appRequest(app).get(`/api/booking/${id}/en`).set(env.X_ACCESS_TOKEN, adminToken)
 
 const confirmBooking = (id: string) =>
-  request(app).post(`/api/bookings/${id}/confirm-reservation`).set(env.X_ACCESS_TOKEN, adminToken).send({})
+  appRequest(app).post(`/api/bookings/${id}/confirm-reservation`).set(env.X_ACCESS_TOKEN, adminToken).send({})
 
 const amendBooking = (id: string, fromOffset: number, toOffset: number, extra: Record<string, unknown> = {}) => {
   const now = Date.now()
-  return request(app).post(`/api/bookings/${id}/amend`).set(env.X_ACCESS_TOKEN, adminToken).send({
+  return appRequest(app).post(`/api/bookings/${id}/amend`).set(env.X_ACCESS_TOKEN, adminToken).send({
     from: new Date(now + fromOffset * DAY),
     to: new Date(now + toOffset * DAY),
     reason: 'C01 test: move the contract window',
@@ -139,10 +139,10 @@ const amendBooking = (id: string, fromOffset: number, toOffset: number, extra: R
 }
 
 const trashBooking = (id: string) =>
-  request(app).post('/api/trash-bookings').set(env.X_ACCESS_TOKEN, adminToken).send({ ids: [id], reason: 'C01 test: trash before restore' })
+  appRequest(app).post('/api/trash-bookings').set(env.X_ACCESS_TOKEN, adminToken).send({ ids: [id], reason: 'C01 test: trash before restore' })
 
 const restoreBooking = (id: string) =>
-  request(app).post('/api/restore-bookings').set(env.X_ACCESS_TOKEN, adminToken).send({ ids: [id], reason: 'C01 test: restore' })
+  appRequest(app).post('/api/restore-bookings').set(env.X_ACCESS_TOKEN, adminToken).send({ ids: [id], reason: 'C01 test: restore' })
 
 beforeAll(async () => {
   app = (await import('../src/app')).default
@@ -242,7 +242,7 @@ describe('O-02 — PAR-10 overlap exception', () => {
   it('a maintenance conflict is never excepted, even with a reason', async () => {
     const fixture = await makeFixture('maintenance')
     const now = Date.now()
-    const wo = await request(app).post('/api/maintenance-work-orders').set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({
+    const wo = await appRequest(app).post('/api/maintenance-work-orders').set(env.X_ACCESS_TOKEN, fixture.supplierToken).send({
       car: fixture.car._id.toString(),
       title: 'O-02 maintenance fixture',
       type: bookcarsTypes.MaintenanceExpenseType.Maintenance,

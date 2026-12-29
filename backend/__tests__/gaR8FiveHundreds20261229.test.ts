@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import { nanoid } from 'nanoid'
 import * as bookcarsTypes from ':bookcars-types'
 import * as databaseHelper from '../src/utils/databaseHelper'
@@ -149,7 +149,7 @@ describe('GA R8 real 500s', () => {
     await seedMembers()
     const token = await testHelper.signinAsAdmin()
     const plate = `R8-${nanoid(6).toUpperCase()}`
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send({
@@ -186,7 +186,7 @@ describe('GA R8 real 500s', () => {
     // The failed create must not leave a car behind.
     expect(await Car.findOne({ licensePlate: plate })).toBeFalsy()
 
-    const del = await request(app)
+    const del = await appRequest(app)
       .post('/api/delete-temp-car-image/unknown-r8.jpg')
       .set(env.X_ACCESS_TOKEN, token)
     console.log(`[r8] delete-temp unknown image status=${del.statusCode} body=${del.text}`)
@@ -208,7 +208,7 @@ describe('GA R8 real 500s', () => {
       bookingId: booking._id.toString(),
     }
     mockCreateOrder.mockImplementation(() => Promise.resolve('ORDER-R8-1'))
-    let res = await request(app).post('/api/create-paypal-order').send(payload)
+    let res = await appRequest(app).post('/api/create-paypal-order').send(payload)
     console.log(`[r8] paypal first create status=${res.statusCode} body=${res.text}`)
     expect(res.statusCode).toBe(200)
 
@@ -217,14 +217,14 @@ describe('GA R8 real 500s', () => {
     // lookup must create a fresh order, never 500.
     mockGetOrder.mockImplementation((() => undefined) as any)
     mockCreateOrder.mockImplementation(() => Promise.resolve('ORDER-R8-2'))
-    res = await request(app).post('/api/create-paypal-order').send({ ...payload, currency: 'xxxxxxxxxxxxxxx' })
+    res = await appRequest(app).post('/api/create-paypal-order').send({ ...payload, currency: 'xxxxxxxxxxxxxxx' })
     console.log(`[r8] paypal second create status=${res.statusCode} body=${res.text}`)
     expect(res.statusCode).toBe(200)
     expect(res.body).toBe('ORDER-R8-2')
 
     // Third create: stored order still CREATED at PayPal — reuse it.
     mockGetOrder.mockImplementation(() => Promise.resolve({ id: 'ORDER-R8-2', status: 'CREATED' }))
-    res = await request(app).post('/api/create-paypal-order').send(payload)
+    res = await appRequest(app).post('/api/create-paypal-order').send(payload)
     console.log(`[r8] paypal third create (reuse) status=${res.statusCode} body=${res.text}`)
     expect(res.statusCode).toBe(200)
     expect(res.body).toBe('ORDER-R8-2')
@@ -256,7 +256,7 @@ describe('GA R8 real 500s', () => {
     // First booking finalises (the R7 success case).
     const first = await createBooking({ sessionId })
     wireStripe(first._id.toString())
-    let res = await request(app).post(`/api/check-checkout-session/${sessionId}`)
+    let res = await appRequest(app).post(`/api/check-checkout-session/${sessionId}`)
     console.log(`[r8] stripe first finalise status=${res.statusCode} body=${res.text}`)
     expect(res.statusCode).toBe(200)
     await first.deleteOne()
@@ -264,7 +264,7 @@ describe('GA R8 real 500s', () => {
     // Deposit booking, same session/intent ids as the R7 fixture.
     const deposit = await createBooking({ sessionId, isDeposit: true })
     wireStripe(deposit._id.toString())
-    res = await request(app).post(`/api/check-checkout-session/${sessionId}`)
+    res = await appRequest(app).post(`/api/check-checkout-session/${sessionId}`)
     console.log(`[r8] stripe deposit finalise status=${res.statusCode} body=${res.text}`)
     expect(res.statusCode).toBe(200)
     const saved = await Booking.findById(deposit._id)
@@ -296,7 +296,7 @@ describe('GA R8 real 500s', () => {
         },
       }],
     }))
-    const res = await request(app).post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
+    const res = await appRequest(app).post(`/api/check-paypal-order/${booking._id.toString()}/${orderId}`)
     console.log(`[r8] paypal missing ${_label} status=${res.statusCode} body=${res.text}`)
     expect(res.statusCode).toBe(400)
     await booking.deleteOne()

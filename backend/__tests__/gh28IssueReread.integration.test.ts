@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -122,7 +122,7 @@ describe('GH-28 issue response re-read', () => {
     fixtureInvoiceIds.push(invoice._id)
     expect(invoice.paidAmount).toBe(0)
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/invoices/${invoice._id.toString()}/issue`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({})

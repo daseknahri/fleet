@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -70,7 +70,7 @@ afterAll(async () => {
 })
 
 describe('GH-36 category delete audit', () => {
-  const del = (id: string, token: string, body?: Record<string, unknown>) => request(app)
+  const del = (id: string, token: string, body?: Record<string, unknown>) => appRequest(app)
     .delete(`/api/maintenance-categories/${id}`)
     .set(env.X_ACCESS_TOKEN, token)
     .send(body || {})
@@ -90,7 +90,7 @@ describe('GH-36 category delete audit', () => {
     const ok = await del(catId, supplierAToken, { reason: 'duplicate of Tyres' })
     expect(ok.status).toBe(200)
 
-    const list = await request(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, supplierAToken)
+    const list = await appRequest(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, supplierAToken)
     expect(list.status).toBe(200)
     expect((list.body as any[]).some((c) => String(c._id) === catId)).toBe(false)
 
@@ -100,7 +100,7 @@ describe('GH-36 category delete audit', () => {
     expect(row?.reason).toBe('duplicate of Tyres')
     expect(String(row?.actor)).toBe(supplierAId)
 
-    const audit = await request(app).get(`/api/maintenance-categories/${catId}/audit`).set(env.X_ACCESS_TOKEN, supplierAToken)
+    const audit = await appRequest(app).get(`/api/maintenance-categories/${catId}/audit`).set(env.X_ACCESS_TOKEN, supplierAToken)
     expect(audit.status).toBe(200)
     expect((audit.body as any[]).length).toBe(1)
     expect((audit.body as any[])[0].reason).toBe('duplicate of Tyres')

@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import app from '../src/app'
 import * as env from '../src/config/env.config'
@@ -63,40 +63,40 @@ describe('R26 validation 400s (HTTP)', () => {
       { ...base, phone: 'abc' },
       { ...base, language: 'english' },
     ]) {
-      const res = await request(app).post('/api/sign-up').send(payload)
+      const res = await appRequest(app).post('/api/sign-up').send(payload)
       expect(res.status).toBe(400)
     }
   })
 
   it('validate-email and resend-link reject a non-string email with 400', async () => {
-    const validate = await request(app).post('/api/validate-email').send({ email: { $gt: '' } })
+    const validate = await appRequest(app).post('/api/validate-email').send({ email: { $gt: '' } })
     expect(validate.status).toBe(400)
-    const resend = await request(app).post('/api/resend-link').set(env.X_ACCESS_TOKEN, TOKEN).send({ email: { $gt: '' } })
+    const resend = await appRequest(app).post('/api/resend-link').set(env.X_ACCESS_TOKEN, TOKEN).send({ email: { $gt: '' } })
     expect(resend.status).toBe(400)
   })
 
   it('admin create-user rejects a malformed email with 400', async () => {
-    const res = await request(app).post('/api/create-user').set(env.X_ACCESS_TOKEN, TOKEN)
+    const res = await appRequest(app).post('/api/create-user').set(env.X_ACCESS_TOKEN, TOKEN)
       .send({ email: 'bad', fullName: 'Probe', type: 'user', supplier: SUPPLIER_ID })
     expect(res.status).toBe(400)
   })
 
   it('car create rejects a numeric image / missing name with 400', async () => {
     const base = { supplier: SUPPLIER_ID, licensePlate: 'R26-TEST-1', name: 'Probe Car', dailyPrice: 100, locations: [] }
-    const numericImage = await request(app).post('/api/create-car').set(env.X_ACCESS_TOKEN, TOKEN)
+    const numericImage = await appRequest(app).post('/api/create-car').set(env.X_ACCESS_TOKEN, TOKEN)
       .send({ ...base, image: 123 })
     expect(numericImage.status).toBe(400)
-    const missingName = await request(app).post('/api/create-car').set(env.X_ACCESS_TOKEN, TOKEN)
+    const missingName = await appRequest(app).post('/api/create-car').set(env.X_ACCESS_TOKEN, TOKEN)
       .send({ ...base, name: undefined, image: 'x.jpg' })
     expect(missingName.status).toBe(400)
   })
 
   it('location create rejects a numeric image / non-array parkingSpots with 400', async () => {
     const base = { supplier: SUPPLIER_ID, names: [{ language: 'en', name: 'Probe Loc' }] }
-    const numericImage = await request(app).post('/api/create-location').set(env.X_ACCESS_TOKEN, TOKEN)
+    const numericImage = await appRequest(app).post('/api/create-location').set(env.X_ACCESS_TOKEN, TOKEN)
       .send({ ...base, image: 123 })
     expect(numericImage.status).toBe(400)
-    const badSpots = await request(app).post('/api/create-location').set(env.X_ACCESS_TOKEN, TOKEN)
+    const badSpots = await appRequest(app).post('/api/create-location').set(env.X_ACCESS_TOKEN, TOKEN)
       .send({ ...base, parkingSpots: 'x' })
     expect(badSpots.status).toBe(400)
   })

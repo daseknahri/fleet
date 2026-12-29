@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -96,7 +96,7 @@ const makeBooking = async (extra: Record<string, unknown> = {}) => {
 }
 
 const cashflow = async () => {
-  const res = await request(app)
+  const res = await appRequest(app)
     .get(`/api/recurring-obligations/cashflow?month=${monthKey}`)
     .set(env.X_ACCESS_TOKEN, token)
   expect(res.status).toBe(200)
@@ -168,7 +168,7 @@ afterAll(async () => {
 
 describe('maint money + duplicate hardening', () => {
   it('P0: unpaid oil 300 is paidAmount 0 and cash-flow net 0; legacy null is untracked only', async () => {
-    const created = await request(app)
+    const created = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, token)
       .send({
@@ -205,7 +205,7 @@ describe('maint money + duplicate hardening', () => {
       type: bookcarsTypes.MaintenanceExpenseType.LoanPayment, amount: 2000, vendor: 'Test Bank',
       idempotencyKey: `loan-unpaid-${suffix}`,
     }
-    const warned = await request(app)
+    const warned = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
@@ -213,14 +213,14 @@ describe('maint money + duplicate hardening', () => {
     expect(String(warned.text)).toContain('NATURAL_DUPLICATE_SUSPECTED')
     expect(await MaintenanceExpense.countDocuments({ supplier: supplier._id, type: bookcarsTypes.MaintenanceExpenseType.LoanPayment })).toBe(0)
 
-    const confirmed = await request(app)
+    const confirmed = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, token)
       .send({ ...payload, confirmDuplicate: true })
     expect(confirmed.status).toBe(201)
     expect(confirmed.body.paidAmount).toBe(0)
 
-    const due = await request(app)
+    const due = await appRequest(app)
       .get(`/api/recurring-obligations/due?month=${monthKey}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(due.status).toBe(200)
@@ -236,7 +236,7 @@ describe('maint money + duplicate hardening', () => {
   })
 
   it('P0: collect 1000 refund 200 — cash-flow + report income 800, refunded 200, Adjustment legs not double-counted', async () => {
-    const collect = await request(app)
+    const collect = await appRequest(app)
       .post('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, token)
       .send({
@@ -248,7 +248,7 @@ describe('maint money + duplicate hardening', () => {
       })
     expect(collect.status).toBe(201)
 
-    const refund = await request(app)
+    const refund = await appRequest(app)
       .post('/api/rental-payments')
       .set(env.X_ACCESS_TOKEN, token)
       .send({
@@ -268,7 +268,7 @@ describe('maint money + duplicate hardening', () => {
     expect(cf.rentRefunded).toBe(200)
     expect(cf.net).toBe(800)
 
-    const summary = await request(app)
+    const summary = await appRequest(app)
       .get(`/api/reports/summary?from=${monthStart}&to=${monthEnd}`)
       .set(env.X_ACCESS_TOKEN, token)
     expect(summary.status).toBe(200)
@@ -317,13 +317,13 @@ describe('maint money + duplicate hardening', () => {
       type: bookcarsTypes.MaintenanceExpenseType.Repair, amount: 300, vendor: 'Dup Garage',
       idempotencyKey: `exp-dup-${suffix}`,
     }
-    const first = await request(app)
+    const first = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, token)
       .send(body)
     expect(first.status).toBe(201)
 
-    const replay = await request(app)
+    const replay = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, token)
       .send(body)
@@ -333,7 +333,7 @@ describe('maint money + duplicate hardening', () => {
     expect(replay.body.message).toContain('Already recorded')
     expect(await MaintenanceExpense.countDocuments({ supplier: supplier._id, vendor: 'Dup Garage' })).toBe(1)
 
-    const mismatch = await request(app)
+    const mismatch = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, token)
       .send({ ...body, amount: 301 })
@@ -346,13 +346,13 @@ describe('maint money + duplicate hardening', () => {
       car: plainCar._id.toString(), date: todayNoon.toISOString(),
       type: bookcarsTypes.MaintenanceExpenseType.Cleaning, amount: 80, vendor: 'Header Wash',
     }
-    const viaHeader = await request(app)
+    const viaHeader = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, token)
       .set('Idempotency-Key', `exp-header-${suffix}`)
       .send(headerBody)
     expect(viaHeader.status).toBe(201)
-    const viaField = await request(app)
+    const viaField = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, token)
       .send({ ...headerBody, idempotencyKey: `exp-header-${suffix}` })
@@ -363,7 +363,7 @@ describe('maint money + duplicate hardening', () => {
 
   it('schedule money types refused via API; schedule-complete deterministic expense key replays', async () => {
     for (const type of [bookcarsTypes.MaintenanceExpenseType.Insurance, bookcarsTypes.MaintenanceExpenseType.LoanPayment]) {
-      const refused = await request(app)
+      const refused = await appRequest(app)
         .post('/api/maintenance-schedules')
         .set(env.X_ACCESS_TOKEN, token)
         .send({
@@ -374,7 +374,7 @@ describe('maint money + duplicate hardening', () => {
       expect(String(refused.text)).toContain('SCHEDULE_MONEY_TYPE')
     }
 
-    const schedule = await request(app)
+    const schedule = await appRequest(app)
       .post('/api/maintenance-schedules')
       .set(env.X_ACCESS_TOKEN, token)
       .send({
@@ -383,7 +383,7 @@ describe('maint money + duplicate hardening', () => {
         intervalDays: 90, nextDueDate: todayNoon.toISOString(),
       })
     expect(schedule.status).toBe(201)
-    const completed = await request(app)
+    const completed = await appRequest(app)
       .post(`/api/maintenance-schedules/${schedule.body._id}/complete-service`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ serviceDate: todayNoon.toISOString() })
@@ -394,12 +394,12 @@ describe('maint money + duplicate hardening', () => {
       type: bookcarsTypes.MaintenanceExpenseType.Oil, amount: 250, vendor: '',
       idempotencyKey: `schedule-complete:${schedule.body._id}`,
     }
-    const cost = await request(app)
+    const cost = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, token)
       .send(costBody)
     expect(cost.status).toBe(201)
-    const costReplay = await request(app)
+    const costReplay = await appRequest(app)
       .post('/api/maintenance-expenses')
       .set(env.X_ACCESS_TOKEN, token)
       .send(costBody)
@@ -411,7 +411,7 @@ describe('maint money + duplicate hardening', () => {
   it('expense payment natural-duplicate warning; confirmed partials still record', async () => {
     const expense = await MaintenanceExpense.findOne({ supplier: supplier._id, vendor: 'Dup Garage' }).lean()
     expect(expense).toBeTruthy()
-    const pay = (key: string, method: bookcarsTypes.RentalPaymentMethod, extra: Record<string, unknown> = {}) => request(app)
+    const pay = (key: string, method: bookcarsTypes.RentalPaymentMethod, extra: Record<string, unknown> = {}) => appRequest(app)
       .post(`/api/maintenance-expenses/${expense!._id.toString()}/payments`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ date: now.toISOString(), amount: 100, method, idempotencyKey: key, ...extra })
@@ -438,7 +438,7 @@ describe('maint money + duplicate hardening', () => {
   })
 
   it('P1: Mechanic cannot API-pay a recurring obligation', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/recurring-obligations/record-payment')
       .set(env.X_ACCESS_TOKEN, mechanicToken)
       .send({
@@ -456,13 +456,13 @@ describe('maint money + duplicate hardening', () => {
       currency: env.BASE_CURRENCY.toUpperCase(), reason: 'Test grant',
       idempotencyKey: `grant-${suffix}`,
     })
-    const noKey = await request(app)
+    const noKey = await appRequest(app)
       .post('/api/client-credits/apply')
       .set(env.X_ACCESS_TOKEN, token)
       .send({ booking: creditBooking._id.toString(), amount: 300 })
     expect(noKey.status).toBe(400)
 
-    const applied = await request(app)
+    const applied = await appRequest(app)
       .post('/api/client-credits/apply')
       .set(env.X_ACCESS_TOKEN, token)
       .send({ booking: creditBooking._id.toString(), amount: 300, idempotencyKey: `credit-apply-one-${suffix}` })
@@ -470,7 +470,7 @@ describe('maint money + duplicate hardening', () => {
     expect(applied.body.applied).toBe(300)
     expect(applied.body.balance).toBe(700)
 
-    const retry = await request(app)
+    const retry = await appRequest(app)
       .post('/api/client-credits/apply')
       .set(env.X_ACCESS_TOKEN, token)
       .send({ booking: creditBooking._id.toString(), amount: 300, idempotencyKey: `credit-apply-one-${suffix}` })
@@ -485,7 +485,7 @@ describe('maint money + duplicate hardening', () => {
       purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
     })).toBe(1)
 
-    const second = await request(app)
+    const second = await appRequest(app)
       .post('/api/client-credits/apply')
       .set(env.X_ACCESS_TOKEN, token)
       .send({ booking: creditBooking._id.toString(), amount: 300, idempotencyKey: `credit-apply-two-${suffix}` })
@@ -500,7 +500,7 @@ describe('maint money + duplicate hardening', () => {
   })
 
   it('P1: Counter credit refund journal Out stays pending until ManageCash confirms', async () => {
-    const refunded = await request(app)
+    const refunded = await appRequest(app)
       .post('/api/client-credits/refund')
       .set(env.X_ACCESS_TOKEN, counterToken)
       .send({
@@ -520,7 +520,7 @@ describe('maint money + duplicate hardening', () => {
     expect(movements).toHaveLength(1)
     expect(movements[0].status).toBe('pending')
 
-    const retry = await request(app)
+    const retry = await appRequest(app)
       .post('/api/client-credits/refund')
       .set(env.X_ACCESS_TOKEN, counterToken)
       .send({
@@ -534,7 +534,7 @@ describe('maint money + duplicate hardening', () => {
       supplier: supplier._id, source: bookcarsTypes.CashMovementSource.Adjustment, amount: 100,
     })).toBe(1)
 
-    const confirmed = await request(app)
+    const confirmed = await appRequest(app)
       .post(`/api/cash/sessions/${cashSession._id.toString()}/movements/${movements[0]._id.toString()}/confirm`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({})
@@ -544,7 +544,7 @@ describe('maint money + duplicate hardening', () => {
   })
 
   it('manual movement natural-duplicate warning with confirm bypass', async () => {
-    const move = (key: string, amount: number, extra: Record<string, unknown> = {}) => request(app)
+    const move = (key: string, amount: number, extra: Record<string, unknown> = {}) => appRequest(app)
       .post(`/api/cash/sessions/${cashSession._id.toString()}/movements`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({
@@ -565,7 +565,7 @@ describe('maint money + duplicate hardening', () => {
 
   it('damage release cancels the Approved auto charge; release refused once charge money moved', async () => {
     const damageBooking = await makeBooking({ lifecycle: bookcarsTypes.ContractLifecycle.Active })
-    const recorded = await request(app)
+    const recorded = await appRequest(app)
       .post(`/api/bookings/${damageBooking._id.toString()}/damage`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ devisAmount: 500, mechanicName: 'Test Garage' })
@@ -573,7 +573,7 @@ describe('maint money + duplicate hardening', () => {
     let charge = await ContractCharge.findOne({ booking: damageBooking._id, type: bookcarsTypes.ContractChargeType.Damage }).lean()
     expect(charge?.status).toBe(bookcarsTypes.ApprovalDecision.Approved)
 
-    const released = await request(app)
+    const released = await appRequest(app)
       .post(`/api/bookings/${damageBooking._id.toString()}/damage/settle`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ released: true })
@@ -582,7 +582,7 @@ describe('maint money + duplicate hardening', () => {
     expect(charge?.status).toBe(bookcarsTypes.ApprovalDecision.Rejected)
 
     const paidBooking = await makeBooking({ lifecycle: bookcarsTypes.ContractLifecycle.Active })
-    const recorded2 = await request(app)
+    const recorded2 = await appRequest(app)
       .post(`/api/bookings/${paidBooking._id.toString()}/damage`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ devisAmount: 500, mechanicName: 'Test Garage' })
@@ -596,7 +596,7 @@ describe('maint money + duplicate hardening', () => {
       status: bookcarsTypes.RentalPaymentStatus.Posted,
       idempotencyKey: `charge-cash-${suffix}`,
     } as any)
-    const refused = await request(app)
+    const refused = await appRequest(app)
       .post(`/api/bookings/${paidBooking._id.toString()}/damage/settle`)
       .set(env.X_ACCESS_TOKEN, token)
       .send({ released: true })

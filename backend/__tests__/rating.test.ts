@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
 import * as databaseHelper from '../src/utils/databaseHelper'
@@ -140,7 +140,7 @@ afterAll(async () => {
 
 describe('POST /api/bookings/:id/rate', () => {
   it('should rate a completed booking by session token and recompute the car aggregate', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${PAST_BOOKING_ID}/rate`)
       .send({ stars: 5, comment: 'Great car', sessionId: 'sess-rate-0001' })
     expect(res.statusCode).toBe(201)
@@ -154,14 +154,14 @@ describe('POST /api/bookings/:id/rate', () => {
   })
 
   it('should reject a second rating for the same booking', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${PAST_BOOKING_ID}/rate`)
       .send({ stars: 4, sessionId: 'sess-rate-0001' })
     expect(res.statusCode).toBe(409)
   })
 
   it('should rate a completed booking by reference + email and average the aggregate', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${PAST2_BOOKING_ID}/rate`)
       .send({ stars: 3, reference: 'GA-RATE-0002', email: DRIVER_EMAIL })
     expect(res.statusCode).toBe(201)
@@ -174,35 +174,35 @@ describe('POST /api/bookings/:id/rate', () => {
   })
 
   it('should not reveal a booking for a wrong session token', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${PAST2_BOOKING_ID}/rate`)
       .send({ stars: 5, sessionId: 'wrong-session' })
     expect(res.statusCode).toBe(404)
   })
 
   it('should not reveal a booking for a wrong email', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${PAST2_BOOKING_ID}/rate`)
       .send({ stars: 5, reference: 'GA-RATE-0002', email: 'not-the-driver@test.bookcars.ma' })
     expect(res.statusCode).toBe(404)
   })
 
   it('should reject a rating for a booking that has not ended yet', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${FUTURE_BOOKING_ID}/rate`)
       .send({ stars: 5, sessionId: 'sess-rate-0003' })
     expect(res.statusCode).toBe(409)
   })
 
   it('should reject a rating for a cancelled booking', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${CANCELLED_BOOKING_ID}/rate`)
       .send({ stars: 5, sessionId: 'sess-rate-0004' })
     expect(res.statusCode).toBe(409)
   })
 
   it('should reject out-of-range stars', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${FUTURE_BOOKING_ID}/rate`)
       .send({ stars: 6, sessionId: 'sess-rate-0003' })
     expect(res.statusCode).toBe(400)
@@ -211,7 +211,7 @@ describe('POST /api/bookings/:id/rate', () => {
 
 describe('GET /api/bookings/:id/rating', () => {
   it('should return the rating left for a booking', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/bookings/${PAST_BOOKING_ID}/rating`)
       .query({ sessionId: 'sess-rate-0001' })
     expect(res.statusCode).toBe(200)
@@ -220,14 +220,14 @@ describe('GET /api/bookings/:id/rating', () => {
   })
 
   it('should return 404 when the booking has no rating yet', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/bookings/${FUTURE_BOOKING_ID}/rating`)
       .query({ sessionId: 'sess-rate-0003' })
     expect(res.statusCode).toBe(404)
   })
 
   it('should not reveal a rating without the right identity', async () => {
-    const res = await request(app)
+    const res = await appRequest(app)
       .get(`/api/bookings/${PAST_BOOKING_ID}/rating`)
       .query({ sessionId: 'wrong-session' })
     expect(res.statusCode).toBe(404)

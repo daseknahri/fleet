@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -273,7 +273,7 @@ describe('F2 — checkout answers 503 (not 400) when the rate service fails (W4 
       throw new Error('rate service down')
     })
     const before = await Booking.countDocuments({ driver: fixture.driver._id })
-    const response = await request(app).post('/api/checkout').send({
+    const response = await appRequest(app).post('/api/checkout').send({
       // R15 driver proof: send the driver object, as guest checkout does.
       driver: {
         email: fixture.driver.email, fullName: fixture.driver.fullName,
@@ -309,7 +309,7 @@ describe('F2 — checkout answers 503 (not 400) when the rate service fails (W4 
     stripeCustomersList.mockResolvedValue({ data: [] })
     stripeCustomersCreate.mockResolvedValue({ id: `cus_f2fx_${rand()}` })
     stripeSessionCreate.mockResolvedValue({ id: `cs-f2fx-checkout-${rand()}`, client_secret: 'cs_secret_f2fx' })
-    const response = await request(app).post('/api/checkout').send({
+    const response = await appRequest(app).post('/api/checkout').send({
       // R15 driver proof: send the driver object, as guest checkout does.
       driver: {
         email: fixture.driver.email, fullName: fixture.driver.fullName,
@@ -362,7 +362,7 @@ describe('F2 — ledger stores the provider-settled leg alongside the base posti
       metadata: { bookingId: fixture.booking._id.toString() },
       currency: 'EUR', amount_received: 11500,
     })
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(200)
     const payments = await paymentsOf(fixture.booking._id)
     expect(payments).toHaveLength(2)
@@ -396,7 +396,7 @@ describe('F2 — ledger stores the provider-settled leg alongside the base posti
       metadata: { bookingId: fixture.booking._id.toString() },
       currency: 'MAD', amount_received: 125000,
     })
-    const response = await request(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
+    const response = await appRequest(app).post(`/api/check-checkout-session/${fixture.booking.sessionId}`)
     expect(response.status).toBe(200)
     const payments = await paymentsOf(fixture.booking._id)
     expect(payments).toHaveLength(2)

@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -170,11 +170,11 @@ const makeDraftInvoice = async (bookingId: mongoose.Types.ObjectId, total: numbe
 }
 
 const reversePayment = (paymentId: string, token: string, key: string) =>
-  request(app).post(`/api/rental-payments/${paymentId}/reverse`).set(env.X_ACCESS_TOKEN, token)
+  appRequest(app).post(`/api/rental-payments/${paymentId}/reverse`).set(env.X_ACCESS_TOKEN, token)
     .send({ idempotencyKey: key, note: 'R9W1 test reversal' })
 
 const decideApproval = (approvalId: string, token: string, decision: string) =>
-  request(app).post(`/api/approvals/${approvalId}/decide`).set(env.X_ACCESS_TOKEN, token)
+  appRequest(app).post(`/api/approvals/${approvalId}/decide`).set(env.X_ACCESS_TOKEN, token)
     .send({ decision, reason: 'R9W1 test decision' })
 
 beforeAll(async () => {
@@ -396,8 +396,8 @@ describe('R9-03 — early return / update() re-price moves the Draft invoice', (
     const base = `/api/contract-operations/${bookingId.toString()}`
     const header = { [env.X_ACCESS_TOKEN]: token }
     return {
-      handover: (body: object) => request(app).post(`${base}/handover`).set(header).send(body),
-      return: (body: object) => request(app).post(`${base}/return`).set(header).send(body),
+      handover: (body: object) => appRequest(app).post(`${base}/handover`).set(header).send(body),
+      return: (body: object) => appRequest(app).post(`${base}/return`).set(header).send(body),
     }
   }
 
@@ -428,7 +428,7 @@ describe('R9-03 — early return / update() re-price moves the Draft invoice', (
     const refreshedInvoice = await Invoice.findById(invoice._id).lean()
     expect(refreshedInvoice?.subtotal).toBe(3500)
     expect(refreshedInvoice?.total).toBe(3500)
-    const issued = await request(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
+    const issued = await appRequest(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(issued.status).toBe(200)
     expect(issued.body.total).toBe(3500)
     expect(issued.body.number).toMatch(/^GA-2026-/)
@@ -475,7 +475,7 @@ describe('R9-03 — early return / update() re-price moves the Draft invoice', (
         price: 3500,
       },
     }
-    const res = await request(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(payload)
+    const res = await appRequest(app).put('/api/update-booking').set(env.X_ACCESS_TOKEN, adminToken).send(payload)
     expect(res.status).toBe(200)
     expect(res.body.price).toBe(3500)
     const refreshedInvoice = await Invoice.findById(invoice._id).lean()
@@ -487,7 +487,7 @@ describe('R9-03 — early return / update() re-price moves the Draft invoice', (
 describe('R9-04 — issue() refuses dead Drafts; Draft-void route stamps them', () => {
   it('issue refuses an orphan Draft with BOOKING_NOT_FOUND and consumes no number', async () => {
     const invoice = await makeDraftInvoice(oid(), 1050)
-    const res = await request(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
+    const res = await appRequest(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(res.status).toBe(409)
     expect(res.text).toMatch(/BOOKING_NOT_FOUND/)
     const stored = await Invoice.findById(invoice._id).lean()
@@ -501,7 +501,7 @@ describe('R9-04 — issue() refuses dead Drafts; Draft-void route stamps them', 
       lifecycle: bookcarsTypes.ContractLifecycle.Cancelled,
     })
     const invoice = await makeDraftInvoice(booking._id, 960)
-    const res = await request(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
+    const res = await appRequest(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(res.status).toBe(409)
     expect(res.text).toMatch(/CANCELLED_INVOICE/)
     expect((await Invoice.findById(invoice._id).lean())?.number).toBeFalsy()
@@ -526,7 +526,7 @@ describe('R9-04 — issue() refuses dead Drafts; Draft-void route stamps them', 
     } as any)
     ids.payments.push(reversal._id)
     const invoice = await makeDraftInvoice(booking._id, 1000)
-    const res = await request(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
+    const res = await appRequest(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(res.status).toBe(409)
     expect(res.text).toMatch(/FULLY_REFUNDED_INVOICE/)
   })
@@ -534,7 +534,7 @@ describe('R9-04 — issue() refuses dead Drafts; Draft-void route stamps them', 
   it('issue still works on a live booking Draft', async () => {
     const { booking } = await makeBooking('r904-live', { price: 500 })
     const invoice = await makeDraftInvoice(booking._id, 500)
-    const res = await request(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
+    const res = await appRequest(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(res.status).toBe(200)
     expect(res.body.status).toBe(bookcarsTypes.InvoiceStatus.Issued)
     expect(res.body.number).toMatch(/^GA-2026-/)
@@ -542,17 +542,17 @@ describe('R9-04 — issue() refuses dead Drafts; Draft-void route stamps them', 
 
   it('void-draft route stamps the void; the Draft can no longer be issued or voided again', async () => {
     const invoice = await makeDraftInvoice(oid(), 840)
-    const badReason = await request(app).post(`/api/invoices/${invoice._id}/void-draft`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'x' })
+    const badReason = await appRequest(app).post(`/api/invoices/${invoice._id}/void-draft`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'x' })
     expect(badReason.status).toBe(400)
-    const res = await request(app).post(`/api/invoices/${invoice._id}/void-draft`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'R9W1 test: orphan draft voided' })
+    const res = await appRequest(app).post(`/api/invoices/${invoice._id}/void-draft`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'R9W1 test: orphan draft voided' })
     expect(res.status).toBe(200)
     expect(res.body.status).toBe(bookcarsTypes.InvoiceStatus.Voided)
     expect(res.body.voidedAt).toBeTruthy()
     expect(res.body.voidedBy).toBe(supplierA._id.toString())
     expect(res.body.voidReason).toBe('R9W1 test: orphan draft voided')
-    const issue = await request(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
+    const issue = await appRequest(app).post(`/api/invoices/${invoice._id}/issue`).set(env.X_ACCESS_TOKEN, tokenA).send({})
     expect(issue.status).toBe(409)
-    const again = await request(app).post(`/api/invoices/${invoice._id}/void-draft`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'R9W1 test: second void' })
+    const again = await appRequest(app).post(`/api/invoices/${invoice._id}/void-draft`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'R9W1 test: second void' })
     expect(again.status).toBe(400)
   })
 
@@ -631,7 +631,7 @@ describe('R9-14 — orphan audit finds and cleans out-of-app-deleted bookings', 
 
     // Draft invoices go through the void route (never deleted here).
     for (const invId of [invA, invB]) {
-      const voided = await request(app).post(`/api/invoices/${invId}/void-draft`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'R9W1 test: orphan draft voided' })
+      const voided = await appRequest(app).post(`/api/invoices/${invId}/void-draft`).set(env.X_ACCESS_TOKEN, tokenA).send({ reason: 'R9W1 test: orphan draft voided' })
       expect(voided.status).toBe(200)
     }
     const cleaned = await deleteOrphanRows([deadA.toString(), deadB.toString()])

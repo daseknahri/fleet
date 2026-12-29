@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -214,7 +214,7 @@ afterAll(async () => {
 describe('NEW-01 - supplier bcrypt hash must never leave the server in a booking write response', () => {
   test('amend response (Manager caller) carries no hash', async () => {
     const booking = await makeBooking()
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${booking._id}/amend`)
       .set(env.X_ACCESS_TOKEN, managerToken)
       .send({ to: at(4), reason: 'W7 amend test - extend by one day' })
@@ -227,13 +227,13 @@ describe('NEW-01 - supplier bcrypt hash must never leave the server in a booking
     const booking = await makeBooking()
     // Counter staff may cancel per policy ('full'); keeping the
     // money ('none') is an Owner/Manager refund decision and 403s.
-    const kept = await request(app)
+    const kept = await appRequest(app)
       .post(`/api/bookings/${booking._id}/cancel`)
       .set(env.X_ACCESS_TOKEN, counterToken)
       .send({ reason: 'W7 cancel test', refundDecision: 'none' })
     expect(kept.statusCode).toBe(403)
     expect(kept.text).toContain('DECIDE_REFUNDS_FORBIDDEN')
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${booking._id}/cancel`)
       .set(env.X_ACCESS_TOKEN, counterToken)
       .send({ reason: 'W7 cancel test', refundDecision: 'full' })
@@ -262,7 +262,7 @@ describe('NEW-01 - supplier bcrypt hash must never leave the server in a booking
         additionalDriver: false,
       },
     }
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/create-booking')
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send(payload)
@@ -282,7 +282,7 @@ describe('NEW-01 - supplier bcrypt hash must never leave the server in a booking
       to: at(12),
       expireAt: at(2),
     })
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${booking._id}/confirm-reservation`)
       .set(env.X_ACCESS_TOKEN, supplierToken)
       .send({})

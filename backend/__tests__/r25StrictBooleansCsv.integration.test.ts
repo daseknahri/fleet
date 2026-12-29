@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as bookcarsTypes from ':bookcars-types'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import app from '../src/app'
@@ -63,7 +63,7 @@ describe('R25 strict booleans + CSV (unit)', () => {
 describe('R25 strict booleans + malformed ids (HTTP)', () => {
   it('booking create rejects a string option flag', async () => {
     for (const bad of ['false', 0, 1]) {
-      const res = await request(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, TOKEN).send({
+      const res = await appRequest(app).post('/api/create-booking').set(env.X_ACCESS_TOKEN, TOKEN).send({
         booking: {
           supplier: SUPPLIER_ID,
           car: FAKE_ID,
@@ -89,18 +89,18 @@ describe('R25 strict booleans + malformed ids (HTTP)', () => {
       status: bookcarsTypes.BookingStatus.Pending,
       price: 0,
     }
-    const badCar = await request(app).post('/api/checkout').send({ booking: { ...base, car: 'not-an-id' } })
+    const badCar = await appRequest(app).post('/api/checkout').send({ booking: { ...base, car: 'not-an-id' } })
     expect(badCar.status).toBe(400)
-    const badFlag = await request(app).post('/api/checkout').send({ booking: { ...base, fullInsurance: 'false' } })
+    const badFlag = await appRequest(app).post('/api/checkout').send({ booking: { ...base, fullInsurance: 'false' } })
     expect(badFlag.status).toBe(400)
-    const missingLocation = await request(app).post('/api/checkout').send({ booking: { ...base, pickupLocation: undefined } })
+    const missingLocation = await appRequest(app).post('/api/checkout').send({ booking: { ...base, pickupLocation: undefined } })
     expect(missingLocation.status).toBe(400)
   })
 
   it('delete-temp-booking rejects a malformed booking id with 400', async () => {
-    const res = await request(app).delete('/api/delete-temp-booking/not-an-id/some-session')
+    const res = await appRequest(app).delete('/api/delete-temp-booking/not-an-id/some-session')
     expect(res.status).toBe(400)
-    const okShape = await request(app).delete(`/api/delete-temp-booking/${FAKE_ID}/some-session`)
+    const okShape = await appRequest(app).delete(`/api/delete-temp-booking/${FAKE_ID}/some-session`)
     expect(okShape.status).toBe(200)
   })
 })

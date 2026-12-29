@@ -1,4 +1,4 @@
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import cookieParser from 'cookie-parser'
 import path from 'path'
 import fs from 'fs/promises'
@@ -143,7 +143,7 @@ export const signin = async (email: string, appType: bookcarsTypes.AppType = boo
     password: PASSWORD,
   }
 
-  const res = await request(app)
+  const res = await appRequest(app)
     .post(`/api/sign-in/${appType}`)
     .send(payload)
 
@@ -184,7 +184,7 @@ export const deleteUser = async (id: string) => {
 }
 
 export const signout = async (token: string) => {
-  const res = await request(app)
+  const res = await appRequest(app)
     .post('/api/sign-out')
     .set('Cookie', [`${env.X_ACCESS_TOKEN}=${token};`])
   expect(res.statusCode).toBe(200)

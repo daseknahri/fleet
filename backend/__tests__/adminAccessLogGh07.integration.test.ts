@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import app from '../src/app'
@@ -40,7 +40,7 @@ const idOf = (value: any): string | null => {
 }
 
 const readLog = async (token: string, query: string) => {
-  const res = await request(app).get(`/api/admin-access-log${query}`).set(env.X_ACCESS_TOKEN, token)
+  const res = await appRequest(app).get(`/api/admin-access-log${query}`).set(env.X_ACCESS_TOKEN, token)
   return res
 }
 
@@ -102,7 +102,7 @@ afterAll(async () => {
 
 describe('GH-07 admin-access audit', () => {
   it('writes a platform-wide row for an allowPlatformAdminAll read with no selector', async () => {
-    const list = await request(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, adminToken)
+    const list = await appRequest(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, adminToken)
     expect(list.status).toBe(200)
     const log = await readLog(adminToken, '?action=agency%3AreadExpenses&page=1&size=50')
     expect(log.status).toBe(200)
@@ -115,7 +115,7 @@ describe('GH-07 admin-access audit', () => {
   })
 
   it('writes an agency-attributed row when the admin names an agency', async () => {
-    const list = await request(app).get(`/api/maintenance-categories?supplier=${supplierA._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
+    const list = await appRequest(app).get(`/api/maintenance-categories?supplier=${supplierA._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(list.status).toBe(200)
     const log = await readLog(adminToken, `?agency=${supplierA._id.toString()}&page=1&size=50`)
     expect(log.status).toBe(200)
@@ -126,10 +126,10 @@ describe('GH-07 admin-access audit', () => {
   })
 
   it('writes an agency-attributed row for a resource admin write with no selector', async () => {
-    const created = await request(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: `Audit Log Cat ${suffix}` })
+    const created = await appRequest(app).post('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA).send({ name: `Audit Log Cat ${suffix}` })
     expect(created.status).toBe(201)
     ids.categories.push(created.body._id)
-    const updated = await request(app).put(`/api/maintenance-categories/${created.body._id}`).set(env.X_ACCESS_TOKEN, adminToken).send({ name: `Audit Log Cat ${suffix}`, color: '#1b5e20', active: false })
+    const updated = await appRequest(app).put(`/api/maintenance-categories/${created.body._id}`).set(env.X_ACCESS_TOKEN, adminToken).send({ name: `Audit Log Cat ${suffix}`, color: '#1b5e20', active: false })
     expect(updated.status).toBe(200)
     const log = await readLog(adminToken, '?action=maintenance-category%3Aupdate&page=1&size=50')
     expect(log.status).toBe(200)
@@ -173,7 +173,7 @@ describe('GH-07 admin-access audit', () => {
   })
 
   it('does not audit agency users acting in their own agency', async () => {
-    const list = await request(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA)
+    const list = await appRequest(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, tokenA)
     expect(list.status).toBe(200)
     const log = await readLog(adminToken, `?actor=${supplierA._id.toString()}&page=1&size=50`)
     expect(log.status).toBe(200)
@@ -189,7 +189,7 @@ describe('R2-B10 - admin resource probes are audited before the load', () => {
   it('admin GET unknown country logs one probe row (204)', async () => {
     const unknownId = new mongoose.Types.ObjectId().toString()
     const before = new Date()
-    const res = await request(app).get(`/api/country/${unknownId}/en`).set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get(`/api/country/${unknownId}/en`).set(env.X_ACCESS_TOKEN, adminToken)
     // NOTE: the pack said 404; getCountry answers 204 for a missing row.
     expect(res.status).toBe(204)
     const rows = await probeRowsSince(before, 'country:get-country')
@@ -202,7 +202,7 @@ describe('R2-B10 - admin resource probes are audited before the load', () => {
   it('admin GET unknown cash session movements logs one probe row (404)', async () => {
     const unknownId = new mongoose.Types.ObjectId().toString()
     const before = new Date()
-    const res = await request(app).get(`/api/cash/sessions/${unknownId}/movements`).set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get(`/api/cash/sessions/${unknownId}/movements`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(404)
     const rows = await probeRowsSince(before, 'cash:list-movements')
     expect(rows).toHaveLength(1)
@@ -214,7 +214,7 @@ describe('R2-B10 - admin resource probes are audited before the load', () => {
   it('admin DELETE unknown car logs one probe row (400 PURGE_NOT_FOUND)', async () => {
     const unknownId = new mongoose.Types.ObjectId().toString()
     const before = new Date()
-    const res = await request(app).delete(`/api/delete-car/${unknownId}`).set(env.X_ACCESS_TOKEN, adminToken).send({ reason: 'R2-B10 probe test' })
+    const res = await appRequest(app).delete(`/api/delete-car/${unknownId}`).set(env.X_ACCESS_TOKEN, adminToken).send({ reason: 'R2-B10 probe test' })
     // GA-PAR-22 purge contract: hard delete is purge-from-trash only,
     // and a missing car answers 400 PURGE_NOT_FOUND (not the old 204).
     // The audit row is still written before the load (R2-B10).
@@ -232,7 +232,7 @@ describe('R2-B10 - admin resource probes are audited before the load', () => {
     const country = await Country.create({ supplier: supplierA._id, values: [valueEn._id] })
     try {
       const before = new Date()
-      const res = await request(app).get(`/api/country/${country._id.toString()}/en`).set(env.X_ACCESS_TOKEN, adminToken)
+      const res = await appRequest(app).get(`/api/country/${country._id.toString()}/en`).set(env.X_ACCESS_TOKEN, adminToken)
       expect(res.status).toBe(200)
       const rows = await probeRowsSince(before, 'country:get-country')
       expect(rows).toHaveLength(1)
@@ -247,7 +247,7 @@ describe('R2-B10 - admin resource probes are audited before the load', () => {
   it('non-admin probe writes zero admin rows', async () => {
     const unknownId = new mongoose.Types.ObjectId().toString()
     const before = new Date()
-    await request(app).get(`/api/country/${unknownId}/en`).set(env.X_ACCESS_TOKEN, tokenA)
+    await appRequest(app).get(`/api/country/${unknownId}/en`).set(env.X_ACCESS_TOKEN, tokenA)
     const rows = await AdminAccessLog.find({ createdAt: { $gte: before } }).lean()
     expect(rows).toHaveLength(0)
   })
@@ -281,7 +281,7 @@ describe('R2-B15 - selector vs resource attribution', () => {
 
   it('mismatched selector on update: one row, resource agency, booking:update-booking', async () => {
     const before = new Date()
-    const res = await request(app).put(`/api/update-booking?supplier=${supplierB._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken).send(updateBody())
+    const res = await appRequest(app).put(`/api/update-booking?supplier=${supplierB._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken).send(updateBody())
     expect(res.status).toBe(200)
     const rows = await rowsSince(before)
     expect(rows).toHaveLength(1)
@@ -295,7 +295,7 @@ describe('R2-B15 - selector vs resource attribution', () => {
     const country = await Country.create({ supplier: supplierA._id, values: [valueEn._id] })
     try {
       const before = new Date()
-      const res = await request(app).get(`/api/country/${country._id.toString()}/en?supplier=${supplierB._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
+      const res = await appRequest(app).get(`/api/country/${country._id.toString()}/en?supplier=${supplierB._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
       expect(res.status).toBe(200)
       const rows = await rowsSince(before)
       expect(rows).toHaveLength(1)
@@ -314,7 +314,7 @@ describe('R2-B15 - selector vs resource attribution', () => {
     // no new row. A different selector agency is a different dedupe
     // key, so the attribution assertion stays exact and timing-free.
     const before = new Date()
-    const res = await request(app).get(`/api/maintenance-categories?supplier=${supplierB._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get(`/api/maintenance-categories?supplier=${supplierB._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(200)
     const rows = await rowsSince(before)
     expect(rows).toHaveLength(1)
@@ -329,7 +329,7 @@ describe('R2-B15 - selector vs resource attribution', () => {
     // window. A different allowPlatformAdminAll route/action is a
     // different dedupe key, so this stays exact and timing-free.
     const before = new Date()
-    const res = await request(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await appRequest(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(200)
     const rows = await rowsSince(before)
     expect(rows).toHaveLength(1)

@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import app from '../src/app'
 import * as env from '../src/config/env.config'
@@ -32,7 +32,7 @@ afterAll(async () => {
   await databaseHelper.close()
 })
 
-const post = (path: string, body: unknown) => request(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN).send(body as object)
+const post = (path: string, body: unknown) => appRequest(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN).send(body as object)
 
 describe('R29 money ceiling (unit)', () => {
   it('bounds MAD and nominal amounts at 10,000,000', () => {

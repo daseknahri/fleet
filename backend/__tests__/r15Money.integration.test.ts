@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import crypto from 'node:crypto'
 import Stripe from 'stripe'
@@ -149,7 +149,7 @@ const signPayload = (payload: string) => {
 
 const postWebhookEvent = (type: string, object: any) => {
   const payload = JSON.stringify({ id: `evt-r15-${rand()}`, type, data: { object } })
-  return request(app).post('/api/stripe/webhook')
+  return appRequest(app).post('/api/stripe/webhook')
     .set('Content-Type', 'application/json')
     .set('stripe-signature', signPayload(payload))
     .send(payload)
@@ -321,7 +321,7 @@ describe('R15-B1/B6 — pay-balance reconciliation posts, settled-elsewhere refu
     stripeIntentRetrieve.mockResolvedValue(payBalanceIntent(fixture.booking._id.toString(), 'pi_r15_pb2', 100000))
     stripeChargeRetrieve.mockResolvedValue({ id: 'ch_pi_r15_pb2', amount_refunded: 0, refunded: false })
     const driverToken = await authHelper.encryptJWT({ id: fixture.driver._id.toString() })
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/bookings/${fixture.booking._id.toString()}/confirm-pay-balance`)
       .set(env.X_ACCESS_TOKEN, driverToken)
       .send({ paymentIntentId: 'pi_r15_pb2' })
@@ -369,7 +369,7 @@ describe('R15-B10/B11 — Void and negative-price guards', () => {
   it('update to Void with a posted payment refuses 409 VOID_WITH_PAYMENTS', async () => {
     const fixture = await makeFixture('void-guard', { status: bookcarsTypes.BookingStatus.Paid })
     await makeLeg(fixture, bookcarsTypes.RentalPaymentPurpose.Rent, 1000, 'pi_r15_void')
-    const res = await request(app).put('/api/update-booking')
+    const res = await appRequest(app).put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(updatePayload(fixture, { status: bookcarsTypes.BookingStatus.Void }))
     expect(res.status).toBe(409)
@@ -379,7 +379,7 @@ describe('R15-B10/B11 — Void and negative-price guards', () => {
 
   it('update with a negative price refuses 400', async () => {
     const fixture = await makeFixture('neg-price')
-    const res = await request(app).put('/api/update-booking')
+    const res = await appRequest(app).put('/api/update-booking')
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send(updatePayload(fixture, { price: -5 }))
     expect(res.status).toBe(400)

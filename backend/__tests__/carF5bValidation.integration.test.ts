@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import url from 'url'
 import path from 'path'
 import asyncFs from 'node:fs/promises'
@@ -150,7 +150,7 @@ const seedCarDirectly = async (supplierId: string, licensePlate: string, overrid
 
 const createCar = async (payload: bookcarsTypes.CreateCarPayload) => {
   await stageImage()
-  const res = await request(app)
+  const res = await appRequest(app)
     .post('/api/create-car')
     .set(env.X_ACCESS_TOKEN, TOKEN)
     .send(payload)
@@ -166,7 +166,7 @@ const createCar = async (payload: bookcarsTypes.CreateCarPayload) => {
   return res
 }
 
-const updateCar = async (payload: bookcarsTypes.UpdateCarPayload) => request(app)
+const updateCar = async (payload: bookcarsTypes.UpdateCarPayload) => appRequest(app)
   .put('/api/update-car')
   .set(env.X_ACCESS_TOKEN, TOKEN)
   .send(payload)
@@ -354,7 +354,7 @@ describe('W2-08 getCars: legacy Available filter excludes maintenance/stopped', 
     const control = await createCar(buildCreatePayload(SUPPLIER1_ID, controlPlate, { available: true }))
     expect(control.statusCode).toBe(200)
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post('/api/cars/1/50/?s=')
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .send({ suppliers: [SUPPLIER1_ID], availability: [bookcarsTypes.Availablity.Available] })
@@ -610,7 +610,7 @@ describe('F5a QA (b): restoreCar case-variant plate clash', () => {
     const created = await createCar(buildCreatePayload(SUPPLIER1_ID, plate))
     expect(created.statusCode).toBe(200)
     const carId = created.body._id as string
-    const trash = await request(app)
+    const trash = await appRequest(app)
       .post(`/api/trash-car/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .send({ reason: 'F5B test trash' })
@@ -621,7 +621,7 @@ describe('F5a QA (b): restoreCar case-variant plate clash', () => {
     // case variant is exactly the path under test).
     await seedCarDirectly(SUPPLIER1_ID, plate.toLowerCase())
 
-    const res = await request(app)
+    const res = await appRequest(app)
       .post(`/api/restore-car/${carId}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
       .send({ reason: 'F5B test restore' })
@@ -639,17 +639,17 @@ describe('F5a §7 edge: plate pre-flight scoping', () => {
     const created = await createCar(buildCreatePayload(SUPPLIER1_ID, plate))
     expect(created.statusCode).toBe(200)
 
-    const global = await request(app)
+    const global = await appRequest(app)
       .get(`/api/validate-license-plate/${encodeURIComponent(plate)}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
     expect(global.statusCode).toBe(204)
 
-    const scoped = await request(app)
+    const scoped = await appRequest(app)
       .get(`/api/validate-license-plate/${encodeURIComponent(plate)}?supplier=${SUPPLIER2_ID}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
     expect(scoped.statusCode).toBe(200)
 
-    const scopedOwn = await request(app)
+    const scopedOwn = await appRequest(app)
       .get(`/api/validate-license-plate/${encodeURIComponent(plate)}?supplier=${SUPPLIER1_ID}`)
       .set(env.X_ACCESS_TOKEN, TOKEN)
     expect(scopedOwn.statusCode).toBe(204)

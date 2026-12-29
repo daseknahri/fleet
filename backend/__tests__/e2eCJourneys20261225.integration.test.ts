@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -101,7 +101,7 @@ const expectStatus = (res: any, codes: number | number[]) => {
   }
 }
 
-const signin = (type: string, email: string, password: string) => request(app)
+const signin = (type: string, email: string, password: string) => appRequest(app)
   .post(`/api/sign-in/${type}`).send({ email, password, stayConnected: true, mobile: true })
 
 const tokenOf = (res: any): string => {
@@ -143,11 +143,11 @@ afterAll(async () => {
 describe('E2E C1 - signup, verify, sign-in wrong/right', () => {
   it('customer signup -> activation mail link -> confirm -> sign-in; wrong password is generic 204', async () => {
     const email = `e2ec-customer-${suffix}@test.bookcars.ma`
-    const weak = await request(app).post('/api/sign-up')
+    const weak = await appRequest(app).post('/api/sign-up')
       .send({ email, password: '123', fullName: 'E2E Customer', language: 'en' })
     expect(weak.status).toBe(400)
 
-    const ok = await request(app).post('/api/sign-up')
+    const ok = await appRequest(app).post('/api/sign-up')
       .send({ email, password: 'Customer123', fullName: 'E2E Customer', language: 'en', phone: '+212612345678' })
     expect(ok.status).toBe(200)
     const stored = await User.findOne({ email }).lean() as any
@@ -161,7 +161,7 @@ describe('E2E C1 - signup, verify, sign-in wrong/right', () => {
     const mail = sentMail.find((m) => m.to === email)
     expect(mail?.html).toContain('/api/confirm-email/')
     const link = /confirm-email\/[^"'\s<]+/.exec(mail!.html!)![0]
-    const confirm = await request(app).get(`/api/${link}`)
+    const confirm = await appRequest(app).get(`/api/${link}`)
     expect([200, 302]).toContain(confirm.status)
     expect((await User.findOne({ email }).lean() as any).verified).toBe(true)
 
@@ -187,7 +187,7 @@ describe('E2E C1 - signup, verify, sign-in wrong/right', () => {
 describe('E2E C2 - agency + staff setup', () => {
   it('admin creates the agency (supplier) with a password; owner signs in', async () => {
     const email = `e2ec-agency-${suffix}@test.bookcars.ma`
-    const res = await request(app).post('/api/create-user').set(auth(S.adminToken)).send({
+    const res = await appRequest(app).post('/api/create-user').set(auth(S.adminToken)).send({
       email, password: 'OwnerPass123', fullName: 'E2E Agency SARL', language: 'fr',
       type: bookcarsTypes.UserType.Supplier, phone: '+212661234567',
       whatsappNumber: '+212661234567', payLater: true,
@@ -210,7 +210,7 @@ describe('E2E C2 - agency + staff setup', () => {
       ['readonly', bookcarsTypes.AgencyRole.ReadOnly],
     ] as const) {
       const email = `e2ec-${label}-${suffix}@test.bookcars.ma`
-      const res = await request(app).post(`/api/agency-memberships/${S.agencyId}`)
+      const res = await appRequest(app).post(`/api/agency-memberships/${S.agencyId}`)
         .set(auth(S.ownerToken))
         .send({ email, fullName: `E2E ${label}`, password: 'StaffPass123', role })
       expect(res.status).toBe(201)
@@ -225,13 +225,13 @@ describe('E2E C2 - agency + staff setup', () => {
   })
 
   it('setup: country + location created for the agency', async () => {
-    const country = await request(app).post('/api/create-country').set(auth(S.ownerToken)).send({
+    const country = await appRequest(app).post('/api/create-country').set(auth(S.ownerToken)).send({
       names: [{ language: 'en', name: `Morocco ${suffix}` }, { language: 'fr', name: `Maroc ${suffix}` }],
       supplier: S.agencyId,
     })
     expectStatus(country, 200)
     S.countryId = country.body._id
-    const location = await request(app).post('/api/create-location').set(auth(S.ownerToken)).send({
+    const location = await appRequest(app).post('/api/create-location').set(auth(S.ownerToken)).send({
       country: S.countryId,
       names: [{ language: 'en', name: `Tangier Agency ${suffix}` }, { language: 'fr', name: `Agence Tanger ${suffix}` }],
       latitude: 35.7595, longitude: -5.834, supplier: S.agencyId,
@@ -258,27 +258,27 @@ const carPayload = (plate: string, overrides: Record<string, unknown> = {}) => (
 describe('E2E C3 - car + client create/edit/duplicate', () => {
   it('car create -> edit price -> duplicate plate refused -> second car (duplicate flow)', async () => {
     await fs.writeFile(path.join(path.resolve(env.CDN_TEMP_CARS), 'e2e-car.jpg'), jpeg)
-    const created = await request(app).post('/api/create-car').set(auth(S.ownerToken))
+    const created = await appRequest(app).post('/api/create-car').set(auth(S.ownerToken))
       .send({ ...carPayload(`E2E-${suffix.slice(0, 6)}-A`), image: 'e2e-car.jpg' })
     expectStatus(created, 200)
     S.carId = created.body._id
     expect(S.carId).toBeTruthy()
 
-    const edited = await request(app).put('/api/update-car').set(auth(S.ownerToken))
+    const edited = await appRequest(app).put('/api/update-car').set(auth(S.ownerToken))
       .send({ ...carPayload(`E2E-${suffix.slice(0, 6)}-A`), _id: S.carId, dailyPrice: 320 })
     expectStatus(edited, 200)
     expect((await Car.findById(S.carId).lean() as any).dailyPrice).toBe(320)
     // Restore the round price the money journey below is priced on.
-    await request(app).put('/api/update-car').set(auth(S.ownerToken))
+    await appRequest(app).put('/api/update-car').set(auth(S.ownerToken))
       .send({ ...carPayload(`E2E-${suffix.slice(0, 6)}-A`), _id: S.carId, dailyPrice: 300 })
 
-    const dupPlate = await request(app).post('/api/create-car').set(auth(S.ownerToken))
+    const dupPlate = await appRequest(app).post('/api/create-car').set(auth(S.ownerToken))
       .send(carPayload(`E2E-${suffix.slice(0, 6)}-A`))
     expect([400, 409]).toContain(dupPlate.status)
 
     // "Duplicate car" operator flow: same spec, new plate.
     await fs.writeFile(path.join(path.resolve(env.CDN_TEMP_CARS), 'e2e-car2.jpg'), jpeg)
-    const second = await request(app).post('/api/create-car').set(auth(S.ownerToken))
+    const second = await appRequest(app).post('/api/create-car').set(auth(S.ownerToken))
       .send({ ...carPayload(`E2E-${suffix.slice(0, 6)}-B`), image: 'e2e-car2.jpg', name: 'E2E Dacia Logan (copy)' })
     expectStatus(second, 200)
     S.car2Id = second.body._id
@@ -295,21 +295,21 @@ describe('E2E C3 - car + client create/edit/duplicate', () => {
       licenseNumber: `LIC${suffix.slice(0, 6).toUpperCase()}`,
       licenseExpiry: at(700).toISOString(),
     }
-    const created = await request(app).post('/api/create-user').set(auth(S.ownerToken)).send(payload)
+    const created = await appRequest(app).post('/api/create-user').set(auth(S.ownerToken)).send(payload)
     expectStatus(created, 200)
     const client = await User.findOne({ email }).lean() as any
     S.clientId = client._id.toString()
     S.clientPayload = payload
 
-    const edited = await request(app).post('/api/update-user').set(auth(S.ownerToken))
+    const edited = await appRequest(app).post('/api/update-user').set(auth(S.ownerToken))
       .send({ ...payload, _id: S.clientId, phone: '+212698765432' })
     expectStatus(edited, 200)
     expect((await User.findById(S.clientId).lean() as any).phone).toContain('698765432')
 
-    const dupEmail = await request(app).post('/api/create-user').set(auth(S.ownerToken))
+    const dupEmail = await appRequest(app).post('/api/create-user').set(auth(S.ownerToken))
       .send({ ...payload, cinNumber: `OTHER${suffix.slice(0, 5).toUpperCase()}` })
     expect([400, 409]).toContain(dupEmail.status)
-    const dupCin = await request(app).post('/api/create-user').set(auth(S.ownerToken))
+    const dupCin = await appRequest(app).post('/api/create-user').set(auth(S.ownerToken))
       .send({ ...payload, email: `e2ec-client2-${suffix}@test.bookcars.ma` })
     expect([400, 409]).toContain(dupCin.status)
   })
@@ -327,7 +327,7 @@ const bookingPayload = (carId: string, from: Date, to: Date, price: number, over
     additionalDriver: false, price, ...overrides,
   },
 })
-const pay = (bookingId: string, amount: number, purpose: string, label: string) => request(app)
+const pay = (bookingId: string, amount: number, purpose: string, label: string) => appRequest(app)
   .post('/api/rental-payments').set(auth(S.ownerToken)).send({
     booking: bookingId, date: new Date().toISOString(), amount,
     method: bookcarsTypes.RentalPaymentMethod.Cash, purpose,
@@ -336,23 +336,23 @@ const pay = (bookingId: string, amount: number, purpose: string, label: string) 
 
 describe('E2E C4 - cash open, booking create/confirm/pay, QR proof, pickup', () => {
   it('cash drawer opens; a second open is refused', async () => {
-    const opened = await request(app).post('/api/cash/sessions').set(auth(S.ownerToken))
+    const opened = await appRequest(app).post('/api/cash/sessions').set(auth(S.ownerToken))
       .send({ account: 'cash', openingBalance: 1000, openingDifferenceReason: 'E2E opening float' })
     expectStatus(opened, 201)
     S.cashSessionId = opened.body._id
-    const again = await request(app).post('/api/cash/sessions').set(auth(S.ownerToken))
+    const again = await appRequest(app).post('/api/cash/sessions').set(auth(S.ownerToken))
       .send({ account: 'cash', openingBalance: 0 })
     expect([400, 409]).toContain(again.status)
   })
 
   it('booking create (walk-in) -> confirm -> pay rent+deposit in cash', async () => {
-    const created = await request(app).post('/api/create-booking').set(auth(S.ownerToken))
+    const created = await appRequest(app).post('/api/create-booking').set(auth(S.ownerToken))
       .send(bookingPayload(S.carId, at(2), at(4), 600))
     expectStatus(created, 200)
     S.bookingId = created.body._id
     expect(created.body.status).toBe(bookcarsTypes.BookingStatus.Pending)
 
-    const confirmed = await request(app).post(`/api/bookings/${S.bookingId}/confirm-reservation`)
+    const confirmed = await appRequest(app).post(`/api/bookings/${S.bookingId}/confirm-reservation`)
       .set(auth(S.ownerToken)).send({})
     expectStatus(confirmed, 200)
     expect((await Booking.findById(S.bookingId).lean() as any).lifecycle)
@@ -367,7 +367,7 @@ describe('E2E C4 - cash open, booking create/confirm/pay, QR proof, pickup', () 
   })
 
   it('QR handover leg: issue -> public summary (no client data) -> photo+video upload -> revoke kills link', async () => {
-    const issued = await request(app)
+    const issued = await appRequest(app)
       .post(`/api/contract-operations/${S.bookingId}/inspection-upload-link`)
       .set(auth(S.ownerToken)).send({ type: 'handover' })
     expectStatus(issued, 200)
@@ -375,38 +375,38 @@ describe('E2E C4 - cash open, booking create/confirm/pay, QR proof, pickup', () 
     const token = String(issued.body.url).split('/inspect/')[1]
     expect(token).toBeTruthy()
 
-    const summary = await request(app).get(`/api/inspect/${token}`)
+    const summary = await appRequest(app).get(`/api/inspect/${token}`)
     expect(summary.status).toBe(200)
     expect(summary.body.type).toBe('handover')
     expect(JSON.stringify(summary.body)).not.toContain('E2E Client')
 
-    const photo = await request(app).post(`/api/inspect/${token}/files`)
+    const photo = await appRequest(app).post(`/api/inspect/${token}/files`)
       .field('kind', 'photo').field('slot', 'front')
       .attach('file', jpeg, 'front.jpg')
     expect(photo.status).toBe(201)
     expect(photo.body.slotsDone).toContain('front')
 
-    const video = await request(app).post(`/api/inspect/${token}/files`)
+    const video = await appRequest(app).post(`/api/inspect/${token}/files`)
       .field('kind', 'video').attach('file', mp4, 'walkaround.mp4')
     expect(video.status).toBe(201)
     expect(video.body.videoCount).toBeGreaterThanOrEqual(1)
 
-    const pending = await request(app)
+    const pending = await appRequest(app)
       .get(`/api/contract-operations/${S.bookingId}/inspection-media`)
       .set(auth(S.ownerToken))
     expect(pending.status).toBe(200)
     expect(pending.body.length).toBeGreaterThanOrEqual(2)
     S.qrFiles = pending.body.map((m: any) => m.file)
 
-    const revoked = await request(app)
+    const revoked = await appRequest(app)
       .post(`/api/contract-operations/${S.bookingId}/inspection-upload-link/revoke`)
       .set(auth(S.ownerToken)).send({})
     expect(revoked.status).toBe(200)
-    expect((await request(app).get(`/api/inspect/${token}`)).status).toBe(400)
+    expect((await appRequest(app).get(`/api/inspect/${token}`)).status).toBe(400)
   })
 
   it('pickup (handover) with QR proof files attached; second handover refused', async () => {
-    const handed = await request(app).post(`/api/contract-operations/${S.bookingId}/handover`)
+    const handed = await appRequest(app).post(`/api/contract-operations/${S.bookingId}/handover`)
       .set(auth(S.ownerToken)).send({
         occurredAt: new Date().toISOString(), odometer: 50000, fuelLevel: 90,
         condition: 'Clean at handover', photoFiles: S.qrFiles.filter((f: string) => f.endsWith('.jpg')),
@@ -415,7 +415,7 @@ describe('E2E C4 - cash open, booking create/confirm/pay, QR proof, pickup', () 
     expectStatus(handed, 201)
     expect((await Booking.findById(S.bookingId).lean() as any).lifecycle)
       .toBe(bookcarsTypes.ContractLifecycle.Active)
-    const again = await request(app).post(`/api/contract-operations/${S.bookingId}/handover`)
+    const again = await appRequest(app).post(`/api/contract-operations/${S.bookingId}/handover`)
       .set(auth(S.ownerToken)).send({
         occurredAt: new Date().toISOString(), odometer: 50000, fuelLevel: 90,
         condition: 'Again', photoFiles: ['x.jpg'],
@@ -427,7 +427,7 @@ describe('E2E C4 - cash open, booking create/confirm/pay, QR proof, pickup', () 
 describe('E2E C5 - return, damage/franchise/deposit, complete, invoice/PDF/CSV', () => {
   it('return inspection -> damage devis capped by franchise -> settle hold -> complete', async () => {
     await fs.writeFile(path.resolve(env.CDN_CONTRACTS, `inspection_${S.bookingId}_return.jpg`), jpeg)
-    const returned = await request(app).post(`/api/contract-operations/${S.bookingId}/return`)
+    const returned = await appRequest(app).post(`/api/contract-operations/${S.bookingId}/return`)
       .set(auth(S.ownerToken)).send({
         occurredAt: new Date().toISOString(), odometer: 50320, fuelLevel: 70,
         damageNote: 'Bumper scratch', photoFiles: ['return.jpg'],
@@ -438,7 +438,7 @@ describe('E2E C5 - return, damage/franchise/deposit, complete, invoice/PDF/CSV',
       .toBe(bookcarsTypes.ContractLifecycle.ReturnReview)
 
     // Devis 8000, franchise cap 5000 (tous risques): liability = 5000.
-    const damage = await request(app).post(`/api/bookings/${S.bookingId}/damage`)
+    const damage = await appRequest(app).post(`/api/bookings/${S.bookingId}/damage`)
       .set(auth(S.ownerToken)).send({ devisAmount: 8000, mechanicName: 'E2E Garage', excluded: false })
     expectStatus(damage, 200)
     const withDamage = await Booking.findById(S.bookingId).lean() as any
@@ -447,21 +447,21 @@ describe('E2E C5 - return, damage/franchise/deposit, complete, invoice/PDF/CSV',
     expect(withDamage.damage.depositHoldStatus).toBe('held')
 
     // Completion is blocked while the damage hold is undecided.
-    const blocked = await request(app).post(`/api/contract-operations/${S.bookingId}/complete`)
+    const blocked = await appRequest(app).post(`/api/contract-operations/${S.bookingId}/complete`)
       .set(auth(S.ownerToken)).send({})
     expect(blocked.status).toBe(409)
 
-    const settled = await request(app).post(`/api/bookings/${S.bookingId}/damage/settle`)
+    const settled = await appRequest(app).post(`/api/bookings/${S.bookingId}/damage/settle`)
       .set(auth(S.ownerToken)).send({})
     expectStatus(settled, 200)
 
-    const preview = await request(app).get(`/api/contract-operations/${S.bookingId}/settlement-preview`)
+    const preview = await appRequest(app).get(`/api/contract-operations/${S.bookingId}/settlement-preview`)
       .set(auth(S.ownerToken))
     expect(preview.status).toBe(200)
     S.preview = preview.body
 
     // Contract PDF snapshot is required before completion.
-    const snapshot = await request(app).post(`/api/contract-operations/${S.bookingId}/snapshots`)
+    const snapshot = await appRequest(app).post(`/api/contract-operations/${S.bookingId}/snapshots`)
       .set(auth(S.ownerToken)).send({})
     expect([200, 201]).toContain(snapshot.status)
     // Collect the balance first: damage 5000 - kept deposit 1500
@@ -469,7 +469,7 @@ describe('E2E C5 - return, damage/franchise/deposit, complete, invoice/PDF/CSV',
     const balance = await pay(S.bookingId, 3200, bookcarsTypes.RentalPaymentPurpose.ChargeCash, 'damage-balance')
     expectStatus(balance, 201)
     // Liability 5000 > held 1500: keep the whole deposit.
-    const completed = await request(app).post(`/api/contract-operations/${S.bookingId}/complete`)
+    const completed = await appRequest(app).post(`/api/contract-operations/${S.bookingId}/complete`)
       .set(auth(S.ownerToken)).send({ depositSettlement: { keptAmount: 1500, returnedAmount: 0 } })
     expectStatus(completed, 200)
     const done = await Booking.findById(S.bookingId).lean() as any
@@ -487,21 +487,21 @@ describe('E2E C5 - return, damage/franchise/deposit, complete, invoice/PDF/CSV',
   it('invoice create -> issue (numbered) -> PDF; contract PDF; CSV exports carry BOM', async () => {
     // A draft invoice is auto-created with the booking: a second
     // create is a named 409, the operator issues the existing draft.
-    const dup = await request(app).post('/api/invoices').set(auth(S.ownerToken))
+    const dup = await appRequest(app).post('/api/invoices').set(auth(S.ownerToken))
       .send({ booking: S.bookingId })
     expect(dup.status).toBe(409)
-    const list = await request(app).get('/api/invoices').set(auth(S.ownerToken))
+    const list = await appRequest(app).get('/api/invoices').set(auth(S.ownerToken))
     expectStatus(list, 200)
     const draft = (list.body as any[]).find((inv) => String(inv.booking?._id || inv.booking) === S.bookingId)
     expect(draft).toBeTruthy()
     S.invoiceId = draft._id
-    const issued = await request(app).post(`/api/invoices/${S.invoiceId}/issue`)
+    const issued = await appRequest(app).post(`/api/invoices/${S.invoiceId}/issue`)
       .set(auth(S.ownerToken)).send({})
     expectStatus(issued, 200)
     expect(issued.body.status).toBe(bookcarsTypes.InvoiceStatus.Issued)
     expect(issued.body.number).toBeTruthy()
 
-    const pdf = await request(app).get(`/api/invoices/${S.invoiceId}/pdf`)
+    const pdf = await appRequest(app).get(`/api/invoices/${S.invoiceId}/pdf`)
       .set(auth(S.ownerToken)).buffer(true).parse((res, cb) => {
         const chunks: Buffer[] = []
         res.on('data', (c: Buffer) => chunks.push(c))
@@ -510,7 +510,7 @@ describe('E2E C5 - return, damage/franchise/deposit, complete, invoice/PDF/CSV',
     expect(pdf.status).toBe(200)
     expect((pdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF')
 
-    const contract = await request(app).get(`/api/contract-operations/${S.bookingId}/print-contract`)
+    const contract = await appRequest(app).get(`/api/contract-operations/${S.bookingId}/print-contract`)
       .set(auth(S.ownerToken)).buffer(true).parse((res, cb) => {
         const chunks: Buffer[] = []
         res.on('data', (c: Buffer) => chunks.push(c))
@@ -520,14 +520,14 @@ describe('E2E C5 - return, damage/franchise/deposit, complete, invoice/PDF/CSV',
     expect((contract.body as Buffer).subarray(0, 4).toString()).toBe('%PDF')
 
     for (const url of ['/api/rental-payments/export.csv', `/api/cash/journal.csv?sessionId=${S.cashSessionId}`, '/api/reports/summary.csv']) {
-      const csv = await request(app).get(url).set(auth(S.ownerToken))
+      const csv = await appRequest(app).get(url).set(auth(S.ownerToken))
       expect(csv.status).toBe(200)
       expect(csv.text.charCodeAt(0)).toBe(0xfeff)
     }
   })
 
   it('cash journal shows the journey money; drawer closes with counted balance', async () => {
-    const journal = await request(app).get(`/api/cash/journal?sessionId=${S.cashSessionId}`)
+    const journal = await appRequest(app).get(`/api/cash/journal?sessionId=${S.cashSessionId}`)
       .set(auth(S.ownerToken))
     expect(journal.status).toBe(200)
     const rows = journal.body.rows || journal.body.movements || []
@@ -536,10 +536,10 @@ describe('E2E C5 - return, damage/franchise/deposit, complete, invoice/PDF/CSV',
     const expected = journal.body.totals.expectedBalance
     // Opening float 1000 + rent 600 + deposit 1500 (kept) + damage balance 3200.
     expect(expected).toBe(6300)
-    const closed = await request(app).post(`/api/cash/sessions/${S.cashSessionId}/close`)
+    const closed = await appRequest(app).post(`/api/cash/sessions/${S.cashSessionId}/close`)
       .set(auth(S.ownerToken)).send({ countedClosingBalance: expected, closingNote: 'E2E close' })
     expectStatus(closed, 200)
-    const z = await request(app).get(`/api/cash/sessions/${S.cashSessionId}/z-report`)
+    const z = await appRequest(app).get(`/api/cash/sessions/${S.cashSessionId}/z-report`)
       .set(auth(S.ownerToken))
     expect(z.status).toBe(200)
   })
@@ -547,13 +547,13 @@ describe('E2E C5 - return, damage/franchise/deposit, complete, invoice/PDF/CSV',
 
 describe('E2E C6 - extension, no-show, breakdown', () => {
   it('extension: amend return +1 day reprices and keeps the car reserved', async () => {
-    const created = await request(app).post('/api/create-booking').set(auth(S.ownerToken))
+    const created = await appRequest(app).post('/api/create-booking').set(auth(S.ownerToken))
       .send(bookingPayload(S.carId, at(10), at(12), 600))
     expectStatus(created, 200)
     S.booking2Id = created.body._id
-    await request(app).post(`/api/bookings/${S.booking2Id}/confirm-reservation`)
+    await appRequest(app).post(`/api/bookings/${S.booking2Id}/confirm-reservation`)
       .set(auth(S.ownerToken)).send({})
-    const extended = await request(app).post(`/api/bookings/${S.booking2Id}/amend`)
+    const extended = await appRequest(app).post(`/api/bookings/${S.booking2Id}/amend`)
       .set(auth(S.ownerToken)).send({ reason: 'Client keeps the car one more day', to: at(13).toISOString() })
     expectStatus(extended, 200)
     const saved = await Booking.findById(S.booking2Id).lean() as any
@@ -561,24 +561,24 @@ describe('E2E C6 - extension, no-show, breakdown', () => {
   })
 
   it('no-show: too-early refused; after pickup+2h cancels and frees the car', async () => {
-    const created = await request(app).post('/api/create-booking').set(auth(S.ownerToken))
+    const created = await appRequest(app).post('/api/create-booking').set(auth(S.ownerToken))
       .send(bookingPayload(S.car2Id, at(1, 9), at(3, 9), 600))
     expectStatus(created, 200)
     const id = created.body._id
-    await request(app).post(`/api/bookings/${id}/confirm-reservation`).set(auth(S.ownerToken)).send({})
-    const early = await request(app).post(`/api/bookings/${id}/mark-no-show`)
+    await appRequest(app).post(`/api/bookings/${id}/confirm-reservation`).set(auth(S.ownerToken)).send({})
+    const early = await appRequest(app).post(`/api/bookings/${id}/mark-no-show`)
       .set(auth(S.ownerToken)).send({})
     expect([400, 409]).toContain(early.status)
     // Time travel (disposable fixture): pickup was 3h ago, no call answered.
     await Booking.updateOne({ _id: id }, { $set: { from: new Date(Date.now() - 3 * 3600000) } })
-    const marked = await request(app).post(`/api/bookings/${id}/mark-no-show`)
+    const marked = await appRequest(app).post(`/api/bookings/${id}/mark-no-show`)
       .set(auth(S.ownerToken)).send({})
     expectStatus(marked, 200)
     const saved = await Booking.findById(id).lean() as any
     expect(saved.status).toBe(bookcarsTypes.BookingStatus.Cancelled)
     expect(saved.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Cancelled)
     // Car is free for the same window again.
-    const rebook = await request(app).post('/api/create-booking').set(auth(S.ownerToken))
+    const rebook = await appRequest(app).post('/api/create-booking').set(auth(S.ownerToken))
       .send(bookingPayload(S.car2Id, at(1, 9), at(3, 9), 600))
     expectStatus(rebook, 200)
     S.booking3Id = rebook.body._id
@@ -586,19 +586,19 @@ describe('E2E C6 - extension, no-show, breakdown', () => {
 
   it('breakdown: active rental closes held, replacement born confirmed, settle both sides', async () => {
     // Activate booking3: confirm + pay + handover.
-    await request(app).post(`/api/bookings/${S.booking3Id}/confirm-reservation`)
+    await appRequest(app).post(`/api/bookings/${S.booking3Id}/confirm-reservation`)
       .set(auth(S.ownerToken)).send({})
     expect((await pay(S.booking3Id, 600, bookcarsTypes.RentalPaymentPurpose.Rent, 'rent3')).status).toBe(201)
     expect((await pay(S.booking3Id, 1500, bookcarsTypes.RentalPaymentPurpose.Deposit, 'dep3')).status).toBe(201)
     await fs.writeFile(path.resolve(env.CDN_CONTRACTS, `inspection_${S.booking3Id}_handover.jpg`), jpeg)
-    const handed = await request(app).post(`/api/contract-operations/${S.booking3Id}/handover`)
+    const handed = await appRequest(app).post(`/api/contract-operations/${S.booking3Id}/handover`)
       .set(auth(S.ownerToken)).send({
         occurredAt: new Date().toISOString(), odometer: 50100, fuelLevel: 80,
         condition: 'Clean', photoFiles: ['handover.jpg'],
       })
     expectStatus(handed, 201)
 
-    const broken = await request(app).post(`/api/bookings/${S.booking3Id}/breakdown`)
+    const broken = await appRequest(app).post(`/api/bookings/${S.booking3Id}/breakdown`)
       .set(auth(S.ownerToken)).send({
         reason: 'Gearbox failure on the road',
         replacement: {
@@ -616,7 +616,7 @@ describe('E2E C6 - extension, no-show, breakdown', () => {
     expect(replacement.breakdown.previousBooking.toString()).toBe(S.booking3Id)
     S.replacementId = replacement._id.toString()
 
-    const settled = await request(app).post(`/api/bookings/${S.booking3Id}/breakdown/settle`)
+    const settled = await appRequest(app).post(`/api/bookings/${S.booking3Id}/breakdown/settle`)
       .set(auth(S.ownerToken)).send({})
     expectStatus(settled, 200)
     expect((await Booking.findById(S.replacementId).lean() as any).breakdown.settlementStatus).toBe('settled')
@@ -625,7 +625,7 @@ describe('E2E C6 - extension, no-show, breakdown', () => {
 
 describe('E2E C7 - maintenance complete-next', () => {
   it('schedule create -> complete-service rolls next due (date+km) exactly once', async () => {
-    const created = await request(app).post('/api/maintenance-schedules').set(auth(S.ownerToken)).send({
+    const created = await appRequest(app).post('/api/maintenance-schedules').set(auth(S.ownerToken)).send({
       car: S.carId, title: 'E2E oil service', type: bookcarsTypes.MaintenanceExpenseType.Oil,
       intervalDays: 180, intervalKm: 10000,
       lastServiceDate: at(-170).toISOString(), lastServiceMileage: 40000,
@@ -633,11 +633,11 @@ describe('E2E C7 - maintenance complete-next', () => {
     })
     expectStatus(created, 201)
     const scheduleId = created.body._id
-    const complete = () => request(app).post(`/api/maintenance-schedules/${scheduleId}/complete-service`)
+    const complete = () => appRequest(app).post(`/api/maintenance-schedules/${scheduleId}/complete-service`)
       .set(auth(S.ownerToken)).send({ serviceDate: new Date().toISOString(), odometerKm: 50320 })
     expect((await complete()).status).toBe(200)
     expect((await complete()).status).toBe(409)
-    const list = await request(app).get(`/api/maintenance-schedules?car=${S.carId}`)
+    const list = await appRequest(app).get(`/api/maintenance-schedules?car=${S.carId}`)
       .set(auth(S.ownerToken))
     expect(list.status).toBe(200)
     const rows = Array.isArray(list.body) ? list.body : list.body.resultData || []
@@ -649,41 +649,41 @@ describe('E2E C7 - maintenance complete-next', () => {
 
 describe('E2E C8 - trash/restore booking, car, client', () => {
   it('booking trash -> trashed list -> restore exact; car + client same', async () => {
-    const trashed = await request(app).post('/api/trash-bookings').set(auth(S.ownerToken))
+    const trashed = await appRequest(app).post('/api/trash-bookings').set(auth(S.ownerToken))
       .send({ ids: [S.booking2Id], reason: 'E2E trash test' })
     expect(trashed.status).toBe(200)
     expect((await Booking.findById(S.booking2Id).lean() as any).deletedAt).toBeTruthy()
-    const list = await request(app).post('/api/trashed-bookings/1/10/fr')
+    const list = await appRequest(app).post('/api/trashed-bookings/1/10/fr')
       .set(auth(S.ownerToken)).send({ suppliers: [S.agencyId], statuses: Object.values(bookcarsTypes.BookingStatus) })
     expect(list.status).toBe(200)
-    const restored = await request(app).post('/api/restore-bookings').set(auth(S.ownerToken))
+    const restored = await appRequest(app).post('/api/restore-bookings').set(auth(S.ownerToken))
       .send({ ids: [S.booking2Id] })
     expect(restored.status).toBe(200)
     expect((await Booking.findById(S.booking2Id).lean() as any).deletedAt).toBeFalsy()
 
     // Fresh disposable car + client for trash (live ones carry history).
     await fs.writeFile(path.join(path.resolve(env.CDN_TEMP_CARS), 'e2e-car3.jpg'), jpeg)
-    const car3 = await request(app).post('/api/create-car').set(auth(S.ownerToken))
+    const car3 = await appRequest(app).post('/api/create-car').set(auth(S.ownerToken))
       .send({ ...carPayload(`E2E-${suffix.slice(0, 6)}-C`), image: 'e2e-car3.jpg' })
     expect(car3.status).toBe(200)
-    expect((await request(app).post(`/api/trash-car/${car3.body._id}`)
+    expect((await appRequest(app).post(`/api/trash-car/${car3.body._id}`)
       .set(auth(S.ownerToken)).send({ reason: 'E2E trash' })).status).toBe(200)
     expect((await Car.findById(car3.body._id).lean() as any).deletedAt).toBeTruthy()
-    expect((await request(app).post(`/api/restore-car/${car3.body._id}`)
+    expect((await appRequest(app).post(`/api/restore-car/${car3.body._id}`)
       .set(auth(S.ownerToken)).send({})).status).toBe(200)
     expect((await Car.findById(car3.body._id).lean() as any).deletedAt).toBeFalsy()
 
     const client2Email = `e2ec-trash-client-${suffix}@test.bookcars.ma`
-    const client2 = await request(app).post('/api/create-user').set(auth(S.ownerToken)).send({
+    const client2 = await appRequest(app).post('/api/create-user').set(auth(S.ownerToken)).send({
       email: client2Email, fullName: 'E2E Trash Client', language: 'fr',
       phone: '+212612345670', type: bookcarsTypes.UserType.User, supplier: S.agencyId,
     })
     expect(client2.status).toBe(200)
     const client2Id = (await User.findOne({ email: client2Email }).lean() as any)._id.toString()
-    expect((await request(app).post('/api/trash-users').set(auth(S.ownerToken))
+    expect((await appRequest(app).post('/api/trash-users').set(auth(S.ownerToken))
       .send({ ids: [client2Id], reason: 'E2E trash' })).status).toBe(200)
     expect((await User.findById(client2Id).lean() as any).deletedAt).toBeTruthy()
-    expect((await request(app).post('/api/restore-users').set(auth(S.ownerToken))
+    expect((await appRequest(app).post('/api/restore-users').set(auth(S.ownerToken))
       .send({ ids: [client2Id] })).status).toBe(200)
     expect((await User.findById(client2Id).lean() as any).deletedAt).toBeFalsy()
   })
@@ -692,53 +692,53 @@ describe('E2E C8 - trash/restore booking, car, client', () => {
 describe('E2E C9 - role permissions + sign-out', () => {
   it('readonly reads but cannot create booking/car/client or record payment; counter cannot export reports; manager can', async () => {
     const ro = auth(S.readonlyToken)
-    const read = await request(app).post('/api/bookings/1/10/fr')
+    const read = await appRequest(app).post('/api/bookings/1/10/fr')
       .set(ro).send({ suppliers: [S.agencyId], statuses: Object.values(bookcarsTypes.BookingStatus) })
     expect(read.status).toBe(200)
-    expect((await request(app).post('/api/create-booking').set(ro)
+    expect((await appRequest(app).post('/api/create-booking').set(ro)
       .send(bookingPayload(S.carId, at(30), at(32), 600))).status).toBe(403)
-    expect((await request(app).post('/api/create-car').set(ro)
+    expect((await appRequest(app).post('/api/create-car').set(ro)
       .send(carPayload(`E2E-${suffix.slice(0, 6)}-D`))).status).toBe(403)
-    expect((await request(app).post('/api/create-user').set(ro).send({
+    expect((await appRequest(app).post('/api/create-user').set(ro).send({
       email: `e2ec-ro-${suffix}@test.bookcars.ma`, fullName: 'RO Client', language: 'fr',
       phone: '+212612345671', type: bookcarsTypes.UserType.User, supplier: S.agencyId,
     })).status).toBe(403)
-    expect((await request(app).post('/api/rental-payments').set(ro).send({
+    expect((await appRequest(app).post('/api/rental-payments').set(ro).send({
       booking: S.booking2Id, date: new Date().toISOString(), amount: 10,
       method: bookcarsTypes.RentalPaymentMethod.Cash,
       purpose: bookcarsTypes.RentalPaymentPurpose.Rent, idempotencyKey: key('ro-pay'),
     })).status).toBe(403)
 
     // Counter: daily work yes, revenue export no.
-    const counterCsv = await request(app).get('/api/reports/summary.csv').set(auth(S.counterToken))
+    const counterCsv = await appRequest(app).get('/api/reports/summary.csv').set(auth(S.counterToken))
     expect(counterCsv.status).toBe(403)
-    const managerCsv = await request(app).get('/api/reports/summary.csv').set(auth(S.managerToken))
+    const managerCsv = await appRequest(app).get('/api/reports/summary.csv').set(auth(S.managerToken))
     expect(managerCsv.status).toBe(200)
 
     // Cross-agency: a second agency owner cannot read this booking.
     const otherEmail = `e2ec-other-${suffix}@test.bookcars.ma`
-    await request(app).post('/api/create-user').set(auth(S.adminToken)).send({
+    await appRequest(app).post('/api/create-user').set(auth(S.adminToken)).send({
       email: otherEmail, password: 'OtherPass123', fullName: 'E2E Other Agency',
       language: 'fr', type: bookcarsTypes.UserType.Supplier, phone: '+212661234568',
     })
     const other = await signin('admin', otherEmail, 'OtherPass123')
     const otherToken = tokenOf(other)
-    const cross = await request(app).get(`/api/booking/${S.bookingId}/fr`).set(auth(otherToken))
+    const cross = await appRequest(app).get(`/api/booking/${S.bookingId}/fr`).set(auth(otherToken))
     expect([403, 404]).toContain(cross.status)
     // No token at all: guest-capability route refuses (403, no data).
-    expect([401, 403]).toContain((await request(app).get(`/api/booking/${S.bookingId}/fr`)).status)
+    expect([401, 403]).toContain((await appRequest(app).get(`/api/booking/${S.bookingId}/fr`)).status)
   })
 
   it('sign-out revokes the session: same token refused afterwards', async () => {
     const good = await signin('admin', S.managerEmail, 'StaffPass123')
     expect(good.status).toBe(200)
     const token = tokenOf(good)
-    const before = await request(app).post('/api/bookings/1/10/fr')
+    const before = await appRequest(app).post('/api/bookings/1/10/fr')
       .set(auth(token)).send({ suppliers: [S.agencyId], statuses: Object.values(bookcarsTypes.BookingStatus) })
     expect(before.status).toBe(200)
-    const out = await request(app).post('/api/sign-out').set(auth(token)).send({})
+    const out = await appRequest(app).post('/api/sign-out').set(auth(token)).send({})
     expect([200, 204]).toContain(out.status)
-    const after = await request(app).post('/api/bookings/1/10/fr')
+    const after = await appRequest(app).post('/api/bookings/1/10/fr')
       .set(auth(token)).send({ suppliers: [S.agencyId], statuses: Object.values(bookcarsTypes.BookingStatus) })
     expect(after.status).toBe(401)
   })

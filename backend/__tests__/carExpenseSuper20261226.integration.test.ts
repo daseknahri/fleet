@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -59,10 +59,10 @@ const makeStaff = async (label: string, role: bookcarsTypes.AgencyRole) => {
   membershipIds.push(membership._id)
   return authHelper.encryptJWT({ id: user._id.toString() })
 }
-const post = (path: string, token = ownerToken) => request(app).post(path).set(env.X_ACCESS_TOKEN, token)
-const put = (path: string, token = ownerToken) => request(app).put(path).set(env.X_ACCESS_TOKEN, token)
-const get = (path: string, token = ownerToken) => request(app).get(path).set(env.X_ACCESS_TOKEN, token)
-const del = (path: string, token = ownerToken) => request(app).delete(path).set(env.X_ACCESS_TOKEN, token)
+const post = (path: string, token = ownerToken) => appRequest(app).post(path).set(env.X_ACCESS_TOKEN, token)
+const put = (path: string, token = ownerToken) => appRequest(app).put(path).set(env.X_ACCESS_TOKEN, token)
+const get = (path: string, token = ownerToken) => appRequest(app).get(path).set(env.X_ACCESS_TOKEN, token)
+const del = (path: string, token = ownerToken) => appRequest(app).delete(path).set(env.X_ACCESS_TOKEN, token)
 
 beforeAll(async () => {
   await databaseHelper.connect(env.DB_URI, false, false)
@@ -144,7 +144,7 @@ describe('car expense supercategories', () => {
       expect(due.status === 403
         || !(due.body.items || []).some((r: any) => r.superCategory === 'credit')).toBe(true)
     }
-    const publicCar = await request(app).get(`/api/car/${car._id}/fr`)
+    const publicCar = await appRequest(app).get(`/api/car/${car._id}/fr`)
     expect(publicCar.body.financing).toBeUndefined()
     expect(publicCar.body.documents).toBeUndefined()
 

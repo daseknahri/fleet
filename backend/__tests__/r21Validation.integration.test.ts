@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import * as databaseHelper from '../src/utils/databaseHelper'
 import app from '../src/app'
 import * as env from '../src/config/env.config'
@@ -28,7 +28,7 @@ afterAll(async () => {
   await databaseHelper.close()
 })
 
-const post = (path: string, body: object) => request(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN).send(body)
+const post = (path: string, body: object) => appRequest(app).post(path).set(env.X_ACCESS_TOKEN, TOKEN).send(body)
 
 describe('R21 malformed body validation', () => {
   it('getBookings rejects malformed suppliers/filter/car/location/date', async () => {
@@ -52,11 +52,11 @@ describe('R21 malformed body validation', () => {
   })
 
   it('signin malformed body is generic 204, activate malformed is 400', async () => {
-    expect((await request(app).post('/api/sign-in/admin').send({})).status).toBe(204)
-    expect((await request(app).post('/api/sign-in/admin').send({ email: 123, password: 'x' })).status).toBe(204)
-    expect((await request(app).post('/api/sign-in/admin').send({ email: { $gt: '' }, password: 'x' })).status).toBe(204)
-    expect((await request(app).post('/api/sign-in/admin').send({ email: 'a@b.ma', password: 123 })).status).toBe(204)
-    expect((await request(app).post('/api/activate').send({})).status).toBe(400)
-    expect((await request(app).post('/api/activate').send({ userId: 'nope', token: 'x' })).status).toBe(400)
+    expect((await appRequest(app).post('/api/sign-in/admin').send({})).status).toBe(204)
+    expect((await appRequest(app).post('/api/sign-in/admin').send({ email: 123, password: 'x' })).status).toBe(204)
+    expect((await appRequest(app).post('/api/sign-in/admin').send({ email: { $gt: '' }, password: 'x' })).status).toBe(204)
+    expect((await appRequest(app).post('/api/sign-in/admin').send({ email: 'a@b.ma', password: 123 })).status).toBe(204)
+    expect((await appRequest(app).post('/api/activate').send({})).status).toBe(400)
+    expect((await appRequest(app).post('/api/activate').send({ userId: 'nope', token: 'x' })).status).toBe(400)
   })
 })
