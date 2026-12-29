@@ -9,6 +9,7 @@ import Car from '../src/models/Car'
 import Location from '../src/models/Location'
 import LocationValue from '../src/models/LocationValue'
 import Agent from '../src/models/Agent'
+import RentalPayment from '../src/models/RentalPayment'
 import { fifoBookingRefs, getAgentFigures, getAgentKpis } from '../src/utils/agentCommission'
 
 // Lane C 28 Dec 2026 (Car-Pro money/collections audit) — a trashed
@@ -29,6 +30,7 @@ const fixtureLocationIds: mongoose.Types.ObjectId[] = []
 const fixtureLocationValueIds: mongoose.Types.ObjectId[] = []
 const fixtureBookingIds: mongoose.Types.ObjectId[] = []
 const fixtureAgentIds: mongoose.Types.ObjectId[] = []
+const fixturePaymentIds: mongoose.Types.ObjectId[] = []
 
 let supplierId: string
 let agentId: string
@@ -99,6 +101,17 @@ beforeAll(async () => {
   const live = await makeBooking({})
   liveBookingId = live._id.toString()
   fixtureBookingIds.push(live._id)
+  // Round 2 Money B1: payable unlocks only on rent collected, so the
+  // live booking carries a posted rent leg for its full 1000.
+  const livePayment = await RentalPayment.create({
+    supplier: supplier._id, booking: live._id, date: new Date(), amount: 1000,
+    currency: 'MAD', method: bookcarsTypes.RentalPaymentMethod.BankTransfer,
+    purpose: bookcarsTypes.RentalPaymentPurpose.Rent,
+    direction: bookcarsTypes.RentalPaymentDirection.Credit,
+    source: bookcarsTypes.RentalPaymentSource.Manual,
+    status: bookcarsTypes.RentalPaymentStatus.Posted,
+  } as any)
+  fixturePaymentIds.push(livePayment._id)
   const trashed = await makeBooking({ deletedAt: new Date(), deletedBy: supplier._id, deleteReason: 'Lane C test trash' })
   trashedBookingId = trashed._id.toString()
   fixtureBookingIds.push(trashed._id)
@@ -110,6 +123,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  await RentalPayment.deleteMany({ _id: { $in: fixturePaymentIds } })
   await Booking.deleteMany({ _id: { $in: fixtureBookingIds } })
   await Agent.deleteMany({ _id: { $in: fixtureAgentIds } })
   await Car.deleteMany({ _id: { $in: fixtureCarIds } })
@@ -123,6 +137,8 @@ describe('agent commission excludes trashed bookings (Lane C 28 Dec 2026)', () =
   test('figures count only the live booking (trashed + cancelled excluded)', async () => {
     const figures = await getAgentFigures(supplierId, agentId)
     expect(figures.gross).toBe(100)
+    expect(figures.accrued).toBe(100)
+    expect(figures.payable).toBe(100)
     expect(figures.due).toBe(100)
     expect(figures.rentalBrought).toBe(1000)
   })
@@ -143,7 +159,11 @@ describe('agent commission excludes trashed bookings (Lane C 28 Dec 2026)', () =
     await Booking.updateOne({ _id: trashedBookingId }, { $set: { deletedAt: null } })
     const figures = await getAgentFigures(supplierId, agentId)
     expect(figures.gross).toBe(200)
-    expect(figures.due).toBe(200)
+    expect(figures.accrued).toBe(200)
+    // Restored but unpaid: accrues again, payable/due stay at the
+    // collected booking's 100 (Round 2 Money B1).
+    expect(figures.payable).toBe(100)
+    expect(figures.due).toBe(100)
     expect(figures.rentalBrought).toBe(2000)
     await Booking.updateOne({ _id: trashedBookingId }, { $set: { deletedAt: new Date() } })
   })

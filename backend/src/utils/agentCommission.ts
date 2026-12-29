@@ -3,6 +3,13 @@ import * as bookcarsTypes from ':bookcars-types'
 import Agent from '../models/Agent'
 import AgentSettlement from '../models/AgentSettlement'
 import Booking from '../models/Booking'
+import RentalPayment from '../models/RentalPayment'
+import User from '../models/User'
+import * as env from '../config/env.config'
+import { postedStatusOr } from './postedStatus'
+import { resolveVatRatePercent, vatAmountMinor } from './fiscal'
+import { currencyExponent } from './paymentAmount'
+import { wallDaysBetween } from './casablancaWall'
 
 /**
  * GA-PAR-07 — the ONE definition of apporteur commission money.
@@ -20,27 +27,71 @@ import Booking from '../models/Booking'
  * rounding, cf. invoiceCreation). Later edits to the agent's default terms
  * never rewrite an existing booking's snapshot.
  *
- * OUTSTANDING (due) for one agent — the single definition used by the
- * agent list, the KPI strip and settle validation alike:
- *   due = Σ Booking.agent.amount over the agency's bookings carrying the
- *         agent, EXCLUDING bookings whose status is Void or Cancelled
- *         and trashed bookings (deletedAt set — the same exclusion every
- *         other money surface applies: receivables, collections, reports),
- *         − Σ AgentSettlement.amount for the agent.
+ * Round 2 Money B1 (28 Dec 2026, hard-questions §4 ruling) — ACCRUED vs
+ * PAYABLE split. Commission accrues on booking but is PAYABLE only in
+ * proportion to rent actually collected; settling drawer cash against a
+ * Pending/Draft/unpaid booking is refused. Per booking:
  *
- * RENTAL BROUGHT for one agent = Σ (financialSnapshot.rentalTotal, else
- * price) over the SAME booking set.
+ *   rentalTotal  = financialSnapshot.rentalTotal, else price — the CURRENT
+ *                  figure, so an amendment or an early return (both
+ *                  re-price rentalTotal and `to`) re-rates the commission
+ *                  instead of leaving the creation snapshot stale.
+ *   accruedBase  = computeCommissionAmount(mode, value, rentalTotal,
+ *                  days(from, to)) re-rated as above; a legacy snapshot
+ *                  without a usable mode/value falls back to its stored
+ *                  amount.
+ *   rentDue      = rentalTotal + VAT on the rent (supplier VAT rate, the
+ *                  contractReceivable definition) — extras folded into
+ *                  rentalTotal (one-way/delivery) are in the base;
+ *                  caution, fines and damage charges never are.
+ *   collected    = net POSTED Rent-purpose legs (postedStatusOr; a legacy
+ *                  null purpose is Rent; Credit +, Debit −, so a refund
+ *                  reversal claws collected back), clamped to [0, rentDue].
+ *                  Deposit / Charge / ChargeCash legs never unlock
+ *                  commission. One exception: on a cancelled/no-show
+ *                  booking the recorded deposit top-up kept toward the
+ *                  first day (cancellationRecord.forfeitedAmount) IS rent
+ *                  collected, so it is added before the clamp.
+ *   ratio        = collected / rentDue (rentDue 0 on a live booking means
+ *                  nothing is owed, ratio 1; on a cancelled booking with
+ *                  nothing kept, ratio 0).
+ *   payable      = accruedBase x ratio, rounded to 2 decimals. Unpaid =
+ *                  0 payable, partial payment = partial unlock, paid in
+ *                  full = the whole accrued amount.
+ *   accrued      = accruedBase on a live booking; on a Cancelled booking
+ *                  (incl. no-show) it collapses to the payable figure —
+ *                  only the kept/collected part was ever earned, a fully
+ *                  refunded cancellation accrues 0.
  *
- * COMMISSIONS THIS MONTH (KPI) = Σ Booking.agent.amount over bookings of
- * the agency carrying any agent, CREATED in the current Africa/Casablanca
- * calendar month (same Void/Cancelled exclusion).
+ * Counted set: the agency's bookings carrying the agent, excluding Void
+ * holds and trashed bookings (deletedAt set — the same exclusion every
+ * other money surface applies). Cancelled bookings stay in the set at
+ * their re-rated (kept-money) figure above.
+ *
+ * Agent figures:
+ *   accrued = Σ accrued, payable = Σ payable, settled = Σ settlements,
+ *   due     = payable − settled. `due` is the ONLY settleable balance.
+ *             It can go negative when a refund/cancellation claws back
+ *             commission that was already settled (or a legacy settlement
+ *             was paid on booking under the old rule): settled history is
+ *             preserved untouched and the negative due is the clawback
+ *             still owed back / to offset against future payable. No new
+ *             settlement is accepted while due <= 0.
+ *   gross   = accrued (legacy field name, kept for existing consumers).
+ *
+ * RENTAL BROUGHT = Σ rentalTotal over the LIVE (non-Cancelled) counted
+ * bookings — a cancelled rental was not brought.
+ *
+ * COMMISSIONS THIS MONTH (KPI) = Σ accrued over live bookings of the
+ * agency carrying any agent, CREATED in the current Africa/Casablanca
+ * calendar month. KPI totalDue = Σ max(0, due) per agent (one agent's
+ * clawback never reduces what another agent can be paid).
  */
 
 export const AGENT_TIMEZONE = 'Africa/Casablanca'
 
 const EXCLUDED_STATUSES: bookcarsTypes.BookingStatus[] = [
   bookcarsTypes.BookingStatus.Void,
-  bookcarsTypes.BookingStatus.Cancelled,
 ]
 
 export const roundMoney = (value: number) => Number(value.toFixed(2))
@@ -133,17 +184,154 @@ const agentBookingsFilter = (supplierId: string | mongoose.Types.ObjectId, agent
   // (deletedAt: null), but commission due did not, so the agency could
   // settle (pay cash out of the drawer) commission on a contract that
   // no longer exists in any other money view. Restore brings it back.
+  // Cancelled bookings are NOT excluded any more (Round 2 Money B1):
+  // they count at their kept-money figure, 0 when fully refunded.
   deletedAt: null,
 })
 
+interface CommissionBookingRow {
+  _id: mongoose.Types.ObjectId
+  status?: string
+  from?: Date
+  to?: Date
+  price?: number
+  financialSnapshot?: { rentalTotal?: number, baseCurrency?: string }
+  agent?: { mode?: bookcarsTypes.CommissionMode, value?: number, amount?: number }
+  cancellationRecord?: { forfeitedAmount?: number }
+  createdAt?: Date
+}
+
+export interface BookingCommission {
+  bookingId: string
+  /** Re-rated accrued commission (cancelled: kept-money figure only). */
+  accrued: number
+  /** Accrued unlocked by rent collected — the settleable part. */
+  payable: number
+  rentalTotal: number
+  /** Rent collected toward commission, clamped to [0, rentDue]. */
+  collected: number
+  rentDue: number
+  cancelled: boolean
+}
+
+/**
+ * The per-booking accrued/payable derivation (see the header). Pure:
+ * `collectedRent` is the net posted Rent-leg total for the booking and
+ * `vatRatePercent` the supplier's effective VAT rate.
+ */
+export const commissionForBooking = (
+  booking: CommissionBookingRow,
+  collectedRent: number,
+  vatRatePercent: number,
+): BookingCommission => {
+  const rentalTotal = Number(booking.financialSnapshot?.rentalTotal ?? booking.price ?? 0)
+  const currency = (booking.financialSnapshot?.baseCurrency || env.BASE_CURRENCY).toUpperCase()
+  const exponent = currencyExponent(currency)
+  const rentDue = roundMoney(rentalTotal + vatAmountMinor(rentalTotal, currency, vatRatePercent) / (10 ** exponent))
+  const cancelled = booking.status === bookcarsTypes.BookingStatus.Cancelled
+  const days = booking.from && booking.to
+    ? Math.max(0, wallDaysBetween(booking.from, booking.to) || 0)
+    : 0
+  const accruedBase = booking.agent && isValidCommission(booking.agent.mode, booking.agent.value)
+    ? computeCommissionAmount(booking.agent.mode as bookcarsTypes.CommissionMode, booking.agent.value as number, rentalTotal, days)
+    : roundMoney(booking.agent?.amount || 0)
+  const forfeited = cancelled ? Math.max(0, Number(booking.cancellationRecord?.forfeitedAmount || 0)) : 0
+  const collected = Math.min(Math.max(0, collectedRent + forfeited), Math.max(0, rentDue))
+  const ratio = rentDue > 0 ? collected / rentDue : (cancelled && collected <= 0 ? 0 : 1)
+  const payable = roundMoney(accruedBase * ratio)
+  return {
+    bookingId: booking._id.toString(),
+    accrued: cancelled ? payable : accruedBase,
+    payable,
+    rentalTotal: roundMoney(rentalTotal),
+    collected: roundMoney(collected),
+    rentDue,
+    cancelled,
+  }
+}
+
+/** Net posted Rent-purpose legs per booking (the collected definition). */
+const collectedRentByBooking = async (bookingIds: mongoose.Types.ObjectId[]): Promise<Map<string, number>> => {
+  const result = new Map<string, number>()
+  if (bookingIds.length === 0) {
+    return result
+  }
+  const rows = await RentalPayment.aggregate<{ _id: mongoose.Types.ObjectId, total: number }>([
+    {
+      $match: {
+        booking: { $in: bookingIds },
+        $or: postedStatusOr,
+        // Rent purpose only (legacy null/missing purpose is Rent, the
+        // contractReceivable $ifNull rule). Deposit/Charge/ChargeCash
+        // legs — caution, damage, fines — never unlock commission.
+        $expr: {
+          $eq: [
+            { $ifNull: ['$purpose', bookcarsTypes.RentalPaymentPurpose.Rent] },
+            bookcarsTypes.RentalPaymentPurpose.Rent,
+          ],
+        },
+      },
+    },
+    {
+      $group: {
+        _id: '$booking',
+        total: {
+          $sum: {
+            $cond: [
+              { $eq: ['$direction', bookcarsTypes.RentalPaymentDirection.Debit] },
+              { $multiply: ['$amount', -1] },
+              '$amount',
+            ],
+          },
+        },
+      },
+    },
+  ])
+  for (const row of rows) {
+    result.set(row._id.toString(), Number(row.total || 0))
+  }
+  return result
+}
+
+const supplierVatRate = async (supplierId: string | mongoose.Types.ObjectId): Promise<number> => {
+  const supplier = await User.findById(supplierId).select('vatEnabled vatRate').lean()
+  return resolveVatRatePercent(supplier)
+}
+
+const BOOKING_SELECT = '_id status from to price financialSnapshot agent cancellationRecord createdAt'
+
+/** Per-booking commission rows for one agent, oldest booking first. */
+export const getAgentBookingCommissions = async (
+  supplierId: string | mongoose.Types.ObjectId,
+  agentId: string | mongoose.Types.ObjectId,
+): Promise<BookingCommission[]> => {
+  const [bookings, vatRate] = await Promise.all([
+    Booking.find(agentBookingsFilter(supplierId, agentId))
+      .select(BOOKING_SELECT)
+      .sort({ createdAt: 1 })
+      .lean() as unknown as Promise<CommissionBookingRow[]>,
+    supplierVatRate(supplierId),
+  ])
+  const collected = await collectedRentByBooking(bookings.map((booking) => booking._id))
+  return bookings.map((booking) => commissionForBooking(
+    booking,
+    collected.get(booking._id.toString()) || 0,
+    vatRate,
+  ))
+}
+
 export interface AgentFigures {
-  /** Σ snapshot commissions over the counted booking set. */
+  /** Σ re-rated accrued commissions (legacy name for `accrued`). */
   gross: number
-  /** Σ settlements recorded for the agent. */
+  /** Σ accrued — earned/expected, not yet necessarily payable. */
+  accrued: number
+  /** Σ payable — accrued unlocked by rent collected, before settlements. */
+  payable: number
+  /** Σ settlements recorded for the agent (history, never rewritten). */
   settled: number
-  /** gross − settled (the outstanding definition above). */
+  /** payable − settled: the only settleable balance (negative = clawback). */
   due: number
-  /** Σ rental totals over the counted booking set. */
+  /** Σ rental totals over the live counted bookings. */
   rentalBrought: number
 }
 
@@ -151,19 +339,18 @@ export const getAgentFigures = async (
   supplierId: string | mongoose.Types.ObjectId,
   agentId: string | mongoose.Types.ObjectId,
 ): Promise<AgentFigures> => {
-  const [bookings, settlements] = await Promise.all([
-    Booking.find(agentBookingsFilter(supplierId, agentId)).select('agent price financialSnapshot').lean() as unknown as Array<{
-      agent?: { amount?: number }, price?: number, financialSnapshot?: { rentalTotal?: number },
-    }>,
-    AgentSettlement.find({ supplier: supplierId, agent: agentId }).select('amount').lean() as unknown as Array<{ amount?: number }>,
+  const [rows, settlements] = await Promise.all([
+    getAgentBookingCommissions(supplierId, agentId),
+    AgentSettlement.find({ supplier: supplierId, agent: agentId }).select('amount').lean() as unknown as Promise<Array<{ amount?: number }>>,
   ])
-  const gross = roundMoney(bookings.reduce((sum, booking) => sum + (booking.agent?.amount || 0), 0))
-  const rentalBrought = roundMoney(bookings.reduce(
-    (sum, booking) => sum + (booking.financialSnapshot?.rentalTotal ?? booking.price ?? 0),
+  const accrued = roundMoney(rows.reduce((sum, row) => sum + row.accrued, 0))
+  const payable = roundMoney(rows.reduce((sum, row) => sum + row.payable, 0))
+  const rentalBrought = roundMoney(rows.reduce(
+    (sum, row) => sum + (row.cancelled ? 0 : row.rentalTotal),
     0,
   ))
   const settled = roundMoney(settlements.reduce((sum, settlement) => sum + (settlement.amount || 0), 0))
-  return { gross, settled, due: roundMoney(gross - settled), rentalBrought }
+  return { gross: accrued, accrued, payable, settled, due: roundMoney(payable - settled), rentalBrought }
 }
 
 /** UTC instants bounding the current Africa/Casablanca calendar month. */
@@ -206,7 +393,12 @@ export const casablancaMonthRange = (now: Date = new Date()): { start: Date, end
 }
 
 export interface AgentKpiFigures {
+  /** Σ max(0, payable − settled) — cash that can be settled now. */
   totalDue: number
+  totalAccrued: number
+  totalPayable: number
+  totalSettled: number
+  /** Accrued on live bookings created this Casablanca month. */
   commissionsThisMonth: number
   rentalBrought: number
   activeAgents: number
@@ -217,26 +409,42 @@ export const getAgentKpis = async (supplierId?: string | mongoose.Types.ObjectId
   const agentFilter = supplierId ? { supplier: supplierId } : {}
   const agents = await Agent.find(agentFilter).select('_id active supplier').lean()
   let totalDue = 0
+  let totalAccrued = 0
+  let totalPayable = 0
+  let totalSettled = 0
   let rentalBrought = 0
   for (const agent of agents) {
     const figures = await getAgentFigures(agent.supplier as mongoose.Types.ObjectId, agent._id)
-    totalDue += figures.due
+    totalDue += Math.max(0, figures.due)
+    totalAccrued += figures.accrued
+    totalPayable += figures.payable
+    totalSettled += figures.settled
     rentalBrought += figures.rentalBrought
   }
   const { start, end } = casablancaMonthRange()
   const monthFilter: Record<string, unknown> = {
     'agent.agent': { $exists: true },
-    status: { $nin: EXCLUDED_STATUSES },
+    status: { $nin: [bookcarsTypes.BookingStatus.Void, bookcarsTypes.BookingStatus.Cancelled] },
     deletedAt: null,
     createdAt: { $gte: start, $lt: end },
   }
   if (supplierId) {
     monthFilter.supplier = supplierId
   }
-  const monthBookings = await Booking.find(monthFilter).select('agent').lean() as unknown as Array<{ agent?: { amount?: number } }>
-  const commissionsThisMonth = roundMoney(monthBookings.reduce((sum, booking) => sum + (booking.agent?.amount || 0), 0))
+  const monthBookings = await Booking.find(monthFilter)
+    .select(`${BOOKING_SELECT} supplier`)
+    .lean() as unknown as Array<CommissionBookingRow & { supplier: mongoose.Types.ObjectId }>
+  // Accrued re-rates from the current rental total; VAT does not enter
+  // the live accrued figure, so no collected/VAT lookup is needed here.
+  const commissionsThisMonth = roundMoney(monthBookings.reduce(
+    (sum, booking) => sum + commissionForBooking(booking, 0, 0).accrued,
+    0,
+  ))
   return {
     totalDue: roundMoney(totalDue),
+    totalAccrued: roundMoney(totalAccrued),
+    totalPayable: roundMoney(totalPayable),
+    totalSettled: roundMoney(totalSettled),
     commissionsThisMonth,
     rentalBrought: roundMoney(rentalBrought),
     activeAgents: agents.filter((agent) => agent.active).length,
@@ -244,10 +452,12 @@ export const getAgentKpis = async (supplierId?: string | mongoose.Types.ObjectId
 }
 
 /**
- * FIFO allocation of a new settlement across the agent's counted bookings,
- * oldest booking first, skipping what earlier settlements already covered.
- * Returns the ids of the bookings this payment covers (the bookingRefs
- * record — an allocation record, not a per-booking split of the amount).
+ * FIFO allocation of a new settlement across the agent's PAYABLE
+ * commission only, oldest booking first, skipping what earlier
+ * settlements already covered and every booking with nothing payable
+ * (unpaid / fully refunded / trashed). Returns the ids of the bookings
+ * this payment covers (the bookingRefs record — an allocation record,
+ * not a per-booking split of the amount).
  */
 export const fifoBookingRefs = async (
   supplierId: string | mongoose.Types.ObjectId,
@@ -255,23 +465,19 @@ export const fifoBookingRefs = async (
   amount: number,
   alreadySettled: number,
 ): Promise<mongoose.Types.ObjectId[]> => {
-  const bookings = await Booking.find(agentBookingsFilter(supplierId, agentId))
-    .select('_id agent createdAt')
-    .sort({ createdAt: 1 })
-    .lean() as unknown as Array<{ _id: mongoose.Types.ObjectId, agent?: { amount?: number } }>
+  const rows = await getAgentBookingCommissions(supplierId, agentId)
   const refs: mongoose.Types.ObjectId[] = []
   let settledRemaining = alreadySettled
   let toAllocate = amount
-  for (const booking of bookings) {
+  for (const row of rows) {
     if (toAllocate <= 0) {
       break
     }
-    const bookingAmount = booking.agent?.amount || 0
-    const coveredBefore = Math.min(bookingAmount, Math.max(0, settledRemaining))
+    const coveredBefore = Math.min(row.payable, Math.max(0, settledRemaining))
     settledRemaining -= coveredBefore
-    const uncovered = roundMoney(bookingAmount - coveredBefore)
+    const uncovered = roundMoney(row.payable - coveredBefore)
     if (uncovered > 0) {
-      refs.push(booking._id)
+      refs.push(new mongoose.Types.ObjectId(row.bookingId))
       toAllocate = roundMoney(toAllocate - uncovered)
     }
   }

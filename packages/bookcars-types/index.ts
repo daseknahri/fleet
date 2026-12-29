@@ -2624,8 +2624,14 @@ export interface Agent {
   commissionValue: number
   active: boolean
   notes?: string
-  /** Server-computed Σ snapshot commissions − Σ settlements (list/get enrichment). */
+  /** Server-computed payable − settled: the only settleable balance (list/get enrichment). Negative = clawback owed back. */
   due?: number
+  /** Server-computed Σ re-rated accrued commissions (on booking, before collection). */
+  accrued?: number
+  /** Server-computed Σ accrued unlocked in proportion to rent collected, before settlements. */
+  payable?: number
+  /** Server-computed Σ settlements recorded (history, never rewritten). */
+  settled?: number
   /** Server-computed Σ rental totals of the bookings carrying this agent. */
   rentalBrought?: number
   createdAt?: Date
@@ -2678,7 +2684,11 @@ export interface SettleAgentPayload {
 
 export interface SettleAgentResult {
   settlement: AgentSettlement
+  /** Payable − settled after this settlement. */
   due: number
+  accrued?: number
+  payable?: number
+  settled?: number
 }
 
 /** GA-PAR-13 — reminder template-chip categories (scorecard #30). */
@@ -3070,7 +3080,12 @@ export interface EmailNotificationCategories {
 
 /** GA-PAR-07 — KPI strip for the Agents page (one agency scope). */
 export interface AgentKpis {
+  /** Σ max(0, payable − settled): cash that can be settled now. */
   totalDue: number
+  totalAccrued?: number
+  totalPayable?: number
+  totalSettled?: number
+  /** Accrued on live bookings created this month. */
   commissionsThisMonth: number
   rentalBrought: number
   activeAgents: number

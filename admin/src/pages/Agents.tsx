@@ -342,7 +342,12 @@ const Agents = () => {
                     {commissionLabel(agent)}
                     <br /><small>{modeLabel(agent.commissionMode)}</small>
                   </span>
-                  <span data-label={strings.DUE}><strong>{formatAmount(agent.due)}</strong></span>
+                  <span data-label={strings.DUE}>
+                    <strong>{formatAmount(agent.due)}</strong>
+                    <br /><small>{strings.ACCRUED}: {formatAmount(agent.accrued)}</small>
+                    <br /><small>{strings.PAYABLE}: {formatAmount(agent.payable)}</small>
+                    <br /><small>{strings.SETTLED_LABEL}: {formatAmount(agent.settled)}</small>
+                  </span>
                   <span data-label={strings.RENTAL_BROUGHT}>{formatAmount(agent.rentalBrought)}</span>
                   <span data-label={strings.STATUS}>
                     <Chip size="small" color={agent.active ? 'success' : 'default'} label={agent.active ? strings.ACTIVE : strings.INACTIVE} />
@@ -452,6 +457,7 @@ const Agents = () => {
           <DialogContent className="agency-agents__form">
             <Typography>
               {settleTarget?.name} — {strings.DUE}: <strong>{formatAmount(settleDue)}</strong>
+              <br /><small>{strings.ACCRUED}: {formatAmount(settleTarget?.accrued)} · {strings.PAYABLE}: {formatAmount(settleTarget?.payable)} · {strings.SETTLED_LABEL}: {formatAmount(settleTarget?.settled)}</small>
             </Typography>
             <TextField
               autoFocus label={strings.SETTLE_AMOUNT}

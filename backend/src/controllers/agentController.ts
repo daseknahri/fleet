@@ -23,14 +23,16 @@ import {
  * the booking-form agent picker), ManageAgents gates create/update/delete
  * and settle (route middleware). Cross-agency records answer 404, the
  * established :id-route pattern. All money figures come from the ONE
- * definition in utils/agentCommission (outstanding = Σ booking snapshot
- * amounts excluding Void/Cancelled − Σ settlements).
+ * definition in utils/agentCommission: accrued (re-rated, on booking)
+ * vs payable (unlocked in proportion to rent collected); due =
+ * payable − settled is the only settleable balance (Round 2 Money B1).
  *
  * Settle semantics: a settlement is a payment against the agent's
- * outstanding balance, allocated FIFO by booking creation date for the
- * bookingRefs record. Amount must be > 0 and ≤ outstanding — an
- * overpayment is refused 400 and nothing is recorded. confirmedBy /
- * confirmedAt are stamped server-side from the session.
+ * payable balance, allocated FIFO over payable bookings by creation
+ * date for the bookingRefs record. Amount must be > 0 and ≤ due — an
+ * amount above payable (e.g. commission on an unpaid booking) is
+ * refused 400 and nothing is recorded. confirmedBy / confirmedAt are
+ * stamped server-side from the session.
  */
 
 // R15 (P2-3) — an admin agency selector is honoured: with a
@@ -132,7 +134,10 @@ export const list = async (req: Request, res: Response) => {
     const agents = await Agent.find(scope(req)).sort({ name: 1 }).lean()
     const enriched = await Promise.all(agents.map(async (agent) => {
       const figures = await getAgentFigures(agent.supplier, agent._id)
-      return { ...agent, due: figures.due, rentalBrought: figures.rentalBrought }
+      return {
+        ...agent, due: figures.due, accrued: figures.accrued, payable: figures.payable,
+        settled: figures.settled, rentalBrought: figures.rentalBrought,
+      }
     }))
     res.json(enriched)
   } catch (err) {
@@ -161,7 +166,10 @@ export const getOne = async (req: Request, res: Response) => {
       .sort({ createdAt: -1 })
       .populate({ path: 'confirmedBy', select: 'fullName email' })
       .lean()
-    res.json({ ...agent, due: figures.due, rentalBrought: figures.rentalBrought, settlements })
+    res.json({
+      ...agent, due: figures.due, accrued: figures.accrued, payable: figures.payable,
+      settled: figures.settled, rentalBrought: figures.rentalBrought, settlements,
+    })
   } catch (err) {
     logger.error('[agent.getOne]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
@@ -186,7 +194,10 @@ export const create = async (req: Request, res: Response) => {
       notes: validated.value.notes,
     })
     const figures = await getAgentFigures(agent.supplier, agent._id)
-    res.status(201).json({ ...agent.toObject(), due: figures.due, rentalBrought: figures.rentalBrought })
+    res.status(201).json({
+      ...agent.toObject(), due: figures.due, accrued: figures.accrued, payable: figures.payable,
+      settled: figures.settled, rentalBrought: figures.rentalBrought,
+    })
   } catch (err) {
     logger.error('[agent.create]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
@@ -210,7 +221,10 @@ export const update = async (req: Request, res: Response) => {
     Object.assign(agent, validated.value)
     await agent.save()
     const figures = await getAgentFigures(agent.supplier, agent._id)
-    res.json({ ...agent.toObject(), due: figures.due, rentalBrought: figures.rentalBrought })
+    res.json({
+      ...agent.toObject(), due: figures.due, accrued: figures.accrued, payable: figures.payable,
+      settled: figures.settled, rentalBrought: figures.rentalBrought,
+    })
   } catch (err) {
     logger.error('[agent.update]', err); sendCaughtError(res, err, i18n.t('ERROR'))
   }
@@ -302,12 +316,18 @@ export const settle = async (req: Request, res: Response) => {
           }
           const figuresNow = await getAgentFigures(agent.supplier, agent._id)
           await existing.populate({ path: 'confirmedBy', select: 'fullName email' })
-          return { status: 200, body: { settlement: existing, due: figuresNow.due } }
+          return {
+            status: 200,
+            body: {
+              settlement: existing, due: figuresNow.due, accrued: figuresNow.accrued,
+              payable: figuresNow.payable, settled: figuresNow.settled,
+            },
+          }
         }
       }
       const figures = await getAgentFigures(agent.supplier, agent._id)
       if (amount > figures.due) {
-        return { status: 400, body: 'Settlement amount exceeds the outstanding balance for this agent' }
+        return { status: 400, body: 'Settlement amount exceeds the payable balance for this agent: commission is payable only in proportion to rent collected' }
       }
       const bookingRefs = await fifoBookingRefs(agent.supplier, agent._id, amount, figures.settled)
       const settlement = await AgentSettlement.create({
@@ -345,7 +365,13 @@ export const settle = async (req: Request, res: Response) => {
         throw journalErr
       }
       await settlement.populate({ path: 'confirmedBy', select: 'fullName email' })
-      return { status: 201, body: { settlement, due: roundMoney(figures.due - amount), journalLinked } }
+      return {
+        status: 201,
+        body: {
+          settlement, due: roundMoney(figures.due - amount), accrued: figures.accrued,
+          payable: figures.payable, settled: roundMoney(figures.settled + amount), journalLinked,
+        },
+      }
     })
     if (typeof outcome.body === 'string') {
       res.status(outcome.status).send(outcome.body); return
