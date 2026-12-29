@@ -1958,6 +1958,7 @@ export interface Invoice extends Document {
   // paidAmount / paymentStatus / payments are cleared on void).
   voidedPaidAmount?: number
   voidedPaymentStatus?: 'unpaid' | 'partial' | 'paid'
+  voidedPayments?: Types.ObjectId[]
   // F7 / W3 B-4 — delivery log (status tracking only, no sending).
   deliveries?: Array<{ channel: bookcarsTypes.InvoiceDeliveryChannel, at: Date, by?: Types.ObjectId }>
   // F7 / W3 B-5 — log of payments unlinked from this invoice.

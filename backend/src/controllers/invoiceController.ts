@@ -522,6 +522,14 @@ export const issue = async (req: Request, res: Response) => {
     } catch (linkErr) {
       logger.error('[invoice.issue] Issued invoice could not link pre-issue rent payments', linkErr)
     }
+    // R24 (gap-hunt #7): claim + count this invoice's charge legs
+    // at issue even when no rent payment triggered a recompute, so
+    // the issue response already carries the true paidAmount.
+    try {
+      await recomputeInvoicePayment(invoice._id)
+    } catch (recomputeErr) {
+      logger.error('[invoice.issue] Issued invoice could not recompute paid amount', recomputeErr)
+    }
     // GH-28 — the link loop above saves a different in-memory copy of the
     // invoice (invoicePayment.ts loads it via findActiveInvoice), so this
     // object still carries the pre-link paidAmount. Re-read before responding;
@@ -637,6 +645,10 @@ export const voidInvoice = async (req: Request, res: Response) => {
         $set: {
           voidedPaidAmount: invoice.paidAmount,
           voidedPaymentStatus: invoice.paymentStatus,
+          // R24 (gap-hunt #7): keep the cleared links as provenance
+          // so a successor invoice cannot silently re-claim this
+          // invoice's charge legs as paid (see invoicePayment.ts).
+          voidedPayments: invoice.payments || [],
           paidAmount: 0,
           paymentStatus: 'unpaid',
           payments: [],
@@ -770,8 +782,13 @@ export const recordPayment = async (req: Request, res: Response) => {
     if (payment.status !== bookcarsTypes.RentalPaymentStatus.Posted) {
  res.status(409).send('Only posted payments can be linked to an invoice'); return 
 }
-    if (payment.purpose && payment.purpose !== bookcarsTypes.RentalPaymentPurpose.Rent) {
- res.status(400).send('Only rental payments can be linked to an invoice'); return 
+    // R24 (gap-hunt #7): a charge leg claimed by a voided
+    // predecessor no longer auto-counts on the successor; the
+    // operator's deliberate relink is the way back, under the
+    // same approval gate above. Deposit/other purposes stay out.
+    if (payment.purpose
+      && ![bookcarsTypes.RentalPaymentPurpose.Rent, bookcarsTypes.RentalPaymentPurpose.Charge, bookcarsTypes.RentalPaymentPurpose.ChargeCash].includes(payment.purpose)) {
+ res.status(400).send('Only rental or charge payments can be linked to an invoice'); return
 }
     if (payment.currency.toUpperCase() !== invoice.currency.toUpperCase()) {
  res.status(400).send('Payment currency does not match invoice'); return 

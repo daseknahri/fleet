@@ -35,10 +35,22 @@ import { notTemporaryBookingFilter } from '../utils/bookingReservationHelper'
  * never appear. The client walks slim pages (or typeaheads with
  * `query`) and falls back to the old getBookings walk only when
  * this endpoint fails - it never renders a guessed empty picker.
+ *
+ * R24 (gap-hunt #5): the driver lookup used to be a global,
+ * unsorted User.find capped at 200, so a common fragment filled
+ * the cap with other agencies' drivers and the agency's own
+ * contract false-emptied. Driver ids are now scoped through the
+ * in-scope bookings first, sorted, and only then capped. `page`
+ * is bounded, a one-character query is an anchored prefix search
+ * (substring search needs 2+ characters), and phone/plate/reference
+ * matching normalizes separators, the Moroccan +212/00212/0 trunk
+ * forms and Arabic-Indic digits on both sides.
  */
 
 const MAX_SIZE = 1000
+export const BOOKING_PICKER_MAX_PAGE = 200
 const SEARCH_ID_LIMIT = 200
+const MIN_SUBSTRING_LENGTH = 2
 
 const ROW_SELECT = [
   'reference', 'supplier', 'car', 'driver', 'from', 'to', 'status',
@@ -49,6 +61,115 @@ const ROW_SELECT = [
 type Row = Record<string, any>
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Arabic-Indic (U+0660-0669) and Extended Arabic-Indic (U+06F0-06F9) digits to Western. */
+export const normalizePickerDigits = (value: string) => value.replace(
+  /[\u0660-\u0669\u06F0-\u06F9]/g,
+  (ch) => String(ch.charCodeAt(0) % 0x10),
+)
+
+// One typed digit matches the same digit stored in any of the three
+// digit scripts; separators between digits/letters are optional, so
+// "06 12-34", "061234" and the Arabic-Indic spelling all agree.
+const digitClass = (digit: string) => `[${digit}${String.fromCharCode(0x0660 + Number(digit))}${String.fromCharCode(0x06F0 + Number(digit))}]`
+const SEPARATOR = '[\\s\\-().]*'
+
+const digitSequencePattern = (digits: string) => [...digits].map(digitClass).join(SEPARATOR)
+
+/**
+ * Phone pattern for a digits-and-separators query, or null. The
+ * Moroccan trunk forms are interchangeable: a typed 06... also
+ * matches a stored +2126... / 002126... and vice versa.
+ */
+const phonePattern = (query: string): RegExp | null => {
+  const normalized = normalizePickerDigits(query)
+  if (!/^\+?[\d\s\-().]+$/.test(normalized)) {
+    return null
+  }
+  const digits = normalized.replace(/\D/g, '')
+  if (digits.length < 3) {
+    return null
+  }
+  const variants = new Set<string>([digits])
+  if (digits.startsWith('00212')) {
+    variants.add(`0${digits.slice(5)}`)
+    variants.add(digits.slice(2))
+  } else if (digits.startsWith('212') && digits.length > 3) {
+    variants.add(`0${digits.slice(3)}`)
+    variants.add(`00${digits}`)
+  } else if (digits.startsWith('0')) {
+    variants.add(`212${digits.slice(1)}`)
+    variants.add(`00212${digits.slice(1)}`)
+  }
+  return new RegExp(`\\+?(?:${[...variants].map(digitSequencePattern).join('|')})`)
+}
+
+/**
+ * Separator-insensitive pattern for plate/reference queries that
+ * carry a digit ("12345 A 6" finds "12345-A-6", Arabic-Indic
+ * digits included), or null when the query has no digit to anchor
+ * the compaction on.
+ */
+const compactPattern = (query: string): RegExp | null => {
+  const normalized = normalizePickerDigits(query).toUpperCase()
+  if (!/\d/.test(normalized)) {
+    return null
+  }
+  // Only letters/digits plus plate/reference separators compact:
+  // a query carrying regex metacharacters ('R24.*') must stay a
+  // literal text search, not silently become 'R24'.
+  if (!/^[\p{L}\p{N}\s\-()./_]+$/u.test(normalized)) {
+    return null
+  }
+  const compact = normalized.replace(/[^A-Z0-9\u0600-\u06FF]/g, '')
+  if (compact.length < MIN_SUBSTRING_LENGTH) {
+    return null
+  }
+  const parts = [...compact].map((ch) => (/\d/.test(ch) ? digitClass(ch) : escapeRegex(ch)))
+  return new RegExp(parts.join(SEPARATOR), 'i')
+}
+
+// Arabic name spellings an operator types interchangeably; stored
+// diacritics/tatweel between letters are optional.
+const ARABIC_VARIANTS: Record<string, string> = {
+  '\u0629': '[\u0629\u0647]', // teh marbuta / heh
+  '\u0647': '[\u0647\u0629]',
+  '\u064A': '[\u064A\u0649]', // yeh / alef maksura
+  '\u0649': '[\u0649\u064A]',
+  '\u0627': '[\u0627\u0623\u0625\u0622]', // alef forms
+  '\u0623': '[\u0623\u0627\u0625\u0622]',
+  '\u0625': '[\u0625\u0627\u0623\u0622]',
+  '\u0622': '[\u0622\u0627\u0623\u0625]',
+}
+const ARABIC_MARKS = '[\u064B-\u0652\u0670\u0640]*'
+
+const namePattern = (query: string, anchored: boolean): RegExp => {
+  const stripped = query.replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+  if (!/[\u0600-\u06FF]/.test(stripped)) {
+    return new RegExp(`${anchored ? '^' : ''}${escapeRegex(query)}`, 'i')
+  }
+  const parts = [...stripped].map((ch) => ARABIC_VARIANTS[ch] || escapeRegex(ch))
+  return new RegExp(`${anchored ? '^' : ''}${parts.join(ARABIC_MARKS)}`, 'i')
+}
+
+export interface PickerSearchPatterns {
+  /** Escaped text pattern (anchored prefix for a 1-character query). */
+  text: RegExp
+  /** Driver-name pattern with Arabic spelling variants. */
+  name: RegExp
+  phone: RegExp | null
+  compact: RegExp | null
+}
+
+export const pickerSearchPatterns = (query: string): PickerSearchPatterns => {
+  const anchored = query.length < MIN_SUBSTRING_LENGTH
+  return {
+    text: new RegExp(`${anchored ? '^' : ''}${escapeRegex(query)}`, 'i'),
+    name: namePattern(query, anchored),
+    phone: anchored ? null : phonePattern(query),
+    compact: anchored ? null : compactPattern(query),
+  }
+}
 
 export const getBookingPicker = async (req: Request, res: Response) => {
   try {
@@ -66,7 +187,10 @@ export const getBookingPicker = async (req: Request, res: Response) => {
       return
     }
     const query = typeof body.query === 'string' ? body.query.trim().slice(0, 100) : ''
-    const page = Math.max(1, Math.floor(Number(body.page)) || 1)
+    // R24: page is bounded - an unbounded skip is a cheap DB-cost
+    // lever, and no picker walk legitimately passes this depth
+    // (200 pages x 1,000 rows; typed search narrows far earlier).
+    const page = Math.min(BOOKING_PICKER_MAX_PAGE, Math.max(1, Math.floor(Number(body.page)) || 1))
     const size = Math.min(MAX_SIZE, Math.max(1, Math.floor(Number(body.size)) || 50))
 
     const sessionUserId = req.user?._id
@@ -104,17 +228,34 @@ export const getBookingPicker = async (req: Request, res: Response) => {
     }
 
     if (query) {
-      const rx = new RegExp(escapeRegex(query), 'i')
+      const patterns = pickerSearchPatterns(query)
+      // R24: scope drivers through the in-scope bookings BEFORE
+      // matching/capping - a common fragment must not fill the cap
+      // with other agencies' drivers and hide this agency's own
+      // contract. Sorting makes the capped set deterministic.
+      const scopedDriverIds = await Booking.distinct('driver', match)
       const [driverIds, carIds] = await Promise.all([
-        User.find({ $or: [{ fullName: rx }, { email: rx }, { phone: rx }] })
-          .select('_id').limit(SEARCH_ID_LIMIT).lean(),
+        User.find({
+          _id: { $in: scopedDriverIds },
+          $or: [
+            { fullName: patterns.name },
+            { email: patterns.text },
+            { phone: patterns.text },
+            ...(patterns.phone ? [{ phone: patterns.phone }] : []),
+          ],
+        }).select('_id').sort({ fullName: 1, _id: 1 }).limit(SEARCH_ID_LIMIT).lean(),
         Car.find({
           ...(adminAggregate ? {} : { supplier: { $in: suppliers } }),
-          $or: [{ name: rx }, { licensePlate: rx }],
-        }).select('_id').limit(SEARCH_ID_LIMIT).lean(),
+          $or: [
+            { name: patterns.text },
+            { licensePlate: patterns.text },
+            ...(patterns.compact ? [{ licensePlate: patterns.compact }] : []),
+          ],
+        }).select('_id').sort({ name: 1, _id: 1 }).limit(SEARCH_ID_LIMIT).lean(),
       ])
       const or: Record<string, unknown>[] = [
-        { reference: rx },
+        { reference: patterns.text },
+        ...(patterns.compact ? [{ reference: patterns.compact }] : []),
         { driver: { $in: driverIds.map((d: Row) => d._id) } },
         { car: { $in: carIds.map((c: Row) => c._id) } },
       ]

@@ -63,6 +63,11 @@ const schema = new Schema<env.Invoice>({
   // stale paid status remains on a cancelled document).
   voidedPaidAmount: { type: Number, min: 0 },
   voidedPaymentStatus: { type: String, enum: ['unpaid', 'partial', 'paid'] },
+  // R24 (gap-hunt #7) - the payment links cleared on void, kept as
+  // provenance: charge legs claimed by this invoice must not be
+  // silently re-claimed (and re-counted as paid) by a successor
+  // invoice's recompute. A deliberate manual relink stays possible.
+  voidedPayments: [{ type: Schema.Types.ObjectId, ref: 'RentalPayment' }],
   // F7 / W3 B-4 — delivery log (status tracking only, no sending).
   deliveries: { type: [deliverySchema], default: undefined },
   // F7 / W3 B-5 — log of payments unlinked from this invoice.
