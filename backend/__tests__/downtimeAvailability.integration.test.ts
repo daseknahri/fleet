@@ -84,9 +84,10 @@ const record = (step: string, data: any) => { evidence.steps.push({ step, ...dat
 // the car. Staff create() cannot produce one anymore (Reserved is
 // closed, a staff Pending holds no car, payment statuses need a
 // verified payment workflow).
-const tryCheckoutHold = (from: string, to: string) => request(app)
+const tryCheckoutHold = (from: string, to: string, extra: Record<string, unknown> = {}) => request(app)
   .post('/api/checkout')
   .send({
+    ...extra,
     // R15 driver proof: send the driver object, as guest checkout does.
     driver: {
       email: driver.email, fullName: driver.fullName,
@@ -223,12 +224,19 @@ describe('GA-P0-EVIDENCE-AVAILABILITY-01 - maintenance downtime blocks availabil
     expect(persisted).toBe(0)
   }, 30000)
 
-  it('(a-note) a non-reserving pending booking over the same window is created but holds no car', async () => {
+  it('(a-note) a staff booking over the same window is also refused: born Confirmed, it reserves the car', async () => {
+    // R10 overlap round - the old a-note design (a Pending staff draft
+    // holds no car and is creatable over downtime) died when staff
+    // creates became born-Confirmed (Track B, 25 Dec): the create save
+    // re-runs the full availability check, maintenance included, and
+    // a maintenance conflict is never excepted. Refusing here is the
+    // guard working; the test now pins it.
     const res = await tryStaffBooking(W_OVERLAP.from, W_OVERLAP.to, bookcarsTypes.BookingStatus.Pending)
-    record('a-note-pending-not-reserving', { status: res.status, booking: res.body?._id, bookingStatus: res.body?.status, note: 'Pending is not a reserving status, so the maintenance guard does not engage at create (R9-60: the booking-vs-booking guard does engage at create now - a second staff create over this window would 409, but a checkout still ignores the draft); the same guard re-runs when a booking transitions into a reserving status (finalize/update/updateStatus), so the block cannot be bypassed through this path.' })
-    expect(res.status).toBe(200)
-    expect(res.body.status).toBe(bookcarsTypes.BookingStatus.Pending)
-    ids.bookings.push(new mongoose.Types.ObjectId(res.body._id))
+    const persisted = await Booking.countDocuments({ car: car._id, from: new Date(W_OVERLAP.from), to: new Date(W_OVERLAP.to) })
+    record('a-note-staff-create-refused', { status: res.status, bodyExcerpt: String(res.text || '').slice(0, 200), window: W_OVERLAP, persistedBookingsForWindow: persisted, note: 'Staff creates are born Confirmed and reserve the car (Track B, 25 Dec), so the maintenance guard engages at create: 409, nothing persisted. The pre-Track-B a-note design (Pending draft holds no car) is dead.' })
+    expect(res.status).toBe(409)
+    expect(String(res.text || '')).toContain('no longer available')
+    expect(persisted).toBe(0)
   }, 30000)
 
   it('(b) allows a reserving booking entirely after the downtime window', async () => {
@@ -242,7 +250,11 @@ describe('GA-P0-EVIDENCE-AVAILABILITY-01 - maintenance downtime blocks availabil
   }, 30000)
 
   it('(b-boundary) allows a reserving booking ending exactly when downtime starts (strict overlap)', async () => {
-    const res = await tryCheckoutHold(W_BOUNDARY.from, W_BOUNDARY.to)
+    // The boundary return IS midnight (2027-03-10T00:00Z, the downtime
+    // start) - a real agreed time here, so confirm it past the
+    // Opfix27 midnight-placeholder guard, which otherwise 400s before
+    // availability is ever checked (the R9 full-Jest red).
+    const res = await tryCheckoutHold(W_BOUNDARY.from, W_BOUNDARY.to, { confirmMidnightTimes: true })
     record('b-boundary-end-at-downtime-start-allowed', { status: res.status, booking: res.body?.bookingId, window: W_BOUNDARY })
     expect(res.status).toBe(200)
     ids.bookings.push(new mongoose.Types.ObjectId(res.body.bookingId))

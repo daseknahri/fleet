@@ -299,14 +299,20 @@ describe('GH-16 past pickup', () => {
     expect(res.text).toContain('AMENDMENT_PAST_FROM')
   })
 
-  test('amend moving from to tomorrow passes the past-pickup gate', async () => {
+  test('amend moving from to a future day passes the past-pickup gate', async () => {
+    // R10 overlap round - the seed already starts tomorrow, so
+    // amending to "tomorrow" recomputed at test time could land in
+    // the same minute as the stored instant, snap back to it
+    // (snapToStoredMinute), and 400 AMENDMENT_NO_CHANGE depending on
+    // suite timing (the R9 full-Jest red; passed isolated). Move a
+    // full day later so the amendment is a real change every run.
     const res = await request(app)
       .post(`/api/bookings/${bookingId}/amend`)
       .set(env.X_ACCESS_TOKEN, adminToken)
       .send({
-        from: new Date(Date.now() + 1 * DAY),
-        to: new Date(Date.now() + 3 * DAY),
-        reason: 'R3-07 test: move pickup to tomorrow',
+        from: new Date(Date.now() + 2 * DAY),
+        to: new Date(Date.now() + 4 * DAY),
+        reason: 'R3-07 test: move pickup to a future day',
       })
     expect(res.status).toBe(200)
   })

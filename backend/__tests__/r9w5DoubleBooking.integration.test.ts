@@ -353,18 +353,38 @@ describe('R10-A02 - conflicted draft must not go Active', () => {
     .post(`/api/contract-operations/${bookingId}/handover`)
     .set(env.X_ACCESS_TOKEN, supplierToken)
     .send({ occurredAt: new Date(), odometer: 12345, fuelLevel: 80, photoFiles: [photoFile] })
+  // R10 overlap round - a staff create is born Confirmed and reserves
+  // the car (Track B, 25 Dec), so no API funnel can create the blocker
+  // on top of it anymore: the checkout below 409s, which is the guard
+  // working. The conflicted-draft state A02 guards against now only
+  // arises from legacy/import/exception rows, so the blocker is
+  // inserted directly (the o02 makeReservingBooking shape).
+  const makeBlocker = async (from: Date, to: Date) => {
+    const blocker = await new Booking({
+      supplier: supplierA._id, car: carA._id, driver: driverA._id,
+      pickupLocation: locationA._id, dropOffLocation: locationA._id,
+      from, to,
+      status: bookcarsTypes.BookingStatus.Paid,
+      lifecycle: bookcarsTypes.ContractLifecycle.Confirmed,
+      price: 200,
+    } as any).save()
+    ids.bookings.push(blocker._id)
+    return blocker
+  }
 
-  it('overlapping draft + full payment: payment posts, refresh reports conflict', async () => {
+  it('overlapping staff booking + full payment: payment posts, refresh reports conflict', async () => {
     const draftA = await createBookingCall(at(80), at(82), adminToken)
     expect(draftA.statusCode).toBe(200)
     const aId = draftA.body._id as string
     ids.bookings.push(new mongoose.Types.ObjectId(aId))
 
-    // The blocker: a pay-later hold overlapping the draft. The draft
-    // itself reserves nothing, so the hold confirms fine.
+    // A pay-later checkout overlapping the staff booking is refused:
+    // the staff booking reserves the car from creation.
     const holdB = await checkoutCall(at(81), at(83))
-    expect(holdB.statusCode).toBe(200)
-    ids.bookings.push(new mongoose.Types.ObjectId(holdB.body.bookingId))
+    expect(holdB.statusCode).toBe(409)
+    expect(String(holdB.text)).toContain('no longer available')
+    // The blocker itself: a legacy/imported reserving row.
+    await makeBlocker(at(81), at(83))
 
     const rent = await postPayment(aId, 200, bookcarsTypes.RentalPaymentPurpose.Rent)
     expect(rent.statusCode).toBe(409)
@@ -373,40 +393,51 @@ describe('R10-A02 - conflicted draft must not go Active', () => {
     expect(rent.body.reversalRequired).toBe(true)
     expect(rent.body._id).toBeTruthy()
     expect(await RentalPayment.countDocuments({ booking: new mongoose.Types.ObjectId(aId) })).toBe(1)
+    // R10 overlap round - born Confirmed means a live booking, so the
+    // NEW-06 fallback persists the money truth (Paid/Confirmed: the
+    // rent really posted) while the conflict is reported above with
+    // reversalRequired. It must never read Active - handover is the
+    // physical guard, pinned in the next test. (The old Pending/Draft
+    // expectation was the pre-Track-B draft shape.)
     const storedA = await Booking.findById(aId)
-    expect(storedA?.status).toBe(bookcarsTypes.BookingStatus.Pending)
-    expect(storedA?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Draft)
+    expect(storedA?.status).toBe(bookcarsTypes.BookingStatus.Paid)
+    expect(storedA?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
 
-    // The deposit leg posts too: the refresh still cannot flip the
-    // booking while the hold blocks the dates.
+    // The deposit leg posts too, and now answers 201: the status flip
+    // already happened (with its 409), so this refresh has no flip
+    // left to refuse. The money is held against a conflicted contract
+    // until staff reverse it - the rent leg's reversalRequired is the
+    // signal; handover below is what keeps the car on the lot.
     const deposit = await postPayment(aId, 1500, bookcarsTypes.RentalPaymentPurpose.Deposit)
-    expect(deposit.statusCode).toBe(409)
-    expect(deposit.body.statusRefresh?.conflict).toBe(true)
+    expect(deposit.statusCode).toBe(201)
+    expect(deposit.body.statusRefresh?.conflict).toBe(false)
     expect(await RentalPayment.countDocuments({ booking: new mongoose.Types.ObjectId(aId) })).toBe(2)
   })
 
-  it('handover on the conflicted draft refuses 409, lifecycle stays Draft', async () => {
+  it('handover on the conflicted booking refuses 409, never goes Active', async () => {
     const draftA = await createBookingCall(at(100), at(102), adminToken)
     expect(draftA.statusCode).toBe(200)
     const aId = draftA.body._id as string
     ids.bookings.push(new mongoose.Types.ObjectId(aId))
 
     const holdB = await checkoutCall(at(101), at(103))
-    expect(holdB.statusCode).toBe(200)
-    ids.bookings.push(new mongoose.Types.ObjectId(holdB.body.bookingId))
+    expect(holdB.statusCode).toBe(409)
+    expect(String(holdB.text)).toContain('no longer available')
+    await makeBlocker(at(101), at(103))
 
     const rent = await postPayment(aId, 200, bookcarsTypes.RentalPaymentPurpose.Rent)
     expect(rent.statusCode).toBe(409)
+    // Deposit posts (201, see the test above); handover is the guard.
     const deposit = await postPayment(aId, 1500, bookcarsTypes.RentalPaymentPurpose.Deposit)
-    expect(deposit.statusCode).toBe(409)
+    expect(deposit.statusCode).toBe(201)
 
     const photo = await uploadPhoto(aId)
     const handover = await handoverCall(aId, photo)
     expect(handover.statusCode).toBe(409)
     expect(String(handover.text)).toContain('no longer available')
     const storedA = await Booking.findById(aId)
-    expect(storedA?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Draft)
-    expect(storedA?.status).toBe(bookcarsTypes.BookingStatus.Pending)
+    expect(storedA?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
+    expect(storedA?.status).toBe(bookcarsTypes.BookingStatus.Paid)
   })
 
   it('non-conflicting draft + full payment hands over 201 as today', async () => {

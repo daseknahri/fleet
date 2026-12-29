@@ -271,6 +271,14 @@ export interface BookingSaveOptions {
    * BookingConflictError regardless of this flag (coordinator ruling N9).
    */
   allowOverlapException?: boolean
+  /**
+   * R10 overlap round - when set with allowOverlapException, only the
+   * named conflicting booking is bypassed; any other conflict throws.
+   * A stored PAR-10 exception was granted against one specific booking,
+   * so confirm must not let its reason alone bypass a different
+   * double-booking that appeared later.
+   */
+  overlapExceptionConflictingBookingId?: string
   /** GA-PAR-10: receives the conflicting booking's id for a bypassed
    * booking-vs-booking conflict. */
   onBookingConflict?: (conflictingBookingId: string) => void
@@ -292,12 +300,12 @@ export interface BookingSaveOptions {
   includePendingBookings?: boolean
   /**
    * R9-60 - run only the booking-vs-booking overlap leg (skip the car
-   * / downtime / maintenance / expired-document legs). Used by
-   * create(): a staff draft is deliberately creatable over a downtime
-   * window (the a-note design - the maintenance guard engages at
-   * transition, not at create), but it must not be creatable on top
-   * of another live booking. Only the overlap leg belongs at
-   * creation time.
+   * / downtime / maintenance / document legs). Used by create()'s
+   * explicit pre-check, the handover guard, and confirmReservation's
+   * already-confirmed re-check (R10 overlap round). NOTE: create()'s
+   * save leg still re-runs the FULL check, because a staff booking is
+   * born Confirmed and reserves the car - so a staff create over a
+   * downtime window 409s at the save, whatever this flag says here.
    */
   bookingConflictsOnly?: boolean
   /**
@@ -470,8 +478,14 @@ export const checkBookingAvailability = async (
   const bufferMs = returnSettings?.turnaroundMinutes === undefined
     ? 0
     : normalizeTurnaroundMinutes(returnSettings.turnaroundMinutes) * 60 * 1000
+  // R10 overlap round - a named exception excludes exactly that
+  // booking from the search: findOne returning the named conflict
+  // first would hide a second, unexcepted double-booking behind it.
+  const excludedIds = options.allowOverlapException && options.overlapExceptionConflictingBookingId
+    ? [...bookingIds, options.overlapExceptionConflictingBookingId]
+    : bookingIds
   const query = Booking.findOne({
-    _id: { $nin: bookingIds },
+    _id: { $nin: excludedIds },
     car: new mongoose.Types.ObjectId(carId),
     // GA-PAR-22: a trashed booking does not reserve its car.
     deletedAt: null,
@@ -496,7 +510,9 @@ export const checkBookingAvailability = async (
   const conflict = await query
 
   if (conflict) {
-    if (options.allowOverlapException) {
+    if (options.allowOverlapException
+      && (!options.overlapExceptionConflictingBookingId
+        || options.overlapExceptionConflictingBookingId === conflict._id.toString())) {
       options.onBookingConflict?.(conflict._id.toString())
     } else {
       throw new BookingConflictError(conflict._id.toString())
@@ -613,7 +629,9 @@ export const saveBookingsWithAvailability = async (bookings: env.Booking[], opti
       for (let secondIndex = firstIndex + 1; secondIndex < reservingBookings.length; secondIndex += 1) {
         const second = reservingBookings[secondIndex]
         if (first.car.toString() === second.car.toString() && overlaps(first, second)) {
-          if (options.allowOverlapException) {
+          if (options.allowOverlapException
+            && (!options.overlapExceptionConflictingBookingId
+              || options.overlapExceptionConflictingBookingId === (second._id || first._id)?.toString())) {
             const otherId = (second._id || first._id)?.toString()
             if (otherId) {
               options.onBookingConflict?.(otherId)

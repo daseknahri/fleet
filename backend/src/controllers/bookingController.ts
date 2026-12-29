@@ -664,29 +664,26 @@ export const create = async (req: Request, res: Response) => {
     // (e.g. a blockOnPay=false car), no record is stamped — an exception
     // that excepts nothing would be audit noise.
     let overlapConflictingBookingId: string | undefined
-    // O-02 - an admin draft does not reserve the car (Pending, no
-    // expireAt, Draft lifecycle). When an exception reason was supplied,
-    // run the FULL check explicitly first: the save below only runs the
-    // booking-vs-booking leg (R9-60), so only this check discovers a
-    // maintenance conflict (never excepted) for the exception stamp.
+    // O-02 - when an exception reason was supplied, run the FULL
+    // check explicitly first so a maintenance conflict (never
+    // excepted) is discovered for the exception stamp; the explicit
+    // R9-60 check below runs only the booking-vs-booking leg.
     if (overlapGate.reason) {
       await checkBookingAvailability(booking, [booking._id], {
         allowOverlapException: true,
         onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
       })
     }
-    // R9-60 - the save below used to skip the availability check
-    // entirely for drafts, so two overlapping reservations could be
-    // created for the same car and both showed live in the table.
-    // The booking-vs-booking check now runs on EVERY create (and
-    // also blocks on a live Pending draft, which the shared predicate
-    // otherwise ignores), so a conflicting create 409s here instead
-    // of surfacing later at confirm time. Only the overlap leg runs
-    // at create: the car / downtime / maintenance / document legs
-    // stay at transition time, per the a-note design. The check and
-    // the save run under one per-car lock (the checkout TOCTOU
+    // R9-60 - the booking-vs-booking check runs on EVERY create (and
+    // also blocks on a live Pending booking), so a conflicting create
+    // 409s here instead of surfacing later at confirm time. The check
+    // and the save run under one per-car lock (the checkout TOCTOU
     // pattern), so two overlapping creates fired at once serialise:
-    // exactly one wins. A gated exception still bypasses
+    // exactly one wins. R10 overlap round - the save leg re-runs the
+    // FULL check (a staff booking is born Confirmed and reserves the
+    // car), so downtime/maintenance/document conflicts also 409 at
+    // create; the old a-note "draft creatable over downtime" design
+    // died with born-Confirmed. A gated exception still bypasses
     // booking-vs-booking conflicts only and is stamped below when a
     // conflict was actually found.
     // GH-15 / R3-04 - the reference is allocated inside
@@ -7756,6 +7753,25 @@ export const confirmReservation = async (req: Request, res: Response) => {
     if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Confirmed) {
       const eligBefore = booking.eligibilityOverride?.at
       if (!(await checkConfirmEligibility())) return
+      // R10 overlap round - a staff-entered reservation is born
+      // Confirmed (Track B, 25 Dec), so this "safe retry" branch is
+      // also the first confirm call such a booking ever sees, and it
+      // used to return 200 without any availability re-check: a
+      // conflicting booking that appeared after an amend cleared the
+      // stored exception (legacy/import/exception rows) confirmed
+      // cleanly - the o02 guard that never fired. Re-check the
+      // booking-vs-booking leg here too. Only that leg: create already
+      // ran the full check, and downtime/maintenance stay with the
+      // payment/handover guards, so a deadline move is not blocked by
+      // a work order. A stored exception bypasses only the booking it
+      // names; a reason-only legacy record bypasses nothing. While an
+      // unexcepted conflict exists this answers 409 (the booking stays
+      // Confirmed in the database) instead of blessing a double-booking.
+      await checkBookingAvailability(booking, [booking._id], {
+        bookingConflictsOnly: true,
+        allowOverlapException: !!(booking.overlapException?.reason && booking.overlapException?.conflictingBooking),
+        overlapExceptionConflictingBookingId: booking.overlapException?.conflictingBooking?.toString(),
+      })
       if (booking.eligibilityOverride?.at && booking.eligibilityOverride.at !== eligBefore) {
         await booking.save()
       }
@@ -7856,9 +7872,13 @@ export const confirmReservation = async (req: Request, res: Response) => {
     // nested path as an empty subdocument, so truthiness alone would
     // bypass every confirm. Maintenance conflicts still throw inside
     // the helper (never excepted).
-    const storedOverlapException = booking.overlapException?.reason ? booking.overlapException : undefined
+    // R10 overlap round - named-only, same rule as the retry branch
+    // above: the exception was granted against one specific booking.
+    const storedOverlapException = booking.overlapException?.reason && booking.overlapException?.conflictingBooking
+      ? booking.overlapException : undefined
     await saveBookingWithAvailability(booking, {
       allowOverlapException: !!storedOverlapException,
+      overlapExceptionConflictingBookingId: storedOverlapException?.conflictingBooking?.toString(),
     })
     try {
       await notifyDriver(booking)

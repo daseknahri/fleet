@@ -308,7 +308,10 @@ describe('O-02 — PAR-10 overlap exception', () => {
     expect(stored.overlapException).toBeUndefined()
     // A new reservation now takes the amended window; confirm must 409.
     // Before R2-C01 the stale exception (honoured by reason alone on
-    // confirm) would have bypassed this conflict.
+    // confirm) would have bypassed this conflict. R10 overlap round:
+    // the staff create is born Confirmed, so this confirm lands in
+    // confirmReservation's already-confirmed branch - it must re-check
+    // there too, not return an idempotent 200 (the R9 full-Jest red).
     await makeReservingBooking(fixture, 21, 24)
     const confirmed = await confirmBooking(createdId)
     expect(confirmed.status).toBe(409)
@@ -352,5 +355,24 @@ describe('O-02 — PAR-10 overlap exception', () => {
     expect(moved.status).toBe(200)
     const restored = await restoreBooking(createdId)
     expect(restored.status).toBe(409)
+  })
+
+  it('R10 - a stored exception bypasses only its named booking on confirm', async () => {
+    const fixture = await makeFixture('namedonly')
+    await makeReservingBooking(fixture, 10, 13)
+    const created = await createViaApi(fixture, 12, 15, { overlapException: { reason: 'R10 test: exception vs the first booking only' } })
+    expect(created.status).toBe(200)
+    const createdId = created.body._id.toString()
+    fixtureBookingIds.push(new mongoose.Types.ObjectId(createdId))
+    // Confirm against the named conflict alone still honours it.
+    const confirmed = await confirmBooking(createdId)
+    expect(confirmed.status).toBe(200)
+    // A second, unexcepted reservation appears on the same window
+    // (legacy/import shape - the API funnels refuse it). The stored
+    // reason must not bypass this different double-booking.
+    await makeReservingBooking(fixture, 13, 16)
+    const reconfirmed = await confirmBooking(createdId)
+    expect(reconfirmed.status).toBe(409)
+    expect(String(reconfirmed.text)).toContain('no longer available')
   })
 })
