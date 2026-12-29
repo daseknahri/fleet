@@ -206,7 +206,9 @@ export const sanitizeApprovalReasonParams = (params?: ApprovalReasonParams | nul
     }
     if (typeof value === 'string') {
       const trimmed = value.trim().slice(0, 1000)
-      if (trimmed) out[key] = trimmed
+      if (trimmed) {
+        out[key] = trimmed
+      }
     } else if (typeof value === 'number' && Number.isFinite(value)) {
       out[key] = value
     } else if (typeof value === 'boolean' && value) {
