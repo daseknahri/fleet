@@ -116,3 +116,21 @@ export const selectRetentionPrune = (entries, now = new Date(), retentionDays = 
 export const backupDirName = (date = new Date()) => `ga-backup-${date.toISOString().replace(/[:.]/g, '-').replace('T', '_').replace('Z', 'Z')}`
 
 export const isBackupDirName = (name) => /^ga-backup-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}/.test(String(name ?? ''))
+
+/**
+ * R27 (gap-hunt #5) - files gate for the verified stamp. A backup
+ * whose files half is absent (CDN dir missing / BC_BACKUP_CDN_DIR
+ * unset) must never stamp green: every manifest fileset must be
+ * state 'copied', unless the operator explicitly acknowledged the
+ * missing files (--allow-missing-files). Returns failure strings;
+ * the script additionally re-hashes every copied file entry.
+ */
+export const backupFilesGateFailures = (files, { allowMissingFiles = false } = {}) => {
+  if (allowMissingFiles) return []
+  if (!Array.isArray(files) || files.length === 0) {
+    return ['manifest records no files backup (files half missing)']
+  }
+  return files
+    .filter((f) => !f || f.state !== 'copied')
+    .map((f) => `files ${f?.label || '?'}: state ${f?.state || 'unknown'} (source ${f?.source || '?'}) - refusing to stamp a backup without its files`)
+}

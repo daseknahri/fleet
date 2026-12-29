@@ -1,3 +1,4 @@
+import { escapeHtml } from './emailHtml'
 import {
   ApprovalReasonCode,
   ApprovalReasonParams,
@@ -335,6 +336,24 @@ export const formatApprovalMoney = (
   return isolateLtr(locale, `${grouped} ${currency}`)
 }
 
+/**
+ * R27 (gap-hunt #4) - grouped amount for the shared notification
+ * templates: same locale tags as approval money, but fraction
+ * digits only as needed (300 stays "300", 12000.5 groups to
+ * "12,000.5" / "12.000,5") so en/fr/es text changes by grouping
+ * alone. Currency caps the fraction (JPY 0, KWD 3, default 2).
+ * No isolate/currency suffix here: the template renders
+ * `${amount} ${currency}` and isolates the pair for Arabic.
+ */
+export const formatGroupedAmount = (
+  locale: ApprovalNotificationLocale,
+  amount: number,
+  currency?: string,
+): string => new Intl.NumberFormat(LOCALE_TAGS[locale], {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: currency ? currencyFractionDigits(currency) : 2,
+}).format(Number.isFinite(amount) ? amount : 0)
+
 // Same id scrub as the admin queue: producer prose repeats the raw
 // subject ObjectId; the short id is the identifier operators use.
 const scrubIds = (text: string): string => text.replace(/\b[0-9a-f]{24}\b/g, (id) => id.slice(-8).toUpperCase())
@@ -541,8 +560,4 @@ export const approvalDecidedNotification = (
  * let that prose inject markup (the pre-R23 body was interpolated
  * raw). In-app text stays plain and unescaped.
  */
-export const escapeApprovalNotificationHtml = (text: string): string => text
-  .replace(/&/g, '&amp;')
-  .replace(/</g, '&lt;')
-  .replace(/>/g, '&gt;')
-  .replace(/"/g, '&quot;')
+export const escapeApprovalNotificationHtml = escapeHtml

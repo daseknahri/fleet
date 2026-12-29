@@ -32,6 +32,7 @@ import User from '../models/User'
 import Notification from '../models/Notification'
 import { incrementNotificationCounter } from '../utils/reminderNotify'
 import * as mailHelper from '../utils/mailHelper'
+import { emailParagraphAttrs, escapeHtml } from '../utils/emailHtml'
 import Location from '../models/Location'
 import { applyRestore, applyTrash, isValidTrashReason, liveBookingTrashFilter, persistRestore, persistTrash, trashedMessage } from '../utils/trash'
 import { isTestName } from '../utils/seedGuard'
@@ -1014,10 +1015,10 @@ export const create = async (req: Request, res: Response) => {
                 from: env.SMTP_FROM,
                 to: admin.email,
                 subject: message,
-                html: `<p>
-${i18n.t('HELLO')}${admin.fullName},<br><br>
-${message}<br><br>
-${helper.joinURL(env.ADMIN_HOST, `update-car?cr=${car._id.toString()}`)}<br><br>
+                html: `<p ${emailParagraphAttrs(admin.language)}>
+${i18n.t('HELLO')}${escapeHtml(admin.fullName)},<br><br>
+${escapeHtml(message)}<br><br>
+${escapeHtml(helper.joinURL(env.ADMIN_HOST, `update-car?cr=${car._id.toString()}`))}<br><br>
 ${i18n.t('REGARDS')}<br>
 </p>`,
               }

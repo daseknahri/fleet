@@ -15,6 +15,7 @@ import { LedgerError, refreshBookingPaymentStatus, reverseRentalPayment } from '
 import { createInAppNotification, resolveOwnerManagerRecipients } from '../utils/reminderNotify'
 import * as mailHelper from '../utils/mailHelper'
 import { notifyRecipients } from '../utils/notifyPool'
+import { emailParagraphAttrs, escapeHtmlWithBreaks } from '../utils/emailHtml'
 import { reconcileStripeIntent, reconcileStripeSession } from '../utils/checkoutReconciliation'
 import { claimProcessedWebhookEvent, releaseProcessedWebhookEvent } from '../utils/webhookEventDedupe'
 import { getChargeRefundState, isPaidStatus, PAID_STATUSES, refundSucceededIntent } from '../utils/providerRefundState'
@@ -128,7 +129,7 @@ const notifyDisputeStaff = async (booking: env.Booking, subject: string, body: s
             from: env.SMTP_FROM,
             to: recipient.email,
             subject,
-            html: `<p>${body}</p>`,
+            html: `<p ${emailParagraphAttrs(recipient.language)}>${escapeHtmlWithBreaks(body)}</p>`,
           })
         } catch (err) {
           logger.error('[stripe.webhook] Dispute staff email failed', err)

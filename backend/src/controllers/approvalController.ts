@@ -23,6 +23,7 @@ import { emailChargeApproved } from '../utils/chargeApprovedEmail'
 import { createInAppNotification } from '../utils/reminderNotify'
 import { voidInvoiceSet } from '../utils/invoiceVoid'
 import * as mailHelper from '../utils/mailHelper'
+import { emailParagraphAttrs, escapeHtml } from '../utils/emailHtml'
 
 // R15 (P2-3) — an admin agency selector is honoured: with a
 // selector the scope is that agency only; without one (platform
@@ -439,9 +440,11 @@ const notifyRequesterDecided = async (approval: ApprovalDoc): Promise<void> => {
   let body = ''
   let openLabel = ''
   let requesterEmail: string | undefined
+  let requesterLanguage: string | undefined
   try {
     const requester = await User.findById(approval.requestedBy).select('email language').lean()
     requesterEmail = requester?.email
+    requesterLanguage = requester?.language
     const rendered = approvalDecidedNotification(
       approval,
       approval.status === bookcarsTypes.ApprovalDecision.Approved,
@@ -486,7 +489,7 @@ const notifyRequesterDecided = async (approval: ApprovalDoc): Promise<void> => {
         from: env.SMTP_FROM,
         to: requesterEmail,
         subject,
-        html: `<p>${escapeApprovalNotificationHtml(body)}</p><p><a href="${env.ADMIN_HOST}/approbations">${openLabel}</a></p>`,
+        html: `<p ${emailParagraphAttrs(requesterLanguage)}>${escapeApprovalNotificationHtml(body)}</p><p ${emailParagraphAttrs(requesterLanguage)}><a href="${escapeHtml(env.ADMIN_HOST)}/approbations">${escapeHtml(openLabel)}</a></p>`,
       })
     } catch (mailErr) {
       logger.error('[approval.decide] Requester email failed', mailErr)

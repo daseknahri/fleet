@@ -29,7 +29,9 @@
  *
  * Flags: --dry-run, --allow-empty, --no-drill (never stamps),
  * --drill-only <backupDir>, --prune-only, --out-dir, --cdn-dir,
- * --stamp-file, --env-file.
+ * --stamp-file, --env-file, --allow-missing-files (explicit ack:
+ * stamp without the CDN/files half - R27 gap-hunt #5; without it a
+ * missing/unset BC_BACKUP_CDN_DIR fails and never stamps).
  */
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
@@ -39,6 +41,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   backupDirName,
+  backupFilesGateFailures,
   compareCounts,
   dbNameFromUri,
   envNamesFromDotenvText,
@@ -61,7 +64,7 @@ const opt = (name) => {
 }
 
 if (flag('--help') || flag('-h')) {
-  console.log('Usage: node scripts/backup.mjs [--dry-run] [--allow-empty] [--no-drill] [--drill-only <dir>] [--prune-only]')
+  console.log('Usage: node scripts/backup.mjs [--dry-run] [--allow-empty] [--no-drill] [--drill-only <dir>] [--prune-only] [--allow-missing-files]')
   console.log('See docs/backup-restore-runbook.md (FR/EN) for config and scheduling.')
   process.exit(0)
 }
@@ -84,6 +87,7 @@ const mongoImage = (env.BC_BACKUP_MONGO_IMAGE || 'mongo:7.0.12').trim()
 const dockerNetwork = (env.BC_BACKUP_DOCKER_NETWORK || '').trim()
 const toolsMode = (env.BC_BACKUP_MONGO_TOOLS || 'auto').trim().toLowerCase()
 const dryRun = flag('--dry-run')
+const allowMissingFiles = flag('--allow-missing-files')
 
 const redact = (text) => {
   let out = String(text ?? '')
@@ -295,6 +299,55 @@ const backupFilesDir = async (backupDir, label, sourceDir, explicit) => {
   }
 }
 
+/**
+ * R27 (gap-hunt #5) - re-verify the files half of an existing
+ * backup dir against its manifest: every fileset must be 'copied'
+ * (unless --allow-missing-files ack) and every file entry must
+ * still exist under files/<label>/ with the recorded size+sha256.
+ * A file deleted/tampered after the backup fails here, so a
+ * files-less backup can no longer be re-verified forever.
+ */
+const verifyBackupFiles = async (backupDir, manifest) => {
+  const failures = backupFilesGateFailures(manifest.files, { allowMissingFiles })
+  let checked = 0
+  for (const fileset of manifest.files || []) {
+    if (!fileset || fileset.state !== 'copied') continue
+    const root = path.resolve(backupDir, 'files', String(fileset.label || ''))
+    for (const entry of fileset.entries || []) {
+      if (!entry || entry.type !== 'file') continue
+      const dest = path.resolve(root, ...String(entry.path || '').split('/'))
+      if (!dest.startsWith(root + path.sep)) {
+        failures.push(`files ${fileset.label}/${entry.path}: path escapes the backup dir`)
+        continue
+      }
+      const stat = await fsp.stat(dest).catch(() => null)
+      if (!stat || !stat.isFile()) {
+        failures.push(`files ${fileset.label}/${entry.path}: missing from backup dir`)
+        continue
+      }
+      if (entry.bytes !== undefined && stat.size !== entry.bytes) {
+        failures.push(`files ${fileset.label}/${entry.path}: size ${stat.size} != manifest ${entry.bytes}`)
+        continue
+      }
+      if (entry.sha256 && await sha256File(dest) !== entry.sha256) {
+        failures.push(`files ${fileset.label}/${entry.path}: sha256 mismatch (tampered or truncated)`)
+        continue
+      }
+      checked += 1
+    }
+  }
+  return { checked, failures }
+}
+
+const requireVerifiedFiles = async (backupDir, manifest, when) => {
+  const { checked, failures } = await verifyBackupFiles(backupDir, manifest)
+  if (failures.length) {
+    fail(`backup files verification failed (${when}): ${failures.join('; ')} - stamp NOT updated (set BC_BACKUP_CDN_DIR explicitly, or pass --allow-missing-files only as a deliberate ack that this backup has no files half)`)
+  }
+  log(`files verified (${when}): ${checked} file(s) re-hashed against the manifest${allowMissingFiles ? ' (--allow-missing-files ack)' : ''}`)
+  return checked
+}
+
 const collectEnvNames = async () => {
   const names = new Set(envNamesOnly(env))
   const files = (env.BC_BACKUP_ENV_FILES || '').split(',').map((s) => s.trim()).filter(Boolean)
@@ -384,6 +437,14 @@ const acquireLock = async () => {
 
 const runBackup = async () => {
   if (!sourceUri) fail('BC_BACKUP_DB_URI (or BC_DB_URI) is required')
+  // R27 (gap-hunt #5): an unset BC_BACKUP_CDN_DIR used to fall back
+  // to the default path and, when that was missing, stamp green
+  // with zero identity/contract files backed up. Explicit config
+  // (env or --cdn-dir) is now required; the only way past is the
+  // deliberate --allow-missing-files ack, recorded in the manifest.
+  if (!cdnExplicit && !allowMissingFiles) {
+    fail('BC_BACKUP_CDN_DIR is not set (and no --cdn-dir): refusing to stamp a backup whose files half is unconfigured - set BC_BACKUP_CDN_DIR explicitly (prod: /var/www/cdn/bookcars), or pass --allow-missing-files as a deliberate ack')
+  }
   const createdAt = new Date()
   const backupDir = path.join(backupRoot, backupDirName(createdAt))
   log(`source ${redactUri(sourceUri)} db=${dbName} tools=${await resolveTools()} oplog=${useOplog}`)
@@ -423,6 +484,7 @@ const runBackup = async () => {
         totalDocs,
       },
       files,
+      allowMissingFiles,
       envNames: await collectEnvNames(),
       retention: { days: retentionDays, minKeep: retentionMinKeep },
       healthMaxAgeHours: maxAgeHours,
@@ -431,11 +493,15 @@ const runBackup = async () => {
     await writeJsonAtomic(path.join(backupDir, 'manifest.json'), manifest)
     log(`archive ${archiveStat.size} bytes sha256=${manifest.db.archiveSha256.slice(0, 12)}… files=${files.map((f) => `${f.label}:${f.state}/${f.fileCount}`).join(' ')} envNames=${manifest.envNames.length} (names only)`)
 
+    await requireVerifiedFiles(backupDir, manifest, 'pre-drill')
     if (flag('--no-drill')) {
       log('WARNING --no-drill: backup is UNVERIFIED and BC_BACKUP_LAST_AT was NOT stamped')
       return
     }
     const drill = await drillRestore(archive, counts)
+    if (drill.match) {
+      await requireVerifiedFiles(backupDir, manifest, 'pre-stamp')
+    }
     manifest.drill = { ...drill, verifiedAt: drill.match ? new Date().toISOString() : null }
     manifest.status = drill.match ? 'verified' : 'failed'
     await writeJsonAtomic(path.join(backupDir, 'manifest.json'), manifest)
@@ -460,14 +526,30 @@ const runDrillOnly = async (dir) => {
   if (manifest.db?.archiveSha256 && hash !== manifest.db.archiveSha256) {
     fail('archive sha256 does not match manifest — refusing to drill/stamp a tampered or truncated archive')
   }
+  const requireFilesOrMarkFailed = async (when) => {
+    try {
+      await requireVerifiedFiles(backupDir, manifest, when)
+    } catch (err) {
+      manifest.status = 'failed'
+      await writeJsonAtomic(path.join(backupDir, 'manifest.json'), manifest).catch(() => {})
+      throw err
+    }
+  }
+  await requireFilesOrMarkFailed('drill-only')
   if (dryRun) { log(`dry-run drill-only: would restore ${archive} and compare ${JSON.stringify(manifest.db.collections)}`); return }
   const release = await acquireLock()
   try {
     const drill = await drillRestore(archive, manifest.db.collections, { oplog: Boolean(manifest.db.oplog) })
-    manifest.drill = { ...drill, verifiedAt: drill.match ? new Date().toISOString() : null }
-    manifest.status = drill.match ? 'verified' : 'failed'
+    if (!drill.match) {
+      manifest.drill = { ...drill, verifiedAt: null }
+      manifest.status = 'failed'
+      await writeJsonAtomic(path.join(backupDir, 'manifest.json'), manifest)
+      fail(`drill-only count mismatch ${JSON.stringify(drill.mismatches)} - stamp NOT updated`)
+    }
+    await requireFilesOrMarkFailed('drill-only pre-stamp')
+    manifest.drill = { ...drill, verifiedAt: new Date().toISOString() }
+    manifest.status = 'verified'
     await writeJsonAtomic(path.join(backupDir, 'manifest.json'), manifest)
-    if (!drill.match) fail(`drill-only count mismatch ${JSON.stringify(drill.mismatches)} — stamp NOT updated`)
     log(`drill-only verified in ${drill.durationMs}ms`)
     await writeStamp(manifest.createdAt)
   } finally {

@@ -19,6 +19,7 @@ import PushToken from '../models/PushToken'
 import * as helper from '../utils/helper'
 import * as authHelper from '../utils/authHelper'
 import * as mailHelper from '../utils/mailHelper'
+import { emailParagraphAttrs, escapeHtml } from '../utils/emailHtml'
 import * as recaptchaHelper from '../utils/recaptchaHelper'
 import Notification from '../models/Notification'
 import AgencyMembership from '../models/AgencyMembership'
@@ -447,11 +448,11 @@ const _signup = async (req: Request, res: Response, userType: bookcarsTypes.User
       to: user.email,
       subject: i18n.t('ACCOUNT_ACTIVATION_SUBJECT'),
       html:
-        `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 5px;">
+        `<div ${emailParagraphAttrs(user.language)} style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 5px;">
           <p style="font-size: 16px; color: #555;">
-            ${i18n.t('HELLO')} ${user.fullName},<br><br>
+            ${i18n.t('HELLO')} ${escapeHtml(user.fullName)},<br><br>
             ${i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
-            <a href="${activationLink}" target="_blank">${activationLink}</a><br><br>
+            <a href="${escapeHtml(activationLink)}" target="_blank">${escapeHtml(activationLink)}</a><br><br>
             ${i18n.t('REGARDS')}<br>
           </p>
         </div>`,
@@ -996,13 +997,13 @@ export const create = async (req: Request, res: Response) => {
       to: user.email,
       subject: i18n.t('ACCOUNT_ACTIVATION_SUBJECT'),
       html:
-        `<p>
-        ${i18n.t('HELLO')}${user.fullName},<br><br>
+        `<p ${emailParagraphAttrs(user.language)}>
+        ${i18n.t('HELLO')}${escapeHtml(user.fullName)},<br><br>
         ${i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
-        ${helper.joinURL(
+        ${escapeHtml(`${helper.joinURL(
           user.type === bookcarsTypes.UserType.User ? env.FRONTEND_HOST : env.ADMIN_HOST,
           'activate',
-        )}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(rawToken)}<br><br>
+        )}/?u=${encodeURIComponent(user._id.toString())}&e=${encodeURIComponent(user.email)}&t=${encodeURIComponent(rawToken)}`)}<br><br>
         ${i18n.t('REGARDS')}<br>
         </p>`,
     }
@@ -1223,11 +1224,11 @@ export const resend = async (req: Request, res: Response) => {
           to: user.email,
           subject: reset ? i18n.t('PASSWORD_RESET_SUBJECT') : i18n.t('ACCOUNT_ACTIVATION_SUBJECT'),
           html:
-            `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 5px;">
+            `<div ${emailParagraphAttrs(user.language)} style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 5px;">
               <p style="font-size: 16px; color: #555;">
-                ${i18n.t('HELLO')} ${user.fullName},<br><br>
+                ${i18n.t('HELLO')} ${escapeHtml(user.fullName)},<br><br>
                 ${reset ? i18n.t('PASSWORD_RESET_LINK') : i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
-                <a href="${activationOrResetLink}" target="_blank">${activationOrResetLink}</a><br><br>
+                <a href="${escapeHtml(activationOrResetLink)}" target="_blank">${escapeHtml(activationOrResetLink)}</a><br><br>
                 ${i18n.t('REGARDS')}<br>
               </p>
             </div>`,
@@ -2000,11 +2001,11 @@ export const resendLink = async (req: Request, res: Response) => {
       to: user.email,
       subject: i18n.t('ACCOUNT_ACTIVATION_SUBJECT'),
       html:
-        `<div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 5px;">
+        `<div ${emailParagraphAttrs(user.language)} style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 5px;">
           <p style="font-size: 16px; color: #555;">
-            ${i18n.t('HELLO')} ${user.fullName},<br><br>
+            ${i18n.t('HELLO')} ${escapeHtml(user.fullName)},<br><br>
             ${i18n.t('ACCOUNT_ACTIVATION_LINK')}<br><br>
-            <a href="${activateLink}" target="_blank">${activateLink}</a><br><br>
+            <a href="${escapeHtml(activateLink)}" target="_blank">${escapeHtml(activateLink)}</a><br><br>
             ${i18n.t('REGARDS')}<br>
           </p>
         </div>`,
@@ -3860,11 +3861,9 @@ export const sendEmail = async (req: Request, res: Response) => {
       }
     }
 
-    // Wave D (R14 #15) — every caller-supplied interpolation is
-    // HTML-escaped before it lands in the site inbox (stored HTML).
-    const escapeHtml = (value: unknown) => String(value ?? '')
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+    // Wave D (R14 #15) - every caller-supplied interpolation is
+    // HTML-escaped (shared escapeHtml, R27) before it lands in the
+    // site inbox (stored HTML).
     const mailOptions: SendMailOptions = {
       from: env.SMTP_FROM,
       to: env.CONTACT_EMAIL,
@@ -4163,8 +4162,6 @@ export const deleteTempLicense = async (req: Request, res: Response) => {
     sendCaughtError(res, err, i18n.t('ERROR'))
   }
 }
-
-
 
 /**
  * GA-PAR-04: shared agency-scope check for client-document writes.

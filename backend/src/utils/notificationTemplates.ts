@@ -1,4 +1,5 @@
 import * as bookcarsTypes from ':bookcars-types'
+import { formatGroupedAmount } from './approvalNotification'
 
 /**
  * F8 / W5 N3 — notification templates. One key per notification kind,
@@ -207,6 +208,84 @@ const extraTemplates: Record<string, Record<TemplateLocale, TemplateFn>> = {
   },
 }
 
+// R27 (gap-hunt #4) - numeric vars render grouped per locale
+// (Intl.NumberFormat, same tags as approval money) instead of raw
+// JS numbers (12000.5). Only money/count keys are formatted: a
+// reference/invoice number/phone must never gain grouping. String
+// values that parse as a plain number format too; pre-formatted or
+// non-numeric strings pass through unchanged.
+const MONEY_VAR_KEYS: ReadonlySet<string> = new Set([
+  'amount', 'total', 'outstanding', 'paid', 'overdueAmount',
+])
+const COUNT_VAR_KEYS: ReadonlySet<string> = new Set([
+  'days', 'repeatCount', 'pickups', 'returns', 'overdueCount', 'expiring',
+])
+
+const formatTemplateVars = (locale: TemplateLocale, vars: TemplateVars): TemplateVars => {
+  const out: TemplateVars = { ...vars }
+  const currency = typeof vars.currency === 'string' && vars.currency.trim()
+    ? vars.currency.trim()
+    : undefined
+  for (const [key, value] of Object.entries(vars)) {
+    if (value === undefined || value === '') {
+      continue
+    }
+    const numeric = typeof value === 'number' ? value : Number(value)
+    if (!Number.isFinite(numeric)) {
+      continue
+    }
+    if (MONEY_VAR_KEYS.has(key)) {
+      out[key] = formatGroupedAmount(locale, numeric, currency)
+    } else if (COUNT_VAR_KEYS.has(key)) {
+      out[key] = formatGroupedAmount(locale, numeric)
+    }
+  }
+  return out
+}
+
+// Arabic only: LTR inserts (amount+currency as one unit, reference,
+// phone, date/time, deadline) get an LTR isolate (U+2066..U+2069)
+// and operator/record text of unknown direction (car, driver,
+// reason, note...) a first-strong isolate (U+2068..U+2069), the
+// same treatment R26 gave approval notifications, so punctuation
+// and amount order cannot scramble inside Arabic sentences. Other
+// locales stay byte-clean apart from grouping. Wording unchanged;
+// native-Arabic check still owed.
+const LRI = '\u2066'
+const FSI = '\u2068'
+const PDI = '\u2069'
+const LTR_VAR_KEYS = ['reference', 'number', 'phone', 'date', 'time', 'paymentDue', 'deadline']
+const FSI_VAR_KEYS = [
+  'car', 'driver', 'location', 'delivery', 'collection', 'reason',
+  'note', 'title', 'doc', 'method', 'type', 'message',
+]
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const isolateArabicInserts = (text: string, vars: TemplateVars): string => {
+  let out = text.replace(
+    /(-?[0-9][0-9.,]*[0-9]|-?[0-9]) ([A-Z]{3})(?![A-Z])/g,
+    `${LRI}$1 $2${PDI}`,
+  )
+  const wrap = (keys: string[], open: string) => {
+    // Longest values first so a short value nested in a longer one
+    // is not wrapped inside the longer isolate.
+    const values = keys
+      .map((key) => String(vars[key] ?? '').trim())
+      .filter((value) => value.length >= 2)
+      .sort((a, b) => b.length - a.length)
+    for (const value of [...new Set(values)]) {
+      out = out.replace(
+        new RegExp(`(?<!${escapeRegExp(open)})${escapeRegExp(value)}(?!${escapeRegExp(PDI)})`, 'g'),
+        () => `${open}${value}${PDI}`,
+      )
+    }
+  }
+  wrap(LTR_VAR_KEYS, LRI)
+  wrap(FSI_VAR_KEYS, FSI)
+  return out
+}
+
 export const renderNotificationTemplate = (
   key: bookcarsTypes.NotificationTemplateKey,
   language: string | undefined,
@@ -214,5 +293,12 @@ export const renderNotificationTemplate = (
 ): RenderedTemplate => {
   const locale = normaliseLocale(language)
   const fn = templates[key]?.[locale] || extraTemplates[key]?.[locale] || templates[key]?.en || extraTemplates[key]?.en
-  return fn(vars)
+  const rendered = fn(formatTemplateVars(locale, vars))
+  if (locale !== 'ar') {
+    return rendered
+  }
+  return {
+    subject: isolateArabicInserts(rendered.subject, vars),
+    body: isolateArabicInserts(rendered.body, vars),
+  }
 }

@@ -10,6 +10,7 @@ import * as helper from './helper'
 import * as logger from './logger'
 import * as mailHelper from './mailHelper'
 import { notifyRecipients } from './notifyPool'
+import { emailParagraphAttrs, escapeHtml } from './emailHtml'
 
 /**
  * R30 — staff notifications for agency events.
@@ -113,7 +114,7 @@ export const notifyAgencyStaff = async (event: StaffNotificationEvent): Promise<
             from: env.SMTP_FROM,
             to: recipient.email,
             subject: message,
-            html: `<p>\n    ${i18n.t('HELLO', { locale })}${recipient.fullName || ''},<br><br>\n    ${message}<br><br>\n    ${path ? helper.joinURL(env.ADMIN_HOST, path) : env.ADMIN_HOST}<br><br>\n    ${i18n.t('REGARDS', { locale })}<br>\n    </p>`,
+                        html: `<p ${emailParagraphAttrs(locale)}>${i18n.t('HELLO', { locale })}${escapeHtml(recipient.fullName || '')},<br><br>${escapeHtml(message)}<br><br>${escapeHtml(path ? helper.joinURL(env.ADMIN_HOST, path) : env.ADMIN_HOST)}<br><br>${i18n.t('REGARDS', { locale })}<br></p>`,
           })
         }
       } catch (err) {

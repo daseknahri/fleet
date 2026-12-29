@@ -19,6 +19,7 @@ import { getFinancingPaidByCar } from './financingPaid'
 import { staleWorkOrderCutoff, workOrderStaleDays } from './workOrderStale'
 import { casablancaDayBounds, casablancaDayBoundsShifted, casablancaWeekBounds, wallDay } from './casablancaDate'
 import { renderNotificationTemplate } from './notificationTemplates'
+import { emailShell } from './emailHtml'
 import { resolveLocationTranslation } from './locationHelper'
 import {
   autoReminderEmailAllowed,
@@ -204,7 +205,7 @@ const fanoutEvent = async (
           from: env.SMTP_FROM,
           to: recipient.email,
           subject: rendered.subject,
-          html: `<p>Hello ${recipient.fullName},<br><br>${rendered.body}<br><br>Regards<br></p>`,
+          html: emailShell({ language: owner?.language, name: recipient.fullName, body: rendered.body }),
         }
         const info = await mailHelper.sendMail(mailOptions)
         return info?.messageId as string | undefined
@@ -273,7 +274,7 @@ export const emailCustomer = async (
         from: env.SMTP_FROM,
         to: d.email as string,
         subject: rendered.subject,
-        html: `<p>Hello ${d.fullName},<br><br>${rendered.body}<br><br>Regards<br></p>`,
+        html: emailShell({ language: d.language, name: d.fullName, body: rendered.body }),
       }
       const info = await mailHelper.sendMail(mailOptions)
       return info?.messageId as string | undefined
@@ -1071,7 +1072,7 @@ const runPassForSupplier = async (supplierId: string, now: Date): Promise<Omit<A
           from: env.SMTP_FROM,
           to: owner.email,
           subject: rendered.subject,
-          html: `<p>Hello ${owner.fullName},<br><br>${rendered.body}<br><br>Regards<br></p>`,
+          html: emailShell({ language: owner.language, name: owner.fullName, body: rendered.body }),
         }
         const info = await mailHelper.sendMail(mailOptions)
         return info?.messageId as string | undefined

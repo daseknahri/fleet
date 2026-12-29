@@ -15,6 +15,7 @@ import { parseDeliveryStatusFilter, deliveryStatusQuery } from '../utils/notific
 import { agencySupplierId } from '../utils/agencyAuthorization'
 import { createInAppNotification, markDeliveryFailed, markDeliverySent, sendPush } from '../utils/reminderNotify'
 import { randomUUID } from 'node:crypto'
+import { emailShell } from '../utils/emailHtml'
 
 /**
  * F8 / W5 N3 — delivery log: every notification send (in-app, email,
@@ -139,7 +140,7 @@ export const retry = async (req: Request, res: Response) => {
           from: env.SMTP_FROM,
           to: recipient.email,
           subject: row.subject || row.body,
-          html: `<p>Hello ${recipient.fullName},<br><br>${row.body}<br><br>Regards<br></p>`,
+          html: emailShell({ language: recipient.language, name: recipient.fullName, body: row.body }),
         }
         const info = await mailHelper.sendMail(mailOptions)
         await markDeliverySent(row._id, info?.messageId as string | undefined, claimToken)
