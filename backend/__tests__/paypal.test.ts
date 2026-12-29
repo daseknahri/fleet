@@ -17,11 +17,16 @@ import NotificationCounter from '../src/models/NotificationCounter'
 //
 const mockGetOrder = jest.fn<(...args: any[]) => Promise<any>>()
 const mockCreateOrder = jest.fn<(...args: any[]) => Promise<any>>()
+// R8 five-hundreds: missing-member / mismatch check-order paths refund
+// the capture before answering 400 - the mock must offer refundCapture
+// or the refund itself faults and the answer degrades to 500.
+const mockRefundCapture = jest.fn<(...args: any[]) => Promise<any>>(() => Promise.resolve(undefined))
 
 await jest.unstable_mockModule('../src/payment/paypal.js', () => ({
   getOrder: mockGetOrder,
   getToken: jest.fn(() => Promise.resolve('fake-token')),
   createOrder: mockCreateOrder,
+  refundCapture: mockRefundCapture,
 }))
 
 const { default: app } = await import('../src/app')

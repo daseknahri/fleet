@@ -252,15 +252,14 @@ describe('POST /api/create-car', () => {
     expect(res.statusCode).toBe(400)
 
     // test failure (image not found)
-    // Unknown temp image still 500s (verified R7 rerun): NOT stale, a
-    // real-bug candidate - a client fault should be 400 like the
-    // missing-image case above. Pinned as-is; fix is the product lane's.
+    // Unknown temp image is a client fault: 400 Invalid image (R8
+    // five-hundreds fix; was a generic throw -> 500, pinned in R7).
     payload.image = 'unknown.jpg'
     res = await request(app)
       .post('/api/create-car')
       .set(env.X_ACCESS_TOKEN, token)
       .send(payload)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(400)
 
     await testHelper.signout(token)
   })
@@ -623,10 +622,12 @@ describe('POST /api/delete-temp-car-image/:image', () => {
     expect(tempImageExists).toBeFalsy()
 
     // test failure (image not found)
+    // Unknown temp image -> 404 Temp image not found (R8
+    // five-hundreds fix; was a generic throw -> 500).
     res = await request(app)
       .post('/api/delete-temp-car-image/unknown.jpg')
       .set(env.X_ACCESS_TOKEN, token)
-    expect(res.statusCode).toBe(500)
+    expect(res.statusCode).toBe(404)
 
     await testHelper.signout(token)
   })

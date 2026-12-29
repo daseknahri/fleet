@@ -333,6 +333,10 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
               metadata: { bookingId: booking._id.toString() },
             })),
           },
+          // R8 five-hundreds: refund paths (missing members, mismatch,
+          // finalise failure) call refunds.create before answering.
+          refunds: { create: jest.fn(async () => ({ id: 're_test' })) },
+          charges: { retrieve: jest.fn(async () => ({ amount: 31200, amount_refunded: 0, refunded: false })) },
         },
       }))
 
@@ -382,6 +386,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
               retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 1000, currency: baseCurrency, metadata: { bookingId: booking._id.toString() } })),
             },
           },
+          refunds: { create: jest.fn(async () => ({ id: 're_test' })) },
         },
       }))
       stripeAPI = (await import('../src/payment/stripe.js')).default
@@ -402,6 +407,7 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
               retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid', amount_total: 31200, currency: invalidCurrency, metadata: { bookingId: booking._id.toString() } })),
             },
           },
+          refunds: { create: jest.fn(async () => ({ id: 're_test' })) },
         },
       }))
       stripeAPI = (await import('../src/payment/stripe.js')).default
@@ -466,6 +472,10 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
               metadata: { bookingId: booking._id.toString() },
             })),
           },
+          // R8 five-hundreds: refund paths (missing members, mismatch,
+          // finalise failure) call refunds.create before answering.
+          refunds: { create: jest.fn(async () => ({ id: 're_test' })) },
+          charges: { retrieve: jest.fn(async () => ({ amount: 31200, amount_refunded: 0, refunded: false })) },
         },
       }))
       stripeAPI = (await import('../src/payment/stripe.js')).default
@@ -624,6 +634,10 @@ describe('POST /api/check-checkout-session/:sessionId', () => {
               retrieve: jest.fn(() => Promise.resolve({ payment_status: 'paid' })),
             },
           },
+          // R8 five-hundreds: missing-member finalisation refunds first.
+          paymentIntents: { retrieve: jest.fn(async () => ({ id: 'pi_test_123', status: 'succeeded' })) },
+          refunds: { create: jest.fn(async () => ({ id: 're_test' })) },
+          charges: { retrieve: jest.fn(async () => ({ amount: 31200, amount_refunded: 0, refunded: false })) },
         },
       }))
 
