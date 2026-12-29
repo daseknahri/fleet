@@ -259,7 +259,11 @@ describe('R9-01 — reverse() goes through the refund approval gate', () => {
   it('a large Posted credit is refused 409 and opens an approval request; approving it lets the reversal through', async () => {
     const { booking } = await makeBooking('r901-big', { price: 20000, status: bookcarsTypes.BookingStatus.Paid })
     const credit = await makePostedCredit(booking._id, 12000)
-    const refused = await reversePayment(credit._id.toString(), tokenA, `r9w1-big-${suffix}`)
+    // Manager is the requester: since the 22 Dec owner ruling the
+    // Owner may self-approve (stamped), but a Manager approving
+    // their own request stays 403 — that is the self-decide rule
+    // this test pins.
+    const refused = await reversePayment(credit._id.toString(), manager1Token, `r9w1-big-${suffix}`)
     expect(refused.status).toBe(409)
     expect(refused.text).toMatch(/approval request first/)
     const stored = await RentalPayment.findById(credit._id).lean()
@@ -271,15 +275,15 @@ describe('R9-01 — reverse() goes through the refund approval gate', () => {
     expect(gate?.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
     expect(gate?.amount).toBe(12000)
     ids.approvals.push(gate!._id)
-    // The requester cannot decide their own request; a second manager can.
-    const selfDecide = await decideApproval(gate!._id.toString(), tokenA, 'approved')
+    // The requester (manager) cannot decide their own request; a second manager can.
+    const selfDecide = await decideApproval(gate!._id.toString(), manager1Token, 'approved')
     expect(selfDecide.status).toBe(403)
-    const pending = await reversePayment(credit._id.toString(), tokenA, `r9w1-big2-${suffix}`)
+    const pending = await reversePayment(credit._id.toString(), manager1Token, `r9w1-big2-${suffix}`)
     expect(pending.status).toBe(409)
     expect(pending.text).toMatch(/approval is pending/)
     const decided = await decideApproval(gate!._id.toString(), manager2Token, 'approved')
     expect(decided.status).toBe(200)
-    const res = await reversePayment(credit._id.toString(), tokenA, `r9w1-big3-${suffix}`)
+    const res = await reversePayment(credit._id.toString(), manager1Token, `r9w1-big3-${suffix}`)
     expect(res.status).toBe(201)
     ids.payments.push(res.body._id)
     expect((await RentalPayment.findById(credit._id).lean())?.status).toBe(bookcarsTypes.RentalPaymentStatus.Reversed)

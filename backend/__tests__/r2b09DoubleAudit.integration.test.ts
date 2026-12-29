@@ -39,11 +39,12 @@ const updateBody = (withSupplier: boolean) => ({
     status: bookcarsTypes.BookingStatus.Pending,
     price: 500,
     cancellation: false,
-    amendments: 0,
-    theftProtection: 0,
-    collisionDamageWaiver: 0,
-    fullInsurance: 0,
-    additionalDriver: 0,
+    // R25: option flags must be JSON booleans (0 is a 400).
+    amendments: false,
+    theftProtection: false,
+    collisionDamageWaiver: false,
+    fullInsurance: false,
+    additionalDriver: false,
   },
 })
 

@@ -7,6 +7,7 @@ import * as databaseHelper from '../src/utils/databaseHelper'
 import * as authHelper from '../src/utils/authHelper'
 import * as env from '../src/config/env.config'
 import User from '../src/models/User'
+import Booking from '../src/models/Booking'
 
 // GA-P1-APPROVALS-PRODUCER-01 regression proof for the manual approval
 // path: creation through POST /api/approvals, listing in the agency scope
@@ -21,6 +22,7 @@ import User from '../src/models/User'
 // GA-P1-APPROVALS-UI-01/02 precedent.
 const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 const userIds: mongoose.Types.ObjectId[] = []
+const bookingIds: mongoose.Types.ObjectId[] = []
 let supplierA: any, tokenA = '', tokenB = '', adminToken = ''
 
 const makeUser = async (label: string, type: bookcarsTypes.UserType) => {
@@ -40,21 +42,35 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  await Booking.deleteMany({ _id: { $in: bookingIds } })
   await User.deleteMany({ _id: { $in: userIds } })
   await databaseHelper.close()
 })
 
 describe('Approvals end-to-end (manual producer, agency scoped)', () => {
   it('create -> scoped list -> foreign decide 404 -> approve and reject complete', async () => {
-    const subject1 = `GA-P1-APPROVALS-PRODUCER-01 e2e approve ${suffix}`
+    // Manual create takes a typed subject (F8/W5 A5): the subject
+    // must be an existing record of this agency, never free text.
+    // Booking subjects (price override) carry no decide side effect.
+    const makeSubjectBooking = async (price: number) => {
+      const booking = await Booking.create({
+        supplier: supplierA._id, car: new mongoose.Types.ObjectId(), driver: new mongoose.Types.ObjectId(),
+        pickupLocation: new mongoose.Types.ObjectId(), dropOffLocation: new mongoose.Types.ObjectId(),
+        from: new Date(Date.now() + 86400000), to: new Date(Date.now() + 3 * 86400000),
+        status: bookcarsTypes.BookingStatus.Pending, price,
+      } as any)
+      bookingIds.push(booking._id)
+      return booking
+    }
+    const subject1 = (await makeSubjectBooking(2000))._id.toString()
     const created = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
-      .send({ supplier: supplierA._id.toString(), subject: subject1, subjectType: 'invoice', amount: 1250, currency: 'MAD', reason: 'producer-01 e2e proof' })
+      .send({ supplier: supplierA._id.toString(), subject: subject1, subjectType: 'booking', amount: 1250, currency: 'MAD', reason: 'producer-01 e2e proof' })
     expect(created.status).toBe(201)
     expect(created.body.status).toBe(bookcarsTypes.ApprovalDecision.Pending)
     const id1 = created.body._id
 
     const duplicate = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
-      .send({ supplier: supplierA._id.toString(), subject: subject1, subjectType: 'invoice', amount: 1250, currency: 'MAD' })
+      .send({ supplier: supplierA._id.toString(), subject: subject1, subjectType: 'booking', amount: 1250, currency: 'MAD' })
     expect(duplicate.status).toBe(409)
 
     const listA = await request(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, tokenA)
@@ -81,9 +97,9 @@ describe('Approvals end-to-end (manual producer, agency scoped)', () => {
     expect(approved.body.decidedBy).toBeTruthy()
     expect(approved.body.decidedAt).toBeTruthy()
 
-    const subject2 = `GA-P1-APPROVALS-PRODUCER-01 e2e reject ${suffix}`
+    const subject2 = (await makeSubjectBooking(500))._id.toString()
     const created2 = await request(app).post('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
-      .send({ supplier: supplierA._id.toString(), subject: subject2, subjectType: 'contract', amount: 300, currency: 'MAD', reason: 'producer-01 e2e proof' })
+      .send({ supplier: supplierA._id.toString(), subject: subject2, subjectType: 'booking', amount: 300, currency: 'MAD', reason: 'producer-01 e2e proof' })
     expect(created2.status).toBe(201)
     const rejected = await request(app).post(`/api/approvals/${created2.body._id}/decide`).set(env.X_ACCESS_TOKEN, tokenA)
       .send({ decision: 'rejected', reason: 'producer-01 e2e reject' })

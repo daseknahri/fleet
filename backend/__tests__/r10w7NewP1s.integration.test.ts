@@ -225,10 +225,18 @@ describe('NEW-01 - supplier bcrypt hash must never leave the server in a booking
 
   test('staff-cancel response (CounterAgent caller) carries no hash', async () => {
     const booking = await makeBooking()
-    const res = await request(app)
+    // Counter staff may cancel per policy ('full'); keeping the
+    // money ('none') is an Owner/Manager refund decision and 403s.
+    const kept = await request(app)
       .post(`/api/bookings/${booking._id}/cancel`)
       .set(env.X_ACCESS_TOKEN, counterToken)
       .send({ reason: 'W7 cancel test', refundDecision: 'none' })
+    expect(kept.statusCode).toBe(403)
+    expect(kept.text).toContain('DECIDE_REFUNDS_FORBIDDEN')
+    const res = await request(app)
+      .post(`/api/bookings/${booking._id}/cancel`)
+      .set(env.X_ACCESS_TOKEN, counterToken)
+      .send({ reason: 'W7 cancel test', refundDecision: 'full' })
     expect(res.statusCode).toBe(200)
     expectNoHash(res.body, 'staff-cancel')
     supplierShape((res.body as Record<string, unknown>).booking as Record<string, unknown>)

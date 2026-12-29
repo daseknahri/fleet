@@ -171,6 +171,9 @@ describe('current server-priced provider callback contract', () => {
     const response = await request(app).post(`/api/check-checkout-session/${booking.sessionId}`)
     expect(response.status).toBe(200)
     expect(stripeRefundCreate).not.toHaveBeenCalled()
+    // The fixture members do not exist (random ids): a replay must
+    // still be idempotent, never MissingBookingMemberError + refund.
+    expect((await Booking.findById(booking._id).lean())?.status).toBe(bookcarsTypes.BookingStatus.Paid)
   })
 
   it('returns manual-review status when Stripe has no payment intent', async () => {

@@ -683,7 +683,11 @@ describe('R9-33 — legacy null-status rows count as posted', () => {
     const row = body.rows?.find((r) => String(r.booking?._id) === String(booking._id))
     expect(row).toBeDefined()
     expect(row?.wireRefundPending).toBe(true)
+    // 22 Dec wire rule: a bank-transfer debit with no bank movement
+    // is money NOT yet sent, so it must not shrink the per-method
+    // split — the full 300 is still owed back by bank transfer.
+    expect((row as { amount?: number })?.amount).toBe(300)
     const bankTransfer = row?.methods?.find((m) => m.method === bookcarsTypes.RentalPaymentMethod.BankTransfer)
-    expect(bankTransfer?.amount).toBe(0)
+    expect(bankTransfer?.amount).toBe(300)
   })
 })

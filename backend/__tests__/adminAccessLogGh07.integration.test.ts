@@ -211,12 +211,15 @@ describe('R2-B10 - admin resource probes are audited before the load', () => {
     await AdminAccessLog.deleteMany({ _id: { $in: rows.map((r: any) => r._id) } })
   })
 
-  it('admin DELETE unknown car logs one probe row (204)', async () => {
+  it('admin DELETE unknown car logs one probe row (400 PURGE_NOT_FOUND)', async () => {
     const unknownId = new mongoose.Types.ObjectId().toString()
     const before = new Date()
     const res = await request(app).delete(`/api/delete-car/${unknownId}`).set(env.X_ACCESS_TOKEN, adminToken).send({ reason: 'R2-B10 probe test' })
-    // NOTE: the pack said 404/409; deleteCar answers 204 for a missing row.
-    expect(res.status).toBe(204)
+    // GA-PAR-22 purge contract: hard delete is purge-from-trash only,
+    // and a missing car answers 400 PURGE_NOT_FOUND (not the old 204).
+    // The audit row is still written before the load (R2-B10).
+    expect(res.status).toBe(400)
+    expect(res.text).toContain('PURGE_NOT_FOUND')
     const rows = await probeRowsSince(before, 'car:delete-car')
     expect(rows).toHaveLength(1)
     expect(rows[0].agency).toBeNull()
@@ -267,11 +270,12 @@ describe('R2-B15 - selector vs resource attribution', () => {
       status: bookcarsTypes.BookingStatus.Pending,
       price: 500,
       cancellation: false,
-      amendments: 0,
-      theftProtection: 0,
-      collisionDamageWaiver: 0,
-      fullInsurance: 0,
-      additionalDriver: 0,
+      // R25: option flags must be JSON booleans (0 is a 400).
+      amendments: false,
+      theftProtection: false,
+      collisionDamageWaiver: false,
+      fullInsurance: false,
+      additionalDriver: false,
     },
   })
 
@@ -305,23 +309,31 @@ describe('R2-B15 - selector vs resource attribution', () => {
   })
 
   it('collection call with selector: one row, selector agency, agency:<permission>', async () => {
+    // supplierB, not supplierA: the identical supplierA read above is
+    // inside the Opfix26 60s GET audit-dedupe window and would write
+    // no new row. A different selector agency is a different dedupe
+    // key, so the attribution assertion stays exact and timing-free.
     const before = new Date()
-    const res = await request(app).get(`/api/maintenance-categories?supplier=${supplierA._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await request(app).get(`/api/maintenance-categories?supplier=${supplierB._id.toString()}`).set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(200)
     const rows = await rowsSince(before)
     expect(rows).toHaveLength(1)
     expect(rows[0].action).toBe('agency:readExpenses')
-    expect(String(rows[0].agency)).toBe(supplierA._id.toString())
+    expect(String(rows[0].agency)).toBe(supplierB._id.toString())
     await AdminAccessLog.deleteMany({ _id: { $in: rows.map((r: any) => r._id) } })
   })
 
   it('platform-wide read with no selector: one platform-wide row, agency null', async () => {
+    // The approvals queue, not maintenance-categories: that identical
+    // platform-wide GET above is inside the Opfix26 60s audit-dedupe
+    // window. A different allowPlatformAdminAll route/action is a
+    // different dedupe key, so this stays exact and timing-free.
     const before = new Date()
-    const res = await request(app).get('/api/maintenance-categories').set(env.X_ACCESS_TOKEN, adminToken)
+    const res = await request(app).get('/api/approvals').set(env.X_ACCESS_TOKEN, adminToken)
     expect(res.status).toBe(200)
     const rows = await rowsSince(before)
     expect(rows).toHaveLength(1)
-    expect(rows[0].action).toBe('agency:readExpenses')
+    expect(rows[0].action).toBe('agency:decideInvoices+readApprovals')
     expect(rows[0].agency).toBeNull()
     await AdminAccessLog.deleteMany({ _id: { $in: rows.map((r: any) => r._id) } })
   })

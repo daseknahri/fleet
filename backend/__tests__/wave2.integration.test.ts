@@ -1012,11 +1012,20 @@ describe('W2 2.10 â€” cash discipline on expenses', () => {
 describe('W2 2.11 â€” admin bypass audit', () => {
   it('an admin collection call without an agency selector returns 400', async () => {
     const fixture = await makeFixture('admin-400')
+    // getBookings is allowPlatformAdminAll since the 23 Dec empty-
+    // lists fix (47c2875c): a platform admin with an EMPTY suppliers
+    // list reads every agency. A MISSING suppliers field is a
+    // malformed payload and still 400s, now with the R21 validation
+    // message instead of the old Wave 2.11 selector refusal.
     const res = await request(app).post('/api/bookings/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({
       statuses: [bookcarsTypes.BookingStatus.Pending],
     })
     expect(res.status).toBe(400)
-    expect(res.body.message).toBe('Agency is required')
+    expect(res.body.message).toBe('Invalid booking suppliers')
+    const aggregate = await request(app).post('/api/bookings/1/30/en').set(env.X_ACCESS_TOKEN, adminToken).send({
+      suppliers: [], statuses: [bookcarsTypes.BookingStatus.Pending],
+    })
+    expect(aggregate.status).toBe(200)
   })
 
   it('an admin collection call with a selector succeeds and writes an AdminAccessLog row', async () => {

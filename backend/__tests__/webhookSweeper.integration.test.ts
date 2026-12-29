@@ -1304,7 +1304,9 @@ describe('GH-32 — sweeper holds paid-but-unconfirmed bookings', () => {
     expect(retried.body.status).toBe(bookcarsTypes.BookingStatus.Paid)
     const finalBooking = await Booking.findById(fixture.booking._id).lean()
     expect(finalBooking?.status).toBe(bookcarsTypes.BookingStatus.Paid)
-    expect(finalBooking?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Confirmed)
+    // User ruling 18 Dec: a website reservation stays Draft until
+    // staff confirm it, even when provider payment finalises.
+    expect(finalBooking?.lifecycle).toBe(bookcarsTypes.ContractLifecycle.Draft)
     expect(finalBooking?.expireAt).toBeFalsy()
     const payments = await paymentsOf(fixture.booking._id)
     expect(payments).toHaveLength(1)

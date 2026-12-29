@@ -1032,6 +1032,21 @@ export const finalizePaidCheckoutBooking = async (
   }
   const { rent: rentAmount, deposit: depositAmount } = splitProviderCheckoutAmounts(snapshot)
 
+  // R10 admin/provider — a replayed callback for a booking this exact
+  // provider reference already paid is idempotent, never a refund:
+  // return false so every caller takes its already-finalised branch
+  // (200 / already-finalized), exactly as confirmPaymentIntent's
+  // early replay check does. This must precede the R8-500 member
+  // check below: a car/supplier/driver deleted AFTER payment made
+  // the replay throw MissingBookingMemberError, and the browser
+  // controllers refunded a legitimate paid booking and answered 400.
+  // A paid booking under a DIFFERENT reference is a second payment
+  // and still falls through to the member check / refund paths.
+  const alreadyPaidReference = provider === 'stripe' ? booking.paymentIntentId : booking.paypalOrderId
+  if (isPaidStatus(booking.status) && alreadyPaidReference === reference) {
+    return false
+  }
+
   // R8-500: every member the finalisation touches must still exist,
   // checked before the transaction so a refusal posts no legs and
   // flips no status.
