@@ -535,6 +535,24 @@ export enum InspectionPhotoSlot {
   Extra = 'extra',
 }
 
+/**
+ * Damage zones (29 Dec 2026, parity #24): where on the car the
+ * handover/return damage sits, tapped by the operator instead of
+ * free text only. Evidence metadata only - it never moves money
+ * (franchise/devis/deposit settlement is unchanged). Optional and
+ * additive: legacy inspections without zones read exactly as before.
+ */
+export enum DamageZone {
+  Front = 'front',
+  Rear = 'rear',
+  Left = 'left',
+  Right = 'right',
+  Roof = 'roof',
+  Interior = 'interior',
+  Wheels = 'wheels',
+  Glass = 'glass',
+}
+
 export interface InspectionChecklist {
   spareWheelAndTools?: boolean
   radio?: boolean
@@ -762,6 +780,7 @@ export interface ContractInspection {
   fuelLevel?: number
   condition?: string
   damageNote?: string
+  damageZones?: DamageZone[]
   photoFiles?: string[]
   checklist?: InspectionChecklist
   photos?: InspectionPhoto[]
@@ -780,6 +799,7 @@ export interface CreateContractInspectionPayload {
   fuelLevel?: number
   condition?: string
   damageNote?: string
+  damageZones?: DamageZone[]
   photoFiles?: string[]
   checklist?: InspectionChecklist
   photos?: InspectionPhoto[]

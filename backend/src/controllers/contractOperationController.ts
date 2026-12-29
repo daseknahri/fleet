@@ -748,6 +748,9 @@ throw new Error('CONTRACT_OPERATION_FAILED')
     if (code === 'NONE_REASON_REQUIRED') {
  res.status(400).send('Inspection proof mode is none but no reason is recorded; set the reason on the contract or agency settings first'); return
 }
+    if (code === 'INVALID_DAMAGE_ZONE') {
+ res.status(400).send('INVALID_DAMAGE_ZONE'); return
+}
     if (code === 'INVALID_INSPECTION') {
  res.status(400).send('Invalid inspection'); return 
 }
@@ -1511,6 +1514,7 @@ export const createSnapshot = async (req: Request, res: Response) => {
         fuelLevel: x.fuelLevel,
         condition: x.condition,
         damageNote: x.damageNote,
+        damageZones: x.damageZones,
         checklist: x.checklist,
       })),
       charges: (charges as env.ContractCharge[]).map((x) => ({
@@ -1662,11 +1666,11 @@ export const printContract = async (req: Request, res: Response) => {
       },
       handover: handover ? {
         occurredAt: handover.occurredAt, odometer: handover.odometer, fuelLevel: handover.fuelLevel,
-        condition: handover.condition, damageNote: handover.damageNote, checklist: handover.checklist,
+        condition: handover.condition, damageNote: handover.damageNote, damageZones: handover.damageZones, checklist: handover.checklist,
       } : null,
       returnInspection: returnInsp ? {
         occurredAt: returnInsp.occurredAt, odometer: returnInsp.odometer, fuelLevel: returnInsp.fuelLevel,
-        condition: returnInsp.condition, damageNote: returnInsp.damageNote, checklist: returnInsp.checklist,
+        condition: returnInsp.condition, damageNote: returnInsp.damageNote, damageZones: returnInsp.damageZones, checklist: returnInsp.checklist,
       } : null,
       signatureImage,
       signedAt: booking.onlineSignature?.signedAt || handover?.occurredAt || null,

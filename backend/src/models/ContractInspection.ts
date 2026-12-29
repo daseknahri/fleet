@@ -11,6 +11,9 @@ const schema = new Schema<env.ContractInspection>({
   fuelLevel: { type: Number, min: 0, max: 100 },
   condition: { type: String, maxlength: 4000, trim: true },
   damageNote: { type: String, maxlength: 4000, trim: true },
+  // Damage zones (29 Dec 2026): optional tap-to-mark evidence, no
+  // migration - legacy inspections simply have no zones.
+  damageZones: [{ type: String, enum: Object.values(bookcarsTypes.DamageZone) }],
   photoFiles: [{ type: String, maxlength: 200 }],
   checklist: {
     spareWheelAndTools: { type: Boolean },

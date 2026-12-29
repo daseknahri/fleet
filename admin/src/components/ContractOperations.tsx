@@ -12,6 +12,8 @@ import { strings as paymentStrings } from '@/lang/payments'
 import * as helper from '@/utils/helper'
 import ConfirmActionDialog, { ConfirmActionRequest } from '@/components/ConfirmActionDialog'
 import SignaturePad from '@/components/SignaturePad'
+import DamageZonePicker from '@/components/DamageZonePicker'
+import { damageZoneLabel } from '@/utils/damageZones'
 import { useUserContext, UserContextType } from '@/context/UserContext'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import { formatDateTime as formatAgencyDateTime, formatDate as formatAgencyDate, formatAmount, MAX_MONEY_AMOUNT } from '@/utils/format'
@@ -135,6 +137,7 @@ const localizedContractError = (err: unknown): string => {
     return `${strings.DEPOSIT_SETTLEMENT_ERROR} (${code})`
   }
   if (raw.includes('DEPOSIT_SETTLEMENT_')) return `${strings.DEPOSIT_SETTLEMENT_ERROR} (${raw.split(':')[0]})`
+  if (code === 'INVALID_DAMAGE_ZONE' || raw.includes('INVALID_DAMAGE_ZONE')) return strings.DAMAGE_ZONE_INVALID
   if (code.startsWith('OVERPAID_') || raw.includes('OVERPAID_')) return strings.OVERPAID_REQUIRED_ERROR
   return raw
 }
@@ -209,6 +212,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
   // for the life of the page.
   const signatureThumbsRef = useRef<Record<string, string>>({})
   const [checklist, setChecklist] = useState<bookcarsTypes.InspectionChecklist>({})
+  const [damageZones, setDamageZones] = useState<bookcarsTypes.DamageZone[]>([])
   const [slotPhotos, setSlotPhotos] = useState<Partial<Record<bookcarsTypes.InspectionPhotoSlot, string>>>({})
   const [videoFiles, setVideoFiles] = useState<string[]>([])
   const videoInput = useRef<HTMLInputElement>(null)
@@ -703,6 +707,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
         fuelLevel: form.fuelLevel ? Number(form.fuelLevel) : undefined,
         condition: form.condition,
         damageNote: form.damageNote,
+        damageZones: damageZones.length ? damageZones : undefined,
       }
       const result = await ContractOperationService.createInspection(bookingId, type, payload, supplierId)
       setCurrentLifecycle(result.booking.lifecycle)
@@ -720,6 +725,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
       setQrLink(undefined)
       setPhoneMedia([])
       setChecklist({})
+      setDamageZones([])
       setSignatureFile('')
       setShowSignaturePad(false)
       await reload()
@@ -1142,6 +1148,11 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
                   {`${inspectionTypeLabel(x.type)} | ${formatDateTime(x.occurredAt)} | ${strings.ODOMETER}: ${x.odometer ?? '-'} | ${strings.FUEL}: ${x.fuelLevel ?? '-'}%`}
                   {isLowFuel(x.fuelLevel) && <Chip size="small" color="warning" label={strings.LOW_FUEL} style={{ marginInlineStart: 6 }} />}
                 </Typography>
+                {!!x.damageZones?.length && (
+                  <Typography variant="body2" color="text.secondary">
+                    {strings.DAMAGE_ZONES}: {x.damageZones.map((zone) => damageZoneLabel(zone)).join(' · ')}
+                  </Typography>
+                )}
                 {(x.condition || x.damageNote) && (
                   <Typography variant="body2" color="text.secondary">
                     {`${x.condition ? `${strings.CONDITION}: ${x.condition}` : ''}${x.condition && x.damageNote ? ' | ' : ''}${x.damageNote ? `${strings.DAMAGE}: ${x.damageNote}` : ''}`}
@@ -1206,6 +1217,7 @@ const ContractOperations = ({ bookingId, carOdometerKm, carLastReading, supplier
               <TextField label={strings.DAMAGE} value={form.damageNote} onChange={(e) => setForm({ ...form, damageNote: e.target.value })} />
             </div>
             {isLowFuel(form.fuelLevel === '' ? undefined : Number(form.fuelLevel)) && <Alert severity="warning" sx={{ mt: 1 }}>{strings.LOW_FUEL}</Alert>}
+            <DamageZonePicker value={damageZones} onChange={setDamageZones} disabled={busy} />
             <Typography variant="subtitle2" component="h4">{strings.CHECKLIST}</Typography>
             <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
               {CHECKLIST_ITEMS.map((item) => (

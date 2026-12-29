@@ -1351,6 +1351,7 @@ export interface ContractInspection extends Document {
   fuelLevel?: number
   condition?: string
   damageNote?: string
+  damageZones?: bookcarsTypes.DamageZone[]
   photoFiles?: string[]
   checklist?: bookcarsTypes.InspectionChecklist
   photos?: bookcarsTypes.InspectionPhoto[]

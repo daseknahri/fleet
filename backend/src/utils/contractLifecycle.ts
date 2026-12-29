@@ -136,12 +136,13 @@ export const isBookingOverdue = (
 
 const CHECKLIST_KEYS = ['spareWheelAndTools', 'radio', 'washed'] as const
 const PHOTO_SLOTS: string[] = Object.values(bookcarsTypes.InspectionPhotoSlot)
+const DAMAGE_ZONES: string[] = Object.values(bookcarsTypes.DamageZone)
 
 /** F-08 — discriminated inspection validation: the caller can tell a
  * missing photo apart from any other invalid field. */
 export type InspectionValidationResult =
-  | { ok: true, value: { occurredAt: Date, odometer?: number, fuelLevel?: number, condition?: string, damageNote?: string, photoFiles: string[], checklist?: bookcarsTypes.InspectionChecklist, photos?: bookcarsTypes.InspectionPhoto[], videoFiles?: string[], signatureFile?: string } }
-  | { ok: false, reason: 'INVALID' | 'PHOTO_REQUIRED' | 'VIDEO_REQUIRED' | 'NONE_REASON_REQUIRED' }
+  | { ok: true, value: { occurredAt: Date, odometer?: number, fuelLevel?: number, condition?: string, damageNote?: string, damageZones?: bookcarsTypes.DamageZone[], photoFiles: string[], checklist?: bookcarsTypes.InspectionChecklist, photos?: bookcarsTypes.InspectionPhoto[], videoFiles?: string[], signatureFile?: string } }
+  | { ok: false, reason: 'INVALID' | 'INVALID_DAMAGE_ZONE' | 'PHOTO_REQUIRED' | 'VIDEO_REQUIRED' | 'NONE_REASON_REQUIRED' }
 
 export const validateInspectionFields = (input: {
   occurredAt?: Date | string
@@ -149,6 +150,7 @@ export const validateInspectionFields = (input: {
   fuelLevel?: unknown
   condition?: unknown
   damageNote?: unknown
+  damageZones?: unknown
   photoFiles?: unknown
   checklist?: unknown
   photos?: unknown
@@ -188,6 +190,19 @@ export const validateInspectionFields = (input: {
       }
       photos.push({ slot: slot as bookcarsTypes.InspectionPhotoSlot, file })
     }
+  }
+  // Damage zones (29 Dec 2026): optional structured evidence. Unknown
+  // zone, non-array, or more entries than zones exist is a plain
+  // INVALID_DAMAGE_ZONE (400); duplicates collapse, empty = absent so
+  // legacy payloads keep their exact stored shape.
+  let damageZones: bookcarsTypes.DamageZone[] | undefined
+  if (input.damageZones !== undefined && input.damageZones !== null) {
+    if (!Array.isArray(input.damageZones) || input.damageZones.length > DAMAGE_ZONES.length
+      || input.damageZones.some((zone) => typeof zone !== 'string' || !DAMAGE_ZONES.includes(zone))) {
+      return { ok: false, reason: 'INVALID_DAMAGE_ZONE' }
+    }
+    const unique = [...new Set(input.damageZones as bookcarsTypes.DamageZone[])]
+    damageZones = unique.length ? unique : undefined
   }
   const occurredAt = input.occurredAt ? new Date(input.occurredAt) : new Date()
   const odometer = input.odometer === undefined || input.odometer === null ? undefined : (typeof input.odometer === 'number' ? input.odometer : Number.NaN)
@@ -237,7 +252,7 @@ return { ok: false, reason: 'INVALID' }
       return { ok: false, reason: proofResult.reason }
     }
   }
-  return { ok: true, value: { occurredAt, odometer, fuelLevel, condition: condition || undefined, damageNote: damageNote || undefined, photoFiles, checklist, photos, videoFiles: videoFiles.length ? videoFiles : undefined, signatureFile } }
+  return { ok: true, value: { occurredAt, odometer, fuelLevel, condition: condition || undefined, damageNote: damageNote || undefined, damageZones, photoFiles, checklist, photos, videoFiles: videoFiles.length ? videoFiles : undefined, signatureFile } }
 }
 
 
