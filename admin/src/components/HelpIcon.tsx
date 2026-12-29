@@ -8,7 +8,7 @@ import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded'
  */
 const HelpIcon = ({ text, label }: { text: string, label?: string }) => (
   <Tooltip title={text} arrow enterTouchDelay={0}>
-    <IconButton size="small" aria-label={label || text} className="help-icon" sx={{ padding: '2px', verticalAlign: 'middle', marginLeft: '4px' }}>
+    <IconButton size="small" aria-label={label || text} className="help-icon" sx={{ width: 44, height: 44, padding: '10px', verticalAlign: 'middle', marginInlineStart: '4px' }}>
       <HelpOutlineRoundedIcon fontSize="small" />
     </IconButton>
   </Tooltip>

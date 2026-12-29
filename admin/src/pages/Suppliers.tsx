@@ -44,17 +44,16 @@ const Suppliers = () => {
       {user && !admin && <AccessDenied />}
       {user && admin && (
         <div className="suppliers">
-          <h1 className="page-title">{strings.SUPPLIERS}</h1>
+          <h1 className="page-title">{strings.PAGE_TITLE}</h1>
           <div className="col-1">
             <div className="col-1-container">
               <Search className="search" onSubmit={handleSearch} />
 
-              {rowCount > -1 && admin && (
+              {admin && (
                 <Button
-                  type="submit"
                   variant="contained"
                   className="btn-primary new-supplier"
-                  size="small"
+                  sx={{ minHeight: 44 }}
                   onClick={() => navigate('/create-supplier')}
                 >
                   {strings.NEW_SUPPLIER}

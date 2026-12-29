@@ -729,7 +729,7 @@ globalThis.clearTimeout(timer)
       {renderMenu}
       {renderLanguageMenu}
       {isSignedIn && (
-        <nav className="ga-bottom-nav" aria-label={strings.DASHBOARD}>
+        <nav className="ga-bottom-nav" aria-label={strings.MAIN_NAVIGATION}>
           {[
             { path: '/', label: strings.DASHBOARD, icon: <DashboardIcon />, visible: true , badge: 0 },
             { path: '/calendar', label: strings.SCHEDULER, icon: <SchedulerIcon />, visible: true , badge: 0 },

@@ -333,12 +333,12 @@ const UserList = ({
           return _user.type === bookcarsTypes.RecordType.Admin || __user.supplier === _user._id ? (
             <div>
               <Tooltip title={commonStrings.UPDATE}>
-                <IconButton onClick={() => navigate(`/update-user?u=${row._id}`)}>
+                <IconButton aria-label={commonStrings.UPDATE} onClick={() => navigate(`/update-user?u=${row._id}`)}>
                   <EditIcon />
                 </IconButton>
               </Tooltip>
               <Tooltip title={commonStrings.DELETE}>
-                <IconButton onClick={handleDelete}>
+                <IconButton aria-label={commonStrings.DELETE} onClick={handleDelete}>
                   <DeleteIcon />
                 </IconButton>
               </Tooltip>
@@ -352,6 +352,7 @@ const UserList = ({
             <div style={{ width: 40, display: 'inline-block' }} />
             <Tooltip title={strings.DELETE_SELECTION}>
               <IconButton
+                aria-label={strings.DELETE_SELECTION}
                 onClick={() => {
                   prepareDeleteDialog(selectedIds)
                 }}

@@ -76,8 +76,9 @@ const Clients = () => {
             <Search onSubmit={setKeyword} className="agency-clients__search" />
             <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginTop: 12, minWidth: 0 }}>
               <FormControl variant="outlined" size="small" style={{ minWidth: 150, flex: '1 1 150px' }}>
-                <InputLabel>{strings.FILTER_STATUS}</InputLabel>
+                <InputLabel id="clients-filter-status-label">{strings.FILTER_STATUS}</InputLabel>
                 <Select
+                  labelId="clients-filter-status-label"
                   label={strings.FILTER_STATUS}
                   value={filters.clientStatus || ''}
                   onChange={(e) => setFilters({ ...filters, clientStatus: e.target.value || undefined })}
@@ -89,8 +90,9 @@ const Clients = () => {
                 </Select>
               </FormControl>
               <FormControl variant="outlined" size="small" style={{ minWidth: 150, flex: '1 1 150px' }}>
-                <InputLabel>{strings.FILTER_TYPE}</InputLabel>
+                <InputLabel id="clients-filter-type-label">{strings.FILTER_TYPE}</InputLabel>
                 <Select
+                  labelId="clients-filter-type-label"
                   label={strings.FILTER_TYPE}
                   value={filters.clientType || ''}
                   onChange={(e) => setFilters({ ...filters, clientType: e.target.value || undefined })}

@@ -702,19 +702,19 @@ const CarList = ({
                       {edit && (
                         <>
                           <Tooltip title={strings.VIEW_CAR}>
-                            <IconButton onClick={() => navigate(`/car?cr=${car._id}`)}>
+                            <IconButton aria-label={strings.VIEW_CAR} onClick={() => navigate(`/car?cr=${car._id}`)}>
                               <ViewIcon />
                             </IconButton>
                           </Tooltip>
                           {canManageFleet && (
                             <>
                               <Tooltip title={commonStrings.UPDATE}>
-                                <IconButton onClick={() => navigate(`/update-car?cr=${car._id}`)}>
+                                <IconButton aria-label={commonStrings.UPDATE} onClick={() => navigate(`/update-car?cr=${car._id}`)}>
                                   <EditIcon />
                                 </IconButton>
                               </Tooltip>
                               <Tooltip title={commonStrings.DELETE}>
-                                <IconButton data-id={car._id} data-index={index} onClick={handleDelete}>
+                                <IconButton aria-label={commonStrings.DELETE} data-id={car._id} data-index={index} onClick={handleDelete}>
                                   <DeleteIcon />
                                 </IconButton>
                               </Tooltip>

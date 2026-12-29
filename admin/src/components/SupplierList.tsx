@@ -213,20 +213,20 @@ const SupplierList = ({
                 <div className="supplier-actions">
                   {canDelete && (
                     <Tooltip title={commonStrings.DELETE}>
-                      <IconButton data-id={supplier._id} data-index={index} onClick={handleDelete}>
+                      <IconButton aria-label={commonStrings.DELETE} data-id={supplier._id} data-index={index} onClick={handleDelete}>
                         <DeleteIcon />
                       </IconButton>
                     </Tooltip>
                   )}
                   {edit && (
                     <Tooltip title={commonStrings.UPDATE}>
-                      <IconButton onClick={() => navigate(`/update-supplier?c=${supplier._id}`)}>
+                      <IconButton aria-label={commonStrings.UPDATE} onClick={() => navigate(`/update-supplier?c=${supplier._id}`)}>
                         <EditIcon />
                       </IconButton>
                     </Tooltip>
                   )}
                   <Tooltip title={strings.VIEW_SUPPLIER}>
-                    <IconButton onClick={() => navigate(`/supplier?c=${supplier._id}`)}>
+                    <IconButton aria-label={strings.VIEW_SUPPLIER} onClick={() => navigate(`/supplier?c=${supplier._id}`)}>
                       <ViewIcon />
                     </IconButton>
                   </Tooltip>

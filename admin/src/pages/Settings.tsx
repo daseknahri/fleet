@@ -312,8 +312,8 @@ const Settings = () => {
                 <Button type="submit" variant="contained" className="btn-primary btn-margin-bottom" size="small" disabled={isSubmitting}>
                   {commonStrings.SAVE}
                 </Button>
-                <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" onClick={() => navigate('/')}>
-                  {commonStrings.CANCEL}
+                <Button variant="contained" className="btn-secondary btn-margin-bottom" size="small" sx={{ minHeight: 44 }} onClick={() => navigate('/')}>
+                  {strings.BACK_TO_DASHBOARD}
                 </Button>
               </div>
             </form>

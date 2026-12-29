@@ -16,7 +16,6 @@ import * as SupplierService from '@/services/SupplierService'
 import Layout from '@/components/Layout'
 import { useAgencyPermissions, AgencyPermission } from '@/context/AgencyPermissionContext'
 import Search from '@/components/Search'
-import InfoBox from '@/components/InfoBox'
 import SupplierFilter from '@/components/SupplierFilter'
 import CarSpecsFilter from '@/components/CarSpecsFilter'
 import CarTypeFilter from '@/components/CarTypeFilter'
@@ -223,8 +222,6 @@ const Cars = () => {
                   {trashStrings.VIEW_TRASH}
                 </Button>
               )}
-
-              {rowCount > 0 && <InfoBox value={`${bookcarsHelper.formatNumber(rowCount, language)} ${rowCount > 1 ? commonStrings.CARS : commonStrings.CAR}`} className="car-count" />}
 
               {/* Operator test 25 Dec 2026 (gap 13): the filter
                   wall is collapsed by default at every width;

@@ -177,9 +177,8 @@ const Bookings = () => {
         <div className="bookings">
           <div className="bookings-head">
             <div className="bookings-head__title">
-              <Typography component="h1" className="bookings__title">{strings.TITLE}<HelpIcon text={`${helpStrings.BK_H14} ${helpStrings.BK_H16}`} /></Typography>
+              <Typography component="h1" className="bookings__title">{strings.TITLE}<HelpIcon text={`${strings.HELP_BOOKINGS} ${helpStrings.BK_H14} ${helpStrings.BK_H16}`} /></Typography>
               {rowCount !== null && <span className="bookings-head__count">{rowCount}</span>}
-              <HelpIcon text={strings.HELP_BOOKINGS} />
             </div>
             <div className="bookings-head__actions">
               {canManageBookings && (

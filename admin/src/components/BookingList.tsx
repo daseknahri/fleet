@@ -466,6 +466,7 @@ const BookingList = ({
           <div>
             <Tooltip title={strings.UPDATE_SELECTION}>
               <IconButton
+                aria-label={strings.UPDATE_SELECTION}
                 onClick={() => {
                   setOpenUpdateDialog(true)
                 }}

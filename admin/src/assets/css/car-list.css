@@ -183,6 +183,9 @@ section.car-list article div.price {
 }
 
 section.car-list article div.license-plate {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: start;
   font-size: 0.9em;
   color: #666;
   margin-top: 5px;
@@ -421,6 +424,10 @@ section.car-list article div.price {
   color: var(--ga-ink);
   font-size: 1.25rem;
   font-weight: 800;
+  text-align: end;
+}
+
+[dir="rtl"] section.car-list article div.license-plate {
   text-align: end;
 }
 

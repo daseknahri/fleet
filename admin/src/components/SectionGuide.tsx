@@ -89,7 +89,7 @@ const SectionGuide = () => {
                 <div className="grow">
                   <strong>{text[`${section.key}_TITLE`]}</strong>
                   <p>{text[`${section.key}_DESC`]}</p>
-                  <Link to={section.path}>{strings.OPEN_PAGE}</Link>
+                  <Link to={section.path} aria-label={`${strings.OPEN_PAGE}: ${text[`${section.key}_TITLE`]}`}>{strings.OPEN_PAGE}</Link>
                 </div>
               </div>
             ))}

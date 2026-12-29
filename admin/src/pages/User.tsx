@@ -103,7 +103,7 @@ const User = () => {
           setOpenDeleteDialog(false)
           const status = await UserService.trashUsers([user._id as string], trashReason.trim())
           if (status === 200) {
-            navigate('/users')
+            navigate('/clients')
           } else {
             helper.error()
             setLoading(false)
@@ -338,14 +338,14 @@ const User = () => {
             <div className="user-actions">
               {edit && (
                 <Tooltip title={commonStrings.UPDATE}>
-                  <IconButton onClick={() => navigate(`/update-user?u=${user._id}`)}>
+                  <IconButton aria-label={commonStrings.UPDATE} onClick={() => navigate(`/update-user?u=${user._id}`)}>
                     <EditIcon />
                   </IconButton>
                 </Tooltip>
               )}
               {edit && (
                 <Tooltip title={commonStrings.DELETE}>
-                  <IconButton data-id={user._id} onClick={handleDelete}>
+                  <IconButton aria-label={commonStrings.DELETE} data-id={user._id} onClick={handleDelete}>
                     <DeleteIcon />
                   </IconButton>
                 </Tooltip>

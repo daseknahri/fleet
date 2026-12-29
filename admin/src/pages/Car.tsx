@@ -292,7 +292,7 @@ const Car = () => {
             </section>
             {edit && (
               <section className="buttons action">
-                <Button variant="contained" className="btn-primary btn-margin btn-margin-bottom" size="small" onClick={() => navigate(`/update-car?cr=${car._id}`)}>
+                <Button variant="contained" className="btn-primary btn-margin btn-margin-bottom" size="small" sx={{ minHeight: 44 }} onClick={() => navigate(`/update-car?cr=${car._id}`)}>
                   {commonStrings.UPDATE}
                 </Button>
                 {/* Papers & expenses: one link to their proper place. */}
