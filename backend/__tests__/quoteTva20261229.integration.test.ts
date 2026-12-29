@@ -1,6 +1,6 @@
 import 'dotenv/config'
 import { jest } from '@jest/globals'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as bookcarsTypes from ':bookcars-types'
 import * as env from '../src/config/env.config'
@@ -74,7 +74,7 @@ const makeAgency = async (label: string, supplierExtra: Record<string, unknown> 
 }
 
 const createQuote = async (token: string, body: Record<string, unknown>) => {
-  const res = await request(app).post('/api/quotes').set(env.X_ACCESS_TOKEN, token).send(body)
+  const res = await appRequest(app).post('/api/quotes').set(env.X_ACCESS_TOKEN, token).send(body)
   if (res.status === 201) cleanup.push(() => Quote.deleteOne({ _id: res.body._id }))
   return res
 }
@@ -153,10 +153,10 @@ describe('devis TVA incluse/excluse', () => {
     const token = await tokenFor(agency.staff)
     const created = await createQuote(token, { subtotal: 100, taxRate: 20, taxIncluded: true })
     expect(created.status).toBe(201)
-    const partial = await request(app).put(`/api/quotes/${created.body._id}`).set(env.X_ACCESS_TOKEN, token).send({})
+    const partial = await appRequest(app).put(`/api/quotes/${created.body._id}`).set(env.X_ACCESS_TOKEN, token).send({})
     expect(partial.status).toBe(200)
     expect([partial.body.subtotal, partial.body.taxAmount, partial.body.total]).toEqual([83.33, 16.67, 100])
-    const reopen = await request(app).put(`/api/quotes/${created.body._id}`).set(env.X_ACCESS_TOKEN, token)
+    const reopen = await appRequest(app).put(`/api/quotes/${created.body._id}`).set(env.X_ACCESS_TOKEN, token)
       .send({ subtotal: 100, taxRate: 20, taxIncluded: true })
     expect(reopen.status).toBe(200)
     expect([reopen.body.subtotal, reopen.body.taxAmount, reopen.body.total]).toEqual([83.33, 16.67, 100])
@@ -183,10 +183,10 @@ describe('devis TVA incluse/excluse', () => {
     const created = await createQuote(token, { booking: booking._id.toString(), subtotal: 1200, taxRate: 20, taxIncluded: true, currency: 'MAD' })
     expect(created.status).toBe(201)
     for (const status of [bookcarsTypes.QuoteStatus.Sent, bookcarsTypes.QuoteStatus.Accepted]) {
-      const moved = await request(app).post(`/api/quotes/${created.body._id}/transition`).set(env.X_ACCESS_TOKEN, token).send({ status })
+      const moved = await appRequest(app).post(`/api/quotes/${created.body._id}/transition`).set(env.X_ACCESS_TOKEN, token).send({ status })
       expect(moved.status).toBe(200)
     }
-    const converted = await request(app).post(`/api/quotes/${created.body._id}/convert`).set(env.X_ACCESS_TOKEN, token).send({})
+    const converted = await appRequest(app).post(`/api/quotes/${created.body._id}/convert`).set(env.X_ACCESS_TOKEN, token).send({})
     expect(converted.status).toBe(201)
     const invoiceId = converted.body.invoice?._id || converted.body.quote?.convertedInvoice?._id || converted.body.quote?.convertedInvoice
     expect(invoiceId).toBeTruthy()

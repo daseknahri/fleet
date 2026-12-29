@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import request from 'supertest'
+import { appRequest } from './appRequest'
 import mongoose from 'mongoose'
 import * as types from ':bookcars-types'
 import app from '../src/app'
@@ -30,8 +30,8 @@ let car: env.Car
 let foreignCar: env.Car
 const ids: mongoose.Types.ObjectId[] = []
 
-const get = (token: string, url: string) => request(app).get(url).set(env.X_ACCESS_TOKEN, token)
-const post = (token: string, url: string, body: unknown) => request(app).post(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
+const get = (token: string, url: string) => appRequest(app).get(url).set(env.X_ACCESS_TOKEN, token)
+const post = (token: string, url: string, body: unknown) => appRequest(app).post(url).set(env.X_ACCESS_TOKEN, token).send(body as object)
 
 const openSession = async (account: types.CashAccountType, openingBalance = 0) => {
   const res = await post(ownerToken, '/api/cash/sessions', {
