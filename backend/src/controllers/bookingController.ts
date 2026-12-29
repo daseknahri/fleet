@@ -5,7 +5,6 @@ import escapeStringRegexp from 'escape-string-regexp'
 import { Expo, ExpoPushMessage, ExpoPushTicket } from 'expo-server-sdk'
 import { Request, Response } from 'express'
 import Stripe from 'stripe'
-import * as nodemailer from 'nodemailer'
 import type { SendMailOptions } from 'nodemailer'
 import path from 'node:path'
 import asyncFs from 'node:fs/promises'
@@ -164,12 +163,18 @@ export const canDecideRefunds = async (
   actor: { _id: string | { toString(): string }, type?: bookcarsTypes.UserType } | null | undefined,
   supplierId: string,
 ): Promise<boolean> => {
-  if (!actor) return false
-  if (actor.type === bookcarsTypes.UserType.Admin) return true
+  if (!actor) {
+return false
+}
+  if (actor.type === bookcarsTypes.UserType.Admin) {
+return true
+}
   if (req.agency?.supplierId === supplierId) {
     return hasAgencyPermission(req.agency, AgencyPermission.DecideRefunds)
   }
-  if (actor.type === bookcarsTypes.UserType.Supplier) return String(actor._id) === supplierId
+  if (actor.type === bookcarsTypes.UserType.Supplier) {
+return String(actor._id) === supplierId
+}
   const context = await getAgencyContext({ _id: String(actor._id), type: actor.type }, supplierId)
   return hasAgencyPermission(context, AgencyPermission.DecideRefunds)
 }
@@ -185,12 +190,18 @@ export const canDeleteBookings = async (
   actor: { _id: string | { toString(): string }, type?: bookcarsTypes.UserType } | null | undefined,
   supplierId: string,
 ): Promise<boolean> => {
-  if (!actor) return false
-  if (actor.type === bookcarsTypes.UserType.Admin) return true
+  if (!actor) {
+return false
+}
+  if (actor.type === bookcarsTypes.UserType.Admin) {
+return true
+}
   if (req.agency?.supplierId === supplierId) {
     return hasAgencyPermission(req.agency, AgencyPermission.DeleteBookings)
   }
-  if (actor.type === bookcarsTypes.UserType.Supplier) return String(actor._id) === supplierId
+  if (actor.type === bookcarsTypes.UserType.Supplier) {
+return String(actor._id) === supplierId
+}
   const context = await getAgencyContext({ _id: String(actor._id), type: actor.type }, supplierId)
   return hasAgencyPermission(context, AgencyPermission.DeleteBookings)
 }
@@ -671,7 +682,9 @@ export const create = async (req: Request, res: Response) => {
     if (overlapGate.reason) {
       await checkBookingAvailability(booking, [booking._id], {
         allowOverlapException: true,
-        onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
+        onBookingConflict: (conflictingBookingId) => {
+ overlapConflictingBookingId = conflictingBookingId
+},
       })
     }
     // R9-60 - the booking-vs-booking check runs on EVERY create (and
@@ -694,12 +707,16 @@ export const create = async (req: Request, res: Response) => {
         allowOverlapException: !!overlapGate.reason,
         includePendingBookings: true,
         bookingConflictsOnly: true,
-        onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
+        onBookingConflict: (conflictingBookingId) => {
+ overlapConflictingBookingId = conflictingBookingId
+},
       })
       await saveBookingWithAvailability(booking, {
         skipCarLock: true,
         allowOverlapException: !!overlapGate.reason,
-        onBookingConflict: (conflictingBookingId) => { overlapConflictingBookingId = conflictingBookingId },
+        onBookingConflict: (conflictingBookingId) => {
+ overlapConflictingBookingId = conflictingBookingId
+},
       })
     })
     if (overlapGate.reason && overlapConflictingBookingId) {
@@ -788,9 +805,13 @@ export const notifyClientBooking = async (booking: { _id: unknown, driver?: unkn
     const driverId = typeof booking.driver === 'object' && booking.driver !== null
       ? String((booking.driver as { _id?: unknown })._id || '')
       : String(booking.driver || '')
-    if (!mongoose.isValidObjectId(driverId)) return
+    if (!mongoose.isValidObjectId(driverId)) {
+return
+}
     const driver = await User.findById(driverId).select('_id fullName email language enableEmailNotifications')
-    if (!driver) return
+    if (!driver) {
+return
+}
     const notification = new Notification({ user: driver._id, message, booking: booking._id })
     await notification.save()
     const counter = await NotificationCounter.findOne({ user: driver._id })
@@ -1081,8 +1102,11 @@ export const finalizePaidCheckoutBooking = async (
   let saved = false
 
   const runFinalization = async (session?: mongoose.ClientSession) => {
-    if (provider === 'stripe') booking.paymentIntentId = reference
-    else booking.paypalOrderId = reference
+    if (provider === 'stripe') {
+booking.paymentIntentId = reference
+} else {
+booking.paypalOrderId = reference
+}
     booking.expireAt = undefined
     // F4 / W1 #5 — a provider-verified payment confirms the contract:
     // the lifecycle middle finally has a producer. Only a Draft (or
@@ -1120,7 +1144,9 @@ export const finalizePaidCheckoutBooking = async (
       requireExpireAt: !options?.allowExpired,
       ...(session ? { session } : {}),
     })
-    if (!saved) return
+    if (!saved) {
+return
+}
 
     // F1 / W3 P-2: one ledger posting per purpose, same transaction (or
     // same non-transactional run). A Full-mode checkout posts the rent leg
@@ -1260,7 +1286,9 @@ export const finalizePaidCheckoutBooking = async (
     }
   }
 
-  if (!saved) return false
+  if (!saved) {
+return false
+}
 
   // GA-PAR-05: the booking is finalised (expireAt cleared inside the
   // transaction) — auto-draft its invoice. Idempotent and never throws,
@@ -3928,7 +3956,9 @@ export const update = async (req: Request, res: Response) => {
       let updateOverlapConflictingId: string | undefined
       await saveBookingWithAvailability(booking, {
         allowOverlapException: overlapAllowed,
-        onBookingConflict: (conflictingBookingId) => { updateOverlapConflictingId = conflictingBookingId },
+        onBookingConflict: (conflictingBookingId) => {
+ updateOverlapConflictingId = conflictingBookingId
+},
       })
       if (overlapIsFresh) {
         if (updateOverlapConflictingId) {
@@ -4521,14 +4551,20 @@ export const deleteTempBooking = async (req: Request, res: Response) => {
 export const GUEST_ACCESS_TTL_MS = 2 * 60 * 60 * 1000
 const hashGuestToken = (raw: string) => createHash('sha256').update(raw).digest('hex')
 const guestTokenMatches = (booking: { guestAccessTokenHash?: string, guestAccessExpiresAt?: Date | string }, raw?: string) => {
-  if (!raw || !booking.guestAccessTokenHash || !booking.guestAccessExpiresAt) return false
-  if (new Date(booking.guestAccessExpiresAt).getTime() <= Date.now()) return false
+  if (!raw || !booking.guestAccessTokenHash || !booking.guestAccessExpiresAt) {
+return false
+}
+  if (new Date(booking.guestAccessExpiresAt).getTime() <= Date.now()) {
+return false
+}
   const presented = Buffer.from(hashGuestToken(raw))
   const stored = Buffer.from(booking.guestAccessTokenHash)
   return presented.length === stored.length && timingSafeEqual(presented, stored)
 }
 const maskEmail = (email?: string) => {
-  if (!email || !email.includes('@')) return undefined
+  if (!email || !email.includes('@')) {
+return undefined
+}
   const [local, domain] = email.split('@')
   return `${local.slice(0, 1)}***@${domain}`
 }
@@ -5173,7 +5209,9 @@ export const getBookingId = async (req: Request, res: Response) => {
 // booking.sessionId; on expiry the guest re-runs lookup.
 export const lookupGuestBooking = async (req: Request, res: Response) => {
   const { reference, email } = (req.body || {}) as { reference?: string, email?: string }
-  if (!reference || !email) { res.status(400).send('Reference and email are required'); return }
+  if (!reference || !email) {
+ res.status(400).send('Reference and email are required'); return
+}
   const booking = await Booking.findOne({ reference: String(reference).trim() }).populate<{ driver: env.UserInfo }>('driver', 'email')
   if (!booking || booking.deletedAt || (booking.driver as env.UserInfo)?.email?.toLowerCase() !== String(email).trim().toLowerCase()) {
     res.status(404).send('No booking found for this reference and email')
@@ -5489,7 +5527,7 @@ export const getBookings = async (req: Request, res: Response) => {
     } else {
       // Calendar heavy fix 21 Dec 2026 — OVERLAP, not containment:
       // a booking belongs to the [from, to] window when it overlaps
-      // it (starts <= window end AND ends > window start). The old
+      // it: starts <= window end AND ends > window start). The old
       // containment match hid month-crossing rentals from the
       // calendar (20 Dec -> 5 Jan invisible in December) and cut
       // returns on the `to` day. dateBetween above is already
@@ -5921,7 +5959,7 @@ export const cancelBooking = async (req: Request, res: Response) => {
 
       booking.cancelRequest = true
       // F3 / W1 #9: stamp the request so the queue can order and display
-      // it (previously the flag was write-only with no time or author).
+      // it: previously the flag was write-only with no time or author).
       booking.cancelRequestAt = new Date()
       if (sessionUserId && mongoose.isValidObjectId(sessionUserId)) {
         booking.cancelRequestBy = new mongoose.Types.ObjectId(sessionUserId)
@@ -7488,10 +7526,18 @@ export const decideAmendRequest = async (req: Request, res: Response) => {
     let amendMessage: unknown = null
     let amendSent = false
     const amendRes = {
-      status: (code: number) => { amendStatus = code; return amendRes },
-      json: (body: unknown) => { amendMessage = body; amendSent = true; return amendRes },
-      send: (body?: unknown) => { amendMessage = body; amendSent = true; return amendRes },
-      sendStatus: (code: number) => { amendStatus = code; amendSent = true; return amendRes },
+      status: (code: number) => {
+ amendStatus = code; return amendRes
+},
+      json: (body: unknown) => {
+ amendMessage = body; amendSent = true; return amendRes
+},
+      send: (body?: unknown) => {
+ amendMessage = body; amendSent = true; return amendRes
+},
+      sendStatus: (code: number) => {
+ amendStatus = code; amendSent = true; return amendRes
+},
     } as unknown as Response
     await bookingAmendmentController.amend(amendReq, amendRes)
     if (!amendSent || amendStatus >= 400) {
@@ -7806,7 +7852,9 @@ export const confirmReservation = async (req: Request, res: Response) => {
         eligibilityWarnings(eligDriver as { birthDate?: Date, licenseExpiry?: Date }, (eligCar as { minimumAge?: number } | null)?.minimumAge, new Date(booking.to), new Date(booking.from)),
         booking.eligibilityOverride?.reasons,
       )
-      if (warnings.length === 0) return true
+      if (warnings.length === 0) {
+return true
+}
       const overrideReason = typeof (req.body as { eligibilityOverride?: { reason?: unknown } })?.eligibilityOverride?.reason === 'string'
         ? ((req.body as { eligibilityOverride: { reason: string } }).eligibilityOverride.reason).trim() : ''
       if ((role !== bookcarsTypes.AgencyRole.Owner && role !== bookcarsTypes.AgencyRole.Manager) || overrideReason.length < 3) {
@@ -7820,7 +7868,9 @@ export const confirmReservation = async (req: Request, res: Response) => {
     // body still updates it (audited in the server log).
     if (booking.lifecycle === bookcarsTypes.ContractLifecycle.Confirmed) {
       const eligBefore = booking.eligibilityOverride?.at
-      if (!(await checkConfirmEligibility())) return
+      if (!(await checkConfirmEligibility())) {
+return
+}
       // R10 overlap round - a staff-entered reservation is born
       // Confirmed (Track B, 25 Dec), so this "safe retry" branch is
       // also the first confirm call such a booking ever sees, and it
@@ -9115,16 +9165,24 @@ const situationRole = (req: Request, sessionUser: env.User): bookcarsTypes.Agenc
 const breakdownBookingLocked = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+    if (!mongoose.isValidObjectId(id)) {
+ res.status(400).send('Invalid booking'); return
+}
     const booking = await Booking.findById(id)
-    if (!booking) { res.sendStatus(404); return }
+    if (!booking) {
+ res.sendStatus(404); return
+}
     const scope = await authorizeStaffBooking(req, booking, 'close bookings for breakdown')
-    if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    if (!scope.ok) {
+ res.status(scope.status).send(scope.message); return
+}
     if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'act', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
       res.status(403).send('Only an agency Owner or Manager can close a booking for breakdown')
       return
     }
-    if (booking.deletedAt) { res.status(409).send(trashedMessage('booking')); return }
+    if (booking.deletedAt) {
+ res.status(409).send(trashedMessage('booking')); return
+}
     if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
       res.status(409).send('BREAKDOWN_INVALID_STATE: A cancelled or temporary booking cannot be closed for breakdown.')
       return
@@ -9136,7 +9194,9 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
       res.status(409).send('BREAKDOWN_INVALID_STATE: Only a confirmed or active rental can be closed for breakdown.')
       return
     }
-    if (booking.breakdown?.closedAt) { res.status(409).send('BREAKDOWN_ALREADY_CLOSED: This booking was already closed for breakdown.'); return }
+    if (booking.breakdown?.closedAt) {
+ res.status(409).send('BREAKDOWN_ALREADY_CLOSED: This booking was already closed for breakdown.'); return
+}
     const body = (req.body || {}) as { reason?: unknown, confirmMidnightTimes?: unknown, eligibilityOverride?: { reason?: unknown }, replacement?: { car?: unknown, from?: unknown, to?: unknown, pickupLocation?: unknown, dropOffLocation?: unknown } }
     const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 1000) : undefined
     let replacement: env.Booking | undefined
@@ -9345,7 +9405,11 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
               actorId: scope.sessionUser._id, note: 'Breakdown: deposit carried from original contract (no second deposit)',
             })
           }
-          try { await postCarryPair() } catch { await postCarryPair() }
+          try {
+ await postCarryPair()
+} catch {
+ await postCarryPair()
+}
           // Stamp the method only when the carry covers the whole
           // replacement deposit; a partial carry still owes a shortfall
           // whose method is not known yet.
@@ -9396,7 +9460,9 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
     }
     res.json({ booking, replacement: replacement || null })
   } catch (err) {
-    if (err instanceof BookingConflictError) { res.status(409).send(err.message); return }
+    if (err instanceof BookingConflictError) {
+ res.status(409).send(err.message); return
+}
     logger.error(`[booking.breakdownBooking] ${i18n.t('ERROR')} ${req.params.id}`, err)
     sendCaughtError(res, err, i18n.t('ERROR'))
   }
@@ -9406,7 +9472,9 @@ const breakdownBookingLocked = async (req: Request, res: Response) => {
 // pass the already-closed check and create two replacement rentals.
 export const breakdownBooking = async (req: Request, res: Response) => {
   const { id } = req.params
-  if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+  if (!mongoose.isValidObjectId(id)) {
+ res.status(400).send('Invalid booking'); return
+}
   await withBookingLock(id, () => breakdownBookingLocked(req, res))
 }
 
@@ -9414,16 +9482,24 @@ export const breakdownBooking = async (req: Request, res: Response) => {
 const settleBreakdownLocked = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+    if (!mongoose.isValidObjectId(id)) {
+ res.status(400).send('Invalid booking'); return
+}
     const booking = await Booking.findById(id)
-    if (!booking) { res.sendStatus(404); return }
+    if (!booking) {
+ res.sendStatus(404); return
+}
     const scope = await authorizeStaffBooking(req, booking, 'settle breakdown money')
-    if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    if (!scope.ok) {
+ res.status(scope.status).send(scope.message); return
+}
     if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'settle', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
       res.status(403).send('Only an agency Owner, Manager or Accountant can settle breakdown money')
       return
     }
-    if (booking.deletedAt) { res.status(409).send(trashedMessage('booking')); return }
+    if (booking.deletedAt) {
+ res.status(409).send(trashedMessage('booking')); return
+}
     if (!booking.breakdown?.closedAt && !booking.breakdown?.previousBooking) {
       res.status(409).send('BREAKDOWN_NOT_HELD: This booking has no breakdown money held.')
       return
@@ -9466,9 +9542,13 @@ const noShowCallLocked = async (req: Request, res: Response) => {
       return
     }
     const booking = await Booking.findById(id)
-    if (!booking) { res.sendStatus(404); return }
+    if (!booking) {
+ res.sendStatus(404); return
+}
     const scope = await authorizeStaffBooking(req, booking, 'record no-show calls')
-    if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    if (!scope.ok) {
+ res.status(scope.status).send(scope.message); return
+}
     if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'act', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
       res.status(403).send('Only an agency Owner or Manager can record no-show calls')
       return
@@ -9514,7 +9594,11 @@ const noShowCallLocked = async (req: Request, res: Response) => {
     if (shouldCancel) {
       await applyNoShow(booking, scope.sessionUser._id.toString(),
         outcome === 'wontShow' ? 'No-show: staff called the client, who said they will not show.' : 'No-show: staff called the client, no answer, waited 2 hours after pickup.')
-      try { await notifyDriver(booking) } catch (err) { logger.error('[booking.noShowCall] notify failed', err) }
+      try {
+ await notifyDriver(booking)
+} catch (err) {
+ logger.error('[booking.noShowCall] notify failed', err)
+}
     }
     res.json(booking)
   } catch (err) {
@@ -9529,7 +9613,9 @@ const noShowCallLocked = async (req: Request, res: Response) => {
 // Serialise the call workflow per booking (double-tap / two staff).
 export const noShowCall = async (req: Request, res: Response) => {
   const { id } = req.params
-  if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+  if (!mongoose.isValidObjectId(id)) {
+ res.status(400).send('Invalid booking'); return
+}
   await withBookingLock(id, () => noShowCallLocked(req, res))
 }
 
@@ -9699,14 +9785,20 @@ const recordDamageLocked = async (req: Request, res: Response) => {
       res.status(400).send('Invalid booking or devis amount'); return
     }
     const booking = await Booking.findById(id)
-    if (!booking) { res.sendStatus(404); return }
+    if (!booking) {
+ res.sendStatus(404); return
+}
     const scope = await authorizeStaffBooking(req, booking, 'record damage')
-    if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    if (!scope.ok) {
+ res.status(scope.status).send(scope.message); return
+}
     if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'act', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
       res.status(403).send('Only an agency Owner or Manager can record damage')
       return
     }
-    if (booking.deletedAt) { res.status(409).send(trashedMessage('booking')); return }
+    if (booking.deletedAt) {
+ res.status(409).send(trashedMessage('booking')); return
+}
     if (booking.status === bookcarsTypes.BookingStatus.Cancelled || booking.status === bookcarsTypes.BookingStatus.Void) {
       res.status(409).send('DAMAGE_INVALID_STATE: Damage cannot be recorded on a cancelled or temporary booking.')
       return
@@ -9801,17 +9893,27 @@ const recordDamageLocked = async (req: Request, res: Response) => {
 const settleDamageLocked = async (req: Request, res: Response) => {
   try {
     const { id } = req.params
-    if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+    if (!mongoose.isValidObjectId(id)) {
+ res.status(400).send('Invalid booking'); return
+}
     const booking = await Booking.findById(id)
-    if (!booking) { res.sendStatus(404); return }
+    if (!booking) {
+ res.sendStatus(404); return
+}
     const scope = await authorizeStaffBooking(req, booking, 'settle damage')
-    if (!scope.ok) { res.status(scope.status).send(scope.message); return }
+    if (!scope.ok) {
+ res.status(scope.status).send(scope.message); return
+}
     if (!situationActionAllowed(situationRole(req, scope.sessionUser), 'settle', scope.sessionUser.type === bookcarsTypes.UserType.Admin)) {
       res.status(403).send('Only an agency Owner, Manager or Accountant can settle damage / release the deposit hold')
       return
     }
-    if (booking.deletedAt) { res.status(409).send(trashedMessage('booking')); return }
-    if (!booking.damage?.recordedAt) { res.status(409).send('DAMAGE_NOT_RECORDED: No damage devis recorded on this booking.'); return }
+    if (booking.deletedAt) {
+ res.status(409).send(trashedMessage('booking')); return
+}
+    if (!booking.damage?.recordedAt) {
+ res.status(409).send('DAMAGE_NOT_RECORDED: No damage devis recorded on this booking.'); return
+}
     if (booking.damage?.depositHoldStatus === 'settled' || booking.damage?.depositHoldStatus === 'released') {
       res.status(409).send('DAMAGE_ALREADY_SETTLED: This damage hold was already settled or released; the record is kept as history.')
       return
@@ -9889,19 +9991,25 @@ const settleDamageLocked = async (req: Request, res: Response) => {
 // other's money history (settled vs released flip, lost devis).
 export const settleBreakdown = async (req: Request, res: Response) => {
   const { id } = req.params
-  if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+  if (!mongoose.isValidObjectId(id)) {
+ res.status(400).send('Invalid booking'); return
+}
   await withBookingLock(id, () => settleBreakdownLocked(req, res))
 }
 
 export const recordDamage = async (req: Request, res: Response) => {
   const { id } = req.params
-  if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+  if (!mongoose.isValidObjectId(id)) {
+ res.status(400).send('Invalid booking'); return
+}
   await withBookingLock(id, () => recordDamageLocked(req, res))
 }
 
 export const settleDamage = async (req: Request, res: Response) => {
   const { id } = req.params
-  if (!mongoose.isValidObjectId(id)) { res.status(400).send('Invalid booking'); return }
+  if (!mongoose.isValidObjectId(id)) {
+ res.status(400).send('Invalid booking'); return
+}
   await withBookingLock(id, () => settleDamageLocked(req, res))
 }
 

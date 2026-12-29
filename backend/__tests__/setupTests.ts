@@ -28,4 +28,18 @@ afterAll(async () => {
     // otherwise-finished suite; the socket is closed by process exit
     // (--forceExit in the gate) in that case.
   }
+  // R21 reproducibility - close the pooled SMTP transporter too.
+  // Every suite file gets a fresh module registry in this worker, so
+  // an unclosed mail pool leaks sockets suite after suite inside a
+  // shard (ENOBUFS harness family). Lazy + guarded like Redis above:
+  // suites that mock mailHelper export only sendMail, and a suite
+  // that never sent mail has no transporter to close.
+  try {
+    const mailHelper = await import('../src/utils/mailHelper.js')
+    if (typeof mailHelper.closeMailTransporter === 'function') {
+      await mailHelper.closeMailTransporter()
+    }
+  } catch {
+    // Best-effort teardown only, same reasoning as Redis above.
+  }
 })

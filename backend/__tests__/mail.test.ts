@@ -21,18 +21,20 @@ describe('mail module', () => {
     jest.unstable_mockModule('../src/config/env.config.js', () => envOverrides)
 
     const nodemailer = await import('nodemailer')
-    const { sendMail } = await import('../src/utils/mailHelper.js')
+    const { sendMail, closeMailTransporter, isLoopbackSmtpHost, shouldUseEthereal } = await import('../src/utils/mailHelper.js')
 
     const sendMailMock = jest.fn(async () => ({ messageId }))
     const verifyMock = jest.fn(async () => true)
     const createTransportMock = nodemailer.createTransport as jest.Mock
 
+    const closeMock = jest.fn()
     createTransportMock.mockReturnValue({
       sendMail: sendMailMock,
       verify: verifyMock,
+      close: closeMock,
     })
 
-    return { sendMail, nodemailer, sendMailMock, verifyMock }
+    return { sendMail, closeMailTransporter, isLoopbackSmtpHost, shouldUseEthereal, nodemailer, sendMailMock, verifyMock, closeMock }
   }
 
   it('creates Ethereal test account transporter when CI=true', async () => {
@@ -156,5 +158,56 @@ describe('mail module', () => {
         socketTimeout: 30000,
       })
     )
+  })
+
+  // R21 reproducibility - the Jest harness sets BC_CI=true AND points
+  // BC_SMTP_HOST at the local Mailpit catcher. CI must not override a
+  // loopback catcher with an external Ethereal account creation per
+  // suite (the R17/R20 user.test mailer cascade).
+  it('uses the configured loopback catcher under CI instead of Ethereal', async () => {
+    const { sendMail, nodemailer, isLoopbackSmtpHost, shouldUseEthereal } = await setupTest({
+      CI: true,
+      SMTP_HOST: '127.0.0.1',
+      SMTP_PORT: 1025,
+      SMTP_USER: 'dummy',
+      SMTP_PASS: 'dummy',
+    })
+
+    await sendMail({ to: 'to@example.com', subject: 'catcher', text: 'body' })
+
+    expect(nodemailer.createTestAccount).not.toHaveBeenCalled()
+    expect(nodemailer.createTransport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: '127.0.0.1',
+        port: 1025,
+        secure: false,
+        pool: true,
+        maxConnections: 2,
+      })
+    )
+    expect(isLoopbackSmtpHost('localhost')).toBe(true)
+    expect(isLoopbackSmtpHost('mailpit')).toBe(true)
+    expect(isLoopbackSmtpHost('smtp.sendgrid.net')).toBe(false)
+    expect(isLoopbackSmtpHost(undefined)).toBe(false)
+    expect(shouldUseEthereal(true, '127.0.0.1')).toBe(false)
+    expect(shouldUseEthereal(true, 'smtp.sendgrid.net')).toBe(true)
+    expect(shouldUseEthereal(false, 'smtp.sendgrid.net')).toBe(false)
+  })
+
+  it('closeMailTransporter closes the pool and the next send recreates it', async () => {
+    const { sendMail, closeMailTransporter, nodemailer, closeMock } = await setupTest({
+      CI: true,
+      SMTP_HOST: '127.0.0.1',
+      SMTP_PORT: 1025,
+      SMTP_USER: 'dummy',
+      SMTP_PASS: 'dummy',
+    })
+
+    await closeMailTransporter() // no mail yet: no-op, must not throw
+    await sendMail({ to: 'to@example.com', subject: 'one', text: 'body' })
+    await closeMailTransporter()
+    expect(closeMock).toHaveBeenCalledTimes(1)
+    await sendMail({ to: 'to@example.com', subject: 'two', text: 'body' })
+    expect(nodemailer.createTransport).toHaveBeenCalledTimes(2)
   })
 })

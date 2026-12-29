@@ -121,3 +121,55 @@ Register-ScheduledTask -TaskName 'GestionAuto-Backup' -Action $action -Trigger $
 ```
 
 This task has deliberately not been created: installing scheduled tasks on the machine and any off-host/encrypted retention of the archives are owner decisions. The script itself sends nothing off-host.
+
+## Agent worktrees + Jest harness (Windows, R21 2026-12-29)
+
+Fresh git worktrees have no `node_modules`. Two supported shapes:
+
+1. **Real install (clean):** `npm ci` in `backend/`, `admin/`,
+   `frontend/` and each `packages/*` you build.
+2. **Junction fast lane:** `scripts/bootstrap-worktree.ps1` junctions
+   each `node_modules` from a donor worktree. It resolves the *full*
+   junction chain to the final real directory and refuses an empty
+   final target — never junction to another worktree by hand: the
+   recorded failure is a chain (r15 → r13 → r12 → empty, count 0)
+   that looks present and breaks `tsc`/Jest later. The usual donor
+   `D:\Temp\ga-doors-v2-20261229` is itself a chain (backend/admin/
+   frontend resolve to the fleet `bookcars` checkout install;
+   `packages/reactjs-social-login` resolves to another worktree), and
+   it has no `packages/disable-react-devtools/node_modules` (run
+   `npm ci` there only if you build that package). The script warns
+   when the donor's `package-lock.json` differs from this worktree's,
+   verifies `jest`/`tsc`/`eslint` binaries exist, and `-Repair`
+   replaces a broken junction link only (never target contents).
+   `-DryRun` / `-VerifyOnly` change nothing.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\bootstrap-worktree.ps1
+```
+
+Backend Jest, the shape that is green on this laptop — **one lane,
+sequential shards, local Mailpit**:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-jest-local.ps1 -Build
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-jest-local.ps1 -Suite mail.test.ts
+```
+
+It starts throwaway Mongo/Redis containers on loopback, gives each
+shard its own test database, cools down between shards, and removes
+the containers after. Do not parallelise into 2 lanes: that shape
+lost suites to `ENOBUFS` socket exhaustion and the `user.test`
+mailer cascade (R17/R20) — thousands of ephemeral supertest sockets
+plus per-suite Redis/mail pools drain the Windows ephemeral range
+(49152 + 16384) twice as fast. Mail must go to the local catcher:
+the harness sets `BC_CI=true` and `BC_SMTP_HOST=127.0.0.1`, and
+`mailHelper` treats a loopback host as the catcher even under CI.
+Before R21, CI silently meant "create an external Ethereal test
+account per suite", ignoring Mailpit — that was the mailer flake.
+The runner fails fast if nothing listens on the SMTP port instead of
+falling back to Ethereal. Run Jest from an interactive or
+scheduled-task PowerShell inside the worktree; ad-hoc SSH `npx jest`
+can resolve a cached Jest outside the worktree and die in
+`globalSetup`, and junctioned modules can read as an untrusted mount
+point from SSH.
