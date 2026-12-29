@@ -7,6 +7,7 @@ import * as bookingController from '../controllers/bookingController'
 import * as calendarController from '../controllers/calendarController'
 import * as bookingAmendmentController from '../controllers/bookingAmendmentController'
 import * as returnAlertController from '../controllers/returnAlertController'
+import * as dashboardQueueController from '../controllers/dashboardQueueController'
 import subscriptionEnforcement from '../middlewares/subscriptionEnforcement'
 
 const routes = express.Router()
@@ -64,6 +65,7 @@ routes.route(routeNames.contactLogBooking).post(authJwt.verifyToken, agencyAuth.
 // the controllers restrict settles to Owner/Manager/Accountant).
 routes.route(routeNames.settleBreakdown).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordPayments), bookingController.settleBreakdown)
 routes.route(routeNames.settleDamage).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.RecordPayments), bookingController.settleDamage)
+routes.route(routeNames.dashboardQueue).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings, { allowPlatformAdminAll: true }), dashboardQueueController.getDashboardQueue)
 routes.route(routeNames.getBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings, { allowPlatformAdminAll: true }), bookingController.getBookings)
 routes.route(routeNames.getCalendarBookings).post(authJwt.verifyToken, agencyAuth.requireAgencyPermission(agencyAuth.AgencyPermission.ReadBookings), calendarController.getCalendarBookings)
 routes.route(routeNames.hasBookings).get(authJwt.verifyToken, bookingController.hasBookings)

@@ -163,6 +163,41 @@ export const getBookings = (payload: bookcarsTypes.GetBookingsPayload, page: num
     .then((res) => res.data)
 
 /**
+ * R16 aggregate queue: exact dashboard queue counts + top rows in
+ * one slim answer, instead of walking every booking page at
+ * ~2.9 KB/row. Shape-validated like getNoShowQueue: a malformed
+ * body (proxy/HTML error page with a 200, shape drift) throws, and
+ * the dashboard falls back to the paged walk - it never renders a
+ * guessed zero from a bad answer. 15s cap so a hung aggregate
+ * settles into that fallback instead of an endless spinner.
+ */
+export const getDashboardQueue = (suppliers: string[]): Promise<bookcarsTypes.DashboardQueue> =>
+  axiosInstance
+    .post('/api/dashboard/queue', { suppliers }, { withCredentials: true, timeout: 15000 })
+    .then((res) => {
+      const data = res.data as bookcarsTypes.DashboardQueue
+      const section = (value: unknown) => !!value && typeof value === 'object'
+        && typeof (value as { count?: unknown }).count === 'number'
+        && Array.isArray((value as { rows?: unknown }).rows)
+      const valid = !!data && typeof data === 'object'
+        && section(data.upcoming) && section(data.active)
+        && section(data.departures) && section(data.awaiting)
+        && section(data.returns) && section(data.deadlines)
+        && typeof data.returns?.overdue === 'number'
+        && typeof data.returns?.today === 'number'
+        && typeof data.returns?.tomorrowPlus === 'number'
+        && Array.isArray(data.latest?.rows)
+        && typeof data.tomorrow?.pickups === 'number'
+        && typeof data.tomorrow?.returns === 'number'
+        && typeof data.depositsHeldCount === 'number'
+        && Array.isArray(data.onRentCarIds)
+      if (!valid) {
+        throw new Error('DASHBOARD_QUEUE_BAD_RESPONSE')
+      }
+      return data
+    })
+
+/**
  * Calendar truth endpoint 22 Dec 2026: lightweight scheduler
  * projection for one visible window (overlap, Casablanca wall
  * days), with exact totals + honest truncation flags and

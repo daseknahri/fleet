@@ -1140,6 +1140,8 @@ export interface Booking {
   signingNonce?: string
   /** GA-PAR-22: trash / restore (see backend models/Booking.ts). */
   deletedAt?: Date | null
+  /** List read-model: row creation instant (latest-contracts order). */
+  createdAt?: Date
   deletedBy?: string | User
   deletedByName?: string
   deleteReason?: string
@@ -3306,6 +3308,46 @@ export interface DashboardCashSummary {
   accounts: DashboardCashAccountSummary[]
   /** Sum of open expected balances; null when none is open. */
   openExpectedTotal: number | null
+}
+
+/**
+ * R16 aggregate queue (29 Dec 2026, R14 perf residual) -
+ * POST /api/dashboard/queue. Exact counts + top rows only for the
+ * dashboard row queues, in a slim Booking projection (car
+ * name/plate, driver name/email/phone, dates, lifecycle/status,
+ * delivery legs, receivable read-model figures). Replaces walking
+ * every booking page at ~2.9 KB/row to render at most 10 rows per
+ * queue. Definitions are the dashboard's (see
+ * backend dashboardQueueController); the client falls back to the
+ * paged walk when this endpoint fails or answers a bad shape, and
+ * never renders a guessed zero.
+ */
+export interface DashboardQueueSection {
+  count: number
+  rows: Booking[]
+}
+
+export interface DashboardQueue {
+  generatedAt: string
+  upcoming: DashboardQueueSection
+  active: DashboardQueueSection
+  departures: DashboardQueueSection
+  returns: {
+    count: number
+    overdue: number
+    today: number
+    tomorrowPlus: number
+    rows: Array<{ booking: Booking, overdue: boolean }>
+  }
+  awaiting: DashboardQueueSection
+  deadlines: {
+    count: number
+    rows: Array<{ booking: Booking, remaining: number, due: string }>
+  }
+  latest: { rows: Booking[] }
+  tomorrow: { pickups: number, returns: number }
+  depositsHeldCount: number
+  onRentCarIds: string[]
 }
 
 /**

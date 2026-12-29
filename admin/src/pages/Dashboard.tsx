@@ -74,9 +74,13 @@ import '@/assets/css/dashboard.css'
  *   capped Phase A composition — they cannot call the aggregate, and
  *   the overdue section shows an inline error with retry instead of a
  *   wrong number.
- * - Bookings/cars are fetched at a 1,000-row page; a full page sets a
- *   partial-data flag shown on every card derived from that source.
- *   Payments / cash / schedules list endpoints are unpaged.
+ * - R16 aggregate queue (29 Dec 2026): the booking row queues come
+ *   from POST /api/dashboard/queue (exact counts + top rows, slim
+ *   projection). If that endpoint fails or answers a bad shape, the
+ *   dashboard falls back to walking every booking page (R14) and
+ *   deriving the same queues client-side, with the partial-data
+ *   flag telling the truth past the walk ceiling. Cars still walk
+ *   their pages (fleet scale, not booking scale).
  * - GA-PAR-14 (Phase B): for agency users the period-KPI amounts and
  *   the period-contracts count come from GET /api/dashboard/summary
  *   (server-side aggregate, dictionary v2026-11-16.2 — contractAmount
@@ -278,6 +282,9 @@ const Dashboard = () => {
   }
 
   const [bookingsBlock, setBookingsBlock] = useState<ListBlock<Booking>>(emptyListBlock)
+  // R16: aggregate queue answer when the endpoint served the queues;
+  // null = the paged-walk fallback below derived them client-side.
+  const [queueAgg, setQueueAgg] = useState<bookcarsTypes.DashboardQueue | null>(null)
   const [carsBlock, setCarsBlock] = useState<ListBlock<Car>>(emptyListBlock)
   const [summaryBlock, setSummaryBlock] = useState<{ status: BlockStatus, data: bookcarsTypes.DashboardSummary | null }>({ status: 'loading', data: null })
   // F8 / W5 D2 — the overdue list is the F6 shared definition
@@ -308,12 +315,27 @@ const Dashboard = () => {
   const loadBookings = useCallback(async (supplierIds: string[]) => {
     setBookingsBlock((b) => ({ ...b, status: 'loading' }))
     try {
+      // R16: server aggregate queue - exact counts + top rows in one
+      // slim answer (~2.9 KB/row x every booking was the R14
+      // residual). Shape-validated in the service.
+      const data = await BookingService.getDashboardQueue(supplierIds)
+      setQueueAgg(data)
+      setBookingsBlock({ status: 'ready', data: [], partial: false })
+      return
+    } catch {
+      // Fall through to the paged walk: an aggregate failure (old
+      // backend, bad shape, timeout) must never render guessed
+      // zeros. The walk is exact below its ceiling and flags
+      // partial honestly past it.
+    }
+    try {
       // R14: walk every server page (1,000/page) until totalRecords
       // is exhausted - queues must not truncate at 1,000 bookings.
       const { rows, partial } = await fetchAllPages(
         (page, size) => BookingService.getBookings({ suppliers: supplierIds, statuses }, page, size),
         PAGE_SIZE,
       )
+      setQueueAgg(null)
       setBookingsBlock({ status: 'ready', data: rows, partial })
     } catch (error) {
       setBookingsBlock((b) => ({ ...b, status: 'error' }))
@@ -628,6 +650,9 @@ const Dashboard = () => {
   // version of the same rule; this client-side version serves only
   // roles that cannot read the aggregate.
   const onRentCarIds = useMemo(() => {
+    if (queueAgg) {
+      return new Set(queueAgg.onRentCarIds)
+    }
     const ids = new Set<string>()
     for (const booking of liveBookings) {
       if (isCompleted(booking) || getBookingDate(booking, 'from') > now || getBookingDate(booking, 'to') < now) continue
@@ -635,7 +660,7 @@ const Dashboard = () => {
       if (carId) ids.add(String(carId))
     }
     return ids
-  }, [liveBookings, now])
+  }, [liveBookings, now, queueAgg])
 
   const availableCars = useMemo(
     () => carsBlock.data.filter(
@@ -757,16 +782,43 @@ const Dashboard = () => {
   const closingItems = useMemo(() => closingChecklist({
     cashSessionOpen,
     unlinkedCount: null,
-    receivablesToday: paymentDeadlines.length,
-    tomorrowPickups: tomorrowQueue.tomorrowPickups.length,
+    receivablesToday: queueAgg ? queueAgg.deadlines.count : paymentDeadlines.length,
+    tomorrowPickups: queueAgg ? queueAgg.tomorrow.pickups : tomorrowQueue.tomorrowPickups.length,
     // B2/R5 — count cautions still refundable-held from the server
     // depositHeld read-model (settled/disposed/completed hold 0).
-    depositsHeldCount: liveBookings.filter((b) => !isCompleted(b)
+    depositsHeldCount: queueAgg ? queueAgg.depositsHeldCount : liveBookings.filter((b) => !isCompleted(b)
       && typeof b.depositHeld === 'number' && b.depositHeld > 0.005).length,
-  }), [cashSessionOpen, paymentDeadlines, tomorrowQueue, liveBookings])
+  }), [cashSessionOpen, paymentDeadlines, tomorrowQueue, liveBookings, queueAgg])
   // UI compact 2026-12-26: summary count for the collapsed
   // evening-closing line. Unknown (null) is never counted as done.
   const closingDone = closingItems.filter((item) => item.done === true).length
+
+  // R16: one view per queue - aggregate count + top rows when the
+  // endpoint served them, the client derivation above on the
+  // paged-walk fallback. Counts are exact in both paths (fallback
+  // past the walk ceiling carries the partial chip / '+' suffix).
+  const upcomingCount = queueAgg ? queueAgg.upcoming.count : upcomingBookings.length
+  const upcomingRows = queueAgg ? queueAgg.upcoming.rows : upcomingBookings
+  const activeCount = queueAgg ? queueAgg.active.count : activeBookings.length
+  const activeRows = queueAgg ? queueAgg.active.rows : activeBookings
+  const departuresCount = queueAgg ? queueAgg.departures.count : departuresToday.length
+  const departuresRows = queueAgg ? queueAgg.departures.rows : departuresToday
+  const returnsCount = queueAgg ? queueAgg.returns.count : returnsList.length
+  const returnsRowsView = queueAgg ? queueAgg.returns.rows : returnsList
+  const returnsOverdueCount = queueAgg ? queueAgg.returns.overdue : returnsList.filter((r) => r.overdue).length
+  const returnsTodayCount = queueAgg ? queueAgg.returns.today
+    : returnsList.filter((r) => !r.overdue && getBookingDate(r.booking, 'to') < endOfDay(new Date()).getTime()).length
+  const returnsTomorrowPlusCount = queueAgg ? queueAgg.returns.tomorrowPlus
+    : returnsList.filter((r) => !r.overdue && getBookingDate(r.booking, 'to') >= endOfDay(new Date()).getTime()).length
+  const awaitingCount = queueAgg ? queueAgg.awaiting.count : awaitingList.length
+  const awaitingRows = queueAgg ? queueAgg.awaiting.rows : awaitingList
+  const deadlineCount = queueAgg ? queueAgg.deadlines.count : paymentDeadlines.length
+  const deadlineRows = queueAgg
+    ? queueAgg.deadlines.rows.map((row) => ({ booking: row.booking, remaining: row.remaining, due: new Date(row.due) }))
+    : paymentDeadlines
+  const latestRows = queueAgg ? queueAgg.latest.rows : latestBookings
+  const tomorrowPickupsCount = queueAgg ? queueAgg.tomorrow.pickups : tomorrowQueue.tomorrowPickups.length
+  const tomorrowReturnsCount = queueAgg ? queueAgg.tomorrow.returns : tomorrowQueue.tomorrowReturns.length
 
   // ---- widget existence (data-driven omission) ----
   const existingWidgets: Record<WidgetSection, string[]> = {
@@ -1099,12 +1151,12 @@ const Dashboard = () => {
     <Card className="agency-dashboard__panel" key="upcoming">
       <CardContent>
         <div className="agency-dashboard__panel-heading">
-          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.UPCOMING_CONTRACTS} (${bookingsBlock.status === 'ready' ? upcomingBookings.length : bookingsBlock.status === 'loading' ? '…' : '—'})`}</Typography>
+          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.UPCOMING_CONTRACTS} (${bookingsBlock.status === 'ready' ? upcomingCount : bookingsBlock.status === 'loading' ? '…' : '—'})`}</Typography>
           <span>{partialChip(bookingsBlock.partial)}{renderCustomControls('attention', 'upcoming')}</span>
         </div>
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
-          upcomingBookings.length === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_UPCOMING}</Typography></div> : (
-            <><div className="agency-dashboard__booking-list">{upcomingBookings.slice(0, 5).map((b) => bookingRow(b, 'from', strings.DEPARTURE, departureChip(b)))}</div>{upcomingBookings.length > 5 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}</>
+          upcomingCount === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_UPCOMING}</Typography></div> : (
+            <><div className="agency-dashboard__booking-list">{upcomingRows.slice(0, 5).map((b) => bookingRow(b, 'from', strings.DEPARTURE, departureChip(b)))}</div>{upcomingCount > 5 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}</>
           )
         ))}
       </CardContent>
@@ -1115,11 +1167,11 @@ const Dashboard = () => {
     <Card className="agency-dashboard__panel" key="active">
       <CardContent>
         <div className="agency-dashboard__panel-heading">
-          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.ACTIVE_CONTRACTS} (${bookingsBlock.status === 'ready' ? activeBookings.length : bookingsBlock.status === 'loading' ? '…' : '—'})`}</Typography>
+          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.ACTIVE_CONTRACTS} (${bookingsBlock.status === 'ready' ? activeCount : bookingsBlock.status === 'loading' ? '…' : '—'})`}</Typography>
           <span>{partialChip(bookingsBlock.partial)}{renderCustomControls('attention', 'active')}</span>
         </div>
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
-          activeBookings.length === 0 && overdueRows.length === 0 && overdueBlock.status === 'ready'
+          activeCount === 0 && overdueRows.length === 0 && overdueBlock.status === 'ready'
             ? <div className="agency-dashboard__empty"><Typography>{strings.NO_ACTIVE}</Typography></div> : (
               <>
                 {overdueBlock.status === 'ready' && overdueRows.length > 0 && (
@@ -1133,8 +1185,8 @@ const Dashboard = () => {
                 {overdueBlock.status === 'error' && (
                   <span className="agency-dashboard__inline-error">{strings.BLOCK_ERROR} <Button size="small" onClick={() => void loadOverdue()}>{strings.RETRY}</Button></span>
                 )}
-                <div className="agency-dashboard__booking-list">{activeBookings.slice(0, 5).map((b) => bookingRow(b, 'to', strings.RETURN_LABEL, departureChip(b)))}</div>
-                {activeBookings.length > 5 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}
+                <div className="agency-dashboard__booking-list">{activeRows.slice(0, 5).map((b) => bookingRow(b, 'to', strings.RETURN_LABEL, departureChip(b)))}</div>
+                {activeCount > 5 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}
               </>
             )
         ))}
@@ -1146,12 +1198,12 @@ const Dashboard = () => {
     <Card className="agency-dashboard__panel" key="departures">
       <CardContent>
         <div className="agency-dashboard__panel-heading">
-          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.DEPARTURES_TODAY} (${bookingsBlock.status === 'ready' ? departuresToday.length : '…'})`}</Typography>
-          <span>{partialChip(bookingsBlock.partial)}{departuresToday.length > 10 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}{renderCustomControls('lists', 'departures')}</span>
+          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.DEPARTURES_TODAY} (${bookingsBlock.status === 'ready' ? departuresCount : '…'})`}</Typography>
+          <span>{partialChip(bookingsBlock.partial)}{departuresCount > 10 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}{renderCustomControls('lists', 'departures')}</span>
         </div>
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
-          departuresToday.length === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_DEPARTURES}</Typography></div> : (
-            <div className="agency-dashboard__booking-list">{departuresToday.slice(0, 10).map((b) => bookingRow(b, 'from', strings.DEPARTURE, departureChip(b)))}</div>
+          departuresCount === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_DEPARTURES}</Typography></div> : (
+            <div className="agency-dashboard__booking-list">{departuresRows.slice(0, 10).map((b) => bookingRow(b, 'from', strings.DEPARTURE, departureChip(b)))}</div>
           )
         ))}
       </CardContent>
@@ -1162,18 +1214,18 @@ const Dashboard = () => {
     <Card className="agency-dashboard__panel" key="returns">
       <CardContent>
         <div className="agency-dashboard__panel-heading">
-          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.RETURNS_TITLE} (${bookingsBlock.status === 'ready' ? returnsList.length : '…'})`}</Typography>
+          <Typography component="h2" className="agency-dashboard__panel-title">{`${strings.RETURNS_TITLE} (${bookingsBlock.status === 'ready' ? returnsCount : '…'})`}</Typography>
           {bookingsBlock.status === 'ready' && (
             <Typography className="agency-dashboard__metric-detail">
-              {`${strings.RETURN_OVERDUE} ${returnsList.filter((r) => r.overdue).length} · ${strings.PERIOD_TODAY} ${returnsList.filter((r) => !r.overdue && getBookingDate(r.booking, 'to') < endOfDay(new Date()).getTime()).length} · ${strings.RETURNS_TOMORROW_PLUS} ${returnsList.filter((r) => !r.overdue && getBookingDate(r.booking, 'to') >= endOfDay(new Date()).getTime()).length}`}
+              {`${strings.RETURN_OVERDUE} ${returnsOverdueCount} · ${strings.PERIOD_TODAY} ${returnsTodayCount} · ${strings.RETURNS_TOMORROW_PLUS} ${returnsTomorrowPlusCount}`}
             </Typography>
           )}
-          <span>{partialChip(bookingsBlock.partial)}{returnsList.length > 10 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}{renderCustomControls('lists', 'returns')}</span>
+          <span>{partialChip(bookingsBlock.partial)}{returnsCount > 10 && <Button size="small" onClick={() => navigate('/bookings')}>{strings.VIEW_ALL}</Button>}{renderCustomControls('lists', 'returns')}</span>
         </div>
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
-          returnsList.length === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_RETURNS}</Typography></div> : (
+          returnsCount === 0 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_RETURNS}</Typography></div> : (
             <div className="agency-dashboard__booking-list">
-              {returnsList.slice(0, 10).map(({ booking, overdue }) => bookingRow(booking, 'to', strings.RETURN_LABEL, overdue ? `${strings.RETURN_OVERDUE} · ${formatPlanned(booking.to)}` : departureChip(booking), overdue ? 'danger' : undefined))}
+              {returnsRowsView.slice(0, 10).map(({ booking, overdue }) => bookingRow(booking, 'to', strings.RETURN_LABEL, overdue ? `${strings.RETURN_OVERDUE} · ${formatPlanned(booking.to)}` : departureChip(booking), overdue ? 'danger' : undefined))}
             </div>
           )
         ))}
@@ -1231,7 +1283,7 @@ const Dashboard = () => {
           </span>
         </div>
         {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
-          latestBookings.length === 0 ? (
+          latestRows.length === 0 ? (
             <div className="agency-dashboard__empty">
               <EventAvailableRoundedIcon />
               <Typography>{strings.EMPTY_BOOKINGS}</Typography>
@@ -1251,7 +1303,7 @@ const Dashboard = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {latestBookings.map((booking) => (
+                  {latestRows.map((booking) => (
                     <tr key={booking._id} onClick={() => navigate(`/update-booking?b=${booking._id}`)}>
                       <td data-label={strings.TABLE_CONTRACT}><strong>{bookingLabel(booking)}</strong></td>
                       <td data-label={strings.TABLE_CLIENT}>{getCustomerName(booking)}</td>
@@ -1421,8 +1473,8 @@ const Dashboard = () => {
               {/* Full-SAAS 2026-12-24 (Track D): awaiting-confirmation
                   queue — staff must confirm every website reservation,
                   paid or not; it must not depend on memory. */}
-              {awaitingList.length > 0 && (
-                <Button variant="contained" color="warning" onClick={() => navigate(`/update-booking?b=${awaitingList[0]._id}`)}>{`${strings.AWAITING_CONFIRMATION}: ${awaitingList.length}${bookingsBlock.partial ? '+' : ''}`}</Button>
+              {awaitingCount > 0 && awaitingRows.length > 0 && (
+                <Button variant="contained" color="warning" onClick={() => navigate(`/update-booking?b=${awaitingRows[0]._id}`)}>{`${strings.AWAITING_CONFIRMATION}: ${awaitingCount}${bookingsBlock.partial ? '+' : ''}`}</Button>
               )}
               {(queue.status === 'loading' || (queue.whatsapp ?? 0) > 0) && (
                 <Button className={queue.whatsapp ? undefined : 'agency-dashboard__queue-zero'} variant={queue.whatsapp ? 'contained' : 'outlined'} color={queue.whatsapp ? 'warning' : 'inherit'} onClick={() => navigate('/whatsapp-payments')}>{`${strings.PENDING_WHATSAPP}: ${queue.status === 'loading' ? '…' : queue.whatsapp ?? '—'}`}</Button>
@@ -1431,33 +1483,33 @@ const Dashboard = () => {
                 <Button className={queue.customers ? undefined : 'agency-dashboard__queue-zero'} variant={queue.customers ? 'contained' : 'outlined'} color={queue.customers ? 'warning' : 'inherit'} onClick={() => navigate('/clients?attention=1')}>{`${strings.CUSTOMERS_ATTENTION}: ${queue.status === 'loading' ? '…' : queue.customers ?? '—'}`}</Button>
               )}
             </Stack>
-            {queue.status === 'ready' && !queue.approvals && !queue.cancels && !queue.amends && !queue.refunds && !queue.whatsapp && !queue.customers && awaitingList.length === 0 && (
+            {queue.status === 'ready' && !queue.approvals && !queue.cancels && !queue.amends && !queue.refunds && !queue.whatsapp && !queue.customers && awaitingCount === 0 && (
               <Typography color="text.secondary">{helpStrings.NO_DECISIONS_TODAY}</Typography>
             )}
-            <Typography component="h3" className="agency-dashboard__panel-title agency-dashboard__panel-subtitle" sx={{ mt: 1.25 }}>{`${strings.PAYMENT_DEADLINES} (${bookingsBlock.status === 'ready' ? paymentDeadlines.length : '…'})`}</Typography>
+            <Typography component="h3" className="agency-dashboard__panel-title agency-dashboard__panel-subtitle" sx={{ mt: 1.25 }}>{`${strings.PAYMENT_DEADLINES} (${bookingsBlock.status === 'ready' ? deadlineCount : '…'})`}</Typography>
             {blockBody(bookingsBlock.status, () => void loadBookings(supplierIdsRef.current), (
-              paymentDeadlines.length === 0
+              deadlineCount === 0
                 ? <div className="agency-dashboard__empty"><Typography>{strings.NO_PAYMENT_DEADLINES}</Typography></div>
                 : (
                   <>
                     <div className="agency-dashboard__booking-list">
-                      {paymentDeadlines.slice(0, 10).map(({ booking, remaining, due }) => bookingRow(booking, 'from', strings.DEPARTURE, `${due.getTime() < Date.now() ? strings.PAYMENT_DEADLINE_PASSED : strings.DUE_BY.replace('{date}', formatDate(due))} \u00b7 ${formatAmount(remaining)}`, due.getTime() < Date.now() ? 'danger' : 'warning'))}
+                      {deadlineRows.slice(0, 10).map(({ booking, remaining, due }) => bookingRow(booking, 'from', strings.DEPARTURE, `${due.getTime() < Date.now() ? strings.PAYMENT_DEADLINE_PASSED : strings.DUE_BY.replace('{date}', formatDate(due))} \u00b7 ${formatAmount(remaining)}`, due.getTime() < Date.now() ? 'danger' : 'warning'))}
                     </div>
-                    {paymentDeadlines.length > 10 && <Button size="small" onClick={() => navigate('/payments')}>{strings.VIEW_ALL}</Button>}
+                    {deadlineCount > 10 && <Button size="small" onClick={() => navigate('/payments')}>{strings.VIEW_ALL}</Button>}
                   </>
                 )
             ))}
-            {awaitingList.length > 0 && (
+            {awaitingCount > 0 && (
               <>
-                <Typography component="h3" className="agency-dashboard__panel-title agency-dashboard__panel-subtitle" sx={{ mt: 1.25 }}>{`${strings.AWAITING_CONFIRMATION} (${awaitingList.length}${bookingsBlock.partial ? '+' : ''})`}</Typography>
+                <Typography component="h3" className="agency-dashboard__panel-title agency-dashboard__panel-subtitle" sx={{ mt: 1.25 }}>{`${strings.AWAITING_CONFIRMATION} (${awaitingCount}${bookingsBlock.partial ? '+' : ''})`}</Typography>
                 <div className="agency-dashboard__booking-list">
-                  {awaitingList.slice(0, 10).map((booking) => bookingRow(booking, 'from', strings.DEPARTURE, strings.AWAITING_CONFIRMATION, 'warning'))}
+                  {awaitingRows.slice(0, 10).map((booking) => bookingRow(booking, 'from', strings.DEPARTURE, strings.AWAITING_CONFIRMATION, 'warning'))}
                 </div>
               </>
             )}
             {bookingsBlock.status === 'ready' && (
               <Typography color="text.secondary" className="agency-dashboard__tomorrow-preview" sx={{ mt: 1 }}>
-                {strings.TOMORROW_PREVIEW.replace('{pickups}', String(tomorrowQueue.tomorrowPickups.length)).replace('{returns}', String(tomorrowQueue.tomorrowReturns.length))}
+                {strings.TOMORROW_PREVIEW.replace('{pickups}', String(tomorrowPickupsCount)).replace('{returns}', String(tomorrowReturnsCount))}
               </Typography>
             )}
             {/* UI compact 2026-12-26: evening closing is one small

@@ -22,6 +22,10 @@ const routes = {
   submitRating: '/api/bookings/:id/rate',
   getRating: '/api/bookings/:id/rating',
   getBookings: '/api/bookings/:page/:size/:language',
+  // R16 aggregate queue: dashboard counts + top rows (slim), the
+  // payload fix for walking every booking page. ReadBookings, same
+  // scoping/masking as getBookings.
+  dashboardQueue: '/api/dashboard/queue',
   // Calendar truth endpoint 22 Dec 2026 — dedicated lightweight
   // scheduler projection (see controllers/calendarController.ts).
   getCalendarBookings: '/api/calendar-bookings',
